@@ -25,7 +25,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 from swayshell.config import atomic_json, configured_language, xdg_dir
-from swayshell.i18n import confirm, t, using_language
+from swayshell.i18n import confirm, discard_typed_input, t, using_language
 
 PODMAN = "/usr/bin/podman"
 INSTALL_ACTION = "windows-vm"
@@ -765,6 +765,7 @@ def _remove_data(runner):
         return 1
     if data := found & {"volume", "secret"}:
         # Borrar el disco no tiene vuelta atrás: solo vale un «sí» explícito.
+        discard_typed_input()
         answer = input(t("startmenu.windows_vm_data_confirm") + " ").strip().casefold()
         if answer not in {"s", "si", "sí", "y", "yes"}:
             if read_state() is None:

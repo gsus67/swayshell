@@ -32,9 +32,24 @@ def make_png(width=32, height=32, extra_bytes=0):
     return image + (b"\0" * extra_bytes)
 
 
+def ico_of(*frames, size=(1, 1)):
+    """An ICO whose directory gives every image the same size."""
+    offset = 6 + 16 * len(frames)
+    directory = images = b""
+    for frame in frames:
+        directory += struct.pack("<BBBBHHII", *size, 0, 0, 1, 32, len(frame), offset + len(images))
+        images += frame
+    return b"\0\0\x01\0" + struct.pack("<H", len(frames)) + directory + images
+
+
+def make_dib(compression=0, masks=b""):
+    """A 1x1 32-bit ICO bitmap: header, one pixel and its mask."""
+    return struct.pack("<IiiHHIIiiII", 40, 1, 2, 1, 32, compression, 0, 0, 0, 0, 0) + masks + bytes(8)
+
+
 def make_ico(extra_bytes=0):
-    """One 8-byte image after the directory, then the extra bytes."""
-    return b"\0\0\x01\0\x01\0" + struct.pack("<BBBBHHII", 16, 16, 0, 0, 1, 32, 8, 22) + bytes(8 + extra_bytes)
+    """One 1x1 image after the directory, then the extra bytes."""
+    return ico_of(make_dib()) + bytes(extra_bytes)
 
 
 def make_svg(body='<circle cx="16" cy="16" r="14"/>', prefix=""):
@@ -136,9 +151,31 @@ class WebIconsTests(unittest.TestCase):
             with self.subTest(case=name):
                 self.assertFalse(valid(".png", data))
         for name, data in {"cut image": ico[:-1], "no images": ico[:4] + bytes(18),
-                           "empty entry": ico[:6] + bytes(24)}.items():
+                           "empty entry": ico[:6] + bytes(24), "not an image": ico_of(b"\xff" * 40),
+                           "bitmap without pixels": ico_of(make_dib()[:40]),
+                           "damaged PNG inside": ico_of(png[:-12], size=(32, 32)),
+                           "one damaged image of two": ico_of(make_dib(), b"\xff" * 40),
+                           "too many images": ico_of(*[make_dib()] * 33)}.items():
             with self.subTest(case=name):
                 self.assertFalse(valid(".ico", data))
+        for name, data in {"PNG inside": ico_of(png, size=(32, 32)),
+                           "channel masks": ico_of(make_dib(3, bytes(12))),
+                           "many images": ico_of(*[make_dib()] * 32)}.items():
+            with self.subTest(case=name):
+                self.assertTrue(valid(".ico", data))
+
+    def test_png_needs_its_palette_and_known_filters(self):
+        valid = self.webicons["valid_icon"]
+
+        def png(kind, scanline, *extra):
+            return (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, kind, 0, 0, 0))
+                    + b"".join(extra) + png_chunk(b"IDAT", zlib.compress(scanline)) + png_chunk(b"IEND", b""))
+
+        self.assertTrue(valid(".png", png(3, b"\0\0", png_chunk(b"PLTE", b"abc"))))
+        self.assertFalse(valid(".png", png(3, b"\0\0")))
+        self.assertFalse(valid(".png", png(3, b"\0\0", png_chunk(b"PLTE", b""))))
+        self.assertTrue(valid(".png", png(0, b"\x04\0")))
+        self.assertFalse(valid(".png", png(0, b"\x09\0")))
 
     def test_classification_refuses_a_doctype_in_any_encoding(self):
         classify = self.webicons["classify_icon"]

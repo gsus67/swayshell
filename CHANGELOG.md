@@ -12,9 +12,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **La receta del asistente de AUR se muestra entera antes de compilar (#237).** Las líneas
   largas ya no se cortan y se enseñan todos los archivos de la receta, con `PKGBUILD` al
   final y una marca al principio de cada fila, para que su contenido no pueda pasar por el
-  nombre de otro archivo. No se compila nada si tiene caracteres distintos del ASCII
-  visible y las letras latinas acentuadas, enlaces, contenido que no es texto UTF-8 o más
-  de 500 filas de terminal o 64 KiB.
+  nombre de otro archivo. Las filas partidas terminan en `↩`, los tabuladores se ven como
+  `→` y la terminal guarda historial de sobra para revisarla. No se compila nada si tiene
+  caracteres distintos del ASCII visible y las letras latinas acentuadas, espacios o
+  tabuladores al final de una línea, un espacio al final de un nombre, directorios vacíos,
+  enlaces, contenido que no es texto UTF-8 o más de 500 filas de terminal o 64 KiB.
 - **Un Intro adelantado ya no acepta (#237).** Las preguntas de sí o no descartan lo
   tecleado antes de mostrarse, así que un Intro pulsado durante una descarga no confirma.
 - **Iconos: `DOCTYPE` en cualquier codificación y validación al empaquetar (#237).** La
@@ -22,8 +24,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   una codificación desconocida. `scripts/bundle-icons.py` lee los iconos existentes con las
   comprobaciones y el límite de tamaño del shell, sustituye los que este no cargaría y no
   guarda ninguno convertido que incumpla esas comprobaciones; elige el que el shell carga
-  y deja un solo archivo por entrada al guardar. Un PNG o un ICO cortado o dañado ya no se
-  da por icono válido.
+  y deja un solo archivo por entrada al guardar. Un PNG o un ICO cortado o dañado (imagen
+  del ICO, paleta o filtros incluidos) ya no se da por icono válido, ni un ICO con más de
+  32 imágenes.
 
 - **Análisis de seguridad de las pruebas (#232).** Se atienden los avisos de
   `ruff check --select S` en `tests/`: una comprobación con `assert` pasa a lanzar el error

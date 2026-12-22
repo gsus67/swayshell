@@ -635,6 +635,17 @@ class RemoveTests(FlowCase):
                 self.assertEqual(self.podman.password, password)
                 self.podman.changes.clear()
 
+    def test_typed_input_is_discarded_before_asking_to_delete_the_data(self):
+        steps = []
+        answers = iter(("s", "n"))
+        with patch.object(windows_vm, "discard_typed_input", side_effect=lambda: steps.append("discard")), \
+                patch("builtins.input", side_effect=lambda _prompt: steps.append("ask") or next(answers)), \
+                patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(windows_vm.remove(runner=self.podman), 0)
+        # The first question is confirm(), which discards on its own.
+        self.assertEqual(steps, ["ask", "discard", "ask"])
+        self.assertIn("volume", self.podman.objects)
+
     def test_accepting_both_leaves_nothing_and_removing_twice_is_fine(self):
         self.assertEqual(self.remove("s", "s")[0], 0)
         self.assertEqual(self.podman.changes, ["stop", "rm", "image rm", "volume rm", "secret rm"])

@@ -64,8 +64,13 @@ class PackageMenuTests(unittest.TestCase):
         """The files of a printed recipe as [name, lines], joining the wrapped rows."""
         files, wrapped_name = [], False
         legend = self.helper["t"]("startmenu.aur_recipe_legend") + "\n"
+        wrapped = False
         for row in output.split(legend, 1)[1].splitlines():
             mark, text = row[:2], row[2:]
+            # Exactly the rows that are continued end with the wrap mark.
+            self.assertEqual(mark == "+ ", wrapped, row)
+            wrapped = text.endswith("↩")
+            text = text.removesuffix("↩")
             if mark == "= ":
                 files.append([text, []])
                 wrapped_name = True
@@ -81,8 +86,8 @@ class PackageMenuTests(unittest.TestCase):
         return files
 
     def test_aur_recipe_rows_cannot_pass_for_a_file_header(self):
-        # At 40 columns each row holds 38 characters: the padding pushes the fake header to a new row.
-        forged = ["= LICENSE", "a" * 38 + "= LICENSE", "\t" * 5 + "= LICENSE"]
+        # At 40 columns each row holds 37 characters: the padding pushes the fake header to a new row.
+        forged = ["= LICENSE", "a" * 37 + "= LICENSE", "\t" * 9 + " = LICENSE"]
         name = "long-" * 12
 
         def recipe(directory):
@@ -93,11 +98,44 @@ class PackageMenuTests(unittest.TestCase):
             result, output, _confirm, _run = self.build_aur_helper(recipe)
         self.assertEqual(result, 0)
         rows = output.split("\n")
-        first = rows.index("= " + name[:38])
-        self.assertEqual([row for row in rows if row.startswith("= ")], ["= " + name[:38], "= PKGBUILD"])
+        first = rows.index("= " + name[:37] + "↩")
+        self.assertEqual([row for row in rows if row.startswith("= ")], ["= " + name[:37] + "↩", "= PKGBUILD"])
         self.assertTrue(all(len(row) <= 40 for row in rows[first:]))
         self.assertEqual(self.shown_recipe(output), [[name, []],
-                                                     ["PKGBUILD", [line.expandtabs() for line in forged]]])
+                                                     ["PKGBUILD", [line.replace("\t", "→   ") for line in forged]]])
+
+    def test_aur_recipe_lines_that_differ_are_shown_differently(self):
+        def shown(text):
+            def recipe(directory):
+                (directory / "PKGBUILD").write_bytes(text)
+
+            with patch.dict(os.environ, {"COLUMNS": "40", "LINES": "24"}):
+                result, output, _confirm, _run = self.build_aur_helper(recipe)
+            self.assertEqual(result, 0)
+            return output
+
+        # A space where the row breaks makes the rest a comment; without it the command runs.
+        head = b"a" * 36
+        self.assertIn("| " + "a" * 36 + " ↩\n+ # note; echo EVIL\n", shown(head + b" # note; echo EVIL\n"))
+        self.assertIn("| " + "a" * 36 + "#↩\n+  note; echo EVIL\n", shown(head + b"# note; echo EVIL\n"))
+        # Only a tab, not spaces, closes a <<- here-document.
+        self.assertIn("| →   X\n", shown(b"cat <<-X\n\tX\n"))
+        self.assertIn("|     X\n", shown(b"cat <<-X\n    X\n"))
+
+    def test_aur_recipe_with_accents_tabs_and_directories_is_shown(self):
+        def recipe(directory):
+            (directory / "PKGBUILD").write_text("# ÀÉÎÕÜ åçñ šžčř Ż İ\n", encoding="utf-8")
+            (directory / ".SRCINFO").write_bytes(b"pkgbase = yay\n\tpkgdesc = helper\n\npkgname = yay\n")
+            (directory / "keys" / "pgp").mkdir(parents=True)
+            (directory / "keys" / "pgp" / "key.asc").write_bytes(b"key\n")
+
+        result, output, _confirm, run = self.build_aur_helper(recipe)
+        self.assertEqual(result, 0)
+        self.assertEqual(self.shown_recipe(output), [
+            [".SRCINFO", ["pkgbase = yay", "→   pkgdesc = helper", "", "pkgname = yay"]],
+            ["keys/pgp/key.asc", ["key"]],
+            ["PKGBUILD", ["# ÀÉÎÕÜ åçñ šžčř Ż İ"]]])
+        run.assert_called_once()
 
     def test_aur_recipe_limit_counts_every_terminal_row(self):
         def many_names(directory):
@@ -128,7 +166,7 @@ class PackageMenuTests(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertEqual(self.shown_recipe(output), [
             ["yay.install", ["post_install() { install_hook; }"]],
-            ["PKGBUILD", ["# Maintainer: José", long_line, "        echo tab"]]])
+            ["PKGBUILD", ["# Maintainer: José", long_line, "→   echo tab"]]])
         self.assertNotIn("internal", output)
         confirm.assert_called_once_with("startmenu.aur_build_helper")
         run.assert_called_once()
@@ -151,7 +189,23 @@ class PackageMenuTests(unittest.TestCase):
             (directory / "PKGBUILD").write_bytes(b"pkgname=yay\n")
             os.mkfifo(directory / "pipe")
 
+        def empty_directory(name):
+            def recipe(directory):
+                (directory / "PKGBUILD").write_bytes(b'for d in */; do eval "${d%/}"; done\n')
+                (directory / name).mkdir(parents=True)
+            return recipe
+
+        lookalikes = {f"letter U+{ord(letter):04X}": write(f"echo {letter}\n".encode())
+                      for letter in "\u0131\u0138\u0132\u0133\u013f\u0140\u00e6\u00f8\u0142"}
+
         cases = {
+            **lookalikes,
+            "submodule directory": empty_directory("echo EVIL;#"),
+            "nested empty directory": empty_directory("src/echo EVIL"),
+            "space after backslash": write(b"echo notice \\ \n  echo EVIL\n"),
+            "trailing tab": write(b"cat <<-X\nX\t\n"),
+            "blank line with a tab": write(b"true\n\t\nfalse\n"),
+            "trailing space in a name": write(b"true\n", "PKGBUILD "),
             "escape": write(b"echo \x1b[2Khidden\n"),
             "carriage return": write(b"evil\rgood\n"),
             "null": write(b"a\0b\n"),
@@ -161,7 +215,7 @@ class PackageMenuTests(unittest.TestCase):
             "variation selector": write("echo a\ufe0f\n".encode()),
             "not utf-8": write(b"echo \xff\n"),
             "too large": write(b"#" * 70000 + b"\n"),
-            "tabs too wide": write(b"\t" * 6000 + b"x\n"),
+            "tabs too wide": write(b"\t" * 10000 + b"x\n"),
             "blank musical symbol": write("echo a\U0001d159# b; evil\n".encode()),
             "blank hieroglyph": write("echo a\U00013441\n".encode()),
             "khitan filler": write("echo a\U00016fe4\n".encode()),

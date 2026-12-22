@@ -611,10 +611,15 @@ antes de ejecutarlo.
   helper compila un PKGBUILD de terceros e invoca `sudo` internamente.
   Antes de compilar `yay` muestra enteros todos los archivos de la receta, con
   `PKGBUILD` al final: cada nombre tras `= `, cada línea tras `| ` y la
-  continuación de una fila partida (a 80 columnas como máximo) tras `+ `. Solo
-  admite ASCII visible, tabuladores, saltos de línea y letras latinas
-  acentuadas. Con cualquier otro carácter, un enlace, contenido que no es texto
-  UTF-8 o más de 500 filas de terminal o 64 KiB en total, no compila nada.
+  continuación de una fila partida (a 80 columnas como máximo) tras `+ `. La
+  fila partida termina en `↩` y cada tabulador se muestra como `→` seguido de
+  tres espacios. La terminal flotante guarda 10000 filas de historial para
+  revisarla, sea cual sea el de `foot.ini`. Solo admite ASCII visible,
+  tabuladores, saltos de línea y las letras latinas acentuadas que son una letra
+  ASCII con su acento. Con cualquier otro carácter, espacios o tabuladores al
+  final de una línea, un espacio al final de un nombre, un directorio vacío
+  (como el de un submódulo), un enlace, contenido que no es texto UTF-8 o más de
+  500 filas de terminal o 64 KiB en total, no compila nada.
   Todas las preguntas de sí o no descartan lo tecleado antes de mostrarse.
   El terminal distingue una consulta no válida, un fallo del helper y una
   búsqueda sin resultados. **Eliminar → AUR** lista los paquetes instalados

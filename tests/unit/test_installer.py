@@ -299,7 +299,7 @@ class InstallScriptWindowTests(unittest.TestCase):
 
     def test_without_wayland_the_install_stays_in_text_mode(self):
         self.window({"action": "cancel"})
-        code, output = self.install_in_terminal(b"n\n" * 4)
+        code, output = self.install_in_terminal(replies=[b"n\n"])
         self.assertEqual(code, 0, output)
         self.assertEqual(list(self.runtime.iterdir()), [])
         sudo_log = self.home / "sudo.log"

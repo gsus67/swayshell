@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -114,14 +115,31 @@ class InstallTests(unittest.TestCase):
     def install(self, *args, cwd=None):
         return self.run_command(ROOT / "scripts/install.sh", *args, cwd=cwd)
 
-    def install_with_login_answer(self, answer):
+    def install_with_login_answer(self, answer, typed_ahead=b""):
+        """Run the installer in a terminal and type the answer once the tty1 question is on screen."""
         master, terminal = pty.openpty()
+        command = [str(ROOT / "scripts/install.sh"), "--yes"]
         try:
-            os.write(master, answer)
-            return subprocess.run(  # noqa: S603 - fixed local installer with a test terminal
-                [str(ROOT / "scripts/install.sh"), "--yes"], stdin=terminal, env=self.env,
-                capture_output=True, text=True, check=False, timeout=15,
-            )
+            os.write(master, typed_ahead)
+            with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+                process = subprocess.Popen(  # noqa: S603 - fixed local installer with a test terminal
+                    command, stdin=terminal, stdout=out, stderr=err, env=self.env,
+                )
+                deadline = time.monotonic() + 15
+                try:
+                    while process.poll() is None and time.monotonic() < deadline:
+                        if answer and b"tty1? [S/n]" in os.pread(err.fileno(), 1 << 20, 0):
+                            os.write(master, answer)
+                            answer = b""
+                        time.sleep(0.02)
+                    process.wait(timeout=max(0.1, deadline - time.monotonic()))
+                finally:
+                    process.kill()
+                    process.wait()
+                out.seek(0)
+                err.seek(0)
+                return subprocess.CompletedProcess(command, process.returncode,
+                                                   out.read().decode(), err.read().decode())
         finally:
             os.close(terminal)
             os.close(master)
@@ -1209,6 +1227,12 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("tty1? [S/n]", result.stderr)
         self.assertFalse(profile.exists())
+
+    def test_tty_login_discards_an_enter_typed_before_the_question(self):
+        result = self.install_with_login_answer(b"n\n", typed_ahead=b"\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("tty1? [S/n]", result.stderr)
+        self.assertFalse((self.home / ".bash_profile").exists())
 
     def test_tty_login_accepts_accented_yes(self):
         result = self.install_with_login_answer("  Sí \n".encode())

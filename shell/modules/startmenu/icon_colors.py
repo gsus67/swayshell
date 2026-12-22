@@ -8,6 +8,8 @@ import zlib
 
 
 MAX_EDGE = 512
+# Also bounds what validating one file can cost: every image of an ICO is decompressed.
+MAX_ICO_IMAGES = 32
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
 PNG_DEPTHS = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
@@ -36,8 +38,6 @@ def _scanline(raw, previous, step, filter_type):
     row = bytearray(raw)
     if filter_type == 0:
         return row
-    if filter_type > 4:
-        raise ValueError("invalid PNG filter")
     for index in range(len(row)):
         left = row[index - step] if index >= step else 0
         above = previous[index]
@@ -112,6 +112,8 @@ def _png_image(data):
         elif tag == b"IEND":
             break
         offset = end + 4
+    if kind == 3 and not 0 < len(palette) <= 256:
+        raise ValueError("PNG without a palette")
 
     bits = PNG_CHANNELS[kind] * depth
     step = (bits + 7) // 8
@@ -125,6 +127,13 @@ def _png_image(data):
     inflated = inflater.decompress(compressed, expected + 1)
     if len(inflated) != expected or not inflater.eof:
         raise ValueError("invalid PNG image data")
+    offset = 0
+    for _, rows, stride in passes:
+        end = offset + rows * (stride + 1)
+        # Each row starts with the number of its filter.
+        if max(inflated[offset:end:stride + 1]) > 4:
+            raise ValueError("invalid PNG filter")
+        offset = end
     return depth, kind, step, palette, transparent, passes, inflated
 
 
@@ -136,12 +145,45 @@ def whole_png(data):
     return True
 
 
+def _dib_layout(data, width, height, compressions=(0,)):
+    """Offsets inside the bitmap of an ICO image; raises unless its header is sound and its pixels are there."""
+    header, dib_width, dib_height, planes, depth, compression = struct.unpack_from("<IiiHHI", data)
+    if (not 40 <= header <= len(data) or dib_width != width or abs(dib_height) not in (height, 2 * height)
+            or planes != 1 or compression not in compressions or depth not in (1, 4, 8, 16, 24, 32)
+            or (compression == 3 and depth not in (16, 32))):
+        raise ValueError("unsupported ICO bitmap")
+    colors = 0
+    if depth <= 8:
+        colors = struct.unpack_from("<I", data, 32)[0] or (1 << depth)
+        if colors > 1 << depth:
+            raise ValueError("invalid ICO palette")
+    # A 40-byte header with channel masks (compression 3) keeps them right after it.
+    palette_end = header + colors * 4 + (12 if compression == 3 and header == 40 else 0)
+    stride = ((width * depth + 31) // 32) * 4
+    pixel_end = palette_end + stride * height
+    if pixel_end > len(data):
+        raise ValueError("incomplete ICO bitmap")
+    return header, depth, palette_end, stride, pixel_end
+
+
 def whole_ico(data):
-    """Whether the ICO directory names at least one image and every one of them is inside the data."""
-    end = 6 + 16 * int.from_bytes(data[4:6], "little")
-    return (6 < end <= len(data)
-            and all(size and end <= offset and offset + size <= len(data)
-                    for size, offset in struct.iter_unpack("<8xII", data[6:end])))
+    """Whether the ICO directory names at least one image and every one of them is complete and drawable."""
+    count = int.from_bytes(data[4:6], "little")
+    end = 6 + 16 * count
+    if not 0 < count <= MAX_ICO_IMAGES or end > len(data):
+        return False
+    try:
+        for width, height, size, offset in struct.iter_unpack("<BB6xII", data[6:end]):
+            if offset < end or offset + size > len(data):
+                return False
+            frame = data[offset:offset + size]
+            if frame.startswith(PNG_SIGNATURE):
+                _png_image(frame)
+            else:
+                _dib_layout(frame, width or 256, height or 256, compressions=(0, 3))
+    except (ValueError, struct.error, zlib.error):
+        return False
+    return True
 
 
 def _png_pixels(data):
@@ -157,21 +199,8 @@ def _png_pixels(data):
 
 
 def _dib_pixels(data, width, height):
-    header, dib_width, dib_height, planes, depth, compression = struct.unpack_from("<IiiHHI", data)
-    if (not 40 <= header <= len(data) or dib_width != width or abs(dib_height) not in (height, 2 * height)
-            or planes != 1 or compression != 0 or depth not in (1, 4, 8, 16, 24, 32)):
-        raise ValueError("unsupported ICO bitmap")
-    colors = struct.unpack_from("<I", data, 32)[0] if depth <= 8 else 0
-    if depth <= 8:
-        colors = colors or (1 << depth)
-        if colors > 1 << depth:
-            raise ValueError("invalid ICO palette")
-    palette_end = header + colors * 4
-    stride = ((width * depth + 31) // 32) * 4
+    header, depth, palette_end, stride, pixel_end = _dib_layout(data, width, height)
     mask_stride = ((width + 31) // 32) * 4
-    pixel_end = palette_end + stride * height
-    if pixel_end > len(data):
-        raise ValueError("incomplete ICO bitmap")
     palette = tuple((r, g, b) for b, g, r, _ in struct.iter_unpack("BBBB", data[header:palette_end]))
     alpha = depth == 32 and any(data[palette_end + 3:pixel_end:4])
     mask = not alpha and len(data) >= pixel_end + mask_stride * height
@@ -198,7 +227,7 @@ def _dib_pixels(data, width, height):
 def _ico_tone(data):
     count = struct.unpack_from("<H", data, 4)[0]
     directory_end = 6 + 16 * count
-    if not 0 < count <= 32 or directory_end > len(data):
+    if not 0 < count <= MAX_ICO_IMAGES or directory_end > len(data):
         return "color"
     tones = set()
     for index in range(count):

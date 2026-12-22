@@ -468,7 +468,8 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertFalse(self.log.exists())
         self.assertTrue((self.source / ".git").is_dir())
 
-    def run_in_terminal(self, script, answer, *script_args, piped=False, redirect_stdin=False, prompt=b"[S/n]"):
+    def run_in_terminal(self, script, answer, *script_args, piped=False, redirect_stdin=False, prompt=b"[S/n]",
+                        typed_ahead=b""):
         reader, writer = os.pipe()
         pid, terminal = pty.fork()
         if pid == 0:
@@ -489,6 +490,8 @@ class InstallerPackagesTests(unittest.TestCase):
         deadline = time.monotonic() + 15
         try:
             with os.fdopen(writer, "wb") as pipe:
+                # Queued before the piped script arrives, so before any question can be on screen.
+                os.write(terminal, typed_ahead)
                 if piped:
                     pipe.write(script.read_bytes())
             while time.monotonic() < deadline:
@@ -531,6 +534,19 @@ class InstallerPackagesTests(unittest.TestCase):
         executed = [line.removeprefix("sudo <").removesuffix(">") for line in log.splitlines()
                     if line.startswith("sudo <")]
         self.assertEqual(shlex.split(printed), [str(self.bin / "sudo"), *executed])
+
+    def test_missing_git_discards_an_enter_typed_before_the_question(self):
+        self.existing_source()
+        self.fake_git("git.next")
+        # With python3 and with the shell fallback.
+        for python in (True, False):
+            with self.subTest(python=python):
+                if not python:
+                    (self.bin / "python3").unlink()
+                status, output = self.run_in_terminal(self.bootstrap_script, b"n\n", piped=True, typed_ahead=b"\n")
+                self.assertNotEqual(status, 0, output)
+                self.assertIn("[S/n]", output)
+                self.assertFalse(self.log.exists(), output)
 
     def test_missing_git_accepts_explicit_yes_from_tty(self):
         self.existing_source()
