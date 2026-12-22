@@ -5,7 +5,7 @@ Subcomandos: status, layout-next, mode NAME WxH@Hz, scale NAME N, position NAME 
 transform NAME VALOR, enable NAME, disable NAME, apply JSON.
 Todo valor recibido se valida antes de llegar a swaymsg; nunca se usa una shell.
 Cada cambio de pantalla se verifica releyendo get_outputs; si falla, se restaura el
-estado anterior. Nunca se apaga la última pantalla activa. Los cambios son en vivo:
+estado anterior. Nunca se apaga la última pantalla con imagen. Los cambios son en vivo:
 no se escribe ningún archivo.
 Salida: un objeto JSON con "ok" y, si falla, una clave de error de I18n.
 """
@@ -27,7 +27,9 @@ MAX_MODES = 64
 MAX_TEXT = 80
 MAX_LAYOUTS = 32
 MAX_LAYOUT_BYTES = 8192
-# Sway puede aplicar la configuración después de responder: se relee unas pocas veces.
+# Sway responde antes de aplicar la configuración (la aplaza unos 10 ms): se espera antes
+# de la primera lectura y se relee unas pocas veces.
+SETTLE_SECONDS = 0.1
 VERIFY_ATTEMPTS = 5
 VERIFY_DELAY_SECONDS = 0.2
 
@@ -104,7 +106,8 @@ def parse_outputs(data):
     """Pantallas de get_outputs, también las apagadas; ignora entradas mal formadas.
 
     Las salidas que no son de escritorio (visores) se omiten. Una apagada no tiene modo,
-    escala, posición ni rotación: Sway no los describe.
+    escala, posición ni rotación: Sway no los describe. `power` indica si da imagen: una
+    activa puede no darla (`output … power off`).
     """
     if not isinstance(data, list):
         raise DisplayError(ERROR_SWAYMSG)
@@ -137,6 +140,7 @@ def parse_outputs(data):
             "model": clean_text(item.get("model")),
             "serial": clean_text(item.get("serial")),
             "active": active,
+            "power": active and item.get("power") is not False,
             "mode": mode,
             "scale": scale,
             "x": x,
@@ -303,15 +307,25 @@ def command(executor, *words):
 
 
 def read_outputs(executor):
-    """Pantallas actuales y la escala sin redondear de cada una, para restaurarla."""
+    """Pantallas actuales y lo que hace falta además para restaurarlas.
+
+    Devuelve las pantallas, la escala sin redondear de cada una y los nombres de las que usan
+    un modo que no anuncian (solo se repone con `--custom`).
+    """
     data = query(executor, "get_outputs")
     outputs = parse_outputs(data)
+    named = [item for item in data if isinstance(item, dict) and isinstance(item.get("name"), str)]
     scales = {
-        item["name"]: item["scale"] for item in data
-        if isinstance(item, dict) and isinstance(item.get("name"), str)
-        and type(item.get("scale")) in (int, float) and 0 < item["scale"] < 100
+        item["name"]: item["scale"] for item in named
+        if type(item.get("scale")) in (int, float) and 0 < item["scale"] < 100
     }
-    return outputs, scales
+    # Contra la lista completa de Sway, no la acotada que se muestra.
+    custom = {
+        item["name"] for item in named
+        if format_mode(item.get("current_mode")) not in map(
+            format_mode, item["modes"] if isinstance(item.get("modes"), list) else [])
+    }
+    return outputs, scales, custom
 
 
 def matches(outputs, wanted):
@@ -333,19 +347,22 @@ def matches(outputs, wanted):
 def wait_for(executor, predicate):
     """Relee las pantallas, un número acotado de veces, hasta que cumplan la condición."""
     for attempt in range(VERIFY_ATTEMPTS):
-        if attempt:
-            time.sleep(VERIFY_DELAY_SECONDS)
+        # Sin la primera espera se leería el estado anterior a lo que se acaba de ordenar.
+        time.sleep(VERIFY_DELAY_SECONDS if attempt else SETTLE_SECONDS)
         if predicate(read_outputs(executor)[0]):
             return True
     return False
 
 
-def disable_output(executor, name):
-    """Apaga una pantalla solo si en ese momento hay otra encendida."""
-    def another_active(outputs):
-        return any(output["active"] and output["name"] != name for output in outputs)
+def disable_output(executor, name, leaving):
+    """Apaga una pantalla solo si en ese momento otra, que no se vaya a apagar, da imagen.
 
-    if not wait_for(executor, another_active):
+    `leaving` son todas las que se apagan en este cambio, incluida `name`.
+    """
+    def another_lit(outputs):
+        return any(output["power"] and output["name"] not in leaving for output in outputs)
+
+    if not wait_for(executor, another_lit):
         raise DisplayError(ERROR_LAST_OUTPUT)
     command(executor, "output", name, "disable")
 
@@ -362,7 +379,7 @@ def settings_words(values):
     return words
 
 
-def restore(executor, before, scales, touched):
+def restore(executor, before, scales, custom, touched):
     """Devuelve las pantallas al estado anterior; indica si se ha comprobado.
 
     Se restauran los ajustes de las pantallas tocadas y la posición de todas las que estaban
@@ -392,17 +409,20 @@ def restore(executor, before, scales, touched):
         if "scale" in values:
             values["scale"] = scales.get(name, values["scale"])
         words = (["enable"] if name in touched else []) + settings_words(values)
+        if name in custom and "mode" in values:
+            # Sin --custom, Sway cambiaría el modo por el anunciado más parecido.
+            words.insert(words.index("mode") + 1, "--custom")
         if words:
             try:
                 command(executor, "output", name, *words)
             except DisplayError:
                 pass  # La comprobación final decide si la restauración se completó.
-    for name, fields in wanted.items():
-        if not fields["active"]:
-            try:
-                disable_output(executor, name)
-            except DisplayError:
-                pass  # La comprobación final decide si la restauración se completó.
+    leaving = [name for name, fields in wanted.items() if not fields["active"]]
+    for name in leaving:
+        try:
+            disable_output(executor, name, leaving)
+        except DisplayError:
+            pass  # La comprobación final decide si la restauración se completó.
     try:
         return wait_for(executor, lambda outputs: matches(outputs, wanted))
     except DisplayError:
@@ -448,8 +468,10 @@ def plan_layout(entries, before):
         words = ([] if output["active"] else ["enable"]) + settings_words(values)
         if words:
             configure[name] = words
-    remaining = {name for name, output in known.items() if output["active"]} - set(disable)
-    if disable and not remaining and not any(fields["active"] for fields in wanted.values()):
+    # Una activa sin imagen no cuenta: ajustarla no la enciende.
+    remaining = {name for name, output in known.items() if output["power"]} - set(disable)
+    lighting = any(fields["active"] and not known[name]["active"] for name, fields in wanted.items())
+    if disable and not remaining and not lighting:
         raise DisplayError(ERROR_LAST_OUTPUT)
     return configure, disable, wanted, bool(remaining)
 
@@ -460,7 +482,7 @@ def apply_layout(executor, entries):
     Las pantallas que no figuran conservan su estado.
     """
     with output_lock():
-        before, scales = read_outputs(executor)
+        before, scales, custom = read_outputs(executor)
         configure, disable, wanted, others_on = plan_layout(entries, before)
         if not configure and not disable:
             return
@@ -468,17 +490,21 @@ def apply_layout(executor, entries):
             # Apagar antes libera recursos gráficos, pero solo si otra sigue encendida.
             if others_on:
                 for name in disable:
-                    disable_output(executor, name)
+                    disable_output(executor, name, disable)
             for name, words in configure.items():
                 command(executor, "output", name, *words)
-            if not others_on:
+            if not others_on and disable:
+                # Antes de apagar ninguna, las pedidas en su lugar tienen que estar encendidas.
+                started = {name: {"active": True} for name in configure}
+                if not wait_for(executor, lambda outputs: matches(outputs, started)):
+                    raise DisplayError(ERROR_NOT_APPLIED)
                 for name in disable:
-                    disable_output(executor, name)
+                    disable_output(executor, name, disable)
             if not wait_for(executor, lambda outputs: matches(outputs, wanted)
                             and any(output["active"] for output in outputs)):
                 raise DisplayError(ERROR_NOT_APPLIED)
         except DisplayError as error:
-            if not restore(executor, before, scales, set(configure) | set(disable)):
+            if not restore(executor, before, scales, custom, set(configure) | set(disable)):
                 raise DisplayError(ERROR_RESTORE) from None
             raise error
 

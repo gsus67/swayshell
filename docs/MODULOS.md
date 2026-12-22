@@ -842,13 +842,20 @@ El CLI valida cada argumento antes de usarlo: el nombre debe cumplir
 entrada con `active`, la pantalla debe estar encendida. No se admiten campos
 desconocidos ni repetidos, y una sola entrada no válida impide todo el cambio.
 
-Nunca se apaga la última pantalla activa: se rechaza antes de tocar nada y,
-justo antes de cada apagado, se comprueba que haya otra encendida. Los cambios de
-pantallas se hacen de uno en uno. Después, el CLI relee `get_outputs` (hasta
-cinco veces, separadas 0,2 s) para comprobar que Sway los ha aplicado; si un
-comando falla o el resultado no coincide, restaura los ajustes de las pantallas
-tocadas y la posición de las que estaban encendidas. Si tampoco puede
-comprobar la restauración, devuelve `display.error_restore`.
+Nunca se apaga la última pantalla con imagen: se rechaza antes de tocar nada y,
+justo antes de cada apagado, se comprueba que dé imagen otra que no se vaya a
+apagar. Una activa apagada con `output … power off` no cuenta. Si hay que
+encender la sustituta, ninguna se apaga hasta que las pedidas estén encendidas.
+Los cambios de pantallas se hacen de uno en uno. Sway responde antes de
+aplicarlos, así que el CLI espera 0,1 s y relee `get_outputs` (hasta cinco
+veces, separadas 0,2 s) para comprobar que los ha aplicado; si un comando falla
+o el resultado no coincide, restaura los ajustes de las pantallas tocadas (un
+modo personalizado, con `--custom`) y la posición de las que estaban
+encendidas. Si tampoco puede comprobar la restauración, devuelve
+`display.error_restore`.
+
+El panel no ofrece cambiar de modo si la pantalla usa uno que no anuncia, porque
+no podría restaurarlo.
 
 Los cambios no se guardan: se pierden al recargar la configuración de Sway o al
 cerrar la sesión. Si `swaymsg` falta, falla o devuelve algo que no es JSON, el

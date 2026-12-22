@@ -70,13 +70,19 @@ class FakeSway:
 
     `ignore` son palabras con las que Sway responde bien sin aplicar; `fail`, palabras cuyo
     comando rechaza. Con `once`, cada una afecta solo al primer comando que la contiene.
+    Como Sway, responde antes de aplicar: el cambio llega tras `delay` esperas del CLI.
+    `unlit` son pantallas que al encenderse quedan sin imagen (`power` a false), y
+    `went_dark` indica si en algún momento no quedó ninguna con imagen.
     """
 
-    def __init__(self, command_reply=SUCCESS, outputs=OUTPUTS, inputs=INPUTS, ignore=(), fail=(), once=True):
+    def __init__(self, command_reply=SUCCESS, outputs=OUTPUTS, inputs=INPUTS, ignore=(), fail=(), once=True,
+                 delay=1, unlit=()):
         self.calls = []
         self.command_reply = command_reply
         self.replies = {"get_outputs": json.dumps(outputs), "get_inputs": json.dumps(inputs)}
         self.ignore, self.fail, self.once = set(ignore), set(fail), once
+        self.delay, self.unlit = delay, set(unlit)
+        self.pending, self.waited, self.went_dark = [], 0, False
 
     def __call__(self, argv):
         self.calls.append(list(argv))
@@ -90,8 +96,25 @@ class FakeSway:
                     if self.once:
                         triggers.difference_update(hit)
                     return reply
-            self.apply(argv[4], list(words))
+            self.pending.append((argv[4], list(words)))
         return self.command_reply
+
+    def sleep(self, seconds):
+        """El temporizador de Sway (10 ms) solo vence si el CLI espera."""
+        if seconds >= 0.01 and self.pending:
+            self.waited += 1
+            if self.waited >= self.delay:
+                self.settle()
+
+    def settle(self):
+        """Aplica a la vez todos los cambios pendientes."""
+        if not self.pending:
+            return
+        for name, words in self.pending:
+            self.apply(name, list(words))
+        self.pending, self.waited = [], 0
+        if not any(item["active"] and item["power"] for item in self.state().values()):
+            self.went_dark = True
 
     def apply(self, name, words):
         outputs = json.loads(self.replies["get_outputs"])
@@ -99,17 +122,27 @@ class FakeSway:
         while words:
             word = words.pop(0)
             if word == "disable":
-                output.update(active=False, rect={"x": 0, "y": 0, "width": 0, "height": 0})
+                output.update(active=False, power=False, rect={"x": 0, "y": 0, "width": 0, "height": 0})
                 for key in ("scale", "transform", "current_mode"):
                     output.pop(key, None)
             elif word == "enable":
-                output["active"] = True
+                output.update(active=True, power=name not in self.unlit)
                 output.setdefault("scale", 1.0)
                 output.setdefault("transform", "normal")
                 output.setdefault("current_mode", output["modes"][0])
             elif word == "mode":
                 text = words.pop(0)
-                output["current_mode"] = next(m for m in output["modes"] if CLI.format_mode(m) == text)
+                if text == "--custom":
+                    size, _, hertz = words.pop(0).removesuffix("Hz").partition("@")
+                    width, height = map(int, size.split("x"))
+                    output["current_mode"] = {"width": width, "height": height,
+                                              "refresh": round(float(hertz or 0) * 1000)}
+                    continue
+                # Sin --custom, Sway elige el anunciado más parecido o el preferido.
+                size = text.partition("@")[0]
+                similar = [m for m in output["modes"] if f"{m['width']}x{m['height']}" == size]
+                exact = [m for m in similar if CLI.format_mode(m) == text]
+                output["current_mode"] = (exact + similar + output["modes"])[0]
             elif word == "scale":
                 output["scale"] = round(float(words.pop(0)) * 120) / 120
             elif word == "transform":
@@ -130,8 +163,13 @@ class FakeSway:
 
 def run_main(argv, executor):
     out = StringIO()
-    with patch.object(CLI.os, "geteuid", return_value=1000), patch.object(CLI.time, "sleep"):
+    sleep = getattr(executor, "sleep", None)
+    with patch.object(CLI.os, "geteuid", return_value=1000), \
+            patch.object(CLI.time, "sleep", side_effect=sleep):
         code = CLI.main(argv, executor=executor, stdout=out)
+    if sleep:
+        # Lo que el CLI no haya esperado, Sway lo aplica igualmente después.
+        executor.settle()
     return code, json.loads(out.getvalue())
 
 
@@ -181,6 +219,11 @@ class ManifestTests(unittest.TestCase):
         # Cerrar el panel durante la cuenta atrás también restaura el modo anterior.
         self.assertIn("startDetached", (ROOT / "shell/core/ScriptProcess.qml").read_text())
         self.assertIn("pendingMode !== null", re.search(r"property bool busy:.*", panel).group(0))
+        # El CLI solo acepta modos anunciados: desde uno personalizado no se podría volver.
+        self.assertIn("return (output.modes ?? []).includes(confirmedModes[output.name] ?? output.mode);", panel)
+        self.assertIn('if (busy || mode === "" || output.mode === "" || mode === output.mode || !revertible(output))',
+                      panel)
+        self.assertIn("&& panel.revertible(entry.modelData)", panel)
 
     def test_reads_on_open_and_on_sway_events_without_polling(self):
         panel = (MODULE_DIR / "Panel.qml").read_text()
@@ -659,11 +702,11 @@ class ParserTests(unittest.TestCase):
     def test_outputs_include_disabled_ones_with_position_rotation_and_identity(self):
         outputs = CLI.parse_outputs(OUTPUTS)
         self.assertEqual(outputs[1], {
-            "name": "HDMI-A-1", "make": "Dell", "model": "U2720Q", "serial": "AB12", "active": True,
+            "name": "HDMI-A-1", "make": "Dell", "model": "U2720Q", "serial": "AB12", "active": True, "power": True,
             "mode": "3840x2160", "scale": 1.5, "x": -1440, "y": 120, "transform": "90",
             "modes": ["3840x2160"]})
         self.assertEqual(outputs[2], {
-            "name": "DP-9", "make": "X", "model": "Y", "serial": "Z1", "active": False,
+            "name": "DP-9", "make": "X", "model": "Y", "serial": "Z1", "active": False, "power": False,
             "mode": "", "scale": None, "x": None, "y": None, "transform": "",
             "modes": ["1920x1080@60Hz"]})
 
@@ -679,6 +722,12 @@ class ParserTests(unittest.TestCase):
         self.assertEqual({key: off[key] for key in ("active", "mode", "scale", "x", "y", "transform")},
                          {"active": False, "mode": "", "scale": None, "x": None, "y": None, "transform": ""})
         self.assertEqual(CLI.parse_outputs([dict(OUTPUTS[0], serial=7)])[0]["serial"], "")
+
+    def test_outputs_report_whether_they_show_an_image(self):
+        for item, power in ((OUTPUTS[0], True), (dict(OUTPUTS[0], power=True), True),
+                            (dict(OUTPUTS[0], power=False), False), (dict(OUTPUTS[2], power=True), False)):
+            with self.subTest(item=item["name"], power=item.get("power")):
+                self.assertIs(CLI.parse_outputs([item])[0]["power"], power)
 
     def test_outputs_reject_non_list(self):
         with self.assertRaises(CLI.DisplayError) as caught:
@@ -883,7 +932,7 @@ class WriteTests(unittest.TestCase):
         sway = FakeSway(outputs=[OUTPUTS[0], OUTPUTS[2]], ignore={"enable"})
         argv = layout({"name": "eDP-1", "active": False}, {"name": "DP-9", "active": True})
         code, result = run_main(argv, sway)
-        self.assertEqual((code, result["error"]), (1, "display.error_last_output"))
+        self.assertEqual((code, result["error"]), (1, "display.error_not_applied"))
         self.assertNotIn(["output", "eDP-1", "disable"], self.words(sway))
         self.assertTrue(sway.state()["eDP-1"]["active"])
 
@@ -938,20 +987,91 @@ class WriteTests(unittest.TestCase):
         self.assertEqual(len(sway.calls) - len(sway.commands), 1 + CLI.VERIFY_ATTEMPTS)
 
     def test_verification_waits_for_a_delayed_change(self):
-        sway = FakeSway()
-        real, pending = sway.apply, []
-        sway.apply = lambda name, words: pending.append((name, words))
-
-        def delayed(argv):
-            reply = sway(argv)
-            # La primera lectura tras el comando aún muestra el estado anterior.
-            if "-t" in argv and pending and len(sway.calls) > 3:
-                real(*pending.pop())
-            return reply
-
-        self.assertEqual(run_main(["transform", "eDP-1", "270"], delayed), (0, {"ok": True}))
+        # La primera lectura tras el comando aún muestra el estado anterior.
+        sway = FakeSway(delay=2)
+        self.assertEqual(run_main(["transform", "eDP-1", "270"], sway), (0, {"ok": True}))
         self.assertEqual(len(sway.commands), 1)
         self.assertEqual(sway.state()["eDP-1"]["transform"], "270")
+
+    def disabled(self, sway):
+        return [words[1] for words in self.words(sway) if "disable" in words]
+
+    def test_no_output_is_disabled_until_the_new_one_is_active(self):
+        sway = FakeSway(ignore={"enable"})
+        before = sway.state()
+        argv = layout({"name": "eDP-1", "active": False}, {"name": "HDMI-A-1", "active": False},
+                      {"name": "DP-9", "active": True})
+        self.assertEqual(run_main(argv, sway), (1, {"ok": False, "error": "display.error_not_applied"}))
+        self.assertNotIn("eDP-1", self.disabled(sway))
+        self.assertNotIn("HDMI-A-1", self.disabled(sway))
+        self.assertFalse(sway.went_dark)
+        self.assertEqual(sway.state(), before)
+
+    def test_outputs_that_will_be_turned_off_do_not_count_as_on(self):
+        # La nueva se enciende sin imagen: apagar las otras dos dejaría todo a oscuras.
+        sway = FakeSway(unlit={"DP-9"})
+        argv = layout({"name": "eDP-1", "active": False}, {"name": "HDMI-A-1", "active": False},
+                      {"name": "DP-9", "active": True})
+        self.assertEqual(run_main(argv, sway), (1, {"ok": False, "error": "display.error_last_output"}))
+        self.assertNotIn("eDP-1", self.disabled(sway))
+        self.assertNotIn("HDMI-A-1", self.disabled(sway))
+        self.assertFalse(sway.went_dark)
+
+    def test_the_restore_is_checked_after_sway_applies_it(self):
+        # La restauración de eDP-1 no surte efecto, pero justo al enviarla aún se lee lo anterior.
+        sway = FakeSway(ignore={"normal"}, fail={"7"})
+        argv = layout({"name": "eDP-1", "transform": "180"}, {"name": "HDMI-A-1", "x": 7, "y": 7})
+        self.assertEqual(run_main(argv, sway), (1, {"ok": False, "error": "display.error_restore"}))
+        self.assertEqual(sway.state()["eDP-1"]["transform"], "180")
+
+    def test_restoring_keeps_a_custom_mode(self):
+        custom = {"width": 1920, "height": 1080, "refresh": 75000}
+        for options, key in (({"ignore": {"90"}}, "display.error_not_applied"),
+                             ({"fail": {"90"}}, "display.error_swaymsg")):
+            with self.subTest(key=key):
+                sway = FakeSway(outputs=[dict(OUTPUTS[0], current_mode=custom), OUTPUTS[1]],
+                                **{name: set(words) for name, words in options.items()})
+                before = sway.state()
+                self.assertEqual(run_main(["transform", "eDP-1", "90"], sway), (1, {"ok": False, "error": key}))
+                self.assertEqual(sway.state(), before)
+                self.assertIn(["mode", "--custom", "1920x1080@75Hz"], [words[3:6] for words in self.words(sway)])
+
+    def test_an_advertised_mode_is_restored_without_custom(self):
+        # Aunque el modo actual quede fuera de los que se muestran en la lista acotada.
+        modes = [{"width": 1000 + index, "height": 700, "refresh": 60000} for index in range(CLI.MAX_MODES + 1)]
+        sway = FakeSway(outputs=[dict(OUTPUTS[0], modes=modes, current_mode=modes[-1]), OUTPUTS[1]], ignore={"90"})
+        code, result = run_main(["transform", "eDP-1", "90"], sway)
+        self.assertEqual((code, result["error"]), (1, "display.error_not_applied"))
+        restored = [words for words in self.words(sway) if words[1] == "eDP-1"][-1]
+        self.assertEqual(restored[2:4], ["enable", "mode"])
+        self.assertNotIn("--custom", restored)
+
+    def test_a_powered_off_output_does_not_count_as_on(self):
+        outputs = [dict(OUTPUTS[0], power=False), OUTPUTS[1]]
+        for argv in (["disable", "HDMI-A-1"],
+                     layout({"name": "eDP-1", "scale": 1.25}, {"name": "HDMI-A-1", "active": False})):
+            with self.subTest(argv=argv):
+                sway = FakeSway(outputs=outputs)
+                self.assertEqual(run_main(argv, sway), (1, {"ok": False, "error": "display.error_last_output"}))
+                self.assertEqual(sway.commands, [])
+        # La que no tiene imagen sí puede apagarse: queda la otra.
+        sway = FakeSway(outputs=outputs)
+        self.assertEqual(run_main(["disable", "eDP-1"], sway), (0, {"ok": True}))
+        self.assertFalse(sway.went_dark)
+
+    def test_an_output_that_loses_power_before_the_disable_does_not_count(self):
+        sway = FakeSway()
+        real = CLI.plan_layout
+
+        def plan_then_power_off(entries, before):
+            plan = real(entries, before)
+            sway.replies["get_outputs"] = json.dumps([OUTPUTS[0], dict(OUTPUTS[1], power=False), OUTPUTS[2]])
+            return plan
+
+        with patch.object(CLI, "plan_layout", side_effect=plan_then_power_off):
+            code, result = run_main(["disable", "eDP-1"], sway)
+        self.assertEqual((code, result["error"]), (1, "display.error_last_output"))
+        self.assertNotIn("eDP-1", self.disabled(sway))
 
     def test_invalid_write_arguments_never_reach_sway_commands(self):
         entry = {"name": "eDP-1", "scale": 1}
