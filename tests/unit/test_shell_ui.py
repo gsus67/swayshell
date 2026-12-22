@@ -907,9 +907,8 @@ ShellRoot {
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML
-                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
-                text=True, capture_output=True, timeout=15,
+            result = run_in_group(
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env, timeout=15,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
