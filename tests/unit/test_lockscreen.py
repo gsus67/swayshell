@@ -728,5 +728,199 @@ ShellRoot {
             self.assertFalse(any("wrong-pass" in arg for arg in bad_data["argv"]))
 
 
+FAKE_PROCESS_QML = """
+import QtQuick
+
+QtObject {
+    id: process
+
+    property bool running: false
+    property var command: []
+    property bool stdinEnabled: false
+    property var processId: 0
+    property QtObject stdout
+
+    signal started()
+    signal exited(int code, int status)
+
+    onRunningChanged: if (running) Spawned.add(process, command)
+
+    function finish(code) {
+        started();
+        running = false;
+        exited(code, 0);
+    }
+}
+"""
+
+FAKE_SPAWNED_QML = """
+pragma Singleton
+import QtQuick
+import Quickshell
+
+Singleton {
+    property var list: []
+    function add(process, command) { list.push({process: process, command: command.join(" ")}); }
+}
+"""
+
+FAKE_SESSION_LOCK_QML = """
+import QtQuick
+
+QtObject {
+    property bool locked: false
+    property bool secure: false
+}
+"""
+
+LOCK_TOOLS_PROBE_QML = """
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    property var screen: null
+    property var steps: []
+    property int rejected: 0
+
+    Component {
+        id: factory
+        LockScreen {
+            onLockRejected: root.rejected++
+        }
+    }
+
+    function matching(part) { return Spawned.list.filter(entry => entry.command.indexOf(part) !== -1); }
+    function probes() { return matching("/usr/bin/test "); }
+    function fallbacks() { return matching("lock-fallback").length; }
+    function last(part) { const found = matching(part); return found[found.length - 1].process; }
+    function check(condition, message) {
+        if (condition)
+            return true;
+        console.error("LOCKPROBE_FAILED:", message);
+        Qt.exit(1);
+        return false;
+    }
+    function fresh() {
+        if (screen)
+            screen.destroy();
+        Spawned.list.length = 0;
+        rejected = 0;
+        screen = factory.createObject(root);
+    }
+
+    Component.onCompleted: {
+        steps = [
+            // Arrancar no ejecuta ninguna comprobación.
+            () => { fresh(); },
+            () => check(probes().length === 0, "tools probed at startup"),
+            // El primer bloqueo comprueba antes de bloquear; repetirlo no sondea de nuevo.
+            () => { screen.lock(); screen.lock(); },
+            () => check(probes().length === 2, "each tool must be probed once")
+                && check(!screen.isLocked() && screen.lockPending, "locked before the tools were checked"),
+            () => { last("systemd-run").finish(0); },
+            () => check(!screen.isLocked(), "locked with the helper still unchecked"),
+            () => { last("unix_chkpwd").finish(0); },
+            () => check(screen.isLocked(), "present tools must lock")
+                && check(rejected === 0 && fallbacks() === 0, "unexpected fallback"),
+            // Sin unix_chkpwd nunca se bloquea y se recurre una sola vez al respaldo.
+            () => { fresh(); },
+            () => { screen.lock(); screen.lock(); },
+            // Un lock() entre las dos rutas del ayudante no reinicia el sondeo.
+            () => { last("systemd-run").finish(0); last("unix_chkpwd").finish(1); screen.lock(); },
+            () => check(matching("/usr/bin/unix_chkpwd").length === 1
+                    && matching("/usr/sbin/unix_chkpwd").length === 1, "helper probe restarted"),
+            () => { last("unix_chkpwd").finish(1); },
+            () => check(!screen.isLocked() && !screen.lockPending, "locked without unix_chkpwd")
+                && check(rejected === 1 && fallbacks() === 1, "missing helper must fall back once"),
+            // Ya comprobado: el siguiente intento recurre al respaldo sin volver a sondear.
+            () => { last("lock-fallback").finish(0); Spawned.list.length = 0; screen.lock(); },
+            () => check(!screen.isLocked() && probes().length === 0, "known missing tools probed again")
+                && check(fallbacks() === 1, "known missing tools must fall back"),
+            // Sin systemd-run no se espera al ayudante, y su respuesta tardía no bloquea.
+            () => { fresh(); },
+            () => { screen.lock(); },
+            () => { last("systemd-run").finish(1); },
+            () => check(rejected === 1 && fallbacks() === 1, "missing systemd-run must fall back"),
+            () => { last("unix_chkpwd").finish(0); },
+            () => check(!screen.isLocked() && !screen.lockPending, "late probe locked without systemd-run")
+                && check(rejected === 1 && fallbacks() === 1, "late probe repeated the fallback"),
+            () => { console.log("LOCKPROBE_QML_OK"); Qt.quit(); },
+        ];
+        stepper.start();
+    }
+
+    Timer {
+        id: stepper
+        interval: 20
+        repeat: true
+        onTriggered: {
+            const step = root.steps.shift();
+            if (!step || step() === false)
+                stop();
+        }
+    }
+}
+"""
+
+
+@unittest.skipUnless(QS, "quickshell requerido para probar LockScreen")
+class LockToolsProbeQmlTests(unittest.TestCase):
+    def test_tools_are_probed_on_first_lock_and_never_at_startup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            core = base / "shell/core"
+            core.mkdir(parents=True)
+            for source in (ROOT / "shell/core").iterdir():
+                if source.name not in ("LockScreen.qml", "qmldir"):
+                    (core / source.name).symlink_to(source)
+            (base / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (base / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+
+            # La lógica real de LockScreen con procesos y bloqueo de sesión simulados.
+            screen = (ROOT / "shell/core/LockScreen.qml").read_text(encoding="utf-8")
+            screen = screen[:screen.index("        surface: Component {")] + "    }\n}\n"
+            screen = screen.replace("import Quickshell.Wayland\n", "")
+            screen = screen.replace("WlSessionLock {", "FakeSessionLock {")
+            screen = re.sub(r"\bProcess \{", "FakeProcess {", screen)
+            (core / "LockScreen.qml").write_text(screen, encoding="utf-8")
+
+            qmldir = (ROOT / "shell/core/qmldir").read_text(encoding="utf-8")
+            qmldir += (
+                "FakeProcess 1.0 FakeProcess.qml\n"
+                "FakeSessionLock 1.0 FakeSessionLock.qml\n"
+                "singleton Spawned 1.0 Spawned.qml\n"
+            )
+            (core / "qmldir").write_text(qmldir, encoding="utf-8")
+            (core / "FakeProcess.qml").write_text(FAKE_PROCESS_QML, encoding="utf-8")
+            (core / "FakeSessionLock.qml").write_text(FAKE_SESSION_LOCK_QML, encoding="utf-8")
+            (core / "Spawned.qml").write_text(FAKE_SPAWNED_QML, encoding="utf-8")
+            (base / "shell/shell.qml").write_text(LOCK_TOOLS_PROBE_QML, encoding="utf-8")
+
+            env = {
+                **os.environ,
+                "QT_QPA_PLATFORM": "offscreen",
+                "QT_QPA_PLATFORMTHEME": "generic",
+                "QT_QUICK_BACKEND": "software",
+                "XDG_RUNTIME_DIR": directory,
+                "XDG_CACHE_HOME": directory,
+                "XDG_CONFIG_HOME": directory,
+                "XDG_STATE_HOME": directory,
+            }
+            env.pop("WAYLAND_DISPLAY", None)
+            env.pop("SWAYSOCK", None)
+            result = run_in_group(
+                [QS, "-p", str(base / "shell/shell.qml"), "--no-color"],
+                env=env, timeout=15,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn("LOCKPROBE_QML_OK", output)
+            for err in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign", "Cannot assign"):
+                self.assertNotIn(err, output)
+
+
 if __name__ == "__main__":
     unittest.main()

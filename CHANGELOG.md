@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El bloqueo de pantalla ya no sondea al arrancar (#247).** El shell ejecutaba al iniciarse
+  una comprobación de `systemd-run` y `unix_chkpwd`; ahora la hace en el primer bloqueo. Ese
+  bloqueo espera la respuesta antes de tomar la sesión: si falta alguna herramienta, recurre
+  a `swaylock` en lugar de dejar una pantalla nativa que no se podría desbloquear.
 - **Seguridad: accesibilidad y pulido de las ventanas de SELinux y cortafuegos (refs #150).**
   Las opciones elegidas, los botones repetidos, los campos no válidos (que ahora explican el
   motivo) y los grupos de opciones tienen nombre o estado accesible, y los títulos son

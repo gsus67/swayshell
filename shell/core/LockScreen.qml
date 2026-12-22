@@ -27,6 +27,7 @@ Scope {
     property bool authStarting: false
     property bool authTimedOut: false
     property bool lockPending: false
+    property bool lockAwaitingTools: false
     property bool unlocking: false
     property string pendingLockMarker: ""
     readonly property alias locked: sessionLock.locked
@@ -89,10 +90,12 @@ Scope {
 
     Component.onCompleted: {
         refreshWallpaper();
-        probeAuthTools();
         probeUsername();
         checkLockRecovery();
     }
+
+    onSystemdRunCheckedChanged: continueLock()
+    onHelperCheckedChanged: continueLock()
 
     Component.onDestruction: {
         cooldownTimer.stop();
@@ -116,11 +119,9 @@ Scope {
             systemdRunProbe.command = ["/usr/bin/test", "-x", LockAuth.SYSTEMD_RUN_PATH];
             systemdRunProbe.running = true;
         }
-        if (!helperChecked && !helperProbe.running) {
-            helperPath = "";
-            helperProbeIndex = 0;
+        // Con el índice avanzado, la siguiente ruta ya está en camino.
+        if (!helperChecked && !helperProbe.running && helperProbeIndex === 0)
             startNextHelperProbe();
-        }
     }
 
     function startNextHelperProbe(): void {
@@ -169,6 +170,7 @@ Scope {
     }
 
     function triggerFallbackLock(): void {
+        lockAwaitingTools = false;
         lockPending = false;
         lockVerifyTimer.stop();
         lockRejected();
@@ -189,13 +191,26 @@ Scope {
             refocusRequested();
             return;
         }
+        lockPending = true;
+        lockAwaitingTools = true;
+        if (!systemdRunChecked || !helperChecked)
+            probeAuthTools();
+        continueLock();
+    }
+
+    // Sin las herramientas de autenticación el bloqueo nativo no se podría
+    // deshacer: la primera vez espera a comprobarlas antes de bloquear.
+    function continueLock(): void {
+        if (!lockAwaitingTools)
+            return;
         if (LockAuth.authToolsMissing(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath)) {
             errorKey = "lock.auth_unavailable";
             triggerFallbackLock();
             return;
         }
         if (!systemdRunChecked || !helperChecked)
-            probeAuthTools();
+            return;
+        lockAwaitingTools = false;
         const screens = Quickshell.screens;
         activeScreenName = focusedOutput || (screens.length > 0 ? screens[0].name : "");
         errorKey = "";
@@ -205,7 +220,6 @@ Scope {
         authTimeout.stop();
         LockAuth.clear();
         unlocking = false;
-        lockPending = true;
         sessionLock.locked = true;
         if (sessionLock.secure) {
             lockPending = false;
@@ -258,9 +272,7 @@ Scope {
             clearInputsRequested();
             return;
         }
-        const effectiveHelper = helperPath || (!helperChecked ? LockAuth.UNIX_CHKPWD_PATHS[0] : "");
-        const runnerReady = systemdRunAvailable || !systemdRunChecked;
-        const command = runnerReady ? LockAuth.buildCommand(effectiveHelper, currentUsername) : null;
+        const command = systemdRunAvailable ? LockAuth.buildCommand(helperPath, currentUsername) : null;
         if (!command) {
             failAuthStart();
             return;

@@ -214,9 +214,12 @@ reducida y ligeramente oscurecido, y muestra la caja de contraseña con el tema
 (`Theme.panelBackground`, `Theme.surfaceGlass`, borde y tipografía) y foco solo en
 la pantalla activa. El shell conserva `NoNewPrivileges=yes`; la clave se verifica
 en un ayudante aparte de una unidad transitoria del gestor de usuario
-(`systemd-run --user --pipe --quiet --collect --wait -- <unix_chkpwd> <usuario> nullok`,
+(`systemd-run --user --pipe --quiet --collect --wait -- <unix_chkpwd> <usuario> nonull`,
 buscando `unix_chkpwd` en `/usr/bin` y `/usr/sbin`); este diseño cubre solo cuentas
-locales (`pam_unix`). `IpcHandler` expone `lock()` e `isLocked()` (activo solo
+locales (`pam_unix`). Al arrancar el shell no se comprueba ninguna de las dos
+herramientas: se hace en el primer bloqueo, que espera la respuesta antes de tomar
+`WlSessionLock` y, si falta alguna, recurre a `swaylock` sin bloquear de forma
+nativa. `IpcHandler` expone `lock()` e `isLocked()` (activo solo
 cuando el compositor confirma el bloqueo) en el destino `swayshell`. Cuando se
 usa el backend nativo, los puntos de entrada comprueban `isLocked()` tras un
 breve retardo y recurren a `swaylock` cuando el
