@@ -17,6 +17,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   propias. Si una guardada como apagada deja el equipo sin ninguna encendida al cargar la
   configuración, `swayshellctl display-rescue` las enciende. El panel todavía no ofrece
   guardar.
+- **Red: los datos IPv6 ya no se cortan en los detalles de conexión (#223).** `nmcli` solo
+  escapa los `:` en la salida tabular; `device show` y `connection show` de un perfil usan el
+  modo multilínea, y ahí cada línea se separa únicamente por el primer `:`. Sin IPv4, la
+  rejilla del panel muestra completas la dirección y la puerta de enlace IPv6; el `ping`
+  local sigue siendo solo IPv4. Si un perfil guarda algún servidor DNS que el panel no puede
+  editar (por ejemplo, `dns+tls://…`), no marca ninguna opción ni ofrece una lista parcial.
 - **Pruebas: ya no esperan Enter ni leen del terminal (refs #211, #234).** La ejecución de
   las pruebas pone su entrada en `/dev/null`, suelta el terminal de control y hace fallar un
   `input()` sin sustituir, así que tampoco `scripts/install.sh` lanzado por ellas puede

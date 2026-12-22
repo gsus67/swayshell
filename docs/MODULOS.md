@@ -1339,9 +1339,13 @@ ausencia del plugin QML no impida arrancar la barra.
 `Process` de nmcli con lista de argumentos, entorno de salida `LC_ALL=C`,
 un tiempo límite de 15 segundos y un máximo conservador de 128 KiB sumando stdout
 y stderr. No muestra ni registra stderr ni respuestas de activación. Las
-consultas usan `nmcli --terse --escape yes`; el parser `NetworkModel.js`
-respeta los escapes de dos puntos y barras invertidas y descarta filas
-malformadas. Los nombres se muestran con `Theme.plainText` y texto plano.
+consultas usan `nmcli --terse --escape yes`. En la salida tabular, el parser
+`NetworkModel.js` respeta los escapes de dos puntos y barras invertidas y
+descarta filas malformadas; `device show` y `connection show` de un perfil usan
+el modo multilínea, sin escapes, y cada línea se separa por el primer `:`. Si un
+perfil guarda algún servidor DNS que no sea una dirección IPv4 simple, el panel
+no marca ninguna opción de DNS ni muestra una lista parcial. Los nombres se
+muestran con `Theme.plainText` y texto plano.
 
 El widget distingue Ethernet, Wi-Fi por intensidad y desconexión. La cabecera
 del panel muestra el SSID cuando está disponible, el estado de la conexión y
@@ -1349,8 +1353,9 @@ los controles para abrir el QR, medir la conexión, buscar redes y conmutar la
 radio Wi-Fi. En equipos solo con Ethernet, la primera vista es Cableado.
 NetworkManager se consulta cada 60 segundos sin forzar escaneos.
 
-La rejilla usa IPv4 y puerta de enlace de la interfaz activa de la pestaña,
-con la otra conexión activa como respaldo. Toma los contadores de la interfaz
+La rejilla muestra la dirección y la puerta de enlace de la interfaz activa de
+la pestaña, con la otra conexión activa como respaldo: las IPv4 o, si faltan,
+las IPv6. El `ping` local usa solo la puerta de enlace IPv4. Toma los contadores de la interfaz
 de `/proc/net/dev` y calcula las tasas a partir de dos muestras. Mientras el
 panel está abierto y hay puerta de enlace, lanza un `ping` periódico de un
 paquete cada dos segundos contra la puerta de enlace sin solapar sondas y
