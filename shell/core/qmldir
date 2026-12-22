@@ -45,6 +45,7 @@ LocalRunner 1.0 LocalRunner.qml
 SysfsService 1.0 SysfsService.qml
 PowerProfilesService 1.0 PowerProfilesService.qml
 BluetoothService 1.0 BluetoothService.qml
+BluetoothView 1.0 BluetoothView.qml
 NightlightService 1.0 NightlightService.qml
 PowerService 1.0 PowerService.qml
 WallpaperService 1.0 WallpaperService.qml

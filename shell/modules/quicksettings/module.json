@@ -6,7 +6,7 @@
   "widget": "Widget.qml",
   "panel": "Panel.qml",
   "packages": {
-    "optional": ["NetworkManager", "bluez", "brightnessctl", "wlsunset", "gammastep"]
+    "optional": ["NetworkManager", "bluez", "brightnessctl", "wlsunset", "gammastep", "python3-gobject-base"]
   },
   "network": true,
   "defaultEnabled": false,

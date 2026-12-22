@@ -9,6 +9,8 @@ Row {
     property bool active: false
     property bool canConfirm: false
     property int buttonHeight: Theme.rowHeight
+    // What is being confirmed; announced with «Cancel», which takes the keyboard when the prompt opens.
+    property string question: ""
     readonly property Item focusedButton: confirmButton.focus ? confirmButton : cancelButton
     readonly property bool settling: exitGuard.running
     signal canceled()
@@ -33,6 +35,7 @@ Row {
     ConfirmationButton {
         id: cancelButton
         label: I18n.t("common.cancel")
+        description: row.question === "" ? "" : label + ". " + row.question
         other: confirmButton
         onClicked: if (row.active) row.canceled()
     }

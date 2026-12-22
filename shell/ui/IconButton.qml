@@ -19,6 +19,8 @@ Rectangle {
     property bool checked: false
     property bool urgent: false
     property bool interactive: true
+    // For actions that move the keyboard elsewhere: a held key must not fire the next one.
+    property bool ignoreAutoRepeat: false
     // A label or indicator that is never a control (it has no action at all).
     property bool staticDisplay: false
     // Bar-sized control (height derived from bar.height); panels keep the roomy 28 px size.
@@ -169,6 +171,11 @@ Rectangle {
         onTapped: button.clicked()
     }
 
+    function pressKey(event: var): void {
+        if (interactive && !(ignoreAutoRepeat && event.isAutoRepeat))
+            clicked();
+    }
+
     // Space, Return and the keypad Enter activate. They are handled in `pressed`, which runs only for a
     // key that no specific handler has taken: an instance that declares a handler for one of those
     // keys (onSpacePressed, onReturnPressed, onEnterPressed) replaces this one for that key, and one
@@ -177,7 +184,6 @@ Rectangle {
         if (event.key !== Qt.Key_Space && event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter)
             return;
         event.accepted = true;
-        if (interactive)
-            clicked();
+        pressKey(event);
     }
 }
