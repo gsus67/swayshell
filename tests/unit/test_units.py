@@ -189,11 +189,14 @@ class UnitTests(unittest.TestCase):
                 self.assertEqual(self.installed(), OLD)
 
     def test_a_failing_undo_is_reported_and_keeps_the_first_error(self):
-        self.failing = "daemon-reload"
+        self.failing = ("daemon-reload", f"restart {AGENT}")
         with self.assertRaisesRegex(ConfigError, "restart failed"):
             self.run_refresh(ConfigError("restart failed"))
         # Both the step before the block and the undo say what failed.
         self.assertEqual(self.errors.count("systemctl --user daemon-reload failed. no bus"), 2)
+        self.assertIn(f"systemctl --user restart {AGENT} failed. no bus", self.errors)
+        # A failed reload of the undo does not leave the agent stopped.
+        self.assertEqual(self.calls[-3:], ["daemon-reload", f"reset-failed {AGENT}", f"restart {AGENT}"])
         self.assertEqual(self.installed(), OLD)
 
     def test_an_interrupted_systemctl_step_does_not_go_on_to_the_main_unit(self):
@@ -383,6 +386,35 @@ class UnitTests(unittest.TestCase):
             self.assertGreater(run.call_args.kwargs["timeout"], slowest)
             shell_update.run_cli(cli, [str(cli), "apply"], "error")
             self.assertEqual(run.call_args.kwargs["timeout"], 120)
+
+    def test_a_write_failure_still_runs_the_block_before_it_is_reported(self):
+        replace = units.replace
+        forward = ["daemon-reload", f"try-restart {AGENT}"]
+        undo = ["daemon-reload", f"reset-failed {AGENT}", f"restart {AGENT}"]
+        # The agent goes first: when it fails nothing was replaced and there is nothing to undo.
+        for failing, calls in ((AGENT, forward), (MAIN, [f"is-active --quiet {AGENT}", *forward, *undo])):
+            with self.subTest(failing=failing):
+                def fail(path, data, mode, failing=failing):
+                    if path.name == failing and data == NEW[failing]:
+                        raise OSError("no space left")
+                    replace(path, data, mode)
+
+                ran = []
+                self.calls.clear()
+                with patch.object(units, "replace", side_effect=fail), redirect_stdout(io.StringIO()), \
+                        self.assertRaisesRegex(ConfigError, "Could not update the user units"):
+                    with units.refreshed(self.checkout):
+                        ran.append(list(self.calls))
+                # The caller restarts the main unit after the reload and the agent.
+                self.assertEqual(ran, [calls[:calls.index(f"try-restart {AGENT}") + 1]])
+                self.assertEqual(self.calls, calls)
+                self.assertEqual(self.installed(), OLD)
+
+    def test_a_write_failure_is_reported_even_if_the_block_fails_too(self):
+        with patch.object(units, "replace", side_effect=OSError("read-only")), \
+                self.assertRaisesRegex(ConfigError, "restart failed"):
+            self.run_refresh(ConfigError("restart failed"))
+        self.assertIn("Could not update the user units", self.errors)
 
     def test_write_failure_undoes_what_was_already_replaced(self):
         replace = units.replace

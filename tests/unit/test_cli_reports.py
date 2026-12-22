@@ -184,6 +184,16 @@ class CliReportTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.assertFalse((self.root / "config").exists())
 
+    def test_update_and_rollback_as_root_are_refused_before_touching_anything(self):
+        for args in (("update",), ("update", "--yes"), ("update", "--rollback", "--yes")):
+            with self.subTest(args=args), patch("os.geteuid", return_value=0):
+                code, output = self.run_cli(*args)
+                self.assertEqual(code, 1)
+                self.assertIn("como root", output)
+                self.assertEqual(self.calls, [])
+                # Nothing is created: neither the state lock nor the configuration.
+                self.assertEqual(list(self.root.iterdir()), [])
+
     def test_a_second_signal_during_a_restart_does_not_cut_the_undo_short(self):
         steps = []
 

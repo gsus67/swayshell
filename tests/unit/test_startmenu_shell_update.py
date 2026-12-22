@@ -1195,6 +1195,47 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), previous)
         self.assertEqual(installed.read_bytes(), self.OLD_UNIT)
 
+    def test_a_real_signal_right_as_the_recovery_starts_does_not_skip_the_restore(self):
+        source, installed, _systemctl = self.unit_checkout()
+        previous = self.git(self.clone, "rev-parse", "HEAD")
+        self.publish_unit(source, installed, code=4)
+        guard = shell_update.recovery_guard
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signum=signum):
+                entries, unguarded = [], []
+
+                def signalled(signum=signum, entries=entries):
+                    entries.append(True)
+                    if len(entries) == 1:
+                        # Delivered before any signal is ignored.
+                        os.kill(os.getpid(), signum)
+                    return guard()
+
+                # Stands for the default action, which would end the process without restoring.
+                handler = signal.signal(signum, lambda *_args, seen=unguarded: seen.append(True))
+                try:
+                    with patch.object(shell_update, "recovery_guard", side_effect=signalled):
+                        status, output, _ = self.run_update("y")
+                finally:
+                    signal.signal(signum, handler)
+                self.assertEqual(unguarded, [], output)
+                self.assertEqual(status, 1, output)
+                self.assertIn("restored", output)
+                self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), previous)
+                self.assertEqual(installed.read_bytes(), self.OLD_UNIT)
+
+    def test_update_and_rollback_as_root_are_refused_by_every_entry_point(self):
+        self.newer_version()
+        self.calls.clear()
+        for flags in (["--yes"], ["--rollback", "--yes"]):
+            with self.subTest(flags=flags), using_language("en"), patch("os.geteuid", return_value=0), \
+                    patch("sys.stdout", new=io.StringIO()) as output:
+                self.assertEqual(shell_update.main([str(self.clone), *flags]), 1)
+                self.assertIn("as root", output.getvalue())
+        self.assertEqual(self.calls, [])
+        self.assertFalse((self.root / "state").exists())
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+
     def test_a_systemctl_failure_while_restoring_keeps_the_restored_unit(self):
         source, installed, systemctl = self.unit_checkout()
         previous = self.git(self.clone, "rev-parse", "HEAD")

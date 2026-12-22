@@ -524,8 +524,9 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
     if locate(path) != repo or checkout_state(repo) != state:
         raise UpdateError("startmenu.shell_update_changed")
     checkpoint = save_checkpoint(repo, current, directory)
-    try:
-        with update_signal_guard():
+    # The recovery stays inside: outside, termination would end the process before it restores.
+    with update_signal_guard():
+        try:
             run_git(merge, error="startmenu.shell_update_merge_failed")
             run_cli(cli, apply, "startmenu.shell_update_apply_failed")
             health_check(repo)
@@ -536,19 +537,19 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
             except (UpdateError, OSError, ConfigError):
                 print(t("install.default_app_failed", name="Proton"), file=sys.stderr)
             run_cli(cli, restart, "startmenu.shell_update_restart_failed")
-    except (UpdateError, OSError, ConfigError, KeyboardInterrupt):
-        try:
+        except (UpdateError, OSError, ConfigError, KeyboardInterrupt):
             try:
-                with recovery_guard():
-                    restore_version(repo, checkpoint, directory, restart)
-            except KeyboardInterrupt:
-                # A signal cut in before the guard was up: under it none can interrupt.
-                with recovery_guard():
-                    restore_version(repo, checkpoint, directory, restart)
-        except (UpdateError, OSError, ConfigError) as exc:
-            raise UpdateError("startmenu.shell_update_recovery_failed") from exc
-        print(t("startmenu.shell_update_restored"))
-        raise
+                try:
+                    with recovery_guard():
+                        restore_version(repo, checkpoint, directory, restart)
+                except KeyboardInterrupt:
+                    # A signal cut in before the guard was up: under it none can interrupt.
+                    with recovery_guard():
+                        restore_version(repo, checkpoint, directory, restart)
+            except (UpdateError, OSError, ConfigError) as exc:
+                raise UpdateError("startmenu.shell_update_recovery_failed") from exc
+            print(t("startmenu.shell_update_restored"))
+            raise
     print(t("startmenu.shell_update_done"))
     return 0
 
@@ -597,6 +598,9 @@ def run_cli(cli, command, error):
 
 def update(path, *, on_success=None, assume_yes=False, channel=None, rollback=False):
     try:
+        if os.geteuid() == 0:
+            # As root the checkout, its state and the user units would end up owned by root.
+            raise UpdateError("cli.module_as_root")
         with update_lock() as directory:
             if rollback:
                 result = rollback_checkout(path, directory, assume_yes=assume_yes)

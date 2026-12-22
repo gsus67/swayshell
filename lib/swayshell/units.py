@@ -201,34 +201,38 @@ def revert(state):
                 replace(path, previous, stat.S_IMODE(path.stat().st_mode))
             except OSError:
                 print(t("cli.units_revert_failed", unit=directory / name), file=sys.stderr)
+        # Each step on its own: a failed reload must not leave the agent stopped.
         try:
             systemctl("daemon-reload")
-            for name in state.changed:
-                if name != MAIN_UNIT:
-                    # A version that failed to start may have hit the start limit. systemd refuses
-                    # this for a unit it has not loaded, which has nothing to reset.
-                    with suppress(ConfigError):
-                        systemctl("reset-failed", name)
-                    # After that try-restart would leave stopped a unit that had been running.
-                    systemctl("restart" if name in state.running else "try-restart", name)
         except ConfigError as error:
             print(error, file=sys.stderr)
+        for name in state.changed:
+            if name != MAIN_UNIT:
+                # A version that failed to start may have hit the start limit. systemd refuses
+                # this for a unit it has not loaded, which has nothing to reset.
+                with suppress(ConfigError):
+                    systemctl("reset-failed", name)
+                # After that try-restart would leave stopped a unit that had been running.
+                try:
+                    systemctl("restart" if name in state.running else "try-restart", name)
+                except ConfigError as error:
+                    print(error, file=sys.stderr)
 
 
 @contextmanager
 def refreshed(root):
     """Refresh the installed units, reload systemd and restart the agent.
 
-    The main unit is left for the caller to restart inside the block, which runs even when
-    systemctl fails before it: that failure is raised afterwards. If anything fails, the previous
-    units come back.
+    The main unit is left for the caller to restart inside the block, which runs even when a unit
+    cannot be written or systemctl fails before it: that failure is raised afterwards. If anything
+    fails, the previous units come back.
     """
     state, failures = Refresh(), []
     try:
         try:
             refresh(root, state)
-        except OSError as error:
-            raise ConfigError(t("cli.units_refresh_failed", path=unit_dir())) from error
+        except OSError:
+            failures.append(t("cli.units_refresh_failed", path=unit_dir()))
         report_kept(state)
         if state.installed:
             state.running = [name for name in state.agents if name in state.changed and active(name)]

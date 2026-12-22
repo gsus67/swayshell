@@ -39,6 +39,8 @@ sin pregunta para automatizaciones.
 
 ## Estado, salud y recuperación
 
+`update` y `update --rollback` se rechazan como root antes de tocar nada.
+
 Un `flock` exclusivo en `$XDG_STATE_HOME/swayshell/update.lock` impide ejecutar
 simultáneamente actualizaciones y restauraciones del mismo usuario. Sin esa
 variable se usa `~/.local/state/swayshell`. El bloqueo se libera al terminar,
@@ -75,10 +77,11 @@ ejecuta `systemctl --user daemon-reload`, reinicia el agente polkit si estaba ac
 del checkout; una enmascarada no se toca) y después la barra.
 No se puede ejecutar como root ni instala unidades que falten. Si la unidad está
 modificada, no la toca y muestra un aviso con la ruta del archivo nuevo; si es un
-enlace o está enmascarada, el aviso lo dice. Si falla la recarga o el agente, la barra
-se reinicia igualmente y el fallo se informa al final. Ante cualquier fallo se
-devuelven las unidades anteriores, y el agente que estaba activo vuelve a arrancar,
-sin que una segunda señal lo interrumpa.
+enlace o está enmascarada, el aviso lo dice. Si no se puede escribir una unidad o falla
+la recarga o el agente, la barra se reinicia igualmente y el fallo se informa al final.
+Ante cualquier fallo se devuelven las unidades anteriores, y el agente que estaba activo
+vuelve a arrancar, sin que una segunda señal lo interrumpa; al deshacer se intentan todos
+los pasos aunque alguno falle.
 
 Al restaurar una versión, automáticamente o con `update --rollback`, las unidades
 vuelven con ella, también cuando el actualizador en ejecución es anterior a las que
