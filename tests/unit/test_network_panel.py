@@ -10,6 +10,26 @@ ROOT = Path(__file__).resolve().parents[2]
 NODE = shutil.which("node")
 QS = shutil.which("quickshell") or shutil.which("qs")
 UUID = "aabbccdd-1111-2222-3333-444444444444"
+# "nmcli --terse --escape yes ... device show" prints in multiline mode, where values are
+# never escaped ("--escape" only applies to terse tabular output).
+DEVICE_SHOW = "\n".join([
+    "GENERAL.DEVICE:wlan0",
+    "IP4.ADDRESS[1]:192.168.1.20/24",
+    "IP4.GATEWAY:192.168.1.1",
+    "IP4.ROUTE[1]:dst = 192.168.1.0/24, nh = 0.0.0.0, mt = 600",
+    "IP4.DNS[1]:192.168.1.1",
+    "IP6.ADDRESS[1]:2001:db8::20/64",
+    "IP6.ADDRESS[2]:fe80::a8bb:ccff:fedd:eeff/64",
+    "IP6.GATEWAY:fe80::1",
+    "IP6.ROUTE[1]:dst = fe80::/64, nh = ::, mt = 1024",
+    "IP6.DNS[1]:2001:db8::53",
+    "IP6.DNS[2]:fe80::1",
+    "",
+    "GENERAL.DEVICE:eth0",
+    "IP4.GATEWAY:",
+    "IP6.ADDRESS[1]:fe80::2/64",
+    "IP6.GATEWAY:",
+]) + "\n"
 
 
 @unittest.skipUnless(NODE, "node requerido para probar NetworkModel.js")
@@ -77,6 +97,32 @@ class NetworkPanelModelTests(unittest.TestCase):
                 fields = f"ipv4.method:auto\nipv4.dns:{addresses}\nipv4.ignore-auto-dns:"
                 self.assertEqual(self.call("profileIpv4", fields + "yes")["dnsMode"], mode)
                 self.assertEqual(self.call("profileIpv4", fields + "no")["dnsMode"], "custom")
+
+    def test_connection_details_keep_ipv4_and_unescaped_ipv6_values(self):
+        devices = [{"name": name, "type": kind, "state": "connected", "connection": "c:" + name}
+                   for name, kind in (("wlan0", "wifi"), ("eth0", "ethernet"))]
+        self.assertEqual(self.call("connectionDetails", DEVICE_SHOW, devices), [
+            {"name": "wlan0", "connection": "c:wlan0", "type": "wifi",
+             "address": ["192.168.1.20/24", "2001:db8::20/64", "fe80::a8bb:ccff:fedd:eeff/64"],
+             "gateway": ["192.168.1.1", "fe80::1"],
+             "dns": ["192.168.1.1", "2001:db8::53", "fe80::1"]},
+            {"name": "eth0", "connection": "c:eth0", "type": "ethernet",
+             "address": ["fe80::2/64"], "gateway": [], "dns": []},
+        ])
+
+    def test_multiline_properties_split_only_at_the_first_colon(self):
+        text = ("GENERAL.HWADDR:AA:BB:CC:DD:EE:FF\nGENERAL.CONNECTION:cafe: floor\\west\\:\n"
+                "IP6.GATEWAY:\n\nno separator\n:no key\nIP4.GATEWAY:bad\x00value\n")
+        self.assertEqual(self.call("properties", text), [
+            ["GENERAL.HWADDR", "AA:BB:CC:DD:EE:FF"],
+            ["GENERAL.CONNECTION", "cafe: floor\\west\\:"],
+            ["IP6.GATEWAY", ""],
+        ])
+
+    def test_saved_profile_dns_with_colons_keeps_the_ipv4_servers(self):
+        profile = self.call("profileIpv4", "ipv4.method:auto\nipv4.dns:9.9.9.9,dns+tls://1.1.1.1:853\n"
+                            "ipv4.ignore-auto-dns:yes\n")
+        self.assertEqual((profile["dns"], profile["dnsMode"]), ("9.9.9.9", "custom"))
 
     def test_traffic_rates_use_elapsed_time_and_reset_when_counters_wrap(self):
         line = "  enp1s0: 4200 10 0 0 0 0 0 0 2200 12 0 0 0 0 0 0\n"
@@ -721,7 +767,8 @@ else:
         print("wlan0:wifi:" + ("disconnected:" if connection == "--" else "connected:") + connection)
     elif args == ["--fields", "GENERAL.DEVICE,IP4,IP6", "device", "show"]:
         print("GENERAL.DEVICE:wlan0\nIP4.ADDRESS[1]:192.168.1.20/24\nIP4.GATEWAY:192.168.1.1"
-              "\nIP4.DNS[1]:192.168.1.1\nIP6.ADDRESS[1]:fe80\\:01\\:\\:20/64")
+              "\nIP4.DNS[1]:192.168.1.1\nIP6.ADDRESS[1]:fe80::20/64\nIP6.GATEWAY:fe80::1"
+              "\nIP6.DNS[1]:2001:db8::53")
     elif args == ["--fields", "NAME,UUID,TYPE", "connection", "show"]:
         print(f"client:{client_id}:802-11-wireless")
     elif args[:2] == ["--fields", "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.ignore-auto-dns"]:

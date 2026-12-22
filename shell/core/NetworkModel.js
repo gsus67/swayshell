@@ -1,4 +1,4 @@
-// nmcli --terse --escape yes escapes both ':' and '\\'. Reject malformed rows.
+// In terse tabular mode, nmcli --escape yes escapes both ':' and '\\'. Reject malformed rows.
 function fields(line) {
     const result = [];
     let field = "";
@@ -23,6 +23,14 @@ function rows(text, count) {
     return text.split("\n").filter(line => line.length > 0).map(fields)
         .filter(row => row !== null && row.length === count
                 && row.every(value => !/[\x00-\x1f\x7f]/.test(value)));
+}
+
+// Multiline mode (the default of "device show" and "connection show <profile>") prints one
+// "property:value" per line and never escapes the value: only the first ':' separates.
+function properties(text) {
+    return text.split("\n").filter(line => line.indexOf(":") > 0)
+        .map(line => [line.slice(0, line.indexOf(":")), line.slice(line.indexOf(":") + 1)])
+        .filter(row => row.every(value => !/[\x00-\x1f\x7f]/.test(value)));
 }
 
 function networks(text) {
@@ -62,7 +70,7 @@ function devices(text) {
 function connectionDetails(text, devices) {
     const details = [];
     let current = null;
-    for (const [key, value] of rows(text, 2)) {
+    for (const [key, value] of properties(text)) {
         if (key === "GENERAL.DEVICE") {
             const device = devices.find(item => item.name === value
                 && ["wifi", "ethernet"].includes(item.type) && item.state.startsWith("connected"));
@@ -196,7 +204,7 @@ function sameActiveLink(before, after) {
 
 function profileIpv4(text) {
     const fields = Object.create(null);
-    for (const [name, value] of rows(text, 2))
+    for (const [name, value] of properties(text))
         fields[name] = value;
     const dns = (fields["ipv4.dns"] || "").split(/[\s,;]+/).filter(validIpv4);
     const address = (fields["ipv4.addresses"] || "").split(",")[0].trim();

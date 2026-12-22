@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Red: los datos IPv6 ya no se cortan en los detalles de conexión (#223).** `nmcli` solo
+  escapa los `:` en la salida tabular; `device show` y `connection show` de un perfil usan el
+  modo multilínea, y ahí cada línea se separa únicamente por el primer `:`. La dirección, la
+  puerta de enlace y el DNS IPv6 se muestran completos, y un DNS guardado que contenga `:`
+  ya no hace que se descarte el resto de la lista de servidores.
 - **Un solo botón para red, volumen y batería en Eleven y CrystalShell (#222).** La barra
   ya no repite los módulos sueltos cuyo icono muestra Ajustes rápidos, y vuelven al cambiar
   de tema. Sus paneles siguen disponibles desde sus atajos y órdenes, y Ajustes rápidos
