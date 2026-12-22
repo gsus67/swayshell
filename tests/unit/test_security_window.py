@@ -6,12 +6,14 @@ from pathlib import Path
 import re
 import runpy
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import run_in_group  # noqa: E402
+
 QS = shutil.which("quickshell") or shutil.which("qs")
 CORE = ROOT / "shell/core"
 
@@ -3068,10 +3070,7 @@ class QuickshellCase(unittest.TestCase):
                 "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory,
             }
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved quickshell and local test fixture
-                [QS, "-p", str(shell / "shell.qml"), "--no-color"],
-                env=env, text=True, capture_output=True, timeout=timeout,
-            )
+            result = run_in_group([QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env, timeout=timeout)
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
             self.assertIn(marker, output)

@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -10,6 +11,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 NODE = shutil.which("node")
 QS = shutil.which("quickshell") or shutil.which("qs")
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import run_in_group
 UUID = "aabbccdd-1111-2222-3333-444444444444"
 
 
@@ -481,9 +484,9 @@ class NetworkServiceTests(unittest.TestCase):
             environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                            "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
             environment.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
-                capture_output=True, text=True, timeout=10,
+                timeout=10,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -612,9 +615,8 @@ class NetworkServiceTests(unittest.TestCase):
         environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                        "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
         environment.pop("WAYLAND_DISPLAY", None)
-        result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
-            [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
-            capture_output=True, text=True, timeout=20,
+        result = run_in_group(
+            [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment, timeout=20,
         )
         return root, result
 
@@ -648,9 +650,8 @@ class NetworkServiceTests(unittest.TestCase):
             environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                            "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
             environment.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
-                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
-                capture_output=True, text=True, timeout=15,
+            result = run_in_group(
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment, timeout=15,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -683,9 +684,8 @@ class NetworkServiceTests(unittest.TestCase):
                                "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory,
                                "XDG_CACHE_HOME": directory}
                 environment.pop("WAYLAND_DISPLAY", None)
-                result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
-                    [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
-                    capture_output=True, text=True, timeout=15,
+                result = run_in_group(
+                    [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment, timeout=15,
                 )
                 output = result.stdout + result.stderr
                 self.assertEqual(result.returncode, 0, output)
@@ -719,9 +719,9 @@ class NetworkServiceTests(unittest.TestCase):
             environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                            "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
             environment.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
-                capture_output=True, text=True, timeout=10,
+                timeout=10,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -754,9 +754,9 @@ class NetworkServiceTests(unittest.TestCase):
             environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                            "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
             environment.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
-                capture_output=True, text=True, timeout=10,
+                timeout=10,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -787,9 +787,9 @@ class NetworkServiceTests(unittest.TestCase):
             environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                            "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
             environment.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
-                capture_output=True, text=True, timeout=10,
+                timeout=10,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -822,9 +822,9 @@ class NetworkServiceTests(unittest.TestCase):
             environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                            "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
             environment.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
-                capture_output=True, text=True, timeout=10,
+                timeout=10,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -845,9 +845,9 @@ class NetworkServiceTests(unittest.TestCase):
             environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                            "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
             environment.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
-                capture_output=True, text=True, timeout=10,
+                timeout=10,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -868,9 +868,9 @@ class NetworkServiceTests(unittest.TestCase):
             environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                            "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
             environment.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
-                capture_output=True, text=True, timeout=10,
+                timeout=10,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
