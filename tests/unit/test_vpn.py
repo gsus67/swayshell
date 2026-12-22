@@ -1362,7 +1362,7 @@ FIND}
         self.assertEqual(remote, ["vpn.invalid_file", False])
         # A rejected file leaves what was typed; only an accepted one replaces it.
         self.assertEqual(rejected, [["vpn.invalid_file", True]] * 4 + [["", False]])
-        self.assertEqual(filled, [False, False, "/tmp/other.conf"])  # noqa: S108 - text typed in the field, never written
+        self.assertEqual(filled, [False, False, "/tmp/other.conf"])  # noqa: S108 - path filled in by the file picker, never opened
         # Choosing a file only fills the field, which stays open until the import is asked for.
         self.assertEqual(accepted, ["", False, True, True])
         self.assertEqual(calls, ["list", "import /tmp/Mi VPN 100% #1?/wg0.conf"])
