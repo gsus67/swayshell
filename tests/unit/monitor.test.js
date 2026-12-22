@@ -90,7 +90,7 @@ function gpuRunner() {
     // lifecycle and discovery are covered separately in test_monitor.py.
     const matches = [...source.matchAll(/^    function (\w+)\((.*?)\): \w+ \{([\s\S]*?)^    \}/gm)];
     assert.deepEqual(matches.map(match => match[1]),
-        ['refresh', 'nvidiaChecked', 'collect', 'complete', 'abort']);
+        ['refresh', 'configure', 'collect', 'complete', 'abort']);
     const methods = matches.map(match => 'function ' + match[1] + '(' + match[2].replace(/:\s*\w+/g, '') + ') {' + match[3] + '}').join('\n');
     const state = {Model: model, generation: 0, nvidiaEnabled: false, pending: false, failed: false, output: '', remaining: 0,
         settings: {interval: 1}, nextAttempt: 0, retryDelay: 30000, now: 1000000,
@@ -104,24 +104,48 @@ function gpuRunner() {
     state.reply = (code, text) => {
         state.collect(text, true); state.process.running = false; state.complete(code);
     };
+    // What the QML change handler does when the module settings are applied.
+    state.declare = value => { state.nvidiaEnabled = value; state.configure(); };
     return state;
 }
 
-test('NVIDIA is not launched before the probe or when the executable is absent', () => {
+test('NVIDIA is not launched unless the module settings declare it', () => {
     const state = gpuRunner();
-    state.refresh();
-    assert.equal(state.process.running, false);
-    state.nvidiaChecked(1);
     for (let i = 0; i < 5; i++) state.refresh();
-    assert.equal(state.generation, 6); // sysfs sampling continues
+    assert.equal(state.generation, 5); // sysfs sampling continues
+    state.declare(false);
     assert.equal(state.process.running, false);
     assert.equal(state.deadline.running, false);
     assert.equal(state.pending, false);
 });
 
+test('withdrawing NVIDIA drops its readings and an in-flight reply without backoff', () => {
+    const state = gpuRunner();
+    state.declare(true); state.reply(0, '43, 1024, 8192, 61');
+    state.advance(5000); state.refresh();
+    state.declare(false);
+    assert.deepEqual(plain(state.nvidiaCards), []);
+    state.reply(0, '43, 1024, 8192, 61');
+    assert.deepEqual(plain(state.nvidiaCards), []);
+    assert.equal(state.pending, false);
+    assert.equal(state.retryDelay, 30000);
+    state.declare(true);
+    assert.equal(state.process.running, true);
+});
+
+test('declaring NVIDIA again retries at once instead of waiting out the backoff', () => {
+    const state = gpuRunner();
+    state.declare(true); state.reply(1, '');
+    state.advance(30000); state.refresh(); state.reply(1, '');
+    state.declare(false);
+    state.declare(true);
+    assert.equal(state.process.running, true);
+    assert.equal(state.retryDelay, 30000);
+});
+
 test('shared NVIDIA runner serializes, samples at >=5 seconds and retries failures with capped backoff', () => {
     const state = gpuRunner();
-    state.nvidiaChecked(0); state.collect('43, 1024, 8192, ', true);
+    state.declare(true); state.collect('43, 1024, 8192, ', true);
     state.refresh();
     assert.equal(state.pending, true);
     assert.equal(state.output, '43, 1024, 8192, ');
@@ -155,7 +179,7 @@ test('shared NVIDIA runner serializes, samples at >=5 seconds and retries failur
 test('NVIDIA timeout, stderr budget, and start failure defer retries without overlapping processes', () => {
     for (const failure of ['timeout', 'overflow', 'start']) {
         const state = gpuRunner();
-        state.nvidiaChecked(0);
+        state.declare(true);
         state.collect('43, 1024, 8192, ', true);
         if (failure === 'overflow') state.collect('x'.repeat(5000), false);
         else {
@@ -186,7 +210,7 @@ test('NVIDIA respects longer configured intervals and retries malformed success 
     for (const interval of [1, 2, 5, 10]) {
         const state = gpuRunner();
         state.settings.interval = interval;
-        state.nvidiaChecked(0); state.reply(0, '10, 1, 2, 50');
+        state.declare(true); state.reply(0, '10, 1, 2, 50');
         const minimum = Math.max(5, interval) * 1000;
         state.advance(minimum - 1); state.refresh();
         assert.equal(state.process.running, false);

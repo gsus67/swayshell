@@ -638,10 +638,18 @@ Por ejemplo:
 {"modules": {"cpu": {"enabled": true, "settings": {"interval": 3}}}}
 ```
 
-El esquema del manifiesto usa la validación habitual de ajustes enteros
-(`config.py` y resolución del manifiesto); booleanos, cadenas y valores fuera
-de rango dejan el módulo afectado con error. Después de editar, ejecuta
-`bin/swayshellctl apply`.
+`gpu` acepta además `nvidia`: booleano, con defecto `false`. Declara que el
+equipo tiene una GPU NVIDIA con `/usr/bin/nvidia-smi` y que quieres sus
+lecturas; swayshell no ejecuta nada para averiguarlo. Actívalo con:
+
+```sh
+bin/swayshellctl apply --setting gpu nvidia true
+```
+
+El esquema del manifiesto usa la validación habitual de ajustes
+(`config.py` y resolución del manifiesto): un tipo distinto del declarado o un
+valor fuera de rango dejan el módulo afectado con error. Después de editar,
+ejecuta `bin/swayshellctl apply`.
 
 - `cpu`: la barra muestra el icono y el porcentaje total por diferencia entre
   muestras de `/proc/stat`, sin contar guest dos veces. El panel muestra cada núcleo y la carga de 1, 5 y
@@ -653,19 +661,26 @@ de rango dejan el módulo afectado con error. Después de editar, ejecuta
   detalla la RAM usada y total en GiB. Calcula el uso como `MemTotal - MemAvailable`.
   El panel añade disponible, libre, buffers, caché y swap usada/total. Lee
   `/proc/meminfo`; una swap total de cero significa que no hay swap.
-- `gpu`: NVIDIA usa un único `Process` compartido con argumentos fijos:
+- `gpu`: solo con `nvidia: true`, NVIDIA usa un único `Process` compartido con
+  argumentos fijos:
   `/usr/bin/nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits`.
   Limita stdout y stderr a un presupuesto conservador de 16 KiB, descarta
   stderr, cierra stdin y cancela a los 1,5 segundos. No solapa consultas.
-  Comprueba una vez que el ejecutable existe. Un fallo, un tiempo de espera agotado o una salida
+  No comprueba antes que el ejecutable exista. Un fallo (también que falte
+  `nvidia-smi`), un tiempo de espera agotado o una salida
   inválida retrasa el siguiente intento 30, 60, 120, 240 y como máximo 300
-  segundos; un éxito reinicia ese backoff. No registra un WARN por muestra.
-  Consultar NVIDIA puede despertar una dGPU. Se aplica un mínimo global de
+  segundos; un éxito, o volver a declarar `nvidia`, reinicia ese backoff. No
+  registra un WARN por muestra.
+  Sin `nvidia: true` nunca se ejecuta `nvidia-smi`, tampoco al arrancar, y un
+  equipo cuya única GPU sea NVIDIA oculta el módulo si el controlador no expone
+  `gpu_busy_percent`.
+  Consultar NVIDIA puede despertar una dGPU, y muestrearla puede impedir que se
+  suspenda. Se aplica un mínimo global de
   5 segundos entre lanzamientos, incluso con sysfs disponible y ajustes de
   1–4 segundos; sysfs conserva el intervalo configurado. Esta es la política
   mínima de consumo, independiente de la visibilidad del widget o panel.
   El servicio solo existe mientras el módulo GPU está habilitado.
-  Si NVIDIA no da lecturas válidas, busca `gpu_busy_percent` bajo
+  Si NVIDIA no está declarada o no da lecturas válidas, busca `gpu_busy_percent` bajo
   `/sys/class/drm/cardN/device` (AMD/Intel cuando el controlador lo expone).
   Solo crea lectores para nombres `^card[0-9]+$` con directorio `device/`;
   excluye conectores como `card0-HDMI-A-1`. Lee

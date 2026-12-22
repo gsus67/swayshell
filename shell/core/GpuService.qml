@@ -12,7 +12,8 @@ Item {
     property double nextAttempt: 0
     property int retryDelay: 30000
     property var nvidiaCards: []
-    property bool nvidiaEnabled: false
+    // Declared in the module settings: nothing is executed to find out what is installed.
+    readonly property bool nvidiaEnabled: settings.nvidia === true
     property bool pending: false
     property bool failed: false
     property string output: ""
@@ -44,9 +45,14 @@ Item {
         deadline.restart();
         process.running = true;
     }
-    function nvidiaChecked(code: int): void {
-        nvidiaEnabled = code === 0;
-        if (nvidiaEnabled) refresh();
+    function configure(): void {
+        if (!nvidiaEnabled) {
+            nvidiaCards = [];
+            return;
+        }
+        nextAttempt = 0;
+        retryDelay = 30000;
+        refresh();
     }
     function collect(data: string, stdout: bool): void {
         if (!pending || failed) return;
@@ -57,8 +63,9 @@ Item {
     function complete(code: int): void {
         if (!pending) return;
         deadline.stop();
-        nvidiaCards = !failed && code === 0 ? Model.nvidia(output) : [];
-        if (!nvidiaCards.length) {
+        // The declaration can be withdrawn while a query is in flight.
+        nvidiaCards = nvidiaEnabled && !failed && code === 0 ? Model.nvidia(output) : [];
+        if (nvidiaEnabled && !nvidiaCards.length) {
             nextAttempt = Date.now() + retryDelay;
             retryDelay = Math.min(300000, retryDelay * 2);
         } else {
@@ -74,6 +81,7 @@ Item {
         if (process.running && Number(process.processId) > 0) process.signal(9);
         else { process.running = false; complete(-1); }
     }
+    onNvidiaEnabledChanged: configure()
     Component.onCompleted: refresh()
     Component.onDestruction: {
         if (process.running && Number(process.processId) > 0) process.signal(9);
@@ -85,13 +93,6 @@ Item {
         onTriggered: service.refresh()
     }
     Timer { id: deadline; interval: 1500; onTriggered: service.abort() }
-    // Probe once per service lifetime; absent NVIDIA tools must never be launched.
-    Process {
-        command: ["/usr/bin/test", "-x", "/usr/bin/nvidia-smi"]
-        running: true
-        stdinEnabled: false
-        onExited: (code, status) => service.nvidiaChecked(status === 0 ? code : -1)
-    }
     Process {
         id: process
         command: ["/usr/bin/nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",

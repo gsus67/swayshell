@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **GPU: NVIDIA se declara en los ajustes, sin sondear al arrancar (#248).** El módulo `gpu`
+  ya no ejecuta `test -x` ni `nvidia-smi` para averiguar qué hay instalado, algo que podía
+  despertar la GPU dedicada. **Si usas las lecturas de NVIDIA, actívalas** con
+  `bin/swayshellctl apply --setting gpu nvidia true`; el ajuste `nvidia` viene desactivado.
+  Las lecturas de `gpu_busy_percent` de `/sys/class/drm` no cambian.
 - **Seguridad: accesibilidad y pulido de las ventanas de SELinux y cortafuegos (refs #150).**
   Las opciones elegidas, los botones repetidos, los campos no válidos (que ahora explican el
   motivo) y los grupos de opciones tienen nombre o estado accesible, y los títulos son

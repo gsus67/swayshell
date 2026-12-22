@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -125,8 +126,7 @@ ShellRoot {
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
-            if not os.access("/usr/bin/nvidia-smi", os.X_OK):
-                self.assertNotIn("Process failed to start", output)
+            self.assertNotIn("Process failed to start", output)
             for error in ("ReferenceError", "TypeError", "Binding loop", "is not a type", "Cannot assign", "Failed to load"):
                 self.assertNotIn(error, output)
             payload = next(line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line)
@@ -250,8 +250,6 @@ import qs.core
 ShellRoot {
     GpuService {
         id: gpu; settings: ({interval: 1}); drmDirectory: DIRECTORY
-        // Disable NVIDIA in this sysfs-only test, including on NVIDIA hosts.
-        onNvidiaEnabledChanged: if (nvidiaEnabled) nvidiaEnabled = false
     }
     Timer {
         interval: 700; running: true
@@ -271,10 +269,86 @@ ShellRoot {
             self.assertTrue(all(row["percent"] == 25 for row in payload["cards"]))
             self.assertEqual(payload["sources"], 2)
 
-    def run_monitor_qml(self, qml):
+    def test_gpu_nvidia_is_declared_in_the_module_settings(self):
+        modules, errors = discover(ROOT / "shell/modules", official_roots=(ROOT / "shell/modules",))
+        defaults = json.loads((ROOT / "config/config.default.json").read_text())
+        for declared in (None, True, False, 1, "true"):
+            settings = {} if declared is None else {"nvidia": declared}
+            config = validate_config({"modules": {"gpu": {"enabled": True, "settings": settings}}}, defaults)
+            runtime, report = resolve(config, modules, errors, {})
+            valid = declared is None or type(declared) is bool
+            self.assertEqual("gpu" in runtime["modules"], valid, (declared, report))
+            if valid:
+                self.assertIs(runtime["modules"]["gpu"]["settings"]["nvidia"], declared is True)
+
+    def run_gpu_with_recorded_commands(self, qml):
+        """Load GpuService with every command it names replaced by one that logs its launch."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            log = root / "launched"
+            shutil.copytree(ROOT / "shell/core", root / "core")
+            (root / "drm").mkdir()
+            service = root / "core/GpuService.qml"
+            source = service.read_text(encoding="utf-8")
+            for name, body in (("test", "exit 0"), ("nvidia-smi", "echo '43, 1024, 8192, 61'")):
+                script = root / name
+                script.write_text(f"#!/bin/sh\necho {name} >> {shlex.quote(str(log))}\n{body}\n")
+                script.chmod(0o700)
+                source = source.replace(f'"/usr/bin/{name}"', json.dumps(str(script)))
+            self.assertNotIn('"/usr/', source)
+            service.write_text(source, encoding="utf-8")
+            payload = self.run_monitor_qml(qml.replace("DIRECTORY", json.dumps(str(root / "drm"))),
+                                           core=root / "core")
+            return payload, log.read_text().split() if log.exists() else []
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_gpu_runs_nothing_unless_the_settings_declare_nvidia(self):
+        for settings in ({"interval": 1}, {"interval": 1, "nvidia": False}):
+            with self.subTest(settings=settings):
+                cards, launched = self.run_gpu_with_recorded_commands('''
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    GpuService { id: gpu; settings: (SETTINGS); drmDirectory: DIRECTORY }
+    Timer {
+        interval: 1500; running: true
+        onTriggered: { console.log("RESULT " + JSON.stringify(gpu.cards)); Qt.quit(); }
+    }
+}
+'''.replace("SETTINGS", json.dumps(settings)))
+                self.assertEqual(launched, [])
+                self.assertEqual(cards, [])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_gpu_follows_the_nvidia_setting_while_running(self):
+        snapshots, launched = self.run_gpu_with_recorded_commands('''
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    id: root
+    property var settings: ({interval: 1, nvidia: true})
+    GpuService { id: gpu; settings: root.settings; drmDirectory: DIRECTORY }
+    Timer {
+        interval: 700; repeat: true; running: true
+        property var snapshots: []
+        onTriggered: {
+            snapshots.push(gpu.cards.map(card => card.percent));
+            if (snapshots.length === 1) root.settings = {interval: 1, nvidia: false};
+            else if (snapshots.length === 2) root.settings = {interval: 1, nvidia: true};
+            else { console.log("RESULT " + JSON.stringify(snapshots)); Qt.quit(); }
+        }
+    }
+}
+''')
+        self.assertEqual(snapshots, [[43], [], [43]])
+        self.assertEqual(launched, ["nvidia-smi", "nvidia-smi"])
+
+    def run_monitor_qml(self, qml, core=ROOT / "shell/core"):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "core").symlink_to(core, target_is_directory=True)
             (root / "shell.qml").write_text(qml)
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
