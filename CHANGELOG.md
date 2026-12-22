@@ -15,6 +15,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   rejilla del panel muestra completas la dirección y la puerta de enlace IPv6; el `ping`
   local sigue siendo solo IPv4. Si un perfil guarda algún servidor DNS que el panel no puede
   editar (por ejemplo, `dns+tls://…`), no marca ninguna opción ni ofrece una lista parcial.
+- **Excepciones de seguridad de ruff explicadas (#235).** Cada `noqa` de las reglas `S`
+  fuera de las pruebas que se conserva indica su motivo en la misma línea, y se quitan cinco
+  que no suprimían nada. No cambia el comportamiento.
 - **Análisis de seguridad de las pruebas (#232).** Se atienden los avisos de
   `ruff check --select S` en `tests/`: una comprobación con `assert` pasa a lanzar el error
   de forma explícita y los falsos positivos se marcan línea a línea con su motivo. El CI y
