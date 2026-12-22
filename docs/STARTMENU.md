@@ -478,15 +478,17 @@ que activan `power` explícitamente conservan el widget. El antiguo ajuste
   `https://github.com/gsus67/swayshell.git`. Git solo usa HTTPS, ignora la
   configuración global y del sistema, desactiva los hooks y rechaza
   opciones locales que puedan alterar esas garantías.
-  Compara el historial en una copia temporal. Muestra siempre el canal
-  ([stable o main](ACTUALIZACIONES.md#elegir-canal)) y, antes de pedir
-  confirmación, muestra y ejecuta el `git fetch` de esa consulta previa, que
-  descarga en la copia temporal y no en la instalada. Si hay una actualización
-  que puede aplicarse directamente, muestra la versión instalada y la
-  nueva (si hay etiquetas de versión) y los **Cambios nuevos**: el asunto de
-  cada cambio, sin identificadores de commit, sin fusiones y sin prefijos
-  técnicos como `fix:` o `feat:`. Cuando hay versiones nuevas, los agrupa por
-  versión; enumera hasta 60 e indica cuántos más quedan.
+  Compara el historial en una copia temporal. Superadas las comprobaciones de
+  la copia, muestra el canal
+  ([stable o main](ACTUALIZACIONES.md#elegir-canal)) y el `git fetch` de esa
+  consulta previa, que descarga en la copia temporal y no en la instalada. Si
+  hay una actualización que puede aplicarse directamente, antes de pedir
+  confirmación muestra la versión instalada y la nueva (cuando las etiquetas
+  de versión permiten nombrar alguna) y los **Cambios nuevos**: los asuntos de
+  los cambios, sin identificadores de commit, sin fusiones y sin prefijos
+  técnicos como `fix:` o `feat:`. Cuando hay etiquetas de versiones nuevas, los
+  agrupa por versión; enumera hasta 60 e indica cuántos más quedan. Si Git no
+  puede listarlos, lo avisa y pide la confirmación igualmente.
   Con tu confirmación, muestra los comandos principales, los que actúan sobre la
   copia instalada: descarga exactamente la revisión comparada, la aplica con
   `git merge --ff-only` y ejecuta `swayshellctl apply` y `swayshellctl restart`,
@@ -494,10 +496,15 @@ que activan `power` explícitamente conservan el widget. El antiguo ajuste
   [unidades de usuario](ACTUALIZACIONES.md#unidades-de-usuario) instaladas que no
   hayas modificado. Entre `apply` y `restart` ejecuta también, sin mostrar sus
   comandos, la comprobación de salud de la copia actualizada y
-  `exe_handler.py install`, que registra el manejador de Proton para `.exe` y
-  `.msi`. Si ya está al día, hay cambios locales, el historial
-  se ha desviado o el origen no coincide, el terminal explica el motivo.
-  Rechazar la confirmación deja intacta la copia instalada.
+  `exe_handler.py install`. Este último registra el manejador de Proton solo en
+  los tipos `.exe` y `.msi` que no tengan otra aplicación predeterminada (en
+  ninguno si lo habías quitado) y registra además su generador de miniaturas; si
+  falla, avisa y la actualización continúa. Si ya está al día, hay cambios
+  locales, el historial se ha desviado o el origen no coincide, el terminal
+  explica el motivo. Cuando la acción del menú termina bien (también si no había
+  nada que actualizar) y falta `icoutils`, ofrece instalarlo mostrando el comando
+  y pidiendo confirmación. Rechazar la confirmación de la actualización deja
+  intacta la copia instalada.
 - **Actualizar sistema** ejecuta `dnf --no-plugins upgrade` en Fedora si
   todos los repositorios habilitados con verificación de firmas usan los
   metalinks oficiales reconocidos de Fedora, incluidos los de Rawhide. La
