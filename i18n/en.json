@@ -1784,7 +1784,7 @@
   "security.invalid_shell": "Automatic login requires a valid login shell listed in /etc/shells; nologin and false are not allowed.",
   "security.failed": "Could not change automatic login. Check that the swayshell-polkit service is active. Authorization may have been cancelled, or the configuration is not owned by this shell. Existing files have been preserved.",
   "security.saved": "Setting saved. It applies on the next SDDM login.",
-  "security.probe_failed": "Could not read the automatic login state, so it is unknown whether it is enabled. Read it again or disable it.",
+  "security.probe_failed": "Could not read the automatic login state, so it is unknown whether it is enabled. Read it again. If it keeps failing, check the file /etc/sddm.conf.d/zz-swayshell-autologin.conf as administrator. If it is a link or this panel did not write it, disabling here does not remove it: if you do not want it, delete it in a terminal with: sudo rm -i /etc/sddm.conf.d/zz-swayshell-autologin.conf",
   "security.retry": "Read the state again",
   "startmenu.disks_restore_failed": "The operation failed and restoration of /etc/fstab could not be confirmed. Check the file and its backup before restarting.",
   "startmenu.disks_backup_failed": "Could not back up /etc/fstab. The file was not changed.",

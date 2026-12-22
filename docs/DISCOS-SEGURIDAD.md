@@ -78,3 +78,8 @@ activar; permite volver a leer el estado y, salvo que el programa rechace la
 cuenta, desactivar, que solo reduce el riesgo, no depende de esa lectura y sigue
 pidiendo autorización. El proceso privilegiado sigue negándose a borrar un
 archivo ajeno. Una nueva lectura retira la confirmación pendiente.
+
+Releer o desactivar no resuelve un archivo enlazado o ajeno. Revísalo como
+administrador y, si no lo quieres, bórralo con
+`sudo rm -i /etc/sddm.conf.d/zz-swayshell-autologin.conf`; en un enlace simbólico
+esto quita el enlace, no su destino.

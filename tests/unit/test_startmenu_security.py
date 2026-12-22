@@ -375,7 +375,8 @@ __SCENARIO__
 }'''.replace("__SCENARIO__", scenario))
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
-                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory,
+                   "XDG_DATA_HOME": directory}
             result = run_in_group([shutil.which("quickshell"), "-p", str(root / "shell.qml"), "--no-color"],
                                   env=env, timeout=10)
             output = result.stdout + result.stderr
@@ -593,6 +594,8 @@ __SCENARIO__
                 with self.subTest(lang=lang, key=key):
                     self.assertTrue(catalog.get(key))
             self.assertNotEqual(catalog.get("security.probe_failed"), catalog["security.failed"])
+            # Releer o desactivar no resuelve un archivo ajeno o enlazado: hay que decir cómo.
+            self.assertIn(f"sudo rm -i {security.DROPIN}", catalog["security.probe_failed"])
 
 
 if __name__ == "__main__":
