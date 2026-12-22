@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Pantallas: posición, rotación, encendido y disposición completa (parte 2, refs #214).**
+  `display_cli.py` añade `position`, `transform`, `enable`, `disable` y `apply`, y la escala
+  admite dos decimales. Cada cambio de pantalla se comprueba releyendo las salidas y, si
+  falla, se restaura el estado anterior; nunca se apaga la última pantalla con imagen.
+  También falla si otra pantalla pierde la imagen o cambia de modo sin haberlo pedido. Los
+  cambios son en vivo: no se guardan ni tienen todavía controles en el panel. El panel no
+  ofrece cambiar de modo si la pantalla usa uno que no anuncia.
 - **Un solo botón para red, volumen y batería en Eleven y CrystalShell (#222).** La barra
   ya no repite los módulos sueltos cuyo icono muestra Ajustes rápidos, y vuelven al cambiar
   de tema. Sus paneles siguen disponibles desde sus atajos y órdenes, y Ajustes rápidos
