@@ -2030,6 +2030,36 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 except KeyboardInterrupt:
                     self.fail("a signal after the answer raised")
 
+    def test_terminal_prompt_signal_between_the_check_and_sudo_lets_it_start(self):
+        """The window the program does not close: the check ahead of a command has passed and sudo
+        has not started. Raised inside Popen, the signal lands there."""
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        suggestion = "sudo dnf install firewalld && sudo systemctl enable --now firewalld"
+        # (the sudo about to start, how many start in all, exit code)
+        for late, count, code in ((2, 3, 0), (1, 2, module["INTERRUPTED"])):
+            for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+                started = []
+
+                def start(argv):
+                    if len(started) == late:
+                        signal.raise_signal(number)
+                    started.append(argv)
+                    return self.sudo_process([0])
+
+                with (
+                    self.subTest(late=late, number=number),
+                    patch("os.geteuid", return_value=1000),
+                    patch("os.path.samefile", return_value=True),
+                    patch("sys.stdin.isatty", return_value=True),
+                    patch("readline.insert_text"),
+                    patch("readline.set_startup_hook"),
+                    patch("subprocess.Popen", side_effect=start),
+                    patch("builtins.input", return_value=suggestion),
+                    patch("sys.stdout", new_callable=io.StringIO),
+                ):
+                    self.assertEqual(module["main"](["en", suggestion]), code)
+                    self.assertEqual(len(started), count)
+
     def test_terminal_prompt_ignores_a_hang_up_while_it_ends(self):
         numbers = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
         with patch("sys.argv", ["terminal_prompt.py"]), self.assertRaises(SystemExit) as ended:

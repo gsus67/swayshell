@@ -870,7 +870,10 @@ cuántos hay.
   en cualquiera de esos momentos) deja la tarjeta sin ningún aviso. Interrumpir (Ctrl+C o
   cerrar la ventana) con la orden en marcha la deja con el aviso de que la instalación
   puede haber quedado a medias, salvo que la última orden termine bien: entonces se da por
-  hecha. Tras la interrupción no empieza ninguna otra orden. Si `sudoers` no conserva la
+  hecha. Antes de cada orden el programa comprueba si ha habido una interrupción y, si la
+  hubo, no la empieza. Entre esa comprobación y el arranque de `sudo` queda un instante en el
+  que una interrupción no lo impide: `sudo` puede arrancar y, si la última orden termina bien,
+  el programa devuelve 0 y la tarjeta no avisa de nada. Si `sudoers` no conserva la
   credencial, `sudo` vuelve a pedir la clave al ejecutar la orden, y una interrupción ahí ya
   cuenta como con la orden en marcha.
 - Si la ventana se reabre mientras una lectura detenida del estado o de los booleanos aún

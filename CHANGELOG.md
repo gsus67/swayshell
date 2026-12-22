@@ -13,16 +13,19 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (#290).** Las reglas sobre `/home/<usuario>`, sobre sus carpetas y archivos ocultos (como `.ssh`
   o `.netrc`) o sobre lo que hay dentro de esas carpetas solo admiten `user_home_t`; el
   formulario, las soluciones sugeridas por las alertas y el ayudante rechazan el resto, y la
-  alerta dice por qué. La confirmación de una regla dice quién gana acceso y, con `user_home_t` sobre esas rutas, avisa
-  de que puede sustituir etiquetas más restrictivas. Una regla antigua de ese tipo se puede
-  quitar, pero no se ofrece reponerla.
-- **Ctrl+C o cerrar la ventana ya no falsean el resultado de la instalación.** En la terminal
-  que abren SELinux y el cortafuegos, interrumpir antes de que empiece la instalación no ejecuta
-  nada. A `sudo` en marcha se le espera siempre: si la última orden termina bien, se da por
-  hecha aunque la señal llegue mientras tanto, al volver de `sudo` o al cerrarse el programa;
-  tras una señal no empieza una segunda orden. Una señal para terminar el programa que llegue
-  justo antes de que la terminal se ponga a esperar la respuesta ya se atiende sin necesidad de
-  pulsar una tecla.
+  alerta dice por qué. La confirmación de una regla dice quién gana acceso y, con
+  `user_home_t` sobre esas rutas, avisa de que puede sustituir etiquetas más restrictivas. Una
+  regla antigua de ese tipo se puede quitar, pero no se ofrece reponerla.
+- **Ctrl+C o cerrar la ventana ya no falsean el resultado de la instalación (#312).** En la
+  terminal que abren SELinux y el cortafuegos, un Ctrl+C o un cierre de la ventana que el
+  programa recibe antes de su comprobación previa a una orden impiden que esa orden empiece.
+  Entre esa comprobación y el arranque de `sudo` queda un instante en el que no: `sudo` puede
+  arrancar y, si la última orden termina bien, el programa devuelve 0 y la da por hecha. A
+  `sudo` en marcha se le espera siempre: si la última orden termina bien, se da por hecha
+  aunque la señal llegue mientras tanto, al volver de `sudo` o al cerrarse el programa; tras
+  una señal anotada no pasa la comprobación ninguna otra orden. Una señal para terminar el
+  programa que llegue justo antes de que la terminal se ponga a esperar la respuesta ya se
+  atiende sin necesidad de pulsar una tecla.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con
