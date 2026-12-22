@@ -20,6 +20,9 @@ Repeater {
         // A network port also goes by its protocol: 22/tcp and 22/udp are two rows.
         if (entry.port !== undefined)
             return JSON.stringify([entry.card ?? "", entry.node ?? "", entry.port, entry.protocol ?? ""]);
+        // Two saved networks can have the same name.
+        if (entry.uuid !== undefined)
+            return JSON.stringify([entry.uuid]);
         return JSON.stringify([entry.isStream ? entry.id ?? entry.name : entry.name]);
     }
 

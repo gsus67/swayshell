@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -443,6 +444,8 @@ class NetworkPanelModelTests(unittest.TestCase):
             ("wlan0", "ñ" * 17, "12345678"),             # 34 UTF-8 bytes
             ("wlan0", "bad\tname", "12345678"),          # control character in SSID
             ("wlan0", "bad\ud800name", "12345678"),      # unpaired UTF-16 surrogate
+            ("wlan0", "--ask", "12345678"),              # nmcli would read it as an option
+            ("wlan0", "-net", "12345678"),
             ("wlan0;x", "net", "12345678"),              # interface not plain
             ("-wlan", "net", "12345678"),
             ("", "net", "12345678"),
@@ -560,6 +563,200 @@ class NetworkServiceTests(unittest.TestCase):
             self.assertEqual((root / "calls").read_text().splitlines(),
                              ["read", "modify", "client-up", "modify", "reapply", "add", "activate",
                               "qr-failure", "qr", "copy", "delete"])
+
+    def test_the_join_form_keeps_the_notices_that_name_a_temporary_profile(self):
+        leftover = ["add", "wrong-password", "delete-failed"]
+        for name, steps, flags, calls in [
+                ("cleanup fails", JOIN_LEFTOVER_STEPS.replace("LEFTOVER_ACTIVE", "false"), ["fail-delete"],
+                 leftover + ["add", "up", "autoconnect"]),
+                ("leftover connects", JOIN_LEFTOVER_STEPS.replace("LEFTOVER_ACTIVE", "true"),
+                 ["fail-delete", "list-active"], leftover),
+                ("autoconnect fails", JOIN_TEMPORARY_STEPS, ["fail-autoconnect", "list-active"],
+                 ["add", "up", "autoconnect-failed"])]:
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                root, result = self.run_form_probe(directory, JOIN_NOTICE_PROBE.replace("STEPS", steps), flags)
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 0, output)
+                for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                    self.assertNotIn(error, output)
+                self.assertEqual((root / "calls").read_text().splitlines(), calls)
+
+    def test_the_busy_notice_stays_until_the_whole_chain_of_reads_ends(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, result = self.run_form_probe(directory, JOIN_BUSY_PROBE, ["slow"])
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                self.assertNotIn(error, output)
+            self.assertFalse((root / "calls").exists(), "nothing was sent")
+
+    def test_saved_networks_past_the_row_limit_are_still_saved(self):
+        uuid = "{:08d}-1111-2222-3333-444444444444"
+        profiles = {uuid.format(100 + i): (f"saved {i}", f"saved {i}") for i in range(70)}
+        profiles[uuid.format(200)] = ("Home", "Casa ñ")
+        profiles[uuid.format(201)] = ("swayshell-join-0000000100000000", "Libre")
+        with tempfile.TemporaryDirectory() as directory:
+            root, result = self.run_form_probe(directory, JOIN_MANY_PROBE, profiles=profiles)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                self.assertNotIn(error, output)
+            self.assertEqual((root / "calls").read_text().splitlines(), ["delete"])
+
+    def test_a_missing_nmcli_ends_the_first_read_instead_of_leaving_the_service_busy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, result = self.run_form_probe(directory, JOIN_NO_NMCLI_PROBE, missing=True)
+            output = result.stdout + result.stderr
+            self.assertFalse((root / "nmcli").exists())
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                self.assertNotIn(error, output)
+
+    def test_a_join_step_that_fails_ends_with_the_reason_it_failed(self):
+        gone = "network.nmcli_unavailable"
+        # name, flags of the fake, joined, message, NetworkManager still there, calls that changed something
+        for name, flags, joined, key, available, calls in [
+                # The fake removes itself, so the next step really has no executable to start.
+                ("nmcli removed before adding", ["vanish-after-list"], False, gone, False, []),
+                ("nmcli removed before activating", ["vanish-after-add"], False, gone, False, ["add"]),
+                ("nmcli removed before saving", ["vanish-after-up"], True, gone, False, ["add", "up"]),
+                ("saving exits 8", ["autoconnect-exit-8"], True, gone, True,
+                 ["add", "up", "autoconnect-failed"]),
+                ("saving exits 127", ["autoconnect-exit-127"], True, gone, True,
+                 ["add", "up", "autoconnect-failed"]),
+                ("saving passes the output limit", ["autoconnect-flood"], True, "network.output_limit", True,
+                 ["add", "up", "autoconnect-failed"])]:
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                probe = JOIN_END_PROBE.replace("EXPECTED", json.dumps([joined, key, available]))
+                root, result = self.run_form_probe(directory, probe, flags)
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 0, output)
+                for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                    self.assertNotIn(error, output)
+                log = root / "calls"
+                self.assertEqual(log.read_text().splitlines() if log.exists() else [], calls)
+
+    def run_form_probe(self, directory, probe, flags=(), profiles=None, missing=False):
+        base = Path(directory)
+        (base / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+        (base / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+        root = base / "shell"
+        root.mkdir()
+        (root / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+        shutil.copytree(ROOT / "shell/ui", root / "ui")
+        shutil.copytree(ROOT / "shell/modules/network", root / "modules/network")
+        # Qt's test events cannot repeat a key: the service says whether this one is a repeat.
+        for relative, owner, count in [("modules/network/WifiTab.qml", "wifi", 3),
+                                       ("ui/WifiJoinForm.qml", "form", 1)]:
+            source = (root / relative).read_text()
+            self.assertEqual(source.count("event.isAutoRepeat"), count, relative)
+            (root / relative).write_text(source.replace("event.isAutoRepeat", f"{owner}.network.repeating"))
+        executable = root / "nmcli"
+        if not missing:
+            executable.write_text("#!/usr/bin/python3\n" + JOIN_PROCESS)
+            executable.chmod(0o700)
+        source = (ROOT / "shell/core/NetworkService.qml").read_text()
+        source = source.replace('"/usr/bin/nmcli"', json.dumps(str(executable)))
+        self.assertIn("    property var joining: null\n", source)
+        source = source.replace("    property var joining: null\n",
+                                "    property var joining: null\n    property bool repeating: false\n")
+        (root / "NetworkModel.js").write_text((ROOT / "shell/core/NetworkModel.js").read_text())
+        (root / "TestNetwork.qml").write_text("import qs.core\n" + source)
+        # uuid -> (profile name, SSID)
+        profiles = profiles or {"99999999-1111-2222-3333-444444444444": ("Office", "Guest")}
+        (root / "profiles.json").write_text(json.dumps({uuid: name for uuid, (name, _) in profiles.items()}))
+        (root / "ssids.json").write_text(json.dumps({uuid: ssid for uuid, (_, ssid) in profiles.items()}))
+        (root / "shell.qml").write_text(probe)
+        for flag in flags:
+            (root / flag).touch()
+        environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                       "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
+        environment.pop("WAYLAND_DISPLAY", None)
+        result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+            [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
+            capture_output=True, text=True, timeout=20,
+        )
+        return root, result
+
+    def test_joining_a_new_network_by_keyboard_sends_the_password_only_on_stdin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, result = self.run_form_probe(directory, JOIN_PROBE)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign",
+                          "Injection of parameters"):
+                self.assertNotIn(error, output)
+            argv = (root / "argv").read_text()
+            for password in ("bad pass1", "good pass1"):
+                self.assertNotIn(password, output)
+                self.assertNotIn(password, argv)
+            self.assertEqual((root / "calls").read_text().splitlines(),
+                             ["add", "wrong-password", "delete", "add", "up", "autoconnect",
+                              "add", "up", "autoconnect"])
+
+    def test_network_panel_follows_the_focus_and_shows_a_join_error_only_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (base / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            root = base / "shell"
+            root.mkdir()
+            for name in ("core", "ui", "modules"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            panel_url = (root / "modules/network/Panel.qml").as_uri()
+            (root / "shell.qml").write_text(PANEL_JOIN_PROBE.replace("PANEL_URL", json.dumps(panel_url)))
+            environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                           "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
+            environment.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
+                capture_output=True, text=True, timeout=15,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                self.assertNotIn(error, output)
+
+    def test_a_profile_added_past_the_deadline_or_by_a_destroyed_service_is_deleted(self):
+        # The fake creates the profile and then never answers: no UUID ever reaches the service.
+        for name, probe in [("deadline", JOIN_DEADLINE_PROBE), ("destroyed", JOIN_DESTROY_PROBE)]:
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory)
+                (base / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+                (base / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+                root = base / "shell"
+                root.mkdir()
+                (root / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+                executable = root / "nmcli"
+                executable.write_text("#!/usr/bin/python3\n" + JOIN_PROCESS)
+                executable.chmod(0o700)
+                (root / "hang-add").touch()
+                source = (ROOT / "shell/core/NetworkService.qml").read_text()
+                source = source.replace('"/usr/bin/nmcli"', json.dumps(str(executable)))
+                # Only the add call gets a short deadline; the others keep the real one.
+                self.assertIn("slow ? 35000 : 15000", source)
+                source = source.replace("slow ? 35000 : 15000", 'kind === "joinAdd" ? 3000 : 15000')
+                (root / "NetworkModel.js").write_text((ROOT / "shell/core/NetworkModel.js").read_text())
+                (root / "TestNetwork.qml").write_text("import qs.core\n" + source)
+                (root / "shell.qml").write_text(probe)
+                environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                               "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory,
+                               "XDG_CACHE_HOME": directory}
+                environment.pop("WAYLAND_DISPLAY", None)
+                result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+                    [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
+                    capture_output=True, text=True, timeout=15,
+                )
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 0, output)
+                for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                    self.assertNotIn(error, output)
+                # A detached delete may outlive the shell by a moment.
+                deadline = time.monotonic() + 5
+                while len((root / "calls").read_text().splitlines()) < 2 and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertEqual((root / "calls").read_text().splitlines(), ["add", "delete"])
+                self.assertEqual(json.loads((root / "profiles.json").read_text()), {})
 
     def test_ipv4_saved_updates_form_immediately_and_errors_recover(self):
         fail_uuid = "11111111-2222-3333-4444-555555555555"
@@ -823,6 +1020,9 @@ else:
               "\nIP6.DNS[1]:2001:db8::53")
     elif args == ["--fields", "NAME,UUID,TYPE", "connection", "show"]:
         print(f"client:{client_id}:802-11-wireless")
+    elif args[:2] == ["--fields", "connection.uuid,802-11-wireless.ssid"]:
+        assert args[2:] == ["connection", "show", "uuid", client_id]
+        print(f"connection.uuid:{client_id}\n802-11-wireless.ssid:client")
     elif args[:2] == ["--fields", "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.ignore-auto-dns"]:
         assert args[2:] == ["connection", "show", "uuid", client_id]
         print("ipv4.method:auto\nipv4.addresses:\nipv4.gateway:\nipv4.dns:\nipv4.ignore-auto-dns:no")
@@ -979,6 +1179,655 @@ ShellRoot {
 }
 """
 
+JOIN_PROCESS = r"""
+from pathlib import Path
+import json
+import os
+import sys
+import time
+
+root = Path(sys.argv[0]).parent
+store = root / "profiles.json"
+profiles = json.loads(store.read_text()) if store.exists() else {}
+with (root / "argv").open("a") as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+args = sys.argv[1:]
+# The shared process prefixes its global options; a detached cleanup runs the bare command.
+if args[:1] == ["--terse"]:
+    # The plain C locale would mangle network names that are not ASCII.
+    assert os.environ.get("LC_ALL") == "C.UTF-8", os.environ.get("LC_ALL")
+    args = args[7:]
+if (root / "slow").exists():
+    time.sleep(0.15)
+
+def vanish(action):
+    if (root / f"vanish-after-{action}").exists():
+        os.unlink(sys.argv[0])
+
+def called(action):
+    with (root / "calls").open("a") as log:
+        print(action, file=log)
+    vanish(action)
+
+names = root / "ssids.json"
+ssids = json.loads(names.read_text()) if names.exists() else {}
+
+def save():
+    store.write_text(json.dumps(profiles))
+    names.write_text(json.dumps(ssids))
+
+if args == ["--fields", "STATE", "general", "status"]:
+    print("connected")
+elif args == ["radio", "wifi"]:
+    print("enabled")
+elif args[-2:] == ["device", "status"]:
+    print("wlan0:wifi:disconnected:--")
+elif args == ["--fields", "NAME,UUID,TYPE", "connection", "show"]:
+    for uuid, name in profiles.items():
+        print(f"{name}:{uuid}:802-11-wireless")
+elif args[:4] == ["--fields", "connection.uuid,802-11-wireless.ssid", "connection", "show"]:
+    for uuid in args[5::2]:
+        print(f"connection.uuid:{uuid}\n802-11-wireless.ssid:{ssids[uuid]}")
+elif args[-3:] == ["connection", "show", "--active"]:
+    active = root / "active"
+    if (root / "list-active").exists() and active.exists() and args[1] == "NAME,UUID,TYPE,STATE,ACTIVE-PATH":
+        uuid = active.read_text()
+        print(f"{profiles[uuid]}:{uuid}:802-11-wireless:activated:/org/freedesktop/NetworkManager/ActiveConnection/1")
+elif args[2:5] == ["device", "wifi", "list"]:
+    print("no:Casa ñ:80:WPA2\nno:Libre:60:--\nno:Empresa:50:WPA2 802.1X\nno:--ask:40:--\nno:Guest:30:WPA2")
+    vanish("list")
+elif args[:2] == ["connection", "add"]:
+    assert args[2:4] == ["save", "no"]
+    name = args[args.index("con-name") + 1]
+    assert name.startswith("swayshell-join-")
+    (root / "ssid").write_text(args[args.index("ssid") + 1])
+    attempts = root / "attempts"
+    number = int(attempts.read_text()) + 1 if attempts.exists() else 1
+    attempts.write_text(str(number))
+    uuid = f"{number:08d}-1111-2222-3333-444444444444"
+    profiles[uuid] = name
+    ssids[uuid] = args[args.index("ssid") + 1]
+    save()
+    called("add")
+    if (root / "hang-add").exists():
+        # Created, but the UUID is never reported.
+        print("created", flush=True)
+        time.sleep(10)
+        sys.exit(1)
+    print(f"Connection '{name}' ({uuid}) successfully added.")
+elif args[:2] == ["--fields", "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.ignore-auto-dns"]:
+    assert args[2:5] == ["connection", "show", "uuid"] and args[5] in profiles
+    print("ipv4.method:auto\nipv4.addresses:\nipv4.gateway:\nipv4.dns:\nipv4.ignore-auto-dns:no")
+elif args[:3] == ["connection", "delete", "id"]:
+    found = [uuid for uuid, name in profiles.items() if name == args[3]]
+    if not found:
+        sys.exit(10)
+    for uuid in found:
+        del profiles[uuid]
+    save()
+    called("delete")
+elif args[:3] == ["connection", "up", "uuid"]:
+    assert args[3] in profiles
+    if args[4:]:
+        assert args[4:] == ["passwd-file", "/dev/stdin"]
+        if sys.stdin.read() != "802-11-wireless-security.psk:good\\040pass1\n":
+            called("wrong-password")
+            sys.exit(4)
+    (root / "active").write_text(args[3])
+    called("up")
+elif args[:3] == ["connection", "modify", "uuid"]:
+    ssid = (root / "ssid").read_text()
+    assert profiles[args[3]].startswith("swayshell-join-")
+    assert args[4:] == ["connection.id", ssid, "connection.autoconnect", "yes"]
+    if (root / "fail-autoconnect").exists():
+        called("autoconnect-failed")
+        sys.exit(1)
+    for code in (8, 127):
+        if (root / f"autoconnect-exit-{code}").exists():
+            called("autoconnect-failed")
+            sys.exit(code)
+    if (root / "autoconnect-flood").exists():
+        called("autoconnect-failed")
+        print("x" * 200000, flush=True)
+        time.sleep(10)
+        sys.exit(1)
+    profiles[args[3]] = ssid
+    save()
+    called("autoconnect")
+elif args[:3] == ["connection", "delete", "uuid"]:
+    if (root / "fail-delete").exists():
+        # With «list-active» the profile that could not be deleted ends up connected after all.
+        (root / "active").write_text(args[3])
+        called("delete-failed")
+        sys.exit(1)
+    del profiles[args[3]]
+    save()
+    called("delete")
+else:
+    raise AssertionError(args)
+"""
+
+JOIN_PROBE = """
+import QtQuick
+import QtTest
+import Quickshell
+import qs.core
+import qs.ui
+import qs.modules.network as Network
+
+ShellRoot {
+    TestNetwork { id: service; moduleEnabled: true }
+    Window {
+        visible: true
+        width: 420
+        height: 900
+        TestEvent { id: events }
+        Network.WifiTab { id: tab; width: 420; network: service }
+    }
+    function findAll(item, name, found) {
+        if (item.objectName === name) found.push(item);
+        for (const child of item.children || []) findAll(child, name, found);
+        return found;
+    }
+    function one(name) { return findAll(tab, name, [])[0]; }
+    function row(ssid) { return findAll(tab, "newNetwork", []).find(item => item.modelData.ssid === ssid); }
+    function require(condition, message) {
+        if (condition) return;
+        console.error("Join probe:", message);
+        Qt.exit(1);
+        throw new Error(message);
+    }
+    function press(key) { events.keyClick(key, Qt.NoModifier, 0); }
+    function type(text) {
+        for (const character of text) events.keyClickChar(character, Qt.NoModifier, 0);
+    }
+    Timer {
+        running: true
+        repeat: true
+        interval: 40
+        property int step: 0
+        property int waitTicks: 0
+
+        onTriggered: {
+            if (++waitTicks > 250) {
+                console.error("Join probe timed out at step", step, service.task, service.errorKey);
+                Qt.exit(1);
+                return;
+            }
+            if (service.busy || service.joining || !service.available) return;
+            switch (step) {
+            case 0: {
+                if (!row("Casa ñ")) return;
+                require(!row("Guest"), "a network saved under another profile name is not new");
+                require(row("Empresa").Accessible.description === I18n.t("network.join_unsupported"),
+                        "a screen reader hears why it cannot be chosen");
+                require(row("Casa ñ").supported && row("Libre").supported, "open and WPA2 are offered");
+                require(!row("Empresa").supported && !row("--ask").supported, "unsupported networks");
+                row("Empresa").forceActiveFocus();
+                press(Qt.Key_Return);
+                require(!one("wifiJoinPassword").visible, "enterprise opens no form");
+                row("Casa ñ").forceActiveFocus();
+                service.repeating = true;
+                for (const key of [Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space]) press(key);
+                require(!one("wifiJoinPassword").visible, "a held key opens no form");
+                service.repeating = false;
+                press(Qt.Key_Return);
+                const input = one("wifiJoinPassword").textInput;
+                require(input.activeFocus && input.echoMode === TextInput.Password, "focus on the hidden password");
+                press(Qt.Key_Return);
+                require(!service.joining, "an empty password is not sent");
+                type("bad pass1");
+                const notice = I18n.t("network.join_busy");
+                service.task = "action";
+                press(Qt.Key_Return);
+                require(!service.joining && one("wifiJoinStatus").text === notice && input.text === "bad pass1",
+                        "Enter while the service is busy says so");
+                service.task = "";
+                break;
+            }
+            case 1: {
+                const input = one("wifiJoinPassword").textInput;
+                const notice = I18n.t("network.join_busy");
+                require(one("wifiJoinStatus").text === "", "the notice goes away with the work");
+                input.forceActiveFocus();
+                service.task = "action";
+                // The button that shows the password is the stop between the field and Connect.
+                press(Qt.Key_Tab);
+                require(tab.Window.activeFocusItem.label === I18n.t("network.password_show"),
+                        "Tab reaches the show password button");
+                press(Qt.Key_Tab);
+                require(one("wifiJoinConnect").activeFocus && one("wifiJoinConnect").opacity < 1,
+                        "the dimmed button takes the focus");
+                press(Qt.Key_Space);
+                require(!service.joining && one("wifiJoinStatus").text === notice, "and it says so too");
+                service.task = "";
+                input.forceActiveFocus();
+                press(Qt.Key_Return);
+                require(service.joiningSsid === "Casa ñ" && input.text === "", "joining, field cleared");
+                require(row("Casa ñ").Accessible.description === I18n.t("network.join_connecting"),
+                        "a screen reader hears that it is connecting");
+                break;
+            }
+            case 2: {
+                const input = one("wifiJoinPassword").textInput;
+                require(service.errorKey === "network.join_wrong_password" && tab.showsJoinError, "wrong password");
+                require(service.wifiProfiles.length === 1, "no broken profile is left");
+                require(input.activeFocus && input.text === "", "the password can be typed again");
+                const status = one("wifiJoinStatus");
+                require(status.text !== "" && status.Accessible.name === status.text
+                        && status.Accessible.role === Accessible.AlertMessage, "the error is announced");
+                require(input.Accessible.description === status.text, "the error describes the field");
+                type("good pass1");
+                press(Qt.Key_Enter);
+                require(service.joiningSsid === "Casa ñ", "second attempt");
+                break;
+            }
+            case 3:
+                // The IPv4 form reads the saved profile: judge errorKey once that read is done.
+                if (row("Casa ñ") || service.needsIpv4(tab.uuid)) return;
+                require(service.wifiProfiles.length === 2 && service.errorKey === "", "saved after connecting");
+                require(!one("wifiJoinPassword").visible, "the form closes");
+                require(row("Libre"), "the other network stays");
+                row("Libre").forceActiveFocus();
+                press(Qt.Key_Space);
+                require(one("wifiJoinConnect").activeFocus && !service.joining, "an open network asks first");
+                service.repeating = true;
+                for (const key of [Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter]) press(key);
+                require(!service.joining, "the held key that opened the form does not connect");
+                service.repeating = false;
+                press(Qt.Key_Escape);
+                require(!one("wifiJoinConnect").visible && row("Libre").activeFocus, "Escape goes back to the row");
+                press(Qt.Key_Return);
+                press(Qt.Key_Tab);
+                require(one("wifiJoinCancel").activeFocus, "Tab reaches Cancel");
+                press(Qt.Key_Enter);
+                require(!one("wifiJoinCancel").visible && row("Libre").activeFocus && !service.joining, "cancel");
+                press(Qt.Key_Return);
+                press(Qt.Key_Return);
+                require(service.joiningSsid === "Libre", "open network joins");
+                break;
+            case 4:
+                if (row("Libre") || service.needsIpv4(tab.uuid)) return;
+                require(service.wifiProfiles.length === 3 && service.errorKey === "", "open network saved");
+                const saved = findAll(tab, "savedNetwork", []);
+                const other = saved.find(item => item.parent.modelData.uuid !== tab.uuid);
+                const chosen = other.parent.modelData.uuid;
+                other.forceActiveFocus();
+                press(Qt.Key_Enter);
+                require(tab.uuid === chosen, "the keypad Enter picks a saved network");
+                Qt.quit();
+                break;
+            }
+            step++;
+            waitTicks = 0;
+        }
+    }
+}
+"""
+
+# Head shared by the probes of the notices an attempt leaves behind; `STEPS` holds their switch.
+JOIN_NOTICE_PROBE = JOIN_PROBE.split("    Timer {\n")[0] + """    Timer {
+        running: true
+        repeat: true
+        interval: 40
+        property int step: 0
+        property int waitTicks: 0
+
+        onTriggered: {
+            if (++waitTicks > 200) {
+                console.error("Join probe timed out at step", step, service.task, service.errorKey);
+                Qt.exit(1);
+                return;
+            }
+            if (service.busy || service.joining || !service.available) return;
+            switch (step) {
+STEPS
+            }
+            step++;
+            waitTicks = 0;
+        }
+    }
+}
+"""
+
+# Enter arrives while a chain of real, slow reads is running.
+JOIN_BUSY_PROBE = JOIN_PROBE.split("    Timer {\n")[0] + """    Timer {
+        running: true
+        repeat: true
+        interval: 40
+        property bool sent: false
+        property int waitTicks: 0
+        property int busyTicks: 0
+
+        onTriggered: {
+            if (++waitTicks > 250) {
+                console.error("Join probe timed out", sent, service.task, service.errorKey);
+                Qt.exit(1);
+                return;
+            }
+            const notice = I18n.t("network.join_busy");
+            if (!sent) {
+                if (service.busy || !service.available || !row("Casa ñ")) return;
+                row("Casa ñ").forceActiveFocus();
+                press(Qt.Key_Return);
+                type("good pass1");
+                service.refresh(false);
+                press(Qt.Key_Return);
+                require(!service.joining && one("wifiJoinStatus").text === notice, "it says the service is busy");
+                sent = true;
+            } else if (service.busy && one("wifiJoinStatus").text === notice) {
+                busyTicks++;
+            } else {
+                // One nmcli lasts about five ticks and the whole chain several times that. The
+                // IPv4 form may start a read of its own right after it, so busy is not judged here.
+                require(busyTicks > 12, "the notice left with the first step: " + busyTicks);
+                require(one("wifiJoinStatus").text === "" && !service.joining, "it goes once free");
+                Qt.quit();
+            }
+        }
+    }
+}
+"""
+
+# 72 saved profiles: more than the rows the tab draws. The network in range is the last real one.
+JOIN_MANY_PROBE = JOIN_NOTICE_PROBE.replace("STEPS", """
+            case 0: {
+                if (service.wifiProfiles.length !== 71 || !row("Libre")) return;
+                const saved = () => findAll(tab, "savedNetwork", []);
+                const home = () => saved().find(item => item.parent.modelData.ssid === "Casa ñ");
+                require(saved().length === 64, "rows drawn: " + saved().length);
+                require(home(), "a saved network in range has its row");
+                require(!row("Casa ñ"), "and is not offered as new");
+                require(!service.joinNetwork("Casa ñ", "WPA2", "good pass1") && !service.joining,
+                        "no second profile for it");
+                saved()[1].forceActiveFocus();
+                const chosen = saved()[1].parent.modelData.uuid;
+                // Out of range: the rows are chosen again and the focused one keeps the keyboard.
+                service.networks = service.networks.filter(ap => ap.ssid !== "Casa ñ");
+                require(!home() && saved().length === 64, "rows chosen again");
+                require(tab.Window.activeFocusItem?.parent.modelData?.uuid === chosen, "the focus stays on its row");
+                Qt.quit();
+                break;
+            }""")
+
+# The temporary profile cannot be deleted. LEFTOVER_ACTIVE says whether it connected after all.
+JOIN_LEFTOVER_STEPS = """
+            case 0:
+                if (!row("Casa ñ")) return;
+                row("Casa ñ").forceActiveFocus();
+                press(Qt.Key_Return);
+                type("bad pass1");
+                press(Qt.Key_Return);
+                require(service.joiningSsid === "Casa ñ", "joining");
+                break;
+            case 1: {
+                if (service.profiles.length !== 2) return;
+                const status = one("wifiJoinStatus");
+                const notice = I18n.t("network.join_cleanup_failed", {name: service.joinLeftover});
+                require(notice.includes("nmcli connection delete swayshell-join-"), "the command to delete it");
+                require(status.visible && status.text === notice, "the form keeps the notice: " + status.text);
+                require(tab.showsJoinError, "shown once");
+                const input = one("wifiJoinPassword").textInput;
+                if (LEFTOVER_ACTIVE) {
+                    require(service.wifiProfiles.length === 2, "a connected profile is listed");
+                    require(!one("wifiJoinPassword").visible && !one("wifiJoinConnect").visible,
+                            "nothing left to send");
+                    require(one("wifiJoinCancel").activeFocus && one("wifiJoinCancel").label === I18n.t("common.close"),
+                            "the focus goes to Close");
+                    press(Qt.Key_Return);
+                    require(!one("wifiJoinCancel").visible, "closed by the user");
+                    Qt.quit();
+                    return;
+                }
+                require(service.wifiProfiles.length === 1 && findAll(tab, "savedNetwork", []).length === 1,
+                        "a leftover is not a saved network");
+                require(row("Casa ñ") && input.visible && input.activeFocus, "it can be tried again");
+                type("good pass1");
+                press(Qt.Key_Return);
+                require(service.joiningSsid === "Casa ñ", "the password is sent again");
+                break;
+            }
+            case 2:
+                if (row("Casa ñ")) return;
+                require(!one("wifiJoinPassword").visible && !one("wifiJoinCancel").visible, "the form closes");
+                Qt.quit();
+                break;
+"""
+
+# Connected, but the profile could not be saved: it stays temporary.
+JOIN_TEMPORARY_STEPS = """
+            case 0:
+                if (!row("Casa ñ")) return;
+                row("Casa ñ").forceActiveFocus();
+                press(Qt.Key_Return);
+                type("good pass1");
+                press(Qt.Key_Return);
+                require(service.joiningSsid === "Casa ñ", "joining");
+                break;
+            case 1: {
+                if (!service.wifiProfiles.some(profile => profile.ssid === "Casa ñ")) return;
+                const status = one("wifiJoinStatus");
+                require(status.visible && status.text === I18n.t("network.join_autoconnect_failed")
+                        && status.Accessible.name === status.text, "says the profile is temporary: " + status.text);
+                require(tab.showsJoinError, "shown once");
+                require(!one("wifiJoinPassword").visible && !one("wifiJoinConnect").visible, "nothing left to send");
+                const close = one("wifiJoinCancel");
+                require(close.visible && close.activeFocus && close.label === I18n.t("common.close"),
+                        "the focus goes to Close");
+                service.repeating = true;
+                press(Qt.Key_Return);
+                require(close.visible, "a held key does not close the notice");
+                service.repeating = false;
+                press(Qt.Key_Return);
+                require(!close.visible, "closed by the user");
+                Qt.quit();
+                break;
+            }
+"""
+
+PANEL_JOIN_PROBE = """
+pragma ComponentBehavior: Bound
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    NetworkService {
+        id: network
+        moduleEnabled: false
+        available: true
+        wifiEnabled: true
+        devices: [{name: "wlan0", type: "wifi", state: "disconnected", connection: "--"}]
+        networks: Array.from({length: 30}, (_, index) =>
+            ({active: false, ssid: "Net" + index, signal: 50, security: "", secured: false}))
+    }
+    readonly property var services: ({network: network})
+
+    function findAll(item, match, found) {
+        if (!item) return found;
+        if (match(item)) found.push(item);
+        for (const child of item.children || []) findAll(child, match, found);
+        return found;
+    }
+    function require(condition, message) {
+        if (condition) return;
+        console.error("Panel probe:", message);
+        Qt.exit(1);
+        throw new Error(message);
+    }
+
+    Window {
+        visible: true
+        width: 380
+        height: 540
+        Loader { id: panelLoader; width: 380; height: 540 }
+    }
+    Component.onCompleted: panelLoader.setSource(PANEL_URL, {settings: {}, screen: null, services: root.services})
+
+    Timer {
+        running: true
+        interval: 300
+        onTriggered: {
+            const panel = panelLoader.item;
+            const rows = root.findAll(panel, item => item.objectName === "newNetwork", []);
+            const body = root.findAll(panel, item => item.flickableDirection !== undefined, [])[0];
+            root.require(rows.length === 30 && body && body.contentY === 0, "rows below the fold");
+            const inside = item => {
+                const top = item.mapToItem(body, 0, 0).y;
+                return top > -1 && top + item.height < body.height + 1;
+            };
+            const last = rows[29];
+            last.forceActiveFocus(Qt.TabFocusReason);
+            root.require(body.contentY > 0 && inside(last), "the body follows the focus down");
+
+            network.errorKey = "network.join_failed";
+            const shown = () => root.findAll(panel, item => item.textFormat !== undefined && item.visible
+                && item.text === network.error, []);
+            root.require(shown().length === 1, "the panel shows the error of the service");
+            rows[0].choose();
+            const connect = root.findAll(panel, item => item.objectName === "wifiJoinConnect", [])[0];
+            root.require(connect.activeFocus && inside(connect), "the body follows the focus to the form");
+            network.joinFinished("Net0", false, "network.join_failed");
+            root.require(shown().length === 1 && shown()[0].objectName === "wifiJoinStatus",
+                         "a join error is shown once, in the form");
+            const cancel = root.findAll(panel, item => item.objectName === "wifiJoinCancel", [])[0];
+            cancel.clicked();
+            root.require(shown().length === 1 && shown()[0].objectName !== "wifiJoinStatus",
+                         "and by the panel once the form is closed");
+            Qt.quit();
+        }
+    }
+    Timer { running: true; interval: 9000; onTriggered: { console.error("Panel probe timed out"); Qt.exit(1); } }
+}
+"""
+
+JOIN_DEADLINE_PROBE = """
+import QtQuick
+import Quickshell
+
+ShellRoot {
+    id: probe
+    property bool started: false
+    TestNetwork {
+        id: service
+        moduleEnabled: true
+        onJoinFinished: (ssid, ok, key) => {
+            if (ssid === "Libre" && !ok && key === "network.join_save_timeout") Qt.quit();
+            else { console.error("Join probe:", ssid, ok, key); Qt.exit(1); }
+        }
+    }
+    Timer {
+        running: true
+        repeat: true
+        interval: 40
+        onTriggered: {
+            if (!probe.started && service.available && !service.busy)
+                probe.started = service.joinNetwork("Libre", "", "");
+        }
+    }
+    Timer { running: true; interval: 9000; onTriggered: { console.error("Join probe timed out"); Qt.exit(1); } }
+}
+"""
+
+JOIN_DESTROY_PROBE = """
+import QtQuick
+import Quickshell
+
+ShellRoot {
+    id: probe
+    property bool started: false
+    Loader {
+        id: loader
+        sourceComponent: Component { TestNetwork { moduleEnabled: true } }
+    }
+    Timer {
+        running: true
+        repeat: true
+        interval: 40
+        onTriggered: {
+            const service = loader.item;
+            if (!service) return;
+            if (!probe.started && service.available && !service.busy)
+                probe.started = service.joinNetwork("Libre", "", "");
+            else if (probe.started && service.output.includes("created")) {
+                loader.active = false;
+                quit.start();
+            }
+        }
+    }
+    Timer { id: quit; interval: 500; onTriggered: Qt.quit() }
+    Timer { running: true; interval: 9000; onTriggered: { console.error("Join probe timed out"); Qt.exit(1); } }
+}
+"""
+
+# No nmcli at all: Quickshell reports only that the process stopped running, never that it exited.
+JOIN_NO_NMCLI_PROBE = """
+import QtQuick
+import Quickshell
+
+ShellRoot {
+    TestNetwork { id: service; moduleEnabled: true }
+    Timer {
+        running: true
+        repeat: true
+        interval: 40
+        onTriggered: {
+            if (service.busy) return;
+            if (!service.available && service.statusKey === "network.unavailable"
+                    && service.errorKey === "network.nmcli_unavailable") Qt.quit();
+            else { console.error("Join probe:", service.statusKey, service.errorKey); Qt.exit(1); }
+        }
+    }
+    // Well before the deadline of the service, which would hide the problem as a timeout.
+    Timer { running: true; interval: 5000; onTriggered: { console.error("Join probe timed out"); Qt.exit(1); } }
+}
+"""
+
+# EXPECTED is [joined, message key, NetworkManager still available].
+JOIN_END_PROBE = """
+import QtQuick
+import Quickshell
+
+ShellRoot {
+    id: probe
+    property bool started: false
+    property var ended: null
+    TestNetwork {
+        id: service
+        moduleEnabled: true
+        onJoinFinished: (ssid, ok, key) => probe.ended = [ok, key]
+    }
+    function require(condition, message) {
+        if (condition) return;
+        console.error("Join probe:", message, JSON.stringify(probe.ended), service.task, service.errorKey);
+        Qt.exit(1);
+        throw new Error(message);
+    }
+    Timer {
+        running: true
+        repeat: true
+        interval: 40
+        onTriggered: {
+            if (service.busy) return;
+            if (!probe.started) {
+                if (service.available) probe.started = service.joinNetwork("Casa ñ", "WPA2", "good pass1");
+                return;
+            }
+            const [joined, key, available] = EXPECTED;
+            require(probe.ended && probe.ended[0] === joined && probe.ended[1] === key, "how it ended");
+            require(!service.joining && service.errorKey === key && service.joinFailureKey === key,
+                    "what the panels show: " + service.joinFailureKey);
+            require(service.available === available, "availability: " + service.available);
+            service.refresh(false);
+            require(service.joinFailureKey === "", "the next read forgets the failed join");
+            Qt.quit();
+        }
+    }
+    Timer { running: true; interval: 9000; onTriggered: { require(false, "timed out"); } }
+}
+"""
+
 IPV4_EDGE_PROCESS = r"""
 from pathlib import Path
 import sys
@@ -1007,6 +1856,10 @@ elif args == ["--fields", "GENERAL.DEVICE,IP4,IP6", "device", "show"]:
 elif args == ["--fields", "NAME,UUID,TYPE", "connection", "show"]:
     print(f"client:{client_id}:802-11-wireless")
     print(f"broken:{fail_id}:802-11-wireless")
+elif args[:2] == ["--fields", "connection.uuid,802-11-wireless.ssid"]:
+    assert args[2:] == ["connection", "show", "uuid", client_id, "uuid", fail_id]
+    print(f"connection.uuid:{client_id}\n802-11-wireless.ssid:client\n"
+          f"connection.uuid:{fail_id}\n802-11-wireless.ssid:broken")
 elif args[:2] == ["--fields", "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.ignore-auto-dns"]:
     uuid = args[-1]
     if uuid == fail_id:

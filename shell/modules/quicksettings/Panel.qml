@@ -339,7 +339,9 @@ Item {
                 Flickable {
                     objectName: "wifiScroll"
                     width: parent.width
-                    height: Math.min(wifiRows.implicitHeight, panel.listMaxHeight)
+                    // A network that cannot be joined is taller too (its reason line), and more than one can be
+                    // among the first three: the list grows to show those three whole.
+                    height: Math.min(wifiRows.implicitHeight, Math.max(panel.listMaxHeight, wifiRows.threeRowsHeight))
                     contentHeight: wifiRows.implicitHeight
                     boundsBehavior: Flickable.StopAtBounds
                     clip: true
@@ -349,8 +351,14 @@ Item {
                     Column {
                         id: wifiRows
 
+                        property real threeRowsHeight: 0
+
                         width: parent.width - wifiBar.gutterWidth
                         spacing: Math.round(Theme.spacing / 2)
+                        onPositioningComplete: {
+                            const third = wifiRepeater.itemAt(Math.min(3, wifiRepeater.count) - 1);
+                            threeRowsHeight = third ? third.y + third.height : 0;
+                        }
 
                         Repeater {
                             id: wifiRepeater
@@ -382,16 +390,20 @@ Item {
                                 id: accessPoint
 
                                 required property var modelData
-                                // Only a saved profile can be joined from here; there is no password prompt.
-                                readonly property var profile: (panel.network?.wifiProfiles ?? []).find(item => item.name === modelData.ssid) ?? null
-                                readonly property bool joinable: !modelData.active && profile !== null && !panel.network?.busy
+                                // A saved profile connects at once; a new open or WPA personal network opens the form.
+                                readonly property var profile: (panel.network?.wifiProfiles ?? []).find(item => item.ssid === modelData.ssid) ?? null
+                                readonly property bool supported: profile !== null
+                                    || panel.network?.joinSupported(modelData.ssid, modelData.security) === true
+                                readonly property bool joinable: !modelData.active && supported && !panel.network?.busy
 
                                 objectName: "wifiNetwork"
                                 width: wifiRows.width
                                 // The «Connected» line needs the taller row, as in the network panel.
                                 height: contextLabel !== "" ? Theme.menuDetailHeight : implicitHeight
                                 label: Theme.plainText(modelData.ssid, 80)
-                                contextLabel: modelData.active ? I18n.t("common.connected") : ""
+                                contextLabel: modelData.active ? I18n.t("common.connected")
+                                    : panel.network?.joiningSsid === modelData.ssid ? I18n.t("network.join_connecting")
+                                    : supported ? "" : I18n.t("network.join_unsupported")
                                 icon: panel.network?.wifiSignalIcon(modelData.signal) ?? ""
                                 detailIcon: modelData.secured ? Icons.glyph("locked") : ""
                                 caption: false
@@ -405,6 +417,7 @@ Item {
                                 // A network that cannot be joined is plain text, not a button that does nothing.
                                 Accessible.role: joinable ? Accessible.Button : Accessible.StaticText
                                 Accessible.name: label
+                                Accessible.description: contextLabel
                                 Accessible.onPressAction: connect()
                                 // Holding the key down does not join again and again.
                                 Keys.onReturnPressed: event => { if (!event.isAutoRepeat) connect(); }
@@ -412,14 +425,36 @@ Item {
                                 Keys.onSpacePressed: event => { if (!event.isAutoRepeat) connect(); }
 
                                 function connect(): void {
-                                    if (joinable)
+                                    if (!joinable)
+                                        return;
+                                    if (profile !== null)
                                         panel.network?.connectProfile(profile.uuid);
+                                    else
+                                        joinForm.open(modelData.ssid, modelData.security);
                                 }
 
                                 TapHandler { onTapped: accessPoint.connect() }
                             }
                         }
                     }
+                }
+                // Below the list, not in a row of it: a scan rebuilds the rows and would lose what was typed.
+                WifiJoinForm {
+                    id: joinForm
+                    width: parent.width
+                    network: panel.network
+                    onClosed: ssid => wifiList.focusNetwork(ssid)
+                }
+
+                function focusNetwork(ssid: string): void {
+                    for (let index = 0; index < wifiRepeater.count; index++) {
+                        const row = wifiRepeater.itemAt(index);
+                        if (row?.modelData.ssid === ssid) {
+                            row.forceActiveFocus(Qt.TabFocusReason);
+                            return;
+                        }
+                    }
+                    panel.forceActiveFocus();
                 }
             }
 
@@ -737,12 +772,31 @@ Item {
             }
 
             ListRow {
+                objectName: "quickMessage"
                 readonly property string message: panel.brightness?.message
                     || panel.bluetooth?.message || (panel.network?.error && panel.controls.wifiReady
-                        ? I18n.t("quicksettings.wifi_error") : "")
+                        && !joinForm.showsError && !joinNotice.text ? I18n.t("quicksettings.wifi_error") : "")
                 visible: message !== ""
                 width: parent.width
                 label: message
+            }
+
+            // What a join has to say once no form shows it, even if Wi-Fi went away during it. Wrapped: a
+            // row would cut off the name of the temporary profile.
+            Text {
+                id: joinNotice
+                objectName: "quickJoinError"
+                width: parent.width
+                visible: text !== ""
+                text: !joinForm.showsError && String(panel.network?.joinFailureKey ?? "") !== ""
+                    ? Theme.plainText(panel.network.error, 256) : ""
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Theme.warning
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.labelFontSize
             }
 
             ListRow {
