@@ -199,7 +199,8 @@ Scope {
     }
 
     // Sin las herramientas de autenticación el bloqueo nativo no se podría
-    // deshacer: la primera vez espera a comprobarlas antes de bloquear.
+    // deshacer: la primera vez espera a comprobarlas antes de bloquear, con un
+    // plazo tras el que recurre al respaldo.
     function continueLock(): void {
         if (!lockAwaitingTools)
             return;
@@ -318,6 +319,16 @@ Scope {
                 lockScreen.stopAuthProcess();
                 lockScreen.failAuthAttempt("lock.failed", LockAuth.RETRY_DELAY_MS);
             }
+        }
+    }
+
+    // Repetir el bloqueo durante la espera no alarga el plazo.
+    Timer {
+        interval: LockAuth.TOOLS_TIMEOUT_MS
+        running: lockScreen.lockAwaitingTools
+        onTriggered: {
+            lockScreen.errorKey = "lock.auth_unavailable";
+            lockScreen.triggerFallbackLock();
         }
     }
 

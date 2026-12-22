@@ -218,8 +218,10 @@ en un ayudante aparte de una unidad transitoria del gestor de usuario
 buscando `unix_chkpwd` en `/usr/bin` y `/usr/sbin`); este diseño cubre solo cuentas
 locales (`pam_unix`). Al arrancar el shell no se comprueba ninguna de las dos
 herramientas: se hace en el primer bloqueo, que espera la respuesta antes de tomar
-`WlSessionLock` y, si falta alguna, recurre a `swaylock` sin bloquear de forma
-nativa. `IpcHandler` expone `lock()` e `isLocked()` (activo solo
+`WlSessionLock` y, si falta alguna o no responde en 2 segundos, recurre a
+`swaylock` sin bloquear de forma nativa. La única excepción es un arranque con un
+bloqueo pendiente de recuperar (el marcador descrito más abajo): ese bloqueo se
+pide enseguida y comprueba las herramientas entonces. `IpcHandler` expone `lock()` e `isLocked()` (activo solo
 cuando el compositor confirma el bloqueo) en el destino `swayshell`. Cuando se
 usa el backend nativo, los puntos de entrada comprueban `isLocked()` tras un
 breve retardo y recurren a `swaylock` cuando el

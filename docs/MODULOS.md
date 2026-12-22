@@ -821,8 +821,10 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   enviando la clave por `stdin` terminada en NUL (`\0`) y cerrando `stdin`
   (solo cuentas locales gestionadas por `pam_unix`), con pausa de 2 segundos tras
   cada intento fallido. La presencia de `systemd-run` y `unix_chkpwd` se comprueba
-  en el primer bloqueo, nunca al arrancar, y el bloqueo nativo espera esa respuesta.
-  Si falta alguna, el shell no está disponible o Sway rechaza
+  en el primer bloqueo, no al arrancar; la única excepción es que el shell arranque
+  con un bloqueo pendiente de recuperar, que bloquea enseguida y las comprueba
+  entonces. El bloqueo nativo espera esa respuesta como máximo 2 segundos. Si falta
+  alguna o no responde a tiempo, el shell no está disponible o Sway rechaza
   `WlSessionLock`, recurre a `swaylock -f` en una unidad transitoria de systemd de
   usuario y termina correctamente si `swaylock` ya está activo para ese usuario.
   Fondos y el instalador gestionan el listener de `swayidle` en el bloque de Sway.
