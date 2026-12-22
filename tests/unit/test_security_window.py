@@ -1505,16 +1505,26 @@ ShellRoot {
         check("unknown_key", svcC.errorKeys.indexOf(svcC.applyMessageKey) >= 0
             && svcC.applyMessageKey !== "selinux.something_new" && !svcC.applyOk);
 
-        // Garbage from the helper is a failure to apply.
+        // Garbage from the helper says nothing about what it did: uncertain, never "nothing changed".
         svcD.applyBooleansOutput(0, 0, listOutput(small));
         change(svcD, viewD, "zzz_other", setOther);
         svcD.completeApply(0, 0, "not json");
-        check("garbage", svcD.applyMessageKey === "selinux.apply_failed" && !svcD.applyOk && !svcD.applying);
+        check("garbage", svcD.applyMessageKey === "selinux.interrupted" && !svcD.applyOk && !svcD.applying
+            && !svcD.canRetryInTerminal);
+        // Nor does a helper killed by a signal, or a success that is not the one of this change.
+        for (const [name, exitStatus, response] of [["crash", 1, ""],
+                ["other_success", 0, JSON.stringify({ok: true, messageKey: "selinux.port_applied"})]]) {
+            svcD.completeApply(0, exitStatus, response);
+            check("broken_" + name, svcD.applyMessageKey === "selinux.interrupted" && !svcD.applyOk
+                && !svcD.canRetryInTerminal);
+        }
 
         // 8b. Trying again in a terminal is offered only after a failure of the command (not after an
         // unchanged value or an unknown answer), and it asks again before anything runs.
         check("no_retry_unchanged", !svcB.canRetryInTerminal && !shown(viewB, "selinuxBooleansRetryTerminal"));
         check("no_retry_other_error", !svcC.canRetryInTerminal && !shown(viewC, "selinuxBooleansRetryTerminal"));
+        check("no_retry_unknown", !shown(viewD, "selinuxBooleansRetryTerminal"));
+        svcD.completeApply(0, 0, JSON.stringify({ok: false, messageKey: "selinux.apply_failed"}));
         svcD.applyBooleansOutput(0, 0, listOutput(small));
         const retry = named(viewD, "selinuxBooleansRetryTerminal");
         check("retry_offered", svcD.canRetryInTerminal && retry.visible && retry.interactive
@@ -2188,7 +2198,7 @@ ShellRoot {
         const relabelRequest = {action: "relabel", path: "/srv/web", scope: "recursive"};
         // An answer of a change that cannot be read says nothing about what was done: it is as uncertain
         // as the time-out (the same request stays on offer, the cached rules of the ports go).
-        const unknownOutcome = service => !service.applyOk && service.applyMessageKey === "selinux.timeout"
+        const unknownOutcome = service => !service.applyOk && service.applyMessageKey === "selinux.interrupted"
             && service.applyPartial && service.applyRetry !== null;
         answer(setContext, 1, {ok: true, messageKey: "selinux.context_relabeled"});
         check("h_key_of_other_step", unknownOutcome(sh));
@@ -2248,12 +2258,12 @@ ShellRoot {
         sh.lastRequest = portRule;
         sh.resetResult();
         sh.applyRevert = removeBack;
-        sh.failUnknown();
+        sh.failUnknown("selinux.timeout");
         check("h_unknown_outcome", sh.applyMessageKey === "selinux.timeout" && sh.applyPartial && same(sh.applyRetry, portRule)
             && sh.localPorts === null && !sh.portsLoaded && same(sh.applyRevert, removeBack));
         sh.lastRequest = {action: "list-local-ports"};
         sh.resetResult();
-        sh.failUnknown();
+        sh.failUnknown("selinux.timeout");
         check("h_unknown_outcome_list", sh.applyMessageKey === "selinux.timeout" && !sh.applyPartial && sh.applyRetry === null);
         // Without a loaded list a revert that removes a port cannot be asked for: the page says why.
         sh.resetResult();
@@ -2442,7 +2452,7 @@ ShellRoot {
         sn.lastSteps = 2;
         sn.resetResult();
         sn.applyRevert = removeBack;
-        sn.failUnknown();
+        sn.failUnknown("selinux.timeout");
         check("n_unknown_set_context", sn.applyMessageKey === "selinux.timeout" && sn.applyPartial
             && same(sn.applyRetry, withRelabel) && same(sn.applyRelabelRetry, relabelRequest)
             && same(sn.applyRevert, removeBack) && shown(vn, "selinuxCtxRetry") && shown(vn, "selinuxCtxRetryRelabel"));
@@ -2451,26 +2461,26 @@ ShellRoot {
         vn.cancelConfirmation();
         sn.lastRequest = withSub;
         sn.resetResult();
-        sn.failUnknown();
+        sn.failUnknown("selinux.timeout");
         check("n_unknown_set_context_below", same(sn.applyRelabelRetry, relabelSub));
         sn.lastRequest = removeWeb;
         sn.lastSteps = 2;
         sn.resetResult();
-        sn.failUnknown();
+        sn.failUnknown("selinux.timeout");
         check("n_unknown_remove_context", sn.applyPartial && same(sn.applyRetry, removeWeb)
             && same(sn.applyRelabelRetry, relabelRequest) && shown(vn, "selinuxCtxRetryRelabel"));
         sn.lastSteps = 1;
         sn.resetResult();
-        sn.failUnknown();
+        sn.failUnknown("selinux.timeout");
         check("n_unknown_remove_context_no_relabel", sn.applyPartial && sn.applyRelabelRetry === null
             && !shown(vn, "selinuxCtxRetryRelabel"));
         sn.lastRequest = setContext;
         sn.resetResult();
-        sn.failUnknown();
+        sn.failUnknown("selinux.timeout");
         check("n_unknown_set_context_no_relabel", sn.applyPartial && sn.applyRelabelRetry === null);
         sn.lastRequest = portRule;
         sn.resetResult();
-        sn.failUnknown();
+        sn.failUnknown("selinux.timeout");
         check("n_unknown_port_no_relabel", sn.applyPartial && sn.applyRelabelRetry === null);
 
         // 18. A relabel belongs to the rule only if its path is the base of the rule or lies below it.
@@ -2511,7 +2521,7 @@ ShellRoot {
         sm.resetResult();
         sm.applyRevert = backPort;
         sm.completeApply(0, 1, "");
-        check("o_crash_exit_uncertain", !sm.applying && !sm.applyOk && sm.applyMessageKey === "selinux.timeout"
+        check("o_crash_exit_uncertain", !sm.applying && !sm.applyOk && sm.applyMessageKey === "selinux.interrupted"
             && sm.applyPartial && same(sm.applyRetry, portRule) && sm.localPorts === null && !sm.portsLoaded
             && same(sm.applyRevert, backPort) && sm.applyRelabelRetry === null && !sm.canRetryInTerminal);
         sm.localPorts = sshRules;
@@ -2520,7 +2530,7 @@ ShellRoot {
         sm.resetResult();
         sm.applyRevert = backPort;
         sm.completeApply(0, 0, "basura");
-        check("o_unreadable_uncertain", !sm.applying && !sm.applyOk && sm.applyMessageKey === "selinux.timeout"
+        check("o_unreadable_uncertain", !sm.applying && !sm.applyOk && sm.applyMessageKey === "selinux.interrupted"
             && sm.applyPartial && same(sm.applyRetry, portRule) && sm.localPorts === null && !sm.portsLoaded
             && same(sm.applyRevert, backPort) && sm.applyRelabelRetry === null && !sm.canRetryInTerminal);
         sm.localPorts = sshRules;
@@ -2534,7 +2544,7 @@ ShellRoot {
         sn.resetResult();
         sn.applyRevert = removeBack;
         sn.completeApply(0, 1, "");
-        check("o_crash_exit_relabel_offered", sn.applyMessageKey === "selinux.timeout" && sn.applyPartial
+        check("o_crash_exit_relabel_offered", sn.applyMessageKey === "selinux.interrupted" && sn.applyPartial
             && same(sn.applyRetry, withRelabel) && same(sn.applyRelabelRetry, relabelRequest)
             && same(sn.applyRevert, removeBack));
         sn.lastRequest = removeWeb;
@@ -2908,7 +2918,7 @@ ShellRoot {
             === "selinux.preflight.read_failed" && !so.applyPartial && so.applyRetry === null && so.applyRevert === null);
         so.resetResult();
         so.lastRequest = {action: "list-policy-ports"};
-        so.failUnknown();
+        so.failUnknown("selinux.timeout");
         check("r_policy_unknown_outcome", so.applyMessageKey === "selinux.timeout" && !so.applyPartial
             && so.applyRetry === null);
         // The local rules and the ones of the policy do not mix: loading one never replaces the other.
@@ -3390,7 +3400,7 @@ ShellRoot {
                 "selinux.apply_failed", false, null, null, null);
         // An answer that cannot be read, or a success that is not the one of this fix.
         for (const bad of ["", "not json", "[]", JSON.stringify({ok: true, messageKey: "selinux.port_applied"})])
-            outcome("unreadable_" + bad, context, back, bad, "selinux.timeout", true, back, setContext,
+            outcome("unreadable_" + bad, context, back, bad, "selinux.interrupted", true, back, setContext,
                     relabelBase);
         outcome("applied", context, back, JSON.stringify({ok: true, messageKey: "selinux.context_relabeled"}),
                 "selinux.context_relabeled", false, back, null, null);
@@ -4497,8 +4507,8 @@ ShellRoot {
             partial: [JSON.stringify({ok: false, messageKey: "selinux.apply_failed", partial: true}),
                       "selinux.apply_failed", true],
             wrong_applied_key: [JSON.stringify({ok: true, messageKey: "selinux.port_applied"}),
-                                "selinux.timeout", true],
-            unreadable: ["not json", "selinux.timeout", true],
+                                "selinux.interrupted", true],
+            unreadable: ["not json", "selinux.interrupted", true],
         };
         for (const name of Object.keys(cases)) {
             finishedFix(outcomes, booleanFields, 0, 0, cases[name][0]);
@@ -4516,7 +4526,7 @@ ShellRoot {
             for (const fields of [booleanFields, {operation: "enforcing"}]) {
                 finishedFix(outcomes, fields, broken[name][0], broken[name][1], broken[name][2]);
                 check("action_" + name + "_" + fields.operation, !outcomes.actionOk && outcomes.actionPartial
-                    && outcomes.actionMessageKey === "selinux.timeout");
+                    && outcomes.actionMessageKey === "selinux.interrupted");
             }
         }
         finishedFix(outcomes, booleanFields, 0, 0, text);
@@ -4906,7 +4916,7 @@ ShellRoot {
         check("exit_preview", !exitPreview.actionPreviewReady
             && exitPreview.actionPreviewMessageKey === "selinux.read_failed");
         check("exit_action", !exitAction.actionOk && exitAction.actionPartial
-            && exitAction.actionMessageKey === "selinux.timeout");
+            && exitAction.actionMessageKey === "selinux.interrupted");
 
         check("no_alerts", !noAlerts.alertsLoading && noAlerts.alertsStatus === "error"
             && noAlerts.alertsMessageKey === "selinux.read_failed");
@@ -5788,6 +5798,7 @@ ShellRoot {
     property int quiet: 0
     property int ticks: 0
     function check(name, ok) { if (!ok) failed.push(name + ":" + firewall.messageKey); }
+    // A deadline that ran out says so, and keeps saying it after the re-read.
     function uncertain() {
         return firewall.messageKey === "firewall.timeout_uncertain" && firewall.messageIsError;
     }
@@ -5852,6 +5863,111 @@ ShellRoot {
             ("readonly property string helper:", "property string helper:"),
             ('deadline.interval = args.includes("--permanent") ? 170000 : privileged ? 85000 : 30000;',
              "deadline.interval = 2000;"),
+        ]})
+
+
+class FirewallBrokenHelperTests(QuickshellCase):
+    """A helper that dies or answers nonsense during a change may have made it first (#288)."""
+
+    HELPER = """
+import json
+import os
+from pathlib import Path
+import signal
+import sys
+
+here = Path(__file__).parent
+with (here / "calls.log").open("a") as log:
+    log.write(" ".join(sys.argv[1:]) + "\\n")
+if sys.argv[1] == "status-auth" or sys.argv[1:3] == ["add-port", "80"]:
+    os.kill(os.getpid(), signal.SIGKILL)
+if sys.argv[1:3] == ["add-port", "81"]:
+    print("not json")
+elif sys.argv[1:3] == ["add-port", "82"]:
+    # What the CLI prints when something broke halfway: no state at all.
+    print(json.dumps({"ok": False, "messageKey": "firewall.change_uncertain"}))
+elif sys.argv[1] == "add-port":
+    sys.exit(3)
+else:
+    print(json.dumps({"ok": True, "messageKey": "", "backend": "firewalld", "zone": "public", "rulesLoaded": True,
+                      "rules": [{"zone": "public", "kind": "port", "target": "80/tcp"}]}))
+"""
+    QML = """
+//@ pragma UseQApplication
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    FirewallService { id: firewall; helper: %s }
+
+    readonly property var ports: ["80", "81", "82", "83"]
+    property var failed: []
+    property int step: 0
+    property bool waiting: false
+    property int reads: 0
+    property int quiet: 0
+    property int ticks: 0
+    property bool done: false
+    function check(name, ok) { if (!ok) failed.push(name + ":" + firewall.messageKey); }
+
+    Connections {
+        target: firewall
+        function onLoadingChanged() { if (firewall.loading) root.reads++; }
+    }
+
+    Timer {
+        interval: 50
+        running: true
+        repeat: true
+        onTriggered: {
+            if (++root.ticks > 200) {
+                root.check("stuck_in_step_" + root.step, false);
+                root.done = true;
+            } else if (firewall.busy) {
+                return;
+            } else if (root.step < root.ports.length) {
+                if (!root.waiting) {
+                    root.waiting = firewall.run(["add-port", root.ports[root.step], "tcp", "public", "--runtime"], true);
+                } else if (root.reads === root.step + 1) {
+                    root.check("port_" + root.ports[root.step], firewall.messageKey === "firewall.change_uncertain"
+                        && firewall.messageIsError && firewall.rules.length === 1);
+                    root.waiting = false;
+                    root.step++;
+                }
+            } else if (root.step === root.ports.length) {
+                firewall.refreshPrivileged();
+                root.step++;
+            } else if (++root.quiet > 20) {
+                // A read that dies changed nothing: plain failure and nothing to read again.
+                root.check("dead_read", firewall.messageKey === "firewall.action_failed" && root.reads === 5);
+                root.done = true;
+            }
+            if (root.done) {
+                console.log("BROKEN " + JSON.stringify(root.failed));
+                Qt.quit();
+            }
+        }
+    }
+}
+"""
+
+    def test_a_change_without_a_readable_answer_is_uncertain_and_read_again(self):
+        def qml(base):
+            helper = base / "fake_firewall.py"
+            helper.write_text(self.HELPER, encoding="utf-8")
+            return self.QML % json.dumps(str(helper))
+
+        def after(base):
+            calls = (base / "calls.log").read_text(encoding="utf-8").splitlines()
+            expected = []
+            for port in ("80", "81", "82", "83"):
+                expected += [f"add-port {port} tcp public --runtime", "status"]
+            self.assertEqual(calls, expected + ["status-auth"])
+
+        self.run_qml(qml, "BROKEN []", after=after, patches={"FirewallService.qml": [
+            ("readonly property string helper:", "property string helper:"),
         ]})
 
 

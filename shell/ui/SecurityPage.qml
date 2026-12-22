@@ -10,12 +10,15 @@ Flickable {
     property var securityState: ({user: "", sessions: [], enabled: false, canEnable: false, reason: ""})
     property bool confirming: false
     property string message: ""
+    // Its own notice: a failed read must not overwrite what the writer reported.
+    property bool probeFailed: false
     property string selectedSession: ""
 
     Component.onCompleted: probe.running = true
 
     ScriptProcess {
         id: probe
+        objectName: "securityProbe"
         script: "modules/startmenu/security.py"
         arguments: ["probe"]
         onExited: code => {
@@ -24,7 +27,8 @@ Flickable {
                 root.securityState = JSON.parse(probe.text);
                 if (!root.securityState.sessions.includes(root.selectedSession))
                     root.selectedSession = root.securityState.sessions[0] ?? "";
-            } catch (error) { root.message = "security.failed"; }
+                root.probeFailed = false;
+            } catch (error) { root.probeFailed = true; }
         }
     }
     ScriptProcess {
@@ -32,8 +36,9 @@ Flickable {
         objectName: "securityWriter"
         script: "modules/startmenu/security.py"
         onExited: code => {
-            try { root.message = JSON.parse(writer.text).error || (code === 0 ? "security.saved" : "security.failed"); }
-            catch (error) { root.message = "security.failed"; }
+            // A writer that died or answered nonsense may have made the change first.
+            try { root.message = JSON.parse(writer.text).error || (code === 0 ? "security.saved" : "security.uncertain"); }
+            catch (error) { root.message = "security.uncertain"; }
             root.confirming = false;
             probe.running = true;
         }
@@ -140,6 +145,17 @@ Flickable {
         Text {
             Layout.fillWidth: true
             text: root.message ? I18n.t(root.message) : ""
+            textFormat: Text.PlainText
+            color: Theme.text
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.bodyFontSize
+            wrapMode: Text.Wrap
+        }
+        Text {
+            objectName: "securityProbeFailed"
+            Layout.fillWidth: true
+            visible: root.probeFailed
+            text: I18n.t("security.probe_failed")
             textFormat: Text.PlainText
             color: Theme.text
             font.family: Theme.fontFamily

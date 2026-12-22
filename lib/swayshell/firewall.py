@@ -147,7 +147,7 @@ class CommandResult:
     stdout: str = ""
     stderr: str = ""
     os_error: bool = False
-    interrupted: bool = False  # a signal ended it before it finished: what it did is unknown
+    interrupted: bool = False  # a signal or a read error cut it off: what it did is unknown
 
 
 def available(path):
@@ -491,7 +491,7 @@ def _run_privileged(runner, argv, binaries, *, no_new_privs, timeout=WRITE_TIMEO
             privileged_unit.report_stop_failure(stop[-1], "interrupted")
         elif stopped.returncode == -1:
             privileged_unit.report_stop_failure(stop[-1], "timed out")
-        elif stopped.returncode != 0:
+        elif stopped.returncode not in privileged_unit.STOP_DONE:
             privileged_unit.report_stop_failure(stop[-1], "exit status " + str(stopped.returncode))
     return result
 
@@ -872,9 +872,11 @@ def run_argv(argv, *, timeout=15):
         return CommandResult(-2, "", str(error), os_error=True)
     try:
         stdout, stderr = process.communicate(timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired):
-        # It did start: what it did, or will still do, is unknown.
+    except subprocess.TimeoutExpired:
         return CommandResult(-1, "", "timeout")
+    except OSError:
+        # It did start: what it did is unknown, but no deadline passed.
+        return CommandResult(-1, interrupted=True)
     finally:
         if process.poll() is None:
             # A root (setuid) child refuses the signal: `subprocess.run` would then wait for it to end.

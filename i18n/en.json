@@ -1785,6 +1785,7 @@
   "security.invalid_shell": "Automatic login requires a valid login shell listed in /etc/shells; nologin and false are not allowed.",
   "security.failed": "Could not change automatic login. Check that the swayshell-polkit service is active. Authorization may have been cancelled, or the configuration is not owned by this shell. Existing files have been preserved.",
   "security.saved": "Setting saved. It applies on the next SDDM login.",
+  "security.probe_failed": "Could not read the current automatic login state: what is shown may be out of date.",
   "security.uncertain": "Uncertain result: the automatic login change timed out or was interrupted, and may have been applied or still be applied. Check the current state before repeating it.",
   "startmenu.disks_restore_failed": "The operation failed and restoration of /etc/fstab could not be confirmed. Check the file and its backup before restarting.",
   "startmenu.disks_backup_failed": "Could not back up /etc/fstab. The file was not changed.",

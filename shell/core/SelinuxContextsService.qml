@@ -456,8 +456,9 @@ Scope {
             localPorts = null;
     }
 
-    function failUnknown(): void {
-        failApply("selinux.timeout");
+    // `key` is "selinux.timeout" only when a time limit really ran out.
+    function failUnknown(key: string): void {
+        failApply(key);
         markUncertain(lastRequest);
     }
 
@@ -513,7 +514,7 @@ Scope {
             // The helper died, was cut short or answered something unreadable: the change may have
             // been made, so it is as uncertain as the interface's own time-out (the way back and the
             // retry stay, the cached rules of the ports go).
-            failUnknown();
+            failUnknown("selinux.interrupted");
         } else {
             failApply(failureKey(request));
             applyRevert = null;
@@ -655,7 +656,7 @@ Scope {
         onTriggered: {
             service.applyTimedOut = true;
             service.stopApply();
-            service.failUnknown();
+            service.failUnknown("selinux.timeout");
         }
     }
 

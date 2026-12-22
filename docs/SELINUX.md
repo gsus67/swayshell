@@ -109,8 +109,9 @@ Tres detalles de ejecución:
   impide el `pkexec` (setuid) lanzado directamente desde el servicio. Si existe
   `/usr/bin/systemd-run` (ruta absoluta, como el cortafuegos), el argv validado se lleva dentro de
   una unidad de usuario transitoria: `systemd-run --user --pipe --quiet --collect --wait
-  --expand-environment=no -p Type=exec --setenv=… -- <argv validado>`. El envoltorio es solo
-  transporte: la vista previa (`command`) sigue siendo `shlex.join` del argv validado
+  --expand-environment=no -p Type=exec --unit=swayshell-priv-<16 hex>.service
+  -p RuntimeMaxSec=<plazo + 5> -p TimeoutStopSec=5 --setenv=… -- <argv validado>`. El
+  envoltorio es solo transporte: la vista previa (`command`) sigue siendo `shlex.join` del argv validado
   `[pkexec, setsebool, …]` y lo que se ejecuta es exactamente ese argv tras `--`, sin
   añadir ni quitar nada. Sin `systemd-run` (y en `--terminal`) se ejecuta el argv tal cual.
   El propio cliente `systemd-run --user` necesita `XDG_RUNTIME_DIR` y
@@ -129,7 +130,10 @@ Tres detalles de ejecución:
   supera el límite, una señal termina el cliente o falla la lectura de un proceso ya
   arrancado), tampoco se sabe qué
   llegó a hacer: el resultado es `selinux.interrupted`, igual de **incierto** que el
-  tiempo agotado y tratado igual por la interfaz. Nunca se informa como fallo seguro. En
+  tiempo agotado y tratado igual por la interfaz. Nunca se informa como fallo seguro. Lo
+  mismo vale si, durante un cambio (booleano, contexto, puerto, reetiquetado, modo o
+  corrección de un aviso), el puente muere, responde algo ilegible o falla por dentro:
+  `selinux.interrupted`. `selinux.timeout` queda para un plazo que venció de verdad. En
   una lectura no hay cambio en duda y se mantienen `selinux.output_too_large` y
   `selinux.read_failed`.
 - **Parada de la unidad (#288).** Matar al cliente `systemd-run` no termina la unidad: el
@@ -551,7 +555,8 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
 - Un plazo agotado sin respuesta (o de una sola orden del puente: `set-port`,
   `remove-port`, `relabel`), un puente que termina con salida anómala (cierre brusco,
   código distinto de 0) o una respuesta ilegible o de otra forma no son un fallo simple:
-  el cambio pudo aplicarse. Se trata como
+  el cambio pudo aplicarse. El mensaje es `selinux.timeout`
+  solo si venció un plazo y `selinux.interrupted` en los demás casos. Se trata como
   incierto (`markUncertain`): resultado parcial con la misma acción para reintentar, se
   borra la lista de puertos cargada y se conserva la reversión. Quitar un puerto pide
   cargar la lista de nuevo (`selinux.ctx_retry_ports_note`) y su botón no se habilita

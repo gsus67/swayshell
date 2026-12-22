@@ -1,8 +1,11 @@
 """A deadline on a privileged command must reach the transient unit, not only its client (#288).
 
-Fake runners only: nothing is executed and no privilege is used.
+No privilege is used and no unit is started or stopped: privileged commands go to fake runners. The
+only real processes are short unprivileged Python children that exercise `run_argv`. The journal is
+replaced, so the tests leave nothing in it.
 """
 
+import importlib.util
 import io
 import json
 from pathlib import Path
@@ -40,6 +43,12 @@ def unit_of(call):
 
 
 class UnitAssertions(unittest.TestCase):
+    def setUp(self):
+        # A failed stop writes to the journal: a test must never add lines to the real one.
+        journal = patch.object(privileged_unit.syslog, "syslog")
+        self.journal = journal.start()
+        self.addCleanup(journal.stop)
+
     def assert_bounded_unit(self, call, timeout):
         head = call[:call.index("--")]
         self.assertRegex(unit_of(call), r"\Aswayshell-priv-[0-9a-f]{16}\.service\Z")
@@ -102,6 +111,8 @@ class FirewallTimeoutTests(UnitAssertions):
 
         def runner(argv, timeout=15):
             calls.append(list(argv))
+            if argv[:3] == [SYSTEMCTL, "--user", "stop"]:
+                return fw.CommandResult(0)
             return fw.CommandResult(-1, "", "timeout")
 
         status = fw.read_status(privileged=True, binaries={**BINS, "firewall_cmd": "", "ufw": "/usr/bin/ufw"},
@@ -110,6 +121,7 @@ class FirewallTimeoutTests(UnitAssertions):
         self.assert_bounded_unit(read, 60)
         self.assert_stopped(calls, read)
         self.assertEqual(status["messageKey"], "firewall.timeout")
+        self.journal.assert_not_called()
 
     def test_two_launches_never_share_a_unit_name(self):
         argv = [PKEXEC, "/usr/bin/firewall-cmd", "--runtime-to-permanent"]
@@ -154,6 +166,13 @@ class FirewallTimeoutTests(UnitAssertions):
                 state, calls = self.run_action(action, args, cut)
                 self.assert_stopped(calls, next(call for call in calls if call[0] == SYSTEMD_RUN))
                 self.assertEqual((state["ok"], state["messageKey"]), (False, "firewall.change_uncertain"))
+
+    def test_a_command_whose_output_cannot_be_read_is_cut_off_not_timed_out(self):
+        child = [sys.executable, "-I", "-c", "pass"]
+        with patch.object(fw.subprocess.Popen, "communicate", side_effect=OSError(5, "Input/output error")):
+            result = fw.run_argv(child, timeout=5)
+        self.assertEqual((result.returncode, result.interrupted, result.os_error, result.stderr), (-1, True, False, ""))
+        self.assertEqual(fw._classify_write_failure(result), "firewall.change_uncertain")
 
     def test_a_bus_client_ended_by_a_signal_fails_a_read_and_leaves_a_write_unknown(self):
         def runner(argv, timeout=15):
@@ -285,12 +304,100 @@ class AutologinTimeoutTests(UnitAssertions):
                     raise subprocess.TimeoutExpired(args, kwargs["timeout"])
                 raise error
 
-            with self.subTest(error=type(error).__name__), patch("sys.stderr", new_callable=io.StringIO) as log, \
-                    patch.object(privileged_unit.syslog, "syslog"):
+            with self.subTest(error=type(error).__name__), patch("sys.stderr", new_callable=io.StringIO) as log:
                 self.assertEqual(security.change("disable", "", "", runner=runner, state=self.STATE),
                                  "security.uncertain")
                 # The failed stop is not swallowed: it names the unit.
                 self.assertRegex(log.getvalue(), r"swayshell-priv-[0-9a-f]{16}\.service: " + type(error).__name__)
+
+    def client(self, calls, killed):
+        class Client:
+            """A client that starts but whose end cannot be waited for; the stop works."""
+
+            def __init__(self, args, **options):
+                self.args, self.returncode = list(args), 0
+                calls.append(self.args)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def communicate(self, input=None, timeout=None):
+                if self.args[0] == SYSTEMD_RUN:
+                    raise OSError(5, "Input/output error")
+                return None, None
+
+            def poll(self):
+                return self.returncode
+
+            def kill(self):
+                killed.append(self.args)
+
+        return Client
+
+    def test_a_client_that_cannot_be_waited_for_is_stopped_and_uncertain(self):
+        calls, killed = [], []
+        with patch.object(security.subprocess, "Popen", self.client(calls, killed)):
+            answer = security.change("disable", "", "", state=self.STATE)
+        self.assertEqual(answer, "security.uncertain")
+        self.assert_stopped(calls, calls[0])
+        self.assertEqual(killed, [calls[0]])
+        self.journal.assert_not_called()
+
+    def test_a_client_that_cannot_start_is_a_plain_failure(self):
+        with patch.object(security.subprocess, "Popen", side_effect=FileNotFoundError(2, "missing")) as popen:
+            answer = security.change("disable", "", "", state=self.STATE)
+        self.assertEqual(answer, "security.failed")
+        self.assertEqual(popen.call_count, 1)
+
+
+class BrokenHelperTests(unittest.TestCase):
+    """The helpers' last-resort answer: a change that broke halfway may have been made."""
+
+    @staticmethod
+    def load(name):
+        spec = importlib.util.spec_from_file_location("privileged_timeout_" + name,
+                                                      ROOT / "shell/core" / (name + ".py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_a_firewall_change_that_breaks_is_uncertain_and_a_read_fails(self):
+        cli = self.load("firewall_cli")
+        broken = Mock(side_effect=RuntimeError("boom"))
+        with patch.object(cli, "perform_action", broken), patch.object(cli, "read_status", broken), \
+                patch.object(cli, "read_activity", broken), patch.object(cli, "preview_action", broken):
+            for arguments, key in ((["add-port", "80", "tcp", "public", "--runtime"], "firewall.change_uncertain"),
+                                   (["set-enabled", "off"], "firewall.change_uncertain"),
+                                   (["save-permanent"], "firewall.change_uncertain"),
+                                   ([], "firewall.action_failed"), (["status"], "firewall.action_failed"),
+                                   (["status-auth"], "firewall.action_failed"),
+                                   (["logs"], "firewall.action_failed"),
+                                   (["preview", "firewalld", "public", "save-permanent"], "firewall.action_failed")):
+                with self.subTest(arguments=arguments):
+                    result = cli.main(arguments)
+                    self.assertEqual((result["ok"], result["messageKey"]), (False, key))
+
+    def test_a_selinux_change_that_breaks_is_uncertain_and_a_read_fails(self):
+        cli = self.load("selinux_cli")
+        broken = Mock(side_effect=RuntimeError("boom"))
+        changes = (["set-boolean", "httpd_can_network_connect", "on", "session"], ["set-enforcing"],
+                   ["apply-alert-fix", "false", "x"], ["set-context", "/srv/web(/.*)?", "httpd_sys_content_t"],
+                   ["set-port", "tcp", "2222", "ssh_port_t"], ["relabel", "/srv/web", "recursive"],
+                   ["remove-context", "/srv/web(/.*)?"], ["remove-port", "tcp", "2222"])
+        reads = (["summary"], ["preview-set-enforcing"], ["list-file-rules"])
+        with patch.dict(cli.READERS, {"summary": broken}), \
+                patch.dict(cli.BOOLEAN_ACTIONS, {"set-boolean": broken}), \
+                patch.dict(cli.ALERT_ACTIONS, {name: (broken, count) for name, (_, count) in cli.ALERT_ACTIONS.items()}), \
+                patch.dict(cli.CONTEXT_ACTIONS, {name: (broken, low, high)
+                                                 for name, (_, low, high) in cli.CONTEXT_ACTIONS.items()}):
+            for arguments, key in [(item, "selinux.interrupted") for item in changes] \
+                    + [(item, "selinux.read_failed") for item in reads]:
+                with self.subTest(arguments=arguments):
+                    result = cli.main(arguments, euid=lambda: 1000)
+                    self.assertEqual((result["ok"], result["messageKey"]), (False, key))
 
 
 class StopFailureTests(unittest.TestCase):
@@ -316,9 +423,11 @@ class StopFailureTests(unittest.TestCase):
         self.assertRegex(lines[0], r"\ACould not stop " + self.UNIT + ": " + reason + r"\Z")
 
     def test_the_firewall_names_the_unit_and_the_reason(self):
+        # 5 is "unit not loaded": it had already ended and been collected, so nothing is left behind.
         for stopped, reason in (
                 (fw.CommandResult(0), None),
-                (fw.CommandResult(5), "exit status 5"),
+                (fw.CommandResult(5), None),
+                (fw.CommandResult(1), "exit status 1"),
                 (fw.CommandResult(-1, "", "timeout"), "timed out"),
                 (fw.CommandResult(-1, interrupted=True), "interrupted"),
                 (fw.CommandResult(-2, "", "missing", os_error=True), "could not run")):
@@ -334,7 +443,8 @@ class StopFailureTests(unittest.TestCase):
         binaries, bus = SelinuxTimeoutTests.BINARIES, SelinuxTimeoutTests.BUS
         for stopped, reason in (
                 (se.CommandResult(0), None),
-                (se.CommandResult(5), "exit status 5"),
+                (se.CommandResult(5), None),
+                (se.CommandResult(1), "exit status 1"),
                 (se.CommandResult(-1, timed_out=True), "timed out"),
                 (se.CommandResult(-1, interrupted=True), "interrupted"),
                 (se.CommandResult(-2, os_error=True), "could not run")):
@@ -347,7 +457,7 @@ class StopFailureTests(unittest.TestCase):
                 self.assert_trace(lines, reason)
 
     def test_autologin_names_the_unit_and_the_reason(self):
-        for returncode, reason in ((0, None), (5, "exit status 5")):
+        for returncode, reason in ((0, None), (5, None), (1, "exit status 1")):
             def runner(args, **kwargs):
                 if args[0] == SYSTEMD_RUN:
                     raise subprocess.TimeoutExpired(args, kwargs["timeout"])

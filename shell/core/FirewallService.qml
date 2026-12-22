@@ -50,9 +50,10 @@ Scope {
     property var authRetry: []
     property bool starting: false
     property bool timedOut: false
-    // Requests that change nothing; any other one that times out has an unknown result.
+    // Requests that change nothing; any other one that does not answer has an unknown result.
     readonly property var readRequests: ["status", "status-auth", "connections", "logs"]
-    property bool uncertain: false
+    // The message an unconfirmed change keeps until the user asks for something else.
+    property string uncertainKey: ""
     property bool rereadPending: false
     readonly property bool terminalRunning: terminal.running
 
@@ -135,7 +136,7 @@ Scope {
         messageIsError = false;
         detail = "";
         timedOut = false;
-        uncertain = false;
+        uncertainKey = "";
         rereadPending = false;
         pendingRequest = args;
         resetActivity("");
@@ -476,39 +477,62 @@ Scope {
             pendingRequest = [];
             // The killed helper is gone: now the state can be read again.
             if (rereadPending)
-                Qt.callLater(rereadAfterTimeout);
+                Qt.callLater(rereadAfterUncertain);
             return;
         }
+        const change = isChange(pendingRequest);
         if (code === 0 && status === 0) {
             try {
                 const parsed = JSON.parse(response);
                 if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.ok === "boolean") {
                     applyResponse(parsed);
-                    keepUncertain();
+                    // No state came with it: the helper broke halfway through the change.
+                    if (change && parsed.messageKey === "firewall.change_uncertain" && typeof parsed.backend !== "string")
+                        markUnconfirmed();
+                    else
+                        keepUncertain();
                     pendingRequest = [];
                     return;
                 }
             } catch (error) {}
         }
-        failRequest("firewall.action_failed");
-        keepUncertain();
+        // A helper that died or answered nonsense may have made the change first.
+        if (change) {
+            markUnconfirmed();
+        } else {
+            failRequest("firewall.action_failed");
+            keepUncertain();
+        }
         pendingRequest = [];
+    }
+
+    function isChange(args: var): bool {
+        return args.length > 0 && !readRequests.includes(args[0]);
+    }
+
+    // A change whose outcome nobody told: say so and read the state again.
+    function markUnconfirmed(): void {
+        uncertainKey = "firewall.change_uncertain";
+        rereadPending = true;
+        failRequest(uncertainKey);
+        Qt.callLater(rereadAfterUncertain);
     }
 
     // An unconfirmed change outranks whatever the re-read says about itself.
     function keepUncertain(): void {
-        if (uncertain) {
-            messageKey = "firewall.timeout_uncertain";
+        if (uncertainKey !== "") {
+            messageKey = uncertainKey;
             messageIsError = true;
         }
     }
 
-    function rereadAfterTimeout(): void {
+    function rereadAfterUncertain(): void {
         if (!rereadPending)
             return;
         rereadPending = false;
+        const key = uncertainKey;
         if (run(["status"], false)) {
-            uncertain = true;
+            uncertainKey = key;
             keepUncertain();
         }
     }
@@ -519,9 +543,9 @@ Scope {
         repeat: false
         onTriggered: {
             service.timedOut = true;
-            const change = !service.readRequests.includes(service.pendingRequest[0]);
+            const change = service.isChange(service.pendingRequest);
             if (change)
-                service.uncertain = true;
+                service.uncertainKey = "firewall.timeout_uncertain";
             service.rereadPending = change;
             if (process.running) {
                 if (Number(process.processId) > 0)
@@ -536,7 +560,7 @@ Scope {
             service.keepUncertain();
             // A helper that never ran sends no exit, so there is nothing to wait for.
             if (!process.running)
-                Qt.callLater(service.rereadAfterTimeout);
+                Qt.callLater(service.rereadAfterUncertain);
         }
     }
 

@@ -525,20 +525,22 @@ Scope {
             try {
                 const parsed = JSON.parse(response);
                 if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.ok === "boolean") {
-                    handled = true;
                     if (parsed.ok && parsed.messageKey === appliedKey && lastRequest !== null) {
+                        handled = true;
                         applyOk = true;
                         applyMessageKey = appliedKey;
                         applied = {name: lastRequest.name, value: lastRequest.value, scope: lastRequest.scope,
                             previousValue: validValue(parsed.previousValue) ? parsed.previousValue : ""};
-                    } else {
-                        failApply(parsed.ok ? "selinux.apply_failed" : errorKey(parsed.messageKey));
+                    } else if (!parsed.ok) {
+                        handled = true;
+                        failApply(errorKey(parsed.messageKey));
                     }
                 }
             } catch (error) {}
         }
+        // The helper died or answered nonsense: the boolean may have been changed first.
         if (!handled)
-            failApply("selinux.apply_failed");
+            failApply("selinux.interrupted");
         // What the system has now is what is shown, whether the change worked or not.
         loadBooleans();
     }
@@ -852,10 +854,10 @@ Scope {
         actionRelabelRetry = retries.relabelRetry;
     }
 
-    // The outcome of a change that ran is not known (the interface gave up waiting, or the helper died
-    // or answered something unreadable).
-    function failUnknownAction(): void {
-        failAction("selinux.timeout");
+    // The outcome of a change that ran is not known: the interface gave up waiting (`key`
+    // "selinux.timeout"), or the helper died or answered something unreadable.
+    function failUnknownAction(key: string): void {
+        failAction(key);
         markActionPartial(null);
     }
 
@@ -909,7 +911,7 @@ Scope {
             } catch (error) {}
         }
         if (!handled)
-            failUnknownAction();
+            failUnknownAction("selinux.interrupted");
         afterAction();
     }
 
@@ -989,7 +991,7 @@ Scope {
         onTriggered: {
             service.actionApplyTimedOut = true;
             service.stopAction();
-            service.failUnknownAction();
+            service.failUnknownAction("selinux.timeout");
             service.afterAction();
         }
     }

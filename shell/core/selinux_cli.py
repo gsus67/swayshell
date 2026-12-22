@@ -114,7 +114,9 @@ def main(arguments, **options):
     except SelinuxError as error:
         return {"ok": False, "messageKey": error_key(str(error))}
     except Exception:
-        return {"ok": False, "messageKey": "selinux.read_failed"}
+        # A change that broke here may already have been made: it is not a failed read.
+        changing = bool(arguments) and arguments[0] in (*TERMINAL_ACTIONS, "apply-alert-fix", "set-enforcing")
+        return {"ok": False, "messageKey": "selinux.interrupted" if changing else "selinux.read_failed"}
 
 
 def terminal_main(arguments):

@@ -19,6 +19,9 @@ UNIT_PREFIX = "swayshell-priv-"
 BACKSTOP_SECONDS = 5
 STOP_SECONDS = 5
 STOP_CLIENT_SECONDS = 10
+# `systemctl stop` statuses that leave nothing running: done, or 5 (unit not loaded: it had already
+# ended and `--collect` removed it).
+STOP_DONE = (0, 5)
 
 
 def unit_flags(timeout):

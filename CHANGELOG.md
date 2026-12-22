@@ -16,9 +16,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   aviso, salvo que la relectura confirme la regla en ejecución y permanente (al añadir o
   quitar una regla permanente se anuncia entonces como hecho). La parada se pide sin
   privilegios: no está comprobado que detenga lo que ya corre como `root`, y si falla la
-  unidad y el motivo quedan en el diario del sistema. Una orden terminada por una señal, o
-  en SELinux cortada por demasiada salida, ya no se informa como fallo seguro sino como
-  incierta, y en el cortafuegos un proceso que rechaza la señal ya no retiene la respuesta.
+  unidad y el motivo quedan en el diario del sistema. Una señal que termina el cliente
+  `systemd-run`, o en SELinux una salida demasiado grande que corta la orden, ya no se
+  informa como fallo seguro sino como incierta. Tampoco un proceso auxiliar que muere o
+  responde algo ilegible durante un cambio (el cortafuegos relee además el estado y mantiene
+  el aviso), y un fallo al leer el estado del inicio automático ya no tapa el resultado del
+  cambio. En el cortafuegos, un proceso que rechaza la señal ya no retiene la respuesta.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

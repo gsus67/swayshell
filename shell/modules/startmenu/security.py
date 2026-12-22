@@ -131,8 +131,26 @@ def probe(*, dropin=DROPIN, roots=SESSION_ROOTS, shells=Path("/etc/shells")):
             "enabled": text.startswith(MARKER + "[Autologin]\n")}
 
 
+class Interrupted(subprocess.SubprocessError):
+    """The program started but waiting for it failed: what it did is unknown."""
+
+
+def run_client(args, *, stdin, stdout, stderr, timeout):
+    """Like `subprocess.run`, but an OSError always means that the program never started."""
+    with subprocess.Popen(args, stdin=stdin, stdout=stdout, stderr=stderr) as process:  # noqa: S603 - fixed argv
+        try:
+            process.communicate(timeout=timeout)
+        except OSError as error:
+            process.kill()
+            raise Interrupted(str(error)) from error
+        except BaseException:
+            process.kill()
+            raise
+    return subprocess.CompletedProcess(args, process.returncode)
+
+
 def change(action, user, session, *, runner=None, state=None):
-    runner = runner or subprocess.run
+    runner = runner or run_client
     state = probe() if state is None else state
     if action not in {"enable", "disable"}:
         return "security.failed"
@@ -149,12 +167,13 @@ def change(action, user, session, *, runner=None, state=None):
             "/usr/bin/pkexec", "/usr/bin/python3", "-I", "-c", ROOT_HELPER,
             action, user if action == "enable" else "", session if action == "enable" else ""]
     try:
-        result = runner(args, check=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE, text=True, timeout=CHANGE_TIMEOUT_SECONDS)
+        # Only the status is used: no output is kept, so none can grow or fail to decode.
+        result = runner(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL, timeout=CHANGE_TIMEOUT_SECONDS)
         # A negative status is a signal that ended the client: what it did is unknown.
         if result.returncode >= 0:
             return "" if result.returncode == 0 else "security.failed"
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, Interrupted):
         pass
     except (OSError, subprocess.SubprocessError):
         return "security.failed"
@@ -162,13 +181,13 @@ def change(action, user, session, *, runner=None, state=None):
     stop = privileged_unit.stop_argv(args)
     # The answer stays "uncertain"; the journal keeps which unit was left and why.
     try:
-        stopped = runner(stop, check=False, stdin=subprocess.DEVNULL,
+        stopped = runner(stop, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          timeout=privileged_unit.STOP_CLIENT_SECONDS)
     except (OSError, subprocess.SubprocessError) as error:
         privileged_unit.report_stop_failure(stop[-1], type(error).__name__)
     else:
-        if stopped.returncode != 0:
+        if stopped.returncode not in privileged_unit.STOP_DONE:
             privileged_unit.report_stop_failure(stop[-1], "exit status " + str(stopped.returncode))
     return "security.uncertain"
 

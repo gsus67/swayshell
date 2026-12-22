@@ -40,7 +40,9 @@ def _main(arguments, **options):
     except FirewallError as error:
         return {"ok": False, "messageKey": str(error)}
     except Exception:
-        return {"ok": False, "messageKey": "firewall.action_failed"}
+        # A change that broke here may already have been made: it is not a plain failure.
+        reading = not arguments or arguments[0] in ("status", "status-auth", "connections", "logs", "preview")
+        return {"ok": False, "messageKey": "firewall.action_failed" if reading else "firewall.change_uncertain"}
 
 
 def main(arguments, **options):

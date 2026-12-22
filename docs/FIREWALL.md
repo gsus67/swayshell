@@ -205,8 +205,11 @@ sin privilegios: alcanza lo que corre como el usuario, pero no está comprobado 
 detenga una orden que ya corre como `root` (ni que no la deje a medias). Si la parada
 falla, la unidad y el motivo quedan en el diario del sistema. Sin `systemd-run`, si el
 proceso privilegiado rechaza la señal, el auxiliar deja de esperarlo pasados 2 segundos.
-Una orden terminada por una señal tampoco se da por fallida: un cambio se anuncia como no
-confirmado y, si era la escritura permanente de una regla, vale la misma excepción que sigue.
+Una señal que termina el cliente `systemd-run` tampoco hace que la orden se dé por fallida:
+un cambio se anuncia como no confirmado y, si era la escritura permanente de una regla, vale
+la misma excepción que sigue. Si es el proceso auxiliar el que muere, responde algo ilegible
+o falla por dentro durante un cambio, la interfaz lo anuncia como no confirmado, relee el
+estado y mantiene el aviso tras la relectura.
 
 Por eso un cambio que agota el plazo nunca se da por fallido: se muestra «resultado
 incierto», se relee el estado y el aviso se mantiene tras la relectura, salvo que la

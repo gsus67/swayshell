@@ -282,6 +282,22 @@ ShellRoot {
             writer.text = '{"error":"security.failed"}';
             writer.exited(1);
             if (page.message !== "security.failed") throw new Error("visible error");
+            // A writer that died or answered nonsense may have changed things: uncertain, not failed.
+            for (const [text, code] of [["", -1], ["not json", 0], ["{}", 1]]) {
+                writer.text = text;
+                writer.exited(code);
+                if (page.message !== "security.uncertain") throw new Error("broken writer " + code);
+            }
+            // A failed read of the state does not overwrite what the writer said.
+            const probe = child(page, "securityProbe");
+            const notice = child(page, "securityProbeFailed");
+            if (notice.visible) throw new Error("no notice yet");
+            probe.text = "not json";
+            probe.exited(-1);
+            if (page.message !== "security.uncertain" || !notice.visible) throw new Error("probe failure");
+            probe.text = JSON.stringify(page.securityState);
+            probe.exited(0);
+            if (notice.visible) throw new Error("notice cleared by a good read");
             for (const reason of ["security.invalid_account", "security.invalid_shell"]) {
                 page.securityState = {user: "alice", sessions: ["sway.desktop"], enabled: false,
                                       canEnable: false, reason: reason};

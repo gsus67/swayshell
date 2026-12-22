@@ -5,10 +5,11 @@ Only the closed list of official binaries (`sestatus`, `getenforce`, `getsebool`
 `semanage`, `restorecon`, `matchpathcon`, `sealert`, `setenforce`, `pkexec` and `systemd-run`) is
 used, found by absolute path (never through PATH). The one addition is `systemctl --user stop`,
 whose absolute path `privileged_unit` holds: it only stops the transient unit of a command of this
-module that passed its deadline or overflowed its output limit. `matchpathcon` (the label of a path
-against the policy) and `sealert` (the alerts, only when asked) only read. Every command runs without
-a shell, with a fixed argv, a timeout, a minimal `LC_ALL=C` environment (the unit transport and its
-stop also get the user bus variables) and bounded output. Nothing runs on import. The only changes
+module that was cut off: it passed its deadline or its output limit, or a signal or a read error
+ended its client. `matchpathcon` (the label of a path against the policy) and `sealert` (the alerts,
+only when asked) only read. Every command runs without a shell, with a fixed argv, a timeout, a
+minimal `LC_ALL=C` environment (the unit transport and its stop also get the user bus variables) and
+bounded output. Nothing runs on import. The only changes
 this module can build are `setsebool [-P] <name> <on|off>` for a boolean that `getsebool -a` lists,
 `semanage fcontext -a|-d`, `semanage port -a|-d`, `restorecon [-R]` and the change from permissive
 to enforcing mode, through pure validators and builders with no input or output; there is no way to
@@ -743,8 +744,8 @@ def _launch(argv, timeout, binaries, env, run, discard=False):
 
     The deadline applies to an injected `run` too; `wrapped_environment` lets `systemd-run --user`
     reach the user bus. `discard` (a relabel) drains the output without keeping or limiting it.
-    When the client had to be killed (deadline, too much output or a failed read) its transient unit
-    is stopped too.
+    When the client was cut off (deadline, too much output, a signal or a failed read) its transient
+    unit is stopped too.
     """
     bus_env = wrapped_environment(binaries, env)
     options = {} if bus_env is None else {"env": bus_env}
@@ -762,7 +763,7 @@ def _launch(argv, timeout, binaries, env, run, discard=False):
             privileged_unit.report_stop_failure(stop[-1], "interrupted")
         elif stopped.os_error or stopped.truncated:
             privileged_unit.report_stop_failure(stop[-1], "could not run")
-        elif stopped.returncode != 0:
+        elif stopped.returncode not in privileged_unit.STOP_DONE:
             privileged_unit.report_stop_failure(stop[-1], "exit status " + str(stopped.returncode))
     return result
 
