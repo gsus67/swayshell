@@ -102,9 +102,16 @@ cuyas reglas se le aplican. Solo existe con firewalld activo. La lista reúne la
 interfaces de `/sys/class/net` (sin `lo`) y las que firewalld ya tiene en una zona activa,
 con los datos de `getActiveZones`, o de `firewall-cmd --get-active-zones` si D-Bus no
 responde; no necesita autorización. Una interfaz sin zona propia se muestra con la zona
-predeterminada. «Cargar reglas» por `firewall-cmd` usa `--list-all-zones`, que incluye
-las zonas sin conexiones activas. No se sondea: los datos llegan con cada lectura del
-estado.
+predeterminada. Un nombre terminado en `+` en una zona es un comodín de firewalld: la zona
+vale para las interfaces que empiezan así y no tienen asignación exacta; si coinciden
+comodines de zonas distintas, la zona se muestra como no determinada. «Cargar reglas» por
+`firewall-cmd` usa `--list-all-zones`, que incluye las zonas sin conexiones activas. No se
+sondea: los datos llegan con cada lectura del estado.
+
+La ventana dice que la interfaz «usa» una zona, no que esté asignada a ella: si
+NetworkManager la añade con la zona vacía, firewalld la registra en la predeterminada y
+`getActiveZones` no la distingue de una asignada expresamente. Elegir esa misma zona
+**Hasta reiniciar** no cambia nada.
 
 Al confirmar se elige la duración y se valida la petición: el nombre de la interfaz admite
 de 1 a 15 letras ASCII, dígitos o `_ . @ -`, sin empezar por punto, guion o arroba, y nunca
@@ -112,11 +119,14 @@ de 1 a 15 letras ASCII, dígitos o `_ . @ -`, sin empezar por punto, guion o arr
 envían por separado, sin shell.
 
 - **Hasta reiniciar** (valor predeterminado): llama a `changeZoneOfInterface(zona, interfaz)` en
-  `org.fedoraproject.FirewallD1.zone` por D-Bus, como usuario y con Polkit. No pasa por
-  `pkexec`.
+  `org.fedoraproject.FirewallD1.zone` por D-Bus, como usuario y con Polkit, que puede pedir
+  autorización. No pasa por `pkexec` ni actualiza la conexión de NetworkManager.
 - **Permanente**: hace la misma llamada y, solo si su resultado es claro, ejecuta
   `pkexec firewall-cmd --permanent --zone=ZONA --change-interface=INTERFAZ`. Que la
-  interfaz ya estuviera en esa zona no impide guardarla.
+  interfaz ya estuviera en esa zona no impide guardarla. Si NetworkManager gestiona la
+  interfaz, `firewall-cmd` fija la zona en su conexión actual, no en la configuración de
+  zonas de firewalld: queda en ese perfil, y otra conexión de la misma interfaz (por
+  ejemplo, otra red Wi-Fi) usa la suya.
 
 La zona que la interfaz ya usa se puede volver a elegir, por ejemplo para reintentar el
 guardado permanente; la confirmación dice que ya la usa.
@@ -125,8 +135,8 @@ Después se relee el estado sin privilegios. Si el cambio se ve ahora pero no se
 guardar, se avisa de que ha quedado a medias; una respuesta ambigua no se reintenta. No
 hay deshacer: para volver atrás se asigna la zona anterior. Cambiar la zona puede
 interrumpir una conexión remota, y la confirmación lo advierte. Cuando NetworkManager
-gestiona la interfaz, la zona guardada en su conexión puede volver a aplicarse al
-reconectar.
+gestiona la interfaz, un cambio **Hasta reiniciar** puede perderse al reconectar, porque
+se vuelve a aplicar la zona guardada en la conexión.
 
 Las pruebas (`tests/unit/test_firewall_interfaces.py`) simulan la lectura, la validación,
 la vista previa, el éxito, la aplicación parcial y los fallos, sin tocar el cortafuegos.

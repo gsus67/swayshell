@@ -54,6 +54,7 @@ class FirewalldDBusError(ValueError):
             "cancelled": "Firewalld authorization cancelled",
             "already_enabled": "Firewalld rule already enabled",
             "not_enabled": "Firewalld rule not enabled",
+            "invalid_zone": "Firewalld rejected the zone",
         }[kind])
 
 
@@ -68,6 +69,8 @@ def _error(error, *, writing=False):
             return FirewalldDBusError("not_enabled")
         if "zone_already_set" in text:
             return FirewalldDBusError("already_enabled")
+        if "invalid_zone" in text:
+            return FirewalldDBusError("invalid_zone")
     if any(word in text for word in ("accessdenied", "notauthorized", "permission denied", "not authorized", "not_authorized", "interactiveauthorizationrequired", "authenticationfailed", "interactive authentication required", "authentication is required")):
         return FirewalldDBusError("denied")
     if any(word in text for word in ("timeout", "timed out", "noreply", "cancelled")):

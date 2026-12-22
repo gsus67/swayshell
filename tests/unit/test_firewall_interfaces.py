@@ -116,6 +116,27 @@ class ReadInterfacesTests(InterfaceCase):
         state = self.status(FakeFirewalld({"eth+": "home"}))
         self.assertEqual([item["name"] for item in state["interfaces"]], ["enp1s0", "wlp2s0"])
 
+    def zones_by_name(self, bound):
+        (self.net / "eth0").mkdir(exist_ok=True)
+        return {item["name"]: (item["zone"], item["assigned"])
+                for item in self.status(FakeFirewalld(bound))["interfaces"]}
+
+    def test_a_wildcard_binding_gives_its_zone_to_the_interfaces_it_matches(self):
+        self.assertEqual(self.zones_by_name({"eth+": "home"}), {
+            "enp1s0": ("public", False), "eth0": ("home", True), "wlp2s0": ("public", False)})
+
+    def test_an_exact_binding_wins_over_a_wildcard(self):
+        self.assertEqual(self.zones_by_name({"eth+": "home", "eth0": "work"})["eth0"], ("work", True))
+
+    def test_wildcards_of_different_zones_leave_the_zone_unknown(self):
+        zones = self.zones_by_name({"eth+": "home", "e+": "work"})
+        self.assertEqual(zones["eth0"], ("", True))
+        self.assertEqual(zones["enp1s0"], ("work", True))
+        self.assertEqual(zones["wlp2s0"], ("public", False))
+
+    def test_wildcards_of_one_zone_agree(self):
+        self.assertEqual(self.zones_by_name({"eth+": "home", "e+": "home"})["eth0"], ("home", True))
+
     def test_malformed_active_zones_are_not_taken_for_unassigned_interfaces(self):
         for reply in ({"home": []}, {"home": {"interfaces": "eth0"}}, {"home": {"interfaces": [3]}}):
             with self.subTest(reply=reply):
@@ -239,7 +260,8 @@ class ApplyTests(InterfaceCase):
         for error, key in (("NotAuthorized", "firewall.runtime_denied"),
                            ("Request dismissed", "firewall.runtime_cancelled"),
                            ("NoReply", "firewall.runtime_uncertain"),
-                           ("INVALID_ZONE: nope", "firewall.runtime_uncertain"),
+                           # firewalld checks the zone before unbinding: a definite rejection.
+                           ("org.fedoraproject.FirewallD1.Exception: INVALID_ZONE: home", "firewall.zone_invalid"),
                            ("ServiceUnknown", "firewall.unavailable")):
             with self.subTest(error=error):
                 fake = FakeFirewalld(write_error=error)
@@ -298,7 +320,8 @@ class PreviewTests(InterfaceCase):
     def test_texts_exist_in_both_languages(self):
         keys = ("interfaces", "interface_hint", "interface_assigned", "interface_default", "interface_zone",
                 "interface_assign", "confirm_interface", "interface_duration", "interface_saved",
-                "interface_partial", "interface_invalid", "confirm_interface_same", "duration")
+                "interface_partial", "interface_invalid", "confirm_interface_same", "duration",
+                "interface_unknown")
         for language in ("es", "en"):
             table = json.loads((ROOT / "i18n" / (language + ".json")).read_text(encoding="utf-8"))
             for key in keys:

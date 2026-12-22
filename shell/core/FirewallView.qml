@@ -809,8 +809,8 @@ Item {
                     Text {
                         objectName: "firewallInterfaceState"
                         width: parent.width
-                        text: view.currentInterface ? I18n.t(view.currentInterface.assigned
-                            ? "firewall.interface_assigned" : "firewall.interface_default",
+                        text: view.currentInterface ? I18n.t(!view.currentInterface.zone ? "firewall.interface_unknown"
+                            : view.currentInterface.assigned ? "firewall.interface_assigned" : "firewall.interface_default",
                             {name: view.currentInterface.name, zone: view.currentInterface.zone}) : ""
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap

@@ -1109,9 +1109,17 @@ def _interface_list(bound, default_zone):
             validate_interface(name)
         except FirewallError:
             continue
+        assigned = name in bound
         zone = bound.get(name, default_zone)
-        if zone:
-            interfaces.append({"name": name, "zone": zone, "assigned": name in bound})
+        if not assigned:
+            # firewalld reads a trailing "+" as "every interface whose name starts like this".
+            matches = {target for pattern, target in bound.items()
+                       if pattern.endswith("+") and name.startswith(pattern[:-1])}
+            if matches:
+                # Which of several zones wins depends on rule order: report it as unknown ("").
+                assigned, zone = True, matches.pop() if len(matches) == 1 else ""
+        if zone or assigned:
+            interfaces.append({"name": name, "zone": zone, "assigned": assigned})
     return interfaces
 
 
@@ -1532,6 +1540,7 @@ def _perform_firewalld_interface(args, client, read, permanent_write):
                 "denied": "firewall.runtime_denied",
                 "cancelled": "firewall.runtime_cancelled",
                 "unavailable": "firewall.unavailable",
+                "invalid_zone": "firewall.zone_invalid",
             }.get(error.kind, "firewall.runtime_uncertain")
             detail = str(error)
 
