@@ -536,6 +536,16 @@ class NetworkServiceTests(unittest.TestCase):
                 self.assertNotIn(error, output)
             self.assertEqual((root / "calls").read_text().splitlines(), ["delete"])
 
+    def test_rebuilt_rows_keep_the_focus_between_saved_networks_of_the_same_name(self):
+        uuid = "{:08d}-1111-2222-3333-444444444444"
+        profiles = {uuid.format(1): ("Office", "Guest A"), uuid.format(2): ("Office", "Guest B")}
+        with tempfile.TemporaryDirectory() as directory:
+            _, result = self.run_form_probe(directory, JOIN_SAME_NAME_PROBE, profiles=profiles)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                self.assertNotIn(error, output)
+
     def test_a_missing_nmcli_ends_the_first_read_instead_of_leaving_the_service_busy(self):
         with tempfile.TemporaryDirectory() as directory:
             root, result = self.run_form_probe(directory, JOIN_NO_NMCLI_PROBE, missing=True)
@@ -1447,6 +1457,26 @@ JOIN_MANY_PROBE = JOIN_NOTICE_PROBE.replace("STEPS", """
                 service.networks = service.networks.filter(ap => ap.ssid !== "Casa ñ");
                 require(!home() && saved().length === 64, "rows chosen again");
                 require(tab.Window.activeFocusItem?.parent.modelData?.uuid === chosen, "the focus stays on its row");
+                Qt.quit();
+                break;
+            }""")
+
+# Two saved profiles share their name: only the uuid tells their rows apart.
+JOIN_SAME_NAME_PROBE = JOIN_NOTICE_PROBE.replace("STEPS", """
+            case 0: {
+                const saved = () => findAll(tab, "savedNetwork", []);
+                if (service.wifiProfiles.length !== 2 || saved().length !== 2) return;
+                const second = saved()[1];
+                const chosen = second.parent.modelData.uuid;
+                require(saved()[0].parent.modelData.name === second.parent.modelData.name, "same name");
+                require(saved()[0].parent.modelData.uuid !== chosen, "different uuid");
+                second.forceActiveFocus();
+                require(second.activeFocus, "the second row has the focus");
+                // Same profiles, other data: a Repeater keeps its rows when an equal list is assigned.
+                service.profiles = service.profiles.map(profile => Object.assign({}, profile, {changed: true}));
+                require(saved()[1] !== second, "the rows were built again");
+                require(tab.Window.activeFocusItem?.parent.modelData?.uuid === chosen,
+                        "the focus stays on its row");
                 Qt.quit();
                 break;
             }""")
