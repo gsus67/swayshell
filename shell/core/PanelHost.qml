@@ -109,6 +109,15 @@ Scope {
         when: host.panelItem !== null
     }
 
+    // Panels that need to know they are no longer being read declare `leaving`.
+    Binding {
+        target: content.item
+        property: "leaving"
+        value: host.closing
+        // Asked by name: reading the value here would loop when the Binding writes it.
+        when: host.panelItem?.hasOwnProperty("leaving") === true
+    }
+
     PanelWindow {
         id: backdrop
 

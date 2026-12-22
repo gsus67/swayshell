@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from swayshell.config import validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
+from tests.unit.test_panelhost import probe_host
 
 NODE = shutil.which("node")
 QS = shutil.which("quickshell") or shutil.which("qs")
@@ -91,7 +92,7 @@ class HardwareTests(unittest.TestCase):
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
             result = subprocess.run(  # noqa: S603 - resolved QS and fixed local QML
                 [QS, "-p", str(root / "shell.qml"), "--no-color"],
-                env=env, text=True, capture_output=True, timeout=12,
+                env=env, stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=12,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -99,6 +100,139 @@ class HardwareTests(unittest.TestCase):
                           "Cannot assign", "Failed to load", "Process failed to start"):
                 self.assertNotIn(error, output)
             return output
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_the_sway_reload_outlives_the_page_that_asked_for_it(self):
+        def prepare(root):
+            mock = root / "mock"
+            mock.mkdir()
+            for name in ("LocalRunner.qml", "SettingsModel.js"):
+                (mock / name).symlink_to(ROOT / "shell/core" / name)
+            (mock / "helper.py").write_text('import time\ntime.sleep(0.5)\nprint("sway.validate_timeout")\n')
+            service = (ROOT / "shell/core/SwayReload.qml").read_text(encoding="utf-8")
+            service = service.replace('Quickshell.shellPath("core/sway_reload.py")',
+                                      'Quickshell.shellPath("mock/helper.py")')
+            service = service.replace("Quickshell.execDetached(", "fake.execDetached(")
+            (mock / "SwayReload.qml").write_text(service[:service.rindex("}")] + '''
+    QtObject {
+        id: fake
+        function execDetached(command) { console.log("NOTIFY " + command.join("|")); }
+    }
+}
+''')
+            (mock / "I18n.qml").write_text('''pragma Singleton
+import Quickshell
+Singleton { function t(key) { return key; } }
+''')
+            (mock / "qmldir").write_text("singleton I18n 1.0 I18n.qml\nsingleton SwayReload 1.0 SwayReload.qml\n"
+                                         "LocalRunner 1.0 LocalRunner.qml\n")
+
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock" as Mock
+ShellRoot {
+    property int phase: 0
+    // Stands for the Sway page of Settings.
+    Loader {
+        id: page; active: true
+        sourceComponent: Item {
+            Component.onCompleted: Mock.SwayReload.viewers++
+            Component.onDestruction: Mock.SwayReload.viewers--
+        }
+    }
+    Component.onCompleted: Mock.SwayReload.run()
+    Connections {
+        target: Mock.SwayReload
+        function onBusyChanged() { if (!Mock.SwayReload.busy) step.restart(); }
+    }
+    Timer {
+        id: step; interval: 50
+        onTriggered: {
+            console.log("ANSWER " + phase + " " + Mock.SwayReload.message);
+            if (++phase === 2) return Qt.quit();
+            Mock.SwayReload.run();
+            page.active = false; // the panel is closed while the helper is still at work
+        }
+    }
+}
+''', prepare)
+        self.assertIn("ANSWER 0 sway.validate_timeout", output)
+        self.assertIn("ANSWER 1 sway.validate_timeout", output)
+        # Only the answer nobody was looking at is notified.
+        self.assertEqual(output.count("NOTIFY "), 1, output)
+        self.assertGreater(output.index("NOTIFY "), output.index("ANSWER 0"))
+        self.assertIn("NOTIFY /usr/bin/notify-send|--|settings.reload_sway|sway.validate_timeout", output)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_an_answer_arriving_while_settings_closes_is_notified(self):
+        def prepare(root):
+            (root.parent / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            # The real core, except that the answer and the notification are in the test's hands.
+            (root / "core").unlink()
+            (root / "core").mkdir()
+            for path in (ROOT / "shell/core").iterdir():
+                if path.name != "SwayReload.qml":
+                    (root / "core" / path.name).symlink_to(path, target_is_directory=path.is_dir())
+            service = (ROOT / "shell/core/SwayReload.qml").read_text(encoding="utf-8")
+            service = service.replace("Quickshell.execDetached(", "fake.execDetached(")
+            (root / "core/SwayReload.qml").write_text(service[:service.rindex("}")] + '''
+    function answer() { runner.finished(1, "sway.validate_timeout"); }
+    QtObject {
+        id: fake
+        function execDetached(command) { console.log("NOTIFY " + command.join("|")); }
+    }
+}
+''')
+            (root / "ProbeHost.qml").write_text(probe_host(), encoding="utf-8")
+            # The real panel reads its settings from the helper next to the shell.
+            (root.parent / "bin").mkdir()
+            helper = root.parent / "bin/swayshellctl"
+            helper.write_text('#!/bin/sh\nprintf \'{"modules": []}\\n\'\n', encoding="utf-8")
+            helper.chmod(0o700)
+
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    QtObject { id: appearance; property bool running: false }
+    ProbeHost { id: host; services: ({appearance}) }
+    Timer {
+        interval: 100; running: true
+        onTriggered: {
+            Theme.themeName = "crystalshell"; // the panel leaves with an animation
+            // A file URL, as the manifest gives the shell: only then are SwayPage and the other siblings found.
+            host.toggle({id: "settings", settings: {}, panel: "file://" + FIXTURE + "/modules/settings/Panel.qml"},
+                        Quickshell.screens[0], 100, 30, "top");
+            host.panelItem.page = "sway";
+            shown.start();
+        }
+    }
+    Timer {
+        id: shown; interval: 300
+        onTriggered: {
+            console.log("OPEN " + SwayReload.viewers);
+            SwayReload.answer();
+            console.log("ANSWERED");
+            host.close();
+            console.log("LEAVING " + (host.closing && host.panelItem !== null) + " " + SwayReload.viewers);
+            SwayReload.answer();
+            gone.start();
+        }
+    }
+    Timer {
+        id: gone; interval: 600
+        onTriggered: { console.log("GONE " + (host.panelItem === null) + " " + SwayReload.viewers); Qt.quit(); }
+    }
+}
+''', prepare)
+        self.assertIn("OPEN 1", output)
+        self.assertIn("ANSWERED", output)
+        self.assertIn("LEAVING true 0", output)
+        self.assertIn("GONE true 0", output)
+        self.assertEqual(output.count("NOTIFY "), 1, output)
+        self.assertGreater(output.index("NOTIFY "), output.index("LEAVING"))
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_sysfs_fixtures_and_unavailable(self):

@@ -6,6 +6,7 @@ singleton I18n 1.0 I18n.qml
 singleton Theme 1.0 Theme.qml
 singleton Clipboard 1.0 Clipboard.qml
 singleton PackagedIcons 1.0 PackagedIcons.qml
+singleton SwayReload 1.0 SwayReload.qml
 BarModule 1.0 BarModule.qml
 Command 1.0 Command.qml
 ModuleHost 1.0 ModuleHost.qml
