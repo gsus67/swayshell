@@ -9,14 +9,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Pantallas: posición y rotación desde el panel (parte 5, refs #214).** El panel gira cada
+  pantalla y, con dos o más encendidas, la coloca a la izquierda, derecha, encima o debajo de
+  las demás (`display_cli.py place` y `rotate`, que calculan las posiciones con el tamaño
+  lógico). Los cambios de escala, modo, posición y giro piden confirmación: a los 15 s, o al
+  cancelar o cerrar el panel, vuelve lo anterior; al confirmar, se guarda la disposición (antes,
+  la escala se aplicaba sin preguntar ni guardar). Si cambia el tamaño de una pantalla, las
+  vecinas se recolocan sin huecos ni solapes. Pedir el lado que ya ocupa no pregunta nada y el
+  panel se desplaza cuando no cabe.
 - **Pantallas: guardar la disposición (parte 4, refs #214).** `display_cli.py save` escribe las
   pantallas conectadas en `outputs.conf`, que el instalador incluye en su bloque de la
   configuración de Sway (vuelve a ejecutarlo en una instalación anterior). Identifica cada una
   por «marca modelo serie», conserva las desconectadas, comprueba el contenido con
   `sway --validate` antes de escribirlo y avisa si tu configuración tiene líneas `output`
   propias. Si una guardada como apagada deja el equipo sin ninguna encendida al cargar la
-  configuración, `swayshellctl display-rescue` las enciende. El panel todavía no ofrece
-  guardar.
+  configuración, `swayshellctl display-rescue` las enciende.
 - **Excepciones de seguridad de ruff explicadas (#235).** Cada `noqa` de las reglas `S`
   fuera de las pruebas que se conserva indica su motivo en la misma línea, y se quitan cinco
   que no suprimían nada. No cambia el comportamiento.
@@ -31,8 +38,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   admite dos decimales. Cada cambio de pantalla se comprueba releyendo las salidas y, si
   falla, se restaura el estado anterior; nunca se apaga la última pantalla con imagen.
   También falla si otra pantalla pierde la imagen o cambia de modo sin haberlo pedido. Los
-  cambios son en vivo y no tienen todavía controles en el panel. El panel no ofrece cambiar
-  de modo si la pantalla usa uno que no anuncia.
+  cambios son en vivo. El panel no ofrece cambiar de modo si la pantalla usa uno que no
+  anuncia.
 - **Un solo botón para red, volumen y batería en Eleven y CrystalShell (#222).** La barra
   ya no repite los módulos sueltos cuyo icono muestra Ajustes rápidos, y vuelven al cambiar
   de tema. Sus paneles siguen disponibles desde sus atajos y órdenes, y Ajustes rápidos

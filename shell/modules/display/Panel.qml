@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic
 import qs.core
 import qs.ui
 
@@ -19,18 +20,58 @@ Item {
     property bool stale: false
     // Lectura pedida mientras otra seguía en curso (podría ser anterior a la escritura).
     property bool recheck: false
-    // Cambio de modo a la espera de confirmación: {name, mode, previous}.
-    property var pendingMode: null
-    // Pantalla -> último modo confirmado, mientras pueda no ser el aplicado. Se borra al
-    // conservar un modo o cuando una escritura acierta a restablecerlo.
-    property var confirmedModes: ({})
+    // Cambio a la espera de confirmación: {name, layout: true, before} en posición y giro, o
+    // {name, field: "mode"|"scale", value, previous, moved} en modo y escala.
+    property var pending: null
+    // Lo último confirmado, mientras pueda no ser lo aplicado: [{name, x, y, transform}] de las
+    // pantallas encendidas, más `mode` y `scale` en las que se han cambiado, o null. Se vacía al
+    // conservar un cambio o cuando una escritura acierta a restablecerlo. Siempre se reasigna.
+    property var confirmed: null
+    // Guardado en marcha: si el panel se cierra, hay que relanzarlo.
+    property bool saving: false
+    // Avisos del último guardado.
+    property var notices: []
+    readonly property bool arrangeable: outputs.filter(output => output.active).length > 1
     readonly property int revertSeconds: 15
     property int revertLeft: 0
-    readonly property bool confirmingMode: pendingMode !== null && revertCountdown.running
-    readonly property bool busy: writer.running || stale || pendingMode !== null
+    readonly property bool confirming: pending !== null && revertCountdown.running
+    readonly property bool busy: writer.running || stale || pending !== null
 
     implicitWidth: Math.round(Theme.fieldWidth * 1.5) + 2 * Theme.spacing
-    implicitHeight: contents.implicitHeight + 2 * Theme.spacing
+    // Con varias pantallas no cabe: a partir de aquí se desplaza.
+    implicitHeight: Math.min(520, contents.implicitHeight + 2 * Theme.spacing)
+
+    // Los errores y avisos salen arriba del todo.
+    onErrorChanged: if (error !== "" && pending === null) scroll.contentY = 0
+    onNoticesChanged: if (notices.length > 0) scroll.contentY = 0
+
+    // Con el teclado, lo enfocado no puede quedar fuera de la vista.
+    readonly property Item focusedItem: panel.Window.activeFocusItem
+    onFocusedItemChanged: Qt.callLater(panel.revealFocus)
+
+    // Desplaza lo justo para que de `first` a `last` quede a la vista; si no cabe, manda el final.
+    function reveal(first: var, last: var): void {
+        const top = first.mapToItem(contents, 0, 0).y;
+        const bottom = last.mapToItem(contents, 0, last.height).y;
+        scroll.contentY = Math.max(0, Math.min(scroll.contentY, top), bottom - scroll.height);
+    }
+
+    function revealFocus(): void {
+        for (let item = focusedItem; item; item = item.parent) {
+            if (item === contents) {
+                reveal(focusedItem, focusedItem);
+                return;
+            }
+        }
+    }
+
+    function revealConfirmation(): void {
+        for (let index = 0; index < rows.count; index++) {
+            const row = rows.itemAt(index);
+            if (row?.asking)
+                row.showQuestion();
+        }
+    }
 
     function errorKey(key: string): string {
         return key.startsWith("display.error_") ? key : "display.error_swaymsg";
@@ -46,47 +87,185 @@ Item {
     function apply(args: var): void {
         if (writer.running)
             return;
+        // Si lo leído coincide con lo confirmado, no queda nada que reponer.
+        if (pending === null && !stale && !unreverted())
+            confirmed = null;
         writeError = "";
+        notices = [];
         writer.arguments = args;
         writer.running = true;
     }
 
+    function spot(name: string): var {
+        return confirmed?.find(entry => entry.name === name);
+    }
+
+    // Posiciones y giros a la vista.
+    function snapshot(): var {
+        return outputs.filter(output => output.active).map(output => {
+            const entry = {name: output.name};
+            if (output.x !== null) {
+                entry.x = output.x;
+                entry.y = output.y;
+            }
+            if (output.transform)
+                entry.transform = output.transform;
+            return entry;
+        });
+    }
+
+    // Lo confirmado antes de un cambio. Lo guardado solo vale si queda algo sin reponer; las
+    // pantallas encendidas después se suman con lo que tienen ahora.
+    function remember(): var {
+        if (confirmed === null || !unreverted())
+            return snapshot();
+        return confirmed.concat(snapshot().filter(entry => spot(entry.name) === undefined));
+    }
+
     // Solo se cambia el modo si el anterior se puede reponer: el CLI no acepta uno no anunciado.
     function revertible(output: var): bool {
-        return (output.modes ?? []).includes(confirmedModes[output.name] ?? output.mode);
+        return (output.modes ?? []).includes(spot(output.name)?.mode ?? output.mode);
+    }
+
+    // Igual con la escala: el CLI solo admite de 0,5 a 4.
+    function scaleRevertible(output: var): bool {
+        const scale = spot(output.name)?.scale ?? output.exact_scale;
+        return scale >= 0.5 && scale <= 4;
+    }
+
+    // Modo o escala: se aplica y queda a la espera de confirmación.
+    function change(output: var, field: string, value: var, args: var): void {
+        // Volver a lo confirmado reintenta la restauración: no hay nada que confirmar.
+        const kept = spot(output.name)?.[field];
+        if (kept !== undefined && (field === "scale" ? Math.abs(value - kept) < 0.001 : value === kept)) {
+            apply(restoreArgs());
+            return;
+        }
+        const next = JSON.parse(JSON.stringify(remember()));
+        const entry = next.find(item => item.name === output.name);
+        if (entry === undefined)
+            return;
+        if (entry[field] === undefined)
+            entry[field] = field === "scale" ? output.exact_scale : output.mode;
+        confirmed = next;
+        const previous = field === "scale" ? Math.round(entry.scale * 100) / 100 : entry.mode;
+        pending = {name: output.name, field: field, value: value, previous: previous,
+            moved: outputs.some(moved)};
+        apply(args);
     }
 
     function changeMode(output: var): void {
         const mode = nextMode(output);
         if (busy || mode === "" || output.mode === "" || mode === output.mode || !revertible(output))
             return;
-        // Volver al modo confirmado reintenta la restauración: no hay nada que confirmar.
-        if (mode !== confirmedModes[output.name]) {
-            if (confirmedModes[output.name] === undefined)
-                confirmedModes[output.name] = output.mode;
-            pendingMode = {name: output.name, mode: mode, previous: confirmedModes[output.name]};
+        change(output, "mode", mode, ["mode", output.name, mode]);
+    }
+
+    function changeScale(output: var): void {
+        const value = nextScale(output.scale);
+        if (busy || !output.active || !scaleRevertible(output))
+            return;
+        change(output, "scale", value, ["scale", output.name, String(value)]);
+    }
+
+    function angle(transform: var): string {
+        const value = String(transform ?? "").replace("flipped-", "");
+        return ["90", "180", "270"].includes(value) ? value : "0";
+    }
+
+    // `action` es "place" o "rotate": el CLI calcula las posiciones de todas las pantallas.
+    function arrange(action: string, output: var, value: string): void {
+        if (busy || (action === "rotate" && value === angle(output.transform)))
+            return;
+        const before = confirmed;
+        confirmed = remember();
+        pending = {name: output.name, layout: true, before: before};
+        apply([action, output.name, value]);
+    }
+
+    // Orden que repone lo confirmado en las pantallas que sigan encendidas, o null.
+    function restoreArgs(): var {
+        const entries = [];
+        for (const saved of confirmed ?? []) {
+            const output = outputs.find(item => item.active && item.name === saved.name);
+            if (output === undefined)
+                continue;
+            const entry = {name: saved.name};
+            for (const key of ["x", "y", "transform", "mode", "scale"]) {
+                // Un modo que la pantalla ya no anuncia haría rechazar la orden entera.
+                if (saved[key] !== undefined && (key !== "mode" || (output.modes ?? []).includes(saved.mode)))
+                    entry[key] = saved[key];
+            }
+            if (Object.keys(entry).length > 1)
+                entries.push(entry);
         }
-        apply(["mode", output.name, mode]);
+        return entries.length > 0 ? ["apply", JSON.stringify(entries)] : null;
     }
 
-    function keepMode(): void {
+    // La pantalla está encendida y su posición o giro no son los confirmados.
+    function moved(output: var): bool {
+        const saved = spot(output.name);
+        return output.active && saved !== undefined
+            && ((saved.x !== undefined && (output.x !== saved.x || output.y !== saved.y))
+                || (saved.transform !== undefined && output.transform !== saved.transform));
+    }
+
+    // Guardar escribe lo que haya a la vista: no puede quedar nada sin deshacer.
+    function unreverted(): bool {
+        return outputs.some(output => {
+            const saved = spot(output.name);
+            return moved(output) || (output.active && saved !== undefined
+                && ((saved.mode !== undefined && output.mode !== saved.mode)
+                    || (saved.scale !== undefined && Math.abs(output.exact_scale - saved.scale) > 0.001)));
+        });
+    }
+
+    function keep(): void {
+        const asked = pending;
         revertCountdown.stop();
-        if (pendingMode !== null)
-            delete confirmedModes[pendingMode.name];
-        pendingMode = null;
+        pending = null;
+        if (asked === null)
+            return;
+        const next = JSON.parse(JSON.stringify(confirmed ?? []));
+        for (const entry of next) {
+            if (!asked.layout && entry.name === asked.name)
+                delete entry[asked.field];
+            // Las posiciones y giros a la vista quedan confirmados, salvo que un modo o escala
+            // se conserve habiendo antes alguno sin reponer.
+            const output = outputs.find(item => item.active && item.name === entry.name);
+            if (output === undefined || (!asked.layout && asked.moved))
+                continue;
+            if (output.x !== null) {
+                entry.x = output.x;
+                entry.y = output.y;
+            }
+            if (output.transform)
+                entry.transform = output.transform;
+        }
+        confirmed = next;
+        if (unreverted()) {
+            writeError = "display.error_unreverted";
+            return;
+        }
+        confirmed = null;
+        saving = true;
+        apply(["save"]);
     }
 
-    function revertMode(): void {
-        const pending = pendingMode;
+    function revert(): void {
+        const asked = pending;
         revertCountdown.stop();
-        pendingMode = null;
-        if (pending !== null)
-            apply(["mode", pending.name, pending.previous]);
+        pending = null;
+        if (asked === null)
+            return;
+        const args = restoreArgs();
+        if (args !== null)
+            apply(args);
     }
 
-    function nextScale(current: real): string {
+    function nextScale(current: real): real {
         const index = scales.findIndex(value => Math.abs(value - current) < 0.01);
-        return String(scales[(index + 1) % scales.length]);
+        return scales[(index + 1) % scales.length];
     }
 
     function nextMode(output: var): string {
@@ -97,11 +276,18 @@ Item {
     }
 
     Component.onCompleted: refresh()
-    // Al cerrar el panel se restaura todo modo sin confirmar (cuenta atrás, restauración en
-    // curso o fallida): el escritor muere con el panel, así que se lanza por separado.
+    // Al cerrar el panel se restaura todo cambio sin confirmar (cuenta atrás, restauración en
+    // curso o fallida) y se termina de guardar lo confirmado: el escritor muere con el panel,
+    // así que se lanza por separado.
     Component.onDestruction: {
-        for (const [name, mode] of Object.entries(confirmedModes)) {
-            reverter.arguments = ["mode", name, mode];
+        const commands = [];
+        const restore = restoreArgs();
+        if (restore !== null)
+            commands.push(restore);
+        if (saving)
+            commands.push(["save"]);
+        for (const args of commands) {
+            reverter.arguments = args;
             reverter.startDetached();
         }
     }
@@ -118,7 +304,7 @@ Item {
         onTriggered: {
             panel.revertLeft -= 1;
             if (panel.revertLeft <= 0)
-                panel.revertMode();
+                panel.revert();
         }
     }
 
@@ -153,25 +339,32 @@ Item {
         script: "modules/display/display_cli.py"
         onExited: code => {
             let ok = false;
+            // El CLI no ha tenido nada que ordenar: la pantalla ya estaba como se pedía.
+            let unchanged = false;
             try {
                 const result = JSON.parse(writer.text);
                 ok = code === 0 && result.ok === true;
+                unchanged = ok && result.unchanged === true;
                 if (!ok)
                     panel.writeError = panel.errorKey(result.error ?? "");
+                panel.notices = (result.warnings ?? []).filter(key => String(key).startsWith("display.warn_"));
             } catch (failure) {
                 panel.writeError = panel.errorKey("");
             }
-            // Reversión o reintento logrado: la pantalla ya está en su modo confirmado.
-            const [command, name, value] = writer.arguments;
-            if (ok && command === "mode" && value === panel.confirmedModes[name])
-                delete panel.confirmedModes[name];
-            if (panel.pendingMode !== null && !revertCountdown.running) {
-                if (ok) {
+            panel.saving = false;
+            // Reversión o reintento logrado: la pantalla ya está en lo confirmado.
+            if (ok && writer.arguments[0] === "apply")
+                panel.confirmed = null;
+            if (panel.pending !== null && !revertCountdown.running) {
+                if (ok && !unchanged) {
                     panel.revertLeft = panel.revertSeconds;
                     revertCountdown.start();
                 } else {
-                    // Sway pudo aplicar el modo antes del fallo: su entrada sigue pendiente.
-                    panel.pendingMode = null;
+                    // Sin cambios no hay nada que confirmar. Con un fallo, Sway pudo aplicarlo
+                    // antes: lo confirmado sigue pendiente.
+                    if (unchanged)
+                        panel.confirmed = panel.pending.before;
+                    panel.pending = null;
                 }
             }
             panel.stale = true;
@@ -184,10 +377,22 @@ Item {
         script: "modules/display/display_cli.py"
     }
 
-    Column {
-        id: contents
+    StableFlickable {
+        id: scroll
+        objectName: "displayScroll"
         anchors.fill: parent
         anchors.margins: Theme.spacing
+        contentHeight: contents.implicitHeight
+        boundsBehavior: Flickable.StopAtBounds
+        clip: true
+        ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
+    }
+
+    Column {
+        id: contents
+        // La vista se declara aparte, pero vive dentro del área que se desplaza.
+        parent: scroll.contentItem
+        width: scroll.width - scrollBar.gutterWidth
         spacing: Math.round(Theme.spacing / 2)
 
         Text {
@@ -214,6 +419,23 @@ Item {
             font.pixelSize: Theme.bodyFontSize
             Accessible.role: Accessible.StaticText
             Accessible.name: text
+        }
+
+        Repeater {
+            model: panel.notices
+
+            Text {
+                required property string modelData
+                width: contents.width
+                text: I18n.t(modelData)
+                textFormat: Text.PlainText
+                wrapMode: Text.WordWrap
+                color: Theme.text
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.bodyFontSize
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+            }
         }
 
         Text {
@@ -292,13 +514,27 @@ Item {
         }
 
         Repeater {
+            id: rows
             model: panel.outputs
 
             Column {
                 id: entry
                 required property var modelData
+                readonly property bool asking: panel.confirming && panel.pending.name === modelData.name
                 width: contents.width
                 spacing: Math.round(Theme.spacing / 4)
+
+                // Las filas se recrean al releer: hay que volver a mostrar la pregunta.
+                onAskingChanged: if (asking) Qt.callLater(panel.revealConfirmation)
+                Component.onCompleted: if (asking) Qt.callLater(panel.revealConfirmation)
+
+                function showQuestion(): void {
+                    // Las columnas se recolocan al pintar: se fuerza para medir ya.
+                    buttons.forceLayout();
+                    entry.forceLayout();
+                    contents.forceLayout();
+                    panel.reveal(prompt, buttons);
+                }
 
                 Text {
                     width: parent.width
@@ -334,8 +570,8 @@ Item {
                     elideLabel: true
                     label: I18n.t("display.scale_value", {scale: entry.modelData.scale})
                     description: I18n.t("display.scale_change", {scale: entry.modelData.scale})
-                    interactive: !panel.busy
-                    onClicked: panel.apply(["scale", entry.modelData.name, panel.nextScale(entry.modelData.scale)])
+                    interactive: !panel.busy && panel.scaleRevertible(entry.modelData)
+                    onClicked: panel.changeScale(entry.modelData)
                 }
 
                 IconButton {
@@ -350,14 +586,99 @@ Item {
                 }
 
                 Text {
-                    readonly property bool shown: panel.confirmingMode && panel.pendingMode.name === entry.modelData.name
                     width: parent.width
-                    visible: shown
-                    text: shown ? I18n.t("display.mode_keep", {
-                        mode: panel.pendingMode.mode,
-                        previous: panel.pendingMode.previous,
-                        seconds: panel.revertLeft
-                    }) : ""
+                    visible: entry.modelData.active
+                    text: I18n.t("display.rotation")
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                Grid {
+                    id: angles
+                    width: parent.width
+                    visible: entry.modelData.active
+                    columns: 4
+                    spacing: Math.round(Theme.spacing / 4)
+
+                    Repeater {
+                        model: ["0", "90", "180", "270"]
+
+                        IconButton {
+                            required property string modelData
+                            width: (angles.width - 3 * angles.spacing) / 4
+                            label: modelData + "°"
+                            description: I18n.t("display.rotate_to", {name: entry.modelData.name, angle: modelData})
+                            highlighted: panel.angle(entry.modelData.transform) === modelData
+                            checkable: true
+                            checked: highlighted
+                            interactive: !panel.busy
+                            onClicked: panel.arrange("rotate", entry.modelData, modelData)
+                        }
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    visible: entry.modelData.active && panel.arrangeable
+                    text: I18n.t("display.position")
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                Grid {
+                    id: sides
+                    width: parent.width
+                    visible: entry.modelData.active && panel.arrangeable
+                    columns: 2
+                    spacing: Math.round(Theme.spacing / 4)
+
+                    Repeater {
+                        model: [
+                            {side: "left", text: I18n.t("display.place_left")},
+                            {side: "right", text: I18n.t("display.place_right")},
+                            {side: "above", text: I18n.t("display.place_above")},
+                            {side: "below", text: I18n.t("display.place_below")}
+                        ]
+
+                        IconButton {
+                            required property var modelData
+                            width: (sides.width - sides.spacing) / 2
+                            elideLabel: true
+                            label: modelData.text
+                            description: I18n.t("display.place_of", {name: entry.modelData.name, place: modelData.text})
+                            interactive: !panel.busy
+                            onClicked: panel.arrange("place", entry.modelData, modelData.side)
+                        }
+                    }
+                }
+
+                Text {
+                    id: prompt
+                    width: parent.width
+                    visible: entry.asking
+                    text: !entry.asking ? "" : panel.pending.layout
+                        ? I18n.t("display.layout_keep", {seconds: panel.revertLeft})
+                        : panel.pending.field === "scale"
+                        ? I18n.t("display.scale_keep", {
+                            scale: panel.pending.value,
+                            previous: panel.pending.previous,
+                            seconds: panel.revertLeft
+                        })
+                        : I18n.t("display.mode_keep", {
+                            mode: panel.pending.value,
+                            previous: panel.pending.previous,
+                            seconds: panel.revertLeft
+                        })
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
                     color: Theme.text
@@ -368,11 +689,15 @@ Item {
                 }
 
                 ConfirmationButtons {
+                    id: buttons
+                    objectName: "displayConfirm"
                     anchors.right: parent.right
-                    active: panel.confirmingMode && panel.pendingMode.name === entry.modelData.name
-                    canConfirm: active
-                    onCanceled: panel.revertMode()
-                    onConfirmed: panel.keepMode()
+                    active: entry.asking
+                    question: prompt.text
+                    // Guardar necesita ver lo aplicado: se espera a la relectura.
+                    canConfirm: active && !panel.stale
+                    onCanceled: panel.revert()
+                    onConfirmed: panel.keep()
                 }
             }
         }

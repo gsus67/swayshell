@@ -844,30 +844,53 @@ El panel lee el estado al abrirse y vuelve a leerlo cuando Sway emite un evento
 `output` o `input`; no hay lecturas periódicas. Lista las pantallas (nombre,
 fabricante y modelo como texto plano; modo y escala si están encendidas, o
 «Apagada») y ofrece pasar a la siguiente distribución de teclado, ciclar la
-escala (1, 1.2, 1.5 y 2) y ciclar los modos que anuncia cada pantalla.
+escala (1, 1.2, 1.5 y 2), ciclar los modos que anuncia cada pantalla, girarla
+(0°, 90°, 180° o 270°) y, con dos o más encendidas, colocarla a la izquierda, a
+la derecha, encima o debajo de las demás. El panel mide como mucho 520 px de
+alto; si no cabe, se desplaza, y muestra la pregunta de confirmación y lo que
+tenga el foco del teclado.
 
 Todo pasa por `display_cli.py` (solo biblioteca estándar), que ejecuta
 `/usr/bin/swaymsg` con listas de argumentos, sin shell, con plazo de 5 s y
 nunca como administrador. `status` devuelve cada salida, también las apagadas,
-con `name`, `make`, `model`, `serial`, `active`, `power`, `mode`, `scale`, `x`,
-`y`, `transform` (rotación) y `modes`; `active` indica que la pantalla está
+con `name`, `make`, `model`, `serial`, `active`, `power`, `mode`, `scale` (con
+dos decimales, para mostrarla), `exact_scale` (con seis, para reponerla), `x`,
+`y`, `width`, `height` (tamaño lógico, ya con la escala y el giro), `transform`
+(rotación) y `modes`; `active` indica que la pantalla está
 encendida en Sway y `power`, que además da imagen (una activa puede no darla:
 apagada con `output … power off`, o porque la gráfica no admite su
-configuración). De una apagada Sway no describe modo, escala, posición ni
-rotación (`""` o `null`). Las salidas que no son de escritorio (visores) se
+configuración). De una apagada Sway no describe modo, escala, posición, tamaño
+ni rotación (`""` o `null`). Las salidas que no son de escritorio (visores) se
 omiten.
 
 Además de `status` y `layout-next`, el CLI cambia las pantallas en vivo (el
-panel usa por ahora solo `scale` y `mode`):
+panel usa `scale`, `mode`, `place`, `rotate` y, para deshacer, `apply`):
 
 | Orden | Efecto |
 |---|---|
 | `mode NOMBRE WxH@Hz` | Modo, entre los que anuncia la pantalla. |
-| `scale NOMBRE N` | Escala de 0,5 a 4 con dos decimales como máximo; Sway la ajusta a múltiplos de 1/120. |
+| `scale NOMBRE N` | Escala de 0,5 a 4 con dos decimales como máximo o múltiplo de 1/120, que es a lo que la ajusta Sway. |
 | `position NOMBRE X Y` | Posición absoluta en el escritorio, con números enteros. |
 | `transform NOMBRE VALOR` | `normal`, `90`, `180`, `270`, `flipped`, `flipped-90`, `flipped-180` o `flipped-270`. |
 | `enable NOMBRE` / `disable NOMBRE` | Enciende o apaga la pantalla. |
+| `place NOMBRE LADO` | `left`, `right`, `above` o `below`: la lleva a ese extremo del escritorio. |
+| `rotate NOMBRE GRADOS` | `0`, `90`, `180` o `270`, conservando el volteo que tenga. |
 | `apply JSON` | Aplica una disposición completa. |
+
+Sway solo admite posiciones `X Y` absolutas, así que `place` y `rotate` las
+calculan con el tamaño lógico de las pantallas encendidas y fijan la posición de
+todas: sin huecos y empezando en `0 0`. `place` alinea la pantalla por arriba (a
+los lados) o por la izquierda (encima y debajo) con la que ocupaba ese extremo, y
+necesita otra encendida (`display.error_no_neighbor`). Si la pantalla ya está más
+allá de todas por ese lado y pegada a una, no ordena nada y responde
+`{"ok": true, "unchanged": true}`.
+
+Cuando `scale`, `mode` o un cuarto de vuelta de `rotate` cambian el tamaño lógico
+de una pantalla y hay otra encendida, se fija también la posición de todas: cada
+vecina se vuelve a pegar por el mismo lado a la que tocaba, las que se pisarían o
+quedarían sueltas van al hueco libre más cercano y las superpuestas a propósito
+siguen así. `scale` y `mode` usan para ello el tamaño que Sway informa tras el
+cambio; si no se cumple la recolocación, se restaura todo.
 
 `apply` recibe una lista JSON de objetos con `name` y al menos otro campo entre
 `active`, `mode`, `scale` (número), `transform`, `x` e `y` (estos dos, juntos);
@@ -904,6 +927,14 @@ modo de las que daban imagen, devuelve `display.error_restore`.
 El panel no ofrece cambiar de modo si la pantalla usa uno que no anuncia, porque
 no podría restaurarlo.
 
+Un cambio de escala, modo, posición o giro pide confirmación durante 15 s. Si se
+cancela, se agota el plazo o se cierra el panel antes, vuelve lo anterior: las
+posiciones y giros de todas las pantallas encendidas y la escala o el modo
+cambiados. Al confirmarlo, el panel guarda la disposición con `save` y muestra
+sus avisos. No guarda (`display.error_unreverted`) mientras un cambio anterior
+siga sin deshacerse. Pedir el lado que la pantalla ya ocupa no pregunta nada.
+El panel tampoco ofrece cambiar la escala si la actual está fuera de 0,5 a 4.
+
 Esos cambios son en vivo: se pierden al recargar la configuración de Sway o al
 cerrar la sesión si no se guardan con `save`. Si `swaymsg` falta, falla o
 devuelve algo que no es JSON, el CLI imprime
@@ -913,8 +944,8 @@ solo `save` escribe un archivo.
 
 #### Guardar la disposición
 
-`display_cli.py save` (el panel todavía no lo ofrece) escribe el estado actual
-de las pantallas conectadas en
+`display_cli.py save` (lo que ejecuta el panel al confirmar) escribe el estado
+actual de las pantallas conectadas en
 `${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/outputs.conf`, dentro de su bloque
 `# BEGIN swayshell outputs` … `# END swayshell outputs`:
 

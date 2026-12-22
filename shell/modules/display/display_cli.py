@@ -2,7 +2,9 @@
 """Lectura y ajuste de pantallas y distribución de teclado mediante swaymsg.
 
 Subcomandos: status, layout-next, mode NAME WxH@Hz, scale NAME N, position NAME X Y,
-transform NAME VALOR, enable NAME, disable NAME, apply JSON, save, rescue.
+transform NAME VALOR, enable NAME, disable NAME, place NAME left|right|above|below,
+rotate NAME 0|90|180|270, apply JSON, save, rescue.
+`place` y `rotate` calculan la posición de todas las pantallas encendidas.
 Todo valor recibido se valida antes de llegar a swaymsg; nunca se usa una shell.
 Cada cambio de pantalla se verifica releyendo get_outputs; si falla, se restaura el
 estado anterior. Nunca se apaga la última pantalla con imagen. Los cambios son en vivo;
@@ -58,6 +60,10 @@ SCALE_TOLERANCE = 0.011
 MAX_COORDINATE = 1 << 20
 TRANSFORMS = ("normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270")
 ENTRY_KEYS = frozenset(("name", "active", "mode", "scale", "transform", "x", "y"))
+SIDES = ("left", "right", "above", "below")
+ANGLES = ("0", "90", "180", "270")
+# Los giros de un cuarto de vuelta intercambian el ancho y el alto.
+SIDEWAYS = frozenset(("90", "270", "flipped-90", "flipped-270"))
 
 ERROR_SWAYMSG = "display.error_swaymsg"
 ERROR_USAGE = "display.error_usage"
@@ -82,6 +88,7 @@ ERROR_OUTPUTS_FILE = "display.error_outputs_file"
 ERROR_CONFIG_INVALID = "display.error_config_invalid"
 ERROR_UNCHECKED = "display.error_unchecked"
 ERROR_RESTORE_FILE = "display.error_restore_file"
+ERROR_NO_NEIGHBOR = "display.error_no_neighbor"
 WARN_USER_OUTPUTS = "display.warn_user_outputs"
 WARN_UNCHECKED = "display.warn_unchecked"
 
@@ -118,13 +125,16 @@ def format_mode(mode):
     return text if MODE_PATTERN.fullmatch(text) else None
 
 
-def parse_position(rect):
-    """Esquina (x, y) de la pantalla en el escritorio, o (None, None) si no es válida."""
-    if isinstance(rect, dict):
-        position = (rect.get("x"), rect.get("y"))
-        if all(type(number) is int and abs(number) <= MAX_COORDINATE for number in position):
-            return position
-    return None, None
+def parse_rect(rect):
+    """(x, y, ancho, alto) lógicos en el escritorio; None en la esquina o el tamaño no válidos."""
+    if not isinstance(rect, dict):
+        rect = {}
+    position, size = (rect.get("x"), rect.get("y")), (rect.get("width"), rect.get("height"))
+    if not all(type(number) is int and abs(number) <= MAX_COORDINATE for number in position):
+        position = None, None
+    if not all(type(number) is int and 0 < number <= MAX_COORDINATE for number in size):
+        size = None, None
+    return (*position, *size)
 
 
 def parse_outputs(data):
@@ -145,7 +155,7 @@ def parse_outputs(data):
             continue
         active = item.get("active") is True
         scale, transform = item.get("scale"), item.get("transform")
-        x, y = parse_position(item.get("rect")) if active else (None, None)
+        x, y, width, height = parse_rect(item.get("rect") if active else None)
         modes = []
         for raw in item.get("modes") if isinstance(item.get("modes"), list) else []:
             text = format_mode(raw)
@@ -154,9 +164,11 @@ def parse_outputs(data):
             if len(modes) >= MAX_MODES:
                 break
         if not active:
-            scale, transform, mode = None, "", ""
+            scale, exact, transform, mode = None, None, "", ""
         else:
-            scale = round(float(scale), 2) if type(scale) in (int, float) and 0 < scale < 100 else 1.0
+            number = float(scale) if type(scale) in (int, float) and 0 < scale < 100 else 1.0
+            # La redondeada es la que se muestra; la exacta, la que se repone al revertir.
+            scale, exact = round(number, 2), round(number, 6)
             transform = transform if transform in TRANSFORMS else ""
             mode = format_mode(item.get("current_mode")) or ""
         outputs.append({
@@ -168,8 +180,11 @@ def parse_outputs(data):
             "power": active and item.get("power") is not False,
             "mode": mode,
             "scale": scale,
+            "exact_scale": exact,
             "x": x,
             "y": y,
+            "width": width,
+            "height": height,
             "transform": transform,
             "modes": modes,
         })
@@ -266,7 +281,10 @@ def validate_entry(entry):
         raise DisplayError(ERROR_MODE)
     if "scale" in entry:
         scale = entry["scale"]
-        if type(scale) not in (int, float) or not SCALE_MIN <= scale <= SCALE_MAX or round(scale, 2) != scale:
+        if type(scale) not in (int, float) or not SCALE_MIN <= scale <= SCALE_MAX:
+            raise DisplayError(ERROR_SCALE)
+        # Dos decimales, o un paso de 1/120 como los de Sway, que es lo que da `exact_scale`.
+        if round(scale, 2) != scale and abs(scale * 120 - round(scale * 120)) > 1e-3:
             raise DisplayError(ERROR_SCALE)
     if "transform" in entry:
         validate_transform(entry["transform"])
@@ -524,17 +542,213 @@ def plan_layout(entries, before):
     return configure, disable, wanted, bool(lit)
 
 
-def apply_layout(executor, entries):
+def geometry(outputs):
+    """{nombre: [x, y, ancho, alto]} de las pantallas encendidas que Sway sitúa."""
+    return {
+        output["name"]: [output["x"], output["y"], output["width"], output["height"]]
+        for output in outputs
+        if output["active"] and output["x"] is not None and output["width"] is not None
+    }
+
+
+def shares(first, second, axis):
+    """Indica si dos rectángulos [x, y, ancho, alto] coinciden en un tramo de ese eje."""
+    return first[axis] < second[axis] + second[axis + 2] and second[axis] < first[axis] + first[axis + 2]
+
+
+def overlapping(first, second):
+    """Indica si dos rectángulos se pisan."""
+    return shares(first, second, 0) and shares(first, second, 1)
+
+
+def touching(first, second):
+    """Indica si comparten un tramo de borde."""
+    return any(shares(first, second, 1 - axis)
+               and (first[axis] + first[axis + 2] == second[axis] or second[axis] + second[axis + 2] == first[axis])
+               for axis in (0, 1))
+
+
+def sides(rect, anchor):
+    """Los lados de `anchor`, como (eje, si es el final), en los que `rect` queda por entero."""
+    return {(axis, after) for axis in (0, 1) for after in (False, True)
+            if (rect[axis] >= anchor[axis] + anchor[axis + 2] if after
+                else rect[axis] + rect[axis + 2] <= anchor[axis])}
+
+
+def occupies(rects, name, side):
+    """Indica si la pantalla ya está en ese lado: más allá de todas las demás y pegada a una."""
+    others = [rect for other, rect in rects.items() if other != name]
+    wanted = (0 if side in ("left", "right") else 1, side in ("right", "below"))
+    return (all(wanted in sides(rects[name], rect) for rect in others)
+            and any(touching(rects[name], rect) for rect in others))
+
+
+def compact(rects):
+    """Quita los huecos entre pantallas y lleva la disposición a 0 0."""
+    for axis in (0, 1):
+        ordered = sorted(rects.values(), key=lambda rect: rect[axis])
+        end = shift = ordered[0][axis]
+        for rect in ordered:
+            start = rect[axis]
+            shift += max(0, start - end)
+            end = max(end, start + rect[axis + 2])
+            rect[axis] = start - shift
+
+
+def place(rects, name, side):
+    """Lleva una pantalla al extremo pedido, alineada con la que ocupaba ese extremo."""
+    moved = rects.pop(name)
+    if not rects:
+        raise DisplayError(ERROR_NO_NEIGHBOR)
+    axis = 0 if side in ("left", "right") else 1
+    if side in ("left", "above"):
+        anchor = min(rects.values(), key=lambda rect: rect[axis])
+        moved[axis] = anchor[axis] - moved[axis + 2]
+    else:
+        anchor = max(rects.values(), key=lambda rect: rect[axis] + rect[axis + 2])
+        moved[axis] = anchor[axis] + anchor[axis + 2]
+    moved[1 - axis] = anchor[1 - axis]
+    rects[name] = moved
+
+
+def attach(rect, parent, old, old_parent):
+    """Pega `rect` a `parent` por el lado por el que tocaba a `old_parent`, con el mismo desfase."""
+    for axis in (0, 1):
+        if not shares(old, old_parent, 1 - axis):
+            continue
+        if old[axis] == old_parent[axis] + old_parent[axis + 2]:
+            rect[axis] = parent[axis] + parent[axis + 2]
+        elif old[axis] + old[axis + 2] == old_parent[axis]:
+            rect[axis] = parent[axis] - rect[axis + 2]
+        else:
+            continue
+        rect[1 - axis] = parent[1 - axis] + old[1 - axis] - old_parent[1 - axis]
+        return
+
+
+def snug(rect, others):
+    """Posiciones que pegan `rect` a una de `others`, moviéndolo lo menos posible."""
+    for other in others:
+        for axis in (0, 1):
+            cross = 1 - axis
+            low, high = sorted((other[cross], other[cross] + other[cross + 2] - rect[cross + 2]))
+            for edge in (other[axis] - rect[axis + 2], other[axis] + other[axis + 2]):
+                spot = list(rect)
+                spot[axis] = edge
+                if not shares(spot, other, cross):
+                    spot[cross] = min(max(spot[cross], low), high)
+                yield spot
+
+
+def settle(rects, before, name, current, placed):
+    """Si `current` pisa a una ya colocada o queda suelta, la lleva al sitio libre más cercano.
+
+    `name` es la que ha cambiado de tamaño: se prefiere dejar a `current` en el mismo lado de ella.
+    """
+    rect = rects[current]
+
+    def clashes(spot):
+        # Las superpuestas a propósito siguen así.
+        return any(overlapping(spot, rects[other]) and not overlapping(before[current], before[other])
+                   for other in placed)
+
+    if not clashes(rect) and any(touching(rect, rects[other]) or overlapping(rect, rects[other])
+                                 for other in placed):
+        return
+    kept = sides(before[current], before[name])
+    # Siempre hay sitio libre: a la derecha de la que más a la derecha llega.
+    rect[:] = min((spot for spot in snug(rect, [rects[other] for other in placed]) if not clashes(spot)),
+                  key=lambda spot: (not kept <= sides(spot, rects[name]),
+                                    abs(spot[0] - rect[0]) + abs(spot[1] - rect[1])))
+
+
+def resize(rects, name, width, height):
+    """Cambia el tamaño de una pantalla y recoloca las demás sin solapes ni pantallas sueltas.
+
+    Desde la que cambia, cada vecina se vuelve a pegar por el mismo lado a la que tocaba.
+    """
+    before = {other: list(rect) for other, rect in rects.items()}
+    rects[name][2:] = width, height
+    placed = [name]
+    pending = sorted((other for other in rects if other != name), key=lambda other: rects[other][:2])
+    while pending:
+        current, parent = next(((other, anchor) for other in pending for anchor in placed
+                                if touching(before[other], before[anchor])), (pending[0], None))
+        if parent is not None:
+            attach(rects[current], rects[parent], before[current], before[parent])
+        settle(rects, before, name, current, placed)
+        placed.append(current)
+        pending.remove(current)
+
+
+def rotated(current, angle):
+    """El `transform` de Sway para ese ángulo, conservando el volteo actual."""
+    if current.startswith("flipped"):
+        return "flipped" if angle == "0" else f"flipped-{angle}"
+    return "normal" if angle == "0" else angle
+
+
+def arrangement(action, name, value):
+    """Entradas de `place` o `rotate`, calculadas con las pantallas leídas bajo el cerrojo."""
+    def entries(outputs):
+        rects = geometry(outputs)
+        if name not in rects:
+            raise DisplayError(ERROR_UNKNOWN_OUTPUT)
+        transform = None
+        if action == "place":
+            # Pedir el lado que ya ocupa no cambia nada.
+            if occupies(rects, name, value):
+                return []
+            place(rects, name, value)
+        else:
+            current = next(output["transform"] for output in outputs if output["name"] == name) or "normal"
+            transform = rotated(current, value)
+            if (current in SIDEWAYS) != (transform in SIDEWAYS):
+                width, height = rects[name][2:]
+                resize(rects, name, height, width)
+        compact(rects)
+        result = [{"name": other, "x": rect[0], "y": rect[1]} for other, rect in rects.items()]
+        if transform:
+            next(entry for entry in result if entry["name"] == name)["transform"] = transform
+        return result
+    return entries
+
+
+def reflow(tracked, executor, before, name, wanted):
+    """Si `name` ha cambiado de tamaño, recoloca las pantallas para no dejar solapes ni huecos.
+
+    Se parte del tamaño que Sway informa después del cambio: no se predice su redondeo.
+    """
+    rects = geometry(before)
+    if name not in rects or len(rects) < 2:
+        return
+    current = geometry(read_outputs(executor)[0])
+    if name not in current or current[name][2:] == rects[name][2:]:
+        return
+    resize(rects, name, *current[name][2:])
+    compact(rects)
+    for other, (x, y, _, _) in rects.items():
+        command(tracked, "output", other, "position", str(x), str(y))
+        wanted.setdefault(other, {}).update(x=x, y=y)
+    if not wait_for(executor, lambda outputs: matches(outputs, wanted)):
+        raise DisplayError(ERROR_NOT_APPLIED)
+
+
+def apply_layout(executor, entries, resized=None):
     """Aplica entradas ya validadas por validate_entry; verifica y restaura si algo falla.
 
+    `entries` puede ser también una función que las calcula a partir de las pantallas actuales.
     Las pantallas que no figuran no reciben órdenes y deben conservar el encendido, la imagen
-    y el modo; Sway puede recolocar las que no tienen posición fija.
+    y el modo; Sway puede recolocar las que no tienen posición fija. Con `resized`, si esa
+    pantalla cambia de tamaño se fija además la posición de todas. Indica si ha ordenado algo.
     """
     with output_lock():
         before, scales, custom = read_outputs(executor)
+        if callable(entries):
+            entries = entries(before)
         configure, disable, wanted, others_on = plan_layout(entries, before)
         if not configure and not disable:
-            return
+            return False
         sent = False
 
         def tracked(argv):
@@ -558,11 +772,14 @@ def apply_layout(executor, entries):
                     disable_output(tracked, name, disable)
             if not wait_for(executor, lambda outputs: matches(outputs, wanted)):
                 raise DisplayError(ERROR_NOT_APPLIED)
+            if resized is not None:
+                reflow(tracked, executor, before, resized, wanted)
         except DisplayError as error:
             # Sin ningún comando enviado no hay nada que restaurar.
             if sent and not restore(executor, before, scales, custom, set(configure) | set(disable)):
                 raise DisplayError(ERROR_RESTORE) from None
             raise error
+        return True
 
 
 def single_entry(action, args):
@@ -757,8 +974,17 @@ def run(argv, executor=default_executor):
         command(executor, "input", "type:keyboard", "xkb_switch_layout", "next")
         return {"ok": True}
     if ARGUMENTS.get(action) == len(args):
-        apply_layout(executor, [single_entry(action, args)])
+        entry = single_entry(action, args)
+        apply_layout(executor, [entry], resized=entry["name"] if action in ("mode", "scale") else None)
         return {"ok": True}
+    if action in ("place", "rotate") and len(args) == 2:
+        name, value = validate_name(args[0]), args[1]
+        if action == "place" and value not in SIDES:
+            raise DisplayError(ERROR_USAGE)
+        if action == "rotate" and value not in ANGLES:
+            raise DisplayError(ERROR_TRANSFORM)
+        changed = apply_layout(executor, arrangement(action, name, value))
+        return {"ok": True} if changed else {"ok": True, "unchanged": True}
     if action == "apply" and len(args) == 1:
         apply_layout(executor, parse_layout(args[0]))
         return {"ok": True}
