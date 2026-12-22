@@ -790,7 +790,7 @@ class InstallTests(unittest.TestCase):
     def test_autostart_defaults_to_xdg_and_rejects_sway_command_separators(self):
         sway_config = self.config_home / "sway" / "config"
         helper = ["/usr/bin/python3", str(ROOT / "scripts/sway-autostart.py"), str(sway_config)]
-        result = subprocess.run(helper, env=self.env, capture_output=True, text=True, check=False)  # noqa: S603
+        result = subprocess.run(helper, env=self.env, capture_output=True, text=True, check=False)  # noqa: S603 - fixed helper and private test paths
         self.assertEqual(result.returncode, 0, result.stderr)
         keybindings = self.config_home / "swayshell" / "keybindings.conf"
         self.assertTrue(keybindings.is_file())

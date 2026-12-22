@@ -334,7 +334,7 @@ class AdapterRejectTests(unittest.TestCase):
                 self.reject(line, sa.REASON_SYNTAX)
 
     def test_rule_3_only_the_exact_programs_and_directories(self):
-        for line in ("/tmp/semanage fcontext -a -t httpd_sys_content_t '/srv/web'", "./restorecon /srv/web",  # noqa: S108 - rejected
+        for line in ("/tmp/semanage fcontext -a -t httpd_sys_content_t '/srv/web'", "./restorecon /srv/web",  # noqa: S108 - rejected program path, never run
                      "Setsebool b 1", "SETSEBOOL b 1", "/usr/local/sbin/restorecon /srv/web",
                      "/bin/restorecon /srv/web", "/usr/sbin/audit2allow -a", "audit2allow -a",
                      "semodule -i my-httpd.pp", "/usr/sbin/semodule -i x.pp", "sudo restorecon /srv/web",
@@ -445,7 +445,7 @@ class AdapterRejectTests(unittest.TestCase):
         self.assertLessEqual(len(sa.adapt_suggestion("a" * 100000)["original"]), sa.MAX_LINE_CHARS)
 
     def test_the_adapter_never_raises_and_only_safe_has_fields(self):
-        generator = random.Random(20260521)  # noqa: S311 - semilla fija, prueba determinista
+        generator = random.Random(20260521)  # noqa: S311 - fixed seed, deterministic test
         pieces = ["setsebool", "restorecon", "semanage", "fcontext", "port", "-a", "-t", "-p", "-P", "-R", "-v", "1", "0",
                   "on", "tcp", "'", '"', " ", "  ", "$", "`", "\\", ";", "|", "/srv/web", "'/srv/web(/.*)?'", "# ", "$ ",
                   "b", "http_port_t", "8080", "\n", "\x00", "é", "\ufffd", "/sbin/", "=", "(", ")", "*"]
@@ -663,7 +663,7 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(alert["suggestions"], ["# restorecon /srv/a"])
 
     def test_odd_text_never_raises_and_the_shape_is_always_the_same(self):
-        generator = random.Random(1234)  # noqa: S311 - semilla fija, prueba determinista
+        generator = random.Random(1234)  # noqa: S311 - fixed seed, deterministic test
         pieces = ["SELinux is preventing ", " from ", " access on the ", "using the ", f"*****  Plugin p (5 confidence) suggests   {STARS}",
                   "*****  Plugin", "Additional Information:", "Raw Audit Messages", "Alert Count                   3", "Do",
                   "# restorecon -v '/srv/a'", "setsebool -P b 1", "\x00", "\x1b[", "\x1b]", "\u202e", "\n", "\r", "\t", "  ",

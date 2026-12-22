@@ -216,7 +216,7 @@ class VpnTests(unittest.TestCase):
             (["down", "Office"], "set_connection", None, "vpn.list_failed"),
             (["down", "Office"], "set_connection", "vpn.action_failed", "vpn.action_failed"),
             (["down", "Office"], "set_connection", "vpn.remember_failed", "vpn.remember_failed"),
-            (["import", "/tmp/wg0.conf"], "import_config", "vpn.import_failed", "vpn.import_failed"),  # noqa: S108 - mocked
+            (["import", "/tmp/wg0.conf"], "import_config", "vpn.import_failed", "vpn.import_failed"),  # noqa: S108 - import_config is mocked, file never opened
         ):
             with self.subTest(arguments=arguments, failure=failure), \
                     patch.object(vpn, "executable", return_value=True), \
