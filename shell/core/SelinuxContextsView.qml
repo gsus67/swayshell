@@ -353,6 +353,22 @@ Item {
         Accessible.name: text
     }
 
+    // Why a field is not accepted, in words: the red border alone says nothing to a screen reader
+    // or to someone who does not see the colour.
+    component FieldError: Text {
+        required property Item field
+        width: parent.width
+        visible: field.visible && field.invalid
+        text: field.description
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        color: Theme.warning
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.labelFontSize
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
+    }
+
     component Choices: Flow {
         id: choices
 
@@ -398,7 +414,7 @@ Item {
             width: parent.width
             text: I18n.t("selinux.contexts_title")
             textFormat: Text.PlainText
-            elide: Text.ElideRight
+            wrapMode: Text.Wrap
             color: Theme.text
             font.family: Theme.fontFamily
             font.pixelSize: Theme.bodyFontSize + 5
@@ -609,19 +625,23 @@ Item {
                 }
 
                 ThemedField {
+                    id: filePathField
                     objectName: "selinuxCtxFilePath"
                     width: parent.width
                     text: view.filePath
                     placeholder: I18n.t("selinux.ctx_file_path")
                     maximumLength: 4096
                     invalid: view.filePathInvalid
+                    description: invalid ? I18n.t("selinux.ctx_invalid_path") : ""
                     enabled: view.idle
                     onEdited: value => view.filePath = value
                     onAccepted: if (view.fileValid && view.idle) view.review(view.fileRequest)
                 }
+                FieldError { field: filePathField }
 
                 Choices {
                     objectName: "selinuxCtxFileSubfolders"
+                    Accessible.name: I18n.t("selinux.ctx_file_subfolders")
                     entries: [{value: "yes", label: I18n.t("selinux.ctx_file_subfolders")}]
                     current: view.fileSubfolders ? "yes" : ""
                     prefix: "selinuxCtxFileSubfolders_"
@@ -634,6 +654,7 @@ Item {
 
                 Choices {
                     objectName: "selinuxCtxFileTypes"
+                    Accessible.name: I18n.t("selinux.ctx_type_label")
                     entries: Contexts.fileTypes.map(type => ({value: type, label: view.typeLabel(type)}))
                     current: view.fileType
                     prefix: "selinuxCtxFileType_"
@@ -642,6 +663,7 @@ Item {
 
                 Choices {
                     objectName: "selinuxCtxFileRelabel"
+                    Accessible.name: I18n.t("selinux.ctx_file_relabel")
                     entries: [{value: "yes", label: I18n.t("selinux.ctx_file_relabel")}]
                     current: view.fileRelabel ? "yes" : ""
                     prefix: "selinuxCtxFileRelabel_"
@@ -649,6 +671,7 @@ Item {
                 }
 
                 ThemedField {
+                    id: fileRelabelField
                     objectName: "selinuxCtxFileRelabelPath"
                     width: parent.width
                     visible: view.fileRelabel
@@ -656,9 +679,11 @@ Item {
                     placeholder: I18n.t("selinux.ctx_file_relabel_path")
                     maximumLength: 4096
                     invalid: view.fileRelabelInvalid
+                    description: invalid ? I18n.t("selinux.ctx_invalid_inside") : ""
                     enabled: view.idle
                     onEdited: value => view.fileRelabelPath = value
                 }
+                FieldError { field: fileRelabelField }
 
                 SectionNote {
                     visible: view.fileRelabel
@@ -695,16 +720,19 @@ Item {
                 }
 
                 ThemedField {
+                    id: removeField
                     objectName: "selinuxCtxRemovePattern"
                     width: parent.width
                     text: view.removePattern
                     placeholder: I18n.t("selinux.ctx_file_pattern")
                     maximumLength: 4096
                     invalid: view.removeInvalid
+                    description: invalid ? I18n.t("selinux.ctx_invalid_pattern") : ""
                     enabled: view.idle
                     onEdited: value => view.removePattern = value
                     onAccepted: if (view.removeValid && view.idle) view.review(view.removeRequest)
                 }
+                FieldError { field: removeField }
 
                 IconButton {
                     objectName: "selinuxCtxRemoveReview"
@@ -736,19 +764,23 @@ Item {
                 }
 
                 ThemedField {
+                    id: relabelField
                     objectName: "selinuxCtxRelabelPath"
                     width: parent.width
                     text: view.relabelPath
                     placeholder: I18n.t("selinux.ctx_relabel_path")
                     maximumLength: 4096
                     invalid: view.relabelInvalid
+                    description: invalid ? I18n.t("selinux.ctx_invalid_path") : ""
                     enabled: view.idle
                     onEdited: value => view.relabelPath = value
                     onAccepted: if (view.relabelValid && view.idle) view.review(view.relabelRequest)
                 }
+                FieldError { field: relabelField }
 
                 Choices {
                     objectName: "selinuxCtxRelabelScope"
+                    Accessible.name: I18n.t("selinux.ctx_relabel_title")
                     entries: ["recursive", "single"].map(scope => ({value: scope,
                         label: I18n.t("selinux.ctx_relabel_" + scope)}))
                     current: view.relabelScope
@@ -791,16 +823,19 @@ Item {
                 }
 
                 ThemedField {
+                    id: labelField
                     objectName: "selinuxCtxLabelPath"
                     width: parent.width
                     text: view.labelPath
                     placeholder: I18n.t("selinux.ctx_label_path")
                     maximumLength: 4096
                     invalid: view.labelInvalid
+                    description: invalid ? I18n.t("selinux.ctx_invalid_path") : ""
                     enabled: view.idle
                     onEdited: value => view.labelPath = value
                     onAccepted: view.checkLabel()
                 }
+                FieldError { field: labelField }
 
                 IconButton {
                     objectName: "selinuxCtxLabelCheck"
@@ -1053,7 +1088,7 @@ Item {
                             text: ruleRow.modelData.port + "/" + ruleRow.modelData.protocol + "  "
                                 + view.typeLabel(ruleRow.modelData.type)
                             textFormat: Text.PlainText
-                            elide: Text.ElideRight
+                            wrapMode: Text.Wrap
                             color: Theme.text
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.bodyFontSize
@@ -1082,7 +1117,7 @@ Item {
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                             label: I18n.t("selinux.ctx_port_remove")
-                            description: ruleText.text
+                            description: I18n.t("selinux.ctx_port_remove_named", {rule: ruleText.text})
                             interactive: view.idle
                             opacity: interactive ? 1 : Theme.disabledControlOpacity
                             onClicked: if (interactive) view.removePort(ruleRow.modelData)
@@ -1183,7 +1218,7 @@ Item {
                         text: policyRow.modelData.port + "/" + policyRow.modelData.protocol + "  "
                             + view.typeLabel(policyRow.modelData.type)
                         textFormat: Text.PlainText
-                        elide: Text.ElideRight
+                        wrapMode: Text.Wrap
                         color: Theme.text
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.bodyFontSize
@@ -1222,6 +1257,7 @@ Item {
 
                 Choices {
                     objectName: "selinuxCtxPortProtocol"
+                    Accessible.name: I18n.t("selinux.ctx_protocol_label")
                     entries: Contexts.protocols.map(protocol => ({value: protocol, label: protocol.toUpperCase()}))
                     current: view.portProtocol
                     prefix: "selinuxCtxPortProtocol_"
@@ -1229,16 +1265,19 @@ Item {
                 }
 
                 ThemedField {
+                    id: portNumberField
                     objectName: "selinuxCtxPortNumber"
                     width: parent.width
                     text: view.portSpec
                     placeholder: I18n.t("selinux.ctx_port_number")
                     maximumLength: 11
                     invalid: view.portInvalid
+                    description: invalid ? I18n.t("selinux.ctx_invalid_port") : ""
                     enabled: view.idle
                     onEdited: value => view.portSpec = value
                     onAccepted: if (view.portValid && view.idle) view.review(view.portRequest)
                 }
+                FieldError { field: portNumberField }
 
                 SectionNote {
                     text: I18n.t("selinux.ctx_type_label")
@@ -1246,6 +1285,7 @@ Item {
 
                 Choices {
                     objectName: "selinuxCtxPortTypes"
+                    Accessible.name: I18n.t("selinux.ctx_type_label")
                     entries: Contexts.portTypes.map(type => ({value: type, label: view.typeLabel(type)}))
                     current: view.portType
                     prefix: "selinuxCtxPortType_"

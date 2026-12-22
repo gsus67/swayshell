@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Seguridad: accesibilidad y pulido de las ventanas de SELinux y cortafuegos (refs #150).**
+  Las opciones elegidas, los botones repetidos, los campos no válidos (que ahora explican el
+  motivo) y los grupos de opciones tienen nombre o estado accesible. En Cortafuegos, la lista
+  de conexiones y registros se desplaza con el teclado y el foco vuelve a su sitio al cerrar
+  una confirmación. Los títulos y textos que se recortaban se parten en líneas. No cambian
+  los comandos ni los permisos.
 - **Ajustes: recargar la configuración de Sway (parte 7, refs #214).** La pestaña nueva
   **Sway** tiene el botón «Recargar configuración de Sway»: la comprueba antes y, si hay
   errores, muestra las líneas rechazadas sin recargar. Nada se recarga solo al cambiar un

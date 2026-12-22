@@ -249,3 +249,13 @@ el texto entre `<` y `>` y QML muestra los datos con `Text.PlainText`.
 
 Las pruebas usan salidas simuladas, sin ejecutar estas consultas ni tocar
 firewalld: `python3 -m unittest discover -s tests/unit -p 'test_firewall.py'`.
+
+## Teclado y accesibilidad
+
+Tab recorre los controles de la página. Las pestañas, la duración, las zonas, el tipo de
+regla, el protocolo y el servicio publican cuál está elegido. Los botones de política
+dicen si son de entrada o de salida, y cada **Quitar** dice qué regla quita. La lista de
+conexiones y registros toma el foco cuando no cabe entera y se desplaza con las flechas,
+AvPág, RePág, Inicio y Fin. Al cancelar o confirmar, el foco vuelve al control que pidió
+la confirmación o, si ya no existe, al botón **Recargar**. Los títulos y los nombres de
+los campos de la confirmación se parten en líneas en vez de recortarse.

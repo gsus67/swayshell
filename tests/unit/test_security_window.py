@@ -5889,6 +5889,76 @@ class SecurityWindowSourceTests(unittest.TestCase):
                 for lang, table in tables.items():
                     self.assertIn(key, table, (name, lang, key))
 
+    def qml_block(self, source, marker, size=900):
+        start = source.index(marker)
+        return source[start:start + size]
+
+    def test_firewall_choices_announce_the_selected_one(self):
+        source = self.read("shell/core/FirewallView.qml")
+        # A highlight is only a look: a screen reader needs `checkable` and `checked`.
+        for marker in ('label: I18n.t("firewall.tab_" + modelData)', "label: I18n.t(modelData)",
+                       "label: Theme.plainText(modelData, 32)", "label: Theme.plainText(modelData, 64)",
+                       'label: I18n.t("firewall.mode_port")', 'label: I18n.t("firewall.mode_service")',
+                       "label: modelData.toUpperCase()",
+                       'label: Theme.plainText(modelData.label + " (" + modelData.port + ")"',
+                       'label: I18n.t("firewall.new_rule")', 'label: I18n.t("firewall.advanced_rules")'):
+            # Up to this button's own handler, however long its lines are.
+            start = source.index(marker)
+            block = source[start:source.index("onClicked", start)]
+            self.assertNotIn("}", block, marker)  # no other object's properties can count
+            self.assertIn("checkable: true", block, marker)
+            self.assertIn("checked: ", block, marker)
+
+    def test_repeated_firewall_buttons_say_what_they_act_on(self):
+        source = self.read("shell/core/FirewallView.qml")
+        self.assertIn('description: Theme.plainText(policyRow.heading, 48) + ": " + label', source)
+        self.assertIn('I18n.t("firewall.remove_named"', self.qml_block(source, 'objectName: "firewallRemoveRule"'))
+        contexts = self.read("shell/core/SelinuxContextsView.qml")
+        self.assertIn('I18n.t("selinux.ctx_port_remove_named"',
+                      self.qml_block(contexts, 'objectName: "selinuxCtxPortRemove_"'))
+        for lang in ("es", "en"):
+            table = json.loads(self.read(f"i18n/{lang}.json"))
+            self.assertIn("{rule}", table["firewall.remove_named"], lang)
+            self.assertIn("{rule}", table["selinux.ctx_port_remove_named"], lang)
+
+    def test_invalid_fields_explain_themselves(self):
+        contexts = self.read("shell/core/SelinuxContextsView.qml")
+        fields = contexts.count("ThemedField {")
+        invalid = contexts.count("invalid: view.")
+        self.assertLessEqual(invalid, fields)
+        self.assertEqual(contexts.count("description: invalid ? I18n.t("), invalid)
+        self.assertEqual(contexts.count("FieldError { field: "), invalid)
+        firewall = self.read("shell/core/FirewallView.qml")
+        self.assertIn('description: invalid ? I18n.t("firewall.port_invalid") : ""', firewall)
+
+    def test_groups_of_choices_have_a_name(self):
+        contexts = self.read("shell/core/SelinuxContextsView.qml")
+        uses = re.findall(r"^ +Choices \{\n(.*?)\n +\}", contexts, re.MULTILINE | re.DOTALL)
+        self.assertEqual(len(uses), contexts.count("Choices {"))
+        for body in uses:
+            self.assertIn("Accessible.name: ", body)
+
+    def test_headings_and_keyboard_scrolling_of_the_firewall(self):
+        source = self.read("shell/core/FirewallView.qml")
+        heading = self.qml_block(source, "component SectionHeading: Text", 500)
+        self.assertIn("Accessible.role: Accessible.Heading", heading)
+        self.assertNotIn("elide", heading)
+        activity = self.qml_block(source, 'objectName: "firewallActivityList"', 1200)
+        for part in ("activeFocusOnTab: ", "Keys.onUpPressed", "Keys.onDownPressed", "Accessible.name: "):
+            self.assertIn(part, activity, part)
+        # The keyboard goes back to what asked for a confirmation, so Esc keeps working.
+        self.assertIn("function restoreFocus()", source)
+        # Disabling the firewall is not offered, and no comment says it is.
+        self.assertNotIn("disabling the firewall", source)
+        # The names of the fields of a confirmation are never cut.
+        card = self.read("shell/core/CommandConfirmationCard.qml")
+        self.assertNotIn("elide", self.qml_block(card, "component Field: Row", 500))
+
+    def test_rows_describe_what_their_name_does_not_say(self):
+        self.assertIn("Accessible.description: accessibleDescription", self.read("shell/ui/ListRow.qml"))
+        self.assertIn("accessibleDescription: ", self.read("shell/core/FirewallView.qml"))
+        self.assertIn("accessibleDescription: ", self.read("shell/core/SelinuxBooleansView.qml"))
+
     def test_documentation_mentions_the_window(self):
         self.assertIn("SecurityWindow", self.read("docs/SELINUX.md"))
         self.assertIn("SecurityWindow", self.read("CHANGELOG.md"))
@@ -5905,7 +5975,8 @@ class SecurityWindowSourceTests(unittest.TestCase):
         section = re.search(r"^## Sin publicar\n(.*?)(?=^## |\Z)", changelog, re.MULTILINE | re.DOTALL)
         self.assertIsNotNone(section)
         # The same title under two issue numbers is still the same entry.
-        titles = [" ".join(re.sub(r"\s*\((?:refs\s+)?#\d+\)|,\s*(?:refs\s+)?#\d+", "", title).split())
+        titles = [" ".join(re.sub(r"\s*\((?:refs\s+)?#\d+(?:,\s*(?:refs\s+)?#\d+)*\)|,\s*(?:refs\s+)?#\d+", "",
+                                  title).split())
                   for title in re.findall(r"^- \*\*(.+?)\*\*", section[1], re.MULTILINE | re.DOTALL)]
         return sorted({title for title in titles if titles.count(title) > 1})
 
@@ -5915,7 +5986,8 @@ class SecurityWindowSourceTests(unittest.TestCase):
     def test_a_repeated_entry_is_found_whatever_its_issue_number_looks_like(self):
         forms = (("A (PR 1, refs #1).", "A (PR 1, refs #2)."), ("A (refs #1).", "A (refs #2)."),
                  ("A (#1).", "A (#2)."), ("A (refs #1).", "A."), ("A\n  (#1).", "A (refs #2)."),
-                 ("A (auditoría M2b, #1).", "A (auditoría M2b, #2)."))
+                 ("A (auditoría M2b, #1).", "A (auditoría M2b, #2)."),
+                 ("A (refs #1, #3).", "A (refs #2, #3)."), ("A (#1, refs #3, #4).", "A."))
         for first, second in forms:
             text = f"## Sin publicar\n\n- **{first}** x\n- **{second}** y\n"
             self.assertEqual(len(self.repeated_unreleased_titles(text)), 1, (first, second))

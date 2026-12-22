@@ -154,8 +154,8 @@ por trampas que fallan si se usan.
 ## Interfaz (ventana de Seguridad)
 
 `shell/core/SecurityWindow.qml` es la ventana de Seguridad: una barra lateral con
-**SELinux › Resumen**, **SELinux › Booleanos** y **Cortafuegos** (la vista del
-cortafuegos de siempre, `FirewallView.qml`, sin cambios de comportamiento). Sustituye a la antigua ventana
+**SELinux › Resumen**, **Booleanos**, **Contextos** y **Avisos**, y **Cortafuegos**
+(`FirewallView.qml`). Sustituye a la antigua ventana
 solo del cortafuegos y mantiene su propiedad `firewall`, la señal `closed()` y
 `openOn(pantalla)`; el segundo argumento elige la página: `openOn(pantalla, "selinux")`
 o `"firewall"` (la predeterminada, también sin segundo argumento). La ventana posee la
@@ -189,6 +189,11 @@ prueba por separado.
   página mostrada, y al salir de una página se cancela su confirmación pendiente. Mientras
   se aplica un cambio de booleano o su terminal pide la clave, la página de booleanos tampoco
   cede la selección (como la del cortafuegos).
+- Accesibilidad: los títulos de las páginas son encabezados y, como la política y las
+  reglas de puertos, se parten en líneas en vez de recortarse. Cada grupo de opciones tiene
+  nombre; los botones repetidos (**Quitar** de una regla de puerto; **Detalles**,
+  **Aplicar** y **Copiar** de una sugerencia) dicen sobre qué actúan. Un campo no válido
+  muestra debajo el motivo, que es también su descripción accesible.
 - `shell/core/SelinuxService.qml` ejecuta `python3 core/selinux_cli.py summary` solo
   cuando se abre o se cambia a la página de SELinux (o con «Volver a leer»); nunca al
   arrancar la sesión ni al abrir otra página (regla 2). Una respuesta que no tenga

@@ -241,6 +241,13 @@ Para etiquetas secundarias usa `Theme.muted`, `Theme.labelFontSize` y
 en el marco del panel y `Theme.switchShape` en interruptores). Obtén los glifos mediante
 `Icons.glyph()` y muestra traducciones con `I18n.t()`.
 
+Para la accesibilidad, cada control se alcanza con Tab y se activa con Intro o
+Espacio. Si el rótulo de un botón se repite, su nombre accesible dice sobre qué
+actúa (`description` en `IconButton`). Una elección entre varias publica
+`checkable` y `checked`, porque `highlighted` solo cambia el aspecto. Un campo no
+válido explica el motivo, los títulos usan `Accessible.Heading` y no se recortan
+con puntos suspensivos, y al cerrar una confirmación el foco vuelve a quien la pidió.
+
 ## Seguridad
 
 - Dependencias de los repositorios oficiales de Fedora. La barra y su servicio
