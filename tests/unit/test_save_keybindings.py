@@ -102,8 +102,8 @@ class SaveKeybindingsTests(unittest.TestCase):
     def checked(self):
         return [call.split()[-1] for call in self.calls() if call.startswith("sway --validate")]
 
-    def wait_for(self, condition):
-        deadline = time.monotonic() + 10
+    def wait_for(self, condition, seconds):
+        deadline = time.monotonic() + seconds
         while not condition():
             self.assertLess(time.monotonic(), deadline, self.calls())
             time.sleep(0.02)
@@ -163,15 +163,15 @@ class SaveKeybindingsTests(unittest.TestCase):
         self.fake("notify-send", "exit 0")
         interpreter, flag, *arguments = self.command()
         caller = self.start_helper([interpreter, flag, "-c", NOTIFYING, str(self.bin / "notify-send"), *arguments])
-        self.wait_for(lambda: any(call.startswith("sway ") for call in self.calls()))
+        self.wait_for(lambda: any(call.startswith("sway ") for call in self.calls()), 10)
         caller.kill()
         # End of file right away: the detached process holds none of the caller's pipes.
         caller.communicate(timeout=5)
         self.assertEqual(self.keys.read_text(), AFTER)
         release.touch()
-        self.wait_for(lambda: self.keys.read_text() == BEFORE)
+        self.wait_for(lambda: self.keys.read_text() == BEFORE, 10)
         # Nobody reads the answer any more: the desktop says it instead.
-        self.wait_for(lambda: any(call.startswith("notify-send ") for call in self.calls()))
+        self.wait_for(lambda: any(call.startswith("notify-send ") for call in self.calls()), 10)
         notice = next(call for call in self.calls() if call.startswith("notify-send "))
         messages = {json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))["sway.config_invalid"]
                     for language in ("es", "en")}
@@ -193,7 +193,7 @@ class SaveKeybindingsTests(unittest.TestCase):
             with self.subTest(signal=signum.name):
                 pid.unlink(missing_ok=True)
                 caller = self.start_helper()
-                self.wait_for(lambda: pid.exists() and pid.read_text().strip())
+                self.wait_for(lambda: pid.exists() and pid.read_text().strip(), 10)
                 os.kill(int(pid.read_text()), signum)
                 output, errors = caller.communicate(timeout=10)
                 self.assertEqual((caller.returncode, output, errors), (1, b"", b""))
@@ -204,7 +204,7 @@ class SaveKeybindingsTests(unittest.TestCase):
         self.swaymsg(f"echo $PPID > '{pid}'; while [ ! -e '{release}' ]; do /usr/bin/sleep 0.02; done; "
                      f": > '{reloaded}'; exit 0")
         caller = self.start_helper()
-        self.wait_for(lambda: pid.exists() and pid.read_text().strip())
+        self.wait_for(lambda: pid.exists() and pid.read_text().strip(), 10)
         for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             os.kill(int(pid.read_text()), signum)
         release.touch()

@@ -1696,12 +1696,13 @@ class ProjectRulesTests(unittest.TestCase):
                        "process.communicate()", "process.communicate(data)", "thread.join()", "event.wait()",
                        "os.waitpid(pid, 0)", "fcntl.flock(file, fcntl.LOCK_EX)", "select.select([a], [], [])",
                        "with subprocess.Popen(argv) as process:\n    process.wait(timeout=1)",
-                       "real_run(args, **options)"):
+                       "real_run(args, **options)", "self.wait_for(condition)"):
             with self.subTest(source=source):
                 self.assertEqual([1], wait_findings("tests/unit/x.py", source))
         for source in ("subprocess.run(argv, timeout=5)", "process.wait(5)", "process.wait(timeout=5)",
                        "process.communicate(data, 5)", "', '.join(names)", "os.waitpid(pid, os.WNOHANG)",
-                       "fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)", "select.select([a], [], [], 1)"):
+                       "fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)", "select.select([a], [], [], 1)",
+                       "self.wait_for(condition, 10)"):
             with self.subTest(source=source):
                 self.assertEqual([], wait_findings("tests/unit/x.py", source))
 
