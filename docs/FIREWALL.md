@@ -303,9 +303,8 @@ firewalld: `python3 -m unittest discover -s tests/unit -p 'test_firewall.py'`.
 Tab recorre los controles de la página. Las pestañas, la duración, las zonas, las
 interfaces, el tipo de regla, el protocolo y el servicio publican cuál está elegido, y
 cada grupo de opciones tiene nombre. Los botones de política dicen si son de entrada o de
-salida, y cada
-**Quitar** dice qué regla quita. La lista de conexiones y registros toma el foco cuando no
-cabe entera y se desplaza con las flechas, AvPág, RePág, Inicio y Fin. Al cancelar o
+salida, y cada **Quitar** dice qué regla quita. La lista de conexiones y
+registros toma el foco cuando no cabe entera y se desplaza con las flechas, AvPág, RePág, Inicio y Fin. Al cancelar o
 confirmar, el foco vuelve al control que pidió la confirmación. Si ese control desaparece,
 también al rehacerse las listas después del cambio, pasa al botón **Recargar**; si antes
 se ha llevado el foco a otro sitio, no se mueve. Los títulos y los nombres de los campos
