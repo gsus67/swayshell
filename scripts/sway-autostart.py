@@ -11,6 +11,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from tempfile import NamedTemporaryFile
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,9 +22,10 @@ from swayshell.config import (
 )
 from swayshell.foot_theme import apply_foot_theme
 from swayshell.i18n import LANGUAGES, argparse_messages, t, using_language
+from swayshell.sway_reload import INTERRUPTED, blocks, check_reload, deferred_stop
 from swayshell.sway_config import (
     BEGIN, DEFAULT_WALLPAPER, END, WALLPAPER, append_block, block_bounds, config_lock, expand_config,
-    logical_lines, preserved_wallpaper_lines, split_block, write_file,
+    file_version, logical_lines, preserved_wallpaper_lines, split_block, write_file,
 )
 from swayshell.wallpapers import DEFAULT_IMAGE, default_desktop_line, listener_lines
 
@@ -535,7 +537,53 @@ def apply_window_rules(path):
         update_client_colors(path)
 
 
-def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, keybindings=None):
+def require_valid_reload(target, restore=None, *, replaced=None, notify=False, stopped=()):
+    """Stop when Sway rejects the configuration, after `restore` puts the previous one back.
+
+    A signal in `stopped` asks the process to end: what was not confirmed is undone too.
+    """
+    result = check_reload(target, replaced=replaced)
+    if stopped:
+        result = INTERRUPTED
+        stopped.clear()  # answered: the files go back and the message says why
+    if not blocks(result):
+        if result and notify:
+            print(t(result), file=sys.stderr)
+        return
+    if restore is not None and not restore():
+        result += "_unrestored"
+    raise ValueError(t(result))
+
+
+def validate_candidate(path, content):
+    """Validate `content` as the future `path`, from a temporary file that leaves no trace."""
+    # Beside `path` when possible: Sway resolves relative includes from there.
+    directory = path.parent if path.parent.is_dir() and os.access(path.parent, os.W_OK) else None
+    with deferred_stop() as stopped:  # the temporary file is removed even then
+        with NamedTemporaryFile(dir=directory, prefix=".swayshell-check-", suffix=".conf") as candidate:
+            candidate.write(content)
+            candidate.flush()
+            require_valid_reload(Path(candidate.name), replaced=path, notify=True, stopped=stopped)
+
+
+def restore_written(path, target, original, mode, written):
+    """Undo our own write; False when the file is no longer the one written here or cannot be restored."""
+    def unchanged():
+        if path.resolve() != target or file_version(target.lstat()) != written:
+            raise ValueError(t("autostart.regular_file"))
+
+    try:
+        if original is None:
+            unchanged()
+            target.unlink()
+        else:
+            write_file(target, original, mode, before_replace=unchanged)
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return True
+
+
+def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, keybindings=None, validate=False):
     original = None
     mode = 0o600
     exists = os.path.lexists(path)
@@ -597,7 +645,10 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
         if missing_keys:
             check_writable_directory(keybindings.parent)
     if updated == original:
-        if not uninstall and missing_keys and not (dry_run or check):
+        if dry_run or check:
+            if validate and not uninstall:
+                require_valid_reload(path, notify=True)
+        elif not uninstall and missing_keys:
             ensure_keybindings(keybindings)
         return
 
@@ -611,6 +662,9 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
     if needs_backup and target.parent != path.parent:
         check_writable_directory(path.parent)  # The backup lives beside the link.
     if dry_run or check:
+        if validate and not uninstall:
+            # The file that would be written, so a rejected one stops before any change.
+            validate_candidate(path, updated)
         return
 
     if not uninstall and missing_keys:
@@ -623,7 +677,13 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
         if needs_backup:
             # Keep a single private backup of the original user config.
             write_file(backup, original, 0o600, backup=True)
-        write_file(target, updated, mode)
+        with deferred_stop() if validate and not uninstall else nullcontext(()) as stopped:
+            metadata = write_file(target, updated, mode)
+            if validate and not uninstall:
+                written = file_version(metadata)
+                # `path`, not the resolved link: Sway resolves relative includes from where it reads.
+                require_valid_reload(path, lambda: restore_written(path, target, original, mode, written),
+                                     stopped=stopped)
         if not uninstall and bar_count:
             print(t("autostart.disabled_bars", count=bar_count, path=path))
 
@@ -641,6 +701,7 @@ def parse_args():
     parser.add_argument("--keep-original-bar", action="store_true")
     parser.add_argument("--keybindings", type=Path)
     parser.add_argument("--login-profile", action="store_true")
+    parser.add_argument("--validate", action="store_true")
     args = parser.parse_args()
     if args.path is None and not (args.colors_only or args.window_rules):
         parser.error(t("autostart.path_required"))
@@ -690,7 +751,8 @@ def main():
                     update_login_profile(args.path, uninstall=args.uninstall, preview=preview)
                 else:
                     update(args.path, uninstall=args.uninstall, dry_run=args.dry_run,
-                           check=args.check, keep_original_bar=args.keep_original_bar, keybindings=args.keybindings)
+                           check=args.check, keep_original_bar=args.keep_original_bar, keybindings=args.keybindings,
+                           validate=args.validate)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             print(f"{str(args.path)!r}: {str(error)!r}", file=sys.stderr)
             return 1

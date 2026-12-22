@@ -1,3 +1,5 @@
+from contextlib import redirect_stderr
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -11,7 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
 
-from swayshell.sway_config import BEGIN, END, preserved_wallpaper_lines
+from swayshell.sway_config import BEGIN, END, ConfigBusy, config_lock, preserved_wallpaper_lines
 from swayshell import wallpapers as bg
 from shell.modules.startmenu import wallpapers as wallpaper_cli
 
@@ -43,9 +45,14 @@ class WallpaperTests(unittest.TestCase):
         self.lock_config.chmod(0o644)
         self.xdg = self.base / "xdg config"
         self.xdg.mkdir()
-        environment = patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.xdg)})
+        environment = patch.dict(os.environ, {
+            "XDG_CONFIG_HOME": str(self.xdg), "SWAYSOCK": str(self.base / "sway.sock"),
+        })
         environment.start()
         self.addCleanup(environment.stop)
+        validation = patch("swayshell.wallpapers.check_reload", return_value="")
+        self.check_reload = validation.start()
+        self.addCleanup(validation.stop)
 
     @staticmethod
     def expected_listener(screen_off):
@@ -479,6 +486,206 @@ class WallpaperTests(unittest.TestCase):
         self.assertEqual(self.sway_config.read_bytes(), updated)
         stop.assert_not_called()
         live.assert_not_called()
+
+    @patch("swayshell.wallpapers.apply_live", return_value=True)
+    def test_restore_puts_both_files_back_when_sway_rejects_the_configuration(self, live):
+        self.change("apply", "both", "solid", "#AABBCC")
+        sway, lock = self.sway_config.read_bytes(), self.lock_config.read_bytes()
+        live.reset_mock()
+        for reason in ("sway.config_invalid", "sway.validate_unavailable", "sway.validate_timeout"):
+            with self.subTest(reason=reason):
+                # Rejected from the copy (nothing written) and only once in place (put back).
+                for check in (lambda *_, **__: reason, lambda _, **copy: "" if copy else reason):
+                    self.check_reload.side_effect = check
+                    with self.assertRaisesRegex(bg.WallpaperError, reason):
+                        self.change("restore")
+                    self.assertEqual(self.sway_config.read_bytes(), sway)
+                    self.assertEqual(self.lock_config.read_bytes(), lock)
+                    live.assert_not_called()
+
+    @patch("swayshell.wallpapers.apply_live", return_value=True)
+    def test_a_rejected_configuration_is_never_put_in_place(self, _):
+        self.change("apply", "both", "solid", "#AABBCC")
+        before = self.sway_config.stat().st_ino
+        checked = []
+
+        def reject(written, **_):
+            checked.append(written)
+            return "sway.config_invalid"
+
+        self.check_reload.side_effect = reject
+        with self.assertRaisesRegex(bg.WallpaperError, "^sway.config_invalid$"):
+            self.change("restore")
+        self.assertEqual(self.sway_config.stat().st_ino, before)
+        self.assertEqual([path.name.startswith(".swayshell-check-") for path in checked], [True])
+        self.assertFalse(checked[0].exists())
+
+    @patch("swayshell.wallpapers.apply_live", return_value=True)
+    def test_a_stop_while_checking_puts_the_previous_files_back(self, live):
+        self.change("apply", "both", "solid", "#AABBCC")
+        sway, lock = self.sway_config.read_bytes(), self.lock_config.read_bytes()
+        live.reset_mock()
+
+        def stop(_, **copy):
+            if not copy:
+                os.kill(os.getpid(), signal.SIGTERM)
+            return ""
+
+        self.check_reload.side_effect = stop
+        handler = signal.getsignal(signal.SIGTERM)
+        with self.assertRaisesRegex(bg.WallpaperError, "^sway.interrupted$"):
+            self.change("restore")
+        self.assertEqual(self.sway_config.read_bytes(), sway)
+        self.assertEqual(self.lock_config.read_bytes(), lock)
+        self.assertEqual(signal.getsignal(signal.SIGTERM), handler)
+        live.assert_not_called()
+        self.seed_listener(10)
+        previous = self.sway_config.read_bytes()
+        with self.assertRaisesRegex(bg.WallpaperError, "^sway.interrupted$"):
+            self.refresh("5")
+        self.assertEqual(self.sway_config.read_bytes(), previous)
+
+    def test_refresh_listener_reloads_while_holding_the_lock(self):
+        self.seed_listener(10)
+        held = []
+
+        def probe(_):
+            try:
+                with config_lock(0):
+                    held.append(False)
+            except ConfigBusy:
+                held.append(True)
+            return True
+
+        with patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}"), \
+                patch("swayshell.wallpapers.stop_managed_listener"), \
+                patch("swayshell.wallpapers.apply_live", side_effect=probe), \
+                patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.home / ".config"),
+                                        "XDG_STATE_HOME": str(self.base / "state")}):
+            self.assertTrue(bg.refresh_listener("5", home=self.home))
+        self.assertEqual(held, [True, True])
+
+    def test_refresh_listener_restores_the_file_when_sway_rejects_the_configuration(self):
+        self.seed_listener(10)
+        previous = self.sway_config.read_bytes()
+        self.check_reload.return_value = "sway.config_invalid"
+        with patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}"), \
+                patch("swayshell.wallpapers.stop_managed_listener") as stop, \
+                patch("swayshell.wallpapers.apply_live") as live, \
+                patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.home / ".config")}), \
+                self.assertRaisesRegex(bg.WallpaperError, "sway.config_invalid"):
+            bg.refresh_listener("5", home=self.home)
+        self.assertEqual(self.sway_config.read_bytes(), previous)
+        stop.assert_not_called()
+        live.assert_not_called()
+
+    @patch("swayshell.wallpapers.apply_live", return_value=True)
+    def test_restore_without_a_session_keeps_the_files_for_the_next_one(self, live):
+        self.change("apply", "both", "solid", "#AABBCC")
+        sway, lock = self.sway_config.read_bytes(), self.lock_config.read_bytes()
+        self.check_reload.reset_mock()
+        live.reset_mock()
+        with patch.dict(os.environ, {"SWAYSOCK": ""}):
+            self.assertEqual(self.change("restore"), "wallpaper.saved_offline")
+        self.assertNotEqual(self.sway_config.read_bytes(), sway)
+        self.assertNotEqual(self.lock_config.read_bytes(), lock)
+        self.check_reload.assert_not_called()
+        live.assert_not_called()
+
+    def test_refresh_listener_without_a_session_saves_the_delay_for_the_next_one(self):
+        self.seed_listener(10)
+        self.check_reload.return_value = "sway.config_invalid"
+        with patch.dict(os.environ, {"SWAYSOCK": ""}):
+            result, stop, live, _ = self.refresh("5")
+        self.assertFalse(result)
+        self.assertEqual(self.sway_config.read_bytes().count(self.expected_listener(5)), 1)
+        self.check_reload.assert_not_called()
+        stop.assert_not_called()
+        live.assert_not_called()
+
+    @patch("swayshell.wallpapers.apply_live", return_value=True)
+    def test_a_file_that_cannot_be_restored_does_not_leave_the_others_in_place(self, _):
+        self.change("apply", "both", "solid", "#AABBCC")
+        sway = self.sway_config.read_bytes()
+
+        def reject(_, **copy):
+            if copy:
+                return ""  # the copy checked before anything is written
+            self.lock_config.write_bytes(b"# edited meanwhile\n")
+            return "sway.config_invalid"
+
+        self.check_reload.side_effect = reject
+        with self.assertRaisesRegex(bg.WallpaperError, "^sway.config_invalid_unrestored$"):
+            self.change("restore")
+        self.assertEqual(self.sway_config.read_bytes(), sway)
+        self.assertEqual(self.lock_config.read_bytes(), b"# edited meanwhile\n")
+
+    @patch("swayshell.wallpapers.apply_live", return_value=True)
+    def test_a_failed_write_that_cannot_be_undone_says_so(self, live):
+        commit = bg.ConfigEdit.commit
+
+        def fail_on_lock(edit):
+            if edit.path == self.lock_config:
+                self.sway_config.write_bytes(b"# edited meanwhile\n")
+                raise bg.WallpaperError("wallpaper.config_changed")
+            commit(edit)
+
+        with patch.object(bg.ConfigEdit, "commit", autospec=True, side_effect=fail_on_lock), \
+                self.assertRaisesRegex(bg.WallpaperError, "^wallpaper.restore_failed$"):
+            self.change("apply", "both", "solid", "#AABBCC")
+        self.assertEqual(self.sway_config.read_bytes(), b"# edited meanwhile\n")
+        live.assert_not_called()
+
+    def test_refresh_listener_reports_what_sway_did_not_do(self):
+        interface = (ROOT / "shell/core/ConfigurationWriterService.qml").read_text(encoding="utf-8")
+        for failing, key in (("reload", "sway.reload_failed"), ("exec", "sway.listener_failed")):
+            with self.subTest(failing=failing):
+                self.seed_listener(10)
+                with patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}"), \
+                        patch("swayshell.wallpapers.stop_managed_listener"), \
+                        patch("swayshell.wallpapers.apply_live",
+                              side_effect=lambda arguments, failing=failing: arguments[0] != failing) as live, \
+                        patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.home / ".config"),
+                                                "XDG_STATE_HOME": str(self.base / "state")}), \
+                        self.assertRaisesRegex(bg.WallpaperError, f"^{key}$"):
+                    bg.refresh_listener("5", home=self.home)
+                # The listener is started again even when the reload failed.
+                self.assertEqual([call.args[0][0] for call in live.call_args_list], ["reload", "exec"])
+                self.assertEqual(self.sway_config.read_bytes().count(self.expected_listener(5)), 1)
+                # The settings interface only shows the warnings it lists.
+                self.assertIn(f'"{key}"', interface)
+
+    @patch("swayshell.wallpapers.apply_live", return_value=True)
+    def test_a_sway_that_cannot_start_is_reported_without_holding_anything_back(self, live):
+        self.check_reload.return_value = "sway.validate_start_failed"
+        self.change("apply", "both", "solid", "#AABBCC")
+        live.reset_mock()
+        self.assertEqual(self.change("restore"), "sway.validate_start_failed")
+        live.assert_called_once_with(["reload"])
+        self.seed_listener(10)
+        errors = StringIO()
+        with redirect_stderr(errors):
+            result, _, live, _ = self.refresh("5")
+        self.assertTrue(result)
+        self.assertEqual(errors.getvalue(), bg.t("sway.validate_start_failed") + "\n")
+
+    def test_a_stop_during_the_reload_of_a_restore_waits_for_it_to_end(self):
+        delivered, during = [], []
+        self.addCleanup(signal.signal, signal.SIGTERM,
+                        signal.signal(signal.SIGTERM, lambda number, _frame: delivered.append(number)))
+
+        def reload(_):
+            os.kill(os.getpid(), signal.SIGTERM)
+            during.append(list(delivered))
+            return True
+
+        with patch("swayshell.wallpapers.apply_live", return_value=True):
+            self.change("apply", "both", "solid", "#AABBCC")
+        with patch("swayshell.wallpapers.apply_live", side_effect=reload) as live:
+            self.assertEqual(self.change("restore"), "wallpaper.restored")
+        live.assert_called_once_with(["reload"])
+        self.assertEqual(during, [[]])
+        self.assertEqual(delivered, [signal.SIGTERM])
 
     def test_managed_listener_pids_match_exact_command_lines_only(self):
         lock = bg.lock_listener_command()

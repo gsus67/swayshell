@@ -13,7 +13,7 @@ Item {
         ? Quickshell.env("XDG_CONFIG_HOME") + "/swayshell"
         : (Quickshell.env("HOME") || "") + "/.config/swayshell"
     readonly property string keysPath: configDir + "/keybindings.conf"
-    readonly property bool busy: reader.busy || reloader.busy || saving || loadingFile
+    readonly property bool busy: reader.busy || reloader.busy || loadingFile
     readonly property bool editable: managed && fileReadable && !busy
     readonly property string draft: draftCombo !== null ? Sway.displayCombo(draftCombo)
         : typedText || Sway.displayDraft(draftModifiers, draftKey)
@@ -42,13 +42,8 @@ Item {
     property var pending: null
     property string messageKey: ""
     property var messageArgs: ({})
-    property bool saving: false
-    property bool restoring: false
     property var pendingOverrides: []
     property string pendingText: ""
-    // Estado anterior, para revertir si Sway rechaza la recarga.
-    property var lastGood: []
-    property string lastGoodText: ""
 
     function message(key: string, args: var): void {
         messageKey = key;
@@ -171,28 +166,16 @@ Item {
     }
 
     function saveOverrides(next: var): void {
-        lastGood = overrides;
-        lastGoodText = fileText;
         pendingOverrides = next;
         pendingText = Sway.renderOverrides(base, pendingOverrides, superPair);
         editIndex = -1;
-        saving = true;
         message("about.keys.saving");
-        keysFile.setText(pendingText);
-    }
-
-    function fail(key: string): void {
-        saving = false;
-        message(key);
-    }
-
-    // Vuelve al estado anterior cuando Sway no puede recargar el nuevo archivo.
-    function restore(): void {
-        restoring = true;
-        overrides = lastGood;
-        fileText = lastGoodText;
-        message("about.keys.reload_failed");
-        keysFile.setText(lastGoodText);
+        // Escribir, validar, restaurar y recargar lo hace el helper en un proceso aparte, que sigue
+        // aunque se cierre el panel. Con el MD5 del texto leído detecta que el archivo haya cambiado.
+        // El texto nuevo va por stdin: como argumento se vería en /proc y tendría un tamaño máximo.
+        if (!reloader.run(["-B", Quickshell.shellPath("core/save_keybindings.py"),
+                           keysPath, Qt.md5(fileText), Qt.md5(pendingText)], pendingText))
+            message("about.keys.write_failed");
     }
 
     FileView {
@@ -212,20 +195,6 @@ Item {
             service.fileReadable = false;
             service.fileText = "";
             service.overrides = [];
-        }
-        onSaved: {
-            if (service.restoring) {
-                service.restoring = false;
-                service.saving = false;
-                return;
-            }
-            service.fileText = service.pendingText;
-            service.overrides = service.pendingOverrides;
-            if (!reloader.run(["reload"])) service.restore();
-        }
-        onSaveFailed: {
-            if (service.restoring) service.restoring = false;
-            service.fail("about.keys.write_failed");
         }
     }
 
@@ -254,14 +223,24 @@ Item {
     LocalRunner {
         id: reloader
 
-        executable: "/usr/bin/swaymsg"
-        onFinished: code => {
+        executable: "/usr/bin/python3"
+        // Por encima de la suma de plazos del helper: candado, consultar, validar (las copias, con un
+        // plazo común, y lo ya escrito) y recargar.
+        timeoutMs: 60000
+        onFinished: (code, data) => {
+            const result = data.trim();
             if (code === 0) {
-                service.saving = false;
-                service.message("about.keys.saved");
-            } else {
-                service.restore();
+                service.fileText = service.pendingText;
+                service.overrides = service.pendingOverrides;
+                // Sin poder arrancar Sway para comprobar, el helper recarga igualmente y lo dice.
+                service.message(result || "about.keys.saved");
+                return;
             }
+            // No aplicado: se muestra lo que haya quedado en el archivo.
+            service.loadingFile = true;
+            keysFile.reload();
+            service.message(result === "sway.reload_failed" ? "about.keys.reload_failed"
+                : result || "about.keys.unconfirmed");
         }
     }
 

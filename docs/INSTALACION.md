@@ -331,6 +331,16 @@ están definidas y `SWAYSOCK` apunta a un socket Unix, el instalador importa el
 entorno, limpia el estado de fallo del servicio y lo inicia o lo reinicia si
 ya está activo.
 Después ejecuta `swaymsg reload`. Usa `--no-reload` para aplazar la recarga.
+Cuando va a recargar, comprueba antes con `sway --validate` la configuración que
+va a escribir (backend `headless` y renderizador `pixman`, solo para esa
+comprobación). Si tiene errores, también los que ya hubiera, o no se puede
+comprobar, se detiene sin instalar nada. Si el archivo ya escrito se rechaza,
+restaura el archivo de Sway (salvo que haya cambiado mientras tanto) y avisa de
+que la instalación quedó a medias. Si falla la comprobación previa a la recarga,
+no recarga ni restaura y lo indica. Si Sway no puede arrancar para comprobar, no
+culpa a la configuración: continúa y avisa.
+El fondo y el apagado de pantalla cambiados desde una consola o por SSH, sin
+`SWAYSOCK`, se guardan para la próxima sesión sin recargar nada.
 Si Waybar sigue abierto en la sesión, el instalador avisa y puedes cerrarlo
 manualmente.
 Fuera de Sway, el instalador prepara el arranque para el siguiente inicio de
