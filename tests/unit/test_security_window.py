@@ -5901,13 +5901,31 @@ class SecurityWindowSourceTests(unittest.TestCase):
         section = section.split("\n## ", 2)[0] if section.count("\n## ") else section
         self.assertLessEqual(max(len(line) for line in section.splitlines()), 90)
 
-    def test_the_unreleased_changes_have_no_entry_twice(self):
-        unreleased = self.read("CHANGELOG.md").split("\n## Sin publicar\n", 1)[1].split("\n## ", 1)[0]
+    def repeated_unreleased_titles(self, changelog):
+        section = re.search(r"^## Sin publicar\n(.*?)(?=^## |\Z)", changelog, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(section)
         # The same title under two issue numbers is still the same entry.
-        titles = [" ".join(re.sub(r",\s*refs\s+#\d+", "", title).split())
-                  for title in re.findall(r"^- \*\*(.+?)\*\*", unreleased, re.MULTILINE | re.DOTALL)]
-        self.assertTrue(titles)
-        self.assertEqual(sorted({title for title in titles if titles.count(title) > 1}), [])
+        titles = [" ".join(re.sub(r"\s*\((?:refs\s+)?#\d+\)|,\s*refs\s+#\d+", "", title).split())
+                  for title in re.findall(r"^- \*\*(.+?)\*\*", section[1], re.MULTILINE | re.DOTALL)]
+        return sorted({title for title in titles if titles.count(title) > 1})
+
+    def test_the_unreleased_changes_have_no_entry_twice(self):
+        self.assertEqual(self.repeated_unreleased_titles(self.read("CHANGELOG.md")), [])
+
+    def test_a_repeated_entry_is_found_whatever_its_issue_number_looks_like(self):
+        forms = (("A (PR 1, refs #1).", "A (PR 1, refs #2)."), ("A (refs #1).", "A (refs #2)."),
+                 ("A (#1).", "A (#2)."), ("A (refs #1).", "A."), ("A\n  (#1).", "A (refs #2)."))
+        for first, second in forms:
+            text = f"## Sin publicar\n\n- **{first}** x\n- **{second}** y\n"
+            self.assertEqual(len(self.repeated_unreleased_titles(text)), 1, (first, second))
+        different = "## Sin publicar\n\n- **A (parte 1, refs #1).**\n- **A (parte 2, refs #1).**\n"
+        self.assertEqual(self.repeated_unreleased_titles(different), [])
+
+    def test_an_empty_unreleased_section_is_accepted_after_a_release(self):
+        released = "- **A.** x\n- **A.** y\n"
+        for gap in ("\n", ""):
+            text = f"## Sin publicar\n{gap}## v1\n\n{released}"
+            self.assertEqual(self.repeated_unreleased_titles(text), [], repr(gap))
 
 
 if __name__ == "__main__":
