@@ -101,10 +101,12 @@ la que empezaste a buscar. Retroceso hace lo mismo al borrar el último
 carácter. Durante una confirmación, Esc la cancela y deja el menú abierto.
 También puedes cerrar el menú con un clic fuera.
 
-La lista se actualiza al abrir el menú. Busca archivos `.desktop` en
-`$XDG_DATA_HOME/applications` (por defecto, `~/.local/share/applications`) y en
-los directorios `applications` de `$XDG_DATA_DIRS`. Resuelve los enlaces a
-estas raíces y omite los enlaces a subdirectorios dentro del catálogo. Admite
+La lista se actualiza como mucho una vez por apertura del menú: al abrirlo o, si
+se abre en Primeros pasos (como al iniciar sesión), al pasar a otra vista o
+buscar. Busca archivos `.desktop` en `$XDG_DATA_HOME/applications` (por defecto,
+`~/.local/share/applications`) y en los directorios `applications` de
+`$XDG_DATA_DIRS`. Resuelve los enlaces a estas raíces y omite los enlaces a
+subdirectorios dentro del catálogo. Admite
 enlaces a archivos regulares de hasta 256 KiB, como los lanzadores de Flatpak.
 Omite las entradas inválidas y las destinadas a otros escritorios. Una entrada
 de usuario con `Hidden=true` oculta la copia del sistema con el mismo ID.

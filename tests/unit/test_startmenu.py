@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "shell/modules/startmenu"
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
+sys.path.insert(0, str(MODULE))
+import windows_vm
 from swayshell.config import validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
@@ -354,6 +356,7 @@ ShellRoot {
     // While it says "hold", a run of apps.py does not end.
     FileView { id: gate; path: Quickshell.env("SCAN_GATE"); blockWrites: true; printErrors: false }
     function releaseScan() { gate.setText(""); }
+    Timer { id: release; interval: 0; onTriggered: root.releaseScan() }
     function openMenu() {
         host.toggle({id: "startmenu", panel: PANEL_URL, settings: {}}, Quickshell.screens[0], 40, 60, "top");
     }
@@ -369,21 +372,27 @@ ShellRoot {
     readonly property var steps: [
         ["start", () => {}],
         ["firstSteps", () => openFirstSteps()],
-        ["windows", () => host.panelItem.activate(host.panelItem.visibleEntries.find(e => e.id === "step-windows"))],
+        ["windows", () => {
+            const row = host.panelItem.visibleEntries.find(e => e.id === "step-windows");
+            console.log("WINDOWS_ROW " + (row !== undefined));
+            if (row !== undefined) host.panelItem.activate(row);
+        }],
         ["leaveGuide", () => host.panelItem.setPage("root")],
         ["samePanel", () => { host.panelItem.setPage("first-steps"); host.panelItem.setPage("apps"); }],
         ["first", () => reopen(openMenu)],
         ["reopen", () => { host.close(); openMenu(); }],
-        ["guideSearch", () => { reopen(openFirstSteps); host.panelItem.searchField.text = "a"; }]
+        ["guideSearch", () => { reopen(openFirstSteps); host.panelItem.searchField.text = "a"; }],
+        // Unloaded in the turn that created it: nothing it left pending may run afterwards.
+        ["discarded", () => { reopen(openMenu); host.unload(); }]
     ].concat(shared ? [
-        // The scan lasts until the opened menu has decided whether to ask for one: callLater keeps
-        // the order, so the release runs after the panel's own request.
+        // The scan lasts until the opened menu has decided whether to ask for one: timers of the same
+        // interval fire in the order they start, so the release runs after the panel's own request.
         ["scanUnderWay", () => {
             host.unload();
             gate.setText("hold");
             taskbar.item.refresh();
             openMenu();
-            Qt.callLater(releaseScan);
+            release.restart();
         }],
         ["taskbarGone", () => root.dropped = true]
     ] : [])
@@ -433,7 +442,8 @@ ShellRoot {
 class CatalogueScanTests(unittest.TestCase):
     """Runs of apps.py per opening of the Start menu, hosted by PanelHost (hidden until the panel loads)."""
 
-    def scans(self, with_taskbar, windows_complete=True):
+    def scans(self, with_taskbar, windows="complete"):
+        """windows: "complete" (installed), "kept" (removed, data kept) or "absent"."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             session = root / "shell"
@@ -461,6 +471,8 @@ class CatalogueScanTests(unittest.TestCase):
             gate.write_text("", encoding="utf-8")
             # Only a run of apps.py is a scan: other helpers import it as a library.
             (menu / "apps.py").write_text(
+                "def discover():\n"
+                "    return []\n"
                 "if __name__ == '__main__':\n"
                 "    import pathlib, time\n"
                 f"    open({str(marker)!r}, 'a').write('scan\\n')\n"
@@ -468,10 +480,26 @@ class CatalogueScanTests(unittest.TestCase):
                 "        time.sleep(0.01)\n"
                 "    print('[{\"id\": \"a.desktop\", \"name\": \"A\", \"path\": \"/nonexistent\","
                 " \"generic\": \"\", \"keywords\": [], \"icon\": \"\"}]')\n", encoding="utf-8")
-            # An existing Windows machine; the real helper must not inspect the host.
-            status = {"foot": True, "terminal": True, "windows_vm_reason": "",
-                      "windows_vm_complete": windows_complete, "removals": {"windows_vm": True}}
-            (menu / "maintenance.py").write_text(f"print({json.dumps(json.dumps(status))})\n", encoding="utf-8")
+            # The machine's state and shortcut are the real ones; the rest of the probe must not inspect the host.
+            data = {"XDG_STATE_HOME": str(root / "state"), "XDG_DATA_HOME": str(root / "data")}
+            with patch.dict(os.environ, data):
+                if windows != "absent":
+                    windows_vm.write_state(complete=True)
+                if windows == "complete":
+                    windows_vm.write_launcher()
+                shortcut = str(windows_vm.desktop_path())
+            (menu / "maintenance.py").write_text(
+                "import json, windows_vm\n"
+                "print(json.dumps({'foot': True, 'terminal': True, 'windows_vm_reason': '',\n"
+                "                  'windows_vm_launcher': windows_vm.launcher_entry(),\n"
+                "                  'removals': {'windows_vm': windows_vm.read_state() is not None}}))\n",
+                encoding="utf-8")
+            # Opening the shortcut is only recorded; failing keeps the menu open for the next steps.
+            launches = root / "launches"
+            (menu / "launch.py").write_text(
+                "import sys\n"
+                f"open({str(launches)!r}, 'a').write(sys.argv[1] + '\\n')\n"
+                "sys.exit(1)\n", encoding="utf-8")
             (session / "ProbeHost.qml").write_text(probe_host(), encoding="utf-8")
             (session / "shell.qml").write_text(
                 CATALOGUE_PROBE.replace("PANEL_URL", json.dumps((menu / "Panel.qml").as_uri())), encoding="utf-8")
@@ -485,12 +513,15 @@ class CatalogueScanTests(unittest.TestCase):
             result = run_in_group([QS, "-p", str(session / "shell.qml"), "--no-color"], timeout=90, env=env)
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
-            for error in ("TypeError", "ReferenceError", "Binding loop"):
+            for error in ("TypeError", "ReferenceError", "Binding loop", "invalid context"):
                 self.assertNotIn(error, output)
             report = json.loads(output.split("CATALOGUE_REPORT ", 1)[1].splitlines()[0])
             commands = [line.split("MAINTENANCE ", 1)[1].strip() for line in output.splitlines()
                         if "MAINTENANCE " in line]
-            return report, commands
+            opened = launches.read_text(encoding="utf-8").splitlines() if launches.exists() else []
+            row = output.split("WINDOWS_ROW ", 1)[1].split()[0] == "true"
+            # What the Windows step did: whether it was offered, what it opened and what it ran.
+            return report, (row, [path == shortcut for path in opened], commands)
 
     def check(self, report, expected):
         self.assertEqual({step: result["scans"] for step, result in report.items()}, expected)
@@ -498,19 +529,27 @@ class CatalogueScanTests(unittest.TestCase):
             self.assertEqual(report[step]["entries"], 1, step)
 
     def test_with_the_taskbar_the_menu_refreshes_its_catalogue_once_per_opening(self):
-        report, commands = self.scans(with_taskbar=True)
+        report, windows = self.scans(with_taskbar=True)
         # "start" is the taskbar's own scan; a second list of the menu would add to it.
         self.check(report, {"start": 1, "firstSteps": 0, "windows": 0, "leaveGuide": 1, "samePanel": 0,
-                            "first": 1, "reopen": 1, "guideSearch": 1, "scanUnderWay": 1, "taskbarGone": 1})
+                            "first": 1, "reopen": 1, "guideSearch": 1, "discarded": 0,
+                            "scanUnderWay": 1, "taskbarGone": 1})
         self.assertEqual(report["taskbarGone"]["entries"], 1)
-        self.assertEqual(commands, ["open-windows-vm"])
+        # An installed machine is opened through its shortcut.
+        self.assertEqual(windows, (True, [True], []))
 
     def test_without_the_taskbar_the_menu_reads_its_list_once_per_opening(self):
-        report, commands = self.scans(with_taskbar=False, windows_complete=False)
+        report, windows = self.scans(with_taskbar=False, windows="kept")
         self.check(report, {"start": 0, "firstSteps": 0, "windows": 0, "leaveGuide": 1, "samePanel": 0,
-                            "first": 1, "reopen": 1, "guideSearch": 1})
-        # An unfinished installation is still resumed, not opened.
-        self.assertEqual(commands, ["windows-vm"])
+                            "first": 1, "reopen": 1, "guideSearch": 1, "discarded": 0})
+        # Removed keeping its data: there is no shortcut, so the step creates the machine again.
+        self.assertEqual(windows, (True, [], ["windows-vm"]))
+
+    def test_the_guide_does_not_mention_an_absent_windows_machine(self):
+        report, windows = self.scans(with_taskbar=False, windows="absent")
+        self.check(report, {"start": 0, "firstSteps": 0, "windows": 0, "leaveGuide": 1, "samePanel": 0,
+                            "first": 1, "reopen": 1, "guideSearch": 1, "discarded": 0})
+        self.assertEqual(windows, (False, [], []))
 
 
 class DesktopEntryTests(unittest.TestCase):

@@ -616,6 +616,16 @@ class RemoveTests(FlowCase):
             result = windows_vm.repair(ensure=lambda: 0, language="es", runner=self.podman)
         return result, output.getvalue()
 
+    def test_the_launcher_entry_follows_the_shortcut_not_the_kept_state(self):
+        entry = {"id": "swayshell-windows-vm.desktop", "path": str(self.desktop)}
+        self.assertEqual(windows_vm.launcher_entry(), entry)
+        self.assertEqual(self.remove("s", "n")[0], 0)
+        # The installation stays recorded as complete, but there is nothing to open.
+        self.assertIs(windows_vm.read_state().get("complete"), True)
+        self.assertIsNone(windows_vm.launcher_entry())
+        self.desktop.write_bytes(b"[Desktop Entry]\nName=Other\n")
+        self.assertIsNone(windows_vm.launcher_entry())
+
     def test_cancelling_removes_nothing(self):
         self.assertIsNone(self.remove("n")[0])
         self.assertEqual(self.podman.changes, [])

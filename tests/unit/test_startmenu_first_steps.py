@@ -158,7 +158,7 @@ class PanelTests(unittest.TestCase):
             (home / "swayshell/config.json").write_text(json.dumps(config))
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": str(home),
-                   "XDG_STATE_HOME": str(root / "state"),
+                   "XDG_STATE_HOME": str(root / "state"), "XDG_DATA_HOME": str(root / "data"),
                    "FIRST_STEPS_DISMISSED": "1" if config.get("firstSteps", {}).get("dismissed") else ""}
             env.pop("WAYLAND_DISPLAY", None)
             result = run_in_group(

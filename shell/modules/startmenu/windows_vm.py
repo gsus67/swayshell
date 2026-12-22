@@ -249,6 +249,15 @@ def _own_launcher():
         return None
 
 
+def launcher_entry():
+    """El acceso directo propio como entrada de aplicación, o None.
+
+    La guía del menú lo abre sin haber leído la lista de aplicaciones.
+    """
+    path = _own_launcher()
+    return {"id": DESKTOP_ID, "path": str(path)} if path else None
+
+
 def podman_installed():
     return os.access(PODMAN, os.X_OK)
 

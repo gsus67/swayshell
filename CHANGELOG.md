@@ -14,7 +14,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   que abres el menú con la lista de aplicaciones, o pasas a ella o buscas desde la guía, se
   actualiza una sola vez para mostrar lo recién instalado; si ya hay un escaneo en marcha, no
   se pide otro. Con barra de tareas se usa su lista, sin crear una segunda; sin ella, el menú
-  lee la suya. Si Windows ya está instalado, el paso de la guía lo abre.
+  lee la suya. Si Windows ya está instalado, el paso de la guía lo abre; si se quitó
+  conservando los datos, lo vuelve a crear.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

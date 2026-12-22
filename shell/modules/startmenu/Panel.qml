@@ -117,7 +117,8 @@ FocusScope {
                 I18n.t("startmenu.first_steps_quick_detail"))
         ];
         // The Windows machine is only mentioned where there already is one.
-        const launcher = catalogLauncher(windowsVmEntry("windows-vm"));
+        // The guide reads no application list: the maintenance probe says whether the shortcut exists.
+        const launcher = catalogLauncher(windowsVmEntry("windows-vm")) ?? maintenanceData.windows_vm_launcher ?? null;
         if (launcher || removals.windows_vm)
             rows.push(Object.assign(step("step-windows", "startmenu.first_steps_windows", "windows-vm",
                 "Open the Windows machine", I18n.t("startmenu.first_steps_windows_detail")),
@@ -707,14 +708,21 @@ FocusScope {
         configuration.reload();
         maintenance.refresh();
         search.forceActiveFocus();
-        Qt.callLater(requestCatalogue);
+        catalogueTimer.restart();
     }
     // apps.py runs when the menu shows applications, at most once per opening. The First steps guide shows
     // none, so opening it reads nothing; leaving it or searching from it does. Asked later, so that a caller
-    // that opens the menu and turns to the guide at once has already done so.
+    // that opens the menu and turns to the guide at once has already done so. Through a Timer of the panel
+    // and not Qt.callLater: a panel unloaded in the same turn takes the request with it.
     property bool catalogueRequested: false
+    Timer {
+        id: catalogueTimer
+        interval: 0
+        onTriggered: panel.requestCatalogue()
+    }
     function requestCatalogue(): void {
-        if (!visible || page === "first-steps" && !filtering)
+        // Not tied to visibility: a panel kept hidden still needs its own list if the taskbar goes away.
+        if (page === "first-steps" && !filtering)
             return;
         // Our own list may still be unread: the taskbar went away while the menu was open.
         if (catalogueRequested && !(apps === localApps && localApps.loading))
@@ -728,11 +736,11 @@ FocusScope {
         if (!visible)
             catalogueRequested = false;
         else
-            Qt.callLater(requestCatalogue);
+            catalogueTimer.restart();
     }
-    onPageChanged: Qt.callLater(requestCatalogue)
-    onFilteringChanged: Qt.callLater(requestCatalogue)
-    onAppsChanged: Qt.callLater(requestCatalogue)
+    onPageChanged: catalogueTimer.restart()
+    onFilteringChanged: catalogueTimer.restart()
+    onAppsChanged: catalogueTimer.restart()
     onConfirmingChanged: if (!confirming) search.forceActiveFocus()
     onShowingShortcutsChanged: if (showingShortcuts) shortcutPanel.item?.forceActiveFocus()
     Component.onDestruction: if (confirming && power?.armedAction) power.cancel()
@@ -1484,8 +1492,7 @@ FocusScope {
         } else if (entry.launcher) {
             apps.launch(entry.launcher, panel);
         } else {
-            // The guide may have no application list, so no launcher: a finished installation is opened.
-            maintenance.run(maintenanceData.windows_vm_complete ? "open-windows-vm" : "windows-vm", "");
+            maintenance.run("windows-vm", "");
         }
     }
 
