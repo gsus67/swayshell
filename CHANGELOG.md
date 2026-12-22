@@ -9,6 +9,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Pantallas: guardar la disposición (parte 4, refs #214).** `display_cli.py save` escribe las
+  pantallas conectadas en `outputs.conf`, que el instalador incluye en su bloque de la
+  configuración de Sway (vuelve a ejecutarlo en una instalación anterior). Identifica cada una
+  por «marca modelo serie», conserva las desconectadas, comprueba el contenido con
+  `sway --validate` antes de escribirlo y avisa si tu configuración tiene líneas `output`
+  propias. Si una guardada como apagada deja el equipo sin ninguna encendida al cargar la
+  configuración, `swayshellctl display-rescue` las enciende. El panel todavía no ofrece
+  guardar.
 - **Red: los datos IPv6 ya no se cortan en los detalles de conexión (#223).** `nmcli` solo
   escapa los `:` en la salida tabular; `device show` y `connection show` de un perfil usan el
   modo multilínea, y ahí cada línea se separa únicamente por el primer `:`. Sin IPv4, la
@@ -42,8 +50,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   admite dos decimales. Cada cambio de pantalla se comprueba releyendo las salidas y, si
   falla, se restaura el estado anterior; nunca se apaga la última pantalla con imagen.
   También falla si otra pantalla pierde la imagen o cambia de modo sin haberlo pedido. Los
-  cambios son en vivo: no se guardan ni tienen todavía controles en el panel. El panel no
-  ofrece cambiar de modo si la pantalla usa uno que no anuncia.
+  cambios son en vivo y no tienen todavía controles en el panel. El panel no ofrece cambiar
+  de modo si la pantalla usa uno que no anuncia.
 - **Un solo botón para red, volumen y batería en Eleven y CrystalShell (#222).** La barra
   ya no repite los módulos sueltos cuyo icono muestra Ajustes rápidos, y vuelven al cambiar
   de tema. Sus paneles siguen disponibles desde sus atajos y órdenes, y Ajustes rápidos
