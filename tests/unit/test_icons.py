@@ -101,7 +101,7 @@ class IconTests(unittest.TestCase):
         ]
         result = subprocess.run(  # noqa: S603 - resolved node, fixed local evaluator
             [shutil.which("node"), "-e", script], text=True, capture_output=True, check=True,
-            input=json.dumps([case[:3] for case in cases]),
+            input=json.dumps([case[:3] for case in cases]), timeout=60,
         )
         self.assertEqual(json.loads(result.stdout), [[case[3], case[4]] for case in cases])
 
@@ -162,7 +162,7 @@ class IconTests(unittest.TestCase):
         """
         result = subprocess.run(  # noqa: S603 - resolved node, fixed local evaluator
             [shutil.which("node"), "-e", script], text=True, capture_output=True,
-            input=json.dumps({"cases": cases, "unicode": table("unicode"), "nerd": table("nerd")}),
+            input=json.dumps({"cases": cases, "unicode": table("unicode"), "nerd": table("nerd")}), timeout=60,
             check=True,
         )
         levels = ["empty", "empty", "low", "low", "medium", "medium", "high", "high", "full", "full"]
@@ -192,7 +192,7 @@ class IconTests(unittest.TestCase):
             console.log(JSON.stringify(out));
         """
         result = subprocess.run(  # noqa: S603 - resolved node, fixed local evaluator
-            [shutil.which("node"), "-e", script], text=True, capture_output=True, check=True,
+            [shutil.which("node"), "-e", script], text=True, capture_output=True, check=True, timeout=60,
         )
         self.assertEqual(json.loads(result.stdout), {
             "charging": "battery-charging",
@@ -230,7 +230,7 @@ class IconTests(unittest.TestCase):
     def test_startmenu_glyphs_exist_in_an_installed_nerd_font(self):
         faces = subprocess.run(  # noqa: S603 - resolved fc-list, fixed format
             [shutil.which("fc-list"), "-f", "%{family}\t%{file}\n"],
-            text=True, capture_output=True, check=True,
+            text=True, capture_output=True, check=True, timeout=60,
         ).stdout.splitlines()
         entries = [(face.split("\t", 1)[0].split(","), face.split("\t", 1)[1]) for face in faces if "\t" in face]
         patterns = (r"\bNerd Font\b", r"^.+ NF[MP]?$", r"^.+ NF[MP]?( [A-Za-z]+)*$")
@@ -243,7 +243,7 @@ class IconTests(unittest.TestCase):
             self.skipTest("Nerd Font no instalada")
         ranges = subprocess.run(  # noqa: S603 - resolved fc-query, local fontconfig path
             [shutil.which("fc-query"), "-f", "%{charset}\n", path],
-            text=True, capture_output=True, check=True,
+            text=True, capture_output=True, check=True, timeout=60,
         ).stdout.split()
         endpoints = [tuple(int(part, 16) for part in bounds.split("-")) for bounds in ranges]
         nerd = table("nerd")
@@ -259,7 +259,7 @@ class IconTests(unittest.TestCase):
     def test_unicode_fallback_is_covered_by_the_installed_font_chain(self):
         faces = subprocess.run(  # noqa: S603 - resolved fc-list, fixed format
             [shutil.which("fc-list"), "-f", "%{family}\n"],
-            text=True, capture_output=True, check=True,
+            text=True, capture_output=True, check=True, timeout=60,
         ).stdout.splitlines()
         families = {family for face in faces for family in face.split(",")}
         if families.isdisjoint({"Noto Sans Symbols 2", "Symbola"}):
@@ -274,7 +274,7 @@ class IconTests(unittest.TestCase):
             # lacks an icon, for example a pictograph provided by an emoji font.
             ranges = subprocess.run(  # noqa: S603 - resolved fc-match, fixed family names
                 [shutil.which("fc-match"), "--sort", "-f", "%{charset}\n", family],
-                text=True, capture_output=True, check=True,
+                text=True, capture_output=True, check=True, timeout=60,
             ).stdout.split()
             charset = set()
             for bounds in ranges:

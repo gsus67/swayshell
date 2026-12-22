@@ -17,6 +17,7 @@ from swayshell.config import (
     ConfigError, DEFAULT_THEME, THEME_MAX_BYTES, discover_themes, find_theme_path,
     load_json, load_theme, load_theme_strict, valid_theme_name, validate_config, validate_theme,
 )
+from tests.unit.probe_process import run_in_group
 
 
 class ThemeTests(unittest.TestCase):
@@ -316,9 +317,9 @@ ShellRoot {
                    "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
                    "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+            result = run_in_group(
                 [QS, "-p", str(shell / "shell.qml"), "--no-color"],
-                env=env, capture_output=True, text=True, timeout=10,
+                env=env, timeout=10,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -380,8 +381,8 @@ ShellRoot {
             cli = [sys.executable, str(ROOT / "bin/swayshellctl")]
 
             def run(*args):
-                return subprocess.run(  # noqa: S603 - fixed local CLI and test arguments
-                    [*cli, *args], text=True, capture_output=True, timeout=10, env=env,
+                return run_in_group(
+                    [*cli, *args], timeout=10, env=env,
                 )
 
             with config.open() as previous:
@@ -457,7 +458,7 @@ ShellRoot {
             """],
             input=json.dumps({"functions": f"function transparencyLimit(mode, panel) {limit[1]}\n{percent[1]}",
                               "expressions": expressions, "alpha": alpha[1], "colors": colors, "cases": cases}),
-            text=True, capture_output=True, check=True,
+            text=True, capture_output=True, check=True, timeout=60,
         )
         for case, fills in zip(cases, json.loads(result.stdout)):
             with self.subTest(case=case):
@@ -572,9 +573,9 @@ ShellRoot {
                    "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
                    "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+            result = run_in_group(
                 [QS, "-p", str(shell / "shell.qml"), "--no-color"],
-                env=env, capture_output=True, text=True, timeout=10,
+                env=env, timeout=10,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -690,9 +691,9 @@ ShellRoot {
                    "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
                    "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+            result = run_in_group(
                 [QS, "-p", str(shell / "shell.qml"), "--no-color"],
-                env=env, capture_output=True, text=True, timeout=10,
+                env=env, timeout=10,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -842,9 +843,9 @@ ShellRoot {
                    "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
                    "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+            result = run_in_group(
                 [QS, "-p", str(shell / "shell.qml"), "--no-color"],
-                env=env, capture_output=True, text=True, timeout=10,
+                env=env, timeout=10,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -1098,9 +1099,9 @@ ShellRoot {
                    "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
                    "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+            result = run_in_group(
                 [QS, "-p", str(shell / "shell.qml"), "--no-color"],
-                env=env, capture_output=True, text=True, timeout=15,
+                env=env, timeout=15,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -1215,9 +1216,9 @@ ShellRoot {
 
             def resolve(raw):
                 config.write_text(json.dumps({"version": 1, **raw}), encoding="utf-8")
-                result = subprocess.run(  # noqa: S603 - fixed local CLI and test arguments
+                result = run_in_group(
                     [sys.executable, str(ROOT / "bin/swayshellctl"), "apply"],
-                    text=True, capture_output=True, timeout=10, env=env,
+                    timeout=10, env=env,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 return json.loads((root / "state/swayshell/resolved.json").read_text())
@@ -1293,9 +1294,9 @@ ShellRoot {
                    "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
                    "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+            result = run_in_group(
                 [QS, "-p", str(shell / "shell.qml"), "--no-color"],
-                env=env, capture_output=True, text=True, timeout=10,
+                env=env, timeout=10,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -1426,7 +1427,7 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
                     others: [percent(false, 'glass', 'auto'), percent(false, 'glass', 'auto', 1, true)],
                 }));
             """],
-            input=functions, text=True, capture_output=True, check=True,
+            input=functions, text=True, capture_output=True, check=True, timeout=60,
         )
         levels = json.loads(result.stdout)
         # Crystal lowers only the automatic value; an explicit one is kept.
@@ -1465,9 +1466,9 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
 
             def resolve(raw):
                 config.write_text(json.dumps({"version": 1, **raw}), encoding="utf-8")
-                result = subprocess.run(  # noqa: S603 - fixed local CLI and test arguments
+                result = run_in_group(
                     [sys.executable, str(ROOT / "bin/swayshellctl"), "apply"],
-                    text=True, capture_output=True, timeout=10, env=env,
+                    timeout=10, env=env,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 return json.loads((root / "state/swayshell/resolved.json").read_text(encoding="utf-8"))
@@ -1519,9 +1520,9 @@ ShellRoot {
                    "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
                    "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+            result = run_in_group(
                 [QS, "-p", str(shell / "shell.qml"), "--no-color"],
-                env=env, capture_output=True, text=True, timeout=10,
+                env=env, timeout=10,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -1713,8 +1714,8 @@ ShellRoot {
             cli = [sys.executable, str(ROOT / "bin/swayshellctl")]
 
             def run(*args):
-                return subprocess.run(  # noqa: S603 - fixed local CLI and test arguments
-                    [*cli, *args], text=True, capture_output=True, timeout=10, env=env,
+                return run_in_group(
+                    [*cli, *args], timeout=10, env=env,
                 )
 
             # List themes before activation: default theme is marked active.
@@ -1882,9 +1883,9 @@ ShellRoot {
                    "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
                    "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+            result = run_in_group(
                 [QS, "-p", str(shell / "shell.qml"), "--no-color"],
-                env=env, capture_output=True, text=True, timeout=10,
+                env=env, timeout=10,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)

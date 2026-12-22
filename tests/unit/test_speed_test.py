@@ -4,12 +4,15 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 NODE = shutil.which("node")
 QS = shutil.which("quickshell") or shutil.which("qs")
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import run_in_group
 
 
 @unittest.skipUnless(NODE, "node requerido para probar SpeedModel.js")
@@ -374,9 +377,9 @@ class SpeedTestRuntimeTests(unittest.TestCase):
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fake curl
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"],
-                env=env, capture_output=True, text=True, timeout=15,
+                env=env, timeout=15,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -438,9 +441,9 @@ class SpeedTestRuntimeTests(unittest.TestCase):
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local view probe
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"],
-                env=env, capture_output=True, text=True, timeout=15,
+                env=env, timeout=15,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -501,9 +504,9 @@ class SpeedTestRuntimeTests(unittest.TestCase):
                    "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
                    "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local theme probe
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"],
-                env=env, capture_output=True, text=True, timeout=15,
+                env=env, timeout=15,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
