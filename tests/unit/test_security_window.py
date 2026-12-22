@@ -5703,7 +5703,11 @@ ShellRoot {
         () => {},
         () => svc.answer(["home", "public", "trusted", "work"], "work"),
         () => {},
-        () => { seen.push("rebuilt=" + focused()); }
+        () => { seen.push("rebuilt=" + focused()); },
+        // Conflicting bindings leave the zone undetermined, and the window says so.
+        () => svc.answer(zoneNames.slice(), ""),
+        () => {},
+        () => { seen.push("unknown=" + stateIs("firewall.interface_unknown", "wlp2s0", "")); }
     ]
     property int step: 0
 
@@ -5726,7 +5730,7 @@ ShellRoot {
      "permanent=set-interface wlp2s0 home --permanent | "
      "confirmed=firewallInterfaceZone_home,set-interface wlp2s0 home --permanent | "
      "refreshed=firewallInterfaceZone_home,true | again=true | kept=firewallInterfaceZone_home | "
-     "rebuilt=firewallReload")
+     "rebuilt=firewallReload | unknown=true")
 
 
 class SecurityWindowSourceTests(unittest.TestCase):

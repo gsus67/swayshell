@@ -1109,15 +1109,17 @@ def _interface_list(bound, default_zone):
             validate_interface(name)
         except FirewallError:
             continue
-        assigned = name in bound
-        zone = bound.get(name, default_zone)
-        if not assigned:
-            # firewalld reads a trailing "+" as "every interface whose name starts like this".
-            matches = {target for pattern, target in bound.items()
-                       if pattern.endswith("+") and name.startswith(pattern[:-1])}
-            if matches:
-                # Which of several zones wins depends on rule order: report it as unknown ("").
-                assigned, zone = True, matches.pop() if len(matches) == 1 else ""
+        # firewalld reads a trailing "+" as "every interface whose name starts like this".
+        matches = {target for pattern, target in bound.items()
+                   if pattern.endswith("+") and name.startswith(pattern[:-1])}
+        if name in bound:
+            matches.add(bound[name])
+        assigned = bool(matches)
+        zone = default_zone
+        if assigned:
+            # Rule priority and zone name decide among several zones, even against an exact
+            # binding: report it as unknown ("").
+            zone = matches.pop() if len(matches) == 1 else ""
         if zone or assigned:
             interfaces.append({"name": name, "zone": zone, "assigned": assigned})
     return interfaces
@@ -1449,6 +1451,7 @@ def _perform_firewalld_runtime(action, args, client, read, permanent_write=None)
             "already_enabled": "firewall.runtime_already_exists",
             "not_enabled": "firewall.runtime_not_enabled",
             "unavailable": "firewall.unavailable",
+            "invalid_zone": "firewall.zone_invalid",
         }.get(error.kind, "firewall.runtime_uncertain")
         detail = str(error)
 
@@ -1733,6 +1736,7 @@ def perform_action(
                 "denied": "firewall.auth_failed",
                 "cancelled": "firewall.auth_cancelled",
                 "unavailable": "firewall.unavailable",
+                "invalid_zone": "firewall.zone_invalid",
             }.get(error.kind, "firewall.change_uncertain")
             detail = str(error)
         # Even an ambiguous result is read back, never retried via pkexec.

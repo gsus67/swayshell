@@ -103,10 +103,12 @@ interfaces de `/sys/class/net` (sin `lo`) y las que firewalld ya tiene en una zo
 con los datos de `getActiveZones`, o de `firewall-cmd --get-active-zones` si D-Bus no
 responde; no necesita autorización. Una interfaz sin zona propia se muestra con la zona
 predeterminada. Un nombre terminado en `+` en una zona es un comodín de firewalld: la zona
-vale para las interfaces que empiezan así y no tienen asignación exacta; si coinciden
-comodines de zonas distintas, la zona se muestra como no determinada. «Cargar reglas» por
-`firewall-cmd` usa `--list-all-zones`, que incluye las zonas sin conexiones activas. No se
-sondea: los datos llegan con cada lectura del estado.
+vale para las interfaces que empiezan así. Si las asignaciones que coinciden con una
+interfaz, exactas o por comodín, son de zonas distintas, la zona se muestra como no
+determinada: una asignación exacta no siempre gana, porque firewalld aplica la primera
+regla según la prioridad y el nombre de la zona. En ese caso, asignarle una zona no se da
+por confirmado. «Cargar reglas» por `firewall-cmd` usa `--list-all-zones`, que incluye las
+zonas sin conexiones activas. No se sondea: los datos llegan con cada lectura del estado.
 
 La ventana dice que la interfaz «usa» una zona, no que esté asignada a ella: si
 NetworkManager la añade con la zona vacía, firewalld la registra en la predeterminada y

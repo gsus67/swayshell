@@ -125,8 +125,14 @@ class ReadInterfacesTests(InterfaceCase):
         self.assertEqual(self.zones_by_name({"eth+": "home"}), {
             "enp1s0": ("public", False), "eth0": ("home", True), "wlp2s0": ("public", False)})
 
-    def test_an_exact_binding_wins_over_a_wildcard(self):
-        self.assertEqual(self.zones_by_name({"eth+": "home", "eth0": "work"})["eth0"], ("work", True))
+    def test_an_exact_binding_against_a_wildcard_of_another_zone_is_unknown(self):
+        # firewalld applies the first matching rule by priority and zone name, not the exact binding.
+        for bound in ({"eth+": "dmz", "eth0": "work"}, {"eth+": "work", "eth0": "dmz"}):
+            with self.subTest(bound=bound):
+                self.assertEqual(self.zones_by_name(bound)["eth0"], ("", True))
+
+    def test_an_exact_binding_and_a_wildcard_of_its_zone_keep_it(self):
+        self.assertEqual(self.zones_by_name({"eth+": "work", "eth0": "work"})["eth0"], ("work", True))
 
     def test_wildcards_of_different_zones_leave_the_zone_unknown(self):
         zones = self.zones_by_name({"eth+": "home", "e+": "work"})
@@ -284,6 +290,15 @@ class ApplyTests(InterfaceCase):
     def test_an_accepted_write_that_is_not_read_back_is_uncertain(self):
         state = self.apply(FakeFirewalld(apply=False), ["enp1s0", "home"])
         self.assertEqual((state["ok"], state["messageKey"]), (False, "firewall.change_uncertain"))
+
+    def test_a_zone_that_a_wildcard_contradicts_is_not_reported_as_in_use(self):
+        for scope, privileged in (("--runtime", 0), ("--permanent", 1)):
+            with self.subTest(scope=scope):
+                fake = FakeFirewalld({"enp+": "home"})
+                state = self.apply(fake, ["enp1s0", "work", scope])
+                self.assertEqual((state["ok"], state["messageKey"]), (False, "firewall.change_uncertain"))
+                self.assertEqual(len(fake.privileged), privileged)
+                self.assertIn({"name": "enp1s0", "zone": "", "assigned": True}, state["interfaces"])
 
     def test_ufw_has_no_interface_zones(self):
         fake = FakeFirewalld()

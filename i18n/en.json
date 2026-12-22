@@ -1802,7 +1802,7 @@
   "firewall.interface_hint": "Choose an interface and the zone whose rules you want to apply to it.",
   "firewall.interface_assigned": "{name} uses the {zone} zone.",
   "firewall.interface_default": "{name} has no assigned zone and uses the default zone, {zone}.",
-  "firewall.interface_unknown": "The zone of {name} cannot be determined: it matches wildcards in more than one zone.",
+  "firewall.interface_unknown": "The zone of {name} cannot be determined: its bindings, exact or wildcard, point to different zones.",
   "firewall.interface_zone": "Zone for {name}",
   "firewall.interface_assign": "Assign {name} to the {zone} zone",
   "firewall.confirm_interface": "Assign the {name} interface to the {zone} zone? Access through it will change. This may interrupt a remote connection.",

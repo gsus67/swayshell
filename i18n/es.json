@@ -1802,7 +1802,7 @@
   "firewall.interface_hint": "Elige una interfaz y la zona cuyas reglas quieres aplicarle.",
   "firewall.interface_assigned": "{name} usa la zona {zone}.",
   "firewall.interface_default": "{name} no tiene zona asignada y usa la zona predeterminada, {zone}.",
-  "firewall.interface_unknown": "No se puede determinar la zona de {name}: coincide con comodines de varias zonas.",
+  "firewall.interface_unknown": "No se puede determinar la zona de {name}: sus asignaciones, exactas o por comodín, apuntan a zonas distintas.",
   "firewall.interface_zone": "Zona para {name}",
   "firewall.interface_assign": "Asignar {name} a la zona {zone}",
   "firewall.confirm_interface": "¿Asignar la interfaz {name} a la zona {zone}? Cambiará el acceso a través de ella. Puede interrumpir una conexión remota.",
