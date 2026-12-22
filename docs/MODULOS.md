@@ -959,15 +959,19 @@ primero las líneas por conector. Si tu configuración tiene líneas `output`
 propias que sitúan, ajustan, encienden o apagan pantallas, `save` guarda
 igualmente y avisa
 (`display.warn_user_outputs`): revísalas, porque pueden cambiar el resultado al
-recargar. Las que solo ponen el fondo o la energía no cuentan.
+recargar. No cuentan las que no cambian posición, modo, escala, giro ni
+encendido (fondo, energía, `adaptive_sync`, `allow_tearing`, `hdr`,
+`max_render_time`…).
 
 Para buscarlas se siguen los `include` y las variables definidas con `set`, pero
 no se ejecuta ningún comando: lo que solo llega por un `include` dinámico
-(`$(…)`), o por un archivo que no se puede leer, queda sin revisar. Se revisa
-hasta 1 MiB de configuración y 64 archivos, contando el principal: los incluidos
-que no caben quedan sin revisar y, si el archivo principal pasa de 1 MiB, no se
-guarda nada (`display.error_config_too_large`). Los avisos llegan juntos en la
-lista `warnings` de la respuesta.
+(`$(…)`), o por un archivo que no se puede leer, queda sin revisar. De cada línea
+o variable, ya con las variables sustituidas, se revisan hasta 8 KiB; lo que
+pasa de ahí tampoco se revisa. Se revisa hasta 1 MiB de configuración y 64
+archivos, contando el principal: los incluidos que no caben quedan sin revisar
+y, si el archivo principal pasa de 1 MiB, no se guarda nada
+(`display.error_config_too_large`). Los avisos llegan juntos en la lista
+`warnings` de la respuesta.
 
 Con una pantalla guardada como apagada, el bloque lleva además
 `swayshellctl display-rescue`: al cargar la configuración, si todas las
