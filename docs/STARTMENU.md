@@ -115,10 +115,10 @@ como cualquier otra aplicación.
 Busca archivos `.desktop` en `$XDG_DATA_HOME/applications` (por defecto,
 `~/.local/share/applications`) y en los directorios `applications` de
 `$XDG_DATA_DIRS`. Resuelve los enlaces a estas raíces y omite los enlaces a
-subdirectorios dentro del catálogo. Admite
-enlaces a archivos regulares de hasta 256 KiB, como los lanzadores de Flatpak.
-Omite las entradas inválidas y las destinadas a otros escritorios. Una entrada
-de usuario con `Hidden=true` oculta la copia del sistema con el mismo ID.
+subdirectorios dentro del catálogo. Admite enlaces a archivos regulares de hasta
+256 KiB, como los lanzadores de Flatpak. Omite las entradas inválidas y las
+destinadas a otros escritorios. Una entrada de usuario con `Hidden=true` oculta
+la copia del sistema con el mismo ID.
 
 GIO abre cada aplicación en una unidad transitoria de systemd del usuario.
 La aplicación puede escribir en tu directorio personal y sigue abierta si
@@ -146,17 +146,20 @@ Cada fila abre algo que ya existe:
 | Instalar aplicaciones | **Inicio → Instalar** |
 | Super, Alt+Tab y captura | La lista de atajos de teclado |
 | Ajustes rápidos | El panel de ajustes rápidos |
-| Abrir la máquina Windows | La [máquina virtual de Windows](#máquina-virtual-de-windows) |
+| Abrir la máquina Windows | La [máquina virtual de Windows](#máquina-virtual-de-windows); sin su acceso directo, la vuelve a crear |
 
 Alt+Tab y Alt+Shift+Tab recorren las ventanas del layout actual; consulta
 [Teclas](TECLAS.md).
 
-La fila de Windows solo aparece si la máquina ya está instalada. Si el módulo
+La fila de Windows solo aparece donde ya hay una máquina: instalada, a medio
+instalar o quitada conservando sus datos. Sin acceso directo no hay nada que
+abrir, y la fila crea la máquina de nuevo o continúa donde quedó. Si el módulo
 de red o de ajustes rápidos está apagado, la fila lleva a **Módulos** para
 activarlo. Volver desde un destino de Inicio regresa a la guía.
 
-La guía no instala nada ni pide contraseñas. Si una acción necesita un paquete,
-sigue las reglas de siempre: terminal flotante y confirmación.
+La guía no instala nada por sí sola ni pide contraseñas. Crear la máquina, como
+cualquier acción que necesite un paquete, sigue las reglas de siempre: terminal
+flotante y confirmación.
 
 En cada inicio de sesión, `swayshellctl first-steps` espera al shell y abre
 Inicio en esta página. **No mostrar al iniciar sesión** lo desactiva; la elección

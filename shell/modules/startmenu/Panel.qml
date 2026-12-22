@@ -722,8 +722,9 @@ FocusScope {
         interval: 0
         onTriggered: panel.requestCatalogue()
     }
+    // An opening is an instance of this panel, which PanelHost loads anew each time. Visibility plays no part:
+    // the panel hidden behind a file picker and shown again is still the same opening.
     function requestCatalogue(): void {
-        // Not tied to visibility: a panel kept hidden still needs its own list if the taskbar goes away.
         if (page === "first-steps" && !filtering)
             return;
         // Our own list may still be unread: the taskbar went away while the menu was open.
@@ -734,12 +735,6 @@ FocusScope {
             apps.refresh();
         // Set afterwards: no moment in which the old list passes for the one of this opening.
         catalogueRequested = true;
-    }
-    onVisibleChanged: {
-        if (!visible)
-            catalogueRequested = false;
-        else
-            catalogueTimer.restart();
     }
     onPageChanged: catalogueTimer.restart()
     onFilteringChanged: catalogueTimer.restart()

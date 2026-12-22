@@ -381,6 +381,8 @@ ShellRoot {
         }],
         ["leaveGuide", () => host.panelItem.setPage("root")],
         ["samePanel", () => { host.panelItem.setPage("first-steps"); host.panelItem.setPage("apps"); }],
+        // As behind a file picker, should the window take the panel's visibility with it.
+        ["hiddenAndShown", () => { host.panelItem.visible = false; host.panelItem.visible = true; }],
         ["first", () => reopen(openMenu)],
         ["reopen", () => { host.close(); openMenu(); }],
         ["guideSearch", () => { reopen(openFirstSteps); host.panelItem.searchField.text = "a"; }],
@@ -432,6 +434,62 @@ ShellRoot {
                 root.steps[step][1]();
             } catch (error) {
                 console.error("CATALOGUE_FAIL", root.steps[step][0], error);
+                Qt.exit(1);
+            }
+        }
+    }
+}
+"""
+
+
+# The deadline gives up on a held run of apps.py, and the list is asked for before its killed process has gone:
+# both happen in one turn, so the exit cannot have been handled in between.
+ABANDONED_SCAN_PROBE = """
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.core
+ShellRoot {
+    id: root
+    ApplicationService { id: service; autoScan: false }
+    FileView { id: marker; path: Quickshell.env("SCAN_MARKER"); blockAllReads: true; printErrors: false }
+    FileView { id: gate; path: Quickshell.env("SCAN_GATE"); blockWrites: true; printErrors: false }
+    function scans() {
+        marker.reload();
+        return marker.text().split("\\n").filter(line => line !== "").length;
+    }
+    function sample() {
+        return {busy: service.busy(), loading: service.loading, failed: service.failed};
+    }
+    Timer {
+        running: true; interval: 100; repeat: true
+        property int phase: 0
+        property int ticks: 0
+        property var report: ({})
+        onTriggered: {
+            if (++ticks > 300) { console.error("ABANDONED_TIMEOUT", phase); Qt.exit(1); return; }
+            try {
+                if (phase === 0) {
+                    gate.setText("hold");
+                    service.refresh();
+                    phase = 1;
+                } else if (phase === 1 && root.scans() === 1) {
+                    service.expire();
+                    report.expired = root.sample();
+                    service.refresh();
+                    report.asked = root.sample();
+                    gate.setText("");
+                    phase = 2;
+                } else if (phase === 2 && !service.loading && !service.busy()) {
+                    report.done = root.sample();
+                    report.scans = root.scans();
+                    report.entries = service.entries.length;
+                    stop();
+                    console.log("ABANDONED_REPORT " + JSON.stringify(report));
+                    Qt.quit();
+                }
+            } catch (error) {
+                console.error("ABANDONED_FAIL", phase, error);
                 Qt.exit(1);
             }
         }
@@ -668,6 +726,14 @@ class CatalogueScanTests(unittest.TestCase):
             service.write_text(source.replace(
                 signature, signature + '\n        console.log("MAINTENANCE " + action);\n        return;'),
                 encoding="utf-8")
+            # Lets a probe run out the deadline of a scan without waiting for it.
+            catalogue_service = session / "core/ApplicationService.qml"
+            source = catalogue_service.read_text(encoding="utf-8")
+            signature = "function busy(): bool {"
+            self.assertIn(signature, source)
+            catalogue_service.write_text(source.replace(
+                signature, "function expire(): void { catalogDeadline.triggered(); }\n    " + signature),
+                encoding="utf-8")
             for module in (ROOT / "shell/modules").iterdir():
                 if module != MODULE:
                     (session / "modules" / module.name).symlink_to(module)
@@ -758,7 +824,7 @@ class CatalogueScanTests(unittest.TestCase):
         report, windows = self.scans(with_taskbar=True)
         # "start" is the taskbar's own scan; a second list of the menu would add to it.
         self.check(report, {"start": 1, "firstSteps": 0, "windows": 0, "leaveGuide": 1, "samePanel": 0,
-                            "first": 1, "reopen": 1, "guideSearch": 1, "discarded": 0,
+                            "hiddenAndShown": 0, "first": 1, "reopen": 1, "guideSearch": 1, "discarded": 0,
                             "scanUnderWay": 1, "taskbarGone": 1})
         self.assertEqual(report["taskbarGone"]["entries"], 1)
         # An installed machine is opened through its shortcut.
@@ -767,7 +833,7 @@ class CatalogueScanTests(unittest.TestCase):
     def test_without_the_taskbar_the_menu_reads_its_list_once_per_opening(self):
         report, windows = self.scans(with_taskbar=False, windows="kept")
         self.check(report, {"start": 0, "firstSteps": 0, "windows": 0, "leaveGuide": 1, "samePanel": 0,
-                            "first": 1, "reopen": 1, "guideSearch": 1, "discarded": 0})
+                            "hiddenAndShown": 0, "first": 1, "reopen": 1, "guideSearch": 1, "discarded": 0})
         # Removed keeping its data: there is no shortcut, so the step creates the machine again.
         self.assertEqual(windows, (True, [], ["windows-vm"]))
 
@@ -835,10 +901,19 @@ class CatalogueScanTests(unittest.TestCase):
                 # The queued run keeps the list marked as being read: it settles once, after both.
                 self.assertEqual(report["settled"], 1)
 
+    def test_a_list_asked_for_while_a_hung_scan_is_being_killed_is_still_read(self):
+        output, _, _ = self.session(ABANDONED_SCAN_PROBE, False, "absent")
+        report = json.loads(output.split("ABANDONED_REPORT ", 1)[1].splitlines()[0])
+        # The abandoned run is not one to wait for, and what is asked after it counts as being read.
+        self.assertEqual(report["expired"], {"busy": False, "loading": False, "failed": True})
+        self.assertEqual(report["asked"], {"busy": True, "loading": True, "failed": False})
+        self.assertEqual(report["done"], {"busy": False, "loading": False, "failed": False})
+        self.assertEqual((report["scans"], report["entries"]), (2, 1))
+
     def test_the_guide_does_not_mention_an_absent_windows_machine(self):
         report, windows = self.scans(with_taskbar=False, windows="absent")
         self.check(report, {"start": 0, "firstSteps": 0, "windows": 0, "leaveGuide": 1, "samePanel": 0,
-                            "first": 1, "reopen": 1, "guideSearch": 1, "discarded": 0})
+                            "hiddenAndShown": 0, "first": 1, "reopen": 1, "guideSearch": 1, "discarded": 0})
         self.assertEqual(windows, (False, [], []))
 
 

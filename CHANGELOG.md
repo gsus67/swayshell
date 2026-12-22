@@ -13,9 +13,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   por apertura (#263).** La guía que se abre al iniciar sesión no ejecuta `apps.py`. La lista
   se actualiza una sola vez en cada apertura, para mostrar lo recién instalado: al abrir el
   menú o, si se abre en Primeros pasos, al salir de la guía hacia cualquier vista o al
-  buscar; si ya hay un escaneo en marcha, no se pide otro. Con barra de tareas se usa su
-  lista, sin crear una segunda; sin ella, el menú lee la suya. Mientras la lee, también al
-  volver a leerla, no ofrece instalar lo que no consta como instalado: quizá ya está.
+  buscar; si ya hay un escaneo en marcha, no se pide otro. Ocultar el menú tras un selector
+  de archivos y volver a mostrarlo no cuenta como otra apertura. Si un escaneo colgado se dio
+  por perdido y su proceso aún no ha terminado, lo que se pida después se atiende cuando
+  termina, en vez de perderse. Con barra de tareas se usa su lista, sin crear una segunda; sin
+  ella, el menú lee la suya. Mientras la lee, también al volver a leerla, no ofrece instalar lo
+  que no consta como instalado: quizá ya está.
   El paso de la guía para Windows abre la máquina instalada o, si se quitó conservando los
   datos, la vuelve a crear, aunque la lista de la barra aún sea la antigua. Ni ese paso ni la
   fila de Windows del menú ofrecen abrirla hasta que responde la comprobación del sistema. Un
