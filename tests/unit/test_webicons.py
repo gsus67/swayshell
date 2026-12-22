@@ -21,13 +21,35 @@ ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "shell/modules/startmenu"
 
 
+def png_chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+
 def make_png(width=32, height=32, extra_bytes=0):
-    header = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR" + struct.pack(">II", width, height) + bytes(9)
-    return header + (b"\0" * extra_bytes)
+    """A complete greyscale PNG; the extra bytes follow IEND."""
+    image = (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
+             + png_chunk(b"IDAT", zlib.compress(bytes((width + 1) * height))) + png_chunk(b"IEND", b""))
+    return image + (b"\0" * extra_bytes)
+
+
+def ico_of(*frames, size=(1, 1)):
+    """An ICO whose directory gives every image the same size."""
+    offset = 6 + 16 * len(frames)
+    directory = images = b""
+    for frame in frames:
+        directory += struct.pack("<BBBBHHII", *size, 0, 0, 1, 32, len(frame), offset + len(images))
+        images += frame
+    return b"\0\0\x01\0" + struct.pack("<H", len(frames)) + directory + images
+
+
+def make_dib(compression=0, masks=b""):
+    """A 1x1 32-bit ICO bitmap: header, one pixel and its mask."""
+    return struct.pack("<IiiHHIIiiII", 40, 1, 2, 1, 32, compression, 0, 0, 0, 0, 0) + masks + bytes(8)
 
 
 def make_ico(extra_bytes=0):
-    return b"\0\0\x01\0\x01\0" + bytes(16) + (b"\0" * extra_bytes)
+    """One 1x1 image after the directory, then the extra bytes."""
+    return ico_of(make_dib()) + bytes(extra_bytes)
 
 
 def make_svg(body='<circle cx="16" cy="16" r="14"/>', prefix=""):
@@ -109,6 +131,267 @@ class WebIconsTests(unittest.TestCase):
         with patch.dict(discover.__globals__, {}):
             extension, data = discover(str(self.fake_curl), page, valid)
         self.assertEqual((extension, data), (".png", large))
+
+    def test_cut_or_damaged_raster_icons_are_not_icons(self):
+        valid = self.webicons["valid_icon"]
+        png, ico = make_png(), make_ico()
+        self.assertTrue(valid(".png", png))
+        self.assertTrue(valid(".ico", ico))
+
+        def with_data(compressed):
+            return png[:33] + png_chunk(b"IDAT", compressed) + png_chunk(b"IEND", b"")
+
+        cases = {
+            "header only": png[:33], "without IEND": png[:-12], "cut checksum": png[:-1],
+            "wrong checksum": png[:-13] + bytes((png[-13] ^ 1,)) + png[-12:],
+            "without IDAT": png[:33] + png_chunk(b"IEND", b""),
+            "not zlib": with_data(b"pixels"), "too little data": with_data(zlib.compress(b"\0")),
+        }
+        for name, data in cases.items():
+            with self.subTest(case=name):
+                self.assertFalse(valid(".png", data))
+        for name, data in {"cut image": ico[:-1], "no images": ico[:4] + bytes(18),
+                           "empty entry": ico[:6] + bytes(24), "not an image": ico_of(b"\xff" * 40),
+                           "bitmap without pixels": ico_of(make_dib()[:40]),
+                           "damaged PNG inside": ico_of(png[:-12], size=(32, 32)),
+                           "one damaged image of two": ico_of(make_dib(), b"\xff" * 40),
+                           "too many images": ico_of(*[make_dib()] * 33)}.items():
+            with self.subTest(case=name):
+                self.assertFalse(valid(".ico", data))
+        for name, data in {"PNG inside": ico_of(png, size=(32, 32)),
+                           "channel masks": ico_of(make_dib(3, bytes(12))),
+                           "many images": ico_of(*[make_dib()] * 32)}.items():
+            with self.subTest(case=name):
+                self.assertTrue(valid(".ico", data))
+
+    def test_png_needs_its_palette_and_known_filters(self):
+        valid = self.webicons["valid_icon"]
+
+        def png(kind, scanline, *extra):
+            return (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, kind, 0, 0, 0))
+                    + b"".join(extra) + png_chunk(b"IDAT", zlib.compress(scanline)) + png_chunk(b"IEND", b""))
+
+        self.assertTrue(valid(".png", png(3, b"\0\0", png_chunk(b"PLTE", b"abc"))))
+        self.assertFalse(valid(".png", png(3, b"\0\0")))
+        self.assertFalse(valid(".png", png(3, b"\0\0", png_chunk(b"PLTE", b""))))
+        self.assertTrue(valid(".png", png(0, b"\x04\0")))
+        self.assertFalse(valid(".png", png(0, b"\x09\0")))
+
+    def test_png_chunks_against_the_specification_are_not_icons(self):
+        valid = self.webicons["valid_icon"]
+        data = zlib.compress(b"\0\0")
+        idat, plte = png_chunk(b"IDAT", data), png_chunk(b"PLTE", b"abc")
+
+        def png(kind, *chunks):
+            header = struct.pack(">IIBBBBB", 1, 1, 8, kind, 0, 0, 0)
+            return (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header) + b"".join(chunks)
+                    + png_chunk(b"IEND", b""))
+
+        halves = png_chunk(b"IDAT", data[:4]), png_chunk(b"IDAT", data[4:])
+        note = png_chunk(b"tEXt", b"a\0b")
+        self.assertTrue(valid(".png", png(3, plte, *halves)))
+        self.assertTrue(valid(".png", png(3, plte, idat, note)))
+        self.assertTrue(valid(".png", png(3, png_chunk(b"PLTE", bytes(3 * 256)), idat)))
+        cases = {
+            "palette after the data": png(3, idat, plte),
+            "two palettes": png(3, plte, plte, idat),
+            "empty palette before a good one": png(3, png_chunk(b"PLTE", b""), plte, idat),
+            "more than 256 colors": png(0, png_chunk(b"PLTE", bytes(3 * 257)), idat),
+            "chunk name with a digit": png(0, png_chunk(b"te1t", b""), idat),
+            "lowercase third letter": png(0, png_chunk(b"abcd", b""), idat),
+            "lowercase third letter after a capital": png(0, idat, png_chunk(b"aBcd", b"")),
+            "half a color": png(3, png_chunk(b"PLTE", b"abcd"), idat),
+            "greyscale with an empty palette": png(0, png_chunk(b"PLTE", b""), idat),
+            "greyscale with a late palette": png(0, idat, plte),
+            "data split by another chunk": png(0, halves[0], note, halves[1]),
+            "unknown critical chunk": png(0, png_chunk(b"ABCD", b""), idat),
+            "second header": png(0, png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0)), idat),
+        }
+        for name, image in cases.items():
+            with self.subTest(case=name):
+                self.assertFalse(valid(".png", image))
+                self.assertFalse(valid(".ico", ico_of(image)))
+
+    def test_png_transparency_an_image_reader_ignores_does_not_change_the_tone(self):
+        valid, classify = self.webicons["valid_icon"], self.webicons["classify_icon"]
+
+        def png(kind, scanline, *chunks):
+            """A row of two pixels: a black one, which is seen, and a white one."""
+            header = struct.pack(">IIBBBBB", 2, 1, 8, kind, 0, 0, 0)
+            idat = png_chunk(b"IDAT", zlib.compress(scanline))
+            return (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header)
+                    + b"".join(idat if chunk is None else chunk for chunk in chunks) + png_chunk(b"IEND", b""))
+
+        def trns(data):
+            return png_chunk(b"tRNS", data)
+
+        plte = png_chunk(b"PLTE", b"\0\0\0\xff\xff\xff")
+        indexed, grey, rgb = b"\0\0\x01", b"\0\0\xff", b"\0" + bytes(3) + b"\xff" * 3
+        hidden, opaque = trns(b"\xff\0"), trns(b"\xff\xff")
+        grey_white, rgb_white = trns(b"\0\xff"), trns(b"\0\xff" * 3)
+        # None stands for the image data; a "dark" tone means the white pixel was taken as transparent.
+        cases = {
+            "palette": (3, indexed, (plte, hidden, None), "dark"),
+            "longer than the palette": (3, indexed, (plte, trns(b"\xff\0\xff"), None), "color"),
+            "before the palette": (3, indexed, (hidden, plte, None), "color"),
+            "before and after the palette": (3, indexed, (opaque, plte, hidden, None), "dark"),
+            "after the data": (3, indexed, (plte, None, hidden), "color"),
+            "repeated": (3, indexed, (plte, opaque, hidden, None), "color"),
+            "repeated, the first one kept": (3, indexed, (plte, hidden, opaque, None), "dark"),
+            "after an unusable one": (3, indexed, (plte, trns(b"\xff\0\xff"), hidden, None), "dark"),
+            "greyscale": (0, grey, (grey_white, None), "dark"),
+            "greyscale, odd length": (0, grey, (trns(b"\0\xff\0"), None), "color"),
+            "greyscale, after the data": (0, grey, (None, grey_white), "color"),
+            "greyscale, repeated": (0, grey, (trns(b"\0\x07"), grey_white, None), "color"),
+            "RGB": (2, rgb, (plte, rgb_white, None), "dark"),
+            "RGB, odd length": (2, rgb, (trns(b"\0\xff" * 2 + b"\0"), None), "color"),
+            "RGB, before the palette": (2, rgb, (rgb_white, plte, None), "dark"),
+            "RGB, before and after the palette": (2, rgb, (rgb_white, plte, trns(bytes(6)), None), "dark"),
+            "RGB, only the low byte counts": (2, rgb, (trns(b"\x01\xff" * 3), None), "dark"),
+            "greyscale, both bytes count": (0, grey, (trns(b"\x01\xff"), None), "color"),
+            "greyscale with alpha": (4, b"\0\0\xff\xff\xff", (trns(b"\0\xff" * 2), None), "color"),
+            "RGB with alpha": (6, b"\0" + bytes(3) + b"\xff" * 5, (trns(b"\0\xff" * 4), None), "color"),
+        }
+        for name, (kind, scanline, chunks, tone) in cases.items():
+            with self.subTest(case=name):
+                image = png(kind, scanline, *chunks)
+                self.assertTrue(valid(".png", image))
+                self.assertEqual(classify(".png", image), tone)
+
+    def test_16_bit_rgb_png_with_transparency_is_not_an_icon(self):
+        valid = self.webicons["valid_icon"]
+        header = struct.pack(">IIBBBBB", 1, 1, 16, 2, 0, 0, 0)
+        idat = png_chunk(b"IDAT", zlib.compress(bytes(7)))
+        trns = png_chunk(b"tRNS", bytes(6))
+
+        def png(*chunks):
+            return (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header) + b"".join(chunks)
+                    + png_chunk(b"IEND", b""))
+
+        self.assertTrue(valid(".png", png(idat)))
+        self.assertFalse(valid(".png", png(trns, idat)))
+        self.assertFalse(valid(".ico", ico_of(png(trns, idat))))
+        # A transparency that is ignored does no harm.
+        self.assertTrue(valid(".png", png(idat, trns)))
+        self.assertTrue(valid(".png", png(png_chunk(b"tRNS", bytes(2)), idat)))
+
+    def test_16_bit_png_samples_are_reduced_to_8_bits_as_qt_does(self):
+        valid, classify = self.webicons["valid_icon"], self.webicons["classify_icon"]
+
+        def png(kind, *pixels):
+            header = struct.pack(">IIBBBBB", len(pixels), 1, 16, kind, 0, 0, 0)
+            row = b"\0" + b"".join(struct.pack(f">{len(pixel)}H", *pixel) for pixel in pixels)
+            return (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header) + png_chunk(b"IDAT", zlib.compress(row))
+                    + png_chunk(b"IEND", b""))
+
+        # Qt rounds v / 257: up to 128 is 0 and from 129 on is 1; 32767 is 127 and 32768 is 128.
+        cases = {
+            "grey, alpha that rounds to nothing": (png(4, (0, 0xffff), (0xffff, 128)), "dark"),
+            "grey, faintest visible alpha": (png(4, (0, 0xffff), (0xffff, 129)), "color"),
+            "color, alpha that rounds to nothing": (png(6, (0, 0, 0, 0xffff), (0xffff, 0, 0, 128)), "dark"),
+            "color, faintest visible alpha": (png(6, (0, 0, 0, 0xffff), (0xffff, 0, 0, 129)), "color"),
+            "darkest half": (png(0, (32767,)), "dark"),
+            "lightest half": (png(0, (32768,)), "light"),
+            "color lost in the rounding": (png(2, (0, 128, 0)), "dark"),
+            "color kept by the rounding": (png(2, (0, 129, 0)), "color"),
+        }
+        for name, (image, tone) in cases.items():
+            with self.subTest(case=name):
+                self.assertTrue(valid(".png", image))
+                self.assertEqual(classify(".png", image), tone)
+
+    def test_an_ico_cannot_multiply_the_cost_of_its_images(self):
+        valid = self.webicons["valid_icon"]
+
+        def repeated(times, frame, size):
+            """An ICO whose entries all name the same bytes."""
+            entry = struct.pack("<BBBBHHII", size, size, 0, 0, 1, 32, len(frame), 6 + 16 * times)
+            return b"\0\0\x01\0" + struct.pack("<H", times) + entry * times + frame
+
+        # The directory says 1x1: the size that counts is the one in the PNG header.
+        large = make_png(512, 512)
+        self.assertTrue(valid(".ico", repeated(2, large, 1)))
+        self.assertFalse(valid(".ico", repeated(3, large, 1)))
+        self.assertFalse(valid(".ico", repeated(32, large, 1)))
+        bitmap = (struct.pack("<IiiHHIIiiII", 40, 256, 512, 1, 1, 0, 0, 0, 0, 0, 0)
+                  + bytes(8) + bytes(32 * 256 * 2))
+        self.assertTrue(valid(".ico", repeated(8, bitmap, 0)))
+        self.assertFalse(valid(".ico", repeated(9, bitmap, 0)))
+        usual = [make_png(edge, edge) for edge in (16, 24, 32, 48, 64, 128, 256)] * 3
+        self.assertTrue(valid(".ico", ico_of(*usual, size=(0, 0))))
+
+    def test_classification_does_not_check_the_palette_indices_again(self):
+        classify = self.webicons["classify_icon"]
+        image = (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 3, 0, 0, 0))
+                 + png_chunk(b"PLTE", bytes(3)) + png_chunk(b"IDAT", zlib.compress(b"\0\0"))
+                 + png_chunk(b"IEND", b""))
+        bitmap = (struct.pack("<IiiHHIIiiII", 40, 1, 2, 1, 8, 0, 0, 0, 0, 1, 0) + bytes(4) + bytes(8))
+        with patch.dict(classify.__globals__, {"_check_indices": Mock(side_effect=AssertionError("checked again"))}):
+            self.assertEqual(classify(".png", image), "dark")
+            self.assertEqual(classify(".ico", ico_of(image, bitmap)), "dark")
+
+    def test_palette_images_stay_inside_their_palette(self):
+        valid, classify = self.webicons["valid_icon"], self.webicons["classify_icon"]
+
+        def png(width, depth, colors, scanlines, height=1, interlace=0):
+            header = struct.pack(">IIBBBBB", width, height, depth, 3, 0, 0, interlace)
+            return (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header) + png_chunk(b"PLTE", bytes(3 * colors))
+                    + png_chunk(b"IDAT", zlib.compress(scanlines)) + png_chunk(b"IEND", b""))
+
+        def dib(width, depth, colors, row):
+            """One row of a palette ICO bitmap, with its mask."""
+            return (struct.pack("<IiiHHIIiiII", 40, width, 2, 1, depth, 0, 0, 0, 0, colors, 0)
+                    + bytes(4 * (colors or 1 << depth)) + row + bytes(4))
+
+        good = {
+            "full 1-bit palette": png(8, 1, 2, b"\0\xff"),
+            "last color": png(4, 2, 3, b"\0\x24"),
+            "unused bits after the row": png(1, 1, 1, b"\0\x7f"),
+            "filtered row": png(2, 8, 2, b"\x01\x01\x00"),
+            "interlaced": png(2, 8, 2, b"\0\x01\0\x00", interlace=1),
+        }
+        bad = {
+            "more colors than the depth": png(1, 1, 200, b"\0\0"),
+            "index outside": png(1, 8, 1, b"\0\x01"),
+            "packed index outside": png(4, 2, 3, b"\0\x27"),
+            "index outside after the filter": png(2, 8, 2, b"\x01\x01\x01"),
+            "index outside in the second row": png(1, 8, 2, b"\0\x00\0\x02", height=2),
+            "interlaced index outside": png(2, 8, 2, b"\0\x01\0\x02", interlace=1),
+        }
+        for name, data in good.items():
+            with self.subTest(case=name):
+                self.assertTrue(valid(".png", data))
+                self.assertTrue(valid(".ico", ico_of(data)))
+                self.assertEqual(classify(".png", data), "dark")
+        for name, data in bad.items():
+            with self.subTest(case=name):
+                self.assertFalse(valid(".png", data))
+                self.assertFalse(valid(".ico", ico_of(data)))
+                self.assertEqual(classify(".png", data), "color")
+        for name, width, data, accepted in (
+            ("last color", 1, dib(1, 8, 2, b"\x01\0\0\0"), True),
+            ("unused bytes after the row", 1, dib(1, 8, 1, b"\0\xff\xff\xff"), True),
+            ("full palette", 2, dib(2, 4, 0, b"\xff\0\0\0"), True),
+            ("index outside", 1, dib(1, 8, 1, b"\x01\0\0\0"), False),
+            ("packed index outside", 2, dib(2, 4, 2, b"\x12\0\0\0"), False),
+        ):
+            with self.subTest(bitmap=name):
+                image = ico_of(data, size=(width, 1))
+                self.assertEqual(valid(".ico", image), accepted)
+                self.assertEqual(classify(".ico", image), "dark" if accepted else "color")
+
+    def test_classification_refuses_a_doctype_in_any_encoding(self):
+        classify = self.webicons["classify_icon"]
+        document = ('<?xml version="1.0" encoding="{}"?>{}<svg xmlns="http://www.w3.org/2000/svg">'
+                    '<rect fill="#000"/></svg>')
+        doctypes = ("<!DOCTYPE svg>", '<!DOCTYPE svg [<!ENTITY a "b">]>')
+        for encoding, codec in (("UTF-8", "utf-8"), ("UTF-16", "utf-16"), ("UTF-16", "utf-16-le"),
+                                ("UTF-16", "utf-16-be")):
+            with self.subTest(codec=codec):
+                self.assertEqual(classify(".svg", document.format(encoding, "").encode(codec)), "dark")
+                for doctype in doctypes:
+                    self.assertEqual(classify(".svg", document.format(encoding, doctype).encode(codec)), "color")
+        self.assertEqual(classify(".svg", document.format("no-such-codec", "").encode()), "color")
 
     def test_classification_uses_visible_pixels_and_svg_paints(self):
         classify = self.webicons["classify_icon"]

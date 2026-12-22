@@ -1,13 +1,14 @@
 """Load the catalogs shared with QML and format named placeholders."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from functools import cache
 import json
 from pathlib import Path
 import re
 import sys
+import termios
 
 
 CATALOG_DIR = Path(__file__).resolve().parents[2] / "i18n"
@@ -50,9 +51,19 @@ def t(key, /, *, default=None, **args):
     return _placeholder.sub(lambda match: str(args[match[1]]) if match[1] in args else match[0], message)
 
 
+def discard_typed_input():
+    """Drops what was typed before a question is on screen, so that it cannot answer it."""
+    # Flushing only fails when there is no terminal to hold typed input.
+    with suppress(OSError, ValueError, termios.error):
+        sys.stdout.flush()
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
+
+
 def confirm(key, **args):
     if sys.stdin is None or not sys.stdin.isatty():
         return False
+    # Enter accepts, so one typed during a download must not answer yes.
+    discard_typed_input()
     try:
         answer = input(t(key, **args) + " ").strip().casefold()
     except (EOFError, KeyboardInterrupt):
