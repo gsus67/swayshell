@@ -14,6 +14,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   sugerencias seguras, reconstruidas con los validadores propios, y permiten volver del
   modo permisivo a `enforcing` (nunca al contrario), siempre tras previsualizar el comando
   exacto y autorizarlo con Polkit. La página de la interfaz llega en una parte posterior.
+- **Pantallas: salidas apagadas y lectura por eventos (parte 1, refs #215).**
+  `display_cli.py status` devuelve todas las pantallas, también las apagadas, con modo,
+  escala, posición, rotación, marca, modelo y número de serie; el panel marca las apagadas y
+  no ofrece cambiarles modo ni escala. El widget deja de consultar al cargar y cada 60 s, y
+  el panel cada 3 s: el panel lee al abrirse y cuando Sway anuncia un evento `output` o
+  `input`. El tooltip del widget muestra la distribución de teclado a partir del primer
+  cambio de distribución o de mapa de teclado que Sway anuncia.
 - **SELinux: adaptador de avisos de denegaciones (PR 6a, refs #207).** Módulo puro
   `lib/swayshell/selinux_alerts.py` que interpreta la salida de `sealert` y clasifica sus
   sugerencias en seguras, avanzadas o descartadas con un tokenizador cerrado (sin shell),

@@ -49,6 +49,7 @@ NightlightService 1.0 NightlightService.qml
 PowerService 1.0 PowerService.qml
 WallpaperService 1.0 WallpaperService.qml
 ScriptProcess 1.0 ScriptProcess.qml
+DisplayEvents 1.0 DisplayEvents.qml
 ApplicationService 1.0 ApplicationService.qml
 ConfigurationService 1.0 ConfigurationService.qml
 ConfigurationWriterService 1.0 ConfigurationWriterService.qml

@@ -25,6 +25,8 @@ MODE_PATTERN = re.compile(r"\d{3,5}x\d{3,5}(@\d{1,3}(\.\d{1,3})?Hz)?")
 SCALE_PATTERN = re.compile(r"(0|[1-9]\d?)(\.\d)?")
 SCALE_MIN = 0.5
 SCALE_MAX = 4.0
+MAX_COORDINATE = 1 << 20
+TRANSFORMS = ("normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270")
 
 ERROR_SWAYMSG = "display.error_swaymsg"
 ERROR_USAGE = "display.error_usage"
@@ -45,7 +47,7 @@ class DisplayError(Exception):
 
 
 def clean_text(value):
-    """Texto de terceros (make/model): sin caracteres de control y acotado."""
+    """Texto de terceros (marca, modelo, serie): sin caracteres de control y acotado."""
     if not isinstance(value, str):
         return ""
     return "".join(char for char in value if char.isprintable())[:MAX_TEXT].strip()
@@ -68,18 +70,33 @@ def format_mode(mode):
     return text if MODE_PATTERN.fullmatch(text) else None
 
 
+def parse_position(rect):
+    """Esquina (x, y) de la pantalla en el escritorio, o (None, None) si no es válida."""
+    if isinstance(rect, dict):
+        position = (rect.get("x"), rect.get("y"))
+        if all(type(number) is int and abs(number) <= MAX_COORDINATE for number in position):
+            return position
+    return None, None
+
+
 def parse_outputs(data):
-    """Pantallas activas de get_outputs; ignora entradas mal formadas."""
+    """Pantallas de get_outputs, también las apagadas; ignora entradas mal formadas.
+
+    Las salidas que no son de escritorio (visores) se omiten. Una apagada no tiene modo,
+    escala, posición ni rotación: Sway no los describe.
+    """
     if not isinstance(data, list):
         raise DisplayError(ERROR_SWAYMSG)
     outputs = []
     for item in data:
-        if not isinstance(item, dict) or item.get("active") is not True:
+        if not isinstance(item, dict) or item.get("non_desktop") is True:
             continue
         name = item.get("name")
         if not isinstance(name, str) or not NAME_PATTERN.fullmatch(name):
             continue
-        scale = item.get("scale")
+        active = item.get("active") is True
+        scale, transform = item.get("scale"), item.get("transform")
+        x, y = parse_position(item.get("rect")) if active else (None, None)
         modes = []
         for raw in item.get("modes") if isinstance(item.get("modes"), list) else []:
             text = format_mode(raw)
@@ -87,12 +104,23 @@ def parse_outputs(data):
                 modes.append(text)
             if len(modes) >= MAX_MODES:
                 break
+        if not active:
+            scale, transform, mode = None, "", ""
+        else:
+            scale = round(float(scale), 2) if type(scale) in (int, float) and 0 < scale < 100 else 1.0
+            transform = transform if transform in TRANSFORMS else ""
+            mode = format_mode(item.get("current_mode")) or ""
         outputs.append({
             "name": name,
             "make": clean_text(item.get("make")),
             "model": clean_text(item.get("model")),
-            "mode": format_mode(item.get("current_mode")) or "",
-            "scale": round(float(scale), 2) if type(scale) in (int, float) and 0 < scale < 100 else 1.0,
+            "serial": clean_text(item.get("serial")),
+            "active": active,
+            "mode": mode,
+            "scale": scale,
+            "x": x,
+            "y": y,
+            "transform": transform,
             "modes": modes,
         })
         if len(outputs) >= MAX_OUTPUTS:
@@ -208,7 +236,8 @@ def run(argv, executor=default_executor):
         validate_name(name)
         if action == "scale":
             value = validate_scale(value)
-        output = validate_name(name, status(executor)["outputs"])
+        # Solo se ajusta una pantalla encendida.
+        output = validate_name(name, [item for item in status(executor)["outputs"] if item["active"]])
         if action == "mode":
             value = validate_mode(value, output)
         command(executor, "output", name, action, value)
