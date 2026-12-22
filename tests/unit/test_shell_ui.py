@@ -303,6 +303,7 @@ class ShellSourceTests(unittest.TestCase):
         sources = {f"modules/{panel}/Panel.qml": count for panel, count in panels.items()}
         sources["core/SpeedTestWindow.qml"] = 1
         sources["modules/clock/ElevenNotifications.qml"] = 1
+        sources["modules/settings/SwayPage.qml"] = 1
         views_pattern = re.compile(r"^([ ]*)(?:Flickable|ListView)\s*\{\n(.*?)^\1\}", re.M | re.S)
         for path, expected_count in sources.items():
             with self.subTest(path=path):

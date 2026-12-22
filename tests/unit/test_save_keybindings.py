@@ -238,7 +238,7 @@ class SaveKeybindingsTests(unittest.TestCase):
         helper = self.load_helper()
         deadlines = []
 
-        def record(_config, deadline):
+        def record(_config, deadline, _errors):
             deadlines.append(deadline)
             return ""
 
