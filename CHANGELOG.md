@@ -30,6 +30,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   del ICO, paleta, índices de color o filtros incluidos) ya no se da por icono válido, ni un
   ICO con más de 32 imágenes.
 
+- **Ajustes: recargar la configuración de Sway (parte 7, refs #214).** La pestaña nueva
+  **Sway** tiene el botón «Recargar configuración de Sway»: la comprueba antes y, si hay
+  errores, muestra las líneas rechazadas sin recargar. Nada se recarga solo al cambiar un
+  archivo. Cerrar el panel no interrumpe la recarga pedida; si la pestaña ya no está a la
+  vista al terminar, el resultado se notifica en el escritorio (si está instalado
+  `notify-send` y las notificaciones están activas). Reiniciar el shell sí la corta.
 - **Excepciones de seguridad de ruff explicadas (#235).** Cada `noqa` de las reglas `S`
   fuera de las pruebas que se conserva indica su motivo en la misma línea, y se quitan cinco
   que no suprimían nada. No cambia el comportamiento.
@@ -53,6 +59,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   porcentaje de batería, si está activado, se escribe en ese botón en una barra horizontal,
   salvo que la batería esté guardada en la flecha de la bandeja.
 
+- **SELinux: página «Avisos» en la ventana de Seguridad (PR 6c, refs #209).** Los avisos de
+  denegaciones se leen solo tras confirmar los comandos exactos, y cancelar o cerrar la
+  ventana detiene la lectura. Las sugerencias seguras se revisan y aplican, las avanzadas
+  son de solo lectura y se copian solo si el texto está intacto, y el resultado permite
+  deshacer o reintentar. Si falta `setroubleshoot-server`, la página ayuda a instalarlo
+  (cancelar al pedir la clave o cerrar la terminal antes de instalar no deja aviso), y
+  el resumen ofrece volver a Enforcing desde el modo permisivo.
 - **Actualización: las unidades de usuario ya instaladas se ponen al día (refs #221).**
   `swayshellctl restart`, y con él la actualización y la restauración, renueva las
   unidades propias de `~/.config/systemd/user`, recarga systemd y reinicia el agente polkit,
@@ -63,16 +76,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   actualización interrumpida empieza protegida frente a las señales de terminación. Al
   restaurar una versión, el actualizador reconoce las unidades que dejó la versión
   abandonada y conserva las de la restaurada aunque falle systemd, informando del fallo;
-  espera además lo que puede tardar el reinicio más lento. Una unidad modificada se conserva y se avisa; una enlazada o
-  enmascarada, con su propio mensaje. El instalador reconoce las versiones publicadas
-  antes y respalda en `.swayshell.bak` una unidad principal editada antes de
-  sustituirla o retirarla; la migración desde `sway-bar` guarda una copia de la unidad
-  antigua solo si se editó, sin pisar respaldos anteriores.
+  espera además lo que puede tardar el reinicio más lento. Una unidad modificada se
+  conserva y se avisa; una enlazada o enmascarada, con su propio mensaje. El instalador
+  reconoce las versiones publicadas antes y respalda en `.swayshell.bak` una unidad
+  principal editada antes de sustituirla o retirarla; la migración desde `sway-bar` guarda
+  una copia de la unidad antigua solo si se editó, sin pisar respaldos anteriores.
 - **SELinux: backend de los avisos de denegaciones (PR 6b, refs #209).** El puente y el
   servicio leen los avisos con `sealert` (solo cuando se pide), aplican únicamente las
   sugerencias seguras, reconstruidas con los validadores propios, y permiten volver del
   modo permisivo a `enforcing` (nunca al contrario), siempre tras previsualizar el comando
-  exacto y autorizarlo con Polkit. La página de la interfaz llega en una parte posterior.
+  exacto y autorizarlo con Polkit.
 - **Pantallas: salidas apagadas y lectura por eventos (parte 1, refs #215).**
   `display_cli.py status` devuelve todas las pantallas, también las apagadas, con modo,
   escala, posición, rotación, marca, modelo y número de serie; el panel marca las apagadas y
@@ -127,8 +140,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   sugerencias en seguras, avanzadas o descartadas con un tokenizador cerrado (sin shell),
   límites de tamaño y de cantidad, y nuevas claves `selinux.alert.*` en español e inglés.
   Las sugerencias seguras vuelven a pasar por los validadores de `selinux.py`; `setenforce`
-  se descarta y un `restorecon` junto a una regla de contexto queda como avanzado. Aún no
-  ejecuta nada ni tiene interfaz.
+  se descarta y un `restorecon` junto a una regla de contexto queda como avanzado. El
+  módulo no ejecuta nada.
 - **SELinux: lecturas de contextos y puertos (PR 5c, refs #203).** La página «Contextos»
   de la ventana de Seguridad (`SecurityWindow`) añade, solo con una acción del usuario y
   sin leer nada al abrirla: la lista de reglas locales de archivos (se lee sin
@@ -188,7 +201,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   las devuelve a la interfaz, que las pasa como parámetro JSON validado; aplicar no
   vuelve a listar. Las reglas `sctp` y `dccp` se ignoran. Claves de error y de
   resultado nuevas en `es`/`en`; `docs/SELINUX.md` y el diseño describen la decisión.
-  Sin interfaz (PR 5b).
 - **SELinux: interfaz de booleanos (PR 4b, refs #198).** Nueva página «SELinux ›
   Booleanos» en la ventana de Seguridad (`SelinuxBooleansView.qml`, se llega también
   desde «Ver booleanos» del Resumen): búsqueda, filtros por grupo deducidos del nombre y
@@ -209,7 +221,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   de duración y de filtro informan `Accessible.checked` (`IconButton` tiene
   `checkable`/`checked`). Claves nuevas `selinux.*` y `security.nav_selinux_booleans`.
   La lista se lee solo al abrir la página (sin sondeos al arrancar). `errorKeys` del
-  servicio cubre ahora las 11 claves `selinux.*` del backend (antes 6; una prueba las
+  servicio cubre ahora todas las claves de error `selinux.*` del backend (una prueba las
   compara con `ERROR_KEYS`). Textos es/en con las mismas claves y pruebas de ejecución
   (interruptor al cancelar, vista previa que no coincide, resultado, búsqueda y corte).
   Límites: no hay filtro «Modificados» ni `semanage` y las etiquetas son los nombres
@@ -240,11 +252,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `selinux.boolean_unchanged`; uno permanente muestra la vista previa y ejecuta siempre
   `setsebool -P`, porque `getsebool -a` solo informa del valor en ejecución y no del
   persistente. Lista blanca estricta de
-  acciones y argumentos; con UID 0 se rechaza y nunca se desactiva SELinux ni se
-  toca el modo. `setsebool` y `pkexec` buscados por ruta absoluta, `setsebool` en los
+  acciones y argumentos; con UID 0 se rechaza y nunca se desactiva SELinux.
+  `setsebool` y `pkexec` buscados por ruta absoluta, `setsebool` en los
   mapas de paquetes de `scripts/install.sh` y en `APPROVED_PROGRAM_PATHS`, claves
   `selinux.*` es/en en paridad y pruebas en `tests/unit/test_selinux.py`.
-  Documentado en `docs/SELINUX.md`. Aún sin interfaz.
+  Documentado en `docs/SELINUX.md`.
 - **Seguridad: correcciones de la revisión de la ventana unificada (refs #194).**
   Mientras el cortafuegos trabaja o la terminal pide la clave, la página del
   cortafuegos no cede la selección (`selectPage`, barra lateral, pestañas y
@@ -255,11 +267,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   contenido pasa a `SecurityWindowBody.qml` con marco de hasta 920 px, barra
   lateral de 196 px, grupos SELINUX y CORTAFUEGOS y, por debajo de 820 px,
   pestañas en un `Flow`. Las claves de error del puente se limitan a una lista
-  blanca de seis (`selinux.read_failed`, `timeout`, `output_too_large`,
-  `root_unsupported`, `action_invalid`, `unavailable`) en QML y en
-  `selinux_cli.py` (`error_key()`); cualquier otra se muestra como
-  `selinux.read_failed`. Tras un tiempo agotado «Volver a leer» espera a que el
-  proceso termine (antes se habilitaba sin poder leer); el intérprete que no
+  blanca en QML y en `selinux_cli.py` (`error_key()`); cualquier otra se muestra
+  como `selinux.read_failed`. Tras un tiempo agotado «Volver a leer» espera a que
+  el proceso termine (antes se habilitaba sin poder leer); el intérprete que no
   arranca da `selinux.read_failed`. Al releer sobre un estado ya mostrado la
   tarjeta se atenúa y muestra «Leyendo el estado de SELinux…». `openOn` con la
   ventana abierta mueve el foco a la página nueva y salir del cortafuegos cancela
@@ -280,26 +290,24 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   salida que no tenga la forma exacta del puente. `SelinuxSummaryView.qml`
   muestra Enforcing (verde), Permissive (amarillo, «Solo registro») y Disabled
   (rojo, sin tocar el arranque), o el mensaje `selinux.*` si no está disponible;
-  «Esta interfaz no permite desactivarlo». Solo lectura: sin `setenforce`, sin
-  `pkexec`, sin botones de escritura y solo tokens de `Theme`. Cadenas es/en en
-  paridad y pruebas en `tests/unit/test_security_window.py`. Documentado en
+  «Esta interfaz no permite desactivarlo». Solo usa tokens de `Theme`. Cadenas es/en
+  en paridad y pruebas en `tests/unit/test_security_window.py`. Documentado en
   `docs/SELINUX.md`.
 - **SELinux: backend de solo lectura (PR 2, refs #188).** Nuevo
   `lib/swayshell/selinux.py` con `read_summary()` (modo `enforcing`,
   `permissive` o `disabled`, política cargada, modo configurado y qué binarios
   existen) y `read_booleans()` (`getsebool -a` como lista ordenada de nombre y
   valor `on`/`off`, sin inferir persistencia), y el puente
-  `shell/core/selinux_cli.py` (`summary` y `booleans`, salida JSON). Solo usa
-  `sestatus`, `getenforce` y `getsebool`, buscados por ruta absoluta (nunca por
-  `PATH`), sin shell, con argv fijo, tiempo límite, entorno mínimo `LC_ALL=C` y
-  salida acotada (lo que la supera se rechaza, no se trunca). El análisis es
-  estricto: nombres que no cumplen `^[A-Za-z][A-Za-z0-9_]{0,127}$`, líneas
+  `shell/core/selinux_cli.py` (`summary` y `booleans`, salida JSON). Estas
+  lecturas solo usan `sestatus`, `getenforce` y `getsebool`, buscados por ruta
+  absoluta (nunca por `PATH`), sin shell, con argv fijo, tiempo límite, entorno
+  mínimo `LC_ALL=C` y salida acotada (lo que la supera se rechaza, no se trunca).
+  El análisis es estricto: nombres que no cumplen `^[A-Za-z][A-Za-z0-9_]{0,127}$`, líneas
   malformadas o con caracteres de control se descartan enteras; sin binarios el
   estado es `unavailable` sin excepción; con UID 0 se rechaza. No ejecuta nada
-  al importar ni al arrancar, no escribe y no contiene ningún constructor de
-  cambio: nunca desactiva SELinux. Rutas nuevas en `APPROVED_PROGRAM_PATHS`,
-  cadenas `selinux.*` es/en en paridad y pruebas en `tests/unit/test_selinux.py`.
-  Documentado en `docs/SELINUX.md`. Aún sin interfaz.
+  al importar ni al arrancar y nunca desactiva SELinux. Rutas nuevas en
+  `APPROVED_PROGRAM_PATHS`, cadenas `selinux.*` es/en en paridad y pruebas en
+  `tests/unit/test_selinux.py`. Documentado en `docs/SELINUX.md`.
 - **Cortafuegos: tarjetas de Seguridad y vista previa exacta (PR 1b, refs #150).**
   Nuevas `SecurityCard`, `CommandConfirmationCard` y `MissingPackageCard`
   (`shell/core`, solo tokens de `Theme`, sin privilegios). Antes de confirmar un
@@ -345,7 +353,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   porque un tema puede pintar una superficie clara en modo oscuro (Eleven). Con ello alcanzan
   una relación de contraste de al menos 4.5 frente a la superficie y al fondo del panel de
   todos los temas incluidos, en modo oscuro y en claro. Son la única excepción a «sin colores
-  fijos» y preparan los indicadores de estado de la futura interfaz de Seguridad. Pruebas en
+  fijos» y sirven a los indicadores de estado de la interfaz de Seguridad. Pruebas en
   `tests/unit/test_theme.py`, que además impiden colores fijos en el QML de Seguridad,
   cortafuegos y SELinux (hex, nombres de color en propiedades `color`/`*Color` y en ternarios,
   y `Qt.rgba/hsla/hsva/tint/lighter/darker` con un canal o nombre literal) y comprueban que la

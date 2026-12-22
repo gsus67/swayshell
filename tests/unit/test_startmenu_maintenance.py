@@ -3,14 +3,19 @@ import io
 import json
 import os
 from pathlib import Path
+import pty
 import re
 import runpy
+import select
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import textwrap
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -1914,9 +1919,12 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
     def test_terminal_prompt_prefills_a_known_suggestion_and_only_runs_it_on_enter(self):
         helper = ROOT / "shell/core/terminal_prompt.py"
         self.assertTrue(helper.is_file())
-        launch = runpy.run_path(helper)["main"]
+        module = runpy.run_path(helper)
+        launch, cancelled = module["main"], module["CANCELLED"]
+        # Its own code: not success, not a refusal and not the usual one of a failed command.
+        self.assertNotIn(cancelled, (0, 1, 2))
         suggestion = "sudo dnf install firewalld && sudo systemctl enable --now firewalld"
-        for line in (suggestion, suggestion + " && id", "", None):
+        for line in (suggestion, suggestion + " && id", "", None, KeyboardInterrupt):
             with (
                 self.subTest(line=line),
                 patch("os.geteuid", return_value=1000),
@@ -1924,7 +1932,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 patch("sys.stdin.isatty", return_value=True),
                 patch("readline.insert_text") as prefill,
                 patch("readline.set_startup_hook") as startup_hook,
-                patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run,
+                patch("subprocess.Popen", return_value=Mock(wait=Mock(return_value=0))) as run,
                 patch("sys.stdout", new_callable=io.StringIO),
             ):
                 def read_prompt(_prompt):
@@ -1932,20 +1940,255 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     startup_hook.call_args.args[0]()
                     if line is None:
                         raise EOFError
+                    if line is KeyboardInterrupt:
+                        raise KeyboardInterrupt
                     return line
 
                 with patch("builtins.input", side_effect=read_prompt):
-                    self.assertEqual(launch(["en", suggestion]), 0)
+                    self.assertEqual(launch(["en", suggestion]), 0 if line == suggestion else cancelled)
                 prefill.assert_called_once_with(suggestion)
                 self.assertEqual([call.args[0] for call in run.call_args_list], [
+                    ["/usr/bin/sudo", "-v"],
                     ["/usr/bin/sudo", "--", "/usr/bin/dnf", "install", "firewalld"],
                     ["/usr/bin/sudo", "--", "/usr/bin/systemctl", "enable", "--now", "firewalld"],
                 ] if line == suggestion else [])
 
-    def test_terminal_prompt_only_admits_the_fedora_firewall_command(self):
+    def test_terminal_prompt_prefills_the_alerts_package_install(self):
+        launch = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")["main"]
+        suggestion = "sudo dnf install setroubleshoot-server"
+        with (
+            patch("os.geteuid", return_value=1000),
+            patch("os.path.samefile", return_value=True),
+            patch("sys.stdin.isatty", return_value=True),
+            patch("readline.insert_text"),
+            patch("readline.set_startup_hook"),
+            patch("subprocess.Popen", return_value=Mock(wait=Mock(return_value=0))) as run,
+            patch("builtins.input", return_value=suggestion),
+            patch("sys.stdout", new_callable=io.StringIO),
+        ):
+            self.assertEqual(launch(["en", suggestion]), 0)
+        self.assertEqual([call.args[0] for call in run.call_args_list], [
+            ["/usr/bin/sudo", "-v"],
+            ["/usr/bin/sudo", "--", "/usr/bin/dnf", "install", "setroubleshoot-server"],
+        ])
+
+    def test_terminal_prompt_interrupted_while_a_command_runs_waits_for_it_and_says_so(self):
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        interrupted, cancelled = module["INTERRUPTED"], module["CANCELLED"]
+        self.assertNotIn(interrupted, (0, 1, 2, cancelled))
+        install = "sudo dnf install setroubleshoot-server"
+        both = "sudo dnf install firewalld && sudo systemctl enable --now firewalld"
+        # (suggestion, what the waits of each started command do, exit code)
+        for suggestion, waits, code in (
+            # Ctrl+C reaches Python while sudo goes on: it is waited for, never killed.
+            (install, [[KeyboardInterrupt, KeyboardInterrupt, 1]], interrupted),
+            # It ended well all the same: the package is installed.
+            (install, [[KeyboardInterrupt, 0]], 0),
+            # With the pty of sudo only the status tells.
+            (install, [[-signal.SIGINT]], interrupted),
+            (install, [[interrupted]], interrupted),
+            # The second command does not start after a Ctrl+C on the first one.
+            (both, [[KeyboardInterrupt, 0]], interrupted),
+            (both, [[0], [KeyboardInterrupt, 1]], interrupted),
+            # A command that ran never reads as "cancelled, nothing ran".
+            (install, [[cancelled]], 1),
+            # Nor as "killed by the terminal", which only a closed window means.
+            (install, [[module["KILLED"]]], 1),
+        ):
+            # The password is asked for first, on its own.
+            waits = [[0], *waits]
+            processes = [Mock(wait=Mock(side_effect=steps), kill=Mock(side_effect=PermissionError))
+                         for steps in waits]
+            with (
+                self.subTest(suggestion=suggestion, waits=waits),
+                patch("os.geteuid", return_value=1000),
+                patch("os.path.samefile", return_value=True),
+                patch("sys.stdin.isatty", return_value=True),
+                patch("readline.insert_text"),
+                patch("readline.set_startup_hook"),
+                patch("subprocess.Popen", side_effect=processes) as popen,
+                patch("builtins.input", return_value=suggestion),
+                patch("sys.stdout", new_callable=io.StringIO) as output,
+            ):
+                self.assertEqual(module["main"](["en", suggestion]), code)
+                self.assertEqual(popen.call_count, len(waits))
+                for process, steps in zip(processes, waits):
+                    self.assertEqual(process.wait.call_count, len(steps))
+                    process.kill.assert_not_called()
+                self.assertEqual("Interrupted." in output.getvalue(), code == interrupted)
+
+    def test_terminal_prompt_stopped_at_the_password_is_a_cancellation(self):
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        interrupted, cancelled = module["INTERRUPTED"], module["CANCELLED"]
+        suggestion = "sudo dnf install setroubleshoot-server"
+        # (what `sudo -v` does while it asks for the password, exit code)
+        for waits, code in (
+            ([KeyboardInterrupt, 1], cancelled),
+            # The password was already accepted: the user still said stop, and nothing ran.
+            ([KeyboardInterrupt, 0], cancelled),
+            ([-signal.SIGINT], cancelled),
+            ([interrupted], cancelled),
+            ([-signal.SIGHUP], cancelled),
+            # A wrong password is a failure, not a cancellation, and its status is not a code of ours.
+            ([1], 1),
+            ([cancelled], 1),
+        ):
+            with (
+                self.subTest(waits=waits),
+                patch("os.geteuid", return_value=1000),
+                patch("os.path.samefile", return_value=True),
+                patch("sys.stdin.isatty", return_value=True),
+                patch("readline.insert_text"),
+                patch("readline.set_startup_hook"),
+                patch("subprocess.Popen", return_value=Mock(wait=Mock(side_effect=waits))) as popen,
+                patch("builtins.input", return_value=suggestion),
+                patch("sys.stdout", new_callable=io.StringIO) as output,
+            ):
+                self.assertEqual(module["main"](["en", suggestion]), code)
+                popen.assert_called_once_with(["/usr/bin/sudo", "-v"])
+                self.assertNotIn("Interrupted.", output.getvalue())
+                self.assertEqual("Cancelled." in output.getvalue(), code == cancelled)
+
+    def test_terminal_prompt_signal_right_after_the_password_is_a_cancellation(self):
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        helper = ROOT / "shell/core/terminal_prompt.py"
+        suggestion = "sudo dnf install setroubleshoot-server"
+        # The signal lands once confirm() has returned, before any command starts.
+        line = next(number for number, text in enumerate(helper.read_text(encoding="utf-8").splitlines(), 1)
+                    if text.strip() == "if code is not None:")
+        code = module["main"].__code__
+
+        def trace(frame, event, _argument):
+            if frame.f_code is not code:
+                return None
+            if event == "line" and frame.f_lineno == line:
+                raise KeyboardInterrupt
+            return trace
+
+        with (
+            patch("os.geteuid", return_value=1000),
+            patch("os.path.samefile", return_value=True),
+            patch("sys.stdin.isatty", return_value=True),
+            patch("readline.insert_text"),
+            patch("readline.set_startup_hook"),
+            patch("subprocess.Popen", return_value=Mock(wait=Mock(return_value=0))) as popen,
+            patch("builtins.input", return_value=suggestion),
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+        ):
+            previous = sys.gettrace()
+            sys.settrace(trace)
+            try:
+                result = module["main"](["en", suggestion])
+            except KeyboardInterrupt:
+                result = "uncaught"  # unittest would stop the whole run on it
+            finally:
+                sys.settrace(previous)
+        self.assertEqual(result, module["CANCELLED"])
+        popen.assert_called_once_with(["/usr/bin/sudo", "-v"])
+        self.assertIn("Cancelled.", output.getvalue())
+
+    def test_terminal_prompt_closed_window_says_whether_anything_ran(self):
+        """The real program on a real pty, closed as a terminal window closes it. No sudo runs: a
+        Python process stands for it. The real one is root, so the signals of the user do not reach
+        it: the stand-in ignores them and ends, if at all, when the terminal is gone."""
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        suggestion = "sudo dnf install setroubleshoot-server"
+        asleep = textwrap.dedent("""
+            import os, signal, sys, time
+            signal.signal(signal.SIGHUP, signal.SIG_IGN)
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            print('ASLEEP', flush=True)
+            if sys.argv[1] == 'transaction':
+                time.sleep(30)
+            try:
+                while os.read(0, 1024):
+                    pass
+            except OSError:
+                pass
+            time.sleep(0.2)  # a command takes a moment to end: the signal reaches the program first
+            sys.exit(1)
+        """)
+        program = textwrap.dedent("""
+            import os, runpy, subprocess, sys
+            os.path.samefile = lambda first, second: True
+            popen, helper, sleeping, ending, asleep, suggestion = subprocess.Popen, *sys.argv[1:]
+            def stand_in(argv):
+                here = (argv[1] == "-v") == (sleeping == "password")
+                return popen([sys.executable, "-c", asleep if here else "", ending])
+            subprocess.Popen = stand_in
+            sys.argv = [helper, "en", suggestion]
+            runpy.run_path(helper, run_name="__main__")
+        """)
+        helper = str(ROOT / "shell/core/terminal_prompt.py")
+        # (where the window is closed, how, how sudo ends, exit code)
+        for where, how, ending, code in (
+            ("prompt", "close", "eof", module["CANCELLED"]),
+            ("prompt", "term", "eof", module["CANCELLED"]),
+            # sudo reads the end of the terminal where it asks for the password.
+            ("password", "close", "eof", module["CANCELLED"]),
+            ("command", "close", "eof", module["INTERRUPTED"]),
+            # A package transaction outlasts the hang up: the terminal ends by killing the program.
+            ("command", "close", "transaction", -module["KILLED"]),
+        ):
+            with self.subTest(where=where, how=how, ending=ending):
+                child, master = pty.fork()
+                if child == 0:
+                    os.execv(sys.executable,  # noqa: S606 - this interpreter and a local fixture
+                             [sys.executable, "-B", "-c", program, helper, where, ending, asleep,
+                              suggestion])
+                status = None
+                try:
+                    def read_until(marker):
+                        seen = b""
+                        deadline = time.monotonic() + 10
+                        while marker not in seen and time.monotonic() < deadline:
+                            if select.select([master], [], [], 0.1)[0]:
+                                seen += os.read(master, 1024)
+                        self.assertIn(marker, seen)
+
+                    def wait_for_end(seconds):
+                        deadline = time.monotonic() + seconds
+                        while time.monotonic() < deadline:
+                            done, result = os.waitpid(child, os.WNOHANG)
+                            if done:
+                                return result
+                            time.sleep(0.02)
+                        return None
+
+                    read_until(b"$ ")
+                    if where != "prompt":
+                        os.write(master, b"\r")
+                        read_until(b"ASLEEP")
+                    if how == "term":
+                        os.kill(child, signal.SIGTERM)
+                    else:
+                        os.close(master)
+                        master = None
+                        # What foot does: SIGHUP to the group, SIGTERM 30 s later and SIGKILL at
+                        # 60 s (here, without the long waits).
+                        os.killpg(child, signal.SIGHUP)
+                    if ending == "transaction":
+                        status = wait_for_end(0.5)
+                        self.assertIsNone(status)
+                        os.killpg(child, signal.SIGTERM)
+                        status = wait_for_end(0.5)
+                        self.assertIsNone(status)
+                        os.killpg(child, signal.SIGKILL)
+                    status = wait_for_end(10)
+                finally:
+                    if master is not None:
+                        os.close(master)
+                    if status is None:
+                        os.killpg(child, signal.SIGKILL)
+                        os.waitpid(child, 0)
+                self.assertIsNotNone(status)
+                self.assertEqual(os.waitstatus_to_exitcode(status), code)
+
+    def test_terminal_prompt_only_admits_the_fedora_commands(self):
         helper = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
         self.assertEqual(list(helper["INSTALL_COMMANDS"]),
-                         ["sudo dnf install firewalld && sudo systemctl enable --now firewalld"])
+                         ["sudo dnf install firewalld && sudo systemctl enable --now firewalld",
+                          "sudo dnf install setroubleshoot-server"])
         for suggestion in ("sudo pacman -S ufw && sudo systemctl enable --now ufw",
                            "sudo apt install ufw && sudo ufw enable"):
             with (
@@ -1953,7 +2196,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 patch("os.geteuid", return_value=1000),
                 patch("os.path.samefile", return_value=True),
                 patch("sys.stdin.isatty", return_value=True),
-                patch("subprocess.run") as run,
+                patch("subprocess.Popen") as run,
                 patch("builtins.input") as prompt,
                 patch("sys.stdout", new_callable=io.StringIO),
             ):

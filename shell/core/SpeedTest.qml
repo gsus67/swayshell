@@ -127,6 +127,7 @@ Scope {
         if (mainProbe.running || loadedProbe.running) {
             pendingRestart = true;
             state = "latency";
+            phaseTimer.restart();
             return true;
         }
         return beginRun();
@@ -405,6 +406,11 @@ Scope {
         onTriggered: {
             if (!speed.running)
                 return;
+            // The processes of the run before never ended: this one cannot start.
+            if (speed.pendingRestart) {
+                speed.fail("network.speed_phase_error");
+                return;
+            }
             speed.phaseTimedOut = true;
             if (speed.state === "latency") {
                 if (mainProbe.running) {
