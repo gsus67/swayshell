@@ -196,7 +196,7 @@ Item {
                 Toggle {
                     objectName: "bluetooth"
                     visible: !!panel.bluetooth?.available
-                    switchInteractive: visible && !panel.bluetooth.busy
+                    switchInteractive: visible && !panel.bluetooth.busy && !panel.bluetooth.stale
                     label: I18n.t("module.bluetooth.name")
                     icon: Icons.glyph("bluetooth")
                     switchChecked: visible && panel.bluetooth.powered
@@ -264,7 +264,7 @@ Item {
                     objectName: "eleven-bluetooth"
                     width: tiles.tileWidth
                     visible: !!panel.bluetooth?.available
-                    interactive: !panel.bluetooth?.busy
+                    interactive: !panel.bluetooth?.busy && !panel.bluetooth?.stale
                     active: panel.bluetooth?.powered === true
                     text: I18n.t("module.bluetooth.name")
                     status: I18n.t(active ? "common.on" : "common.off")
@@ -490,7 +490,7 @@ Item {
                                 id: device
 
                                 required property var modelData
-                                readonly property bool joinable: !panel.bluetooth?.busy
+                                readonly property bool joinable: !panel.bluetooth?.busy && !panel.bluetooth?.stale
 
                                 objectName: "bluetoothDevice"
                                 width: bluetoothRows.width

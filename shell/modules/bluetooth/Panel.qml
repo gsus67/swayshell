@@ -56,7 +56,7 @@ Item {
                 icon: Icons.glyph("bluetooth")
                 switchVisible: true
                 switchChecked: !!panel.monitor?.powered
-                switchInteractive: !!panel.monitor?.available && !panel.monitor.busy
+                switchInteractive: !!panel.monitor?.available && !panel.monitor.busy && !panel.monitor.stale
                 unavailable: !switchInteractive
                 onSwitchRequested: panel.monitor.setPower()
             }

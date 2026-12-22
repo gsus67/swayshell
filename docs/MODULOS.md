@@ -747,7 +747,14 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   hasta 20 para volver a encontrar el equipo) y se cancela al cerrar. Una vez
   emparejado, el intento de conexión dura hasta 15 segundos más y termina solo,
   aunque se cierre el panel. Con varios adaptadores, la búsqueda y el
-  emparejamiento usan el mismo controlador que lee `bluetoothctl show`. El ayudante
+  emparejamiento usan el mismo controlador que lee `bluetoothctl show`. Si ese
+  controlador cambia, ambos se detienen y se releen las listas; hasta que esa
+  lectura funciona no se puede buscar, conectar, olvidar ni cambiar el encendido.
+  Apagar el adaptador también detiene la búsqueda y el emparejamiento. En los dos
+  casos, si así se corta uno de ellos, o seguía en pantalla el aviso de su fallo,
+  el panel dice que el adaptador ha cambiado o que el Bluetooth está apagado. El
+  aviso de un fallo se mantiene aunque después no se pueda leer el estado. El
+  ayudante
   registra un agente de emparejamiento propio que solo responde por el equipo
   elegido y no confirma ninguna pregunta por su cuenta: el código se confirma o se
   rechaza en el panel, o se escribe el PIN o el código que muestre el equipo. Un

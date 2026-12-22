@@ -114,7 +114,7 @@ Item {
         return true;
     }
     function forget(address): void {
-        if (!known || busy) return;
+        if (!known || busy || stale) return;
         const args = Model.deviceArgs("remove", address, devices);
         if (!args) return;
         messageKey = "";
@@ -179,9 +179,12 @@ Item {
         // `bluetoothctl` read must not hide the adapter and silently cancel it. Nor while the reading that
         // follows a pairing is still to come.
         if (scanWanted || pairWanted || connecting || devicesUrgent) return;
+        // Why a search or a pairing ended outlasts the hidden adapter. Read first: a view may go away with it.
+        const notice = messageKey.startsWith("bluetooth.error_") ? messageKey : "";
         failed = true;
         if (snapshot !== null) snapshot = null;
         release();
+        if (notice) messageKey = notice;
     }
     function start(kind, args): bool {
         stage = kind;
@@ -206,11 +209,11 @@ Item {
         refreshDevices();
     }
     function setPower(): void {
-        if (!known || busy) return;
+        if (!known || busy || stale) return;
         start("action", ["power", powered ? "off" : "on"]);
     }
     function toggleDevice(address): void {
-        if (!known || !powered || busy) return;
+        if (!known || !powered || busy || stale) return;
         const device = devices.find(row => row.address === address);
         // The helper is still connecting the device it has just paired: no second connection to it.
         if (!device || (connecting && address === target && !device.connected)) return;
@@ -222,7 +225,8 @@ Item {
         if (!listsAdapter || controller === listsAdapter) return;
         stale = true;
         devicesPending = true;
-        const interrupted = scanWanted || pairWanted;
+        // A helper may have reported its own error before this reading: the change explains it too.
+        const interrupted = scanWanted || pairWanted || messageKey.startsWith("bluetooth.error_");
         release();
         if (interrupted) messageKey = "bluetooth.error_adapter_changed";
     }
@@ -234,7 +238,7 @@ Item {
         // Read before assigning: a view may go away with the adapter and release the helpers by itself.
         // Another controller that is off was not switched off: its own warning stays.
         const switchedOff = !stale && powered && !next.powered;
-        const interrupted = switchedOff && (scanWanted || pairWanted);
+        const interrupted = switchedOff && (scanWanted || pairWanted || messageKey.startsWith("bluetooth.error_"));
         listsAdapter = next.adapter;
         stale = false;
         if (JSON.stringify(snapshot) !== JSON.stringify(next)) snapshot = next;

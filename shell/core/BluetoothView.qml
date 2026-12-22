@@ -13,7 +13,7 @@ Column {
     readonly property var found: monitor?.found ?? []
     readonly property var prompt: monitor?.prompt ?? null
     readonly property bool powered: !!monitor?.powered
-    readonly property bool idle: !!monitor && !monitor.busy
+    readonly property bool idle: !!monitor && !monitor.busy && !monitor.stale
     readonly property bool pairing: !!monitor?.pairing
     readonly property bool typing: prompt?.kind === "pin" || prompt?.kind === "passkey"
     readonly property bool asking: prompt?.kind === "confirm" || prompt?.kind === "authorize"
@@ -185,7 +185,7 @@ Column {
         visible: view.monitor?.canPair === true
         label: view.monitor?.searching ? I18n.t("bluetooth.search_stop") : I18n.t("bluetooth.search")
         ignoreAutoRepeat: true
-        interactive: view.powered && !view.pairing && !view.settling
+        interactive: view.powered && !view.monitor?.stale && !view.pairing && !view.settling
         onClicked: {
             if (view.monitor.searching) view.monitor.stopSearch();
             else view.monitor.search();

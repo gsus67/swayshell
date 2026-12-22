@@ -563,6 +563,106 @@ test('Another controller after a hidden adapter does not publish the old lists',
     assert.deepEqual(s.calls.at(-1), ['devices']);
 });
 
+test('The error reported before the poll becomes why everything went away', () => {
+    for (const [begin, end] of [[search, s => s.scanLine('{"event":"error","code":"failed"}')],
+        [pairFound, s => { s.pairLine('{"event":"error","code":"failed"}'); ended(s); }]]) {
+        const s = readService();
+        begin(s);
+        end(s);
+        assert.equal(s.messageKey, 'bluetooth.error_failed');
+        if (!s.busy) s.refresh();
+        lists(s, OTHER_SHOW);
+        assert.equal(s.found.length, 0);
+        assert.equal(s.messageKey, 'bluetooth.error_adapter_changed');
+    }
+});
+
+test('Turning the adapter off keeps an error reported before the poll explained', () => {
+    const s = readService();
+    pairFound(s);
+    s.pairLine('{"event":"error","code":"failed"}');
+    ended(s);
+    lists(s, f.show.replace('Powered: yes', 'Powered: no'));
+    assert.equal(s.found.length, 0);
+    assert.equal(s.messageKey, 'bluetooth.error_powered_off');
+});
+
+test('A failed read does not lose why a search or a pairing ended', () => {
+    for (const [begin, stopped] of [[search, () => {}], [pairFound, ended]]) {
+        // The reading that fails: `devices`, `devices Paired` or `devices Connected`.
+        for (const answered of [0, 1, 2]) {
+            const s = readService();
+            begin(s);
+            s.refresh();
+            s.reply(0, OTHER_SHOW);
+            stopped(s);
+            for (const output of [f.devices, f.paired, f.connected].slice(0, answered)) s.reply(0, output);
+            s.reply(1);
+            // The retries: the one a pairing makes at once, or else the one after the wait.
+            if (!s.busy) { s.nextAttempt = 0; s.refresh(); }
+            lists(s, OTHER_SHOW);
+            assert.equal(s.snapshot.adapter, '66:55:44:33:22:11', String(answered));
+            assert.equal(s.messageKey, 'bluetooth.error_adapter_changed', String(answered));
+        }
+    }
+});
+
+test('A helper error survives a failed read of an unchanged controller', () => {
+    const s = readService();
+    search(s);
+    s.scanLine('{"event":"error","code":"failed"}');
+    s.refresh();
+    s.reply(1);
+    assert.equal(s.snapshot, null);
+    assert.equal(s.messageKey, 'bluetooth.error_failed');
+    s.nextAttempt = 0;
+    s.refresh();
+    s.reply(0, f.show);
+    assert.notEqual(s.snapshot, null);
+    assert.equal(s.messageKey, 'bluetooth.error_failed');
+    s.release();
+    assert.equal(s.messageKey, '');
+});
+
+test('Nothing acts on the lists of a controller that is gone', () => {
+    const s = readService();
+    s.refresh();
+    s.reply(0, OTHER_SHOW);
+    // Still connecting after a pairing: the failed read hides nothing.
+    s.connecting = true;
+    s.reply(1);
+    assert.equal(s.stale, true);
+    assert.equal(s.busy, false);
+    assert.notEqual(s.snapshot, null);
+    s.calls.length = 0;
+    s.forget(s.devices[0].address);
+    s.toggleDevice(s.devices[1].address);
+    s.setPower();
+    s.search();
+    assert.deepEqual(s.calls, []);
+    assert.equal(s.scanner.running, false);
+    s.nextAttempt = 0;
+    s.refresh();
+    lists(s, OTHER_SHOW);
+    assert.equal(s.stale, false);
+    s.calls.length = 0;
+    s.setPower();
+    assert.deepEqual(s.calls, [['power', 'off']]);
+});
+
+test('Every Bluetooth control is unavailable while the lists belong to another controller', () => {
+    const read = file => fs.readFileSync(path.join(__dirname, '../../shell', file), 'utf8');
+    const view = read('core/BluetoothView.qml');
+    assert.match(view, /property bool idle: !!monitor && !monitor\.busy && !monitor\.stale\n/);
+    assert.match(view, /interactive: view\.powered && !view\.monitor\?\.stale && !view\.pairing && !view\.settling\n/);
+    assert.match(read('modules/bluetooth/Panel.qml'),
+        /switchInteractive: !!panel\.monitor\?\.available && !panel\.monitor\.busy && !panel\.monitor\.stale\n/);
+    const quick = read('modules/quicksettings/Panel.qml');
+    assert.match(quick, /switchInteractive: visible && !panel\.bluetooth\.busy && !panel\.bluetooth\.stale\n/);
+    assert.match(quick, /interactive: !panel\.bluetooth\?\.busy && !panel\.bluetooth\?\.stale\n/);
+    assert.match(quick, /property bool joinable: !panel\.bluetooth\?\.busy && !panel\.bluetooth\?\.stale\n/);
+});
+
 test('A second connect to the device being connected is rejected', () => {
     const s = pairingService();
     pairFound(s);
