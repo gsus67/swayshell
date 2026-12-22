@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La prueba de redes guardadas ya no falla al azar en CI (#264).** El `nmcli` falso de las
+  pruebas reescribía sus perfiles en el sitio mientras un borrado desacoplado y una lectura
+  corrían a la vez; la lectura podía fallar y el servicio quedaba en «nmcli o NetworkManager
+  no disponible». Ahora sustituye cada archivo de una vez y la prueba espera a que termine
+  el borrado. No cambia el panel.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con
