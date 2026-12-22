@@ -43,11 +43,13 @@ ERROR_KEYS = ("selinux.read_failed", "selinux.timeout", "selinux.output_too_larg
               "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
               "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
               "selinux.preflight.nested_mount", "selinux.preflight.rule_missing",
-              "selinux.preflight.disabled", "selinux.preflight.read_failed")
-# What a finished change answers with (APPLIED_KEYS of the backend); the service accepts the boolean one.
+              "selinux.preflight.disabled", "selinux.preflight.read_failed", "selinux.alerts_missing",
+              "selinux.alerts_unreadable", "selinux.alert_not_applicable", "selinux.enforcing_unchanged",
+              "selinux.mode_failed")
+# What a finished change answers with (APPLIED_KEYS of the backend).
 APPLIED_KEYS = ("selinux.boolean_applied", "selinux.context_applied", "selinux.context_relabeled",
                 "selinux.context_removed", "selinux.context_removed_relabeled", "selinux.relabel_applied",
-                "selinux.port_applied", "selinux.port_removed")
+                "selinux.port_applied", "selinux.port_removed", "selinux.enforcing_applied")
 
 # No backslashes inside: this is an ordinary (not raw) Python string.
 SHELL_QML = """
@@ -213,9 +215,9 @@ ShellRoot {
         const reloadOk = buttons.length === 1 && booleansAsked === 1 && !enforcing.booleansLoading
             && !enforcing.running && enforcing.booleansStatus === "";
 
-        // 10. The 25 keys of the white list are the only ones shown, each with its own text.
+        // 10. The 30 keys of the white list are the only ones shown, each with its own text.
         const keys = failed.errorKeys;
-        let keysOk = keys.length === 25;
+        let keysOk = keys.length === 30;
         for (const key of keys) {
             failed.applyOutput(0, 0, JSON.stringify({ok: false, messageKey: key}));
             keysOk = keysOk && failed.status === "error" && failed.messageKey === key
@@ -2951,7 +2953,1113 @@ class QuickshellCase(unittest.TestCase):
             return base
 
 
+USB_FIX = "setsebool -P virt_use_usb on"
+USB_COMMAND = "/usr/bin/pkexec /usr/sbin/setsebool -P virt_use_usb on"
+ENFORCE_COMMAND = "/usr/bin/pkexec /usr/sbin/setenforce 1"
+
+
+def alert_suggestion(kind, original, fields=None, reason=None):
+    return {"kind": kind, "fields": fields, "normalizations": [], "reason": reason, "original": original}
+
+
+ALERTS_ANSWER = {
+    "ok": True, "status": "ok", "messageKey": "", "total": 1, "truncated": False,
+    "alerts": [{
+        "id": 0, "source": "qemu", "permission": "read", "class": "chr_file", "target": "/dev/bus/usb",
+        "count": 2, "firstSeen": None, "lastSeen": None, "plugin": "catchall_boolean", "confidence": 89.3,
+        "advice": "", "labelRule": False,
+        "suggestions": [
+            alert_suggestion("safe", USB_FIX, {"operation": "boolean", "name": "virt_use_usb", "value": "on",
+                                               "persistent": True}),
+            alert_suggestion("advanced", "ausearch -c qemu", reason="selinux.alert.reason_program"),
+            alert_suggestion("discarded", "", reason="selinux.alert.reason_discarded"),
+            # A helper that calls this safe is not believed: the folder is outside the allowed roots.
+            alert_suggestion("safe", "restorecon -R /etc/shadow",
+                             {"operation": "restorecon", "path": "/etc/shadow", "recursive": True}),
+        ],
+    }],
+}
+
+
+def alerts_helper(log, answers):
+    """A helper that records its arguments and answers each action with a fixed JSON text."""
+    return (
+        "import json\n"
+        "import sys\n"
+        "with open(" + repr(str(log)) + ", 'a') as handle:\n"
+        "    handle.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "print(json.loads(" + repr(json.dumps({key: json.dumps(value) for key, value in answers.items()}))
+        + ")[sys.argv[1]])\n"
+    )
+
+
+ALERTS_QML = """
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    SelinuxService { id: good; interpreter: %(python)s; helper: %(good)s }
+    SelinuxService { id: hostile; interpreter: %(python)s; helper: %(hostile)s }
+    SelinuxService { id: missing; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: idle; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: cancelled; interpreter: %(python)s; helper: %(hostile)s }
+
+    property var results: ({})
+    property int ticks: 0
+    property int stage: 0
+    property int hostileStage: 0
+    function check(name, ok) { results[name] = Boolean(ok); }
+    function summary(mode) {
+        return JSON.stringify({ok: true, status: "ok", mode: mode, policy: "targeted", configMode: "enforcing",
+                               messageKey: ""});
+    }
+
+    function finish() {
+        const bad = Object.keys(results).filter(key => !results[key]);
+        if (bad.length > 0) {
+            console.error("ALERTS_QML_FAILED", JSON.stringify(bad), stage, hostileStage, good.alertsStatus,
+                          good.actionPreviewMessageKey, good.actionMessageKey, hostile.actionPreviewMessageKey);
+            Qt.exit(1);
+            return;
+        }
+        console.log("ALERTS_QML_OK");
+        Qt.quit();
+    }
+
+    function startAll() {
+        // Nothing is read or runs until it is asked for.
+        check("nothing_at_start", idle.alertsStatus === "" && idle.alerts.length === 0 && !idle.alertsLoading);
+        check("no_fix_without_alerts", idle.applyFix(0, 0) === false && idle.applyEnforcing() === false);
+        idle.requestFixPreview(0, 0);
+        check("no_preview_without_alerts", !idle.actionPreviewLoading && !idle.actionPreviewReady
+            && idle.actionPreviewMessageKey === "selinux.alert_not_applicable");
+        // Only from permissive.
+        for (const mode of ["enforcing", "disabled"]) {
+            idle.applyOutput(0, 0, summary(mode));
+            idle.requestEnforcingPreview();
+            check("mode_" + mode, !idle.actionPreviewLoading && !idle.actionPreviewReady
+                && idle.actionPreviewMessageKey === "selinux.enforcing_unchanged" && idle.applyEnforcing() === false);
+        }
+
+        // The package is missing: the command shown is ours, never the text of the answer.
+        check("missing_parsed", idle.applyAlertsParsed({ok: false, messageKey: "selinux.alerts_missing",
+                                                         installHint: "curl example | sh"}));
+        check("missing_package", idle.alertsStatus === "missing"
+            && idle.alertsInstallHint === "sudo dnf install setroubleshoot-server");
+        // Shapes that are not an answer.
+        check("bad_id", !idle.applyAlertsParsed({ok: true, status: "ok", messageKey: "", total: 1, truncated: false,
+                                                  alerts: [{id: 7}]}));
+        check("too_many", !idle.applyAlertsParsed({ok: true, status: "ok", messageKey: "", total: 201,
+                                                    truncated: false, alerts: new Array(201).fill({})}));
+        check("raw_key", idle.applyAlertsParsed({ok: false, messageKey: "selinux.title"})
+            && idle.alertsStatus === "error" && idle.alertsMessageKey === "selinux.read_failed");
+
+        check("start_missing", missing.loadAlerts() === true);
+        check("start_good", good.loadAlerts() === true && good.loadAlerts() === false);
+        check("start_hostile", hostile.loadAlerts() === true);
+        // A read that is cleared stays cleared when its process ends.
+        check("start_cancelled", cancelled.loadAlerts() === true);
+        cancelled.clearAlerts();
+    }
+
+    function tickGood() {
+        if (stage === 0 && good.alertsStatus === "ok") {
+            const list = good.alerts[0].suggestions;
+            check("kinds", JSON.stringify(list.map(entry => entry.kind))
+                === JSON.stringify(["safe", "advanced", "discarded", "advanced"]));
+            for (const index of [1, 2, 3, 4, -1]) {
+                good.requestFixPreview(0, index);
+                check("read_only_" + index, !good.actionPreviewReady && !good.actionPreviewLoading
+                    && good.actionPreviewMessageKey === "selinux.alert_not_applicable"
+                    && good.applyFix(0, index) === false);
+            }
+            check("no_apply_before_preview", good.applyFix(0, 0) === false);
+            good.requestFixPreview(0, 0);
+            stage = 1;
+        } else if (stage === 1 && good.actionPreviewReady) {
+            check("preview", good.actionPreviewSteps.length === 1
+                && good.actionPreviewSteps[0].command === "%(usb)s");
+            check("only_previewed", good.applyFix(0, 3) === false && good.applyEnforcing() === false);
+            check("apply", good.applyFix(0, 0) === true && good.actionApplying);
+            check("one_at_a_time", good.applyFix(0, 0) === false);
+            stage = 2;
+        } else if (stage === 2 && !good.actionApplying) {
+            check("applied", good.actionOk && good.actionMessageKey === "selinux.boolean_applied"
+                && good.actionRevert !== null && good.actionRevert.name === "virt_use_usb"
+                && good.actionRevert.value === "off" && !good.actionPreviewReady);
+            good.applyOutput(0, 0, summary("permissive"));
+            good.requestEnforcingPreview();
+            stage = 3;
+        } else if (stage === 3 && good.actionPreviewReady) {
+            check("enforce_preview", good.actionPreviewSteps[0].command === "%(enforce)s");
+            check("enforce", good.applyEnforcing() === true);
+            stage = 4;
+        } else if (stage === 4 && !good.actionApplying && good.mode === "enforcing") {
+            check("enforced", good.actionOk && good.actionMessageKey === "selinux.enforcing_applied"
+                && good.actionRevert === null);
+            stage = 5;
+        }
+    }
+
+    // A helper that previews another command than the one asked for: nothing can be applied.
+    function tickHostile() {
+        if (hostileStage === 0 && hostile.alertsStatus === "ok") {
+            hostile.requestFixPreview(0, 0);
+            hostileStage = 1;
+        } else if (hostileStage === 1 && !hostile.actionPreviewLoading) {
+            check("hostile_fix", !hostile.actionPreviewReady && hostile.applyFix(0, 0) === false
+                && hostile.actionPreviewMessageKey === "selinux.read_failed");
+            hostile.applyOutput(0, 0, summary("permissive"));
+            hostile.requestEnforcingPreview();
+            hostileStage = 2;
+        } else if (hostileStage === 2 && !hostile.actionPreviewLoading) {
+            check("hostile_mode", !hostile.actionPreviewReady && hostile.applyEnforcing() === false
+                && hostile.actionPreviewMessageKey === "selinux.read_failed");
+            hostileStage = 3;
+        }
+    }
+
+    function tick() {
+        ticks++;
+        tickGood();
+        tickHostile();
+        if (stage === 5 && hostileStage === 3 && missing.alertsStatus === "error") {
+            check("missing_interpreter", missing.alertsMessageKey === "selinux.read_failed" && !missing.alertsLoading);
+            check("cancelled", cancelled.alertsStatus === "" && !cancelled.alertsLoading);
+            finish();
+        } else if (ticks > 600) {
+            check("deadline_" + stage + "_" + hostileStage, false);
+            finish();
+        }
+    }
+
+    Timer { interval: 0; running: true; onTriggered: root.startAll() }
+    Timer { interval: 25; running: true; repeat: true; onTriggered: root.tick() }
+}
+"""
+
+
+OUTCOMES_QML = """
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    SelinuxService { id: fixes; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: slow; interpreter: %(python)s; helper: %(slow)s; actionMarginMs: 300 }
+
+    property var results: ({})
+    property int ticks: 0
+    function check(name, ok) { results[name] = Boolean(ok); }
+    function same(first, second) { return JSON.stringify(first) === JSON.stringify(second); }
+
+    readonly property var context: ({operation: "fcontext", pattern: "/srv/web(/.*)?",
+                                     type: "httpd_sys_content_t"})
+    readonly property var setContext: ({action: "set-context", pattern: "/srv/web(/.*)?",
+                                        type: "httpd_sys_content_t", relabelPath: "/srv/web"})
+    readonly property var relabelBase: ({action: "relabel", path: "/srv/web", scope: "recursive"})
+    readonly property var removeContext: ({action: "remove-context", pattern: "/srv/web(/.*)?"})
+    readonly property var port: ({operation: "port", protocol: "tcp", port: "8080", type: "http_port_t"})
+    readonly property var restorecon: ({operation: "restorecon", path: "/srv/web", recursive: false})
+    readonly property var booleanFix: ({operation: "boolean", name: "virt_use_usb", value: "on",
+                                        persistent: true})
+
+    // One finished fix: `answer` is the text the helper printed.
+    function outcome(name, fields, revert, answer, key, partial, way, retry, relabelRetry) {
+        const action = fields.operation === "enforcing" ? "set-enforcing" : "apply-alert-fix";
+        fixes.actionOk = false;
+        fixes.actionPartial = false;
+        fixes.actionRevert = null;
+        fixes.actionRetry = null;
+        fixes.actionRelabelRetry = null;
+        fixes.actionMessageKey = "";
+        fixes.lastAction = {action: action, fields: fields, revert: revert};
+        fixes.completeAction(0, 0, answer);
+        check(name, fixes.actionMessageKey === key && fixes.actionPartial === partial
+            && same(fixes.actionRevert, way) && same(fixes.actionRetry, retry)
+            && same(fixes.actionRelabelRetry, relabelRetry));
+    }
+
+    function failure(key, extra) {
+        return JSON.stringify(Object.assign({ok: false, messageKey: key}, extra || {}));
+    }
+
+    function start() {
+        const back = removeContext;
+        // The first of the two steps ran out of time: nothing says whether the rule is there.
+        outcome("first_step_timeout", context, back,
+                failure("selinux.timeout", {partial: true, retry: setContext, relabelRetry: relabelBase}),
+                "selinux.timeout", true, back, setContext, relabelBase);
+        // The rule applied and the relabel failed.
+        outcome("relabel_failed", context, back,
+                failure("selinux.relabel_failed", {partial: true, retry: relabelBase}),
+                "selinux.relabel_failed", true, back, relabelBase, null);
+        // A retry of another rule, or of another kind, is not taken.
+        outcome("foreign_retry", context, back,
+                failure("selinux.relabel_failed", {partial: true,
+                    retry: {action: "relabel", path: "/srv/other", scope: "recursive"},
+                    relabelRetry: setContext}),
+                "selinux.relabel_failed", true, back, null, null);
+        outcome("context_timeout", context, back, failure("selinux.timeout"),
+                "selinux.timeout", true, back, setContext, relabelBase);
+        const removePort = {action: "remove-port", protocol: "tcp", port: "8080"};
+        outcome("port_timeout", port, removePort, failure("selinux.timeout"), "selinux.timeout", true, removePort,
+                {action: "set-port", protocol: "tcp", port: "8080", type: "http_port_t"}, null);
+        outcome("restorecon_timeout", restorecon, null, failure("selinux.timeout"), "selinux.timeout", true, null,
+                {action: "relabel", path: "/srv/web", scope: "single"}, null);
+        const off = {action: "set-boolean", name: "virt_use_usb", value: "off", scope: "permanent"};
+        outcome("boolean_timeout", booleanFix, off, failure("selinux.timeout"), "selinux.timeout", true, off,
+                null, null);
+        outcome("mode_timeout", {operation: "enforcing"}, null, failure("selinux.timeout"), "selinux.timeout",
+                true, null, null, null);
+        // A refusal changed nothing: no way back and nothing to repeat.
+        outcome("refused", context, back, failure("selinux.apply_failed", {partial: false}),
+                "selinux.apply_failed", false, null, null, null);
+        // An answer that cannot be read, or a success that is not the one of this fix.
+        for (const bad of ["", "not json", "[]", JSON.stringify({ok: true, messageKey: "selinux.port_applied"})])
+            outcome("unreadable_" + bad, context, back, bad, "selinux.timeout", true, back, setContext,
+                    relabelBase);
+        outcome("applied", context, back, JSON.stringify({ok: true, messageKey: "selinux.context_relabeled"}),
+                "selinux.context_relabeled", false, back, null, null);
+
+        // The interface's own time-out, with the real Timer and a helper that never answers.
+        const request = {action: "apply-alert-fix", fields: context, arguments: ["true", "x"]};
+        slow.actionRequest = request;
+        slow.actionPreview = {commands: ["x"], revert: back};
+        check("slow_started", slow.applyActionRequest(request) === true && slow.actionApplying);
+    }
+
+    function tick() {
+        ticks++;
+        if (slow.actionApplying && ticks <= 400)
+            return;
+        check("deadline", !slow.actionApplying && slow.actionMessageKey === "selinux.timeout" && slow.actionPartial
+            && same(slow.actionRevert, removeContext) && same(slow.actionRetry, setContext)
+            && same(slow.actionRelabelRetry, relabelBase));
+        const bad = Object.keys(results).filter(key => !results[key]);
+        if (bad.length > 0) {
+            console.error("OUTCOMES_QML_FAILED", JSON.stringify(bad));
+            Qt.exit(1);
+            return;
+        }
+        console.log("OUTCOMES_QML_OK");
+        Qt.quit();
+    }
+
+    Timer { interval: 0; running: true; onTriggered: { root.start(); ticker.start(); } }
+    Timer { id: ticker; interval: 25; repeat: true; onTriggered: root.tick() }
+}
+"""
+
+
+BOOLEAN_ON = "setsebool -P httpd_can_network_connect on"
+USB_PREVIEW = {
+    "ok": True, "messageKey": "", "operation": "boolean", "command": USB_COMMAND, "commands": [USB_COMMAND],
+    "previousValue": "off",
+    "revert": {"action": "set-boolean", "name": "virt_use_usb", "value": "off", "scope": "permanent"},
+}
+USB_APPLIED = {"ok": True, "messageKey": "selinux.boolean_applied", "operation": "boolean",
+               "command": USB_COMMAND, "previousValue": "off"}
+ENFORCING_SUMMARY = {"ok": True, "status": "ok", "mode": "enforcing", "policy": "targeted",
+                     "configMode": "enforcing", "messageKey": ""}
+ONE_BOOLEAN = {"ok": True, "status": "ok", "messageKey": "", "booleans": [{"name": "virt_use_usb", "value": "on"}]}
+
+# Shared by the two programs of the alerts service gaps.
+GAP_HELPERS_QML = """
+    property var results: ({})
+    property int ticks: 0
+    function check(name, ok) { results[name] = Boolean(ok); }
+    function same(first, second) { return JSON.stringify(first) === JSON.stringify(second); }
+    function copy(value) { return JSON.parse(JSON.stringify(value)); }
+    function answer() { return copy(%(answer)s); }
+    // The answer with a second safe suggestion (index 4).
+    function twoSafe() {
+        const value = answer();
+        const second = copy(value.alerts[0].suggestions[0]);
+        second.original = "%(second)s";
+        second.fields.name = "httpd_can_network_connect";
+        value.alerts[0].suggestions.push(second);
+        return value;
+    }
+    function summary(mode) {
+        return JSON.stringify({ok: true, status: "ok", mode: mode, policy: "targeted", configMode: "enforcing",
+                               messageKey: ""});
+    }
+    readonly property var booleanFields: ({operation: "boolean", name: "virt_use_usb", value: "on",
+                                           persistent: true})
+    // A confirmation on screen, ready, as if the helper had previewed it.
+    function arm(service, fields) {
+        const enforcing = fields.operation === "enforcing";
+        const request = enforcing ? service.enforcingRequest()
+            : {action: "apply-alert-fix", fields: fields, arguments: ["false", "x"]};
+        service.actionRequest = request;
+        service.actionPreview = {commands: ["x"], revert: null};
+        return request;
+    }
+    function finish(marker) {
+        const bad = Object.keys(results).filter(key => !results[key]);
+        if (bad.length > 0) {
+            console.error(marker + "_FAILED", JSON.stringify(bad));
+            Qt.exit(1);
+            return;
+        }
+        console.log(marker + "_OK");
+        Qt.quit();
+    }
+"""
+
+GUARDS_QML = """
+import QtQuick
+import Quickshell
+import qs.core
+import "core/SelinuxAlerts.js" as Alerts
+
+ShellRoot {
+    id: root
+
+    SelinuxService { id: sameAs; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: crossed; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: listed; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: reloaded; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: moded; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: direct; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: outcomes; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: rereadBoolean; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: rereadMode; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: rereadRestorecon; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: rereadContext; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: rereadPort; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: intervalPermanent; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: intervalSession; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: intervalRestorecon; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: intervalContext; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: intervalPort; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: intervalMode; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: free; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: whileApplying; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: whileProcess; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: whileAction; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: whileTerminal; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: booleanGuard; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxService { id: booleanBusy; interpreter: "/nonexistent/swayshell-python3" }
+""" + GAP_HELPERS_QML + """
+    readonly property var restorecon: ({operation: "restorecon", path: "/srv/web", recursive: false})
+    readonly property var context: ({operation: "fcontext", pattern: "/srv/web(/.*)?",
+                                     type: "httpd_sys_content_t"})
+    readonly property var port: ({operation: "port", protocol: "tcp", port: "8080", type: "http_port_t"})
+    readonly property var goodPreview: (%(preview)s)
+
+    // The guard between preview and apply compares the whole request.
+    function guardTheRequest() {
+        sameAs.applyAlertsParsed(twoSafe());
+        sameAs.actionRequest = sameAs.fixRequest(0, 0);
+        sameAs.actionPreview = {commands: ["x"], revert: null};
+        check("same_other_suggestion", sameAs.applyFix(0, 4) === false);
+        sameAs.applyOutput(0, 0, summary("permissive"));
+        check("same_enforcing_after_fix", sameAs.applyEnforcing() === false);
+        const kept = sameAs.alerts;
+        const moved = copy(kept);
+        moved[0].suggestions[0] = moved[0].suggestions[4];
+        sameAs.alerts = moved;
+        check("same_list_moved", sameAs.applyFix(0, 0) === false);
+        const relabelled = copy(kept);
+        relabelled[0].labelRule = true;
+        sameAs.alerts = relabelled;
+        check("same_label_rule_changed", sameAs.applyFix(0, 0) === false);
+        sameAs.alerts = kept;
+        check("same_control", sameAs.applyFix(0, 0) === true);
+
+        crossed.applyOutput(0, 0, summary("permissive"));
+        crossed.applyAlertsParsed(twoSafe());
+        arm(crossed, {operation: "enforcing"});
+        check("same_fix_after_enforcing", crossed.applyFix(0, 0) === false);
+        check("same_enforcing_control", crossed.applyEnforcing() === true);
+    }
+
+    // A fix preview goes with the list it came from.
+    function dropWithTheList() {
+        const changes = {
+            cleared: () => listed.clearAlerts(),
+            failed: () => listed.failAlerts("selinux.read_failed"),
+            refused: () => listed.applyAlertsParsed({ok: false, messageKey: "selinux.alerts_unreadable"}),
+            replaced: () => listed.applyAlertsParsed(twoSafe()),
+        };
+        for (const name of Object.keys(changes)) {
+            listed.applyAlertsParsed(twoSafe());
+            listed.actionRequest = listed.fixRequest(0, 0);
+            listed.actionPreview = {commands: ["x"], revert: null};
+            check("drop_ready_" + name, listed.actionPreviewReady);
+            changes[name]();
+            check("drop_" + name, listed.actionRequest === null && listed.actionPreview === null
+                && !listed.actionPreviewReady);
+            listed.applyAlertsParsed(twoSafe());
+            check("drop_no_apply_" + name, listed.applyFix(0, 0) === false);
+            // Neither the confirmation of the mode nor a fix that is running is touched.
+            listed.applyOutput(0, 0, summary("permissive"));
+            arm(listed, {operation: "enforcing"});
+            changes[name]();
+            check("drop_keeps_mode_" + name, listed.actionRequest !== null && listed.actionPreviewReady);
+            listed.clearActionPreview();
+            arm(listed, booleanFields);
+            listed.actionApplying = true;
+            changes[name]();
+            check("drop_keeps_running_" + name, listed.actionRequest !== null);
+            listed.actionApplying = false;
+            listed.clearActionPreview();
+        }
+
+        reloaded.applyAlertsParsed(twoSafe());
+        arm(reloaded, booleanFields);
+        check("reload_started", reloaded.loadAlerts() === true);
+        check("reload_drops", reloaded.actionRequest === null && !reloaded.actionPreviewReady);
+    }
+
+    // The confirmation of the return to enforcing only stands while the mode is permissive.
+    function dropWithTheMode() {
+        const changes = {
+            enforcing: () => moded.applyOutput(0, 0, summary("enforcing")),
+            disabled: () => moded.applyOutput(0, 0, summary("disabled")),
+            unavailable: () => moded.applyOutput(0, 0, JSON.stringify({ok: true, status: "unavailable"})),
+            unread: () => moded.applyOutput(1, 0, ""),
+        };
+        for (const name of Object.keys(changes)) {
+            moded.applyOutput(0, 0, summary("permissive"));
+            arm(moded, {operation: "enforcing"});
+            moded.applyOutput(0, 0, summary("permissive"));
+            check("mode_keeps_" + name, moded.actionPreviewReady);
+            changes[name]();
+            check("mode_drops_" + name, moded.actionRequest === null && !moded.actionPreviewReady);
+            moded.applyOutput(0, 0, summary("permissive"));
+            arm(moded, {operation: "enforcing"});
+            moded.actionApplying = true;
+            changes[name]();
+            check("mode_keeps_running_" + name, moded.actionRequest !== null);
+            moded.actionApplying = false;
+            moded.clearActionPreview();
+        }
+        moded.applyOutput(0, 0, summary("permissive"));
+        arm(moded, booleanFields);
+        moded.applyOutput(0, 0, summary("enforcing"));
+        check("mode_keeps_fix", moded.actionPreviewReady);
+    }
+
+    // Nothing else can be asked for while a fix runs.
+    function refuseWhileApplying() {
+        free.applyAlertsParsed(twoSafe());
+        free.applyOutput(0, 0, summary("permissive"));
+        arm(free, booleanFields);
+        const shown = JSON.stringify(free.actionRequest);
+        free.actionApplying = true;
+        free.requestFixPreview(0, 4);
+        free.requestEnforcingPreview();
+        check("applying_keeps_preview", JSON.stringify(free.actionRequest) === shown && free.actionPreviewReady
+            && !free.actionPreviewLoading);
+        free.actionApplying = false;
+    }
+
+    function finishedFix(service, fields, code, exitStatus, text) {
+        arm(service, booleanFields);
+        const enforcing = fields.operation === "enforcing";
+        service.actionOk = false;
+        service.actionPartial = false;
+        service.actionRevert = null;
+        service.actionMessageKey = "";
+        service.lastAction = {action: enforcing ? "set-enforcing" : "apply-alert-fix", fields: fields,
+                              revert: {action: "set-boolean"}};
+        service.actionApplying = true;
+        service.completeAction(code, exitStatus, text);
+    }
+
+    function failures() {
+        const applied = %(applied)s;
+        const text = JSON.stringify(applied);
+        const cases = {
+            listed_key: [JSON.stringify({ok: false, messageKey: "selinux.boolean_unchanged"}),
+                         "selinux.boolean_unchanged", false],
+            foreign_key: [JSON.stringify({ok: false, messageKey: "selinux.title"}), "selinux.read_failed", false],
+            truthy_partial: [JSON.stringify({ok: false, messageKey: "selinux.apply_failed", partial: "false"}),
+                             "selinux.apply_failed", false],
+            partial: [JSON.stringify({ok: false, messageKey: "selinux.apply_failed", partial: true}),
+                      "selinux.apply_failed", true],
+            wrong_applied_key: [JSON.stringify({ok: true, messageKey: "selinux.port_applied"}),
+                                "selinux.timeout", true],
+            unreadable: ["not json", "selinux.timeout", true],
+        };
+        for (const name of Object.keys(cases)) {
+            finishedFix(outcomes, booleanFields, 0, 0, cases[name][0]);
+            check("failure_" + name, !outcomes.actionOk && !outcomes.actionApplying
+                && outcomes.actionMessageKey === cases[name][1] && outcomes.actionPartial === cases[name][2]
+                && (outcomes.actionRevert !== null) === cases[name][2] && outcomes.actionRequest === null);
+        }
+        const broken = {
+            exit_code: [1, 0, text],
+            exit_status: [0, 1, text],
+            not_json: [0, 0, "not json"],
+            too_long: [0, 0, text + " ".repeat(65536)],
+        };
+        for (const name of Object.keys(broken)) {
+            for (const fields of [booleanFields, {operation: "enforcing"}]) {
+                finishedFix(outcomes, fields, broken[name][0], broken[name][1], broken[name][2]);
+                check("action_" + name + "_" + fields.operation, !outcomes.actionOk && outcomes.actionPartial
+                    && outcomes.actionMessageKey === "selinux.timeout");
+            }
+        }
+        finishedFix(outcomes, booleanFields, 0, 0, text);
+        check("action_control", outcomes.actionOk && !outcomes.actionPartial);
+
+        // What the change may have touched is read again after a failure too.
+        const rereads = [
+            [rereadBoolean, booleanFields, cases.listed_key[0], false, true],
+            [rereadMode, {operation: "enforcing"}, cases.unreadable[0], true, false],
+            [rereadRestorecon, restorecon, cases.foreign_key[0], false, false],
+            [rereadContext, context, cases.partial[0], false, false],
+            [rereadPort, port, cases.foreign_key[0], false, false],
+        ];
+        for (const entry of rereads) {
+            finishedFix(entry[0], entry[1], 0, 0, entry[2]);
+            check("reread_" + entry[1].operation, entry[0].loading === entry[3]
+                && entry[0].booleansLoading === entry[4] && entry[0].actionRequest === null);
+        }
+    }
+
+    // A stopped, broken or oversized read or preview is never taken.
+    function brokenAnswers() {
+        const list = JSON.stringify(answer());
+        const reads = {
+            exit_code: [1, 0, list], exit_status: [0, 1, list], not_json: [0, 0, "not json"],
+            too_long: [0, 0, list + " ".repeat(Alerts.responseLimit)], control: [0, 0, list],
+        };
+        for (const name of Object.keys(reads)) {
+            direct.applyAlertsParsed(twoSafe());
+            direct.alertsLoading = true;
+            direct.applyAlertsOutput(reads[name][0], reads[name][1], reads[name][2]);
+            check("alerts_" + name, name === "control"
+                ? direct.alertsStatus === "ok" && direct.alerts.length === 1
+                : direct.alertsStatus === "error" && direct.alerts.length === 0 && direct.alertsTotal === 0
+                    && direct.alertsMessageKey === "selinux.read_failed");
+        }
+        const shown = JSON.stringify(goodPreview);
+        const sameValue = copy(goodPreview);
+        sameValue.revert.value = "on";
+        const otherOperation = copy(goodPreview);
+        otherOperation.operation = "port";
+        const noOperation = copy(goodPreview);
+        delete noOperation.operation;
+        const previews = {
+            exit_code: [1, 0, shown], exit_status: [0, 1, shown], not_json: [0, 0, "not json"],
+            too_long: [0, 0, shown + " ".repeat(65536)], same_revert: [0, 0, JSON.stringify(sameValue)],
+            other_operation: [0, 0, JSON.stringify(otherOperation)],
+            no_operation: [0, 0, JSON.stringify(noOperation)],
+            control: [0, 0, shown],
+        };
+        for (const name of Object.keys(previews)) {
+            direct.applyAlertsParsed(twoSafe());
+            direct.actionRequest = direct.fixRequest(0, 0);
+            direct.actionPreview = null;
+            direct.actionPreviewFailed = false;
+            direct.actionPreviewMessageKey = "";
+            direct.actionPreviewLoading = true;
+            direct.completeActionPreview(previews[name][0], previews[name][1], previews[name][2]);
+            check("preview_" + name, name === "control" ? direct.actionPreviewReady
+                : !direct.actionPreviewReady && direct.actionPreviewFailed
+                    && direct.actionPreviewMessageKey === "selinux.read_failed");
+        }
+    }
+
+    // What the list says reaches the page as it is, and nothing of it survives a failure.
+    function listState() {
+        const value = answer();
+        value.truncated = true;
+        value.messageKey = "selinux.alert.more_alerts";
+        value.alerts[0].labelRule = true;
+        direct.applyAlertsParsed(value);
+        check("list_passed", direct.alertsTruncated === true && direct.alertsTotal === 1
+            && direct.alertsMessageKey === "selinux.alert.more_alerts");
+        check("label_rule_true", direct.fixRequest(0, 0).arguments[0] === "true");
+        direct.failAlerts("selinux.timeout");
+        check("list_emptied", direct.alerts.length === 0 && direct.alertsTotal === 0 && !direct.alertsTruncated
+            && direct.alertsMessageKey === "selinux.timeout" && direct.fixRequest(0, 0) === null);
+        direct.applyAlertsParsed(answer());
+        check("label_rule_false", direct.fixRequest(0, 0).arguments[0] === "false");
+
+        const list = direct.alerts[0].suggestions;
+        check("rejected_reason", list[3].kind === "advanced" && list[3].fields === null
+            && list[3].reason === "selinux.alert.reason_rejected");
+        check("kept_reasons", list[0].reason === null && list[1].reason === "selinux.alert.reason_program"
+            && list[2].reason === "selinux.alert.reason_discarded");
+    }
+
+    // Each control of the shape of the list, on an answer that is good but for that one thing.
+    function shapes() {
+        function parse(change) {
+            const value = answer();
+            change(value, value.alerts[0]);
+            return Alerts.parseAlerts(value);
+        }
+        function many(count) {
+            return value => {
+                const first = value.alerts[0];
+                value.alerts = [];
+                for (let index = 0; index < count; index++)
+                    value.alerts.push(Object.assign(copy(first), {id: index}));
+                value.total = count;
+            };
+        }
+        const suggestion = (name, value) => (all, alert) => { alert.suggestions[0][name] = value; };
+        const field = (name, value) => (all, alert) => { alert[name] = value; };
+        const top = (name, value) => all => { all[name] = value; };
+        const refused = {
+            ok: top("ok", false), status: top("status", "error"), message_key: top("messageKey", "selinux.title"),
+            total: top("total", 2), truncated: top("truncated", "no"), alerts_201: many(201),
+            id: field("id", 7), label_rule: field("labelRule", "true"),
+            suggestions_21: (all, alert) => { alert.suggestions = new Array(21).fill(alert.suggestions[1]); },
+            source: field("source", "a".repeat(513)), permission: field("permission", "a".repeat(129)),
+            class_name: field("class", "a".repeat(129)), target: field("target", "a".repeat(1025)),
+            advice: field("advice", "a".repeat(801)), source_type: field("source", 1),
+            plugin: field("plugin", "a".repeat(129)), first_seen: field("firstSeen", 1),
+            last_seen: field("lastSeen", "a".repeat(129)),
+            count_negative: field("count", -1), count_fraction: field("count", 1.5),
+            count_huge: field("count", 1000000000), count_text: field("count", "2"),
+            confidence_low: field("confidence", -1), confidence_high: field("confidence", 101),
+            confidence_text: field("confidence", "5"),
+            kind: suggestion("kind", "other"), normalizations_type: suggestion("normalizations", "x"),
+            normalizations_9: suggestion("normalizations", new Array(9).fill("selinux.alert.norm_quotes")),
+            normalizations_key: suggestion("normalizations", ["selinux.title"]),
+            reason_key: suggestion("reason", "selinux.title"), reason_type: suggestion("reason", 1),
+            original_type: suggestion("original", 1), original_long: suggestion("original", "a".repeat(8193)),
+        };
+        for (const name of Object.keys(refused))
+            check("shape_" + name, parse(refused[name]) === null);
+        const taken = {
+            untouched: () => {}, alerts_200: many(200), more_alerts: top("messageKey", "selinux.alert.more_alerts"),
+            more_suggestions: top("messageKey", "selinux.alert.more_suggestions"),
+            suggestions_20: (all, alert) => { alert.suggestions = new Array(20).fill(alert.suggestions[1]); },
+            source: field("source", "a".repeat(512)), permission: field("permission", "a".repeat(128)),
+            class_name: field("class", "a".repeat(128)), target: field("target", "a".repeat(1024)),
+            advice: field("advice", "a".repeat(800)), plugin: field("plugin", "a".repeat(128)),
+            last_seen: field("lastSeen", null), count_null: field("count", null),
+            count_top: field("count", 999999999), confidence_null: field("confidence", null),
+            confidence_zero: field("confidence", 0), confidence_top: field("confidence", 100),
+            normalizations_8: suggestion("normalizations", new Array(8).fill("selinux.alert.norm_quotes")),
+            original_top: suggestion("original", "a".repeat(8192)),
+        };
+        for (const name of Object.keys(taken))
+            check("taken_" + name, parse(taken[name]) !== null);
+    }
+
+    // The five operations through every pure helper of a fix.
+    function operations() {
+        const table = {
+            permanent: {fields: booleanFields, key: "selinux.boolean_applied", seconds: 160,
+                steps: [["setsebool", ["-P", "virt_use_usb", "on"]]],
+                revert: {action: "set-boolean", name: "virt_use_usb", value: "off", scope: "permanent"},
+                wrong: [{value: "on"}, {scope: "session"}, {name: "other"}, {action: "set-port"}, {value: "no"}]},
+            session: {fields: {operation: "boolean", name: "virt_use_usb", value: "off", persistent: false},
+                key: "selinux.boolean_applied", seconds: 75, steps: [["setsebool", ["virt_use_usb", "off"]]],
+                revert: {action: "set-boolean", name: "virt_use_usb", value: "on", scope: "session"},
+                wrong: [{value: "off"}, {scope: "permanent"}]},
+            single: {fields: restorecon, key: "selinux.relabel_applied", seconds: 300,
+                steps: [["restorecon", ["/srv/web"]]], revert: null, wrong: []},
+            recursive: {fields: {operation: "restorecon", path: "/srv/web", recursive: true},
+                key: "selinux.relabel_applied", seconds: 300, steps: [["restorecon", ["-R", "/srv/web"]]],
+                revert: null, wrong: []},
+            context: {fields: context, key: "selinux.context_relabeled", seconds: 460,
+                steps: [["semanage", ["fcontext", "-a", "-t", "httpd_sys_content_t", "/srv/web(/.*)?"]],
+                        ["restorecon", ["-R", "/srv/web"]]],
+                revert: {action: "remove-context", pattern: "/srv/web(/.*)?"},
+                wrong: [{pattern: "/srv/other(/.*)?"}, {action: "set-context"}]},
+            port: {fields: port, key: "selinux.port_applied", seconds: 160,
+                steps: [["semanage", ["port", "-a", "-t", "http_port_t", "-p", "tcp", "8080"]]],
+                revert: {action: "remove-port", protocol: "tcp", port: "8080"},
+                wrong: [{port: "8081"}, {protocol: "udp"}, {action: "set-port"}]},
+        };
+        for (const name of Object.keys(table)) {
+            const row = table[name];
+            const extra = Object.assign({extra: "x"}, row.fields);
+            const clean = Alerts.fieldsOf(extra);
+            check("fields_" + name, clean !== null && clean.extra === undefined
+                && Object.keys(clean).length === Object.keys(row.fields).length
+                && Object.keys(row.fields).every(key => clean[key] === row.fields[key]));
+            check("steps_" + name, same(Alerts.stepsOf(row.fields), row.steps));
+            check("applied_key_" + name, Alerts.appliedKeyOf(row.fields) === row.key);
+            check("seconds_" + name, Alerts.deadlineSeconds(row.fields) === row.seconds);
+            check("revert_none_" + name, Alerts.revertMatches(null, row.fields));
+            if (row.revert !== null)
+                check("revert_" + name, Alerts.revertMatches(row.revert, row.fields));
+            else
+                check("revert_refused_" + name, !Alerts.revertMatches({action: "relabel", path: "/srv/web",
+                                                                        scope: "single"}, row.fields));
+            for (const change of row.wrong)
+                check("revert_wrong_" + name + JSON.stringify(change),
+                      !Alerts.revertMatches(Object.assign({}, row.revert, change), row.fields));
+        }
+        const mode = {operation: "enforcing"};
+        check("enforcing_helpers", same(Alerts.stepsOf(mode), [["setenforce", ["1"]]])
+            && Alerts.appliedKeyOf(mode) === "selinux.enforcing_applied" && Alerts.deadlineSeconds(mode) === 75
+            && !Alerts.revertMatches({action: "set-enforcing"}, mode));
+        const unknown = {operation: "chcon"};
+        check("unknown_operation", Alerts.fieldsOf(unknown) === null && Alerts.stepsOf(unknown).length === 0
+            && Alerts.appliedKeyOf(unknown) === "" && !Alerts.revertMatches({action: "set-boolean"}, unknown));
+        const bad = [
+            Object.assign({}, booleanFields, {persistent: 1}), Object.assign({}, booleanFields, {value: "1"}),
+            Object.assign({}, booleanFields, {name: "-P"}), Object.assign({}, restorecon, {recursive: "yes"}),
+            Object.assign({}, restorecon, {path: "/etc/shadow"}), Object.assign({}, context, {type: "shadow_t"}),
+            Object.assign({}, context, {pattern: "/etc(/.*)?"}), Object.assign({}, port, {protocol: "icmp"}),
+            Object.assign({}, port, {port: "0"}), Object.assign({}, port, {type: "shadow_t"}),
+        ];
+        bad.forEach((fields, index) => check("bad_fields_" + index, Alerts.fieldsOf(fields) === null));
+    }
+
+    function intervals() {
+        check("default_limits", free.alertsTimeoutMs === 90000 && free.actionPreviewTimeoutMs === 30000
+            && free.actionMarginMs === 15000);
+        const rows = [
+            [intervalPermanent, booleanFields, 175000],
+            [intervalSession, Object.assign({}, booleanFields, {persistent: false}), 90000],
+            [intervalRestorecon, restorecon, 315000], [intervalContext, context, 475000],
+            [intervalPort, port, 175000], [intervalMode, {operation: "enforcing"}, 90000],
+        ];
+        intervalMode.applyOutput(0, 0, summary("permissive"));
+        rows.forEach((row, index) => {
+            const request = arm(row[0], row[1]);
+            check("interval_" + index, row[0].applyActionRequest(request) === true
+                && row[0].actionDeadlineMs === row[2]);
+        });
+    }
+
+    // One change at a time, whatever is running.
+    function exclusion() {
+        const sleeper = %(sleeper)s;
+        let request = arm(whileApplying, booleanFields);
+        whileApplying.applying = true;
+        check("guard_applying", whileApplying.applyActionRequest(request) === false);
+        whileApplying.applying = false;
+        check("guard_applying_control", whileApplying.applyActionRequest(request) === true);
+
+        const busy = [[whileProcess, "apply"], [whileAction, "action"], [whileTerminal, "terminal"]];
+        for (const entry of busy) {
+            request = arm(entry[0], booleanFields);
+            entry[0].testRun(entry[1], sleeper);
+            check("guard_started_" + entry[1], entry[0].testRunning(entry[1]) && !entry[0].applying
+                && !entry[0].actionApplying);
+            check("guard_" + entry[1], entry[0].applyActionRequest(request) === false);
+            entry[0].testStop(entry[1]);
+        }
+
+        booleanGuard.previewResult = {name: "virt_use_usb", value: "on", scope: "permanent", command: "x",
+                                      previousValue: "off"};
+        booleanGuard.lastRequest = {name: "virt_use_usb", value: "on", scope: "permanent"};
+        booleanGuard.applyMessageKey = "selinux.apply_failed";
+        check("guard_retry_offered", booleanGuard.canRetryInTerminal);
+        booleanGuard.actionApplying = true;
+        check("guard_retry", !booleanGuard.canRetryInTerminal
+            && booleanGuard.retryInTerminal("virt_use_usb", "on", "permanent") === false);
+        check("guard_boolean", booleanGuard.applyBoolean("virt_use_usb", "on", "permanent") === false);
+        booleanGuard.actionApplying = false;
+        check("guard_boolean_control", booleanGuard.applyBoolean("virt_use_usb", "on", "permanent") === true);
+
+        // The process of a fix may outlive `actionApplying`: it blocks the boolean change by itself.
+        booleanBusy.previewResult = booleanGuard.previewResult;
+        booleanBusy.testRun("action", sleeper);
+        check("guard_boolean_process_started", booleanBusy.testRunning("action") && !booleanBusy.actionApplying
+            && booleanBusy.previewMatches("virt_use_usb", "on", "permanent"));
+        check("guard_boolean_process", booleanBusy.applyBoolean("virt_use_usb", "on", "permanent") === false);
+        booleanBusy.testStop("action");
+    }
+
+    function start() {
+        const steps = [guardTheRequest, dropWithTheList, dropWithTheMode, refuseWhileApplying, failures,
+                       brokenAnswers, listState, shapes, operations, intervals, exclusion];
+        steps.forEach((step, index) => {
+            step();
+            check("step_" + index, true);
+        });
+        finish("GUARDS_QML");
+    }
+
+    Timer { interval: 0; running: true; onTriggered: root.start() }
+    // A step that throws never reaches finish().
+    Timer { interval: 20000; running: true; onTriggered: { console.error("GUARDS_QML_STUCK"); Qt.exit(1); } }
+}
+"""
+
+PROCESS_QML = """
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    SelinuxService { id: slowAlerts; interpreter: %(python)s; helper: %(slow)s; alertsTimeoutMs: 300 }
+    SelinuxService { id: slowPreview; interpreter: %(python)s; helper: %(slow)s; actionPreviewTimeoutMs: 300 }
+    SelinuxService { id: slowBoolean; interpreter: %(python)s; helper: %(slow)s; actionMarginMs: 300 }
+    SelinuxService { id: slowMode; interpreter: %(python)s; helper: %(slow)s; actionMarginMs: 300 }
+    SelinuxService { id: exitAlerts; interpreter: %(python)s; helper: %(failing)s }
+    SelinuxService { id: exitPreview; interpreter: %(python)s; helper: %(failing)s }
+    SelinuxService { id: exitAction; interpreter: %(python)s; helper: %(failing)s }
+    SelinuxService { id: noAlerts; interpreter: "/nonexistent/swayshell-python3"; alertsTimeoutMs: 300 }
+    SelinuxService { id: noPreview; interpreter: "/nonexistent/swayshell-python3"; actionPreviewTimeoutMs: 300 }
+    SelinuxService { id: noFix; interpreter: "/nonexistent/swayshell-python3"; actionMarginMs: 300 }
+    SelinuxService { id: noMode; interpreter: "/nonexistent/swayshell-python3"; actionMarginMs: 300 }
+    SelinuxService { id: restartNow; interpreter: %(python)s; helper: %(restart)s }
+    SelinuxService { id: restartLater; interpreter: %(python)s; helper: %(restart)s }
+    SelinuxService { id: refusedMidway; interpreter: %(python)s; helper: %(restart)s; actionPreviewTimeoutMs: 1500 }
+    SelinuxService { id: clearedMidway; interpreter: %(python)s; helper: %(restart)s; actionPreviewTimeoutMs: 1500 }
+""" + GAP_HELPERS_QML + """
+    readonly property string secondCommand: "/usr/bin/pkexec /usr/sbin/%(second)s"
+
+    function runFix(service, fields) {
+        const request = arm(service, fields);
+        return service.applyActionRequest(request) === true && service.actionApplying;
+    }
+
+    function start() {
+        check("slow_alerts_started", slowAlerts.loadAlerts() === true);
+        // A fix on screen goes when the read it was asked from times out.
+        arm(slowAlerts, booleanFields);
+
+        slowPreview.applyAlertsParsed(answer());
+        slowPreview.requestFixPreview(0, 0);
+
+        check("slow_boolean_started", runFix(slowBoolean, booleanFields));
+        slowMode.applyOutput(0, 0, summary("permissive"));
+        check("slow_mode_started", runFix(slowMode, {operation: "enforcing"}));
+
+        check("exit_alerts_started", exitAlerts.loadAlerts() === true);
+        exitPreview.applyAlertsParsed(answer());
+        exitPreview.requestFixPreview(0, 0);
+        check("exit_action_started", runFix(exitAction, booleanFields));
+
+        noAlerts.loadAlerts();
+        noPreview.applyAlertsParsed(answer());
+        noPreview.requestFixPreview(0, 0);
+        runFix(noFix, booleanFields);
+        noMode.applyOutput(0, 0, summary("permissive"));
+        runFix(noMode, {operation: "enforcing"});
+
+        restartNow.applyAlertsParsed(twoSafe());
+        restartNow.requestFixPreview(0, 0);
+        restartNow.requestFixPreview(0, 4);
+        restartLater.applyAlertsParsed(twoSafe());
+        restartLater.requestFixPreview(0, 0);
+        refusedMidway.applyAlertsParsed(twoSafe());
+        refusedMidway.requestFixPreview(0, 0);
+        refusedMidway.requestFixPreview(0, 9);
+        clearedMidway.applyAlertsParsed(twoSafe());
+        clearedMidway.requestFixPreview(0, 0);
+        clearedMidway.clearActionPreview();
+    }
+
+    function settled() {
+        return !slowAlerts.alertsLoading && !slowPreview.actionPreviewLoading && !slowBoolean.actionApplying
+            && slowBoolean.booleansStatus === "ok" && !slowMode.actionApplying && slowMode.mode === "enforcing"
+            && !exitAlerts.alertsLoading && !exitPreview.actionPreviewLoading && !exitAction.actionApplying
+            && restartNow.actionPreviewReady && restartLater.actionPreviewReady;
+    }
+
+    function tick() {
+        ticks++;
+        // The first preview is already running by now: the second request has to stop it.
+        if (ticks === 8)
+            restartLater.requestFixPreview(0, 4);
+        // Past every limit of this program, so nothing that should be stopped can still fire.
+        if (ticks < 120 || (!settled() && ticks <= 600))
+            return;
+        check("settled", settled());
+
+        check("slow_alerts", slowAlerts.alertsStatus === "error" && slowAlerts.alertsMessageKey === "selinux.timeout"
+            && slowAlerts.actionRequest === null);
+        slowAlerts.applyAlertsOutput(0, 0, JSON.stringify(answer()));
+        check("late_alerts", slowAlerts.alertsStatus === "error" && slowAlerts.alerts.length === 0);
+
+        check("slow_preview", slowPreview.actionPreviewFailed && !slowPreview.actionPreviewReady
+            && slowPreview.actionPreviewMessageKey === "selinux.timeout" && slowPreview.applyFix(0, 0) === false);
+        slowPreview.completeActionPreview(0, 0, JSON.stringify(%(preview)s));
+        check("late_preview", !slowPreview.actionPreviewReady
+            && slowPreview.actionPreviewMessageKey === "selinux.timeout");
+
+        check("slow_boolean", slowBoolean.actionMessageKey === "selinux.timeout" && slowBoolean.actionPartial
+            && slowBoolean.actionRequest === null && slowBoolean.booleans.length === 1);
+        slowBoolean.completeAction(0, 0, JSON.stringify(%(applied)s));
+        check("late_action", !slowBoolean.actionOk && slowBoolean.actionMessageKey === "selinux.timeout");
+        check("slow_mode", slowMode.actionMessageKey === "selinux.timeout" && slowMode.actionPartial
+            && slowMode.actionRequest === null);
+
+        check("exit_alerts", exitAlerts.alertsStatus === "error"
+            && exitAlerts.alertsMessageKey === "selinux.read_failed");
+        check("exit_preview", !exitPreview.actionPreviewReady
+            && exitPreview.actionPreviewMessageKey === "selinux.read_failed");
+        check("exit_action", !exitAction.actionOk && exitAction.actionPartial
+            && exitAction.actionMessageKey === "selinux.timeout");
+
+        check("no_alerts", !noAlerts.alertsLoading && noAlerts.alertsStatus === "error"
+            && noAlerts.alertsMessageKey === "selinux.read_failed");
+        check("no_preview", !noPreview.actionPreviewLoading && noPreview.actionPreviewFailed
+            && noPreview.actionPreviewMessageKey === "selinux.read_failed");
+        check("no_fix", !noFix.actionApplying && !noFix.actionOk && !noFix.actionPartial
+            && noFix.actionRevert === null && noFix.actionMessageKey === "selinux.apply_failed");
+        check("no_mode", !noMode.actionApplying && !noMode.actionPartial
+            && noMode.actionMessageKey === "selinux.mode_failed");
+
+        [restartNow, restartLater].forEach((service, index) => {
+            check("restart_" + index, service.actionPreviewReady
+                && service.actionPreview.commands[0] === secondCommand
+                && service.actionRequest.arguments[1] === "%(second)s");
+        });
+        check("refused_midway", !refusedMidway.actionPreviewReady && !refusedMidway.actionPreviewLoading
+            && refusedMidway.actionPreviewMessageKey === "selinux.alert_not_applicable");
+        check("cleared_midway", clearedMidway.actionRequest === null && clearedMidway.actionPreview === null
+            && !clearedMidway.actionPreviewLoading && !clearedMidway.actionPreviewFailed
+            && clearedMidway.actionPreviewMessageKey === "");
+        ticker.stop();
+        finish("PROCESS_QML");
+    }
+
+    Timer { interval: 0; running: true; onTriggered: { root.start(); ticker.start(); } }
+    Timer { id: ticker; interval: 25; repeat: true; onTriggered: root.tick() }
+}
+"""
+
+# Access for the tests to the processes and the Timer the service keeps to itself.
+SERVICE_HOOKS = ("    function stopAction(): void {", """    readonly property int actionDeadlineMs: actionDeadline.interval
+    function testTarget(which: string): var {
+        return which === "apply" ? applyProcess : which === "action" ? actionProcess : terminal;
+    }
+    function testRun(which: string, command: var): void {
+        const target = testTarget(which);
+        target.command = command;
+        target.running = true;
+    }
+    function testRunning(which: string): bool { return testTarget(which).running; }
+    function testStop(which: string): void { killProcess(testTarget(which)); }
+
+    function stopAction(): void {""")
+
+
 class SelinuxQmlTests(QuickshellCase):
+    def gap_values(self):
+        return {"answer": json.dumps(ALERTS_ANSWER), "second": BOOLEAN_ON, "preview": json.dumps(USB_PREVIEW),
+                "applied": json.dumps(USB_APPLIED), "python": json.dumps(sys.executable)}
+
+    def test_alerts_service_guards_shapes_and_operations(self):
+        values = {**self.gap_values(), "sleeper": json.dumps([sys.executable, "-c", "import time; time.sleep(20)"])}
+        # Nothing here may reach systemd-run even if a guard is broken.
+        patches = {"SelinuxService.qml": [
+            SERVICE_HOOKS,
+            ('terminal.command = ["/usr/bin/systemd-run", "--user"', 'terminal.command = ["/usr/bin/true", "--user"'),
+        ]}
+        self.run_qml(GUARDS_QML % values, "GUARDS_QML_OK", patches=patches)
+
+    def test_alerts_service_processes_and_time_limits(self):
+        def build(base):
+            slow = base / "slow_reads.py"
+            slow.write_text(
+                "import json\nimport sys\nimport time\n"
+                "answers = json.loads(" + repr(json.dumps({"summary": ENFORCING_SUMMARY, "booleans": ONE_BOOLEAN}))
+                + ")\n"
+                "if sys.argv[1] in answers:\n    print(json.dumps(answers[sys.argv[1]]))\n"
+                "else:\n    time.sleep(30)\n",
+                encoding="utf-8",
+            )
+            # Every answer is good and the exit status is not.
+            failing = base / "failing.py"
+            failing.write_text(
+                alerts_helper(base / "failing.log", {
+                    "alerts": ALERTS_ANSWER, "preview-apply-alert-fix": USB_PREVIEW, "apply-alert-fix": USB_APPLIED,
+                    "booleans": ONE_BOOLEAN,
+                }) + "sys.exit(3)\n",
+                encoding="utf-8",
+            )
+            # The preview of the suggestion it was given; the first one answers late.
+            restart = base / "restart.py"
+            restart.write_text(
+                "import json\nimport sys\nimport time\n"
+                "original = sys.argv[3]\n"
+                "if 'virt_use_usb' in original:\n    time.sleep(0.6)\n"
+                "name = original.split()[-2]\n"
+                "command = '/usr/bin/pkexec /usr/sbin/' + original\n"
+                "print(json.dumps({'ok': True, 'messageKey': '', 'operation': 'boolean', 'command': command,\n"
+                "                  'commands': [command], 'previousValue': 'off',\n"
+                "                  'revert': {'action': 'set-boolean', 'name': name, 'value': 'off',\n"
+                "                             'scope': 'permanent'}}))\n",
+                encoding="utf-8",
+            )
+            return PROCESS_QML % {**self.gap_values(), "slow": json.dumps(str(slow)),
+                                  "failing": json.dumps(str(failing)), "restart": json.dumps(str(restart))}
+
+        # The limits of the helper are minutes: only the margin remains. The Timers and kills are real.
+        short = {"SelinuxService.qml": [
+            ("actionDeadline.interval = Alerts.deadlineSeconds(request.fields) * 1000 + actionMarginMs;",
+             "actionDeadline.interval = actionMarginMs;"),
+        ]}
+        self.run_qml(build, "PROCESS_QML_OK", patches=short)
+
+    def test_alerts_service_keeps_what_is_left_to_do_after_an_uncertain_fix(self):
+        def build(base):
+            script = base / "slow_helper.py"
+            script.write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
+            return OUTCOMES_QML % {"python": json.dumps(sys.executable), "slow": json.dumps(str(script))}
+
+        # The limits of the helper are minutes: only the margin remains. The Timer and the kill are real.
+        short = {"SelinuxService.qml": [
+            ("actionDeadline.interval = Alerts.deadlineSeconds(request.fields) * 1000 + actionMarginMs;",
+             "actionDeadline.interval = actionMarginMs;"),
+        ]}
+        self.run_qml(build, "OUTCOMES_QML_OK", patches=short)
+
+    def test_alerts_service_applies_only_the_previewed_safe_fix(self):
+        def build(base):
+            answers = {
+                "alerts": ALERTS_ANSWER,
+                "preview-apply-alert-fix": {
+                    "ok": True, "messageKey": "", "operation": "boolean", "command": USB_COMMAND,
+                    "commands": [USB_COMMAND], "previousValue": "off",
+                    "revert": {"action": "set-boolean", "name": "virt_use_usb", "value": "off",
+                               "scope": "permanent"},
+                },
+                "apply-alert-fix": {"ok": True, "messageKey": "selinux.boolean_applied", "operation": "boolean",
+                                    "command": USB_COMMAND, "previousValue": "off"},
+                "preview-set-enforcing": {"ok": True, "messageKey": "", "command": ENFORCE_COMMAND},
+                "set-enforcing": {"ok": True, "messageKey": "selinux.enforcing_applied",
+                                  "command": ENFORCE_COMMAND},
+                "summary": {"ok": True, "status": "ok", "mode": "enforcing", "policy": "targeted",
+                            "configMode": "enforcing", "messageKey": ""},
+                "booleans": {"ok": True, "status": "ok", "messageKey": "",
+                             "booleans": [{"name": "virt_use_usb", "value": "on"}]},
+            }
+            other = dict(answers)
+            other["preview-apply-alert-fix"] = {**answers["preview-apply-alert-fix"],
+                                                "commands": [USB_COMMAND.replace("virt_use_usb", "other_name")]}
+            other["preview-set-enforcing"] = {"ok": True, "messageKey": "",
+                                              "command": ENFORCE_COMMAND[:-1] + "0"}
+            helpers = {}
+            for name, table in (("good", answers), ("hostile", other)):
+                script = base / (name + "_alerts.py")
+                script.write_text(alerts_helper(base / (name + ".log"), table), encoding="utf-8")
+                helpers[name] = json.dumps(str(script))
+            return ALERTS_QML % {"python": json.dumps(sys.executable), "good": helpers["good"],
+                                 "hostile": helpers["hostile"], "usb": USB_COMMAND, "enforce": ENFORCE_COMMAND}
+
+        def sent(base):
+            calls = [json.loads(line) for line in (base / "good.log").read_text(encoding="utf-8").splitlines()]
+            # The reads that follow a change run beside the next preview: their order is not fixed.
+            self.assertEqual([call for call in calls if call[0] not in ("booleans", "summary")], [
+                ["alerts"], ["preview-apply-alert-fix", "false", USB_FIX], ["apply-alert-fix", "false", USB_FIX],
+                ["preview-set-enforcing"], ["set-enforcing"]])
+            self.assertIn(["booleans"], calls)
+            self.assertIn(["summary"], calls)
+            hostile = (base / "hostile.log").read_text(encoding="utf-8")
+            self.assertNotIn('["apply-alert-fix"', hostile)
+            self.assertNotIn('["set-enforcing"', hostile)
+
+        self.run_qml(build, "ALERTS_QML_OK", after=sent)
+
     def test_summary_view_and_service(self):
         self.run_qml(SHELL_QML, "SELINUX_QML_OK")
 
@@ -3063,6 +4171,31 @@ class SecurityWindowSourceTests(unittest.TestCase):
         for path in (ROOT / "shell").rglob("*.qml"):
             self.assertNotIn("FirewallWindow", path.read_text(encoding="utf-8"), str(path))
 
+    def test_no_window_or_view_reads_the_alerts_when_it_opens(self):
+        # sealert takes long and reads the audit log: nothing may start it just by opening something.
+        # Whatever offers the list later calls it from a confirmation, and is allowed here then.
+        service = CORE / "SelinuxService.qml"
+        sources = sorted(path for pattern in ("*.qml", "*.js") for path in (ROOT / "shell").rglob(pattern))
+        self.assertIn(service, sources)
+        self.assertIn(CORE / "SecurityWindowBody.qml", sources)
+        for path in sources:
+            if path != service:
+                self.assertNotIn("loadAlerts", path.read_text(encoding="utf-8"), str(path))
+        # In the service it is only declared: not called, bound to a signal or handed on.
+        self.assertEqual(service.read_text(encoding="utf-8").count("loadAlerts"), 1)
+
+    def test_the_guide_no_longer_denies_the_return_to_enforcing(self):
+        guide = " ".join(self.read("docs/SELINUX.md").split())
+        for stale in ("El módulo no puede cambiar el modo", "única escritura del módulo",
+                      "(no existe `setenforce`)", "no tiene `setenforce`"):
+            self.assertNotIn(stale, guide)
+
+    def test_the_service_keeps_no_unread_state_and_promises_only_what_it_reads_again(self):
+        source = self.read("shell/core/SelinuxService.qml")
+        self.assertNotIn("alertsTimedOut", source)
+        # After a restorecon, a file context or a port there is nothing here to read again.
+        self.assertNotIn("what the system has now is read again, whatever the outcome", source)
+
     def test_selinux_service_runs_nothing_until_refresh(self):
         source = self.read("shell/core/SelinuxService.qml")
         self.assertNotIn("Component.onCompleted", source)
@@ -3076,13 +4209,27 @@ class SecurityWindowSourceTests(unittest.TestCase):
             ("previewProcess.running = true", "function previewStart()", '"preview-boolean", previewName'),
             ("applyProcess.running = true", "function applyBoolean(", '"set-boolean", name, value, scope]'),
             ("terminal.running = true", "function retryInTerminal(", '"--terminal"'),
+            ("alertsProcess.running = true", "function loadAlerts()", '[interpreter, "-B", helper, "alerts"]'),
+            ("actionPreviewProcess.running = true", "function actionPreviewStart()", '"preview-apply-alert-fix"'),
+            ("actionProcess.running = true", "function applyActionRequest(", "request.action, ...request.arguments]"),
         ):
             self.assertEqual(source.count(needle), 1, needle)
             start = source.index(function)
             body = source[start:source.index("\n    }\n", start)]
             self.assertIn(needle, body, function)
             self.assertIn(argv, body, function)
-        self.assertEqual(source.count(".running = true"), 5)
+        self.assertEqual(source.count(".running = true"), 8)
+        # The alerts are read only when asked: no function of the service asks by itself.
+        self.assertEqual(source.count("loadAlerts("), 1)
+        action_function = source[source.index("function applyActionRequest("):]
+        self.assertLess(action_function.index("actionPreviewReady"),
+                        action_function.index("actionProcess.running = true"))
+        # The only change of mode the interface accepts in a preview goes to enforcing.
+        library = self.read("shell/core/SelinuxAlerts.js")
+        self.assertEqual(library.count('["setenforce", ["1"]]'), 1)
+        self.assertEqual(library.count('"setenforce"'), 1)
+        self.assertNotIn("pkexec", library)
+        self.assertNotIn("SelinuxAlerts.js", self.read("shell/core/qmldir"))
         self.assertIn('property string interpreter: "/usr/bin/python3"', source)
         self.assertIn('Quickshell.shellPath("core/selinux_cli.py")', source)
         # The white list of error keys replaces any pattern on the key the helper sends.
@@ -3359,7 +4506,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
     def test_new_qml_uses_only_theme_colours(self):
         for name in ("SelinuxSummaryView.qml", "SelinuxService.qml", "SecurityWindow.qml", "SecurityWindowBody.qml",
                      "SelinuxBooleansView.qml", "SelinuxBooleans.js", "SelinuxContextsView.qml",
-                     "SelinuxContextsService.qml", "SelinuxContexts.js"):
+                     "SelinuxContextsService.qml", "SelinuxContexts.js", "SelinuxAlerts.js"):
             source = self.read("shell/core/" + name)
             self.assertNotRegex(source, r"#[0-9a-fA-F]{3,8}\b", name)
             self.assertNotRegex(source, r"Qt\.rgba\(|Qt\.hsla\(|Qt\.lighter\(|Qt\.darker\(", name)

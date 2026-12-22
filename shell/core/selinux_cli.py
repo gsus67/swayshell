@@ -1,4 +1,4 @@
-"""JSON CLI bridge for the swayshell SELinux views: summary, booleans, file contexts and ports."""
+"""JSON CLI bridge for the swayshell SELinux views: summary, booleans, file contexts, ports and alerts."""
 
 import json
 import os
@@ -12,15 +12,26 @@ if LIB_DIR.is_dir():
 
 from swayshell.i18n import LANGUAGES, t, using_language
 from swayshell.selinux import (
-    SelinuxError, check_label, decode_local_ports, detect_binaries, error_key, list_file_rules,
-    list_local_ports, list_policy_ports, preview_boolean, preview_context, preview_list_local_ports,
-    preview_list_policy_ports, preview_port, preview_relabel, preview_remove_context, preview_remove_port,
-    read_booleans, read_summary, relabel, remove_context, remove_port, set_boolean, set_context, set_port,
+    SelinuxError, apply_alert_fix, check_label, decode_local_ports, detect_binaries, error_key, list_alerts,
+    list_file_rules, list_local_ports, list_policy_ports, preview_alert_fix, preview_boolean, preview_context,
+    preview_list_local_ports, preview_list_policy_ports, preview_port, preview_relabel, preview_remove_context,
+    preview_remove_port, preview_set_enforcing, read_booleans, read_summary, relabel, remove_context,
+    remove_port, set_boolean, set_context, set_enforcing, set_port,
 )
 
-READERS = {"summary": read_summary, "booleans": read_booleans}
-# `<action> <name> <on|off> <session|permanent>`: the change of a boolean. The mode is never touched.
+# `alerts` runs `sealert` as the user, only when asked.
+READERS = {"summary": read_summary, "booleans": read_booleans, "alerts": list_alerts}
+# `<action> <name> <on|off> <session|permanent>`: the change of a boolean.
 BOOLEAN_ACTIONS = {"preview-boolean": preview_boolean, "set-boolean": set_boolean}
+# action -> (function, exact number of arguments after the action).
+#   preview-apply-alert-fix / apply-alert-fix  <true|false: the alert carries a label rule> <suggestion>
+#   preview-set-enforcing / set-enforcing      (no arguments: the only change of mode, to enforcing)
+ALERT_ACTIONS = {
+    "preview-apply-alert-fix": (preview_alert_fix, 2),
+    "apply-alert-fix": (apply_alert_fix, 2),
+    "preview-set-enforcing": (preview_set_enforcing, 0),
+    "set-enforcing": (set_enforcing, 0),
+}
 # action -> (function, fewest arguments after the action, most arguments after the action).
 #   preview-context / set-context            <pattern> <type> [<path to relabel>]
 #   preview-port / set-port                  <tcp|udp> <port or range> <type> [<local rules JSON>]
@@ -91,6 +102,8 @@ def main(arguments, **options):
             result = READERS[arguments[0]](**options)
         elif len(arguments) == 4 and arguments[0] in BOOLEAN_ACTIONS:
             result = BOOLEAN_ACTIONS[arguments[0]](*arguments[1:], **options)
+        elif arguments and arguments[0] in ALERT_ACTIONS and len(arguments) - 1 == ALERT_ACTIONS[arguments[0]][1]:
+            result = ALERT_ACTIONS[arguments[0]][0](*arguments[1:], **options)
         elif _context_arguments_fit(arguments):
             result = _call_context_action(arguments, options)
         else:

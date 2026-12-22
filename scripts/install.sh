@@ -301,6 +301,7 @@ detect_package_manager() {
             [restorecon]=policycoreutils [semanage]=policycoreutils-python-utils
             [getenforce]=libselinux-utils [getsebool]=libselinux-utils [matchpathcon]=libselinux-utils
             [sestatus]=policycoreutils [setsebool]=policycoreutils
+            [sealert]=setroubleshoot-server [setenforce]=libselinux-utils
             [gio]=glib2 [gsettings]=glib2 [gdbus]=glib2 [bash]=bash [podman]=podman
             [xfreerdp]=freerdp [xfreerdp3]=freerdp [sdl-freerdp]=freerdp [sdl-freerdp3]=freerdp
             # Start menu tools: mapped, never offered here. HandBrake is not in Fedora (the menu uses Flatpak).
@@ -345,6 +346,7 @@ detect_package_manager() {
             [restorecon]=policycoreutils [semanage]=selinux-python
             [getenforce]=libselinux [getsebool]=libselinux [matchpathcon]=libselinux
             [sestatus]=policycoreutils [setsebool]=policycoreutils
+            [sealert]=setroubleshoot-server [setenforce]=libselinux
             [gio]=glib2 [gsettings]=glib2 [gdbus]=glib2 [bash]=bash [podman]=podman
             [xfreerdp]=freerdp [xfreerdp3]=freerdp [sdl-freerdp]=freerdp [sdl-freerdp3]=freerdp
             # Start menu tools: mapped, never offered here.

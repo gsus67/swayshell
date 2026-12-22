@@ -1,14 +1,17 @@
-"""SELinux backend: status summary, boolean list and the validated changes (booleans, file
-contexts, port labels and relabeling).
+"""SELinux backend: status summary, boolean list, the validated changes (booleans, file contexts,
+port labels, relabeling and the return to enforcing) and the denial alerts.
 
 Only the closed list of official binaries (`sestatus`, `getenforce`, `getsebool`, `setsebool`,
-`semanage`, `restorecon`, `matchpathcon`, `pkexec` and `systemd-run`) is used, found by absolute
-path (never through PATH). `matchpathcon` only reads (the label of a path against the policy). Every command runs without a shell, with a fixed argv, a timeout, a minimal
-`LC_ALL=C` environment and bounded output. Nothing runs on import. The only changes this module
-can build are `setsebool [-P] <name> <on|off>` for a boolean that `getsebool -a` lists,
-`semanage fcontext -a|-d`, `semanage port -a|-d` and `restorecon [-R]`, through pure
-validators and builders with no input or output; there is no way to change the SELinux mode, so
-it never disables SELinux. Parsing and validation are strict: whatever does not match the
+`semanage`, `restorecon`, `matchpathcon`, `sealert`, `setenforce`, `pkexec` and `systemd-run`) is
+used, found by absolute path (never through PATH). `matchpathcon` (the label of a path against the
+policy) and `sealert` (the alerts, only when asked) only read. Every command runs without a shell,
+with a fixed argv, a timeout, a minimal `LC_ALL=C` environment and bounded output. Nothing runs on
+import. The only changes this module can build are `setsebool [-P] <name> <on|off>` for a boolean
+that `getsebool -a` lists, `semanage fcontext -a|-d`, `semanage port -a|-d`, `restorecon [-R]` and
+the change from permissive to enforcing mode, through pure validators and builders with no input
+or output; there is no way to switch to permissive or disabled mode, so it never disables SELinux.
+The text of `sealert` is only parsed (`selinux_alerts`): a suggestion is rebuilt from its typed
+fields, never run as written. Parsing and validation are strict: whatever does not match the
 expected grammar is rejected instead of guessed (nothing is normalised, and no regular
 expression decides a permission: closed lists and path components do). The checks that need to
 observe the system (symbolic links, local rules, mounts, mode) live in the separate
@@ -35,9 +38,13 @@ SETSEBOOL_PATHS = ("/usr/sbin/setsebool", "/usr/bin/setsebool")
 SEMANAGE_PATHS = ("/usr/sbin/semanage", "/usr/bin/semanage")
 RESTORECON_PATHS = ("/usr/sbin/restorecon", "/usr/bin/restorecon")
 MATCHPATHCON_PATHS = ("/usr/sbin/matchpathcon", "/usr/bin/matchpathcon")
+SETENFORCE_PATHS = ("/usr/sbin/setenforce", "/usr/bin/setenforce")
+SEALERT_PATHS = ("/usr/bin/sealert",)
 PKEXEC_PATHS = ("/usr/bin/pkexec",)
 SYSTEMD_RUN_PATHS = ("/usr/bin/systemd-run",)
 BINARY_PATHS = {
+    "sealert": SEALERT_PATHS,
+    "setenforce": SETENFORCE_PATHS,
     "sestatus": SESTATUS_PATHS,
     "getenforce": GETENFORCE_PATHS,
     "getsebool": GETSEBOOL_PATHS,
@@ -57,6 +64,11 @@ PERMANENT_TIMEOUT_SECONDS = 160
 # `semanage` rebuilds part of the policy store (like a permanent boolean); `restorecon -R` walks a tree.
 CONTEXT_TIMEOUT_SECONDS = PERMANENT_TIMEOUT_SECONDS
 RELABEL_TIMEOUT_SECONDS = 300
+# `sealert` asks the troubleshooting service to analyse its whole log.
+ALERTS_TIMEOUT_SECONDS = 60
+ALERTS_OUTPUT_LIMIT = 1024 * 1024  # the most its parser accepts (selinux_alerts.MAX_INPUT_CHARS)
+# The Fedora package of `sealert`.
+ALERTS_PACKAGE = "setroubleshoot-server"
 OUTPUT_LIMIT = 256 * 1024
 KILL_WAIT_SECONDS = 5
 MAX_BOOLEANS = 2048
@@ -133,12 +145,15 @@ ERROR_KEYS = frozenset({
     "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
     "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
     "selinux.preflight.read_failed",
+    # The alerts, the fix of a suggestion and the return to enforcing.
+    "selinux.alerts_missing", "selinux.alerts_unreadable", "selinux.alert_not_applicable",
+    "selinux.enforcing_unchanged", "selinux.mode_failed",
 })
 # What a finished change answers with (they are not errors, so error_key() never lets them through).
 APPLIED_KEYS = frozenset({
     "selinux.boolean_applied", "selinux.context_applied", "selinux.context_relabeled",
     "selinux.context_removed", "selinux.context_removed_relabeled", "selinux.relabel_applied",
-    "selinux.port_applied", "selinux.port_removed",
+    "selinux.port_applied", "selinux.port_removed", "selinux.enforcing_applied",
 })
 
 
@@ -1220,3 +1235,145 @@ def relabel(path, scope, *, binaries=None, run=None, euid=None, env=None, reader
     argv, outcome, binaries, run = _relabel_plan(path, scope, binaries, run, euid, readers)
     return _run_one(argv, RELABEL_TIMEOUT_SECONDS, "selinux.relabel_failed", "selinux.relabel_applied",
                     outcome, binaries, run, env, discard=True)
+
+
+# ---- Denial alerts (sealert), the fix of a safe suggestion and the return to enforcing ----------
+
+def _alerts_module():
+    """The parser and adapter of `sealert`, imported when first needed (it imports this one)."""
+    from . import selinux_alerts  # noqa: PLC0415 - circular at import time otherwise
+    return selinux_alerts
+
+
+def list_alerts(*, binaries=None, run=None, euid=None):
+    """The alerts of `sealert -l '*'`, each suggestion already classified. Read-only, as the user.
+
+    Without `sealert` nothing runs and the answer names its package. The output is read as bytes,
+    without a pty and without translating line ends: a CR stays in its command, which therefore is
+    never `safe`. The booleans are read only when there are alerts, to know which names exist;
+    without that list no boolean suggestion is `safe`.
+    """
+    binaries, run = _start(binaries, euid, run)
+    path = (binaries or {}).get("sealert")
+    if not (_text(path) and path in SEALERT_PATHS):
+        return {"ok": False, "messageKey": "selinux.alerts_missing", "package": ALERTS_PACKAGE,
+                "installHint": "sudo dnf install " + ALERTS_PACKAGE}
+    alerts_module = _alerts_module()
+    output = _output(run([path, "-l", "*"], timeout=ALERTS_TIMEOUT_SECONDS, limit=ALERTS_OUTPUT_LIMIT))
+    parsed = alerts_module.parse_sealert_output(output)
+    if not parsed["ok"]:
+        # The keys of the parser are not error keys of this module: the interface gets one of ours.
+        raise SelinuxError("selinux.alerts_unreadable")
+    known = []
+    if parsed["alerts"]:
+        current = read_booleans(binaries=binaries, run=run, euid=euid)
+        known = [entry["name"] for entry in current["booleans"]]
+    for alert in parsed["alerts"]:
+        alert["suggestions"] = alerts_module.classify_alert_suggestions(alert, {"known_names": known})
+    return {"ok": True, "status": "ok", "messageKey": parsed["messageKey"], "alerts": parsed["alerts"],
+            "total": parsed["total"], "truncated": parsed["truncated"]}
+
+
+def _alert_fix(label_rule, suggestion):
+    """The typed fields of the one suggestion the interface hands back, only when it is `safe`.
+
+    `label_rule` is "true" or "false": what `list_alerts` said of the alert. The text is adapted and
+    validated again here; that a boolean exists is checked against the system by the change itself.
+    """
+    if not _text(label_rule) or label_rule not in ("true", "false") or not _text(suggestion):
+        raise SelinuxError("selinux.action_invalid")
+    alerts_module = _alerts_module()
+    adapted = alerts_module.adapt_suggestion(suggestion)
+    known = []
+    if adapted["kind"] == "safe" and adapted["fields"]["operation"] == "boolean":
+        known = [adapted["fields"]["name"]]
+    (result,) = alerts_module.classify_alert_suggestions(
+        {"suggestions": [suggestion], "labelRule": label_rule == "true"}, {"known_names": known})
+    if result["kind"] != "safe":
+        raise SelinuxError("selinux.alert_not_applicable")
+    return result["fields"]
+
+
+def _boolean_fix_scope(fields):
+    return "permanent" if fields["persistent"] else "session"
+
+
+def preview_alert_fix(label_rule, suggestion, *, binaries=None, run=None, euid=None, readers=None):
+    """What `apply_alert_fix` would run for one safe suggestion. Runs only the reads of its checks."""
+    _require_user(euid)
+    fields = _alert_fix(label_rule, suggestion)
+    binaries, run = _start(binaries, euid, run)
+    operation = fields["operation"]
+    if operation == "boolean":
+        name, value, scope = fields["name"], fields["value"], _boolean_fix_scope(fields)
+        result = preview_boolean(name, value, scope, binaries=binaries, run=run, euid=euid)
+        if result["ok"]:
+            previous, revert, revert_argvs = result["previousValue"], None, []
+            if previous != value:
+                revert = {"action": "set-boolean", "name": name, "value": previous, "scope": scope}
+                revert_argvs = [build_set_boolean(name, previous, fields["persistent"], [name], binaries)]
+            result.update(commands=[result["command"]], revert=revert,
+                          revertCommands=[preview_command(argv) for argv in revert_argvs])
+    elif operation == "restorecon":
+        result = preview_relabel(fields["path"], "recursive" if fields["recursive"] else "single",
+                                 binaries=binaries, run=run, euid=euid, readers=readers)
+    elif operation == "fcontext":
+        # The relabel that goes with a rule is our own, derived from its pattern.
+        result = preview_context(fields["pattern"], fields["type"], pattern_base(fields["pattern"]),
+                                 binaries=binaries, run=run, euid=euid, readers=readers)
+    else:
+        result = preview_port(fields["protocol"], fields["port"], fields["type"],
+                              binaries=binaries, run=run, euid=euid)
+    return {**result, "operation": operation}
+
+
+def apply_alert_fix(label_rule, suggestion, *, binaries=None, run=None, euid=None, env=None, readers=None):
+    """Apply one safe suggestion through the same validated change the other pages use.
+
+    The argv is built from the typed fields with the detected binaries; no text of `sealert` is
+    ever run.
+    """
+    _require_user(euid)
+    fields = _alert_fix(label_rule, suggestion)
+    operation = fields["operation"]
+    options = {"binaries": binaries, "run": run, "euid": euid, "env": env}
+    if operation == "boolean":
+        result = set_boolean(fields["name"], fields["value"], _boolean_fix_scope(fields), **options)
+    elif operation == "restorecon":
+        result = relabel(fields["path"], "recursive" if fields["recursive"] else "single",
+                         readers=readers, **options)
+    elif operation == "fcontext":
+        result = set_context(fields["pattern"], fields["type"], pattern_base(fields["pattern"]),
+                             readers=readers, **options)
+    else:
+        result = set_port(fields["protocol"], fields["port"], fields["type"], **options)
+    return {**result, "operation": operation}
+
+
+def build_set_enforcing(binaries):
+    """The only change of mode this module can build: to enforcing, never the other way. Pure."""
+    pkexec, setenforce = _privileged_tools(binaries, "setenforce", SETENFORCE_PATHS)
+    return [pkexec, setenforce, "1"]
+
+
+def _enforcing_plan(binaries, run, euid):
+    """(argv, binaries, run); the mode is read right before and must be permissive."""
+    binaries, run = _start(binaries, euid, run)
+    if _preflight().check_mode(binaries, run) != "permissive":
+        raise SelinuxError("selinux.enforcing_unchanged")
+    return build_set_enforcing(binaries), binaries, run
+
+
+def preview_set_enforcing(*, binaries=None, run=None, euid=None):
+    """The command `set_enforcing` would run; only the mode is read."""
+    argv, _, _ = _enforcing_plan(binaries, run, euid)
+    return {"ok": True, "messageKey": "", "command": preview_command(argv)}
+
+
+def set_enforcing(*, binaries=None, run=None, euid=None, env=None):
+    """Return from permissive to enforcing mode (until restart) through pkexec."""
+    argv, binaries, run = _enforcing_plan(binaries, run, euid)
+    failure = _step_failure(_launch(argv, SESSION_TIMEOUT_SECONDS, binaries, env, run, False),
+                            "selinux.mode_failed")
+    return {"ok": not failure, "messageKey": failure or "selinux.enforcing_applied",
+            "command": preview_command(argv)}

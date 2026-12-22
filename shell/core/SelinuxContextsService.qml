@@ -34,7 +34,8 @@ Scope {
         "selinux.port_invalid", "selinux.context_failed", "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
         "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
         "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
-        "selinux.preflight.read_failed"]
+        "selinux.preflight.read_failed", "selinux.alerts_missing", "selinux.alerts_unreadable",
+        "selinux.alert_not_applicable", "selinux.enforcing_unchanged", "selinux.mode_failed"]
     // What a finished action answers with, per action. The read of the local rules has no key of its
     // own: the interface says that they were loaded.
     readonly property var appliedKeys: ({
