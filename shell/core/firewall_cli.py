@@ -66,14 +66,18 @@ def terminal_main(arguments):
         if result.get("messageKey"):
             print(t(result["messageKey"]))
         if action == ["status-auth"] and result.get("rulesLoaded"):
-            rules = result.get("rules", [])
+            # The same entries as the panel: the running ones plus the ones that are only saved.
+            saved = [rule for rule in result.get("permanentRules", []) if not rule.get("runtime")]
+            rules = [*result.get("rules", []), *saved]
             for rule in rules:
                 print(" · ".join(value for value in (
                     rule.get("zone"), t("firewall.kind_" + rule["kind"]),
                     rule.get("target"), rule.get("action"), rule.get("direction"), rule.get("from"),
+                    t("firewall.permanent_only") if rule.get("runtime") is False else "",
                     t("firewall.unrecognized") if rule.get("unrecognized") else "",
+                    t("firewall.truncated") if rule.get("truncated") else "",
                 ) if value))
-            if any(rule.get("unrecognized") for rule in rules):
+            if any(rule.get("unrecognized") or rule.get("truncated") for rule in rules):
                 print(t("firewall.rules_incomplete_terminal"))
     return 0 if result.get("ok") else 1
 

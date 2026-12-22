@@ -26,6 +26,9 @@ nombres que imprime `firewall-cmd`. firewalld envía siempre `target`,
 `masquerade`, `forward` e `icmp_block_inversion`: si falta alguna, la respuesta
 no se da por buena y la lectura pasa a `firewall-cmd`. Las listas vacías no
 vienen en el diccionario, así que su ausencia significa que no hay entradas.
+`ingress_priority` y `egress_priority` deben ser números enteros y solo se
+muestran cuando no valen 0, su valor por defecto. `short`, `description` y
+`version` describen la zona y no se listan como reglas.
 
 Antes de cada lectura o escritura dirigida a firewalld se consulta
 `org.freedesktop.DBus.NameHasOwner`, mediante Gio o gdbus. Esta consulta no
@@ -66,11 +69,22 @@ Pruebas simuladas de ambos transportes, del respaldo y de equivalencia JSON:
 
 ### Entradas no reconocidas
 
-Leer y escribir se validan por separado. Un servicio o un puerto que la
-validación de escritura no acepta, y una línea de `ufw status` que no se
-entiende, se muestran tal como se han leído (sin caracteres de control y
-recortados a 2048 caracteres), en solo lectura y con la marca «No reconocida».
-La lista se señala como incompleta en el panel y en el listado de la terminal.
+Leer y escribir se validan por separado. Se muestran en solo lectura y con la
+marca «No reconocida»:
+
+- un servicio o un puerto que la validación de escritura no acepta;
+- una clave de `getZoneSettings2` que el panel no conoce, como `clave: valor`
+  (con guiones en lugar de guiones bajos; si viene vacía no se lista);
+- una línea de `firewall-cmd --list-all-zones` que no se entiende;
+- una línea de `ufw status` que no se entiende.
+
+Los textos leídos se muestran sin caracteres de control. Cada campo admite hasta
+2048 caracteres; uno más largo se corta, termina en «…», lleva la marca
+«Recortada» y no se puede quitar.
+
+Con una entrada no reconocida o recortada, la lista se señala como incompleta en
+el panel y en el listado de la terminal. Los dos listan también lo que solo está
+en la configuración permanente: servicios, puertos y entradas no reconocidas.
 
 ## Zona predeterminada y encendido de firewalld
 

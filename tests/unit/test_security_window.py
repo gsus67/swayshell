@@ -5624,17 +5624,24 @@ ShellRoot {
         return found;
     }
     function state() {
+        const details = findAll(view, "firewallRuleDetail").map(item => item.text);
+        const marked = key => details.filter(text => text.includes(I18n.t(key))).length;
         return "incomplete=" + svc.rulesIncomplete
             + " notice=" + findAll(view, "firewallRulesIncomplete")[0].visible
-            + " removable=" + findAll(view, "firewallRemoveRule").filter(button => button.visible).length;
+            + " removable=" + findAll(view, "firewallRemoveRule").filter(button => button.visible).length
+            + " count=" + findAll(view, "firewallRulesCount")[0].text
+            + " unrecognized=" + marked("firewall.unrecognized")
+            + " truncated=" + marked("firewall.truncated")
+            + " saved=" + marked("firewall.permanent_only");
     }
     function rule(extra) {
         return Object.assign({id: "ufw:22", kind: "port", target: "22/tcp", protocol: "tcp", action: "allow",
             direction: "in", from: "Anywhere", families: "IPv4", removable: true}, extra);
     }
-    function answer(rules) {
+    function answer(rules, permanentRules) {
         svc.applyResponse({ok: true, backend: "ufw", available: true, active: true, canMutate: true,
-            rulesLoaded: true, rules: rules});
+            rulesLoaded: true, rules: rules, permanentRules: permanentRules || [],
+            permanentLoaded: Boolean(permanentRules)});
         view.advancedOpen = true;
     }
 
@@ -5643,6 +5650,16 @@ ShellRoot {
         () => answer([rule({}), rule({id: "ufw:unrecognized:1", kind: "rule", target: "something else",
             action: "", removable: false, unrecognized: true})]),
         () => { seen.push(state()); answer([rule({})]); },
+        () => {
+            seen.push(state());
+            answer([rule({})], [rule({id: "public:unrecognized:0", kind: "rule", target: "saved: thing",
+                action: "", removable: false, unrecognized: true, runtime: false, permanent: true})]);
+        },
+        () => {
+            seen.push(state());
+            answer([rule({}), rule({id: "public:source:a", kind: "source", target: "a\u2026",
+                removable: false, truncated: true})]);
+        },
         () => { seen.push(state()); }
     ]
     property int step: 0
@@ -5661,7 +5678,10 @@ ShellRoot {
         }
     }
 }
-""", "INCOMPLETE incomplete=true notice=true removable=1 | incomplete=false notice=false removable=1")
+""", "INCOMPLETE incomplete=true notice=true removable=1 count=2 unrecognized=1 truncated=0 saved=0 | "
+     "incomplete=false notice=false removable=1 count=1 unrecognized=0 truncated=0 saved=0 | "
+     "incomplete=true notice=true removable=1 count=2 unrecognized=1 truncated=0 saved=1 | "
+     "incomplete=true notice=true removable=1 count=2 unrecognized=0 truncated=1 saved=0")
 
     @unittest.skipUnless(QS, "quickshell requerido para probar el selector de interfaces")
     def test_the_interface_selector_confirms_and_keeps_the_keyboard(self):

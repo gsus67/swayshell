@@ -13,8 +13,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   firewalld por D-Bus usa las claves reales del diccionario de zona, así que vuelven a verse los
   bloqueos ICMP, los puertos de origen, los reenvíos, la inversión ICMP y las reglas avanzadas;
   si falta una clave que firewalld envía siempre, la respuesta se rechaza y se lee con
-  `firewall-cmd`. Los servicios, puertos y líneas de UFW que no se reconocen ya no se descartan:
-  aparecen en solo lectura y la lista se señala como incompleta.
+  `firewall-cmd`. Lo que no se reconoce (servicios, puertos, claves de D-Bus y líneas de
+  `firewall-cmd` o de UFW) ya no se descarta: aparece en solo lectura y la lista se señala como
+  incompleta. Se muestran las prioridades de entrada y salida de una zona cuando no valen 0. Un
+  texto de más de 2048 caracteres se marca como «Recortada» en vez de cortarse sin avisar. El
+  contador incluye las reglas que solo están guardadas, y el listado de la terminal las muestra.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

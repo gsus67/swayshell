@@ -690,6 +690,73 @@ class StatusTests(unittest.TestCase):
         self.assertTrue(result["rulesLoaded"])
         self.assertEqual({rule["kind"] for rule in result["rules"]}, {"target"})
 
+    def public_rules(self):
+        return [rule for rule in self.status(privileged=True)["rules"] if rule["zone"] == "public"]
+
+    def test_unknown_dbus_keys_are_shown_and_never_removable(self):
+        self.client.get_zone_settings.return_value = zone_settings(
+            new_setting=True, new_number=0, new_list=["one", "two"], new_pairs=[["80", "tcp"]],
+            new_map={"key": "value"}, new_text="a\n  rich rules:\n    rule accept", empty_list=[],
+            empty_text="", empty_map={}, short="Public", description="For public areas.", version="1")
+        rules = self.public_rules()
+        unknown = [rule for rule in rules if rule.get("unrecognized")]
+        self.assertEqual(sorted(rule["target"] for rule in unknown), [
+            "new-list: one two", "new-map: key=value", "new-number: 0", "new-pairs: 80/tcp",
+            "new-setting: yes", "new-text: a  rich rules:    rule accept",
+        ])
+        self.assertEqual({rule["removable"] for rule in unknown}, {False})
+        self.assertEqual({rule["kind"] for rule in rules}, {"target", "rule"})
+
+    def test_an_unknown_dbus_key_never_passes_for_a_known_one(self):
+        self.client.get_zone_settings.return_value = zone_settings(**{"icmp-blocks": ["echo-request"]})
+        rules = self.public_rules()
+        self.assertEqual([rule["kind"] for rule in rules], ["target", "rule"])
+        self.assertTrue(rules[1]["unrecognized"])
+
+    def test_zone_priorities_are_read_from_dbus(self):
+        self.client.get_zone_settings.return_value = zone_settings(ingress_priority=-10, egress_priority=5)
+        rules = self.public_rules()
+        self.assertEqual([(r["kind"], r["target"], r.get("unrecognized")) for r in rules[1:]],
+                         [("ingress-priority", "-10", None), ("egress-priority", "5", None)])
+        self.client.get_zone_settings.return_value = zone_settings(ingress_priority=0, egress_priority=0)
+        self.assertEqual([r["kind"] for r in self.public_rules()], ["target"])
+        for value in ("5", True, None):
+            with self.subTest(value=value), self.assertRaises(dbus.FirewalldDBusError):
+                fw._dbus_zone_lines("public", zone_settings(ingress_priority=value))
+
+    def test_a_missing_mandatory_key_falls_back_to_firewall_cmd(self):
+        responses = {"--state": fw.CommandResult(0, "running"),
+                     "--get-default-zone": fw.CommandResult(0, "public"),
+                     "--get-zones": fw.CommandResult(0, "public home"),
+                     "--list-all-zones": fw.CommandResult(
+                         0, "public (default, active)\n  target: default\n  ports: 9999/tcp\n")}
+
+        def run(argv, **_):
+            if "--permanent" in argv:
+                return fw.CommandResult(1)
+            return responses[argv[-1]]
+
+        for key in BASE_SETTINGS:
+            with self.subTest(key=key):
+                self.client.get_zone_settings.return_value = {
+                    name: value for name, value in self.settings.items() if name != key}
+                self.runner = Mock(side_effect=run)
+                result = self.status(privileged=True)
+                self.assertTrue(result["rulesLoaded"])
+                self.assertIn(("port", "9999/tcp"), {(r["kind"], r["target"]) for r in result["rules"]})
+                self.assertNotIn("https", {r["target"] for r in result["rules"]})
+                self.runner.assert_any_call(["/usr/bin/firewall-cmd", "--list-all-zones"], timeout=5)
+
+    def test_permanent_only_unrecognized_entries_are_not_dropped(self):
+        self.client.get_zone_settings.return_value = zone_settings(new_setting="both")
+        permanent = "public\n  new-setting: both\n  new-setting: saved\n"
+        self.runner = Mock(return_value=fw.CommandResult(0, permanent + "home\n"))
+        result = self.status(privileged=True)
+        self.assertEqual([(r["target"], r["runtime"], r["permanent"]) for r in result["permanentRules"]],
+                         [("new-setting: both", True, True), ("new-setting: saved", False, True)])
+        runtime = next(r for r in result["rules"] if r.get("unrecognized"))
+        self.assertEqual((runtime["runtime"], runtime["permanent"]), (True, True))
+
     def test_malformed_dbus_settings_and_zone_names_fall_back(self):
         self.runner.side_effect = lambda argv, **_: fw.CommandResult(252, "not running")
         for settings in (None, zone_settings(services="ssh"), zone_settings(ports=[["80"]]),

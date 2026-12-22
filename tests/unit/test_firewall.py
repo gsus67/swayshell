@@ -183,6 +183,9 @@ class FirewallBridgeTests(unittest.TestCase):
         spec.loader.exec_module(cli)
         result = {"ok": True, "rulesLoaded": True, "rules": [
             {"kind": "rule", "target": "something else", "removable": False, "unrecognized": True},
+        ], "permanentRules": [
+            {"kind": "service", "target": "in-both", "runtime": True},
+            {"kind": "service", "target": "saved-only", "runtime": False},
         ]}
         for language in ("es", "en"):
             with self.subTest(language=language):
@@ -196,6 +199,24 @@ class FirewallBridgeTests(unittest.TestCase):
                 self.assertIn(texts["firewall.rules_incomplete_terminal"], output.getvalue())
                 # The terminal has no such section; only the panel does.
                 self.assertNotIn(texts["firewall.advanced_rules"], output.getvalue())
+                self.assertIn("saved-only · " + texts["firewall.permanent_only"], output.getvalue())
+                self.assertNotIn("in-both", output.getvalue())
+
+    def test_the_terminal_listing_marks_cut_entries(self):
+        spec = importlib.util.spec_from_file_location("firewall_cli", ROOT / "shell/core/firewall_cli.py")
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        result = {"ok": True, "rulesLoaded": True, "rules": [
+            {"kind": "source", "target": "aaa\u2026", "removable": False, "truncated": True},
+        ]}
+        texts = json.loads((ROOT / "i18n/en.json").read_text())
+        output = io.StringIO()
+        with patch.object(cli.os, "geteuid", return_value=1000), patch.object(cli.sys, "stdin"), \
+                patch.object(cli, "detect_binaries", return_value={}), \
+                patch.object(cli, "main", return_value=result), contextlib.redirect_stdout(output):
+            self.assertEqual(cli.terminal_main(["en", "status-auth"]), 0)
+        self.assertIn("aaa\u2026 · " + texts["firewall.truncated"], output.getvalue())
+        self.assertIn(texts["firewall.rules_incomplete_terminal"], output.getvalue())
 
     def test_firewall_view_translations_exist_in_both_languages(self):
         import re
@@ -206,7 +227,7 @@ class FirewallBridgeTests(unittest.TestCase):
         keys.update("firewall.kind_" + name for name in (
             "service", "port", "rich", "rule", "policy", "target", "interface",
             "source", "protocol", "forward-port", "source-port", "icmp-block",
-            "forward", "masquerade", "icmp-block-inversion",
+            "forward", "masquerade", "icmp-block-inversion", "ingress-priority", "egress-priority",
         ))
         for language in ("es", "en"):
             data = json.loads((ROOT / "i18n" / (language + ".json")).read_text())
@@ -806,6 +827,103 @@ class FirewallParsingTests(unittest.TestCase):
         parsed = fw.parse_firewalld_list_all("public\n  services: " + " ".join(names) + "\n")
         self.assertEqual([(r["target"], r["removable"]) for r in parsed["rules"]],
                          [(name, False) for name in names])
+
+    def test_unknown_firewall_cmd_lines_are_shown_and_never_removable(self):
+        parsed = fw.parse_firewalld_list_all(
+            "public (default, active)\n"
+            "  target: default\n"
+            "  new-setting: yes\n"
+            "  masquerade: maybe\n"
+            "  new-list: \n"
+            "\tports: 1/tcp\n"
+            "\tsecond item\n"
+            "  empty-list: \n"
+            "  forward-ports: \n"
+            "\tsomething odd\n"
+            "  a line without colon\n"
+            "  rich rules: \n"
+            "\tnot a rule\n"
+            "Warning: something happened\n"
+        )
+        unknown = [rule for rule in parsed["rules"] if rule.get("unrecognized")]
+        self.assertEqual([rule["target"] for rule in unknown], [
+            "new-setting: yes", "masquerade: maybe", "new-list: ports: 1/tcp", "new-list: second item",
+            "forward-ports: something odd", "a line without colon", "rich rules: not a rule",
+            "Warning: something happened",
+        ])
+        for rule in unknown:
+            self.assertEqual((rule["kind"], rule["removable"], rule["action"]), ("rule", False, ""))
+        self.assertEqual(len({rule["id"] for rule in parsed["rules"]}), len(parsed["rules"]))
+        self.assertEqual((parsed["zone"], parsed["ports"]), ("public", []))
+
+    def test_an_unknown_line_inside_a_zone_listing_stays_with_its_zone(self):
+        sections = fw._firewalld_zone_sections(
+            "public (default, active)\n  target: default\nstray text here\n  services: ssh\n\nhome\n")
+        self.assertEqual(sorted(sections), ["home", "public"])
+        rules = fw._firewalld_zone_rules("public", sections["public"], "/nonexistent")
+        self.assertIn(("rule", "stray text here"), {(r["kind"], r["target"]) for r in rules})
+        self.assertIn(("service", "ssh"), {(r["kind"], r["target"]) for r in rules})
+
+    def test_a_unicode_line_separator_never_starts_a_new_listing_line(self):
+        sections = fw._firewalld_zone_sections(
+            'public\n  rich rules: \n\trule log prefix="a\u2028  services: evil" accept\n')
+        rules = fw._firewalld_zone_rules("public", sections["public"], "/nonexistent")
+        self.assertEqual([r["kind"] for r in rules], ["rich"])
+        status = fw.parse_ufw_status(
+            "Status: active\n--  ------  ----\n22/tcp  ALLOW IN  Anywhere # a\u202823/tcp  ALLOW IN  Anywhere\n")
+        self.assertEqual([r["target"] for r in status["rules"]], ["22/tcp"])
+
+    def test_zone_priorities_are_shown_only_when_they_are_not_the_default(self):
+        parsed = fw.parse_firewalld_list_all("public\n  ingress-priority: -10\n  egress-priority: 5\n")
+        self.assertEqual([(r["kind"], r["target"], r["removable"], r.get("unrecognized"))
+                          for r in parsed["rules"]],
+                         [("ingress-priority", "-10", False, None), ("egress-priority", "5", False, None)])
+        parsed = fw.parse_firewalld_list_all("public\n  ingress-priority: 0\n  egress-priority: high\n")
+        self.assertEqual([(r["target"], r.get("unrecognized")) for r in parsed["rules"]],
+                         [("egress-priority: high", True)])
+
+    def test_zone_descriptions_are_not_rules(self):
+        parsed = fw.parse_firewalld_list_all(
+            "public\n  summary: Public\n  description: For use in public areas.\n  version: 1\n  short: Public\n")
+        self.assertEqual(parsed["rules"], [])
+
+    def test_long_firewalld_values_are_shown_whole_or_marked_as_cut(self):
+        for length, cut in ((500, False), (3000, True)):
+            value = "a" * length
+            text = ("public\n  target: " + value + "\n  interfaces: " + value + "\n  sources: " + value
+                    + "\n  protocols: " + value + "\n  services: " + value + "\n  ports: " + value
+                    + "\n  new-key: " + value + "\n  rich rules: \n\trule " + value + "\n")
+            parsed = fw.parse_firewalld_list_all(text)
+            shown = [parsed["target"], *parsed["interfaces"], *parsed["sources"]]
+            self.assertEqual(len(parsed["rules"]), 7)
+            for rule in parsed["rules"]:
+                with self.subTest(length=length, kind=rule["kind"]):
+                    self.assertEqual(rule.get("truncated", False), cut)
+                    self.assertEqual(rule["target"].endswith("\u2026"), cut)
+                    self.assertFalse(rule["removable"])
+                    if cut:
+                        self.assertEqual(len(rule["target"]), 2048)
+                    else:
+                        self.assertIn(value, rule["target"])
+            self.assertEqual([len(item) for item in shown], [2048 if cut else length] * 3)
+
+    def test_a_long_zone_target_stays_marked_in_the_zone_rules(self):
+        rules = fw._firewalld_zone_rules("public", ["public", "  target: " + "a" * 3000], "/nonexistent")
+        self.assertEqual([(r["kind"], r.get("truncated")) for r in rules], [("target", True)])
+
+    def test_long_ufw_fields_are_shown_whole_or_marked_as_cut(self):
+        for length, cut in ((500, False), (3000, True)):
+            for line in ("a" * length + "  ALLOW IN  Anywhere", "22/tcp  ALLOW IN  " + "a" * length,
+                         "22/tcp  ALLOW IN  Anywhere # " + "a" * length, "a" * length):
+                with self.subTest(length=length, line=line[:30]):
+                    rule, = fw.parse_ufw_status("Status: active\n--  ------  ----\n" + line + "\n")["rules"]
+                    self.assertEqual(rule.get("truncated", False), cut)
+                    fields = (rule["target"], rule["from"], rule.get("comment", ""))
+                    longest = max(fields, key=len)
+                    self.assertEqual(len(longest), 2048 if cut else length)
+                    self.assertEqual(longest.endswith("\u2026"), cut)
+                    if cut:
+                        self.assertFalse(rule["removable"])
 
     def test_unrecognized_ufw_lines_are_shown_and_never_removable(self):
         status = fw.parse_ufw_status(UFW_VERBOSE_SAMPLE + (
