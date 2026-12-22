@@ -382,16 +382,19 @@ Item {
                                 id: accessPoint
 
                                 required property var modelData
-                                // Only a saved profile can be joined from here; there is no password prompt.
+                                // A saved profile connects at once; a new open or WPA personal network opens the form.
                                 readonly property var profile: (panel.network?.wifiProfiles ?? []).find(item => item.name === modelData.ssid) ?? null
-                                readonly property bool joinable: !modelData.active && profile !== null && !panel.network?.busy
+                                readonly property bool supported: profile !== null
+                                    || panel.network?.joinSupported(modelData.ssid, modelData.security) === true
+                                readonly property bool joinable: !modelData.active && supported && !panel.network?.busy
 
                                 objectName: "wifiNetwork"
                                 width: wifiRows.width
                                 // The «Connected» line needs the taller row, as in the network panel.
                                 height: contextLabel !== "" ? Theme.menuDetailHeight : implicitHeight
                                 label: Theme.plainText(modelData.ssid, 80)
-                                contextLabel: modelData.active ? I18n.t("common.connected") : ""
+                                contextLabel: modelData.active ? I18n.t("common.connected")
+                                    : panel.network?.joiningSsid === modelData.ssid ? I18n.t("network.join_connecting") : ""
                                 icon: panel.network?.wifiSignalIcon(modelData.signal) ?? ""
                                 detailIcon: modelData.secured ? Icons.glyph("locked") : ""
                                 caption: false
@@ -412,14 +415,36 @@ Item {
                                 Keys.onSpacePressed: event => { if (!event.isAutoRepeat) connect(); }
 
                                 function connect(): void {
-                                    if (joinable)
+                                    if (!joinable)
+                                        return;
+                                    if (profile !== null)
                                         panel.network?.connectProfile(profile.uuid);
+                                    else
+                                        joinForm.open(modelData.ssid, modelData.security);
                                 }
 
                                 TapHandler { onTapped: accessPoint.connect() }
                             }
                         }
                     }
+                }
+                // Below the list, not in a row of it: a scan rebuilds the rows and would lose what was typed.
+                WifiJoinForm {
+                    id: joinForm
+                    width: parent.width
+                    network: panel.network
+                    onClosed: ssid => wifiList.focusNetwork(ssid)
+                }
+
+                function focusNetwork(ssid: string): void {
+                    for (let index = 0; index < wifiRepeater.count; index++) {
+                        const row = wifiRepeater.itemAt(index);
+                        if (row?.modelData.ssid === ssid) {
+                            row.forceActiveFocus(Qt.TabFocusReason);
+                            return;
+                        }
+                    }
+                    panel.forceActiveFocus();
                 }
             }
 
@@ -737,9 +762,10 @@ Item {
             }
 
             ListRow {
+                objectName: "quickMessage"
                 readonly property string message: panel.brightness?.message
                     || panel.bluetooth?.message || (panel.network?.error && panel.controls.wifiReady
-                        ? I18n.t("quicksettings.wifi_error") : "")
+                        && !joinForm.showsError ? I18n.t("quicksettings.wifi_error") : "")
                 visible: message !== ""
                 width: parent.width
                 label: message

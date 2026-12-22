@@ -44,6 +44,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   se puede escribir la línea del oyente de inactividad, o fallan la recarga o el propio
   oyente, Ajustes y `swayshellctl` lo avisan; si un archivo de fondos ya escrito no se puede
   restaurar, también se avisa.
+- **Red: conectar a una red Wi-Fi nueva (refs #217).** El panel de red y los ajustes
+  rápidos permiten conectar a redes abiertas y WPA/WPA2/WPA3 Personal solo con teclado. La
+  contraseña va a `nmcli` por stdin, nunca en los argumentos, y la guarda NetworkManager; un
+  intento fallido borra el perfil creado, también si vence el plazo o se cierra el servicio
+  antes de conocer su UUID (se crea con un nombre temporal único). `nmcli` se ejecuta con
+  `C.UTF-8` para no alterar los nombres de red con caracteres no ASCII. Ni las redes nuevas
+  ni el hotspot aceptan nombres que empiecen por `-`, que `nmcli` podría leer como una opción.
+- **Teclado: Intro del teclado numérico.** Los botones y las filas que solo respondían a
+  Intro principal responden ya también al del teclado numérico, y las confirmaciones y los
+  botones de energía se activan una sola vez por pulsación.
 - **SELinux: adaptador de avisos de denegaciones (PR 6a, refs #207).** Módulo puro
   `lib/swayshell/selinux_alerts.py` que interpreta la salida de `sealert` y clasifica sus
   sugerencias en seguras, avanzadas o descartadas con un tokenizador cerrado (sin shell),

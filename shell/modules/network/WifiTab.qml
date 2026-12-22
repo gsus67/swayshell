@@ -12,6 +12,12 @@ Column {
     readonly property string uuid: known.some(profile => profile.uuid === selectedUuid)
         ? selectedUuid : known[0]?.uuid || ""
     readonly property bool canConnect: network.available && network.wifiEnabled && !network.busy
+    // Networks in range without a saved profile. `name` is what RefocusRepeater keys its rows by.
+    readonly property var unsaved: network.hasWifi && network.wifiEnabled
+        ? network.networks.filter(ap => !ap.active && !known.some(profile => profile.name === ap.ssid))
+            .map(ap => Object.assign({name: ap.ssid}, ap))
+        : []
+    readonly property bool showsJoinError: joinForm.showsError
     spacing: Theme.menuRowSpacing
 
     Text {
@@ -54,6 +60,7 @@ Column {
                 Accessible.checked: wifi.uuid === saved.modelData.uuid
                 Accessible.onPressAction: wifi.selectedUuid = saved.modelData.uuid
                 Keys.onReturnPressed: wifi.selectedUuid = saved.modelData.uuid
+                Keys.onEnterPressed: wifi.selectedUuid = saved.modelData.uuid
                 Keys.onSpacePressed: wifi.selectedUuid = saved.modelData.uuid
 
                 Rectangle {
@@ -103,5 +110,76 @@ Column {
         visible: wifi.network.hasWifi
         network: wifi.network
         uuid: wifi.uuid
+    }
+
+    Text {
+        width: parent.width
+        visible: wifi.unsaved.length > 0
+        text: I18n.t("network.available_networks")
+        textFormat: Text.PlainText
+        color: Theme.muted
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.labelFontSize
+        font.capitalization: Font.AllUppercase
+    }
+
+    // Outside the list: a scan rebuilds its rows and would lose what was typed.
+    WifiJoinForm {
+        id: joinForm
+        width: parent.width
+        network: wifi.network
+        onClosed: ssid => wifi.focusNetwork(ssid)
+    }
+
+    RefocusRepeater {
+        id: found
+        model: wifi.unsaved
+        onRebuilt: (lost, reason) => {
+            if (lost && !joinForm.focusInside())
+                wifi.focusNetwork("");
+        }
+        ListRow {
+            id: nearby
+
+            required property var modelData
+            readonly property bool supported: wifi.network.joinSupported(modelData.ssid, modelData.security)
+
+            objectName: "newNetwork"
+            width: wifi.width
+            height: contextLabel !== "" ? Theme.menuDetailHeight : implicitHeight
+            label: Theme.plainText(modelData.ssid, 80)
+            contextLabel: wifi.network.joiningSsid === modelData.ssid ? I18n.t("network.join_connecting")
+                : supported ? "" : I18n.t("network.join_unsupported")
+            icon: wifi.network.wifiSignalIcon(modelData.signal)
+            detailIcon: modelData.secured ? Icons.glyph("locked") : ""
+            caption: false
+            activeFocusOnTab: true
+            actionable: supported
+            focusHighlight: true
+            Accessible.role: supported ? Accessible.Button : Accessible.StaticText
+            Accessible.name: label
+            Accessible.onPressAction: choose()
+            // Holding the key down must not go on into the form and connect.
+            Keys.onReturnPressed: event => { if (!event.isAutoRepeat) choose(); }
+            Keys.onEnterPressed: event => { if (!event.isAutoRepeat) choose(); }
+            Keys.onSpacePressed: event => { if (!event.isAutoRepeat) choose(); }
+
+            function choose(): void {
+                if (supported)
+                    joinForm.open(modelData.ssid, modelData.security);
+            }
+
+            TapHandler { onTapped: nearby.choose() }
+        }
+    }
+
+    // The row of that network, or the first one; the tab itself when the list is empty.
+    function focusNetwork(ssid: string): void {
+        let target = found.itemAt(0);
+        for (let index = 0; index < found.count; index++) {
+            if (found.itemAt(index)?.modelData.ssid === ssid)
+                target = found.itemAt(index);
+        }
+        (target ?? wifi).forceActiveFocus(Qt.TabFocusReason);
     }
 }

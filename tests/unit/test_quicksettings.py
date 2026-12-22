@@ -933,6 +933,12 @@ ShellRoot {
         function refresh(scan) { root.record("refresh:" + scan); }
         function connectProfile(uuid) { root.record("connect:" + uuid); }
         function wifiSignalIcon(signal) { return "S"; }
+        property string errorKey: ""
+        property string joiningSsid: ""
+        signal joinFinished(string ssid, bool ok, string key)
+        function joinSupported(ssid, security) { return security === "" || security === "WPA2"; }
+        function joinReady(ssid, security, password) { return security === "" ? password === "" : password.length >= 8; }
+        function joinNetwork(ssid, security, password) { root.record("join:" + ssid); joiningSsid = ssid; return true; }
     }
     QtObject {
         id: bluetooth
@@ -1122,9 +1128,9 @@ ShellRoot {
     function checkLists() {
         network.networks = [
             {ssid: "Casa", signal: 80, secured: true, active: true},
-            {ssid: "Vecino", signal: 60, secured: true, active: false},
+            {ssid: "Vecino", signal: 60, secured: true, active: false, security: "WPA2 802.1X"},
             {ssid: "Cafe", signal: 50, secured: false, active: false},
-            {ssid: "Hotel", signal: 40, secured: false, active: false},
+            {ssid: "Hotel", signal: 40, secured: true, active: false, security: "WPA2"},
             {ssid: "Bar", signal: 30, secured: false, active: false},
         ];
         network.wifiProfiles = [{name: "Casa", uuid: "u-casa"}, {name: "Cafe", uuid: "u-cafe"}];
@@ -1142,8 +1148,9 @@ ShellRoot {
 
         const rows = findAll(wifiList, "wifiNetwork");
         require(rows.length === 5 && rows[0].label === "Casa" && rows[1].label === "Vecino", "filas Wi-Fi: " + rows.length);
-        // Only a saved profile that is not already active can be joined.
-        require(!rows[0].joinable && !rows[1].joinable && rows[2].joinable && !rows[3].joinable, "filas unibles");
+        // A saved profile that is not active, or a new open or WPA personal network, can be joined.
+        require(!rows[0].joinable && !rows[1].joinable && rows[2].joinable && rows[3].joinable
+            && !rows[4].joinable, "filas unibles");
         // The «Connected» line takes the taller row; the others keep their own height.
         require(rows[0].height === Theme.menuDetailHeight && rows[1].height === rows[1].implicitHeight
             && rows[0].height > rows[1].height, "alto de las filas Wi-Fi: " + rows[0].height + " " + rows[1].height);
@@ -1153,8 +1160,9 @@ ShellRoot {
         const before = calls.length;
         rows[0].connect();
         rows[1].connect();
-        rows[3].connect();
-        require(calls.length === before, "conecta sin perfil guardado o ya activa: " + calls);
+        rows[4].connect();
+        require(calls.length === before, "conecta sin perfil compatible o ya activa: " + calls);
+        checkJoinForm(rows[3]);
         rows[2].connect();
         require(calls.length === before + 1 && calls[before] === "connect:u-cafe", "conexión al perfil: " + calls);
         find(panel.item, "wifiRefresh").clicked();
@@ -1179,6 +1187,42 @@ ShellRoot {
             "dispositivo ocupado actúa: " + calls);
         bluetooth.busy = false;
         checkRevealStaysInside();
+    }
+    // A new network asks for its password under the list; Escape gives the keyboard back to its row.
+    function checkJoinForm(row) {
+        const before = calls.length;
+        const field = find(panel.item, "wifiJoinPassword");
+        require(!field.visible, "formulario abierto sin pedirlo");
+        row.forceActiveFocus();
+        keys.keyClick(Qt.Key_Return);
+        require(field.visible && field.textInput.activeFocus && calls.length === before, "no pide la contraseña");
+        for (let index = 0; index < 8; index++)
+            keys.keyClick(Qt.Key_A);
+        network.errorKey = "network.join_wrong_password";
+        network.joinFinished("Hotel", false, network.errorKey);
+        const notice = find(panel.item, "quickMessage");
+        network.error = "x";
+        require(notice.message === "", "error duplicado: " + notice.message);
+        keys.keyClick(Qt.Key_Escape);
+        require(!field.visible && row.activeFocus && calls.length === before, "Escape no vuelve a la fila");
+        require(notice.message === I18n.t("quicksettings.wifi_error"), "el error se pierde sin formulario");
+        network.error = "";
+        network.errorKey = "";
+        row.connect();
+        for (let index = 0; index < 8; index++)
+            keys.keyClick(Qt.Key_A);
+        keys.keyClick(Qt.Key_Return);
+        require(calls.length === before + 1 && calls[before] === "join:Hotel", "no conecta la red nueva: " + calls);
+        require(row.contextLabel === I18n.t("network.join_connecting"), "sin aviso de conexión");
+        keys.keyClick(Qt.Key_Escape);
+        network.joiningSsid = "";
+        calls.splice(before, 1);
+        // The later checks start from unscrolled lists.
+        panel.item.forceActiveFocus();
+        let outer = find(panel.item, "wifiScroll");
+        outer.contentY = 0;
+        for (outer = outer.parent; outer.contentY === undefined; outer = outer.parent) {}
+        outer.contentY = 0;
     }
     // The panel only scrolls what it owns: a control outside its contents, in a Flickable of its own, is left alone.
     function checkRevealStaysInside() {

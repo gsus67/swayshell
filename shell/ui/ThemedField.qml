@@ -40,6 +40,8 @@ Rectangle {
         clip: true
         maximumLength: field.maximumLength
         text: field.text
+        // A field is reached with Tab, not only with the pointer.
+        activeFocusOnTab: true
         Accessible.name: Theme.plainText(field.placeholder, 64)
         echoMode: field.password && !field.revealed ? TextInput.Password : TextInput.Normal
         selectByMouse: !field.password

@@ -402,16 +402,21 @@ function validPassphrase(value) {
     return typeof value === "string" && value.length >= 8 && value.length <= 63 && /^[\x20-\x7e]+$/.test(value);
 }
 
+// UTF-8 length of a string without control characters; -1 for anything else.
+function textBytes(value) {
+    if (typeof value !== "string" || /[\x00-\x1f\x7f]/.test(value))
+        return -1;
+    try {
+        return encodeURIComponent(value).replace(/%[0-9A-F]{2}/g, "x").length;
+    } catch (error) {
+        return -1;
+    }
+}
+
 // SSID: 1..32 UTF-8 bytes, no control characters.
 function validSsid(value) {
-    if (typeof value !== "string" || /[\x00-\x1f\x7f]/.test(value))
-        return false;
-    try {
-        const bytes = encodeURIComponent(value).replace(/%[0-9A-F]{2}/g, "x").length;
-        return bytes >= 1 && bytes <= 32;
-    } catch (error) {
-        return false;
-    }
+    const bytes = textBytes(value);
+    return bytes >= 1 && bytes <= 32;
 }
 
 // Kernel interface names: 1..15 chars, never starting with '-' (it would read as an nmcli option).
@@ -419,9 +424,10 @@ function validIfname(value) {
     return typeof value === "string" && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$/.test(value);
 }
 
-// The add step creates an in-memory profile with no stored PSK.
+// The add step creates an in-memory profile with no stored PSK. As with the interface name, a
+// network name starting with '-' could read as an nmcli option.
 function hotspotPlan(ifname, ssid, password) {
-    if (!validIfname(ifname) || !validSsid(ssid) || !validPassphrase(password))
+    if (!validIfname(ifname) || !validSsid(ssid) || ssid[0] === "-" || !validPassphrase(password))
         return [];
     return [["connection", "add", "save", "no", "type", "wifi", "ifname", ifname, "con-name", HOTSPOT_NAME,
              "ssid", ssid, "mode", "ap", "autoconnect", "no", "ipv4.method", "shared", "ipv6.method", "disabled",
@@ -439,15 +445,21 @@ function hotspotActivateArgs(uuid) {
     return validUuid(uuid) ? connectionArgs(uuid).concat(["passwd-file", "/dev/stdin"]) : [];
 }
 
-function hotspotStdin(password) {
+function pskLine(secret) {
     // passwd-file strips unescaped edge spaces and decodes backslash escapes.
-    return validPassphrase(password)
-        ? "802-11-wireless-security.psk:" + password.replace(/[\\ ]/g, ch => ch === " " ? "\\040" : "\\\\") + "\n"
-        : "";
+    return "802-11-wireless-security.psk:" + secret.replace(/[\\ ]/g, ch => ch === " " ? "\\040" : "\\\\") + "\n";
+}
+
+function hotspotStdin(password) {
+    return validPassphrase(password) ? pskLine(password) : "";
+}
+
+function deleteArgs(uuid) {
+    return validUuid(uuid) ? ["connection", "delete", "uuid", uuid] : [];
 }
 
 function hotspotStopArgs(uuid) {
-    return validUuid(uuid) ? ["connection", "delete", "uuid", uuid] : [];
+    return deleteArgs(uuid);
 }
 
 function hotspotActivationPath(text) {
@@ -482,4 +494,86 @@ function qrArgs(ssid, password) {
 // Clipboard copy is marked sensitive so clipboard managers skip the entry.
 function copyArgs(password) {
     return validPassphrase(password) ? ["/usr/bin/wl-copy", "--sensitive"] : [];
+}
+
+// A new network can be joined when it is open or WPA personal. Enterprise, WEP and OWE
+// need settings this module does not offer. Returns "open", "wpa-psk", "sae" or "".
+function joinKind(security) {
+    if (typeof security !== "string")
+        return "";
+    if (security === "")
+        return "open";
+    const types = security.split(" ");
+    if (types.includes("802.1X") || types.includes("WEP"))
+        return "";
+    if (types.includes("WPA1") || types.includes("WPA2"))
+        return "wpa-psk";
+    return types.includes("WPA3") ? "sae" : "";
+}
+
+// WPA2 takes 8..63 bytes or a 64-digit hex key; WPA3 (SAE) takes any non-empty password.
+function validJoinSecret(kind, value) {
+    const bytes = textBytes(value);
+    if (kind === "open")
+        return value === "";
+    if (kind === "wpa-psk")
+        return (bytes >= 8 && bytes <= 63) || (bytes === 64 && /^[0-9a-fA-F]{64}$/.test(value));
+    return kind === "sae" && bytes >= 1 && bytes <= 128;
+}
+
+// The SSID is chosen by whoever runs the access point. One that starts with "-" is refused:
+// nmcli can read it as one of its own options (--ask) even where a value is expected.
+function canJoin(ssid, security) {
+    return validSsid(ssid) && ssid !== HOTSPOT_NAME && ssid[0] !== "-" && joinKind(security) !== "";
+}
+
+// A profile being created carries a unique temporary name, chosen before nmcli runs, so that it
+// can be deleted even when its UUID never arrives (deadline, killed process, service destroyed).
+var JOIN_NAME_PREFIX = "swayshell-join-";
+
+function joinName() {
+    let suffix = "";
+    while (suffix.length < 16)
+        suffix += Math.floor(Math.random() * 16).toString(16);
+    return JOIN_NAME_PREFIX + suffix;
+}
+
+function validJoinName(name) {
+    return typeof name === "string" && name.startsWith(JOIN_NAME_PREFIX)
+        && /^[0-9a-f]{16}$/.test(name.slice(JOIN_NAME_PREFIX.length));
+}
+
+function deleteJoinArgs(name) {
+    return validJoinName(name) ? ["connection", "delete", "id", name] : [];
+}
+
+// Profile for a new network. The password is never part of argv: it goes to stdin on activation.
+// Autoconnect stays off, and the name stays temporary, until the first activation has worked.
+function joinPlan(ssid, security, password, name) {
+    const kind = joinKind(security);
+    if (!canJoin(ssid, security) || !validJoinSecret(kind, password) || !validJoinName(name))
+        return [];
+    const args = ["connection", "add", "type", "wifi", "ifname", "*", "con-name", name, "ssid", ssid,
+                  "autoconnect", "no"];
+    return kind === "open" ? args : args.concat(["802-11-wireless-security.key-mgmt", kind]);
+}
+
+function addedUuid(text) {
+    // The name is the SSID and may contain quotes or parentheses; the UUID is the last group.
+    const match = /^Connection '.*' \(([0-9a-f-]+)\) successfully added\.$/m.exec(text);
+    return match && validUuid(match[1]) ? match[1] : "";
+}
+
+function joinActivateArgs(uuid, kind) {
+    return kind === "open" ? connectionArgs(uuid) : hotspotActivateArgs(uuid);
+}
+
+function joinStdin(kind, password) {
+    return kind !== "open" && validJoinSecret(kind, password) ? pskLine(password) : "";
+}
+
+// The profile takes the network's name and connects automatically from now on.
+function joinAutoconnectArgs(uuid, ssid) {
+    return validUuid(uuid) && validSsid(ssid) && ssid[0] !== "-"
+        ? ["connection", "modify", "uuid", uuid, "connection.id", ssid, "connection.autoconnect", "yes"] : [];
 }

@@ -803,6 +803,105 @@ ShellRoot {
             self.assertEqual(result.returncode, 0, output)
             self.assertIn("POWER_PASSED", output)
 
+    @unittest.skipUnless(QS, "quickshell requerido para probar el teclado de los botones")
+    def test_buttons_activate_exactly_once_with_space_return_and_keypad_enter(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            for name in ("i18n", "themes"):
+                (base / name).symlink_to(ROOT / name, target_is_directory=True)
+            root = base / "shell"
+            root.mkdir()
+            for name in ("core", "ui"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            (root / "shell.qml").write_text('''
+import QtQuick
+import QtTest
+import Quickshell
+import qs.core
+import qs.ui
+
+ShellRoot {
+    id: probe
+    property var hits: ({})
+    function hit(name) { hits[name] = (hits[name] || 0) + 1; }
+
+    Window {
+        visible: true
+        width: 400
+        height: 300
+        TestEvent { id: keys }
+        Column {
+            IconButton { id: plain; label: "plain"; onClicked: probe.hit("plain") }
+            IconButton { id: disabled; label: "disabled"; interactive: false; onClicked: probe.hit("disabled") }
+            // As systemmenu: its own keypad Enter.
+            IconButton {
+                id: ownEnter
+                label: "enter"
+                onClicked: probe.hit("enter")
+                Keys.onEnterPressed: event => { if (!event.isAutoRepeat) clicked(); }
+            }
+            // As power: its own handler for the three keys.
+            IconButton {
+                id: ownAll
+                label: "all"
+                onClicked: probe.hit("all")
+                function activate() { ownAll.clicked(); }
+                Keys.onReturnPressed: activate()
+                Keys.onEnterPressed: activate()
+                Keys.onSpacePressed: activate()
+            }
+            // As tasks and tray: an extra `pressed` handler for another shortcut.
+            IconButton {
+                id: extra
+                label: "extra"
+                onClicked: probe.hit("extra")
+                Keys.onPressed: event => { if (event.key === Qt.Key_F10) event.accepted = true; }
+            }
+            ConfirmationButtons {
+                id: confirmation
+                canConfirm: true
+                onCanceled: probe.hit("cancel")
+                onConfirmed: probe.hit("confirm")
+            }
+        }
+    }
+
+    Timer {
+        running: true
+        interval: 100
+        onTriggered: {
+            confirmation.active = true;
+            const result = {};
+            for (const key of [Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter]) {
+                probe.hits = {};
+                for (const button of [plain, disabled, ownEnter, ownAll, extra, confirmation.focusedButton]) {
+                    button.forceActiveFocus();
+                    keys.keyClick(key, Qt.NoModifier, 0);
+                }
+                result[key === Qt.Key_Space ? "space" : key === Qt.Key_Return ? "return" : "enter"] = probe.hits;
+            }
+            console.log("RESULT " + JSON.stringify(result));
+            Qt.quit();
+        }
+    }
+}
+''', encoding="utf-8")
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
+                text=True, capture_output=True, timeout=15,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop"):
+                self.assertNotIn(error, output)
+            payload = next(line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line)
+            once = {"plain": 1, "enter": 1, "all": 1, "extra": 1, "cancel": 1}
+            self.assertEqual(json.loads(payload), {"space": once, "return": once, "enter": once})
+
     def test_hardware_icons_are_distinct_in_both_tables(self):
         source = (ROOT / "shell/core/Icons.qml").read_text(encoding="utf-8")
         tables = {}

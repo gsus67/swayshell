@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -373,6 +374,8 @@ class NetworkPanelModelTests(unittest.TestCase):
             ("wlan0", "ñ" * 17, "12345678"),             # 34 UTF-8 bytes
             ("wlan0", "bad\tname", "12345678"),          # control character in SSID
             ("wlan0", "bad\ud800name", "12345678"),      # unpaired UTF-16 surrogate
+            ("wlan0", "--ask", "12345678"),              # nmcli would read it as an option
+            ("wlan0", "-net", "12345678"),
             ("wlan0;x", "net", "12345678"),              # interface not plain
             ("-wlan", "net", "12345678"),
             ("", "net", "12345678"),
@@ -490,6 +493,83 @@ class NetworkServiceTests(unittest.TestCase):
             self.assertEqual((root / "calls").read_text().splitlines(),
                              ["read", "modify", "client-up", "modify", "reapply", "add", "activate",
                               "qr-failure", "qr", "copy", "delete"])
+
+    def test_joining_a_new_network_by_keyboard_sends_the_password_only_on_stdin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (base / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            root = base / "shell"
+            root.mkdir()
+            for name in ("core", "ui", "modules"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            executable = root / "nmcli"
+            executable.write_text("#!/usr/bin/python3\n" + JOIN_PROCESS)
+            executable.chmod(0o700)
+            source = (ROOT / "shell/core/NetworkService.qml").read_text()
+            source = source.replace('"/usr/bin/nmcli"', json.dumps(str(executable)))
+            (root / "NetworkModel.js").write_text((ROOT / "shell/core/NetworkModel.js").read_text())
+            (root / "TestNetwork.qml").write_text("import qs.core\n" + source)
+            (root / "shell.qml").write_text(JOIN_PROBE)
+            environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                           "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
+            environment.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
+                capture_output=True, text=True, timeout=20,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                self.assertNotIn(error, output)
+            argv = (root / "argv").read_text()
+            for password in ("bad pass1", "good pass1"):
+                self.assertNotIn(password, output)
+                self.assertNotIn(password, argv)
+            self.assertEqual((root / "calls").read_text().splitlines(),
+                             ["add", "wrong-password", "delete", "add", "up", "autoconnect",
+                              "add", "up", "autoconnect"])
+
+    def test_a_profile_added_past_the_deadline_or_by_a_destroyed_service_is_deleted(self):
+        # The fake creates the profile and then never answers: no UUID ever reaches the service.
+        for name, probe in [("deadline", JOIN_DEADLINE_PROBE), ("destroyed", JOIN_DESTROY_PROBE)]:
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory)
+                (base / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+                (base / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+                root = base / "shell"
+                root.mkdir()
+                (root / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+                executable = root / "nmcli"
+                executable.write_text("#!/usr/bin/python3\n" + JOIN_PROCESS)
+                executable.chmod(0o700)
+                (root / "hang-add").touch()
+                source = (ROOT / "shell/core/NetworkService.qml").read_text()
+                source = source.replace('"/usr/bin/nmcli"', json.dumps(str(executable)))
+                # Only the add call gets a short deadline; the others keep the real one.
+                self.assertIn("slow ? 35000 : 15000", source)
+                source = source.replace("slow ? 35000 : 15000", 'kind === "joinAdd" ? 3000 : 15000')
+                (root / "NetworkModel.js").write_text((ROOT / "shell/core/NetworkModel.js").read_text())
+                (root / "TestNetwork.qml").write_text("import qs.core\n" + source)
+                (root / "shell.qml").write_text(probe)
+                environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                               "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory,
+                               "XDG_CACHE_HOME": directory}
+                environment.pop("WAYLAND_DISPLAY", None)
+                result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+                    [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
+                    capture_output=True, text=True, timeout=15,
+                )
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 0, output)
+                for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                    self.assertNotIn(error, output)
+                # A detached delete may outlive the shell by a moment.
+                deadline = time.monotonic() + 5
+                while len((root / "calls").read_text().splitlines()) < 2 and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertEqual((root / "calls").read_text().splitlines(), ["add", "delete"])
+                self.assertEqual(json.loads((root / "profiles.json").read_text()), {})
 
     def test_ipv4_saved_updates_form_immediately_and_errors_recover(self):
         fail_uuid = "11111111-2222-3333-4444-555555555555"
@@ -877,6 +957,261 @@ ShellRoot {
             step++;
         }
     }
+}
+"""
+
+JOIN_PROCESS = r"""
+from pathlib import Path
+import json
+import sys
+import time
+
+root = Path(sys.argv[0]).parent
+store = root / "profiles.json"
+profiles = json.loads(store.read_text()) if store.exists() else {}
+with (root / "argv").open("a") as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+args = sys.argv[1:]
+# The shared process prefixes its global options; a detached cleanup runs the bare command.
+if args[:1] == ["--terse"]:
+    args = args[7:]
+
+def called(action):
+    with (root / "calls").open("a") as log:
+        print(action, file=log)
+
+def save():
+    store.write_text(json.dumps(profiles))
+
+if args == ["--fields", "STATE", "general", "status"]:
+    print("connected")
+elif args == ["radio", "wifi"]:
+    print("enabled")
+elif args[-2:] == ["device", "status"]:
+    print("wlan0:wifi:disconnected:--")
+elif args == ["--fields", "NAME,UUID,TYPE", "connection", "show"]:
+    for uuid, name in profiles.items():
+        print(f"{name}:{uuid}:802-11-wireless")
+elif args[-3:] == ["connection", "show", "--active"]:
+    pass
+elif args[2:5] == ["device", "wifi", "list"]:
+    print("no:Casa ñ:80:WPA2\nno:Libre:60:--\nno:Empresa:50:WPA2 802.1X\nno:--ask:40:--")
+elif args[:2] == ["connection", "add"]:
+    name = args[args.index("con-name") + 1]
+    assert name.startswith("swayshell-join-")
+    (root / "ssid").write_text(args[args.index("ssid") + 1])
+    attempts = root / "attempts"
+    number = int(attempts.read_text()) + 1 if attempts.exists() else 1
+    attempts.write_text(str(number))
+    uuid = f"{number:08d}-1111-2222-3333-444444444444"
+    profiles[uuid] = name
+    save()
+    called("add")
+    if (root / "hang-add").exists():
+        # Created, but the UUID is never reported.
+        print("created", flush=True)
+        time.sleep(10)
+        sys.exit(1)
+    print(f"Connection '{name}' ({uuid}) successfully added.")
+elif args[:2] == ["--fields", "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.ignore-auto-dns"]:
+    assert args[2:5] == ["connection", "show", "uuid"] and args[5] in profiles
+    print("ipv4.method:auto\nipv4.addresses:\nipv4.gateway:\nipv4.dns:\nipv4.ignore-auto-dns:no")
+elif args[:3] == ["connection", "delete", "id"]:
+    found = [uuid for uuid, name in profiles.items() if name == args[3]]
+    if not found:
+        sys.exit(10)
+    for uuid in found:
+        del profiles[uuid]
+    save()
+    called("delete")
+elif args[:3] == ["connection", "up", "uuid"]:
+    assert args[3] in profiles
+    if args[4:]:
+        assert args[4:] == ["passwd-file", "/dev/stdin"]
+        if sys.stdin.read() != "802-11-wireless-security.psk:good\\040pass1\n":
+            called("wrong-password")
+            sys.exit(4)
+    called("up")
+elif args[:3] == ["connection", "modify", "uuid"]:
+    ssid = (root / "ssid").read_text()
+    assert profiles[args[3]].startswith("swayshell-join-")
+    assert args[4:] == ["connection.id", ssid, "connection.autoconnect", "yes"]
+    profiles[args[3]] = ssid
+    save()
+    called("autoconnect")
+elif args[:3] == ["connection", "delete", "uuid"]:
+    del profiles[args[3]]
+    save()
+    called("delete")
+else:
+    raise AssertionError(args)
+"""
+
+JOIN_PROBE = """
+import QtQuick
+import QtTest
+import Quickshell
+import qs.ui
+import qs.modules.network as Network
+
+ShellRoot {
+    TestNetwork { id: service; moduleEnabled: true }
+    Window {
+        visible: true
+        width: 420
+        height: 900
+        TestEvent { id: events }
+        Network.WifiTab { id: tab; width: 420; network: service }
+    }
+    function findAll(item, name, found) {
+        if (item.objectName === name) found.push(item);
+        for (const child of item.children || []) findAll(child, name, found);
+        return found;
+    }
+    function one(name) { return findAll(tab, name, [])[0]; }
+    function row(ssid) { return findAll(tab, "newNetwork", []).find(item => item.modelData.ssid === ssid); }
+    function require(condition, message) {
+        if (condition) return;
+        console.error("Join probe:", message);
+        Qt.exit(1);
+        throw new Error(message);
+    }
+    function press(key) { events.keyClick(key, Qt.NoModifier, 0); }
+    function type(text) {
+        for (const character of text) events.keyClickChar(character, Qt.NoModifier, 0);
+    }
+    Timer {
+        running: true
+        repeat: true
+        interval: 40
+        property int step: 0
+        property int waitTicks: 0
+
+        onTriggered: {
+            if (++waitTicks > 250) {
+                console.error("Join probe timed out at step", step, service.task, service.errorKey);
+                Qt.exit(1);
+                return;
+            }
+            if (service.busy || service.joining || !service.available) return;
+            switch (step) {
+            case 0: {
+                if (!row("Casa ñ")) return;
+                require(row("Casa ñ").supported && row("Libre").supported, "open and WPA2 are offered");
+                require(!row("Empresa").supported && !row("--ask").supported, "unsupported networks");
+                row("Empresa").forceActiveFocus();
+                press(Qt.Key_Return);
+                require(!one("wifiJoinPassword").visible, "enterprise opens no form");
+                row("Casa ñ").forceActiveFocus();
+                press(Qt.Key_Return);
+                const input = one("wifiJoinPassword").textInput;
+                require(input.activeFocus && input.echoMode === TextInput.Password, "focus on the hidden password");
+                press(Qt.Key_Return);
+                require(!service.joining, "an empty password is not sent");
+                type("bad pass1");
+                press(Qt.Key_Return);
+                require(service.joiningSsid === "Casa ñ" && input.text === "", "joining, field cleared");
+                break;
+            }
+            case 1: {
+                const input = one("wifiJoinPassword").textInput;
+                require(service.errorKey === "network.join_wrong_password" && tab.showsJoinError, "wrong password");
+                require(service.wifiProfiles.length === 0, "no broken profile is left");
+                require(input.activeFocus && input.text === "", "the password can be typed again");
+                type("good pass1");
+                press(Qt.Key_Enter);
+                require(service.joiningSsid === "Casa ñ", "second attempt");
+                break;
+            }
+            case 2:
+                // The IPv4 form reads the saved profile: judge errorKey once that read is done.
+                if (row("Casa ñ") || service.needsIpv4(tab.uuid)) return;
+                require(service.wifiProfiles.length === 1 && service.errorKey === "", "saved after connecting");
+                require(!one("wifiJoinPassword").visible, "the form closes");
+                require(row("Libre"), "the other network stays");
+                row("Libre").forceActiveFocus();
+                press(Qt.Key_Space);
+                require(one("wifiJoinConnect").activeFocus && !service.joining, "an open network asks first");
+                press(Qt.Key_Escape);
+                require(!one("wifiJoinConnect").visible && row("Libre").activeFocus, "Escape goes back to the row");
+                press(Qt.Key_Return);
+                press(Qt.Key_Tab);
+                require(one("wifiJoinCancel").activeFocus, "Tab reaches Cancel");
+                press(Qt.Key_Enter);
+                require(!one("wifiJoinCancel").visible && row("Libre").activeFocus && !service.joining, "cancel");
+                press(Qt.Key_Return);
+                press(Qt.Key_Return);
+                require(service.joiningSsid === "Libre", "open network joins");
+                break;
+            case 3:
+                if (row("Libre") || service.needsIpv4(tab.uuid)) return;
+                require(service.wifiProfiles.length === 2 && service.errorKey === "", "open network saved");
+                Qt.quit();
+                break;
+            }
+            step++;
+            waitTicks = 0;
+        }
+    }
+}
+"""
+
+JOIN_DEADLINE_PROBE = """
+import QtQuick
+import Quickshell
+
+ShellRoot {
+    id: probe
+    property bool started: false
+    TestNetwork {
+        id: service
+        moduleEnabled: true
+        onJoinFinished: (ssid, ok, key) => {
+            if (ssid === "Libre" && !ok && key === "network.join_save_failed") Qt.quit();
+            else { console.error("Join probe:", ssid, ok, key); Qt.exit(1); }
+        }
+    }
+    Timer {
+        running: true
+        repeat: true
+        interval: 40
+        onTriggered: {
+            if (!probe.started && service.available && !service.busy)
+                probe.started = service.joinNetwork("Libre", "", "");
+        }
+    }
+    Timer { running: true; interval: 9000; onTriggered: { console.error("Join probe timed out"); Qt.exit(1); } }
+}
+"""
+
+JOIN_DESTROY_PROBE = """
+import QtQuick
+import Quickshell
+
+ShellRoot {
+    id: probe
+    property bool started: false
+    Loader {
+        id: loader
+        sourceComponent: Component { TestNetwork { moduleEnabled: true } }
+    }
+    Timer {
+        running: true
+        repeat: true
+        interval: 40
+        onTriggered: {
+            const service = loader.item;
+            if (!service) return;
+            if (!probe.started && service.available && !service.busy)
+                probe.started = service.joinNetwork("Libre", "", "");
+            else if (probe.started && service.output.includes("created")) {
+                loader.active = false;
+                quit.start();
+            }
+        }
+    }
+    Timer { id: quit; interval: 500; onTriggered: Qt.quit() }
+    Timer { running: true; interval: 9000; onTriggered: { console.error("Join probe timed out"); Qt.exit(1); } }
 }
 """
 

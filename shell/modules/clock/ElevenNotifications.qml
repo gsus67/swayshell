@@ -270,6 +270,7 @@ Column {
                                 onActiveFocusChanged: if (activeFocus) list.reveal(row)
                                 Keys.onSpacePressed: center.toggleGroup(row.app, header)
                                 Keys.onReturnPressed: center.toggleGroup(row.app, header)
+                                Keys.onEnterPressed: center.toggleGroup(row.app, header)
 
                                 HoverHandler {
                                     id: headerHover

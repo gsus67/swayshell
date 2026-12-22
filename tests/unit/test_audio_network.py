@@ -125,6 +125,86 @@ class ModelTests(unittest.TestCase):
             with self.subTest(row=row):
                 self.assertEqual(self.network("networks", row), [])
 
+    def test_join_covers_open_and_wpa_personal_only(self):
+        for security, expected in [("", "open"), ("WPA2", "wpa-psk"), ("WPA1", "wpa-psk"),
+                                   ("WPA1 WPA2", "wpa-psk"), ("WPA2 WPA3", "wpa-psk"), ("WPA3", "sae"),
+                                   ("802.1X", ""), ("WPA2 802.1X", ""), ("WPA3 802.1X", ""), ("WEP", ""),
+                                   ("OWE", ""), ("OWE-TM", ""), (None, "")]:
+            with self.subTest(security=security):
+                self.assertEqual(self.network("joinKind", security), expected)
+
+    def test_join_passwords_are_checked_per_security_type(self):
+        for kind, value, expected in [
+                ("open", "", True), ("open", "x", False),
+                ("wpa-psk", "", False), ("wpa-psk", "1234567", False), ("wpa-psk", "12345678", True),
+                ("wpa-psk", "a" * 63, True), ("wpa-psk", "g" * 64, False), ("wpa-psk", "0aF1" * 16, True),
+                ("wpa-psk", "a" * 65, False), ("wpa-psk", "ñ" * 4, True), ("wpa-psk", "ñ" * 32, False),
+                ("wpa-psk", "12345678\n", False), ("wpa-psk", "12345678\x00", False),
+                ("sae", "", False), ("sae", "x", True), ("sae", "a" * 128, True), ("sae", "a" * 129, False),
+                ("sae", "a\nb", False), ("", "", False), ("", "12345678", False)]:
+            with self.subTest(kind=kind, value=value):
+                self.assertEqual(self.network("validJoinSecret", kind, value), expected)
+
+    def test_join_plan_keeps_the_password_out_of_the_arguments(self):
+        secret = "sample pass\\word"
+        line = "802-11-wireless-security.psk:sample\\040pass\\\\word\n"
+        name = "swayshell-join-0123456789abcdef"
+        base = ["connection", "add", "type", "wifi", "ifname", "*", "con-name", name, "ssid", "Cafe",
+                "autoconnect", "no"]
+        uuid = "aabbccdd-1111-2222-3333-444444444444"
+        up = ["connection", "up", "uuid", uuid]
+        for security, kind in [("WPA2", "wpa-psk"), ("WPA3", "sae")]:
+            with self.subTest(security=security):
+                self.assertEqual(self.network("joinPlan", "Cafe", security, secret, name),
+                                 base + ["802-11-wireless-security.key-mgmt", kind])
+                self.assertEqual(self.network("joinStdin", kind, secret), line)
+                self.assertEqual(self.network("joinActivateArgs", uuid, kind), up + ["passwd-file", "/dev/stdin"])
+        self.assertEqual(self.network("joinPlan", "Cafe", "", "", name), base)
+        self.assertEqual(self.network("joinStdin", "open", ""), "")
+        self.assertEqual(self.network("joinActivateArgs", uuid, "open"), up)
+        self.assertEqual(self.network("joinAutoconnectArgs", uuid, "Cafe"),
+                         ["connection", "modify", "uuid", uuid, "connection.id", "Cafe",
+                          "connection.autoconnect", "yes"])
+        self.assertEqual(self.network("deleteJoinArgs", name), ["connection", "delete", "id", name])
+        # Only a temporary name may be deleted by name: never a network's or another profile's.
+        for function, args in [("joinActivateArgs", ["x", "open"]), ("joinActivateArgs", ["--ask", "sae"]),
+                               ("joinAutoconnectArgs", ["x", "Cafe"]), ("joinAutoconnectArgs", [uuid, "--ask"]),
+                               ("joinPlan", ["Cafe", "", "", "Cafe"]), ("deleteJoinArgs", ["Cafe"]),
+                               ("deleteJoinArgs", ["swayshell-join-x"]), ("deleteJoinArgs", ["--ask"]),
+                               ("deleteArgs", ["--ask"])]:
+            with self.subTest(function=function, args=args):
+                self.assertEqual(self.network(function, *args), [])
+
+    def test_join_temporary_names_are_unique_and_deletable(self):
+        names = [self.network("joinName") for _ in range(2)]
+        self.assertNotEqual(*names)
+        for name in names:
+            self.assertRegex(name, r"^swayshell-join-[0-9a-f]{16}$")
+
+    def test_join_treats_the_network_name_as_hostile_text(self):
+        for ssid in ["help", "a:b\\c", "$(reboot)", "<b>x</b>", "x') (", "ssid --ask", "ñandú ☕", "a" * 32]:
+            with self.subTest(ssid=ssid):
+                name = "swayshell-join-0123456789abcdef"
+                plan = self.network("joinPlan", ssid, "", "", name)
+                self.assertEqual([plan[6], plan[7], plan[8], plan[9]], ["con-name", name, "ssid", ssid])
+        # nmcli can take a value that starts with "-" as one of its options.
+        for ssid in ["", "-", "-a", "--ask", "--show-secrets", "a" * 33, "ñ" * 17, "a\nb", "a\x00",
+                     "swayshell-hotspot"]:
+            with self.subTest(refused=ssid):
+                self.assertFalse(self.network("canJoin", ssid, ""))
+                self.assertEqual(self.network("joinPlan", ssid, "", "", "swayshell-join-0123456789abcdef"), [])
+
+    def test_join_reads_the_uuid_of_the_added_profile(self):
+        uuid = "aabbccdd-1111-2222-3333-444444444444"
+        other = "11111111-1111-2222-3333-444444444444"
+        for name in ["Cafe", "x' (" + other + ") successfully added."]:
+            with self.subTest(name=name):
+                self.assertEqual(self.network(
+                    "addedUuid", f"Connection '{name}' ({uuid}) successfully added.\n"), uuid)
+        for text in ["", "Connection 'x' successfully added.", "Connection 'x' (bad) successfully added."]:
+            with self.subTest(text=text):
+                self.assertEqual(self.network("addedUuid", text), "")
+
     def test_networks_deduplicate_sort_and_keep_external_text_as_data(self):
         text = "no:dup:20:WPA2\nno:dup:90:WPA2\nyes:cafe\\:west:65:WPA3\nno:<b>$(bad)</b>:40:--\n"
         self.assertEqual(self.network("networks", text), [
@@ -1464,7 +1544,10 @@ class NetworkRunnerTests(unittest.TestCase):
                     process: {running: false, processId: 123, command: [], signal: value => signals.push(value)},
                     deadline: {running: false, restart() {this.running = true}, stop() {this.running = false}},
                     signals, result: null,
+                    joining: null, wifiProfiles: [], joinEvents: [], detached: [],
                 };
+                state.joinFinished = (ssid, ok, key) => state.joinEvents.push([ssid, ok, key]);
+                state.Quickshell = {execDetached: command => state.detached.push(command)};
                 Object.defineProperty(state, 'busy', {get() {return this.task !== '' || this.process.running}});
                 state.network = state;
                 state.reply = function(code, output) {
@@ -1757,6 +1840,164 @@ class NetworkRunnerTests(unittest.TestCase):
                     result = {{busy, command: process.command.slice()}};
                 """)
                 self.assertEqual(refused, {"busy": False, "command": []})
+
+    JOIN_UUID = "aabbccdd-1111-2222-3333-444444444444"
+    JOIN_NAME = "swayshell-join-0123456789abcdef"
+    JOIN_SETUP = (f"available = true; wifiEnabled = true; const uuid = '{JOIN_UUID}';"
+                  f" Model.joinName = () => '{JOIN_NAME}';"
+                  f" const added = \"Connection '{JOIN_NAME}' (\" + uuid + \") successfully added.\\n\";")
+    JOIN_FINISH = ["connection", "modify", "uuid", JOIN_UUID, "connection.id", "Cafe",
+                   "connection.autoconnect", "yes"]
+    JOIN_DELETE_BY_NAME = ["connection", "delete", "id", JOIN_NAME]
+
+    def test_join_adds_activates_and_only_then_enables_autoconnect(self):
+        for security, password, kind in [("", "", "open"), ("WPA2", "sample input", "wpa-psk"),
+                                         ("WPA3", "sample input", "sae")]:
+            with self.subTest(kind=kind):
+                result = self.scenario(self.JOIN_SETUP + f"""
+                    const steps = [];
+                    const snap = () => steps.push({{args: process.command.slice(8), wait: process.command[7],
+                        input: process.input, stdin: process.stdinEnabled, deadline: deadline.interval}});
+                    const started = joinNetwork('Cafe', '{security}', '{password}');
+                    snap();
+                    reply(0, added); snap();
+                    const kept = joining.password;
+                    reply(0, ''); snap();
+                    reply(0, '');
+                    result = {{started, steps, kept, joining, joinEvents, task, errorKey}};
+                """)
+                add, up, autoconnect = result.pop("steps")
+                secured = kind != "open"
+                self.assertEqual(result, {"started": True, "kept": "", "joining": None,
+                                          "joinEvents": [["Cafe", True, ""]], "task": "status", "errorKey": ""})
+                self.assertEqual(add["args"][:4], ["connection", "add", "type", "wifi"])
+                self.assertEqual((add["input"], add["stdin"]), ("", False))
+                self.assertEqual(up, {
+                    "args": ["connection", "up", "uuid", self.JOIN_UUID]
+                            + (["passwd-file", "/dev/stdin"] if secured else []),
+                    "wait": "30", "stdin": secured, "deadline": 35000,
+                    "input": "802-11-wireless-security.psk:sample\\040input\n" if secured else ""})
+                self.assertEqual(autoconnect, {
+                    "args": self.JOIN_FINISH,
+                    "wait": "10", "input": "", "stdin": False, "deadline": 15000})
+                self.assertEqual(add["args"][6:8], ["con-name", self.JOIN_NAME])
+                self.assertNotIn("sample", json.dumps([add["args"], up["args"], autoconnect["args"]]))
+
+    def test_failed_join_deletes_the_new_profile_and_reports_why(self):
+        delete = ["connection", "delete", "uuid", self.JOIN_UUID]
+        cases = [
+            ("wrong WPA2 password", "WPA2", "reply(4, '');", "network.join_wrong_password"),
+            ("wrong WPA3 password", "WPA3", "reply(4, '');", "network.join_wrong_password"),
+            ("open network refused", "", "reply(4, '');", "network.join_failed"),
+            ("nmcli timeout", "WPA2", "reply(3, '');", "network.join_timeout"),
+            ("deadline", "WPA2", "abort('network.timeout'); reply(-1, '');", "network.join_timeout"),
+            ("output limit", "WPA2", "abort('network.output_limit'); reply(-1, '');", "network.join_failed"),
+            ("other failure", "WPA2", "reply(10, '');", "network.join_failed"),
+            ("NetworkManager gone", "WPA2", "reply(8, '');", "network.join_failed"),
+        ]
+        for name, security, failure, key in cases:
+            with self.subTest(name):
+                password = "sample input" if security else ""
+                result = self.scenario(self.JOIN_SETUP + f"""
+                    joinNetwork('Cafe', '{security}', '{password}');
+                    reply(0, added);
+                    {failure}
+                    const cleanup = process.command.slice(8);
+                    const input = process.input;
+                    reply(0, '');
+                    result = {{cleanup, input, joining, joinEvents, errorKey, detached}};
+                """)
+                self.assertEqual(result, {"cleanup": delete, "input": "", "joining": None,
+                                          "joinEvents": [["Cafe", False, key]], "errorKey": key, "detached": []})
+
+    def test_join_reports_failures_of_the_other_steps(self):
+        for name, replies, ok, key, last in [
+                ("add fails", "reply(1, ''); reply(10, '');", False, "network.join_save_failed", "delete"),
+                ("add without uuid", "reply(0, 'done'); reply(0, '');", False, "network.join_save_failed", "delete"),
+                ("add times out", "abort('network.timeout'); reply(-1, ''); reply(0, '');", False,
+                 "network.join_save_failed", "delete"),
+                ("NetworkManager gone while adding", "reply(8, '');", False, "network.join_save_failed", "add"),
+                ("cleanup fails", "reply(0, added); reply(4, ''); reply(1, '');", False,
+                 "network.join_cleanup_failed", "delete"),
+                ("autoconnect fails", "reply(0, added); reply(0, ''); reply(1, '');", True,
+                 "network.join_autoconnect_failed", "modify")]:
+            with self.subTest(name):
+                result = self.scenario(self.JOIN_SETUP + f"""
+                    const actions = [];
+                    let command = null;
+                    const note = () => {{
+                        if (process.command !== command && task.startsWith('join'))
+                            actions.push(process.command[9]);
+                        command = process.command;
+                    }};
+                    const answer = reply;
+                    reply = (code, output) => {{ answer(code, output); note(); }};
+                    joinNetwork('Cafe', 'WPA2', 'sample input');
+                    note();
+                    {replies}
+                    result = {{last: actions[actions.length - 1], joining, joinEvents, errorKey}};
+                """)
+                self.assertEqual(result, {"last": last, "joining": None,
+                                          "joinEvents": [["Cafe", ok, key]], "errorKey": key})
+
+    def test_join_refuses_what_it_cannot_do_without_running_anything(self):
+        for name, setup, args in [
+                ("unavailable", "available = false;", "'Cafe', 'WPA2', 'sample input'"),
+                ("Wi-Fi off", "wifiEnabled = false;", "'Cafe', 'WPA2', 'sample input'"),
+                ("busy", "task = 'action';", "'Cafe', 'WPA2', 'sample input'"),
+                ("saved profile", "wifiProfiles = [{name: 'Cafe', uuid}];", "'Cafe', 'WPA2', 'sample input'"),
+                ("short password", "", "'Cafe', 'WPA2', 'short'"),
+                ("enterprise", "", "'Cafe', 'WPA2 802.1X', 'sample input'"),
+                ("option name", "", "'--ask', 'WPA2', 'sample input'")]:
+            with self.subTest(name):
+                self.assertEqual(self.scenario(self.JOIN_SETUP + f"""
+                    {setup}
+                    const started = joinNetwork({args});
+                    result = {{started, joining, commands: process.command.length, joinEvents}};
+                """), {"started": False, "joining": None, "commands": 0, "joinEvents": []})
+
+    def test_disabling_the_module_mid_join_leaves_no_unconnected_profile(self):
+        delete = [["/usr/bin/nmcli", "connection", "delete", "uuid", self.JOIN_UUID]]
+        by_name = [["/usr/bin/nmcli", *self.JOIN_DELETE_BY_NAME]]
+        finish = [["/usr/bin/nmcli", *self.JOIN_FINISH]]
+        for name, before, after, killed, detached in [
+                ("adding", "", "reply(0, added);", 0, by_name),
+                ("add failed", "", "reply(1, '');", 0, by_name),
+                ("add timed out", "", "abort('network.timeout'); reply(-1, '');", 0, by_name),
+                ("activating", "reply(0, added);", "reply(-1, '');", 1, delete),
+                ("already connected", "reply(0, added);", "reply(0, '');", 1, finish),
+                ("enabling autoconnect", "reply(0, added); reply(0, '');", "reply(0, '');", 0, []),
+                ("cleaning up", "reply(0, added); reply(4, '');", "reply(0, '');", 0, []),
+                ("cleanup failed", "reply(0, added); reply(4, '');", "reply(1, '');", 0, by_name)]:
+            with self.subTest(name):
+                self.assertEqual(self.scenario(self.JOIN_SETUP + f"""
+                    joinNetwork('Cafe', 'WPA2', 'sample input');
+                    {before}
+                    setEnabled(false);
+                    const killed = signals.length;
+                    {after}
+                    result = {{killed, detached, joining, task, joinEvents}};
+                """), {"killed": killed, "detached": detached, "joining": None, "task": "", "joinEvents": []})
+
+    def test_destroying_the_service_mid_join_leaves_no_unconnected_profile(self):
+        by_name = [["/usr/bin/nmcli", *self.JOIN_DELETE_BY_NAME]]
+        finish = [["/usr/bin/nmcli", *self.JOIN_FINISH]]
+        for name, before, detached in [
+                # No UUID exists yet: the name chosen beforehand is the only handle on the profile.
+                ("adding", "", by_name),
+                ("activating", "reply(0, added);", by_name),
+                ("enabling autoconnect", "reply(0, added); reply(0, '');", finish),
+                ("cleaning up", "reply(0, added); reply(4, '');", by_name),
+                ("finished", "reply(0, added); reply(0, ''); reply(0, '');", [])]:
+            with self.subTest(name):
+                self.assertEqual(self.scenario(self.JOIN_SETUP + f"""
+                    joinNetwork('Cafe', 'WPA2', 'sample input');
+                    {before}
+                    abandonJoin();
+                    result = detached;
+                """), detached)
+        source = (ROOT / "shell/core/NetworkService.qml").read_text()
+        self.assertIn("Component.onDestruction: abandonJoin()", source)
 
     def test_profile_activation_uses_only_a_known_valid_uuid(self):
         self.assertEqual(self.scenario("""

@@ -1,0 +1,166 @@
+import QtQuick
+import qs.core
+
+// Password prompt for a network without a saved profile. The owner keeps it outside its network
+// list, which every scan rebuilds. The password lives here only until it is handed to the service.
+Column {
+    id: form
+
+    required property var network
+    property string ssid: ""
+    property string security: ""
+    property string password: ""
+    property string errorKey: ""
+    readonly property bool opened: ssid !== ""
+    readonly property bool secured: security !== ""
+    readonly property bool usable: network?.available === true && network.wifiEnabled === true
+    readonly property bool connecting: opened && network?.joiningSsid === ssid
+    readonly property bool saved: opened && (network?.wifiProfiles ?? []).some(profile => profile.name === ssid)
+    readonly property bool ready: opened && usable && !network.busy && network.joinReady(ssid, security, password)
+    // The panel shows the service's error elsewhere: not while it is already shown here.
+    readonly property bool showsError: visible && errorKey !== "" && errorKey === (network?.errorKey ?? "")
+    // The form closed while it had the keyboard focus: the owner puts it back on the network's row.
+    signal closed(string ssid)
+
+    visible: opened
+    spacing: Theme.menuRowSpacing
+
+    onVisibleChanged: if (!visible) dismiss(false)
+    onUsableChanged: if (!usable) dismiss(true)
+    // A profile made elsewhere replaces this form; the one being made here does not.
+    onSavedChanged: if (saved && !connecting) dismiss(true)
+
+    function open(name: string, protection: string): void {
+        if (name !== ssid) {
+            password = "";
+            errorKey = "";
+        }
+        security = protection;
+        ssid = name;
+        focusEntry();
+    }
+
+    function focusEntry(): void {
+        // Place the form before it takes the focus, so that the panel scrolls to where it really is.
+        actions.forceLayout();
+        for (let item = form; item; item = item.parent) {
+            if (item.forceLayout)
+                item.forceLayout();
+        }
+        const entry = secured ? field.textInput : connectButton;
+        entry.forceActiveFocus(Qt.TabFocusReason);
+    }
+
+    function focusInside(): bool {
+        for (let item = form.Window.activeFocusItem; item; item = item.parent) {
+            if (item === form)
+                return true;
+        }
+        return false;
+    }
+
+    function dismiss(restore: bool): void {
+        if (!opened)
+            return;
+        const previous = ssid;
+        const inside = focusInside();
+        ssid = "";
+        security = "";
+        password = "";
+        errorKey = "";
+        if (restore && inside)
+            closed(previous);
+    }
+
+    function submit(): void {
+        if (!ready)
+            return;
+        errorKey = "";
+        if (network.joinNetwork(ssid, security, password))
+            password = "";
+    }
+
+    Keys.onEscapePressed: dismiss(true)
+
+    Connections {
+        target: form.network ?? null
+        ignoreUnknownSignals: true
+        function onJoinFinished(name: string, ok: bool, key: string): void {
+            if (name !== form.ssid)
+                return;
+            if (ok) {
+                form.dismiss(true);
+                return;
+            }
+            form.errorKey = key;
+            if (form.focusInside())
+                form.focusEntry();
+        }
+    }
+
+    Text {
+        width: parent.width
+        text: Theme.plainText(form.ssid, 80)
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        color: Theme.text
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.bodyFontSize
+    }
+
+    ThemedField {
+        id: field
+        objectName: "wifiJoinPassword"
+        width: parent.width
+        visible: form.secured
+        password: true
+        maximumLength: 128
+        placeholder: I18n.t("network.join_password")
+        text: form.password
+        invalid: form.password !== "" && !form.network.joinReady(form.ssid, form.security, form.password)
+        onEdited: value => {
+            form.password = value;
+            form.errorKey = "";
+        }
+        onAccepted: form.submit()
+    }
+
+    Text {
+        width: parent.width
+        visible: text !== ""
+        text: form.connecting ? I18n.t("network.join_connecting")
+            : field.invalid ? I18n.t("network.join_password_invalid") : I18n.t(form.errorKey)
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        color: form.connecting ? Theme.muted : Theme.warning
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.labelFontSize
+    }
+
+    // Swallows the repeats of a held key: the one that chose an open network must not also connect it.
+    Item {
+        id: repeats
+        Keys.onPressed: event => event.accepted = event.isAutoRepeat
+    }
+
+    Row {
+        id: actions
+        spacing: Theme.menuRowSpacing
+
+        IconButton {
+            id: connectButton
+            objectName: "wifiJoinConnect"
+            Keys.forwardTo: [repeats]
+            label: I18n.t("network.connect_profile")
+            interactive: form.ready
+            opacity: interactive ? 1 : Theme.disabledControlOpacity
+            onClicked: form.submit()
+        }
+        // While connecting this only closes the form: the attempt goes on.
+        IconButton {
+            objectName: "wifiJoinCancel"
+            label: I18n.t(form.connecting ? "common.close" : "common.cancel")
+            onClicked: form.dismiss(true)
+        }
+    }
+}

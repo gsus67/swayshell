@@ -1240,8 +1240,18 @@ que están en uso. Las dos opciones públicas muestran solo su etiqueta.
   candado cuando dispone de los datos de la red. Selecciona una fila para
   configurar el perfil y usa «Conectar» para activarlo. Si hay un dispositivo
   Wi-Fi sin perfil activo ni guardado, el formulario IPv4 se muestra
-  deshabilitado e indica que primero hay que conectarse. Las redes nuevas y las
-  contraseñas de clientes Wi-Fi se configuran fuera de la barra.
+  deshabilitado e indica que primero hay que conectarse.
+- **Redes disponibles** lista las redes al alcance que aún no tienen perfil. Se
+  puede conectar a las abiertas y a las WPA/WPA2/WPA3 Personal con Intro o
+  Espacio, sin ratón; Esc cierra el formulario. Las de empresa (802.1X), WEP,
+  OWE, las ocultas y las que tienen un nombre que empieza por `-` no se pueden
+  añadir desde la barra. La contraseña se pasa a `nmcli` por stdin
+  (`passwd-file /dev/stdin`), nunca como argumento, y la guarda NetworkManager
+  en el perfil. El perfil se crea con un nombre temporal `swayshell-join-…` y
+  toma el nombre de la red, con la autoconexión activada, únicamente tras la
+  primera conexión correcta; si algo falla (por ejemplo, contraseña errónea o
+  plazo superado), el perfil se borra y el aviso indica el motivo. Los ajustes
+  rápidos ofrecen lo mismo en su lista de redes.
 - **Hotspot** muestra su estado, un interruptor y «Editar ajustes». Si la radio
   ya se usa para conectarse a una red Wi-Fi, avisa de que iniciar el hotspot
   desconectará esa red. Crea el perfil en memoria `swayshell-hotspot`, con IPv4
