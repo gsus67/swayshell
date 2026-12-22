@@ -196,6 +196,7 @@
   "display.layout_keep": "Keep and save this layout? The previous one will be restored in {seconds} s.",
   "display.mode_change": "Mode {mode} · click for the next one",
   "display.mode_keep": "Keep and save mode {mode}? {previous} will be restored in {seconds} s.",
+  "display.mode_lost": "{name} no longer offers its previous mode ({mode}). Nothing is saved until you change something on that screen and keep it.",
   "display.mode_value": "Mode {mode}",
   "display.next_layout_action": "Next layout",
   "display.no_keyboard": "No keyboard found.",

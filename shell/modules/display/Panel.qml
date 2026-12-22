@@ -29,9 +29,13 @@ Item {
     // null. Se vacía al conservar un cambio o cuando deja de haber algo que reponer. Siempre se
     // reasigna.
     property var confirmed: null
-    // Entradas de lo confirmado que se deben a pantallas ausentes: se reponen cuando vuelvan.
-    // Siempre se reasigna.
+    // Entradas de lo confirmado que aún no se pueden reponer: las de pantallas ausentes y el modo
+    // que una presente ya no anuncia. Siempre se reasigna.
     property var owed: []
+    // Deuda de modo de una pantalla presente que no lo anuncia: mientras quede, no se guarda.
+    readonly property var held: owed.find(entry => panel.lost(entry)) ?? null
+    // La deuda de la que se avisa: durante una confirmación manda la pregunta.
+    readonly property var warned: pending === null ? held : null
     // Reintento pedido y aún sin releer: su botón sigue a la vista, y con él el foco.
     property bool retrying: false
     // Guardado en marcha: si el panel se cierra, hay que relanzarlo.
@@ -55,6 +59,7 @@ Item {
     // Los errores y avisos salen arriba del todo.
     onErrorChanged: if (error !== "" && pending === null) scroll.contentY = 0
     onNoticesChanged: if (notices.length > 0) scroll.contentY = 0
+    onWarnedChanged: if (warned !== null) scroll.contentY = 0
 
     // Con el teclado, lo enfocado no puede quedar fuera de la vista.
     readonly property Item focusedItem: panel.Window.activeFocusItem
@@ -154,28 +159,70 @@ Item {
         return outputs.some(output => output.active && output.name === entry.name);
     }
 
-    // Lo confirmado de una pantalla que ya no está se le debe hasta que vuelva.
+    // La pantalla está, pero ni usa ni anuncia el modo de `saved`: no se puede reponer.
+    function lost(saved: var): bool {
+        return saved.mode !== undefined && outputs.some(output => output.active && output.name === saved.name
+            && output.mode !== saved.mode && !(output.modes ?? []).includes(saved.mode));
+    }
+
+    // Lo confirmado de una pantalla que ya no está, y el modo que una presente ya no anuncia, se
+    // le debe hasta que se pueda reponer. Un modo que ya se debía manda: es el último confirmado.
     function defer(): void {
-        const gone = (confirmed ?? []).filter(entry => !present(entry));
-        if (gone.length === 0)
+        const left = [];
+        let debts = owed;
+        for (const entry of confirmed ?? []) {
+            let due = entry;
+            if (present(entry)) {
+                if (!lost(entry)) {
+                    left.push(entry);
+                    continue;
+                }
+                const rest = Object.assign({}, entry);
+                delete rest.mode;
+                left.push(rest);
+                due = {name: entry.name, mode: entry.mode};
+            }
+            const older = debts.find(other => other.name === entry.name);
+            debts = debts.filter(other => other !== older)
+                .concat(Object.assign({}, due, older?.mode === undefined ? {} : {mode: older.mode}));
+        }
+        if (debts === owed)
             return;
-        owed = owed.filter(entry => !gone.some(other => other.name === entry.name)).concat(gone);
-        const left = confirmed.filter(present);
+        owed = debts;
         confirmed = left.length > 0 ? left : null;
     }
 
-    // Lo que se debía a las pantallas que han vuelto pasa otra vez a lo confirmado.
+    // Lo que se debía a las pantallas que han vuelto pasa otra vez a lo confirmado, salvo el modo
+    // que ya no anuncian.
     function recall(): bool {
-        const back = owed.filter(present);
+        const back = [];
+        const debts = [];
+        for (const entry of owed) {
+            if (!present(entry)) {
+                debts.push(entry);
+            } else if (lost(entry)) {
+                const rest = Object.assign({}, entry);
+                delete rest.mode;
+                if (Object.keys(rest).length > 1)
+                    back.push(rest);
+                debts.push({name: entry.name, mode: entry.mode});
+            } else {
+                back.push(entry);
+            }
+        }
         if (back.length === 0)
             return false;
-        owed = owed.filter(entry => !present(entry));
-        confirmed = (confirmed ?? []).filter(entry => !back.some(other => other.name === entry.name)).concat(back);
+        const merged = back.map(entry => Object.assign({}, spot(entry.name), entry));
+        owed = debts;
+        confirmed = (confirmed ?? []).filter(entry => !back.some(other => other.name === entry.name)).concat(merged);
         return true;
     }
 
     function saveNow(): void {
-        unsaved = false;
+        // Un modo sin reponer no lo ha confirmado nadie: el guardado espera.
+        unsaved = held !== null;
+        if (unsaved)
+            return;
         saving = true;
         apply(["save"]);
     }
@@ -212,7 +259,7 @@ Item {
         if (unreverted())
             unsaved = false;
         confirmed = null;
-        if (unsaved)
+        if (unsaved && held === null)
             saveNow();
         else
             refresh();
@@ -325,16 +372,25 @@ Item {
             return;
         // Lo que se ve queda confirmado: ningún cambio empieza con otro sin deshacer.
         confirmed = null;
-        // La disposición nueva manda sobre los sitios que se debían a pantallas ausentes.
-        const debts = JSON.parse(JSON.stringify(owed));
+        // Lo que se debía a la pantalla cambiada queda sustituido por lo que se acaba de conservar,
+        // y la disposición nueva manda sobre los sitios que se debían a las demás.
+        const debts = JSON.parse(JSON.stringify(owed.filter(entry => entry.name !== asked.name)));
         for (const entry of debts) {
             delete entry.x;
             delete entry.y;
         }
         owed = debts;
-        saving = true;
         // Una pantalla que volvió durante la cuenta atrás se repone antes de guardar.
-        apply(recall() && unreverted() && restoreArgs() || ["save"]);
+        recall();
+        if (!unreverted())
+            confirmed = null;
+        const args = restoreArgs();
+        if (args === null) {
+            saveNow();
+            return;
+        }
+        saving = true;
+        apply(args);
     }
 
     function revert(): void {
@@ -370,9 +426,10 @@ Item {
     // así que se lanza por separado. Si hay que hacer ambas cosas, en un solo proceso, que
     // guarda solo si la reposición sale bien.
     Component.onDestruction: {
+        defer();
         recall();
         const restore = restoreArgs();
-        const keeping = saving || unsaved;
+        const keeping = (saving || unsaved) && held === null;
         if (restore === null && !keeping)
             return;
         if (restore === null)
@@ -478,6 +535,10 @@ Item {
                     panel.pending = null;
                 }
             }
+            if (panel.saving && panel.held !== null) {
+                panel.saving = false;
+                panel.unsaved = true;
+            }
             panel.stale = true;
             if (panel.saving)
                 Qt.callLater(panel.apply, ["save"]);
@@ -526,6 +587,21 @@ Item {
             width: parent.width
             visible: panel.error !== ""
             text: I18n.t(panel.error)
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: Theme.critical
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.bodyFontSize
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
+        }
+
+        Text {
+            objectName: "displayModeLost"
+            width: parent.width
+            visible: panel.warned !== null
+            text: panel.warned === null ? ""
+                : I18n.t("display.mode_lost", {name: panel.warned.name, mode: panel.warned.mode})
             textFormat: Text.PlainText
             wrapMode: Text.WordWrap
             color: Theme.critical

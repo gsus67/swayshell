@@ -878,7 +878,8 @@ ni rotación (`""` o `null`). Las salidas que no son de escritorio (visores) se
 omiten.
 
 Además de `status` y `layout-next`, el CLI cambia las pantallas en vivo (el
-panel usa `scale`, `mode`, `place`, `rotate` y, para deshacer, `apply`):
+panel usa `scale`, `mode`, `place`, `rotate`, `apply` para deshacer y `apply-save`
+para deshacer y guardar si se cierra entretanto):
 
 | Orden | Efecto |
 |---|---|
@@ -969,6 +970,12 @@ deshacer. Si el panel se cierra entretanto, repone y guarda con `apply-save`, qu
 no guarda si la reposición falla. Lo pendiente se pierde si el panel se cierra con
 la pantalla todavía desconectada.
 
+Si una pantalla vuelve sin anunciar el modo que hay que reponer, el panel repone lo
+demás, avisa y no guarda: su modo actual nadie lo ha confirmado. Se guarda cuando se
+cambia algo en esa pantalla y se conserva, cuando vuelve a anunciar el modo anterior y
+se repone, o cuando se desconecta. Cerrar el panel antes deja la disposición sin
+guardar.
+
 Al cerrarse la pregunta, el teclado vuelve al control que la abrió, y si la
 pantalla que tenía el teclado se desconecta, pasa a la primera que quede. Pedir
 el lado que la pantalla ya ocupa no pregunta nada. El panel tampoco ofrece
@@ -979,7 +986,7 @@ cerrar la sesión si no se guardan con `save`. Si `swaymsg` falta, falla o
 devuelve algo que no es JSON, el CLI imprime
 `{"ok": false, "error": "display.error_*"}` y sale con código distinto de cero;
 el panel muestra el texto traducido de esa clave. No usa red ni registra nada, y
-solo `save` escribe un archivo.
+solo `save` y `apply-save` escriben un archivo.
 
 #### Guardar la disposición
 

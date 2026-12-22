@@ -484,6 +484,9 @@ ShellRoot {
             else if (verb === "place") panel.arrange("place", panel.outputs[Number(value)], "right");
             else if (verb === "state")
                 console.info("DISPLAY_STATE " + panel.writeError + " " + JSON.stringify(panel.notices));
+            else if (verb === "held")
+                // El aviso de un modo que no se puede reponer, o «-» si no está a la vista.
+                console.info("DISPLAY_HELD " + (find(panel, "displayModeLost")?.text ?? "-"));
             else if (verb === "scale") panel.changeScale(panel.outputs[Number(value ?? 0)]);
             else if (verb === "view") {
                 const view = find(panel, "displayScroll");
@@ -906,10 +909,11 @@ class PanelRestoreTests(unittest.TestCase):
         self.assertEqual([line.split("DISPLAY_OFFERED ", 1)[1] for line in output.splitlines()
                           if "DISPLAY_OFFERED " in line], ["true false", "false true"])
 
-    def unplug_and_plug_again(self, writes_before_plugging, again=False):
+    def unplug_and_plug_again(self, writes_before_plugging, again=False, returns=None, then=None):
         """Desconecta HDMI-A-1 tras «ready» y lo devuelve, como estaba, tras esas escrituras.
 
-        Con `again`, tras un segundo «ready» lo vuelve a desconectar.
+        Con `again`, tras un segundo «ready» lo vuelve a desconectar. `returns` cambia lo que trae al
+        volver y `then`, tras un segundo «ready», lo que tiene ya conectado.
         """
         def react(root, emit):
             def wait(condition):
@@ -931,10 +935,14 @@ class PanelRestoreTests(unittest.TestCase):
             edit(lambda outputs: removed.append(outputs.pop()))
             if writes_before_plugging is not None:
                 wait(lambda: len((root / "writes.log").read_text().splitlines()) >= writes_before_plugging)
+                removed[0].update(returns or {})
                 edit(lambda outputs: outputs.extend(removed))
             if again:
                 wait((root / "ready").exists)
                 edit(lambda outputs: outputs.pop())
+            if then is not None:
+                wait((root / "ready").exists)
+                edit(lambda outputs: outputs[-1].update(then))
         return react
 
     def test_a_change_on_a_disconnected_output_is_undone_when_it_returns(self):
@@ -986,6 +994,64 @@ class PanelRestoreTests(unittest.TestCase):
                 states = [line.split("DISPLAY_STATE ", 1)[1] for line in output.splitlines()
                           if "DISPLAY_STATE " in line]
                 self.assertEqual(states, ["display.error_unreverted []"] + ([" []"] if steps else []))
+
+    # HDMI-A-1 pasa a b2, se desconecta hasta que expira y vuelve durante la cuenta atrás de otro
+    # cambio. Los pasos llegan hasta conservar ese otro cambio.
+    MODE_CHANGE_UNPLUGGED = ["idle", "change:1", "confirm", "ready", "gone:1", "expire", "writes:2", "idle",
+                             "scale", "writes:3", "outputs:2", "confirm", "keep"]
+
+    def unplugged_mode_writes(self):
+        return [self.B, applied({"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"}), self.SCALE]
+
+    def held_lines(self, output):
+        return [line.split("DISPLAY_HELD ", 1)[1] for line in output.splitlines() if "DISPLAY_HELD " in line]
+
+    def assert_warns_about_the_mode(self, line):
+        self.assertIn("HDMI-A-1", line)
+        self.assertIn("b1", line)
+
+    def test_a_mode_that_is_no_longer_announced_is_not_saved_unconfirmed(self):
+        # nombre: (pasos tras el aviso, escrituras tras él, cambios de pantallas, se sigue avisando)
+        cases = {
+            "closed": ([], [], {}, True),
+            "another screen kept": (
+                ["scale", "writes:4", "confirm", "keep", "idle", "held"],
+                [["scale", "eDP-1", "1.5"]], {}, True),
+            "that screen kept": (
+                ["scale:1", "writes:4", "confirm", "keep", "writes:5", "idle", "held"],
+                [["scale", "HDMI-A-1", "1.2"], self.SAVE], {}, False),
+            "disconnected": (["ready", "gone:1", "writes:4", "idle", "held"], [self.SAVE], {"again": True}, False),
+            "mode announced again": (
+                ["ready", "writes:5", "idle", "held"],
+                [applied({"name": "HDMI-A-1", "mode": "b1"}), self.SAVE],
+                {"then": {"modes": ["b1", "b2"]}}, False),
+        }
+        for name, (steps, writes, changes, warned) in cases.items():
+            with self.subTest(case=name):
+                react = self.unplug_and_plug_again(3, returns={"modes": ["b2"]}, **changes)
+                output = self.check_writes(
+                    [], self.MODE_CHANGE_UNPLUGGED + ["idle", "held"] + steps,
+                    self.unplugged_mode_writes() + writes, [], react=react)
+                lines = self.held_lines(output)
+                self.assert_warns_about_the_mode(lines[0])
+                if warned:
+                    self.assert_warns_about_the_mode(lines[-1])
+                else:
+                    self.assertEqual(lines[-1], "-")
+
+    def test_a_save_waiting_for_a_mode_that_disappears_stays_unsaved(self):
+        # La reposición falla y la pantalla deja de anunciar el modo: ni queda bloqueado en
+        # reintentar ni se guarda. Al cerrar se reintenta solo lo que aún se puede, sin guardar.
+        restore = applied({"name": "HDMI-A-1", "transform": "normal", "mode": "b1"})
+        output = self.check_writes(
+            ["ok", "ok", "ok", "fail"],
+            self.MODE_CHANGE_UNPLUGGED + ["writes:4", "idle", "held", "ready", "wait:25", "held", "offered"],
+            self.unplugged_mode_writes() + [restore], [self.TURN_HDMI_BACK],
+            react=self.unplug_and_plug_again(3, then={"modes": ["b2"]}))
+        lines = self.held_lines(output)
+        self.assertEqual(lines[0], "-")
+        self.assert_warns_about_the_mode(lines[-1])
+        self.assertIn("DISPLAY_OFFERED false true", output)
 
     def test_disconnecting_the_focused_output_keeps_the_keyboard_in_the_panel(self):
         scale = ["scale", "HDMI-A-1", "1.2"]

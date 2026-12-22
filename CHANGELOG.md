@@ -17,8 +17,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   la escala se aplicaba sin preguntar ni guardar). Si cambia el tamaño de una pantalla, las
   vecinas se recolocan sin huecos ni solapes, y las superpuestas o espejadas se mueven juntas.
   Si un cambio no se puede deshacer, solo se ofrece reintentarlo, y el de una pantalla
-  desconectada se repone cuando vuelve. Pedir el lado que ya ocupa no pregunta nada y el panel
-  se desplaza cuando no cabe.
+  desconectada se repone cuando vuelve; si vuelve sin anunciar su modo anterior, se avisa y no
+  se guarda hasta cambiar algo en ella y conservarlo. Pedir el lado que ya ocupa no pregunta
+  nada y el panel se desplaza cuando no cabe.
 - **La receta del asistente de AUR se muestra entera antes de compilar (#237).** Las líneas
   largas ya no se cortan y se enseñan todos los archivos de la receta, con `PKGBUILD` al
   final y una marca al principio de cada fila, para que su contenido no pueda pasar por el

@@ -3,12 +3,13 @@
 
 Subcomandos: status, layout-next, mode NAME WxH@Hz, scale NAME N, position NAME X Y,
 transform NAME VALOR, enable NAME, disable NAME, place NAME left|right|above|below,
-rotate NAME 0|90|180|270, apply JSON, save, rescue.
+rotate NAME 0|90|180|270, apply JSON, apply-save JSON, save, rescue.
 `place` y `rotate` calculan la posición de todas las pantallas encendidas.
 Todo valor recibido se valida antes de llegar a swaymsg; nunca se usa una shell.
 Cada cambio de pantalla se verifica releyendo get_outputs; si falla, se restaura el
 estado anterior. Nunca se apaga la última pantalla con imagen. Los cambios son en vivo;
-solo `save` escribe un archivo: el bloque gestionado de outputs.conf.
+solo `save` y `apply-save` (que aplica y, si se cumple, guarda) escriben un archivo: el
+bloque gestionado de outputs.conf.
 `rescue` enciende las pantallas si la configuración ha dejado apagadas todas.
 Salida: un objeto JSON con "ok" y, si falla, una clave de error de I18n ("warnings" es
 la lista de claves de los avisos sobre algo que sí se ha hecho).
