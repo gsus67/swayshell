@@ -12,12 +12,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **La desinstalación ya no deja atrás unidades editadas o enlazadas (#249).**
   `scripts/install.sh --uninstall` guarda una copia, deshabilita, quita y avisa también
   cuando `swayshell-polkit.service` o `swayshell.service` están modificadas o son un
-  enlace y el enlace `app` apunta a este repositorio. Antes las dejaba sin decir nada tras
-  retirar el repositorio del que dependen, y la reinstalación se detenía por una unidad sin
-  gestionar. Si el enlace `app` no es el de este repositorio, las que no reconoce se
-  conservan con un aviso, y reintentar no repite copias idénticas. La previsualización
-  indica las unidades que quitaría, las que conservaría, las copias que haría y las
-  idénticas que ya existen. Los ajustes de `swayshell.service.d/` y
+  enlace y el enlace `app` apunta a este repositorio. Antes dejaba sin decir nada una
+  `swayshell-polkit.service` editada o enlazada, y una `swayshell.service` enlazada o no
+  reconocida, incluso tras retirar el enlace `app` del que dependen, y la reinstalación se
+  detenía por una unidad sin gestionar. En cambio, una `swayshell.service` editada pero
+  reconocida (conservaba las líneas `WorkingDirectory` y `ExecStart` del proyecto) ya se
+  deshabilitaba, se copiaba con un aviso y se quitaba, incluso con un enlace `app` ajeno;
+  ahora, en ese último caso, se conserva. Si el enlace `app` no es el de este repositorio,
+  las unidades editadas, enlazadas o no reconocidas se conservan con un aviso, y reintentar
+  no repite copias idénticas. La previsualización indica las unidades que quitaría, las que
+  conservaría, las copias que haría y las idénticas que ya existen. Los ajustes de
+  `swayshell.service.d/` y
   `swayshell-polkit.service.d/` se conservan y se avisa de su ruta. Al instalar, de un
   enlace roto `sway-bar.service` también se guarda una copia antes de retirarlo.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
