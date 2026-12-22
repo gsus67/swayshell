@@ -270,7 +270,7 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("startDetached", (ROOT / "shell/core/ScriptProcess.qml").read_text())
         self.assertIn("pending !== null", re.search(r"property bool busy:.*", panel).group(0))
         # El CLI solo acepta modos anunciados: desde uno personalizado no se podría volver.
-        self.assertIn("return (output.modes ?? []).includes(spot(output.name)?.mode ?? output.mode);", panel)
+        self.assertIn("return (output.modes ?? []).includes(spot(output)?.mode ?? output.mode);", panel)
         self.assertIn('if (busy || mode === "" || output.mode === "" || mode === output.mode || !revertible(output))',
                       panel)
         self.assertIn("&& panel.revertible(entry.modelData)", panel)
@@ -308,6 +308,7 @@ from pathlib import Path
 fixture = Path(os.environ["DISPLAY_FIXTURE"])
 args = sys.argv[1:]
 behaviour = "ok"
+gated = False
 with (fixture / "lock").open("w") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     state = json.loads((fixture / "state.json").read_text())
@@ -319,6 +320,9 @@ with (fixture / "lock").open("w") as lock:
             log.write(json.dumps(args) + "\\n")
         if state["plan"]:
             behaviour = state["plan"].pop(0)
+        # «gate:X»: la orden sigue en marcha hasta que exista «go» y entonces acaba como X.
+        gated = behaviour.startswith("gate:")
+        behaviour = behaviour.removeprefix("gate:")
         entries = []
         if args[0] == "mode":
             entries = [{"name": args[1], "mode": args[2]}]
@@ -338,6 +342,9 @@ with (fixture / "lock").open("w") as lock:
                     if output["name"] == entry["name"]:
                         output.update(entry)
         (fixture / "state.json").write_text(json.dumps(state))
+deadline = time.monotonic() + 10
+while gated and not (fixture / "go").exists() and time.monotonic() < deadline:
+    time.sleep(0.02)
 if args == ["status"]:
     print(json.dumps({"ok": True, "keyboard": state.get("keyboard"), "outputs": state["outputs"]}))
 elif behaviour == "hang":
@@ -373,6 +380,7 @@ ShellRoot {
     property int waited: 0
     // Veces que se ha reasignado `outputs` desde el paso «ready».
     property int changes: 0
+    property var seen: []
 
     Connections {
         target: loader.item
@@ -515,6 +523,14 @@ ShellRoot {
                 console.info("DISPLAY_VIEW " + (view.contentHeight > view.height) + " "
                     + (top >= 0 && top + buttons.height <= view.height + 0.5) + " " + (panel.implicitHeight <= 520));
             }
+            else if (verb === "go")
+                Quickshell.execDetached(["/usr/bin/touch", Quickshell.env("DISPLAY_FIXTURE") + "/go"]);
+            // «remember», «show» y «drop» imitan una lectura aplicada y aún sin repasar (con otra en
+            // cola): cambian lo leído sin pasar por el repaso de lo pendiente.
+            else if (verb === "remember") driver.seen = panel.outputs;
+            else if (verb === "show") panel.outputs = driver.seen;
+            else if (verb === "drop") panel.outputs = panel.outputs.slice(0, 1);
+            else if (verb === "next") panel.apply(["layout-next"]);
             else if (verb === "close") loader.active = false;
             driver.steps.shift();
         }
@@ -1125,6 +1141,115 @@ class PanelRestoreTests(unittest.TestCase):
                 [["scale", "HDMI-A-1", "1.2"], edp], [], self.window_driver(),
                 react=self.unplug_and_plug_again(1, returns=monitor))
             self.assertRegex(output, r"DISPLAY_FOCUS \S+ display\w+ true")
+
+    def replug(self, *changes):
+        """Cada «ready» aplica el cambio siguiente al conector HDMI-A-1.
+
+        None lo deja vacío; un dict conecta el primer monitor que se desconectó, con esos campos.
+        """
+        def react(root, emit):
+            original = None
+            for change in changes:
+                deadline = time.monotonic() + 10
+                while not (root / "ready").exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                (root / "ready").unlink(missing_ok=True)
+                with (root / "lock").open("a") as lock:
+                    lock_within(lock, timeout=10)
+                    state = json.loads((root / "state.json").read_text())
+                    outputs = state["outputs"]
+                    if len(outputs) > 1:
+                        unplugged = outputs.pop()
+                        original = original or unplugged
+                    if change is not None:
+                        outputs.append({**original, **change})
+                    (root / "state.json").write_text(json.dumps(state))
+                emit(IPC_EVENT_OUTPUT, {"change": "unspecified"})
+        return react
+
+    EDP_BACK = applied({"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"})
+    HDMI_BACK = applied({"name": "HDMI-A-1", "x": 1920, "y": 0, "transform": "normal", "mode": "b1"})
+    OTHER = {"serial": "otro"}
+
+    def test_the_original_back_before_the_order_ends_is_still_undone(self):
+        # Otro monitor pasa por el conector con la orden en marcha: no se pregunta y se deshace.
+        output = self.check_writes(
+            ["gate:ok"], ["idle", "change:1", "writes:1", "ready", "serial:otro", "ready", "serial:",
+                          "wait:10", "go", "writes:2", "idle", "asking"],
+            [self.B, self.BACK_B], [], react=self.replug(self.OTHER, {}))
+        self.assertIn('DISPLAY_ASKING false ""', output)
+
+    def test_the_original_back_after_the_order_to_an_empty_port_is_still_undone(self):
+        output = self.check_writes(
+            ["gate:ok"], ["idle", "change:1", "writes:1", "ready", "serial:otro", "ready", "gone:1",
+                          "wait:10", "go", "writes:2", "idle", "asking", "ready", "serial:", "writes:3", "idle"],
+            [self.B, self.EDP_BACK, self.HDMI_BACK], [], react=self.replug(self.OTHER, None, {}))
+        self.assertIn('DISPLAY_ASKING false ""', output)
+
+    def test_what_is_owed_survives_another_monitor_passing_through_the_port(self):
+        # nombre: (pasos tras el cambio, cambios del conector)
+        cases = {
+            "during the countdown": (
+                ["confirm", "ready", "serial:otro", "writes:2", "idle", "ready", "serial:"],
+                (self.OTHER, {})),
+            "while idle": (
+                ["confirm", "ready", "gone:1", "expire", "writes:2", "idle", "ready", "serial:otro", "wait:10",
+                 "ready", "gone:1", "ready", "serial:"],
+                (None, self.OTHER, None, {})),
+        }
+        for name, (steps, changes) in cases.items():
+            with self.subTest(case=name):
+                self.check_writes([], ["idle", "change:1", *steps, "writes:3", "idle"],
+                                  [self.B, self.EDP_BACK, self.HDMI_BACK], [], react=self.replug(*changes))
+
+    def test_a_monitor_swapped_while_undoing_keeps_what_is_owed(self):
+        # La orden de deshacer acaba bien con otro monitor en el conector: no consta que el
+        # anterior la haya recibido.
+        self.check_writes(
+            ["ok", "gate:ok"], ["idle", "change:1", "confirm", "revert", "writes:2", "ready", "serial:otro",
+                                "wait:10", "go", "idle", "ready", "gone:1", "ready", "serial:", "writes:3",
+                                "idle"],
+            [self.B, self.BACK_B, self.HDMI_BACK], [], react=self.replug(self.OTHER, None, {"mode": "b2"}))
+
+    def test_a_failed_order_with_a_swapped_monitor_forgets_nothing(self):
+        swapped = ["idle", "change:1", "writes:1", "ready", "serial:otro"]
+        # El anterior ha vuelto sin su modo confirmado: se ofrece reintentar.
+        for plan, mode in (("gate:fail", {"mode": "b2"}), ("gate:unrestored", {})):
+            with self.subTest(plan=plan, when="the monitor is back"):
+                output = self.check_writes(
+                    [plan], swapped + ["ready", "serial:", "wait:10", "go", "idle", "offered"],
+                    [self.B], [self.BACK_B], react=self.replug(self.OTHER, mode))
+                self.assertIn("DISPLAY_OFFERED true false", output)
+        with self.subTest(when="the monitor returns later"):
+            self.check_writes(
+                ["gate:unrestored"], swapped + ["wait:10", "go", "idle", "ready", "serial:", "writes:2", "idle"],
+                [self.B, self.BACK_B], [], react=self.replug(self.OTHER, {}))
+
+    def test_a_disconnection_not_yet_reviewed_is_not_overwritten_by_the_next_order(self):
+        failed = ["idle", "change:1", "confirm", "revert", "idle", "drop"]
+        kept = applied({"name": "HDMI-A-1", "transform": "normal", "mode": "b1"})
+        # nombre: (pasos, escrituras tras el fallo)
+        cases = {
+            "keyboard layout": (["next", "writes:4", "idle"], [["layout-next"], self.HDMI_BACK]),
+            "scale": (["scale", "writes:3", "confirm", "keep", "writes:5", "idle"],
+                      [self.SCALE, kept, self.SAVE]),
+            "rotation": (["rotate:0", "writes:3", "confirm", "keep", "writes:5", "idle"],
+                         [self.ROTATE, kept, self.SAVE]),
+        }
+        for name, (steps, writes) in cases.items():
+            with self.subTest(case=name):
+                self.check_writes(["ok", "fail"], failed + steps, [self.B, self.BACK_B, *writes], [])
+
+    def test_what_was_owed_wins_over_what_a_returned_screen_shows(self):
+        # La pantalla vuelve y empieza otro cambio antes de repasar lo pendiente; si se va otra
+        # vez, sigue valiendo lo que se le debía y no lo que mostraba.
+        steps = ["idle", "rotate:1", "confirm", "remember", "ready", "gone:1", "expire", "writes:2", "idle",
+                 "show", "scale", "writes:3", "confirm", "revert", "writes:4", "idle", "ready", "serial:",
+                 "writes:5", "idle"]
+        writes = [["rotate", "HDMI-A-1", "90"], self.EDP_BACK, self.SCALE,
+                  applied({"name": "eDP-1", "x": 0, "y": 0, "transform": "normal", "scale": 1}),
+                  applied({"name": "HDMI-A-1", "x": 1920, "y": 0, "transform": "normal"})]
+        self.check_writes([], steps, writes, [], react=self.replug(None, {}))
 
     def test_closing_a_question_does_not_jump_back_to_a_warning_already_shown(self):
         driver = DRIVER.replace("height: 600", "height: 200")

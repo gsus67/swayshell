@@ -19,9 +19,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Si un cambio no se puede deshacer, solo se ofrece reintentarlo, y el de una pantalla
   desconectada se repone cuando vuelve a su conector; si vuelve sin anunciar su modo anterior,
   se avisa y no se guarda hasta cambiar algo en ella y conservarlo. Lo pendiente solo se repone
-  al mismo monitor en el mismo conector, y se descarta si ahí aparece otro; si eso pasa mientras
-  se pregunta por esa pantalla, la pregunta se cierra sin guardar. Pedir el lado que ya ocupa no
-  pregunta nada y el panel se desplaza cuando no cabe.
+  al mismo monitor en el mismo conector: si ahí aparece otro, a ese no se le repone nada y lo
+  pendiente espera a que vuelva el suyo; si eso pasa mientras se pregunta por esa pantalla, la
+  pregunta se cierra sin guardar. Pedir el lado que ya ocupa no pregunta nada y el panel se
+  desplaza cuando no cabe.
 - **Seguridad: accesibilidad y pulido de las ventanas de SELinux y cortafuegos (refs #150).**
   Las opciones elegidas, los botones repetidos, los campos no válidos (que ahora explican el
   motivo) y los grupos de opciones tienen nombre o estado accesible, y los títulos son

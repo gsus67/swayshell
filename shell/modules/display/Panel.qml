@@ -24,13 +24,17 @@ Item {
     // que se pregunta y además `layout: true` en posición y giro, o {field: "mode"|"scale", value,
     // previous} en modo y escala. `control` es el objectName de quien lo pidió.
     property var pending: null
+    // Otro monitor ha pasado por el conector del cambio pendiente con su orden en marcha: aunque
+    // vuelva el anterior, no se pregunta y se deshace al acabar la orden.
+    property bool displaced: false
+    onPendingChanged: if (pending === null) displaced = false
     // Lo último confirmado, mientras pueda no ser lo aplicado: [{name, make, model, serial, x, y,
     // transform}] de las pantallas encendidas, más `mode` y `scale` en las que se han cambiado, o
     // null. Se vacía al conservar un cambio o cuando deja de haber algo que reponer. Siempre se
     // reasigna.
     property var confirmed: null
-    // Entradas de lo confirmado que aún no se pueden reponer: las de pantallas ausentes y el modo
-    // que una presente ya no anuncia. Siempre se reasigna.
+    // Entradas de lo confirmado que aún no se pueden reponer: las de monitores ausentes de su
+    // conector y el modo que uno presente ya no anuncia. Siempre se reasigna.
     property var owed: []
     // Lo que se puede reponer; el resto de cada entrada dice de qué monitor es.
     readonly property var settingKeys: ["x", "y", "transform", "mode", "scale"]
@@ -52,7 +56,7 @@ Item {
     readonly property bool arrangeable: outputs.filter(output => output.active).length > 1
     readonly property int revertSeconds: 15
     property int revertLeft: 0
-    readonly property bool confirming: pending !== null && revertCountdown.running
+    readonly property bool confirming: pending !== null && !displaced && revertCountdown.running
     readonly property bool busy: writer.running || stale || pending !== null
     // Queda un cambio sin deshacer: solo se ofrece reintentarlo.
     readonly property bool unsettled: !busy && unreverted()
@@ -145,17 +149,21 @@ Item {
     function apply(args: var): void {
         if (writer.running)
             return;
-        // Si lo leído coincide con lo confirmado, no queda nada que reponer.
-        if (pending === null && !stale && !unreverted())
-            confirmed = null;
+        // Si lo leído coincide con lo confirmado, no queda nada que reponer. Antes se aparta lo
+        // de los monitores que ya no están: la lectura puede no haberse repasado aún.
+        if (pending === null && !stale) {
+            defer();
+            if (!unreverted())
+                confirmed = null;
+        }
         writeError = "";
         notices = [];
         writer.arguments = args;
         writer.running = true;
     }
 
-    function spot(name: string): var {
-        return confirmed?.find(entry => entry.name === name);
+    function spot(output: var): var {
+        return confirmed?.find(entry => panel.sameMonitor(output, entry));
     }
 
     // De qué monitor es algo: el conector solo no basta.
@@ -169,18 +177,18 @@ Item {
             && ["make", "model", "serial"].every(key => output[key] === saved[key]);
     }
 
-    // Otro monitor en el conector: lo confirmado y lo debido al anterior se descarta, y si se
-    // preguntaba por él la pregunta se cierra sin guardar y se deshace lo demás. Con la orden aún
-    // en marcha no se puede deshacer nada: se cierra en la lectura que la sigue.
-    function forget(): void {
-        const replaced = saved => outputs.some(output => output.name === saved.name && !sameMonitor(output, saved));
-        if (owed.some(replaced))
-            owed = owed.filter(saved => !replaced(saved));
-        if (confirmed?.some(replaced)) {
-            const left = confirmed.filter(saved => !replaced(saved));
-            confirmed = left.length > 0 ? left : null;
-        }
-        if (pending !== null && !writer.running && replaced(pending))
+    // Otro monitor en el conector por el que se pregunta: la pregunta se cierra sin guardar y se
+    // deshace el cambio. Con la orden aún en marcha no se puede deshacer nada: se anota y se hace
+    // en la lectura que la sigue, haya lo que haya entonces en el conector. No se descarta nada:
+    // lo de cada monitor le espera hasta que vuelva.
+    function checkAsked(): void {
+        if (pending === null)
+            return;
+        if (!displaced && !outputs.some(output => output.name === pending.name && !sameMonitor(output, pending)))
+            return;
+        if (writer.running)
+            displaced = true;
+        else
             revert();
     }
 
@@ -198,8 +206,9 @@ Item {
         });
     }
 
+    // El monitor de `entry` está encendido en su conector.
     function present(entry: var): bool {
-        return outputs.some(output => output.active && output.name === entry.name);
+        return outputs.some(output => output.active && sameMonitor(output, entry));
     }
 
     // La pantalla está, pero ni usa ni anuncia el modo de `saved`: no se puede reponer.
@@ -208,8 +217,9 @@ Item {
             && output.mode !== saved.mode && !(output.modes ?? []).includes(saved.mode));
     }
 
-    // Lo confirmado de una pantalla que ya no está, y el modo que una presente ya no anuncia, se
-    // le debe hasta que se pueda reponer. Un modo que ya se debía manda: es el último confirmado.
+    // Lo confirmado de un monitor que ya no está en su conector, y el modo que uno presente ya no
+    // anuncia, se le debe hasta que se pueda reponer. Lo que ya se le debía manda: es lo último
+    // confirmado.
     function defer(): void {
         const left = [];
         let debts = owed;
@@ -225,9 +235,8 @@ Item {
                 left.push(rest);
                 due = Object.assign(identity(entry), {mode: entry.mode});
             }
-            const older = debts.find(other => other.name === entry.name);
-            debts = debts.filter(other => other !== older)
-                .concat(Object.assign({}, due, older?.mode === undefined ? {} : {mode: older.mode}));
+            const older = debts.find(other => panel.sameMonitor(other, entry));
+            debts = debts.filter(other => other !== older).concat(Object.assign({}, due, older));
         }
         if (debts === owed)
             return;
@@ -255,7 +264,7 @@ Item {
         }
         if (back.length === 0)
             return false;
-        const merged = back.map(entry => Object.assign({}, spot(entry.name), entry));
+        const merged = back.map(entry => Object.assign({}, spot(entry), entry));
         owed = debts;
         confirmed = (confirmed ?? []).filter(entry => !back.some(other => other.name === entry.name)).concat(merged);
         return true;
@@ -310,12 +319,12 @@ Item {
 
     // Solo se cambia el modo si el anterior se puede reponer: el CLI no acepta uno no anunciado.
     function revertible(output: var): bool {
-        return (output.modes ?? []).includes(spot(output.name)?.mode ?? output.mode);
+        return (output.modes ?? []).includes(spot(output)?.mode ?? output.mode);
     }
 
     // Igual con la escala: el CLI solo admite de 0,5 a 4.
     function scaleRevertible(output: var): bool {
-        const scale = spot(output.name)?.scale ?? output.exact_scale;
+        const scale = spot(output)?.scale ?? output.exact_scale;
         return scale >= 0.5 && scale <= 4;
     }
 
@@ -323,6 +332,8 @@ Item {
     function change(output: var, field: string, value: var, args: var): void {
         if (unsettled)
             return;
+        // La foto sustituye a lo confirmado: antes se aparta lo de los monitores que no están.
+        defer();
         const next = snapshot();
         const entry = next.find(item => item.name === output.name);
         if (entry === undefined)
@@ -358,6 +369,7 @@ Item {
     function arrange(action: string, output: var, value: string): void {
         if (busy || unsettled || (action === "rotate" && value === angle(output.transform)))
             return;
+        defer();
         confirmed = snapshot();
         pending = Object.assign(identity(output), {
             control: (action === "rotate" ? "displayAngle" : "displaySide") + value, layout: true});
@@ -368,7 +380,7 @@ Item {
     function restoreArgs(): var {
         const entries = [];
         for (const saved of confirmed ?? []) {
-            const output = outputs.find(item => item.active && item.name === saved.name);
+            const output = outputs.find(item => item.active && panel.sameMonitor(item, saved));
             if (output === undefined)
                 continue;
             const entry = {name: saved.name};
@@ -385,7 +397,7 @@ Item {
 
     // La pantalla está encendida y su posición o giro no son los confirmados.
     function moved(output: var): bool {
-        const saved = spot(output.name);
+        const saved = spot(output);
         return output.active && saved !== undefined
             && ((saved.x !== undefined && (output.x !== saved.x || output.y !== saved.y))
                 || (saved.transform !== undefined && output.transform !== saved.transform));
@@ -400,7 +412,7 @@ Item {
     // Hay alguna pantalla encendida distinta de lo confirmado.
     function unreverted(): bool {
         return outputs.some(output => {
-            const saved = spot(output.name);
+            const saved = spot(output);
             return moved(output) || (output.active && saved !== undefined && otherSize(output, saved));
         });
     }
@@ -529,7 +541,7 @@ Item {
                 // Sin cambios no se recrean las filas: un evento no debe quitar el foco.
                 if (JSON.stringify(result.outputs) !== JSON.stringify(panel.outputs))
                     panel.outputs = result.outputs;
-                panel.forget();
+                panel.checkAsked();
                 panel.keyboard = result.keyboard;
                 panel.readError = "";
             } catch (failure) {
@@ -579,6 +591,8 @@ Item {
             // Reversión o reintento logrado: la pantalla ya está en lo confirmado y puede
             // hacerse el guardado que esperaba.
             if (ok && writer.arguments[0] === "apply") {
+                // Lo de un monitor que se ha ido mientras tanto no consta como repuesto.
+                panel.defer();
                 panel.confirmed = null;
                 if (panel.unsaved) {
                     panel.unsaved = false;
@@ -591,8 +605,9 @@ Item {
                     revertCountdown.start();
                 } else {
                     // Sin cambios, o con el fallo ya repuesto, no hay nada que confirmar y solo
-                    // queda pendiente lo que ya lo estaba. Si no se sabe, sigue todo pendiente.
-                    if (unchanged || restored)
+                    // queda pendiente lo que ya lo estaba. Si no se sabe, sigue todo pendiente, y
+                    // también si lo repuesto pudo ser otro monitor que pasaba por el conector.
+                    if (unchanged || (restored && !panel.displaced))
                         panel.confirmed = null;
                     panel.pending = null;
                 }
