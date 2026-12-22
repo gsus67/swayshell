@@ -51,9 +51,14 @@ Item {
         writer.running = true;
     }
 
+    // Solo se cambia el modo si el anterior se puede reponer: el CLI no acepta uno no anunciado.
+    function revertible(output: var): bool {
+        return (output.modes ?? []).includes(confirmedModes[output.name] ?? output.mode);
+    }
+
     function changeMode(output: var): void {
         const mode = nextMode(output);
-        if (busy || mode === "" || output.mode === "" || mode === output.mode)
+        if (busy || mode === "" || output.mode === "" || mode === output.mode || !revertible(output))
             return;
         // Volver al modo confirmado reintenta la restauración: no hay nada que confirmar.
         if (mode !== confirmedModes[output.name]) {
@@ -340,6 +345,7 @@ Item {
                     label: I18n.t("display.mode_value", {mode: entry.modelData.mode})
                     description: I18n.t("display.mode_change", {mode: entry.modelData.mode})
                     interactive: !panel.busy && entry.modelData.modes.length > 1 && entry.modelData.mode !== ""
+                        && panel.revertible(entry.modelData)
                     onClicked: panel.changeMode(entry.modelData)
                 }
 

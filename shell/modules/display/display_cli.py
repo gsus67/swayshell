@@ -1,16 +1,23 @@
 #!/usr/bin/python3
 """Lectura y ajuste de pantallas y distribución de teclado mediante swaymsg.
 
-Subcomandos: status, layout-next, mode NAME WxH@Hz, scale NAME N.
+Subcomandos: status, layout-next, mode NAME WxH@Hz, scale NAME N, position NAME X Y,
+transform NAME VALOR, enable NAME, disable NAME, apply JSON.
 Todo valor recibido se valida antes de llegar a swaymsg; nunca se usa una shell.
+Cada cambio de pantalla se verifica releyendo get_outputs; si falla, se restaura el
+estado anterior. Nunca se apaga la última pantalla con imagen. Los cambios son en vivo:
+no se escribe ningún archivo.
 Salida: un objeto JSON con "ok" y, si falla, una clave de error de I18n.
 """
 
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 import re
 import subprocess
 import sys
+import time
 
 SWAYMSG = "/usr/bin/swaymsg"
 TIMEOUT_SECONDS = 5
@@ -19,14 +26,24 @@ MAX_OUTPUTS = 16
 MAX_MODES = 64
 MAX_TEXT = 80
 MAX_LAYOUTS = 32
+MAX_LAYOUT_BYTES = 8192
+# Sway responde antes de aplicar la configuración (la aplaza unos 10 ms): se espera antes
+# de la primera lectura y se relee unas pocas veces.
+SETTLE_SECONDS = 0.1
+VERIFY_ATTEMPTS = 5
+VERIFY_DELAY_SECONDS = 0.2
 
 NAME_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,40}")
-MODE_PATTERN = re.compile(r"\d{3,5}x\d{3,5}(@\d{1,3}(\.\d{1,3})?Hz)?")
-SCALE_PATTERN = re.compile(r"(0|[1-9]\d?)(\.\d)?")
+MODE_PATTERN = re.compile(r"\d{3,5}x\d{3,5}(@\d{1,3}(\.\d{1,3})?Hz)?", re.ASCII)
+SCALE_PATTERN = re.compile(r"(0|[1-9]\d?)(\.\d{1,2})?", re.ASCII)
+COORDINATE_PATTERN = re.compile(r"-?(0|[1-9]\d{0,6})", re.ASCII)
 SCALE_MIN = 0.5
 SCALE_MAX = 4.0
+# Sway ajusta la escala a múltiplos de 1/120 y aquí se lee con dos decimales.
+SCALE_TOLERANCE = 0.011
 MAX_COORDINATE = 1 << 20
 TRANSFORMS = ("normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270")
+ENTRY_KEYS = frozenset(("name", "active", "mode", "scale", "transform", "x", "y"))
 
 ERROR_SWAYMSG = "display.error_swaymsg"
 ERROR_USAGE = "display.error_usage"
@@ -36,6 +53,12 @@ ERROR_UNKNOWN_OUTPUT = "display.error_unknown_output"
 ERROR_MODE = "display.error_invalid_mode"
 ERROR_UNKNOWN_MODE = "display.error_unknown_mode"
 ERROR_SCALE = "display.error_invalid_scale"
+ERROR_POSITION = "display.error_invalid_position"
+ERROR_TRANSFORM = "display.error_invalid_transform"
+ERROR_LAYOUT = "display.error_invalid_layout"
+ERROR_LAST_OUTPUT = "display.error_last_output"
+ERROR_NOT_APPLIED = "display.error_not_applied"
+ERROR_RESTORE = "display.error_restore"
 
 
 class DisplayError(Exception):
@@ -83,7 +106,8 @@ def parse_outputs(data):
     """Pantallas de get_outputs, también las apagadas; ignora entradas mal formadas.
 
     Las salidas que no son de escritorio (visores) se omiten. Una apagada no tiene modo,
-    escala, posición ni rotación: Sway no los describe.
+    escala, posición ni rotación: Sway no los describe. `power` indica si da imagen: una
+    activa puede no darla (`output … power off`).
     """
     if not isinstance(data, list):
         raise DisplayError(ERROR_SWAYMSG)
@@ -116,6 +140,7 @@ def parse_outputs(data):
             "model": clean_text(item.get("model")),
             "serial": clean_text(item.get("serial")),
             "active": active,
+            "power": active and item.get("power") is not False,
             "mode": mode,
             "scale": scale,
             "x": x,
@@ -169,13 +194,79 @@ def validate_mode(mode, output):
 
 
 def validate_scale(value):
-    """Escala de 0.5 a 4 con un decimal como máximo; devuelve el texto canónico."""
+    """Escala de 0.5 a 4 con dos decimales como máximo; devuelve el texto canónico."""
     if not isinstance(value, str) or not SCALE_PATTERN.fullmatch(value):
         raise DisplayError(ERROR_SCALE)
     number = float(value)
     if not SCALE_MIN <= number <= SCALE_MAX:
         raise DisplayError(ERROR_SCALE)
     return f"{number:g}"
+
+
+def validate_coordinate(value):
+    """Coordenada entera escrita en texto; devuelve el número."""
+    if isinstance(value, str) and COORDINATE_PATTERN.fullmatch(value):
+        number = int(value)
+        if abs(number) <= MAX_COORDINATE:
+            return number
+    raise DisplayError(ERROR_POSITION)
+
+
+def validate_transform(value):
+    """Rotación o reflejo de la lista cerrada de Sway."""
+    if not isinstance(value, str) or value not in TRANSFORMS:
+        raise DisplayError(ERROR_TRANSFORM)
+    return value
+
+
+def unique_keys(pairs):
+    """Objeto JSON sin claves repetidas."""
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise DisplayError(ERROR_LAYOUT)
+    return result
+
+
+def validate_entry(entry):
+    """Comprueba tipos y rangos de una pantalla de la disposición, sin consultar a Sway."""
+    if not isinstance(entry, dict) or "name" not in entry or len(entry) < 2 or not ENTRY_KEYS.issuperset(entry):
+        raise DisplayError(ERROR_LAYOUT)
+    validate_name(entry["name"])
+    if "active" in entry and type(entry["active"]) is not bool:
+        raise DisplayError(ERROR_LAYOUT)
+    # De una pantalla que se apaga no se describe nada más.
+    if entry.get("active") is False and len(entry) != 2:
+        raise DisplayError(ERROR_LAYOUT)
+    if "mode" in entry and (not isinstance(entry["mode"], str) or not MODE_PATTERN.fullmatch(entry["mode"])):
+        raise DisplayError(ERROR_MODE)
+    if "scale" in entry:
+        scale = entry["scale"]
+        if type(scale) not in (int, float) or not SCALE_MIN <= scale <= SCALE_MAX or round(scale, 2) != scale:
+            raise DisplayError(ERROR_SCALE)
+    if "transform" in entry:
+        validate_transform(entry["transform"])
+    if "x" in entry or "y" in entry:
+        for axis in ("x", "y"):
+            number = entry.get(axis)
+            if type(number) is not int or abs(number) > MAX_COORDINATE:
+                raise DisplayError(ERROR_POSITION)
+    return entry
+
+
+def parse_layout(text):
+    """Disposición completa: lista JSON de pantallas, estricta y acotada."""
+    if not isinstance(text, str) or len(text.encode("utf-8", "replace")) > MAX_LAYOUT_BYTES:
+        raise DisplayError(ERROR_LAYOUT)
+    try:
+        data = json.loads(text, object_pairs_hook=unique_keys)
+    except (ValueError, RecursionError):
+        raise DisplayError(ERROR_LAYOUT) from None
+    if not isinstance(data, list) or not 1 <= len(data) <= MAX_OUTPUTS:
+        raise DisplayError(ERROR_LAYOUT)
+    entries = [validate_entry(entry) for entry in data]
+    if len({entry["name"] for entry in entries}) != len(entries):
+        raise DisplayError(ERROR_LAYOUT)
+    return entries
 
 
 def default_executor(argv):
@@ -215,10 +306,256 @@ def command(executor, *words):
         raise DisplayError(ERROR_SWAYMSG)
 
 
+def read_outputs(executor):
+    """Pantallas actuales y lo que hace falta además para restaurarlas.
+
+    Devuelve las pantallas, la escala sin redondear de cada una y los nombres de las que usan
+    un modo que no anuncian (solo se repone con `--custom`).
+    """
+    data = query(executor, "get_outputs")
+    outputs = parse_outputs(data)
+    named = [item for item in data if isinstance(item, dict) and isinstance(item.get("name"), str)]
+    scales = {
+        item["name"]: item["scale"] for item in named
+        if type(item.get("scale")) in (int, float) and 0 < item["scale"] < 100
+    }
+    # Contra la lista completa de Sway, no la acotada que se muestra.
+    custom = {
+        item["name"] for item in named
+        if format_mode(item.get("current_mode")) not in map(
+            format_mode, item["modes"] if isinstance(item.get("modes"), list) else [])
+    }
+    return outputs, scales, custom
+
+
+def matches(outputs, wanted):
+    """Indica si las pantallas tienen los valores pedidos ({nombre: {campo: valor}})."""
+    found = {output["name"]: output for output in outputs}
+    for name, fields in wanted.items():
+        current = found.get(name)
+        if current is None:
+            return False
+        for key, value in fields.items():
+            if key == "scale":
+                if current["scale"] is None or abs(current["scale"] - value) > SCALE_TOLERANCE:
+                    return False
+            elif current[key] != value:
+                return False
+    return True
+
+
+def wait_for(executor, predicate):
+    """Relee las pantallas, un número acotado de veces, hasta que cumplan la condición."""
+    for attempt in range(VERIFY_ATTEMPTS):
+        # Sin la primera espera se leería el estado anterior a lo que se acaba de ordenar.
+        time.sleep(VERIFY_DELAY_SECONDS if attempt else SETTLE_SECONDS)
+        if predicate(read_outputs(executor)[0]):
+            return True
+    return False
+
+
+def disable_output(executor, name, leaving):
+    """Apaga una pantalla solo si en ese momento otra, que no se vaya a apagar, da imagen.
+
+    `leaving` son todas las que se apagan en este cambio, incluida `name`.
+    """
+    def another_lit(outputs):
+        return any(output["power"] and output["name"] not in leaving for output in outputs)
+
+    if not wait_for(executor, another_lit):
+        raise DisplayError(ERROR_LAST_OUTPUT)
+    command(executor, "output", name, "disable")
+
+
+def settings_words(values):
+    """Palabras de Sway para modo, escala, rotación y posición ya validados."""
+    words = []
+    for key in ("mode", "scale", "transform"):
+        if key in values:
+            value = values[key]
+            words += [key, value if isinstance(value, str) else f"{value:.6g}"]
+    if "x" in values:
+        words += ["position", str(values["x"]), str(values["y"])]
+    return words
+
+
+def restore(executor, before, scales, custom, touched):
+    """Devuelve las pantallas al estado anterior; indica si se ha comprobado.
+
+    Se restauran los ajustes de las pantallas tocadas y la posición de todas las que estaban
+    encendidas, porque Sway recoloca las que no tienen posición fija. De las no tocadas que
+    daban imagen se comprueba además que la dan con el mismo modo.
+    """
+    wanted = {}
+    for output in before:
+        name = output["name"]
+        if not output["active"]:
+            if name in touched:
+                wanted[name] = {"active": False}
+            continue
+        fields = {"active": True}
+        if output["power"]:
+            fields["power"] = True
+        if output["x"] is not None:
+            fields.update(x=output["x"], y=output["y"])
+        if name in touched:
+            fields["scale"] = output["scale"]
+            for key in ("mode", "transform"):
+                if output[key]:
+                    fields[key] = output[key]
+        wanted[name] = fields
+    # Primero se encienden y ajustan las que estaban encendidas; apagar va al final.
+    for name, fields in wanted.items():
+        if not fields["active"]:
+            continue
+        values = dict(fields)
+        if "scale" in values:
+            values["scale"] = scales.get(name, values["scale"])
+        words = (["enable"] if name in touched else []) + settings_words(values)
+        if name in custom and "mode" in values:
+            # Sin --custom, Sway cambiaría el modo por el anunciado más parecido.
+            words.insert(words.index("mode") + 1, "--custom")
+        if words:
+            try:
+                command(executor, "output", name, *words)
+            except DisplayError:
+                pass  # La comprobación final decide si la restauración se completó.
+    leaving = [name for name, fields in wanted.items() if not fields["active"]]
+    for name in leaving:
+        try:
+            disable_output(executor, name, leaving)
+        except DisplayError:
+            pass  # La comprobación final decide si la restauración se completó.
+    # El modo de las no tocadas solo se comprueba: ordenarlo les fijaría una configuración
+    # que no se pidió.
+    for output in before:
+        if output["power"] and output["name"] not in touched and output["mode"]:
+            wanted[output["name"]]["mode"] = output["mode"]
+    try:
+        return wait_for(executor, lambda outputs: matches(outputs, wanted))
+    except DisplayError:
+        return False
+
+
+@contextmanager
+def output_lock():
+    """Un cambio de pantallas cada vez: dos apagados simultáneos no dejan todo a oscuras."""
+    try:
+        # Cerrojo sobre este mismo archivo, abierto solo para lectura: no se crea nada.
+        with open(__file__, "rb") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            yield
+    except OSError:
+        raise DisplayError(ERROR_SWAYMSG) from None
+
+
+def plan_layout(entries, before):
+    """Contrasta las entradas con las pantallas actuales, sin cambiar nada.
+
+    Devuelve los comandos de ajuste por pantalla, las que se apagan, los valores a comprobar
+    y si alguna de las que ya dan imagen sigue encendida.
+    """
+    known = {output["name"]: output for output in before}
+    configure, disable, wanted, lighting = {}, [], {}, set()
+    for entry in entries:
+        name = entry["name"]
+        output = known.get(name)
+        if output is None:
+            raise DisplayError(ERROR_UNKNOWN_OUTPUT)
+        if entry.get("active") is False:
+            wanted[name] = {"active": False}
+            if output["active"]:
+                disable.append(name)
+            continue
+        # Solo se ajusta una pantalla encendida o que se enciende a la vez.
+        if not output["active"] and "active" not in entry:
+            raise DisplayError(ERROR_UNKNOWN_OUTPUT)
+        if "mode" in entry:
+            validate_mode(entry["mode"], output)
+        values = {key: value for key, value in entry.items() if key not in ("name", "active")}
+        wanted[name] = {"active": True, **values}
+        words = settings_words(values)
+        # Una activa sin imagen también se enciende: Sway reintenta su configuración.
+        if entry.get("active") is True and not output["power"]:
+            lighting.add(name)
+            words.insert(0, "enable")
+        if words:
+            configure[name] = words
+    # Una activa sin imagen no cuenta: ajustarla no la enciende.
+    lit = {name for name, output in known.items() if output["power"]} - set(disable)
+    if disable and not lit and not lighting:
+        raise DisplayError(ERROR_LAST_OUTPUT)
+    # Si la gráfica no admite la combinación, Sway responde bien aunque cambie el modo de una
+    # pantalla o la deje sin imagen, figure o no en la petición: hay que comprobar ambas cosas.
+    for name in lit | lighting:
+        wanted.setdefault(name, {})["power"] = True
+    for name in lit:
+        if known[name]["mode"]:
+            wanted[name].setdefault("mode", known[name]["mode"])  # Manda el modo pedido.
+    return configure, disable, wanted, bool(lit)
+
+
+def apply_layout(executor, entries):
+    """Aplica entradas ya validadas por validate_entry; verifica y restaura si algo falla.
+
+    Las pantallas que no figuran no reciben órdenes y deben conservar el encendido, la imagen
+    y el modo; Sway puede recolocar las que no tienen posición fija.
+    """
+    with output_lock():
+        before, scales, custom = read_outputs(executor)
+        configure, disable, wanted, others_on = plan_layout(entries, before)
+        if not configure and not disable:
+            return
+        sent = False
+
+        def tracked(argv):
+            nonlocal sent
+            sent = sent or "--" in argv  # Solo los comandos lo llevan; las lecturas, no.
+            return executor(argv)
+
+        try:
+            # Apagar antes libera recursos gráficos, pero solo si otra sigue encendida.
+            if others_on:
+                for name in disable:
+                    disable_output(tracked, name, disable)
+            for name, words in configure.items():
+                command(tracked, "output", name, *words)
+            if not others_on and disable:
+                # Antes de apagar ninguna, las pedidas en su lugar tienen que estar encendidas.
+                started = {name: {"active": True} for name in configure}
+                if not wait_for(executor, lambda outputs: matches(outputs, started)):
+                    raise DisplayError(ERROR_NOT_APPLIED)
+                for name in disable:
+                    disable_output(tracked, name, disable)
+            if not wait_for(executor, lambda outputs: matches(outputs, wanted)):
+                raise DisplayError(ERROR_NOT_APPLIED)
+        except DisplayError as error:
+            # Sin ningún comando enviado no hay nada que restaurar.
+            if sent and not restore(executor, before, scales, custom, set(configure) | set(disable)):
+                raise DisplayError(ERROR_RESTORE) from None
+            raise error
+
+
+def single_entry(action, args):
+    """Traduce un subcomando de una sola pantalla a una entrada de disposición."""
+    name = validate_name(args[0])
+    if action in ("enable", "disable"):
+        return {"name": name, "active": action == "enable"}
+    if action == "position":
+        return {"name": name, "x": validate_coordinate(args[1]), "y": validate_coordinate(args[2])}
+    if action == "scale":
+        return {"name": name, "scale": float(validate_scale(args[1]))}
+    return validate_entry({"name": name, action: args[1]})
+
+
 def status(executor):
     outputs = parse_outputs(query(executor, "get_outputs"))
     keyboard = parse_keyboard(query(executor, "get_inputs"))
     return {"ok": True, "outputs": outputs, "keyboard": keyboard}
+
+
+# Subcomandos de una sola pantalla y su número de argumentos.
+ARGUMENTS = {"mode": 2, "scale": 2, "position": 3, "transform": 2, "enable": 1, "disable": 1}
 
 
 def run(argv, executor=default_executor):
@@ -231,16 +568,11 @@ def run(argv, executor=default_executor):
     if action == "layout-next" and not args:
         command(executor, "input", "type:keyboard", "xkb_switch_layout", "next")
         return {"ok": True}
-    if action in ("mode", "scale") and len(args) == 2:
-        name, value = args
-        validate_name(name)
-        if action == "scale":
-            value = validate_scale(value)
-        # Solo se ajusta una pantalla encendida.
-        output = validate_name(name, [item for item in status(executor)["outputs"] if item["active"]])
-        if action == "mode":
-            value = validate_mode(value, output)
-        command(executor, "output", name, action, value)
+    if ARGUMENTS.get(action) == len(args):
+        apply_layout(executor, [single_entry(action, args)])
+        return {"ok": True}
+    if action == "apply" and len(args) == 1:
+        apply_layout(executor, parse_layout(args[0]))
         return {"ok": True}
     raise DisplayError(ERROR_USAGE)
 
