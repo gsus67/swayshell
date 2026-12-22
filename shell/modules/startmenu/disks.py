@@ -54,6 +54,9 @@ MOUNT_ROOT = Path("/mnt")
 ROOT_UID = 0
 # Únicas carpetas reales admitidas cuando MOUNT_ROOT es un enlace.
 LINKED_ROOTS = frozenset({"/var/mnt"})
+# Códigos de rechazo de «montar al iniciar» con aviso propio.
+MNT_LINK = 6
+POINT_BUSY = 7
 MARKER = "# swayshell:"
 # Sin esta opción gvfs oculta el montaje fstab y no aparece en el gestor de archivos.
 GVFS_SHOW = "x-gvfs-show"
@@ -321,16 +324,24 @@ def verify_step(fstab):
 
 def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, staged=STAGED,
                  mount_root=MOUNT_ROOT, runner=None):
-    """Prepara los pasos de activación. Devuelve (código, plan); código None si es ejecutable."""
+    """Prepara los pasos de activación. Devuelve (código, plan); código None si es ejecutable.
+
+    Con POINT_BUSY el plan solo lleva «name», la carpeta que no se puede usar.
+    """
     if not (valid_uuid(uuid) and valid_id(uid) and valid_id(gid)):
         return 2, None
     listing = partitions(runner) if rows is None else rows
     row = next((entry for entry in listing if entry.get("uuid") == uuid), None)
-    if row is None or is_system(row, mount_root) or not valid_fstype(row.get("fstype")):
+    if row is None or not valid_fstype(row.get("fstype")):
         return 2, None
     text = read_fstab(fstab)
     if text is None:
         return 1, None
+    real_root = linked_root(mount_root)
+    rejected_link = real_root is None and mount_root.is_symlink()
+    # Tras un enlace que no se admite el disco parece del sistema; la línea propia se puede corregir.
+    if is_system(row, mount_root) and not (rejected_link and uuid in marked_uuids(text)):
+        return 2, None
     if uuid in marked_uuids(text):
         return build_repair(uuid, text, fstab=fstab, backup=backup, staged=staged)
     if uuid in referenced_uuids(text):
@@ -339,17 +350,23 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
     if not valid_name(name):
         return 2, None
     point = mount_root / name
-    real_root = linked_root(mount_root)
     # A través de un enlace que no se admite no se crea ni se escribe nada.
-    if real_root is None and mount_root.is_symlink():
-        return 2, None
+    if rejected_link:
+        return MNT_LINK, None
     # fstab puede nombrar el mismo punto por la ruta real de una base enlazada.
     taken = {str(point), str((real_root or mount_root) / name)}
     if point.parent != mount_root or taken & used_mountpoints(text):
         return 2, None
     created = not point.exists()
-    if point.is_symlink() or (not created and (not point.is_dir() or any(point.iterdir()))):
+    if point.is_symlink():
         return 2, None
+    try:
+        busy = not created and (not point.is_dir() or any(point.iterdir()))
+    except OSError:
+        # Sin poder listarla no se puede dar por vacía.
+        busy = True
+    if busy:
+        return POINT_BUSY, {"name": str(point)}
     line = fstab_line(uuid, str(point), row["fstype"], int(uid), int(gid))
     updated = text if not text or text.endswith("\n") else text + "\n"
     create = [([SUDO, "--", MKDIR, "-m", "0755", "--", str(point)], None)] if created else []
@@ -786,7 +803,8 @@ def run(action, value, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
         return 2
     if code is not None:
         print(t({2: "startmenu.disks_rejected", 3: "startmenu.disks_already" if action == MOUNT_AT_BOOT
-                 else "startmenu.disks_not_enabled"}.get(code, "startmenu.disks_failed")))
+                 else "startmenu.disks_not_enabled", MNT_LINK: "startmenu.disks_mnt_link",
+                 POINT_BUSY: "startmenu.disks_point_busy"}.get(code, "startmenu.disks_failed"), **(plan or {})))
         return code
     host = "".join(char for char in socket.gethostname() if char.isprintable())
     label = "startmenu.disks_repair" if plan.get("repair") else ACTIONS_LABELS[action]

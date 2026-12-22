@@ -1287,6 +1287,8 @@
   "startmenu.disks_in_fstab": "Already in /etc/fstab, configured outside swayshell.",
   "startmenu.disks_not_enabled": "That partition did not mount at startup.",
   "startmenu.disks_rejected": "The partition is not valid to mount at startup.",
+  "startmenu.disks_mnt_link": "/mnt is a link that is not accepted; nothing was changed. Only a root-owned link to /var/mnt whose path other users cannot modify is allowed.",
+  "startmenu.disks_point_busy": "Cannot use {name} to mount at startup: it is not an empty folder. If this disk is mounted there, unmount it and try again. Nothing was changed.",
   "startmenu.disks_failed": "Could not update /etc/fstab.",
   "startmenu.disks_rolled_back": "Verification failed; the /etc/fstab backup was restored.",
   "startmenu.source_selinux": "The SELinux policy on this machine",

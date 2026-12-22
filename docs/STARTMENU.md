@@ -380,13 +380,17 @@ rutas. Una equivalencia local entre `/var/mnt` y `/mnt` detiene siempre la
 reparación.
 
 Ese mismo enlace cuenta para el resto de acciones: los discos montados en
-`/var/mnt` no figuran como partición del sistema, así que se pueden **Abrir**,
-**Desmontar** y **Montar al iniciar**, y esta última reconoce como ocupado un
-punto escrito en `/etc/fstab` con la ruta real. Solo se admite ese enlace con
-ese destino. Si `/mnt` es un enlace a otro destino, pasa por otro enlace o lleva
-a una carpeta que otros usuarios puedan modificar, **Montar al iniciar** y la
-reparación lo rechazan sin cambiar nada (quitar o corregir una línea ya escrita
-sigue siendo posible). Tampoco se admiten enlaces dentro de `/mnt`.
+`/var/mnt` no figuran como partición del sistema, así que se pueden **Abrir** y
+**Desmontar**, y también **Montar al iniciar**, que reconoce como ocupado un
+punto escrito en `/etc/fstab` con la ruta real. **Montar al iniciar** usa la
+carpeta `/mnt/<nombre>` (la etiqueta del disco sin caracteres especiales o, sin
+etiqueta, un nombre derivado del UUID), que no debe existir o debe estar vacía:
+si el disco ya está montado justo en ella y tiene contenido, desmóntalo antes.
+Solo se admite ese enlace con ese destino. Si `/mnt` es un enlace a otro
+destino, pasa por otro enlace o lleva a una carpeta que otros usuarios puedan
+modificar, **Montar al iniciar** y la reparación no cambian nada; el aviso de
+**Montar al iniciar** nombra el enlace de `/mnt` (quitar o corregir una línea ya
+escrita sigue siendo posible). Tampoco se admiten enlaces dentro de `/mnt`.
 
 Se detiene sin cambiar nada si la consulta falla o si alguna regla o
 equivalencia local puede afectar a `/mnt/<nombre>` o a algo dentro: `semanage`

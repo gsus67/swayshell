@@ -13,12 +13,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   root a `/var/mnt`, absoluto o relativo (`var/mnt`), los discos montados ahí ofrecen
   **Reparar iconos y miniaturas**, ya no figuran como partición del sistema (se pueden abrir,
   desmontar y montar al iniciar) y «montar al iniciar» reconoce como ocupado un punto escrito
-  en `/etc/fstab` con la ruta real. La regla de SELinux se escribe con la ruta que admite la
-  política. Con cualquier otro destino, una cadena de enlaces o carpetas que otros puedan
-  modificar, «montar al iniciar» y la reparación no cambian nada; tampoco se admiten enlaces
-  dentro de `/mnt`. «Montar al iniciar» compara además los puntos de `/etc/fstab` sin tener
-  en cuenta barras repetidas o finales. Comprobado con pruebas unitarias; todavía no en una
-  Fedora con `/mnt` enlazado.
+  en `/etc/fstab` con la ruta real. Para montar al iniciar, la carpeta `/mnt/<nombre>` no debe
+  existir o debe estar vacía: un disco ya montado justo en ella y con contenido hay que
+  desmontarlo antes. La regla de SELinux se escribe con la ruta que admite la política. Con
+  cualquier otro destino, una cadena de enlaces o carpetas que otros puedan modificar, «montar
+  al iniciar» y la reparación no cambian nada; tampoco se admiten enlaces dentro de `/mnt`.
+  «Montar al iniciar» explica con avisos propios que el problema es el enlace de `/mnt` o una
+  carpeta que no está vacía, permite corregir una línea ya escrita aunque el disco esté montado
+  tras un enlace no admitido y compara los puntos de `/etc/fstab` sin tener en cuenta barras
+  repetidas o finales. Comprobado con pruebas unitarias; todavía no en una Fedora con `/mnt`
+  enlazado.
 
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
