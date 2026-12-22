@@ -297,7 +297,7 @@ def parse_layout(text):
 def default_executor(argv):
     """Ejecuta swaymsg sin shell y devuelve su salida estándar."""
     try:
-        result = subprocess.run(  # noqa: S603 - ruta absoluta, lista de argumentos validados
+        result = subprocess.run(  # noqa: S603 - absolute path, validated argument list, no shell
             argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             timeout=TIMEOUT_SECONDS, check=False,
         )
