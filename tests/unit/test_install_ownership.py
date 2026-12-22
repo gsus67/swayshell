@@ -1,4 +1,5 @@
 """Exercise installer ownership guards with isolated files and a fake manager."""
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -11,7 +12,43 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
+from swayshell import units
 from swayshell.foot_theme import theme_ini
+
+
+# The unit as published in c7dad4c: it loads the app like the legacy one and nobody edited it.
+RENAMED_UNIT = b"""[Unit]
+Description=swayshell (Quickshell)
+PartOf=sway-session.target
+After=graphical-session-pre.target
+StartLimitIntervalSec=30
+StartLimitBurst=5
+
+[Service]
+Type=exec
+WorkingDirectory=%E/swayshell/app
+ExecStartPre=%E/swayshell/app/bin/swayshellctl apply --if-missing
+ExecStart=quickshell --no-color -p %E/swayshell/app/shell/shell.qml
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+StateDirectory=swayshell
+StateDirectoryMode=0700
+CacheDirectory=quickshell
+CacheDirectoryMode=0700
+# Quickshell IPC/logs and Qt caches, plus the state prepared above. The config
+# directory is writable only so the bar can persist a drag-and-drop reorder by
+# running `swayshellctl move`; the app and installed modules stay read-only.
+ReadWritePaths=%t %S/swayshell %C/quickshell -%E/swayshell
+ReadOnlyPaths=-%E/swayshell/app -%E/swayshell/modules
+UMask=0077
+
+[Install]
+WantedBy=sway-session.target
+"""
+LEGACY_FUNCTIONS = ("exists", "owns_unit", "matches_previous_unit", "known_unit", "backup_edited_unit")
 
 
 class InstallOwnershipTests(unittest.TestCase):
@@ -85,7 +122,8 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
         self.assertEqual(target.read_bytes(), b"[main]\nfont=Custom\n")
 
     def test_legacy_migration_only_disables_and_removes_owned_units(self):
-        functions = "\n".join(self.function(name) for name in ("exists", "owns_unit", "matches_previous_unit"))
+        functions = "\n".join(self.function(name) for name in LEGACY_FUNCTIONS)
+        self.assertIn(hashlib.sha256(RENAMED_UNIT).hexdigest(), units.SHIPPED[units.MAIN_UNIT])
         branch = self.source[self.source.index("old_path=$unit_dir/$legacy_unit"):self.source.index('if ! cmp -s -- "$root/systemd/$unit"')]
         old = self.unit_dir / "sway-bar.service"
         wants = self.unit_dir / "sway-session.target.wants"
@@ -95,7 +133,7 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
         generated = (ROOT / "systemd/swayshell.service").read_bytes()
         edited = generated + b"Environment=MINE=1\n"
         backup = self.unit_dir / "sway-bar.service.swayshell.bak"
-        for content in (b"[Service]\nExecStart=/usr/bin/sleep infinity\n", None, generated, edited):
+        for content in (b"[Service]\nExecStart=/usr/bin/sleep infinity\n", None, generated, RENAMED_UNIT, edited):
             with self.subTest(content=content):
                 backup.unlink(missing_ok=True)
                 old.unlink(missing_ok=True)
@@ -111,7 +149,7 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
                 self.assertEqual(backup.exists(), content == edited)
                 if content == edited:
                     self.assertEqual(backup.read_bytes(), edited)
-                if content in (generated, edited) or content is None:
+                if content in (generated, RENAMED_UNIT, edited) or content is None:
                     self.assertFalse(old.is_symlink())
                     self.assertFalse(old.exists())
                     self.assertFalse(enabled.is_symlink())
@@ -122,8 +160,35 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
                     self.assertEqual(old.read_bytes(), content)
                     self.assertIn("install.legacy_kept", result.stderr)
 
+    def test_legacy_backup_never_goes_into_or_over_an_existing_one(self):
+        functions = "\n".join(self.function(name) for name in LEGACY_FUNCTIONS)
+        branch = self.source[self.source.index("old_path=$unit_dir/$legacy_unit"):self.source.index('if ! cmp -s -- "$root/systemd/$unit"')]
+        old = self.unit_dir / "sway-bar.service"
+        backup = self.unit_dir / "sway-bar.service.swayshell.bak"
+        edited = RENAMED_UNIT + b"Environment=MINE=1\n"
+        for kind in ("directory", "file"):
+            with self.subTest(kind=kind):
+                if kind == "directory":
+                    backup.mkdir()
+                else:
+                    backup.write_bytes(b"first copy")
+                old.write_bytes(edited)
+                result = self.run_shell(functions + "\n" + branch)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(old.exists())
+                copies = list(self.unit_dir.glob(backup.name + ".*"))
+                self.assertEqual([copy.read_bytes() for copy in copies], [edited])
+                self.assertIn(str(copies[0]), result.stdout + result.stderr)
+                if kind == "directory":
+                    self.assertEqual(list(backup.iterdir()), [])
+                    backup.rmdir()
+                else:
+                    self.assertEqual(backup.read_bytes(), b"first copy")
+                    backup.unlink()
+                copies[0].unlink()
+
     def test_orphan_enablement_links_are_removed_only_for_legacy_target(self):
-        functions = "\n".join(self.function(name) for name in ("exists", "owns_unit", "matches_previous_unit"))
+        functions = "\n".join(self.function(name) for name in LEGACY_FUNCTIONS)
         branch = self.source[self.source.index("old_path=$unit_dir/$legacy_unit"):self.source.index('if ! cmp -s -- "$root/systemd/$unit"')]
         for suffix in ("wants", "requires"):
             directory = self.unit_dir / f"session.target.{suffix}"

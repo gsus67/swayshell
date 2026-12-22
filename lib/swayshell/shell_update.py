@@ -22,6 +22,7 @@ import threading
 from swayshell import units
 from swayshell.config import ConfigError, atomic_bytes, atomic_json, xdg_dir
 from swayshell.i18n import confirm, t
+from swayshell.units import recovery_guard
 
 
 GIT = "/usr/bin/git"
@@ -387,20 +388,6 @@ def update_signal_guard():
             signal.signal(signum, handler)
 
 
-@contextmanager
-def recovery_guard():
-    """Ignore termination requests until checkout, runtime and restart agree."""
-    previous = {}
-    try:
-        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-            # SIG_IGN survives exec, protecting Git and the restarted CLI too.
-            previous[signum] = signal.signal(signum, signal.SIG_IGN)
-        yield
-    finally:
-        for signum, handler in previous.items():
-            signal.signal(signum, handler)
-
-
 def restore_checkpoint(repo, data, directory):
     with recovery_guard():
         _restore_checkpoint(repo, data, directory)
@@ -448,11 +435,7 @@ def rollback_checkout(path, directory, *, assume_yes=False):
     if checkout_state(repo) != state:
         raise UpdateError("startmenu.shell_update_changed")
     with recovery_guard():
-        restore_checkpoint(repo, data, directory)
-        cli = repo.worktree / "bin/swayshellctl"
-        health_check(repo)
-        run_cli(cli, [str(cli), "--help"], "startmenu.shell_update_health_failed")
-        restart_restored(repo, [str(cli), "restart"])
+        restore_version(repo, data, directory, [str(repo.worktree / "bin/swayshellctl"), "restart"])
     print(t("startmenu.shell_update_restored"))
     return 0
 
@@ -556,10 +539,7 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
     except (UpdateError, OSError, ConfigError, KeyboardInterrupt):
         try:
             with recovery_guard():
-                restore_checkpoint(repo, checkpoint, directory)
-                health_check(repo)
-                run_cli(cli, [str(cli), "--help"], "startmenu.shell_update_health_failed")
-                restart_restored(repo, restart)
+                restore_version(repo, checkpoint, directory, restart)
         except (UpdateError, OSError, ConfigError) as exc:
             raise UpdateError("startmenu.shell_update_recovery_failed") from exc
         print(t("startmenu.shell_update_restored"))
@@ -568,18 +548,23 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
     return 0
 
 
-def restart_restored(repo, command):
-    """Bring the units back to the restored checkout and restart it."""
+def restore_version(repo, checkpoint, directory, command):
+    """Return to the checkpoint, its installed user units included, and restart it."""
+    # This process may predate the version being left: learn its units while they are still there.
+    abandoned = units.source_hashes(repo.worktree)
+    restore_checkpoint(repo, checkpoint, directory)
+    cli = repo.worktree / "bin/swayshellctl"
+    health_check(repo)
+    run_cli(cli, [str(cli), "--help"], "startmenu.shell_update_health_failed")
     failure = None
     # The restored checkout may predate the unit refresh of `restart`: do it from here.
     try:
-        with units.refreshed(repo.worktree):
-            pass
+        units.restore(repo.worktree, abandoned)
     except ConfigError as error:
         print(error)
         failure = error
     # Restart even then: the running processes may still hold the abandoned version.
-    run_cli(repo.worktree / "bin/swayshellctl", command, "startmenu.shell_update_restart_failed")
+    run_cli(cli, command, "startmenu.shell_update_restart_failed")
     if failure:
         raise UpdateError("startmenu.shell_update_restart_failed") from failure
 
@@ -596,7 +581,9 @@ def run_cli(cli, command, error):
     try:
         if cli.resolve(strict=True) != cli or not cli.is_file() or not os.access(cli, os.X_OK):
             raise UpdateError(error)
-        result = subprocess.run(command, check=False, timeout=120)  # noqa: S603 - validated absolute checkout CLI, fixed action
+        # A restart also reloads and restarts units, and may undo it: give it time for all of that.
+        timeout = units.RESTART_BUDGET + 60 if command[-1] == "restart" else 120
+        result = subprocess.run(command, check=False, timeout=timeout)  # noqa: S603 - validated absolute checkout CLI, fixed action
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         raise UpdateError(error) from exc
     if result.returncode:

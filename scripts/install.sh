@@ -1245,11 +1245,8 @@ if owns_unit "$old_path" || [[ -L $old_path && ! -e $old_path ]]; then
         fi
         if (( ${#legacy_links[@]} )); then rm -f -- "${legacy_links[@]}"; fi
     fi
-    if [[ -f $old_path && ! -L $old_path ]] && ! cmp -s -- "$root/systemd/$unit" "$old_path"; then
-        # An older installer wrote it and the user may have edited it since: keep a copy.
-        cp -p --backup=numbered -- "$old_path" "$old_path.swayshell.bak"
-        message install.unit_backup "unit=$old_path" "path=$old_path.swayshell.bak" >&2
-    fi
+    # An older installer wrote it and the user may have edited it since: keep a copy.
+    if [[ -f $old_path && ! -L $old_path ]]; then backup_edited_unit "$unit" "$old_path"; fi
     rm -f -- "$old_path"
     message install.legacy_removed "unit=$legacy_unit" >&2
 elif exists "$old_path"; then

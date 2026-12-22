@@ -70,11 +70,17 @@ que debe revisarse el checkout y el archivo de estado.
 `swayshell.service` y `swayshell-polkit.service` de `~/.config/systemd/user` (o su
 equivalente bajo `XDG_CONFIG_HOME`) con las del checkout. Solo sustituye las que ya
 están instaladas y coinciden con una versión publicada por el proyecto; después
-ejecuta `systemctl --user daemon-reload` y reinicia los servicios cambiados que
-estuvieran activos. No usa root ni instala unidades que falten. Si la unidad está
-modificada, es un enlace o está enmascarada, no la toca y muestra un aviso con la
-ruta del archivo nuevo. Si la recarga o el reinicio fallan, devuelve las unidades
-anteriores. Al restaurar una versión, las unidades vuelven con ella.
+ejecuta `systemctl --user daemon-reload`, reinicia el agente polkit si estaba activo
+(aunque su unidad no cambie, porque ejecuta código del checkout) y después la barra.
+No usa root ni instala unidades que falten. Si la unidad está modificada, no la toca
+y muestra un aviso con la ruta del archivo nuevo; si es un enlace o está enmascarada,
+el aviso lo dice. Si la recarga o el reinicio fallan, devuelve las unidades
+anteriores sin que una segunda señal lo interrumpa.
+
+Al restaurar una versión, automáticamente o con `update --rollback`, las unidades
+vuelven con ella, también cuando el actualizador en ejecución es anterior a las que
+dejó la versión abandonada. Si entonces falla `systemctl`, se conservan las unidades
+de la versión restaurada, se intenta el reinicio y se informa del fallo.
 
 Para volver manualmente a la última versión funcional, sin acceso a red:
 

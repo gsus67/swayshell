@@ -279,6 +279,7 @@
   "cli.restart_failed_detail": "Could not restart swayshell.service: {detail}",
   "cli.restart_timeout": "Restarting swayshell.service took too long and was cancelled.",
   "cli.unit_kept": "Left {unit} unchanged: its content is not something the project installed. Compare it with {source} and update it by hand.",
+  "cli.unit_linked": "Left {unit} unchanged: it is a link or a masked unit. To use the version of the project, remove the link or the mask and copy {source} there.",
   "cli.unit_updated": "User unit updated: {unit}",
   "cli.units_refresh_failed": "Could not update the user units in {path}.",
   "cli.units_revert_failed": "Could not restore the previous unit: {unit}",

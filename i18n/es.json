@@ -279,6 +279,7 @@
   "cli.restart_failed_detail": "No se pudo reiniciar swayshell.service: {detail}",
   "cli.restart_timeout": "El reinicio de swayshell.service tardó demasiado y se canceló.",
   "cli.unit_kept": "Se conserva sin cambios {unit}: tiene un contenido que el proyecto no instaló. Compárala con {source} y actualízala a mano.",
+  "cli.unit_linked": "Se conserva sin cambios {unit}: es un enlace o una unidad enmascarada. Para usar la versión del proyecto, quita el enlace o la máscara y copia {source} en su lugar.",
   "cli.unit_updated": "Unidad de usuario actualizada: {unit}",
   "cli.units_refresh_failed": "No se pudieron actualizar las unidades de usuario en {path}.",
   "cli.units_revert_failed": "No se pudo restaurar la unidad anterior: {unit}",

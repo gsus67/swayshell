@@ -6,6 +6,7 @@ import hashlib
 import os
 from pathlib import Path
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -19,6 +20,11 @@ from swayshell.manifest import plain_text
 MAIN_UNIT = "swayshell.service"
 # The agent goes first: the main unit starts after it.
 UNITS = ("swayshell-polkit.service", MAIN_UNIT)
+SYSTEMCTL_TIMEOUT = 30
+RESTART_TIMEOUT = 60
+# The slowest restart: reload and try-restart the agent, restart the main unit and, when that fails,
+# reload, reset-failed and try-restart the agent again. The updater has to wait longer than this.
+RESTART_BUDGET = RESTART_TIMEOUT + 5 * SYSTEMCTL_TIMEOUT
 # SHA-256 of every version of each unit the project has shipped. An installed file with one of these
 # contents was not edited by the user and can be replaced. Add the new one when a unit changes.
 SHIPPED = {
@@ -42,18 +48,35 @@ class Refresh:
     installed: bool = False
     # Previous content of each replaced unit, to undo the change.
     changed: dict = field(default_factory=dict)
-    # Units left as they are because their content is not one the project shipped.
+    # Units left as they are, each with the message that says why.
     kept: list = field(default_factory=list)
+    # Installed agents that are the project's: they run code of the checkout and restart with it.
+    agents: list = field(default_factory=list)
 
 
-def shipped(name, path):
-    """True when path is a regular file holding an unedited project version of the unit."""
+def shipped(name, path, abandoned=None):
+    """True when path is a regular file holding an unedited project version of the unit.
+
+    abandoned adds the hashes of a version this process may not know about.
+    """
     try:
         if path.is_symlink() or not path.is_file():
             return False
-        return hashlib.sha256(path.read_bytes()).hexdigest() in SHIPPED.get(name, ())
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError:
         return False
+    return digest in SHIPPED.get(name, ()) or digest == (abandoned or {}).get(name)
+
+
+def source_hashes(root):
+    """SHA-256 of the units a checkout ships. To be read before leaving that version."""
+    hashes = {}
+    for name in UNITS:
+        path = root / "systemd" / name
+        with suppress(OSError):
+            if not path.is_symlink() and path.is_file():
+                hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return hashes
 
 
 def unit_dir():
@@ -80,29 +103,46 @@ def replace(path, data, mode):
         Path(temporary).unlink(missing_ok=True)
 
 
-def refresh(root, state):
-    """Replace the outdated installed units, recording in state what was done."""
-    if not installed_from(root):
+def refresh_unit(root, name, state, abandoned=None):
+    """Replace one outdated installed unit, recording in state what was done."""
+    path, source = unit_dir() / name, root / "systemd" / name
+    # Only units that are already installed; an older checkout may not ship all of them.
+    if not (path.exists() or path.is_symlink()) or not source.is_file():
         return
-    directory = unit_dir()
-    for name in UNITS:
-        path, source = directory / name, root / "systemd" / name
-        # Only units that are already installed; an older checkout may not ship all of them.
-        if not (path.exists() or path.is_symlink()) or not source.is_file():
-            continue
-        state.installed = True
-        if path.is_symlink() or not path.is_file():
-            state.kept.append((path, source))
-            continue
-        previous, current = path.read_bytes(), source.read_bytes()
-        if previous == current:
-            continue
-        if not shipped(name, path):
-            state.kept.append((path, source))
-            continue
-        mode = stat.S_IMODE(path.stat().st_mode)
+    state.installed = True
+    # A link, a link to /dev/null or an empty file: the last two are masked units for systemd.
+    previous = b"" if path.is_symlink() or not path.is_file() else path.read_bytes()
+    if not previous:
+        state.kept.append(("cli.unit_linked", path, source))
+        return
+    current = source.read_bytes()
+    if previous != current and not shipped(name, path, abandoned):
+        state.kept.append(("cli.unit_kept", path, source))
+        return
+    if name != MAIN_UNIT:
+        state.agents.append(name)
+    if previous == current:
+        return
+    mode = stat.S_IMODE(path.stat().st_mode)
+    # Recorded first: an interruption right after the replacement must still be undone.
+    state.changed[name] = previous
+    try:
         replace(path, current, mode)
-        state.changed[name] = previous
+    except OSError:
+        del state.changed[name]
+        raise
+
+
+def refresh(root, state):
+    """Replace the outdated installed units."""
+    if installed_from(root):
+        for name in UNITS:
+            refresh_unit(root, name, state)
+
+
+def report_kept(state):
+    for message, path, source in state.kept:
+        print(t(message, unit=path, source=source), file=sys.stderr)
 
 
 def systemctl(*args):
@@ -112,7 +152,7 @@ def systemctl(*args):
     try:
         result = subprocess.run(  # noqa: S603 - executable resolved on PATH, fixed actions and unit names
             [executable, "--user", *args], check=False, stdin=subprocess.DEVNULL,
-            capture_output=True, text=True, timeout=30,
+            capture_output=True, text=True, timeout=SYSTEMCTL_TIMEOUT,
         )
     except (OSError, subprocess.SubprocessError) as error:
         raise ConfigError(t("cli.units_systemctl_failed", command=" ".join(args))) from error
@@ -128,31 +168,46 @@ def restart_changed(changed):
             systemctl("try-restart", name)
 
 
+@contextmanager
+def recovery_guard():
+    """Ignore termination requests until what is being put back is complete."""
+    previous = {}
+    try:
+        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            # SIG_IGN survives exec, protecting Git, systemctl and the restarted CLI too.
+            previous[signum] = signal.signal(signum, signal.SIG_IGN)
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
 def revert(changed):
     """Best effort: the failure that leads here is the one to report."""
     directory = unit_dir()
-    for name, previous in changed.items():
+    with recovery_guard():
+        for name, previous in changed.items():
+            try:
+                path = directory / name
+                replace(path, previous, stat.S_IMODE(path.stat().st_mode))
+            except OSError:
+                print(t("cli.units_revert_failed", unit=directory / name), file=sys.stderr)
         try:
-            path = directory / name
-            replace(path, previous, stat.S_IMODE(path.stat().st_mode))
-        except OSError:
-            print(t("cli.units_revert_failed", unit=directory / name), file=sys.stderr)
-    try:
-        systemctl("daemon-reload")
-        for name in changed:
-            # A version that failed to start may have hit the start limit. systemd refuses this
-            # for a unit it has not loaded, which has nothing to reset.
-            if name != MAIN_UNIT:
-                with suppress(ConfigError):
-                    systemctl("reset-failed", name)
-        restart_changed(changed)
-    except ConfigError as error:
-        print(error, file=sys.stderr)
+            systemctl("daemon-reload")
+            for name in changed:
+                # A version that failed to start may have hit the start limit. systemd refuses this
+                # for a unit it has not loaded, which has nothing to reset.
+                if name != MAIN_UNIT:
+                    with suppress(ConfigError):
+                        systemctl("reset-failed", name)
+            restart_changed(changed)
+        except ConfigError as error:
+            print(error, file=sys.stderr)
 
 
 @contextmanager
 def refreshed(root):
-    """Refresh the installed units, reload systemd and restart the changed agent.
+    """Refresh the installed units, reload systemd and restart the agent.
 
     The main unit is left for the caller to restart inside the block. If the block or any step
     fails, the previous units come back.
@@ -163,12 +218,13 @@ def refreshed(root):
             refresh(root, state)
         except OSError as error:
             raise ConfigError(t("cli.units_refresh_failed", path=unit_dir())) from error
-        for path, source in state.kept:
-            print(t("cli.unit_kept", unit=path, source=source), file=sys.stderr)
+        report_kept(state)
         if state.installed:
             # Also with nothing to replace: an earlier run may have stopped before reloading.
             systemctl("daemon-reload")
-            restart_changed(state.changed)
+            # Also with its unit unchanged: the agent runs code of the checkout.
+            for name in state.agents:
+                systemctl("try-restart", name)
         yield state
     except BaseException:
         if state.changed:
@@ -176,3 +232,37 @@ def refreshed(root):
         raise
     for name in state.changed:
         print(t("cli.unit_updated", unit=name))
+
+
+def restore(root, abandoned):
+    """Bring the installed units back to a restored checkout and restart the agent.
+
+    abandoned maps each unit to its hash in the version being left, which this process may not know.
+    Unlike refreshed(), a failure undoes nothing: the previous units belong to that version. Every
+    step is tried and the failures are raised together.
+    """
+    state, failures = Refresh(), []
+    if installed_from(root):
+        for name in UNITS:
+            try:
+                refresh_unit(root, name, state, abandoned)
+            except OSError:
+                failures.append(t("cli.units_refresh_failed", path=unit_dir() / name))
+    report_kept(state)
+    if state.installed:
+        try:
+            systemctl("daemon-reload")
+        except ConfigError as error:
+            failures.append(str(error))
+        for name in state.agents:
+            # It may have hit the start limit in the abandoned version.
+            with suppress(ConfigError):
+                systemctl("reset-failed", name)
+            try:
+                systemctl("try-restart", name)
+            except ConfigError as error:
+                failures.append(str(error))
+    for name in state.changed:
+        print(t("cli.unit_updated", unit=name))
+    if failures:
+        raise ConfigError(" ".join(failures))

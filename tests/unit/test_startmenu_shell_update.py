@@ -1121,62 +1121,99 @@ class ShellUpdateTests(unittest.TestCase):
                 self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
                 self.assertEqual(runtime.read_bytes(), b"old state")
 
-    def test_restore_and_rollback_bring_the_installed_units_back(self):
-        name = "swayshell-polkit.service"
-        old, new = b"[Service]\n# old\n", b"[Service]\n# new\n"
-        source = self.upstream / "systemd" / name
+    UNIT = "swayshell-polkit.service"
+    OLD_UNIT, NEW_UNIT = b"[Service]\n# old\n", b"[Service]\n# new\n"
+
+    def unit_checkout(self):
+        """Install a version with the agent unit; the running process only knows that one."""
+        source = self.upstream / "systemd" / self.UNIT
         source.parent.mkdir()
         self.newer_version()
-        source.write_bytes(old)
+        source.write_bytes(self.OLD_UNIT)
         self.git(self.upstream, "add", "--", "systemd")
         self.add_commit(self.upstream, "units", "add the agent unit")
         self.assertEqual(self.run_update("y")[0], 0)
-        previous = self.git(self.clone, "rev-parse", "HEAD")
 
         config = self.root / "config"
         (config / "swayshell").mkdir(parents=True, exist_ok=True)
         (config / "swayshell/app").symlink_to(self.clone)
-        installed = config / "systemd/user" / name
+        installed = config / "systemd/user" / self.UNIT
         installed.parent.mkdir(parents=True)
-        installed.write_bytes(old)
-        shipped = {name: frozenset(hashlib.sha256(data).hexdigest() for data in (old, new))}
+        installed.write_bytes(self.OLD_UNIT)
+        shipped = {self.UNIT: frozenset({hashlib.sha256(self.OLD_UNIT).hexdigest()})}
         self.enterContext(patch.object(units, "SHIPPED", shipped))
         systemctl = Mock()
         self.enterContext(patch.object(units, "systemctl", systemctl))
+        return source, installed, systemctl
 
-        # The new CLI refreshes the unit and then fails: recovery brings the previous one back.
+    def publish_unit(self, source, installed, code):
+        """Publish a new unit; its CLI installs it on restart, as the real one does, and exits `code`."""
         cli = self.upstream / "bin/swayshellctl"
         cli.write_text("#!/usr/bin/python3\nimport sys\nfrom pathlib import Path\n"
+                       f"with open({str(self.actions)!r}, 'a') as out:\n"
+                       "    out.write(sys.argv[1] + '\\n')\n"
                        "if sys.argv[1] == 'restart':\n"
-                       f"    Path({str(installed)!r}).write_bytes({new!r})\n"
-                       "    raise SystemExit(4)\n")
-        source.write_bytes(new)
+                       f"    Path({str(installed)!r}).write_bytes({self.NEW_UNIT!r})\n"
+                       f"    raise SystemExit({code})\n")
+        source.write_bytes(self.NEW_UNIT)
         self.git(self.upstream, "add", "--", "bin/swayshellctl", "systemd")
-        self.add_commit(self.upstream, "broken", "change the agent unit")
+        self.add_commit(self.upstream, "changed", "change the agent unit")
+
+    def rollback(self):
+        with using_language("en"), patch("sys.stdout", new=io.StringIO()) as output:
+            status = shell_update.main([str(self.clone), "--rollback", "--yes"])
+        return status, output.getvalue()
+
+    def test_a_failed_update_restores_a_unit_the_old_updater_does_not_know(self):
+        source, installed, systemctl = self.unit_checkout()
+        previous = self.git(self.clone, "rev-parse", "HEAD")
+        self.publish_unit(source, installed, code=4)
         status, output, _ = self.run_update("y")
         self.assertEqual(status, 1, output)
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), previous)
-        self.assertEqual(installed.read_bytes(), old)
+        self.assertEqual(installed.read_bytes(), self.OLD_UNIT)
         self.assertEqual([call.args for call in systemctl.call_args_list],
-                         [("daemon-reload",), ("try-restart", name)])
+                         [("daemon-reload",), ("reset-failed", self.UNIT), ("try-restart", self.UNIT)])
 
-        # A manual rollback does the same from the checkout it restores.
-        installed.write_bytes(new)
-        systemctl.reset_mock()
-        with using_language("en"), patch("sys.stdout", new=io.StringIO()) as rollback_output:
-            status = shell_update.main([str(self.clone), "--rollback", "--yes"])
-        self.assertEqual(status, 0, rollback_output.getvalue())
-        self.assertEqual(installed.read_bytes(), old)
-        self.assertIn(f"User unit updated: {name}", rollback_output.getvalue())
+    def test_a_systemctl_failure_while_restoring_keeps_the_restored_unit(self):
+        source, installed, systemctl = self.unit_checkout()
+        previous = self.git(self.clone, "rev-parse", "HEAD")
+        self.publish_unit(source, installed, code=4)
+        for failing in ("daemon-reload", "try-restart"):
+            with self.subTest(failing=failing):
+                def fail(*args, failing=failing):
+                    if args[0] == failing:
+                        raise ConfigError(f"{failing} broke")
 
-        # Units that cannot be restored are reported, and the restored version is still restarted.
-        installed.write_bytes(new)
+                systemctl.side_effect = fail
+                status, output, _ = self.run_update("y")
+                self.assertEqual(status, 1, output)
+                self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), previous)
+                # Never back to the unit of the abandoned version.
+                self.assertEqual(installed.read_bytes(), self.OLD_UNIT)
+                self.assertIn(f"{failing} broke", output)
+                self.assertIn("Automatic rollback failed", output)
+                self.assertEqual(self.actions.read_text().splitlines()[-1], "restart")
+
+    def test_a_manual_rollback_brings_the_installed_unit_back(self):
+        source, installed, systemctl = self.unit_checkout()
+        previous = self.git(self.clone, "rev-parse", "HEAD")
+        self.publish_unit(source, installed, code=0)
+        status, output, _ = self.run_update("y")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(installed.read_bytes(), self.NEW_UNIT)
+        status, output = self.rollback()
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), previous)
+        self.assertEqual(installed.read_bytes(), self.OLD_UNIT)
+        self.assertIn(f"User unit updated: {self.UNIT}", output)
+
+        # Units that cannot be reloaded are reported, and the restored version is still restarted.
         systemctl.side_effect = ConfigError("no user bus")
         self.actions.write_text("")
-        with using_language("en"), patch("sys.stdout", new=io.StringIO()) as failed_output:
-            status = shell_update.main([str(self.clone), "--rollback", "--yes"])
-        self.assertEqual(status, 1, failed_output.getvalue())
-        self.assertIn("no user bus", failed_output.getvalue())
+        status, output = self.rollback()
+        self.assertEqual(status, 1, output)
+        self.assertIn("no user bus", output)
         self.assertEqual(self.actions.read_text().splitlines()[-1], "restart")
 
     def test_rollback_without_checkpoint_is_reported(self):

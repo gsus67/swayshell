@@ -5,11 +5,12 @@ import json
 import os
 import re
 import runpy
+import signal
 import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -159,6 +160,29 @@ class CliReportTests(unittest.TestCase):
         self.assertIn("tardó demasiado", self.err.getvalue())
         code, _ = self.run_cli("restart", which=lambda _name: "/usr/bin/systemctl")
         self.assertEqual(code, 0, self.err.getvalue())
+
+    def test_a_second_signal_during_a_restart_does_not_cut_the_undo_short(self):
+        steps = []
+
+        @contextmanager
+        def refreshed(_root):
+            try:
+                yield
+            except BaseException:
+                # What the user or the service manager may send while the units are being put back.
+                for signum in (signal.SIGINT, signal.SIGTERM):
+                    os.kill(os.getpid(), signum)
+                steps.append("undone")
+                raise
+
+        def interrupted(*args, **kwargs):
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        handlers = [signal.getsignal(signum) for signum in CLI["TRANSACTION_SIGNALS"]]
+        with patch("swayshell.units.refreshed", refreshed):
+            code, _ = self.run_cli("restart", which=lambda _name: "/usr/bin/systemctl", run=interrupted)
+        self.assertEqual((code, steps), (1, ["undone"]), self.err.getvalue())
+        self.assertEqual([signal.getsignal(signum) for signum in CLI["TRANSACTION_SIGNALS"]], handlers)
 
     # B3
     def test_installer_preview_without_a_display_does_not_start_qt(self):
