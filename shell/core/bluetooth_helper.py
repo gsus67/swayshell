@@ -3,10 +3,11 @@
 `scan <ADAPTER>` searches for SCAN_SECONDS; `pair <ADDRESS> <ADAPTER>` pairs one device. ADAPTER is the
 address of the controller `bluetoothctl show` reads, so the panel lists what is done here even with
 several adapters. `paired` is sent as soon as BlueZ has paired; trusting and connecting come after it
-and cannot turn it into a failure. Every event is one JSON line on standard output. Standard input answers the pairing prompts: `yes <id>`, `no <id>` or `code <id> <value>`;
-the agent never confirms a prompt without one of them. BlueZ may still pair a device that has neither
-screen nor keyboard ("Just Works") without asking anything. BlueZ ties the search, the agent and a
-pairing to this bus connection, so ending the process stops all of them.
+and cannot turn it into a failure. Every event is one JSON line on standard output. Standard input answers
+the pairing prompts: `yes <id>`, `no <id>` or `code <id> <value>`; the agent never confirms a prompt without
+one of them. BlueZ may still pair a device that has neither screen nor keyboard ("Just Works") without
+asking anything. BlueZ ties the search, the agent and a pairing to this bus connection, so ending the
+process stops all of them.
 """
 
 import json

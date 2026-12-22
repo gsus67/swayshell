@@ -128,6 +128,7 @@
   "bluetooth.disable": "Turn off Bluetooth",
   "bluetooth.disconnect_named": "Disconnect {name}",
   "bluetooth.enable": "Turn on Bluetooth",
+  "bluetooth.error_adapter_changed": "The Bluetooth adapter changed",
   "bluetooth.error_auth_failed": "Authentication failed",
   "bluetooth.error_failed": "Could not be completed",
   "bluetooth.error_no_adapter": "No Bluetooth adapter",

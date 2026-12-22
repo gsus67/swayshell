@@ -1111,9 +1111,11 @@ ShellRoot {
     id: root
     QtObject {
         id: fake
-        property var devices: []
+        property var devices: [{address: "11:22:33:44:55:66", name: "Speaker", connected: false},
+            {address: "AA:BB:CC:11:22:33", name: "Mouse", connected: false}]
         property var found: [{address: "22:33:44:55:66:77", name: "Pad"}]
         property var prompt: null
+        property string target: "11:22:33:44:55:66"
         property string targetName: "Pad"
         property string message: ""
         property string status: ""
@@ -1145,6 +1147,11 @@ ShellRoot {
         return null;
     }
     function press(key) { event.keyClick(key, 0, 0); }
+    function toggles(item, found) {
+        if (item.objectName === "bluetoothToggle") found.push(item.interactive);
+        for (const child of item.children) toggles(child, found);
+        return found;
+    }
     function error() { const item = find(view, "bluetoothCodeError"); return item ? item.Accessible.name : ""; }
     function note(label, value) { console.log(label + " " + JSON.stringify(value)); }
     Timer {
@@ -1171,11 +1178,13 @@ ShellRoot {
                 root.note("PIN", root.error() === I18n.t("bluetooth.code_invalid_pin"));
                 fake.prompt = null;
                 fake.status = "Pad…";
+                root.note("BEFORE", root.toggles(view, []));
                 fake.connecting = true;
                 fake.pairing = false;
             } else {
                 const row = root.find(view, "bluetoothStatus");
                 root.note("CONNECTING", [row ? row.label : "", root.find(view, "bluetoothPair").interactive]);
+                root.note("TOGGLES", root.toggles(view, []));
                 root.note("LOG", fake.log);
                 Qt.quit();
             }
@@ -1198,6 +1207,9 @@ ShellRoot {
         self.assertEqual(data("NEW_QUESTION"), "")
         self.assertTrue(data("PIN"))
         self.assertEqual(data("CONNECTING"), ["Pad…", False])
+        # Only the device being connected loses its «Connect» button.
+        self.assertEqual(data("BEFORE"), [True, True])
+        self.assertEqual(data("TOGGLES"), [False, True])
         self.assertEqual(data("LOG"), ["", "1", ""])
 
     @unittest.skipUnless(QS, "quickshell requerido")

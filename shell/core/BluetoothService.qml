@@ -28,6 +28,10 @@ Item {
     property bool devicesPending: false
     // The reading that follows a pairing does not wait out an earlier failed one.
     property bool devicesUrgent: false
+    // The controller of the last published lists, kept while the adapter is hidden after a failed read.
+    property string listsAdapter: ""
+    // `show` answered with another controller and its lists are not published yet.
+    property bool stale: false
     property double nextAttempt: 0
     property int retryDelay: 30000
     property string messageKey: ""
@@ -56,7 +60,7 @@ Item {
         if (viewers === 0 && !watching) release();
     }
     function search(): void {
-        if (!known || !powered || scanner.running || (pairer.running && !connecting)) return;
+        if (!known || !powered || stale || scanner.running || (pairer.running && !connecting)) return;
         found = [];
         messageKey = "";
         scanWanted = true;
@@ -208,8 +212,19 @@ Item {
     function toggleDevice(address): void {
         if (!known || !powered || busy) return;
         const device = devices.find(row => row.address === address);
-        const args = device ? Model.deviceArgs(device.connected ? "disconnect" : "connect", address, devices) : null;
+        // The helper is still connecting the device it has just paired: no second connection to it.
+        if (!device || (connecting && address === target && !device.connected)) return;
+        const args = Model.deviceArgs(device.connected ? "disconnect" : "connect", address, devices);
         if (args) start("action", args);
+    }
+    // The device lists and whatever was found or started belong to one controller.
+    function checkController(controller): void {
+        if (!listsAdapter || controller === listsAdapter) return;
+        stale = true;
+        devicesPending = true;
+        const interrupted = scanWanted || pairWanted;
+        release();
+        if (interrupted) messageKey = "bluetooth.error_adapter_changed";
     }
     function publish(): void {
         const next = Model.bluetooth(showOutput, knownOutput, pairedOutput, connectedOutput);
@@ -217,8 +232,11 @@ Item {
         if (next === null) { failure(); return; }
         failed = false;
         // Read before assigning: a view may go away with the adapter and release the helpers by itself.
-        const switchedOff = powered && !next.powered;
+        // Another controller that is off was not switched off: its own warning stays.
+        const switchedOff = !stale && powered && !next.powered;
         const interrupted = switchedOff && (scanWanted || pairWanted);
+        listsAdapter = next.adapter;
+        stale = false;
         if (JSON.stringify(snapshot) !== JSON.stringify(next)) snapshot = next;
         retryDelay = 30000; nextAttempt = 0;
         // A device paired behind a cancelled or dead helper leaves the found ones.
@@ -252,6 +270,7 @@ Item {
                 service.failure();
             } else if (service.stage === "show") {
                 service.showOutput = data;
+                service.checkController(Model.bluetooth(data, "", "", "").adapter);
                 if (service.devicesPending) {
                     service.devicesPending = false;
                     service.start("devices", ["devices"]);

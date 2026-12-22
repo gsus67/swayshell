@@ -135,7 +135,9 @@ Column {
                     description: I18n.t(entry.connected ? "bluetooth.disconnect_named" : "bluetooth.connect_named",
                         {name: entry.name})
                     ignoreAutoRepeat: true
+                    // Not while the device just paired is still being connected.
                     interactive: view.idle && view.powered
+                        && (entry.connected || !view.monitor?.connecting || view.monitor.target !== entry.address)
                     onClicked: view.monitor.toggleDevice(entry.address)
                 }
                 IconButton {

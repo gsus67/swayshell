@@ -94,6 +94,7 @@ function bluetoothService() {
     const calls = [];
     const ctx = vm.createContext({Model: model, snapshot: null, stage: '', nextAttempt: 0,
         retryDelay: 30000, messageKey: '', devicesPending: false, devicesUrgent: false, connecting: false,
+        listsAdapter: '', stale: false,
         Core: {I18n: {t: key => key}}, showOutput: '', knownOutput: '',
         pairedOutput: '', connectedOutput: '', watching: false, viewers: 0, failed: false,
         helper: 'helper', found: [], prompt: null, target: '', targetName: '', scanWanted: false,
@@ -508,6 +509,77 @@ test('Turning the adapter off stops a search or a pairing and says why', () => {
         s.publish();
         assert.equal(s.messageKey, 'bluetooth.error_powered_off');
     }
+});
+
+const OTHER_SHOW = 'Controller 66:55:44:33:22:11 Dongle\n\tPowered: yes\n';
+const lists = (s, show) => { for (const output of [show, f.devices, f.paired, f.connected]) s.reply(0, output); };
+function readService() {
+    const s = pairingService();
+    s.refreshDevices();
+    lists(s, f.show);
+    return s;
+}
+
+test('Another controller reads the lists again and stops what was started on the old one', () => {
+    for (const [begin, helper] of [[search, 'scanner'], [pairFound, 'pairer']]) {
+        const s = readService();
+        begin(s);
+        s.refresh();
+        s.reply(0, OTHER_SHOW);
+        assert.equal(s[helper].running, false, helper);
+        assert.equal(s.scanWanted || s.pairWanted, false);
+        assert.equal(s.found.length, 0);
+        assert.equal(s.messageKey, 'bluetooth.error_adapter_changed');
+        assert.deepEqual(s.calls.at(-1), ['devices']);
+        // Nothing new starts on the old controller while its lists are still published.
+        assert.equal(s.snapshot.adapter, 'AA:BB:CC:DD:EE:FF');
+        s.search();
+        assert.equal(s.scanner.running, false);
+        s.reply(0, f.devices); s.reply(0, f.paired); s.reply(0, f.connected);
+        assert.equal(s.snapshot.adapter, '66:55:44:33:22:11');
+        assert.equal(s.messageKey, 'bluetooth.error_adapter_changed');
+        s.search();
+        assert.equal(s.scanner.command.at(-1), '66:55:44:33:22:11');
+    }
+});
+
+test('Another controller that is off keeps saying why the search stopped', () => {
+    const s = readService();
+    search(s);
+    s.refresh();
+    lists(s, OTHER_SHOW.replace('yes', 'no'));
+    assert.equal(s.snapshot.powered, false);
+    assert.equal(s.messageKey, 'bluetooth.error_adapter_changed');
+});
+
+test('Another controller after a hidden adapter does not publish the old lists', () => {
+    const s = readService();
+    s.refresh(); s.reply(1);
+    assert.equal(s.snapshot, null);
+    s.nextAttempt = 0;
+    s.refresh();
+    s.reply(0, OTHER_SHOW);
+    assert.equal(s.snapshot, null);
+    assert.deepEqual(s.calls.at(-1), ['devices']);
+});
+
+test('A second connect to the device being connected is rejected', () => {
+    const s = pairingService();
+    pairFound(s);
+    paired(s);
+    s.snapshot = model.bluetooth(f.show, f.devices, f.paired + '\nDevice ' + FOUND + ' Pad', f.connected);
+    s.stage = '';
+    s.calls.length = 0;
+    s.toggleDevice(FOUND);
+    assert.deepEqual(s.calls, []);
+    s.toggleDevice('AA:BB:CC:11:22:33');
+    assert.deepEqual(s.calls, [['connect', 'AA:BB:CC:11:22:33']]);
+    s.stage = '';
+    ended(s);
+    s.stage = '';
+    s.calls.length = 0;
+    s.toggleDevice(FOUND);
+    assert.deepEqual(s.calls, [['connect', FOUND]]);
 });
 
 test('Bluetooth forgets only a paired address and reads the list again', () => {
