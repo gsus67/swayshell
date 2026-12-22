@@ -6,6 +6,7 @@ import re
 import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -1486,6 +1487,37 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(code, 0)
         # The settings interface matches this exact line to show it instead of "saved".
         self.assertIn(CLI["t"]("sway.config_invalid"), self.err.getvalue().splitlines())
+
+    def settings_warning(self):
+        """The warning the settings window picks from what swayshellctl reported."""
+        writer = (ROOT / "shell/core/ConfigurationWriterService.qml").read_text(encoding="utf-8")
+        listed = re.search(r'\["cli\.sway_colors_failed"\]\s*:\s*\[(.*?)\];', writer, re.S).group(1)
+        lines = self.err.getvalue().splitlines()
+        return next((key for key in re.findall(r'"([^"]+)"', listed) if CLI["t"](key) in lines), None)
+
+    def test_screen_off_reports_only_what_failed_after_the_file_was_saved(self):
+        for reason in ("sway.listener_failed", "sway.reload_failed"):
+            for notice in ((), ("sway.validate_start_failed",)):
+                def fail(_value, reason=reason, notice=notice):
+                    for key in notice:
+                        print(CLI["t"](key), file=sys.stderr)
+                    raise CLI["WallpaperError"](reason)
+
+                with self.subTest(reason=reason, notice=notice), patch.dict(GLOBALS, refresh_listener=fail):
+                    self.assertEqual(self.run_cli("set", "screen-off", "5")[0], 0)
+                    # "The listener could not be updated" would be false: its line was written.
+                    self.assertEqual(self.err.getvalue().splitlines(), [CLI["t"](key) for key in (*notice, reason)])
+                    self.assertEqual(self.settings_warning(), reason)
+
+    def test_settings_do_not_report_saved_when_the_listener_line_was_not_written(self):
+        for error in (OSError("disk"), CLI["WallpaperError"]("wallpaper.config_changed"),
+                      CLI["WallpaperError"]("wallpaper.invalid_config")):
+            def fail(_value, error=error):
+                raise error
+
+            with self.subTest(error=str(error)), patch.dict(GLOBALS, refresh_listener=fail):
+                self.assertEqual(self.run_cli("set", "screen-off", "5")[0], 0)
+                self.assertEqual(self.settings_warning(), "cli.screen_listener_failed")
 
     def test_auto_appearance_and_font_overrides(self):
         config = self.root / "config/swayshell/config.json"

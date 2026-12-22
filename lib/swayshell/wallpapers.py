@@ -1082,8 +1082,9 @@ def change(action, target, mode, value, *, home, assets, library, sway_config, l
             if not in_session():
                 return "wallpaper.saved_offline"
             notice = check_applied(edits, sway_config, stopped)
-    if live and not apply_live(live):
-        return "wallpaper.saved_offline"
+        # A stop waits for the reload too, not only for the check of what was written.
+        if live and not apply_live(live):
+            return "wallpaper.saved_offline"
     if notice == START_FAILED:
         return notice
     return "wallpaper.restored" if action == "restore" else "wallpaper.saved"

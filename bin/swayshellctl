@@ -1771,9 +1771,12 @@ def execute(args, config_dir):
         try:
             refresh_listener(screen_off_value)
         except (OSError, WallpaperError) as error:
-            print(t("cli.screen_listener_failed"), file=sys.stderr)
-            if str(error).startswith("sway."):
-                print(t(str(error)), file=sys.stderr)
+            reason = str(error)
+            # With these two the file was already updated: only their own message is true.
+            if reason not in ("sway.listener_failed", "sway.reload_failed"):
+                print(t("cli.screen_listener_failed"), file=sys.stderr)
+            if reason.startswith("sway."):
+                print(t(reason), file=sys.stderr)
     status_output(report, pending_trust=not unrelated_to_modules(args))
     print(t("cli.config_applied"))
     return 0

@@ -669,6 +669,24 @@ class WallpaperTests(unittest.TestCase):
         self.assertTrue(result)
         self.assertEqual(errors.getvalue(), bg.t("sway.validate_start_failed") + "\n")
 
+    def test_a_stop_during_the_reload_of_a_restore_waits_for_it_to_end(self):
+        delivered, during = [], []
+        self.addCleanup(signal.signal, signal.SIGTERM,
+                        signal.signal(signal.SIGTERM, lambda number, _frame: delivered.append(number)))
+
+        def reload(_):
+            os.kill(os.getpid(), signal.SIGTERM)
+            during.append(list(delivered))
+            return True
+
+        with patch("swayshell.wallpapers.apply_live", return_value=True):
+            self.change("apply", "both", "solid", "#AABBCC")
+        with patch("swayshell.wallpapers.apply_live", side_effect=reload) as live:
+            self.assertEqual(self.change("restore"), "wallpaper.restored")
+        live.assert_called_once_with(["reload"])
+        self.assertEqual(during, [[]])
+        self.assertEqual(delivered, [signal.SIGTERM])
+
     def test_managed_listener_pids_match_exact_command_lines_only(self):
         lock = bg.lock_listener_command()
         managed = bg.listener_arguments("/usr/bin/swayidle", lock, screen_off=10, swaymsg="/usr/bin/swaymsg")

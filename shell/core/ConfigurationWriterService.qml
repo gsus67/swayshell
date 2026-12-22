@@ -83,8 +83,11 @@ Scope {
             const warningKeys = appearance ? ["cli.sway_colors_failed"]
                 : ["sway.config_invalid", "sway.validate_unavailable", "sway.validate_timeout",
                     "sway.config_invalid_unrestored", "sway.validate_unavailable_unrestored",
-                    "sway.validate_timeout_unrestored", "sway.validate_start_failed", "sway.interrupted",
-                    "sway.interrupted_unrestored", "sway.listener_failed", "sway.reload_failed"];
+                    "sway.validate_timeout_unrestored", "sway.interrupted", "sway.interrupted_unrestored",
+                    // What failed goes before the notice that may come with it, and the
+                    // generic listener warning goes after every concrete reason.
+                    "sway.listener_failed", "sway.reload_failed", "sway.validate_start_failed",
+                    "cli.screen_listener_failed"];
             const lines = diagnostics.text.split("\n");
             const warningKey = warningKeys.find(key => lines.includes(I18n.t(key)));
             if (!success)

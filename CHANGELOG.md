@@ -38,11 +38,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `headless` y el renderizador `pixman`; si Sway no puede arrancar, se avisa sin culpar a la
   configuración. Fuera de una sesión, los cambios se guardan para la siguiente. El instalador
   comprueba el archivo que va a escribir antes de tocar nada. Cerrar el panel de atajos
-  durante la comprobación no la interrumpe, un `keybindings.conf` cambiado mientras tanto no
-  se pisa. Se comprueba lo que va a leer la recarga y, además, el archivo de Sway que se acaba
-  de escribir, aunque con `sway -c` no se lea. Si la recarga o el oyente de inactividad fallan
-  al cambiar el apagado de pantalla, Ajustes y `swayshellctl` lo avisan; si un archivo de
-  fondos ya escrito no se puede restaurar, también se avisa.
+  durante la comprobación no la interrumpe, y un `keybindings.conf` que cambie mientras tanto
+  no se pisa. Se comprueba lo que va a leer la recarga y, además, el archivo de Sway que se
+  acaba de escribir, aunque con `sway -c` no se lea. Si al cambiar el apagado de pantalla no
+  se puede escribir la línea del oyente de inactividad, o fallan la recarga o el propio
+  oyente, Ajustes y `swayshellctl` lo avisan; si un archivo de fondos ya escrito no se puede
+  restaurar, también se avisa.
 - **SELinux: adaptador de avisos de denegaciones (PR 6a, refs #207).** Módulo puro
   `lib/swayshell/selinux_alerts.py` que interpreta la salida de `sealert` y clasifica sus
   sugerencias en seguras, avanzadas o descartadas con un tokenizador cerrado (sin shell),

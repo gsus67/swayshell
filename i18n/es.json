@@ -1107,7 +1107,7 @@
   "sway.validate_timeout": "La comprobación de la configuración de Sway tardó demasiado; no se recargó y se conservó la configuración anterior.",
   "sway.keys_changed": "keybindings.conf cambió mientras se guardaba; no se recargó Sway y el archivo se dejó tal como está. Revisa los atajos y vuelve a intentarlo.",
   "sway.reload_failed_unrestored": "Falló la recarga de Sway y keybindings.conf no se pudo restaurar, quizá porque cambió mientras tanto. Revisa los atajos.",
-  "sway.reload_failed": "La configuración de Sway es válida, pero falló la recarga.",
+  "sway.reload_failed": "La configuración de Sway se guardó, pero falló la recarga.",
   "sway.listener_failed": "La configuración de Sway se guardó, pero no se pudo iniciar el oyente de inactividad. Cierra la sesión y vuelve a entrar.",
   "sway.validate_start_failed": "Sway no pudo arrancar para comprobar la configuración, así que se aplica sin validar. Ejecuta sway --validate para ver el motivo.",
   "sway.config_invalid_unrestored": "La configuración de Sway tiene errores; no se recargó y algún archivo no se pudo restaurar, quizá porque cambió mientras tanto. Ejecuta sway --validate y revisa las copias de seguridad.",

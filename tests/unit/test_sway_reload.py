@@ -334,9 +334,16 @@ class SwayReloadTests(unittest.TestCase):
     def test_the_settings_window_recognises_every_reason_the_cli_prints(self):
         writer = (ROOT / "shell/core/ConfigurationWriterService.qml").read_text(encoding="utf-8")
         for key in KEYS:
-            if key.startswith("sway.") and key != "sway.reload_failed":
+            if key.startswith("sway."):
                 with self.subTest(key=key):
                     self.assertIn(f'"{key}"', writer)
+
+    def test_a_failed_reload_does_not_claim_that_the_configuration_is_valid(self):
+        # It may not have been validated: Sway could not start to check it.
+        for language, claim in (("es", "válid"), ("en", "valid")):
+            messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            with self.subTest(language=language):
+                self.assertNotIn(claim, messages["sway.reload_failed"].casefold())
 
     def test_every_reason_is_translated(self):
         for language in ("es", "en"):
