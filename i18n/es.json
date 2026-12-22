@@ -1008,6 +1008,7 @@
   "startmenu.exe_not_found": "No se encontraron programas .exe ni .msi.",
   "startmenu.exe_path": "Elige un programa de Windows (.exe o .msi)",
   "startmenu.exe_warning": "El programa tendrá acceso a tus archivos. Abre solo archivos de confianza.",
+  "startmenu.exe_open_failed": "No se pudo abrir el archivo. Usa un archivo .exe o .msi que exista y revisa la instalación de Proton.",
   "startmenu.exe_search_limit": "Se alcanzó el límite de {limit} programas de {path}; la lista puede estar incompleta.",
   "startmenu.exe_search_timeout": "El rastreo de {path} se detuvo tras {seconds} segundos.",
   "startmenu.exe_search_pause": "Pulsa Intro para cerrar.",
