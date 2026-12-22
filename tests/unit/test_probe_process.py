@@ -99,11 +99,16 @@ class ProbeProcessTests(unittest.TestCase):
         for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
             with self.subTest(signal=signum.name), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
                 command = [sys.executable, "-c", RUNNER, LEAVES_WRITER, LATE_WRITER, directory, "30"]
-                with popen_in_group(command, stdout=subprocess.PIPE, cwd=ROOT) as runner:
+                scratch = Path(directory) / "tmp"
+                scratch.mkdir()
+                environment = {**os.environ, "TMPDIR": str(scratch)}
+                with popen_in_group(command, stdout=subprocess.PIPE, cwd=ROOT, env=environment) as runner:
                     writer = int(read_line(runner.stdout, timeout=20))
                     runner.send_signal(signum)
                     self.assertEqual(runner.wait(timeout=15), -signum)
                     self.assert_stopped(writer, directory)
+                    # A killed run cannot clean up: it must not have created anything, such as a profile.
+                    self.assertEqual(sorted(path.name for path in scratch.iterdir()), [])
 
     def test_the_previous_signal_handlers_come_back(self):
         before = [signal.getsignal(signum) for signum in STOP_SIGNALS]

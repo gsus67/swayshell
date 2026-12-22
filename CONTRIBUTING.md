@@ -60,9 +60,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
 ```
 
-`tests/unit/test_profile_isolation.py` falla si un módulo no lo hace. Si una
+Antes de esa importación solo puede haber la documentación del módulo,
+importaciones de la biblioteca estándar, `ROOT` y rutas derivadas de él, textos
+literales, `shutil.which("…")` y `sys.path.insert` con una ruta del repositorio.
+`tests/unit/test_profile_isolation.py` falla si un módulo no lo cumple. Si una
 prueba necesita además un perfil vacío para ella sola, usa `isolate_profile` o
-`isolated_environment` del mismo archivo.
+`isolated_environment` de `tests/unit/profile_env.py`.
+
+Un proceso hijo de una ejecución ya aislada reutiliza su perfil: así, si una
+prueba lo detiene con una señal, no quedan carpetas temporales sin borrar.
 
 ## Depurar la interfaz
 

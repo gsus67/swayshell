@@ -11,16 +11,53 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from tests.unit.profile_env import MISE_DIRECTORIES, SESSION_VARIABLES, isolated_environment  # noqa: E402
+from tests.unit.profile_env import (MISE_DIRECTORIES, PROFILE_MARKER, SESSION_VARIABLES,  # noqa: E402
+                                    isolated_environment)
 from tests.unit import test_install, test_installer  # noqa: E402
 
 # The two ways a module puts the repository on sys.path, needed when its file is run or discovered alone.
 ROOT_ON_PATH = ("sys.path.insert(0, str(ROOT))", "sys.path.insert(0, str(Path(__file__).resolve().parents[2]))")
 
 
+def is_text(node):
+    return isinstance(node, ast.Constant) and isinstance(node.value, str)
+
+
+def is_repository_path(node, paths):
+    """The repository, a name already bound to a path in it, or one of those `/` a literal."""
+    if isinstance(node, ast.Name):
+        return node.id in paths
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        return is_repository_path(node.left, paths) and is_text(node.right)
+    return ast.unparse(node) == "Path(__file__).resolve().parents[2]"
+
+
+def is_program_lookup(node):
+    """`shutil.which("name")`, or several of them joined by `or`."""
+    if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
+        return all(map(is_program_lookup, node.values))
+    return (isinstance(node, ast.Call) and ast.unparse(node.func) == "shutil.which"
+            and len(node.args) == 1 and is_text(node.args[0]) and not node.keywords)
+
+
+def is_path_insert(node, paths):
+    """`sys.path.insert(0, str(<path in the repository>))`."""
+    if not (isinstance(node, ast.Call) and ast.unparse(node.func) == "sys.path.insert"
+            and len(node.args) == 2 and ast.unparse(node.args[0]) == "0" and not node.keywords):
+        return False
+    folder = node.args[1]
+    return (isinstance(folder, ast.Call) and ast.unparse(folder.func) == "str" and len(folder.args) == 1
+            and not folder.keywords and is_repository_path(folder.args[0], paths))
+
+
 def imports_the_profile_first(source):
-    """Whether only the standard library, constants and sys.path run before the profile is replaced."""
+    """Whether nothing but what a module needs to find the repository runs before the profile is replaced.
+
+    That is: the docstring, imports of the standard library, one name at a time bound to a literal text, a path
+    in the repository or a program lookup, and putting a path of the repository on sys.path.
+    """
     root_on_path = False
+    paths = set()
     for node in ast.parse(source).body:
         if isinstance(node, ast.ImportFrom) and (node.module == "tests.unit.profile_env" or (
                 node.module == "tests.unit" and any(alias.name == "profile_env" for alias in node.names))):
@@ -30,12 +67,18 @@ def imports_the_profile_first(source):
             if any(name.partition(".")[0] not in sys.stdlib_module_names for name in names):
                 return False
         elif isinstance(node, ast.Expr):
-            text = ast.unparse(node)
-            root_on_path = root_on_path or text in ROOT_ON_PATH
-            docstring = isinstance(node.value, ast.Constant)
-            if not docstring and not text.startswith("sys.path.insert("):
+            if not (is_text(node.value) or is_path_insert(node.value, paths)):
                 return False
-        elif not isinstance(node, ast.Assign) or "runpy." in ast.unparse(node):
+            root_on_path = root_on_path or ast.unparse(node) in ROOT_ON_PATH
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            name = node.targets[0].id
+            if is_repository_path(node.value, paths):
+                paths.add(name)
+            elif is_text(node.value) or is_program_lookup(node.value):
+                paths.discard(name)
+            else:
+                return False
+        else:
             return False
     return False
 
@@ -61,7 +104,7 @@ class ProfileIsolationTests(unittest.TestCase):
         case.setUp()
         self.addCleanup(case.doCleanups)
         leaked = self.inherited(case.env)
-        self.assertEqual(leaked, {},f"{type(case).__name__} passes the inherited profile on")
+        self.assertEqual(leaked, {}, f"{type(case).__name__} passes the inherited profile on")
         return case
 
     def assert_untouched(self):
@@ -74,6 +117,81 @@ class ProfileIsolationTests(unittest.TestCase):
             cwd=ROOT, env=dict(os.environ), capture_output=True, text=True, check=True, timeout=30)
         environment = json.loads(result.stdout)
         self.assertEqual(self.inherited(environment), {})
+        self.assert_untouched()
+
+    def test_the_import_order_check_accepts_only_what_modules_need_before_the_profile(self):
+        root = "ROOT = Path(__file__).resolve().parents[2]\n"
+        insert = "sys.path.insert(0, str(ROOT))\n"
+        profile = "from tests.unit import profile_env\n"
+        for before in (
+            "",
+            '"""Docstring."""\nimport os\nfrom pathlib import Path\n',
+            'PAGE = ROOT / "shell" / "page.qml"\nOTHER = PAGE / "more"\n',
+            'QS = shutil.which("quickshell")\n',
+            'QS = shutil.which("quickshell") or shutil.which("qs")\n',
+            'ORIGIN = "https://example.invalid/repository.git"\n',
+            'sys.path.insert(0, str(ROOT / "lib"))\n',
+            'sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))\n',
+            'MODULE = ROOT / "shell"\nsys.path.insert(0, str(MODULE))\n',
+        ):
+            with self.subTest(accepted=before):
+                self.assertTrue(imports_the_profile_first(root + before + insert + profile))
+        for before in (
+            "H = Path.home()\n",
+            "E = dict(os.environ)\n",
+            'R = subprocess.run(["true"])\n',
+            "ROOT = Path.home()\n",
+            'H = os.environ["HOME"]\n',
+            'H = Path("~").expanduser()\n',
+            "H: Path = Path.home()\n",
+            'H = ROOT / os.environ["HOME"]\n',
+            'H = Path.home() / "file"\n',
+            'ROOT.joinpath("file").write_text("x")\n',
+            "QS = shutil.which(os.environ['SHELL'])\n",
+            'QS = shutil.which("quickshell", path=os.environ["HOME"])\n',
+            'QS = shutil.which("quickshell") or Path.home()\n',
+            'A = B = shutil.which("quickshell")\n',
+            "sys.path.insert(0, str(Path.home()))\n",
+            "sys.path.insert(0, os.getcwd())\n",
+            'ROOT = "elsewhere"\nsys.path.insert(0, str(ROOT))\n',
+            "from tests.unit import test_install\n",
+            "with open(os.devnull) as sink:\n    pass\n",
+            "def early():\n    pass\n",
+        ):
+            with self.subTest(rejected=before):
+                self.assertFalse(imports_the_profile_first(root + before + insert + profile))
+        with self.subTest("the repository is not on sys.path"):
+            self.assertFalse(imports_the_profile_first(root + profile))
+
+    def test_a_child_of_an_isolated_run_reuses_its_profile(self):
+        # A killed child cannot clean up, so it must not create a profile of its own.
+        code = "import json, os, tests.unit; print(json.dumps(dict(os.environ)))"
+
+        def child(environment):
+            result = subprocess.run(  # noqa: S603 - this interpreter, fixed code
+                [sys.executable, "-c", code],
+                cwd=ROOT, env=environment, capture_output=True, text=True, check=True, timeout=30)
+            return json.loads(result.stdout)
+
+        scratch = self.enterContext(tempfile.TemporaryDirectory())
+        base = {**os.environ, "TMPDIR": scratch}
+        base.pop(PROFILE_MARKER, None)
+        base["HOME"] = str(self.canary / "HOME")
+        # The first run makes a profile and removes it on exit; keep it, as a run still going would.
+        with tempfile.TemporaryDirectory(prefix="sws-") as running:
+            isolated = {**base, "HOME": running, PROFILE_MARKER: running}
+            reused = child(isolated)
+            self.assertEqual(reused["HOME"], running)
+            self.assertTrue(Path(running).is_dir(), "a child removed the profile of its parent")
+            # Reusing the folder does not mean trusting the variables: they are cleaned again.
+            self.assertEqual(self.inherited(child({**isolated, "XDG_DATA_HOME": str(self.canary / "data")})), {})
+            # HOME moved since (a test with its own profile, or the canary here): a new one.
+            self.assertNotEqual(child({**isolated, "HOME": base["HOME"]})["HOME"], running)
+        # Only a throwaway folder that still exists is reused, never whatever the marker names.
+        for name, stale in (("not a throwaway profile", str(self.canary)), ("removed", str(self.canary / "sws-gone"))):
+            with self.subTest(name):
+                self.assertNotEqual(child({**base, "HOME": stale, PROFILE_MARKER: stale})["HOME"], stale)
+        self.assertEqual(os.listdir(scratch), [])
         self.assert_untouched()
 
     def test_every_test_module_replaces_the_profile_before_running_project_code(self):

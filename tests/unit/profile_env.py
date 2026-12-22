@@ -20,6 +20,9 @@ QT_WITHOUT_DISPLAY = {"QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "g
 # Where mise keeps its tools and settings, with the XDG variable and HOME folder each one defaults to.
 MISE_DIRECTORIES = (("MISE_DATA_DIR", "XDG_DATA_HOME", ".local/share"),
                     ("MISE_CONFIG_DIR", "XDG_CONFIG_HOME", ".config"))
+# The throwaway HOME of a run: how its folder is named, and the variable that tells its children about it.
+PROFILE_PREFIX = "sws-"
+PROFILE_MARKER = "SWAYSHELL_TEST_PROFILE"
 
 
 def mise_directories():
@@ -54,11 +57,27 @@ def isolated_environment(home):
     return environment
 
 
+def inherited_profile():
+    """The throwaway HOME of the run that started this process, if the process still lives in it."""
+    home = os.environ.get(PROFILE_MARKER)
+    if home and os.environ.get("HOME") == home and Path(home).name.startswith(PROFILE_PREFIX) and Path(home).is_dir():
+        return home
+    return None
+
+
 def isolate_run():
-    """Move this process, and every child that inherits its environment, to a throwaway profile."""
-    home = tempfile.TemporaryDirectory(prefix="sws-", ignore_cleanup_errors=True)
-    atexit.register(home.cleanup)
-    environment = isolated_environment(home.name)
+    """Move this process, and every child that inherits its environment, to a throwaway profile.
+
+    A child of such a run keeps its profile, which the run removes: a child that is killed could not remove
+    one of its own.
+    """
+    home = inherited_profile()
+    if home is None:
+        profile = tempfile.TemporaryDirectory(prefix=PROFILE_PREFIX, ignore_cleanup_errors=True)
+        atexit.register(profile.cleanup)
+        home = profile.name
+    environment = isolated_environment(home)
+    environment[PROFILE_MARKER] = home
     os.environ.clear()
     os.environ.update(environment)
 
