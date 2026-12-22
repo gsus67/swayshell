@@ -38,14 +38,16 @@ def desktop_path():
 
 
 def remove_legacy_script():
-    """Remove the run-exe.sh copy that earlier versions installed and nothing ran."""
+    """Remove the run-exe.sh copy that the desktop file ran up to v0.1.26.
+
+    Call it only once that desktop file has been rewritten or removed.
+    """
     script = user_path("XDG_DATA_HOME", ".local/share") / "swayshell/swayshell-run-exe.sh"
     try:
-        ours = managed_file(script, SCRIPT_MARKER)
+        if managed_file(script, SCRIPT_MARKER):
+            script.unlink(missing_ok=True)
     except OSError:
-        return  # A foreign file or a link there is not ours to touch.
-    if ours:
-        script.unlink(missing_ok=True)
+        pass  # Keep a foreign file, a link or a copy that cannot be deleted; none of them blocks the change.
 
 
 def exec_argument(script):
@@ -177,7 +179,6 @@ def configure(enable, env, *, expected=None, preserve_other=False):
             return
         desktop = desktop_path()
         has_desktop = managed_file(desktop, DESKTOP_MARKER)
-        remove_legacy_script()
         associations = config_file(directory, env, "mimeapps.list", follow_symlinks=False)
         has_associations = os.path.lexists(associations)
         previous = existing_config(associations)
@@ -219,6 +220,8 @@ def configure(enable, env, *, expected=None, preserve_other=False):
             if has_desktop:
                 desktop.unlink()
                 xdg(refresh, env, required=True)
+        # Last, so a failed change never leaves an old desktop file without its script.
+        remove_legacy_script()
     finally:
         os.close(fd)
 

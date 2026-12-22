@@ -1097,9 +1097,11 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   posteriores la respetan hasta que se active explícitamente la asociación.
   El manejador está disponible para archivos compatibles, pero no aparece como
   entrada independiente en el menú de aplicaciones. Solo instala su archivo
-  `.desktop`, que apunta al lanzador del repositorio; al registrar o quitar la
-  asociación se borra la copia `swayshell-run-exe.sh` que versiones anteriores
-  dejaban en `$XDG_DATA_HOME/swayshell/` y que nada ejecutaba.
+  `.desktop`, que apunta al lanzador del repositorio. Desde v0.1.0-beta.1 hasta
+  v0.1.26, ese archivo ejecutaba una copia, `swayshell-run-exe.sh`, en
+  `$XDG_DATA_HOME/swayshell/`; dejó de usarse en v0.1.27. Al registrar o quitar
+  la asociación, la copia se borra una vez que el `.desktop` ya está reescrito o
+  quitado. Si la copia no se puede borrar, la operación termina igualmente.
 - El doble clic en un `.exe` o `.msi` es la autorización para ejecutarlo: pasa
   directamente la ruta al lanzador, sin selector, pregunta ni terminal. Los
   errores se notifican. Se exige un archivo real con ruta absoluta y extensión
