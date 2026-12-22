@@ -1655,7 +1655,8 @@ def preview_dbus(action, args, *, backend, default_zone=""):
 
 
 def _masked_wrapped(argv, binaries, env):
-    # Technical detail: the real systemd-run wrapper, session variable values shown as "…".
+    # Technical detail: the real systemd-run wrapper, session variable values and the random part of
+    # the unit name shown as "…".
     # Returns (argv, hidden): hidden tells the card that values were left out on purpose.
     wrapped = wrap_privileged_argv(argv, binaries, env=env)
     masked = []
@@ -1664,6 +1665,7 @@ def _masked_wrapped(argv, binaries, env):
         if item.startswith("--unit="):
             # A new random name on every launch: showing this one would not name the real unit.
             item = "".join(("--unit=", privileged_unit.UNIT_PREFIX, "….service"))
+            hidden = True
         if item.startswith("--setenv=") and item not in {"--setenv=LC_ALL=C", "--setenv=LANG=C"}:
             item = item.split("=", 2)[0] + "=" + item.split("=", 2)[1] + "=…"
             hidden = True

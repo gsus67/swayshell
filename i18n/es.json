@@ -1859,7 +1859,7 @@
   "security.dbus_polkit": "Polkit pedirá la autorización de forma interactiva; no se usa pkexec.",
   "security.dbus_fallback": "Equivalente con gdbus si Gio no está disponible",
   "security.dbus_fallback_missing": "No hay gdbus instalado: no existe equivalente con gdbus que mostrar.",
-  "security.details_masked": "Los valores de las variables de sesión (--setenv) se ocultan con «…» a propósito, para no mostrar datos de tu sesión; al ejecutar se usan los valores reales.",
+  "security.details_masked": "Lo que aparece como «…» se oculta a propósito: los valores de las variables de sesión (--setenv), para no mostrar datos de tu sesión, y el nombre de la unidad (--unit), que cambia en cada ejecución; al ejecutar se usan los valores reales.",
   "security.copy_partial": "«Copiar» no incluye todos los pasos: la llamada D-Bus sin gdbus instalado no tiene comando que copiar y se ejecuta aparte.",
   "selinux.root_unsupported": "Abre esta interfaz como usuario normal.",
   "selinux.unavailable": "Las herramientas de SELinux no están instaladas.",

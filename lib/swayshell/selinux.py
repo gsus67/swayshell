@@ -8,10 +8,11 @@ whose absolute path `privileged_unit` holds: it only stops the transient unit of
 module that passed its deadline or overflowed its output limit. `matchpathcon` (the label of a path
 against the policy) and `sealert` (the alerts, only when asked) only read. Every command runs without
 a shell, with a fixed argv, a timeout, a minimal `LC_ALL=C` environment (the unit transport and its
-stop also get the user bus variables) and bounded output. Nothing runs on import. The only changes this module can build are `setsebool [-P] <name> <on|off>` for a boolean
-that `getsebool -a` lists, `semanage fcontext -a|-d`, `semanage port -a|-d`, `restorecon [-R]` and
-the change from permissive to enforcing mode, through pure validators and builders with no input
-or output; there is no way to switch to permissive or disabled mode, so it never disables SELinux.
+stop also get the user bus variables) and bounded output. Nothing runs on import. The only changes
+this module can build are `setsebool [-P] <name> <on|off>` for a boolean that `getsebool -a` lists,
+`semanage fcontext -a|-d`, `semanage port -a|-d`, `restorecon [-R]` and the change from permissive
+to enforcing mode, through pure validators and builders with no input or output; there is no way to
+switch to permissive or disabled mode, so it never disables SELinux.
 The text of `sealert` is only parsed (`selinux_alerts`): a suggestion is rebuilt from its typed
 fields, never run as written. Parsing and validation are strict: whatever does not match the
 expected grammar is rejected instead of guessed (nothing is normalised, and no regular

@@ -524,8 +524,9 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
 ### Plazos, parcial, reintento y reversión
 
 - Plazos del lado de QML: 160 s por regla y 300 s por reetiquetado (los de `semanage` y
-  `restorecon` del backend), más 10 s de margen; una acción de dos pasos suma los dos
-  (170, 310 y 470 s) y la carga de puertos espera 85 s. Si vence el plazo, el resultado es
+  `restorecon` del backend), más 20 s de margen (incluidos los 10 s que puede tardar la
+  parada de la unidad); una acción de dos pasos suma los dos
+  (180, 320 y 480 s) y la carga de puertos espera 95 s. Si vence el plazo, el resultado es
   parcial: el cambio pudo aplicarse y se ofrece reintentarlo.
 - Un resultado parcial (`partial`) muestra su aviso y, según lo que devuelva el puente,
   «Intentarlo de nuevo» (`retry`) o «Reetiquetar de nuevo» (`relabelRetry`: la regla ya
@@ -681,7 +682,7 @@ no se eleva nunca ni lo hace por su cuenta.
   mismas cotas, con 12 caracteres por carácter del tipo como en las reglas de archivos:
   4096 × (128 × 12 + 128) + 1024 = 6816768; la peor lista válida (4096 reglas con el tipo
   más largo) ya superaba los 524288 que se aceptaban antes.
-- Plazo de 75 s más margen (85 s en la interfaz). Si falla, se usa la clave de error
+- Plazo de 75 s más margen (95 s en la interfaz). Si falla, se usa la clave de error
   `selinux.preflight.read_failed`; no se añade ninguna clave de error nueva.
 - La interfaz muestra la nota, «Cargar puertos de la política», búsqueda y «Mostrar más».
 

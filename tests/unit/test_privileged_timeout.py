@@ -6,6 +6,7 @@ Fake runners only: nothing is executed and no privilege is used.
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -18,6 +19,7 @@ sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
 
 import security  # noqa: E402
 from swayshell import firewall as fw  # noqa: E402
+from swayshell import privileged_unit  # noqa: E402
 from swayshell import selinux as se  # noqa: E402
 
 SYSTEMD_RUN = "/usr/bin/systemd-run"
@@ -192,6 +194,34 @@ class AutologinTimeoutTests(UnitAssertions):
                                  "security.uncertain")
                 # The failed stop is not swallowed: it names the unit.
                 self.assertRegex(log.getvalue(), r"swayshell-priv-[0-9a-f]{16}\.service: " + type(error).__name__)
+
+
+class UiDeadlineTests(unittest.TestCase):
+    """The interface waits for the helper, which after its own limit may still be stopping the unit."""
+
+    STOP_MS = privileged_unit.STOP_CLIENT_SECONDS * 1000
+
+    def read(self, name):
+        return (ROOT / "shell/core" / name).read_text(encoding="utf-8")
+
+    def test_firewall_deadlines_include_the_stop(self):
+        found = re.search(r'deadline\.interval = args\.includes\("--permanent"\) \? (\d+) : privileged \? (\d+) : ',
+                          self.read("FirewallService.qml"))
+        self.assertIsNotNone(found)
+        self.assertEqual((int(found.group(1)), int(found.group(2))),
+                         (160000 + self.STOP_MS, 75000 + self.STOP_MS))
+
+    def test_selinux_deadlines_include_the_stop(self):
+        # Each base is the helper's limit plus the margin for its own reads, or that margin alone.
+        for name, prop, base in (
+                ("SelinuxService.qml", "applySessionTimeoutMs", (se.SESSION_TIMEOUT_SECONDS + 15) * 1000),
+                ("SelinuxService.qml", "applyPermanentTimeoutMs", (se.PERMANENT_TIMEOUT_SECONDS + 15) * 1000),
+                ("SelinuxService.qml", "actionMarginMs", 15000),
+                ("SelinuxContextsService.qml", "marginMs", 10000)):
+            with self.subTest(property=prop):
+                found = re.search(r"property int " + prop + r": (\d+)", self.read(name))
+                self.assertIsNotNone(found)
+                self.assertEqual(int(found.group(1)), base + self.STOP_MS)
 
 
 if __name__ == "__main__":

@@ -21,9 +21,10 @@ Scope {
     property string interpreter: "/usr/bin/python3"
     property string helper: Quickshell.shellPath("core/selinux_cli.py")
     property int timeoutMs: 15000
-    // The helper limits a change to 75 s (until restart) or 160 s (permanent): these leave it margin.
-    property int applySessionTimeoutMs: 90000
-    property int applyPermanentTimeoutMs: 175000
+    // The helper limits a change to 75 s (until restart) or 160 s (permanent), and may then take 10 s
+    // to stop its unit: these leave it margin for both.
+    property int applySessionTimeoutMs: 100000
+    property int applyPermanentTimeoutMs: 185000
 
     // The only error keys the helper may answer with (the same list as ERROR_KEYS in
     // lib/swayshell/selinux.py). Any other value (an unknown key, or the key of a text that is not an
@@ -148,8 +149,9 @@ Scope {
     property string followVia: ""
     property int followRun: 0
     property var keptFix: null
-    // Added to the time the helper may take for the steps of a fix.
-    property int actionMarginMs: 15000
+    // Added to the time the helper may take for the steps of a fix; it includes the 10 s the helper
+    // may need to stop the unit of a step that timed out.
+    property int actionMarginMs: 25000
     // A fix of a port started or ended: the local port rules read before are not trusted any more.
     signal portRulesTouched()
 

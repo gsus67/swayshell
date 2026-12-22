@@ -1171,7 +1171,7 @@ class FirewallWorkflowTests(unittest.TestCase):
         self.assertNotIn("WlrKeyboardFocus.Exclusive", window_qml)
 
         service_qml = (ROOT / "shell/core/FirewallService.qml").read_text(encoding="utf-8")
-        self.assertIn("privileged ? 75000 : 30000", service_qml)
+        self.assertIn("privileged ? 85000 : 30000", service_qml)
         self.assertNotIn("15000", service_qml)
 
     def test_watchdog_reports_an_uncertain_change_and_rereads_state(self):

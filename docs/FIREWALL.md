@@ -191,8 +191,10 @@ o «no existe» permiten completar la parte permanente de una operación idempot
 Si solo se aplicó una parte se avisa en español e inglés y se muestran las reglas
 reales. Si alguna lectura falla no se anuncia éxito. No se deshace runtime
 automáticamente; el usuario puede revisar el estado antes de reintentar.
-Cada escritura tiene un plazo de 60 segundos; la UI reserva hasta 160 segundos
-para la operación compuesta y sus lecturas.
+Cada escritura tiene un plazo de 60 segundos; la UI reserva hasta 170 segundos
+para la operación compuesta y sus lecturas, y 85 para cualquier otra petición con
+privilegios. Ambos plazos cuentan los hasta 10 segundos que puede tardar la parada
+de la unidad.
 
 Matar al cliente `systemd-run` al vencer el plazo no termina la unidad que lleva
 el `pkexec` (#288). Cada unidad tiene un nombre único
@@ -226,9 +228,11 @@ cambiar nada de lo que se ejecuta:
   `sh`, en un cuadro seleccionable. Aparece el botón «Copiar» y solo copia ese
   texto. En «Detalles técnicos» se ve el envoltorio real de `systemd-run`; los
   valores de las variables de sesión (`--setenv=DISPLAY=…`) se ocultan con «…»
-  a propósito, para no mostrar datos de la sesión. La tarjeta lo dice (texto
-  `security.details_masked`, es/en) cuando se han ocultado valores; al ejecutar
-  se usan los valores reales y el paso informa de ello con `detailsMasked`.
+  a propósito, para no mostrar datos de la sesión, y también la parte aleatoria
+  del nombre de la unidad (`--unit=swayshell-priv-….service`), que cambia en cada
+  ejecución. La tarjeta lo dice (texto `security.details_masked`, es/en) cuando se
+  han ocultado valores; al ejecutar se usan los valores reales y el paso informa
+  de ello con `detailsMasked`.
 - **Llamada D-Bus**: bus, destino, objeto, interfaz y método, parámetros y firma
   reales, con la indicación de que Polkit pedirá autorización. No hay cuadro de
   comando ni «Copiar», porque no existe ningún comando que copiar; «Detalles

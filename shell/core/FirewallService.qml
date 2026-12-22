@@ -141,7 +141,8 @@ Scope {
         resetActivity("");
         authRetry = [];
         starting = true;
-        deadline.interval = args.includes("--permanent") ? 160000 : privileged ? 75000 : 30000;
+        // A privileged call that times out may take the helper 10 s more to stop its unit.
+        deadline.interval = args.includes("--permanent") ? 170000 : privileged ? 85000 : 30000;
         deadline.restart();
         process.command = ["/usr/bin/python3", "-B", helper, ...args];
         process.running = true;
