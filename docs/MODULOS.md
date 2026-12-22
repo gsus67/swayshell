@@ -836,8 +836,10 @@ panel usa por ahora solo `scale` y `mode`):
 
 `apply` recibe una lista JSON de objetos con `name` y al menos otro campo entre
 `active`, `mode`, `scale` (número), `transform`, `x` e `y` (estos dos, juntos);
-con `"active": false` no admite más campos. Las pantallas que no figuran
-conservan su estado. Por ejemplo:
+con `"active": false` no admite más campos. Las pantallas que no figuran no
+reciben ninguna orden y deben conservar el encendido, la imagen y el modo. Su
+posición puede cambiar: Sway recoloca las que no tienen una fija al encender,
+apagar o escalar otra. Por ejemplo:
 `[{"name":"eDP-1","active":false},{"name":"DP-1","active":true,"scale":1.25,"x":0,"y":0}]`.
 
 El CLI valida cada argumento antes de usarlo: el nombre debe cumplir
@@ -853,13 +855,16 @@ Los cambios de pantallas se hacen de uno en uno. Sway responde antes de
 aplicarlos, así que el CLI espera 0,1 s y relee `get_outputs` (hasta cinco
 veces, separadas 0,2 s) para comprobar que los ha aplicado y que dan imagen las
 pantallas que se encienden y las que ya la daban y no se apagan, aunque no
-figuren en la petición (Sway responde bien aunque deje una sin imagen). `enable`
+figuren en la petición. Estas últimas deben además conservar su modo, salvo que
+se pida otro: si la gráfica no admite la combinación, Sway responde bien pero
+puede dejar una sin imagen o cambiarle el modo. Cualquier cambio de modo no
+pedido cuenta, también si Sway lo sube al liberarse recursos gráficos. `enable`
 (o `"active": true`) sobre una activa sin imagen vuelve a enviar `enable`; si
 sigue sin ella, por ejemplo tras un `power off`, es un fallo. Si un comando
 falla o el resultado no coincide, restaura los ajustes de las pantallas tocadas
 (un modo personalizado, con `--custom`) y la posición de las que estaban
-encendidas. Si tampoco puede comprobar la restauración, incluida la imagen de
-las que la daban, devuelve `display.error_restore`.
+encendidas. Si tampoco puede comprobar la restauración, incluidos la imagen y el
+modo de las que daban imagen, devuelve `display.error_restore`.
 
 El panel no ofrece cambiar de modo si la pantalla usa uno que no anuncia, porque
 no podría restaurarlo.

@@ -383,7 +383,8 @@ def restore(executor, before, scales, custom, touched):
     """Devuelve las pantallas al estado anterior; indica si se ha comprobado.
 
     Se restauran los ajustes de las pantallas tocadas y la posición de todas las que estaban
-    encendidas, porque Sway recoloca las que no tienen posición fija.
+    encendidas, porque Sway recoloca las que no tienen posición fija. De las no tocadas que
+    daban imagen se comprueba además que la dan con el mismo modo.
     """
     wanted = {}
     for output in before:
@@ -425,6 +426,11 @@ def restore(executor, before, scales, custom, touched):
             disable_output(executor, name, leaving)
         except DisplayError:
             pass  # La comprobación final decide si la restauración se completó.
+    # El modo de las no tocadas solo se comprueba: ordenarlo les fijaría una configuración
+    # que no se pidió.
+    for output in before:
+        if output["power"] and output["name"] not in touched and output["mode"]:
+            wanted[output["name"]]["mode"] = output["mode"]
     try:
         return wait_for(executor, lambda outputs: matches(outputs, wanted))
     except DisplayError:
@@ -479,17 +485,21 @@ def plan_layout(entries, before):
     lit = {name for name, output in known.items() if output["power"]} - set(disable)
     if disable and not lit and not lighting:
         raise DisplayError(ERROR_LAST_OUTPUT)
-    # Sway responde bien aunque deje sin imagen una pantalla (figure o no en la petición)
-    # cuya configuración no admite la gráfica: hay que comprobarlo en todas estas.
+    # Si la gráfica no admite la combinación, Sway responde bien aunque cambie el modo de una
+    # pantalla o la deje sin imagen, figure o no en la petición: hay que comprobar ambas cosas.
     for name in lit | lighting:
         wanted.setdefault(name, {})["power"] = True
+    for name in lit:
+        if known[name]["mode"]:
+            wanted[name].setdefault("mode", known[name]["mode"])  # Manda el modo pedido.
     return configure, disable, wanted, bool(lit)
 
 
 def apply_layout(executor, entries):
     """Aplica entradas ya validadas por validate_entry; verifica y restaura si algo falla.
 
-    Las pantallas que no figuran conservan su estado.
+    Las pantallas que no figuran no reciben órdenes y deben conservar el encendido, la imagen
+    y el modo; Sway puede recolocar las que no tienen posición fija.
     """
     with output_lock():
         before, scales, custom = read_outputs(executor)

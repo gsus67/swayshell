@@ -74,17 +74,20 @@ class FakeSway:
     `unlit` son pantallas que al encenderse quedan sin imagen (`power` a false).
     `degrade` es {palabra: pantalla}: al aplicar un comando con esa palabra, Sway no
     admite la configuración y deja esa pantalla sin imagen hasta el cambio siguiente.
+    `drift` es {palabra: (pantalla, campos)}: igual, pero Sway le cambia esos campos (otro
+    modo u otra posición) por su cuenta hasta el cambio siguiente.
     `went_dark` indica si en algún momento no quedó ninguna con imagen.
     """
 
     def __init__(self, command_reply=SUCCESS, outputs=OUTPUTS, inputs=INPUTS, ignore=(), fail=(), once=True,
-                 delay=1, unlit=(), degrade=None):
+                 delay=1, unlit=(), degrade=None, drift=None):
         self.calls = []
         self.command_reply = command_reply
         self.replies = {"get_outputs": json.dumps(outputs), "get_inputs": json.dumps(inputs)}
         self.ignore, self.fail, self.once = set(ignore), set(fail), once
         self.delay, self.unlit = delay, set(unlit)
         self.degrade, self.degraded = dict(degrade or {}), None
+        self.drift, self.drifted = dict(drift or {}), None
         self.pending, self.waited, self.went_dark = [], 0, False
 
     def __call__(self, argv):
@@ -99,10 +102,12 @@ class FakeSway:
                     if self.once:
                         triggers.difference_update(hit)
                     return reply
-            victim = None
+            victim, change = None, None
             for word in [word for word in self.degrade if word in words]:
                 victim = self.degrade.pop(word) if self.once else self.degrade[word]
-            self.pending.append((argv[4], list(words), victim))
+            for word in [word for word in self.drift if word in words]:
+                change = self.drift.pop(word) if self.once else self.drift[word]
+            self.pending.append((argv[4], list(words), victim, change))
         return self.command_reply
 
     def sleep(self, seconds):
@@ -116,7 +121,10 @@ class FakeSway:
         """Aplica a la vez todos los cambios pendientes."""
         if not self.pending:
             return
-        for name, words, victim in self.pending:
+        for name, words, victim, change in self.pending:
+            if self.drifted:
+                self.update(*self.drifted)
+                self.drifted = None
             self.apply(name, list(words))
             # Cada cambio vuelve a buscar una configuración válida para todas.
             if self.degraded:
@@ -124,6 +132,8 @@ class FakeSway:
             if victim:
                 self.set_power(victim, False)
             self.degraded = victim
+            if change:
+                self.drifted = (change[0], self.update(*change))
         self.pending, self.waited = [], 0
         if not any(item["active"] and item["power"] for item in self.state().values()):
             self.went_dark = True
@@ -164,6 +174,15 @@ class FakeSway:
             else:
                 raise AssertionError(word)
         self.replies["get_outputs"] = json.dumps(outputs)
+
+    def update(self, name, fields):
+        """Cambia campos de una pantalla y devuelve los valores que tenían."""
+        outputs = json.loads(self.replies["get_outputs"])
+        output = next(item for item in outputs if item.get("name") == name)
+        previous = {key: output[key] for key in fields}
+        output.update(fields)
+        self.replies["get_outputs"] = json.dumps(outputs)
+        return previous
 
     def set_power(self, name, power):
         outputs = json.loads(self.replies["get_outputs"])
@@ -1128,6 +1147,39 @@ class WriteTests(unittest.TestCase):
         self.assertEqual(run_main(["transform", "eDP-1", "90"], sway),
                          (1, {"ok": False, "error": "display.error_restore"}))
         self.assertFalse(sway.state()["eDP-1"]["power"])
+
+    # Modo al que Sway pasa eDP-1 por su cuenta cuando la gráfica no admite la combinación.
+    FALLBACK = ("eDP-1", {"current_mode": {"width": 1280, "height": 720, "refresh": 60000}})
+
+    def test_an_unlisted_output_that_changes_mode_fails_the_change(self):
+        for argv, word in ((["enable", "DP-9"], "enable"), (["scale", "HDMI-A-1", "1.25"], "1.25")):
+            with self.subTest(argv=argv):
+                sway = FakeSway(drift={word: self.FALLBACK})
+                self.assert_undone(sway, argv)
+                self.assertEqual([words for words in self.words(sway)
+                                  if words[1] == "eDP-1" and "mode" in words], [])
+
+    def test_a_listed_output_keeps_its_mode_unless_another_is_asked(self):
+        for argv, word in ((["scale", "eDP-1", "1.25"], "1.25"), (["transform", "eDP-1", "90"], "90"),
+                           (["position", "eDP-1", "5", "5"], "position"),
+                           (layout({"name": "eDP-1", "active": True, "scale": 1.25}), "1.25")):
+            with self.subTest(argv=argv):
+                self.assert_undone(FakeSway(drift={word: self.FALLBACK}), argv)
+
+    def test_a_restore_that_leaves_an_unlisted_output_in_another_mode_is_reported(self):
+        # «enable» solo viaja en la restauración de HDMI-A-1; eDP-1 no se ha tocado.
+        sway = FakeSway(ignore={"1.25"}, drift={"enable": self.FALLBACK})
+        self.assertEqual(run_main(["scale", "HDMI-A-1", "1.25"], sway),
+                         (1, {"ok": False, "error": "display.error_restore"}))
+        self.assertEqual(sway.state()["eDP-1"]["mode"], "1280x720@60Hz")
+        # Solo se comprueba: fijarle un modo cambiaría la configuración de una no pedida.
+        self.assertEqual([words for words in self.words(sway) if words[1] == "eDP-1" and "mode" in words], [])
+
+    def test_sway_may_move_an_unlisted_output(self):
+        moved = ("eDP-1", {"rect": {"x": 3000, "y": 0, "width": 1920, "height": 1080}})
+        sway = FakeSway(drift={"1.25": moved})
+        self.assertEqual(run_main(["scale", "HDMI-A-1", "1.25"], sway), (0, {"ok": True}))
+        self.assertEqual(sway.state()["eDP-1"]["x"], 3000)
 
     def test_enabling_an_active_output_without_image_retries_and_checks_it(self):
         outputs = [dict(OUTPUTS[0], power=False), OUTPUTS[1]]
