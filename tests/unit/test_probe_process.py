@@ -39,9 +39,12 @@ time.sleep(float(sys.argv[3]))
 
 # A test run waiting on a probe: what `timeout` stops. It passes on the pid the probe reports.
 RUNNER = """
-import signal, subprocess, sys
+import ctypes, signal, subprocess, sys
 from tests.unit.probe_process import popen_in_group, read_line
-for signum in (signal.SIGTERM, signal.SIGHUP):
+# PR_SET_DUMPABLE off: dying from SIGQUIT must not leave a core dump behind.
+if ctypes.CDLL(None).prctl(4, ctypes.c_ulong(0)):
+    sys.exit("prctl failed")
+for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
     signal.signal(signum, signal.SIG_DFL)
 with popen_in_group([sys.executable, "-c", *sys.argv[1:]], stdout=subprocess.PIPE) as probe:
     print(read_line(probe.stdout, timeout=15).decode(), end="", flush=True)
@@ -91,8 +94,7 @@ class ProbeProcessTests(unittest.TestCase):
             self.assertIsNotNone(process.returncode)
 
     def test_a_stopped_run_takes_the_group_with_it(self):
-        # Not SIGQUIT, which takes the same path: it would leave a core dump behind.
-        for signum in (signal.SIGTERM, signal.SIGHUP):
+        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
             with self.subTest(signal=signum.name), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
                 command = [sys.executable, "-c", RUNNER, LEAVES_WRITER, LATE_WRITER, directory, "30"]
                 with popen_in_group(command, stdout=subprocess.PIPE, cwd=ROOT) as runner:
@@ -177,7 +179,7 @@ class ProbeProcessTests(unittest.TestCase):
             self.assertFalse(group_running(process.pid))
 
     def spawn(self, source):
-        return os.posix_spawn(sys.executable, [sys.executable, "-c", source], os.environ)  # noqa: S606 - fixed argv
+        return os.posix_spawn(sys.executable, [sys.executable, "-c", source], os.environ)
 
     def test_reaping_returns_the_status_of_a_child_that_exits(self):
         pid = self.spawn("raise SystemExit(7)")

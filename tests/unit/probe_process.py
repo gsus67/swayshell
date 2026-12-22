@@ -140,7 +140,7 @@ def popen_in_group(args, **options):
             if signal.getsignal(signum) not in (signal.SIG_IGN, None):
                 previous[signum] = signal.signal(signum, stop)
     try:
-        with subprocess.Popen(args, start_new_session=True, **options) as process:  # noqa: S603 - argv fijo de la prueba, sin shell
+        with subprocess.Popen(args, start_new_session=True, **options) as process:  # noqa: S603 - the test's fixed argv, no shell
             try:
                 if pending:
                     stop(pending[0], None)
