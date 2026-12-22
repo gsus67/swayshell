@@ -23,23 +23,19 @@ Item {
     readonly property int columns: 5
     // Cell that had the keyboard focus or opened a menu last.
     property int lastCell: 0
-    // Set while the panel is being destroyed: deferred calls must not touch it then.
-    property bool closing: false
 
     implicitWidth: 18 * Theme.bodyFontSize + 2 * Theme.spacing
     implicitHeight: Math.min(Theme.quickSettingsMaxHeight, contents.implicitHeight + 2 * Theme.spacing)
 
     // Switching views and rebuilding the grid destroy or hide the focused control.
+    // A Timer child: closing the panel drops the call, also the one that closing the menu below starts.
     property Timer restoreFocusLater: Timer {
         interval: 0
         onTriggered: panel.restoreFocus()
     }
     onDepthChanged: restoreFocusLater.start()
     onItemsChanged: restoreFocusLater.start()
-    Component.onDestruction: {
-        panel.closing = true;
-        panel.tray?.closeMenu();
-    }
+    Component.onDestruction: panel.tray?.closeMenu()
 
     readonly property Item focusedItem: panel.Window.activeFocusItem
     onFocusedItemChanged: {
@@ -70,9 +66,6 @@ Item {
     }
 
     function restoreFocus(): void {
-        // A deferred call can arrive while the panel is being destroyed, with its functions already gone.
-        if (panel.closing)
-            return;
         // A module keeps the keyboard when the applications change their icons.
         if (!panel.menuOpen && panel.moduleStops().some(stop => stop.activeFocus))
             return;
@@ -100,7 +93,7 @@ Item {
 
     // Module widgets load after the panel opens: without tray icons the first one takes the keyboard.
     function focusFirstModule(): void {
-        if (panel.closing || panel.menuOpen || panel.items.length > 0)
+        if (panel.menuOpen || panel.items.length > 0)
             return;
         const stops = panel.moduleStops();
         if (stops.length && !stops.some(stop => stop.activeFocus))

@@ -23,6 +23,40 @@ sys.path.insert(0, str(ROOT))
 from tests.unit.probe_process import run_in_group
 
 
+def block_end(text, start):
+    """Index of the brace that closes the one at start."""
+    depth = 0
+    for index in range(start, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[index], 0)
+        if depth == 0:
+            return index
+    raise ValueError("unbalanced braces")
+
+
+def without_deferred_calls(source):
+    """The source, without comments or string contents, minus the Timers that are only a deferred call.
+
+    Such a block holds nothing but an id, a zero interval and the handler: a running or repeat one stays.
+    """
+    literals = r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|//[^\n]*|/\*[\s\S]*?\*/"""
+    source = re.sub(literals, lambda match: '""' if match.group(1) else "", source)
+    header = re.compile(r"\bTimer\s*\{\s*(?:id: \w+\s+)?interval: 0\s+onTriggered:\s*")
+    # From the last one, so the positions of the earlier ones stay valid.
+    for match in reversed(list(header.finditer(source))):
+        end = match.end()
+        if source.startswith("{", end):
+            end = block_end(source, end) + 1
+        else:
+            call = re.compile(r"[\w.?]+\([^()\n]*\)").match(source, end)
+            if not call:
+                continue
+            end = call.end()
+        close = re.compile(r"\s*\}").match(source, end)
+        if close:
+            source = source[:match.start()] + source[close.end():]
+    return source
+
+
 class QuickSettingsTests(unittest.TestCase):
     def test_opt_in_without_required_packages_or_other_modules(self):
         manifests, errors = discover(MODULE.parent, official_roots=(MODULE.parent,))
@@ -127,12 +161,23 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
     def test_the_panel_declares_no_timer_that_could_start_the_gamma_check(self):
         # Only the brightness reader polls; a Timer elsewhere would reach refresh() on a schedule.
         timer = re.compile(r"\b(?:Timer|SystemClock)\s*\{")
-        # A deferred call (no delay, started by a signal) is not a schedule.
-        deferred = re.compile(r"\bTimer\s*\{\s*(?:id: \w+\s+)?interval: 0\s+onTriggered:")
+        # A deferred call (no delay, neither running nor repeat) is not a schedule.
         for path in sorted(MODULE.glob("*.qml")):
             with self.subTest(file=path.name):
-                found = bool(timer.search(deferred.sub("", path.read_text(encoding="utf-8"))))
+                found = bool(timer.search(without_deferred_calls(path.read_text(encoding="utf-8"))))
                 self.assertEqual(found, path.name == "Backlight.qml")
+
+    def test_a_zero_timer_that_runs_or_repeats_is_not_taken_for_a_deferred_call(self):
+        for handler in ("onTriggered: controls.checkGamma()", "onTriggered: { controls.checkGamma(); }"):
+            deferred = f"Item {{ Timer {{\n id: later\n interval: 0\n {handler}\n }} }}"
+            with self.subTest(source=deferred):
+                self.assertNotIn("Timer", without_deferred_calls(deferred))
+            for extra in ("running: true", "repeat: true"):
+                for body in (f"{extra}\n interval: 0\n {handler}", f"interval: 0\n {extra}\n {handler}",
+                             f"interval: 0\n {handler}\n {extra}"):
+                    source = f"Item {{ Timer {{\n {body}\n }} }}"
+                    with self.subTest(source=source):
+                        self.assertEqual(without_deferred_calls(source), source)
 
     def test_a_late_close_of_the_outgoing_panel_and_a_missing_guard_are_fixed_in_the_source(self):
         panel = (MODULE / "Panel.qml").read_text(encoding="utf-8")
