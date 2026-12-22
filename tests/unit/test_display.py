@@ -1,6 +1,8 @@
 """Módulo display: manifiesto, parsers puros, validación de argumentos y CLI con ejecutor inyectado."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from functools import partial
 from importlib.util import module_from_spec, spec_from_file_location
 from io import StringIO
 import itertools
@@ -27,7 +29,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(ROOT))
 
 from swayshell.manifest import validate_manifest
-from tests.unit.probe_process import lock_within, run_in_group
+from tests.unit.probe_process import ending_groups_on_stop, lock_within, run_in_group
 
 _SPEC = spec_from_file_location("display_cli", MODULE_DIR / "display_cli.py")
 CLI = module_from_spec(_SPEC)
@@ -336,7 +338,7 @@ with (fixture / "lock").open("w") as lock:
             entries = [{"name": args[1], "transform": args[2]}]
         elif args[0] == "place":
             entries = [{"name": args[1], "x": 3840}]
-        elif args[0] in ("apply", "restore"):
+        elif args[0] in ("apply", "restore", "apply-save"):
             entries = [dict(entry, exact_scale=entry["scale"]) if "scale" in entry else entry
                        for entry in json.loads(args[1])]
         # Las órdenes de una pantalla llevan al final qué monitor se mostraba.
@@ -460,12 +462,34 @@ ShellRoot {
         repeat: true
         running: true
         property int grace: 0
+        // Cuándo empezó el paso en curso.
+        property real since: Date.now()
+
+        // Sin esto, un paso que lanza o que no se cumple se repite hasta el límite del caso.
+        function fail(reason: string): void {
+            console.info("DISPLAY_FAILED " + driver.steps[0] + ": " + reason);
+            stop();
+            Qt.quit();
+        }
+
         onTriggered: {
+            try {
+                step();
+            } catch (error) {
+                fail(String(error));
+            }
+        }
+
+        function step(): void {
             if (driver.steps.length === 0) {
                 if (++grace > 25) {
                     console.info("DISPLAY_DONE");
                     Qt.quit();
                 }
+                return;
+            }
+            if (Date.now() - since > 8000) {
+                fail("no se cumple");
                 return;
             }
             const [verb, value] = driver.steps[0].split(":");
@@ -549,6 +573,7 @@ ShellRoot {
             else if (verb === "next") panel.apply(["layout-next"]);
             else if (verb === "close") loader.active = false;
             driver.steps.shift();
+            since = Date.now();
         }
     }
 }
@@ -576,8 +601,15 @@ ShellRoot {
         interval: 40
         repeat: true
         running: true
+        property real since: Date.now()
         onTriggered: {
-            if (widget.tooltip.indexOf("German") < 0) return;
+            if (widget.tooltip.indexOf("German") < 0) {
+                if (Date.now() - since > 8000) {
+                    console.info("DISPLAY_FAILED sin la última distribución: " + widget.tooltip);
+                    Qt.quit();
+                }
+                return;
+            }
             console.info("DISPLAY_DONE");
             Qt.quit();
         }
@@ -747,6 +779,22 @@ def ordered(order):
     return [*order, '{"make":"","model":"","serial":""}']
 
 
+def cli_running(root):
+    """Si sigue vivo algún display_cli.py del caso: al cerrar, el panel deja el suyo separado del shell."""
+    for path in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            cmdline = path.read_bytes()
+        except OSError:
+            continue  # terminó mientras se miraba
+        if os.fsencode(root.name) in cmdline and b"/display_cli.py\0" in cmdline:
+            return True
+    return False
+
+
+# Casos a la vez: casi todo su tiempo es esperar, pero hay pasos con margen fijo, así que no más que CPU.
+WORKERS = min(8, os.cpu_count() or 1)
+
+
 @unittest.skipUnless(QS, "quickshell requerido para probar el comportamiento del panel")
 class PanelRestoreTests(unittest.TestCase):
     A = ["mode", "eDP-1", "a2"]
@@ -766,18 +814,22 @@ class PanelRestoreTests(unittest.TestCase):
     LAYOUT_BACK = back({}, {})
     TURN = ["idle", "rotate:0", "confirm"]
 
-    def settle(self, root, log, count, sway, failed):
+    def at_once(self, cases):
+        """Ejecuta a la vez los casos {clave: llamada}; llamar a cada resultado relanza su fallo en su subTest."""
+        with ending_groups_on_stop(), ThreadPoolExecutor(WORKERS) as pool:
+            return {key: pool.submit(run).result for key, run in cases.items()}
+
+    def settle(self, root, sway, failed):
         """Espera las restauraciones separadas y cierra el servidor sin tapar por qué falló el sondeo."""
         try:
             try:
-                # La restauración se lanza separada: puede acabar después que el shell,
-                # también si la prueba falla.
-                deadline = time.monotonic() + 5
-                while len(log.read_text().splitlines()) < count and time.monotonic() < deadline:
-                    time.sleep(0.05)
-                # Espera a que el último sustituto suelte el directorio antes de borrarlo.
-                with (root / "lock").open("a") as lock:
-                    lock_within(lock, timeout=15)
+                # La restauración se lanza separada: puede acabar después que el shell, también si
+                # la prueba falla. Sin ninguna viva, lo escrito ya es todo: no se espera más.
+                deadline = time.monotonic() + 15
+                while cli_running(root):
+                    if time.monotonic() > deadline:
+                        raise AssertionError("Un display_cli.py separado sigue vivo")
+                    time.sleep(0.02)
             finally:
                 # El caso puede seguir escribiendo en el directorio desde el hilo del servidor.
                 sway.close()
@@ -787,7 +839,7 @@ class PanelRestoreTests(unittest.TestCase):
             # Queda primero el fallo del sondeo; este otro se informa aparte al acabar la prueba.
             self.addCleanup(self.fail, f"Además: {error}")
 
-    def run_panel(self, plan, steps, count, react=None, driver=DRIVER, view="Panel.qml"):
+    def run_panel(self, plan, steps, react=None, driver=DRIVER, view="Panel.qml"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shell = root / "shell"
@@ -830,7 +882,7 @@ class PanelRestoreTests(unittest.TestCase):
             except subprocess.TimeoutExpired as error:
                 self.fail(log.read_text() + error.stdout[-2500:])
             finally:
-                self.settle(root, log, count, sway, failed)
+                self.settle(root, sway, failed)
             self.reads = len(reads.read_text().splitlines())
             self.subscriptions = sway.subscriptions
             self.requests = sway.requests
@@ -838,7 +890,7 @@ class PanelRestoreTests(unittest.TestCase):
 
     def test_reads_once_on_open_when_sway_announces_nothing(self):
         # La respuesta a la suscripción llega por el mismo socket, pero no es un evento.
-        writes, _ = self.run_panel([], ["idle", "wait:25", "close"], 0)
+        writes, _ = self.run_panel([], ["idle", "wait:25", "close"])
         self.assertEqual((writes, self.reads), ([], 1))
         self.assertIn("output", self.subscriptions)
 
@@ -862,7 +914,7 @@ class PanelRestoreTests(unittest.TestCase):
             emit(kind, {"change": change})
 
         steps = ["idle", "wait:25", "ready", until, "wait:25", "report", "close"]
-        writes, output = self.run_panel([], steps, 0, react=react)
+        writes, output = self.run_panel([], steps, react=react)
         self.assertEqual(writes, [])
         return output, earlier
 
@@ -905,7 +957,7 @@ class PanelRestoreTests(unittest.TestCase):
                 emit(IPC_EVENT_INPUT, {"change": change, "input": {"type": "keyboard", **keyboard}})
                 time.sleep(0.05)
 
-        writes, output = self.run_panel([], [], 0, react=switch, driver=WIDGET_DRIVER, view="Widget.qml")
+        writes, output = self.run_panel([], [], react=switch, driver=WIDGET_DRIVER, view="Widget.qml")
         self.assertEqual((writes, self.reads), ([], 0))
         self.assertIn("input", self.subscriptions)
         tooltips = [line.split("DISPLAY_TOOLTIP ", 1)[1] for line in output.splitlines()
@@ -939,9 +991,7 @@ class PanelRestoreTests(unittest.TestCase):
                 ["ok", "fail"], self.FAILED_REVERT + self.RETRY + ["change:0", "confirm", "keep", "idle"],
                 [self.A, self.BACK_A, self.BACK_A, self.A, self.SAVE], []),
         }
-        for name, (plan, steps, writes, restored) in cases.items():
-            with self.subTest(case=name):
-                self.check_writes(plan, steps, writes, restored)
+        self.check_table(cases)
 
     def test_layout_changes_are_saved_only_after_confirming(self):
         cases = {
@@ -960,9 +1010,7 @@ class PanelRestoreTests(unittest.TestCase):
             "closed while saving": (["ok", "hang"], self.TURN + ["keep", "writes:2"],
                                     [self.ROTATE, self.SAVE], [self.SAVE]),
         }
-        for name, (plan, steps, writes, restored) in cases.items():
-            with self.subTest(case=name):
-                self.check_writes(plan, steps, writes, restored)
+        self.check_table(cases)
 
     def test_only_the_retry_is_offered_while_a_change_is_not_undone(self):
         steps = self.FAILED_REVERT + ["offered", "change:1", "scale", "rotate:1", "place:0", "keep",
@@ -1053,14 +1101,17 @@ class PanelRestoreTests(unittest.TestCase):
                 3, ["writes:2", "idle", "scale", "writes:3", "outputs:2", "confirm", "keep", "writes:5", "idle"],
                 [turn, applied(edp), self.SCALE, applied({"name": "HDMI-A-1", "transform": "normal"}), self.SAVE]),
         }
-        for name, (before, steps, writes) in cases.items():
+        calls = {name: partial(self.check_writes, [], unplugged + steps, writes, [],
+                               react=self.unplug_and_plug_again(before))
+                 for name, (before, steps, writes) in cases.items()}
+        # Su sitio ya no vale: el CLI tiene que recolocarla aunque no haya nada más que reponer.
+        before, steps, writes = cases["returns during another countdown"]
+        calls["returns already as confirmed"] = partial(
+            self.check_writes, [], unplugged + steps, writes, [],
+            react=self.unplug_and_plug_again(before, returns={"transform": "normal"}))
+        for name, result in self.at_once(calls).items():
             with self.subTest(case=name):
-                self.check_writes([], unplugged + steps, writes, [], react=self.unplug_and_plug_again(before))
-        with self.subTest(case="returns already as confirmed"):
-            # Su sitio ya no vale: el CLI tiene que recolocarla aunque no haya nada más que reponer.
-            before, steps, writes = cases["returns during another countdown"]
-            self.check_writes([], unplugged + steps, writes, [],
-                              react=self.unplug_and_plug_again(before, returns={"transform": "normal"}))
+                result()
 
     # HDMI-A-1 vuelve durante la cuenta atrás de otro cambio: al conservarlo hay que reponerlo
     # antes de guardar. Los pasos llegan hasta esa reposición, incluida.
@@ -1077,11 +1128,14 @@ class PanelRestoreTests(unittest.TestCase):
 
     def test_closing_while_restoring_before_a_save_restores_and_saves_in_one_process(self):
         # Separadas, `save` podía adelantarse a la reposición o guardar aunque fallase.
-        for name, returns in self.RETURNS.items():
+        done = self.at_once({
+            name: partial(self.check_writes, ["ok", "ok", "ok", "hang"], self.RETURNED, self.returned_writes(),
+                          [["apply-save", self.TURN_HDMI_BACK[1]]],
+                          react=self.unplug_and_plug_again(3, returns=returns))
+            for name, returns in self.RETURNS.items()})
+        for name, result in done.items():
             with self.subTest(returns=name):
-                self.check_writes(["ok", "ok", "ok", "hang"], self.RETURNED, self.returned_writes(),
-                                  [["apply-save", self.TURN_HDMI_BACK[1]]],
-                                  react=self.unplug_and_plug_again(3, returns=returns))
+                result()
 
     def test_a_save_blocked_by_a_failed_restore_is_done_once_it_can_be(self):
         # nombre: (resultados tras el fallo, pasos, escrituras, al cerrar, se desconecta otra vez, estado)
@@ -1094,18 +1148,21 @@ class PanelRestoreTests(unittest.TestCase):
             "unplugged": ([], ["ready", "gone:1", "writes:5", "idle", "state"], [self.SAVE], [], True, " []"),
             "closed": ([], [], [], restore, False, None),
         }
-        for returned, returns in self.RETURNS.items():
-            for name, (plan, steps, writes, restored, again, state) in cases.items():
-                with self.subTest(case=name, returns=returned):
-                    output = self.check_writes(
-                        ["ok", "ok", "ok", "fail", *plan], self.RETURNED + ["idle", "state"] + steps,
-                        self.returned_writes() + writes, restored,
-                        react=self.unplug_and_plug_again(3, again, returns=returns))
-                    states = [line.split("DISPLAY_STATE ", 1)[1] for line in output.splitlines()
-                              if "DISPLAY_STATE " in line]
-                    self.assertEqual(states, ["display.error_unreverted []"] + ([state] if state else []))
-                    if name == "retry failed":
-                        self.assertIn("DISPLAY_OFFERED true false", output)
+        done = self.at_once({
+            (name, returned): partial(
+                self.check_writes, ["ok", "ok", "ok", "fail", *plan], self.RETURNED + ["idle", "state"] + steps,
+                self.returned_writes() + writes, restored,
+                react=self.unplug_and_plug_again(3, again, returns=returns))
+            for returned, returns in self.RETURNS.items()
+            for name, (plan, steps, writes, restored, again, _) in cases.items()})
+        for (name, returned), result in done.items():
+            with self.subTest(case=name, returns=returned):
+                output, state = result(), cases[name][-1]
+                states = [line.split("DISPLAY_STATE ", 1)[1] for line in output.splitlines()
+                          if "DISPLAY_STATE " in line]
+                self.assertEqual(states, ["display.error_unreverted []"] + ([state] if state else []))
+                if name == "retry failed":
+                    self.assertIn("DISPLAY_OFFERED true false", output)
 
     # HDMI-A-1 pasa a b2, se desconecta hasta que expira y vuelve durante la cuenta atrás de otro
     # cambio. Los pasos llegan hasta conservar ese otro cambio.
@@ -1140,13 +1197,14 @@ class PanelRestoreTests(unittest.TestCase):
             "another monitor on the port": (
                 ["ready", "writes:5", "idle", "held"], [self.SAVE], {"then": {"serial": "otro"}}, False),
         }
-        for name, (steps, writes, changes, warned) in cases.items():
+        done = self.at_once({
+            name: partial(self.check_writes, [], self.MODE_CHANGE_UNPLUGGED + ["idle", "held"] + steps,
+                          self.unplugged_mode_writes() + [self.TURN_HDMI_BACK] + writes, [],
+                          react=self.unplug_and_plug_again(3, returns={"modes": ["b2"]}, **changes))
+            for name, (steps, writes, changes, _) in cases.items()})
+        for name, result in done.items():
             with self.subTest(case=name):
-                react = self.unplug_and_plug_again(3, returns={"modes": ["b2"]}, **changes)
-                output = self.check_writes(
-                    [], self.MODE_CHANGE_UNPLUGGED + ["idle", "held"] + steps,
-                    self.unplugged_mode_writes() + [self.TURN_HDMI_BACK] + writes, [], react=react)
-                lines = self.held_lines(output)
+                lines, warned = self.held_lines(result()), cases[name][-1]
                 self.assert_warns_about_the_mode(lines[0])
                 if warned:
                     self.assert_warns_about_the_mode(lines[-1])
@@ -1159,19 +1217,19 @@ class PanelRestoreTests(unittest.TestCase):
             "offers the old mode": {"serial": "otro", "mode": "b3", "modes": ["b1", "b3"], "transform": "270"},
             "does not offer it": {"make": "otro", "mode": "b3", "modes": ["b3"]},
         }
+        calls = {}
         for name, monitor in cases.items():
-            with self.subTest(case=name, when="during another countdown"):
-                output = self.check_writes(
-                    [], self.MODE_CHANGE_UNPLUGGED + ["writes:4", "idle", "held"],
-                    self.unplugged_mode_writes() + [self.SAVE], [],
-                    react=self.unplug_and_plug_again(3, returns=monitor))
-                self.assertEqual(self.held_lines(output), ["-"])
-            with self.subTest(case=name, when="idle"):
-                output = self.check_writes(
-                    [], ["idle", "change:1", "confirm", "ready", "gone:1", "expire", "writes:2", "outputs:2",
-                         "idle", "wait:25", "held"],
-                    self.unplugged_mode_writes()[:2], [], react=self.unplug_and_plug_again(2, returns=monitor))
-                self.assertEqual(self.held_lines(output), ["-"])
+            calls[name, "during another countdown"] = partial(
+                self.check_writes, [], self.MODE_CHANGE_UNPLUGGED + ["writes:4", "idle", "held"],
+                self.unplugged_mode_writes() + [self.SAVE], [],
+                react=self.unplug_and_plug_again(3, returns=monitor))
+            calls[name, "idle"] = partial(
+                self.check_writes, [], ["idle", "change:1", "confirm", "ready", "gone:1", "expire", "writes:2",
+                                        "outputs:2", "idle", "wait:25", "held"],
+                self.unplugged_mode_writes()[:2], [], react=self.unplug_and_plug_again(2, returns=monitor))
+        for (name, when), result in self.at_once(calls).items():
+            with self.subTest(case=name, when=when):
+                self.assertEqual(self.held_lines(result()), ["-"])
 
     def test_a_monitor_swapped_during_the_countdown_is_not_reverted_to_the_old_one(self):
         self.check_writes(
@@ -1189,27 +1247,28 @@ class PanelRestoreTests(unittest.TestCase):
             "countdown run out": ("change:1", self.B, "expire"),
             "layout": ("rotate:1", turn, "keep"),
         }
-        for name, (step, write, answer) in cases.items():
+        # Solo se deshace lo de la otra pantalla: ni b1 para el monitor nuevo ni `save`.
+        calls = {name: partial(self.check_writes,
+                               [], ["idle", step, "confirm", "ready", "serial:otro", "asking", answer, "writes:2",
+                                    "wait:40", "idle"],
+                               [write, edp], [], react=self.unplug_and_plug_again(1, returns=monitor))
+                 for name, (step, write, answer) in cases.items()}
+        calls["while the change is still running"] = partial(
+            self.check_writes, ["slow"], ["idle", "change:1", "writes:1", "ready", "serial:otro", "wait:40",
+                                          "asking", "writes:2", "idle"],
+            [self.B, edp], [], react=self.unplug_and_plug_again(1, returns=monitor))
+        keyboard = "keyboard on the question"
+        calls[keyboard] = partial(
+            self.check_writes, [], ["idle", "press:displayScale/1", "confirm", "ready", "serial:otro", "writes:2",
+                                    "idle", "wait:5", "focused"],
+            [["scale", "HDMI-A-1", "1.2"], edp], [], self.window_driver(),
+            react=self.unplug_and_plug_again(1, returns=monitor))
+        for name, result in self.at_once(calls).items():
             with self.subTest(case=name):
-                # Solo se deshace lo de la otra pantalla: ni b1 para el monitor nuevo ni `save`.
-                output = self.check_writes(
-                    [], ["idle", step, "confirm", "ready", "serial:otro", "asking", answer, "writes:2",
-                         "wait:40", "idle"],
-                    [write, edp], [], react=self.unplug_and_plug_again(1, returns=monitor))
-                self.assertIn('DISPLAY_ASKING false ""', output)
-        with self.subTest(case="while the change is still running"):
-            output = self.check_writes(
-                ["slow"], ["idle", "change:1", "writes:1", "ready", "serial:otro", "wait:40", "asking",
-                           "writes:2", "idle"],
-                [self.B, edp], [], react=self.unplug_and_plug_again(1, returns=monitor))
-            self.assertIn('DISPLAY_ASKING false ""', output)
-        with self.subTest(case="keyboard on the question"):
-            output = self.check_writes(
-                [], ["idle", "press:displayScale/1", "confirm", "ready", "serial:otro", "writes:2", "idle",
-                     "wait:5", "focused"],
-                [["scale", "HDMI-A-1", "1.2"], edp], [], self.window_driver(),
-                react=self.unplug_and_plug_again(1, returns=monitor))
-            self.assertRegex(output, r"DISPLAY_FOCUS \S+ display\w+ true")
+                if name == keyboard:
+                    self.assertRegex(result(), r"DISPLAY_FOCUS \S+ display\w+ true")
+                else:
+                    self.assertIn('DISPLAY_ASKING false ""', result())
 
     def replug(self, *changes):
         """Cada «ready» aplica el cambio siguiente al conector HDMI-A-1.
@@ -1266,10 +1325,13 @@ class PanelRestoreTests(unittest.TestCase):
                  "ready", "gone:1", "ready", "serial:"],
                 (None, self.OTHER, None, {})),
         }
-        for name, (steps, changes) in cases.items():
+        done = self.at_once({
+            name: partial(self.check_writes, [], ["idle", "change:1", *steps, "writes:3", "idle"],
+                          [self.B, self.EDP_BACK, self.HDMI_BACK], [], react=self.replug(*changes))
+            for name, (steps, changes) in cases.items()})
+        for name, result in done.items():
             with self.subTest(case=name):
-                self.check_writes([], ["idle", "change:1", *steps, "writes:3", "idle"],
-                                  [self.B, self.EDP_BACK, self.HDMI_BACK], [], react=self.replug(*changes))
+                result()
 
     def test_a_monitor_swapped_while_undoing_keeps_what_is_owed(self):
         # La orden de deshacer acaba bien con otro monitor en el conector: no consta que el
@@ -1283,16 +1345,20 @@ class PanelRestoreTests(unittest.TestCase):
     def test_a_failed_order_with_a_swapped_monitor_forgets_nothing(self):
         swapped = ["idle", "change:1", "writes:1", "ready", "serial:otro"]
         # El anterior ha vuelto sin su modo confirmado: se ofrece reintentar.
-        for plan, mode in (("gate:fail", {"mode": "b2"}), ("gate:unrestored", {})):
-            with self.subTest(plan=plan, when="the monitor is back"):
-                output = self.check_writes(
-                    [plan], swapped + ["ready", "serial:", "wait:10", "go", "idle", "offered"],
-                    [self.B], [self.BACK_B], react=self.replug(self.OTHER, mode))
-                self.assertIn("DISPLAY_OFFERED true false", output)
-        with self.subTest(when="the monitor returns later"):
-            self.check_writes(
-                ["gate:unrestored"], swapped + ["wait:10", "go", "idle", "ready", "serial:", "writes:2", "idle"],
-                [self.B, self.BACK_B], [], react=self.replug(self.OTHER, {}))
+        calls = {(plan, "the monitor is back"): partial(
+            self.check_writes, [plan], swapped + ["ready", "serial:", "wait:10", "go", "idle", "offered"],
+            [self.B], [self.BACK_B], react=self.replug(self.OTHER, mode))
+            for plan, mode in (("gate:fail", {"mode": "b2"}), ("gate:unrestored", {}))}
+        later = ("gate:unrestored", "the monitor returns later")
+        calls[later] = partial(
+            self.check_writes, ["gate:unrestored"],
+            swapped + ["wait:10", "go", "idle", "ready", "serial:", "writes:2", "idle"],
+            [self.B, self.BACK_B], [], react=self.replug(self.OTHER, {}))
+        for case, result in self.at_once(calls).items():
+            with self.subTest(plan=case[0], when=case[1]):
+                output = result()
+                if case != later:
+                    self.assertIn("DISPLAY_OFFERED true false", output)
 
     def test_a_disconnection_not_yet_reviewed_is_not_overwritten_by_the_next_order(self):
         failed = ["idle", "change:1", "confirm", "revert", "idle", "drop"]
@@ -1305,9 +1371,8 @@ class PanelRestoreTests(unittest.TestCase):
             "rotation": (["rotate:0", "writes:3", "confirm", "keep", "writes:5", "idle"],
                          [self.ROTATE, kept, self.SAVE]),
         }
-        for name, (steps, writes) in cases.items():
-            with self.subTest(case=name):
-                self.check_writes(["ok", "fail"], failed + steps, [self.B, self.BACK_B, *writes], [])
+        self.check_table({name: (["ok", "fail"], failed + steps, [self.B, self.BACK_B, *writes], [])
+                          for name, (steps, writes) in cases.items()})
 
     def test_what_was_owed_wins_over_what_a_returned_screen_shows(self):
         # La pantalla vuelve y empieza otro cambio antes de repasar lo pendiente; si se va otra
@@ -1324,15 +1389,17 @@ class PanelRestoreTests(unittest.TestCase):
         driver = DRIVER.replace("height: 600", "height: 200")
         self.assertNotEqual(driver, DRIVER)
         kept = ["scale", "eDP-1", "1.5"]
-        for answer, extra in (("keep", []), ("revert", [back({"scale": 1.2}, {})])):
+        done = self.at_once({
+            answer: partial(
+                self.check_writes, [], self.MODE_CHANGE_UNPLUGGED[:-1] + [
+                    "scrolled:keep", "idle", "scale", "writes:5", "confirm",
+                    "scrolled:" + answer, "wait:25", "idle", "offset"],
+                self.unplugged_mode_writes() + [self.TURN_HDMI_BACK, kept, *extra], [], driver,
+                react=self.unplug_and_plug_again(3, returns={"modes": ["b2"]}))
+            for answer, extra in (("keep", []), ("revert", [back({"scale": 1.2}, {})]))})
+        for answer, result in done.items():
             with self.subTest(answer=answer):
-                output = self.check_writes(
-                    [], self.MODE_CHANGE_UNPLUGGED[:-1] + [
-                        "scrolled:keep", "idle", "scale", "writes:5", "confirm",
-                        "scrolled:" + answer, "wait:25", "idle", "offset"],
-                    self.unplugged_mode_writes() + [self.TURN_HDMI_BACK, kept, *extra], [], driver,
-                    react=self.unplug_and_plug_again(3, returns={"modes": ["b2"]}))
-                lines = [line.split("DISPLAY_SCROLL ", 1)[1] for line in output.splitlines()
+                lines = [line.split("DISPLAY_SCROLL ", 1)[1] for line in result().splitlines()
                          if "DISPLAY_SCROLL " in line]
                 # El aviso nuevo sí sube la vista; el ya mostrado, no.
                 self.assertEqual(lines, ["0", "20", "20"])
@@ -1340,17 +1407,19 @@ class PanelRestoreTests(unittest.TestCase):
     def test_a_waiting_save_is_done_when_undoing_leaves_nothing_to_restore(self):
         # La deuda que retenía el guardado desaparece durante la cuenta atrás de eDP-1, que además
         # se desconecta: no hay orden de reposición que lance la lectura.
-        for answer in ("revert", "expire"):
+        # «written» va antes de cerrar: al cerrar el panel el guardado pendiente se haría de todos modos.
+        done = self.at_once({
+            answer: partial(
+                self.check_writes, [], self.MODE_CHANGE_UNPLUGGED + [
+                    "idle", "scale", "writes:5", "confirm", "ready", "gone:1", "wait:5",
+                    answer, "wait:40", "written"],
+                self.unplugged_mode_writes() + [self.TURN_HDMI_BACK, ["scale", "eDP-1", "1.5"], self.SAVE],
+                [], react=self.unplug_and_plug_again(3, returns={"modes": ["b2"]},
+                                                     then={"serial": "otro"}, without_first=True))
+            for answer in ("revert", "expire")})
+        for answer, result in done.items():
             with self.subTest(answer=answer):
-                # Antes de cerrar: al cerrar el panel el guardado pendiente se haría de todos modos.
-                output = self.check_writes(
-                    [], self.MODE_CHANGE_UNPLUGGED + [
-                        "idle", "scale", "writes:5", "confirm", "ready", "gone:1", "wait:5",
-                        answer, "wait:40", "written"],
-                    self.unplugged_mode_writes() + [self.TURN_HDMI_BACK, ["scale", "eDP-1", "1.5"], self.SAVE],
-                    [], react=self.unplug_and_plug_again(3, returns={"modes": ["b2"]},
-                                                         then={"serial": "otro"}, without_first=True))
-                self.assertIn("DISPLAY_WRITTEN 6\n", output)
+                self.assertIn("DISPLAY_WRITTEN 6\n", result())
 
     def test_keeping_the_screen_that_was_warned_about_does_not_move_the_view(self):
         driver = DRIVER.replace("height: 600", "height: 200")
@@ -1372,12 +1441,14 @@ class PanelRestoreTests(unittest.TestCase):
             "the held screen": ("scale:1", "display.scale_keep"),
         }
         catalogs = [json.loads((ROOT / f"i18n/{lang}.json").read_text()) for lang in ("es", "en")]
-        for name, (step, key) in cases.items():
+        done = self.at_once({
+            name: partial(self.run_panel, [],
+                          self.MODE_CHANGE_UNPLUGGED + ["idle", step, "writes:5", "confirm", "question", "close"],
+                          react=self.unplug_and_plug_again(3, returns={"modes": ["b2"]}))
+            for name, (step, _) in cases.items()})
+        for name, result in done.items():
             with self.subTest(case=name):
-                # Las cinco escrituras y la reposición al cerrar.
-                _, output = self.run_panel(
-                    [], self.MODE_CHANGE_UNPLUGGED + ["idle", step, "writes:5", "confirm", "question", "close"], 6,
-                    react=self.unplug_and_plug_again(3, returns={"modes": ["b2"]}))
+                (_, output), key = result(), cases[name][1]
                 [question] = [line.split("DISPLAY_QUESTION ", 1)[1] for line in output.splitlines()
                               if "DISPLAY_QUESTION " in line]
                 # Cualquier valor en los huecos: los segundos dependen del momento.
@@ -1405,12 +1476,13 @@ class PanelRestoreTests(unittest.TestCase):
             "row": (["focus:displayScale/1"], [], []),
             "question": (["press:displayScale/1", "confirm"], [scale], [edp]),
         }
-        for name, (steps, writes, restored) in cases.items():
+        done = self.at_once({
+            name: partial(self.check_writes, [], ["idle", *steps, "wait:5", "ready", "gone:1", "wait:5", "focused"],
+                          writes, restored, self.window_driver(), react=self.unplug_and_plug_again(None))
+            for name, (steps, writes, restored) in cases.items()})
+        for name, result in done.items():
             with self.subTest(case=name):
-                output = self.check_writes(
-                    [], ["idle", *steps, "wait:5", "ready", "gone:1", "wait:5", "focused"], writes, restored,
-                    self.window_driver(), react=self.unplug_and_plug_again(None))
-                self.assertIn("DISPLAY_FOCUS eDP-1 displayScale true", output)
+                self.assertIn("DISPLAY_FOCUS eDP-1 displayScale true", result())
 
     def test_a_failed_turn_that_changed_nothing_is_forgotten_at_the_next_change(self):
         # Sin esto, cerrar el panel repondría posiciones que Sway pudo recolocar después.
@@ -1430,9 +1502,7 @@ class PanelRestoreTests(unittest.TestCase):
             "change failed without restore": (
                 ["unrestored"], ["idle", "scale", "idle"], [self.SCALE], [self.SCALE_BACK]),
         }
-        for name, (plan, steps, writes, restored) in cases.items():
-            with self.subTest(case=name):
-                self.check_writes(plan, steps, writes, restored)
+        self.check_table(cases)
 
     def test_scale_reverts_when_the_countdown_runs_out(self):
         steps = ["idle", "scale", "confirm", "expire", "writes:2", "idle"]
@@ -1454,11 +1524,13 @@ class PanelRestoreTests(unittest.TestCase):
 
     def test_save_warnings_and_errors_are_shown(self):
         cases = {"warn": ' ["display.warn_user_outputs"]', "fail": "display.error_timeout []"}
-        for behaviour, shown in cases.items():
+        done = self.at_once({
+            behaviour: partial(self.check_writes, ["ok", behaviour], self.TURN + ["keep", "idle", "state"],
+                               [self.ROTATE, self.SAVE], [])
+            for behaviour in cases})
+        for behaviour, result in done.items():
             with self.subTest(behaviour=behaviour):
-                output = self.check_writes(["ok", behaviour], self.TURN + ["keep", "idle", "state"],
-                                           [self.ROTATE, self.SAVE], [])
-                self.assertIn(f"DISPLAY_STATE {shown}", output)
+                self.assertIn(f"DISPLAY_STATE {cases[behaviour]}", result())
 
     def window_driver(self):
         # Para que haya foco, el panel tiene que estar en una ventana.
@@ -1482,27 +1554,31 @@ class PanelRestoreTests(unittest.TestCase):
             "displayAngle90": (["rotate", "HDMI-A-1", "90"], self.LAYOUT_BACK),
             "displaySideright": (["place", "HDMI-A-1", "right"], self.LAYOUT_BACK),
         }
-        for control, (write, undo) in controls.items():
-            for answer, steps in answers.items():
-                with self.subTest(control=control, answer=answer):
-                    output = self.check_writes(
-                        [], ["idle", f"press:{control}/1", "confirm", "wait:5", "focused", *steps,
-                             "idle", "wait:5", "focused"],
-                        [write, self.SAVE if answer == "confirm" else undo], [], driver)
-                    self.assertEqual(
-                        [line.split("DISPLAY_FOCUS ", 1)[1] for line in output.splitlines()
-                         if "DISPLAY_FOCUS " in line],
-                        ["HDMI-A-1 cancel true", f"HDMI-A-1 {control} true"])
-        with self.subTest("the focus moved elsewhere is left there"):
-            output = self.check_writes(
-                [], ["idle", "press:displayAngle90/1", "confirm", "focus:displayScale/0", "expire",
-                     "writes:2", "idle", "wait:5", "focused"],
-                [["rotate", "HDMI-A-1", "90"], self.LAYOUT_BACK], [], driver)
-            self.assertIn("DISPLAY_FOCUS eDP-1 displayScale true", output)
+        calls = {
+            (control, answer): partial(
+                self.check_writes, [], ["idle", f"press:{control}/1", "confirm", "wait:5", "focused", *steps,
+                                        "idle", "wait:5", "focused"],
+                [write, self.SAVE if answer == "confirm" else undo], [], driver)
+            for control, (write, undo) in controls.items() for answer, steps in answers.items()}
+        moved = ("the focus moved elsewhere is left there", None)
+        calls[moved] = partial(
+            self.check_writes, [], ["idle", "press:displayAngle90/1", "confirm", "focus:displayScale/0", "expire",
+                                    "writes:2", "idle", "wait:5", "focused"],
+            [["rotate", "HDMI-A-1", "90"], self.LAYOUT_BACK], [], driver)
+        for case, result in self.at_once(calls).items():
+            control, answer = case
+            with self.subTest(control=control, answer=answer):
+                output = result()
+                if case == moved:
+                    self.assertIn("DISPLAY_FOCUS eDP-1 displayScale true", output)
+                    continue
+                self.assertEqual(
+                    [line.split("DISPLAY_FOCUS ", 1)[1] for line in output.splitlines() if "DISPLAY_FOCUS " in line],
+                    ["HDMI-A-1 cancel true", f"HDMI-A-1 {control} true"])
 
     def closing_order(self, plan, steps, writes, react=None):
         """La orden que deja el panel al cerrarse sin haber leído que HDMI-A-1 ya no está."""
-        got, _ = self.run_panel(plan, steps + ["close"], writes + 1, react=react)
+        got, _ = self.run_panel(plan, steps + ["close"], react=react)
         self.assertEqual(len(got), writes + 1, got)
         return got[-1]
 
@@ -1550,11 +1626,15 @@ class PanelRestoreTests(unittest.TestCase):
     def test_direct_orders_name_the_monitor_that_was_shown(self):
         identity = {"make": "Dell", "model": "U2720Q", "serial": "AB12"}
         steps = {"mode": "change:1", "scale": "scale:1", "rotate": "rotate:1", "place": "place:1"}
-        for action, step in steps.items():
+        done = self.at_once({
+            action: partial(self.run_panel, [],
+                            ["idle", "ready", "serial:AB12", "idle", step, "confirm", "close"],
+                            react=self.unplug_and_plug_again(0, returns=identity))
+            for action, step in steps.items()})
+        for action, result in done.items():
             with self.subTest(action=action):
-                writes, _ = self.run_panel(
-                    [], ["idle", "ready", "serial:AB12", "idle", step, "confirm", "close"], 2,
-                    react=self.unplug_and_plug_again(0, returns=identity))
+                writes, _ = result()
+                self.assertEqual(len(writes), 2, writes)
                 order = writes[0]
                 self.assertEqual((order[:2], json.loads(order[3])), ([action, "HDMI-A-1"], identity))
                 if action == "mode":
@@ -1567,8 +1647,7 @@ class PanelRestoreTests(unittest.TestCase):
                 self.assertEqual(sway.commands, [])
 
     def check_writes(self, plan, steps, writes, restored, driver=DRIVER, react=None):
-        got, output = self.run_panel(plan, steps + ["close"], len(writes) + len(restored), driver=driver,
-                                     react=react)
+        got, output = self.run_panel(plan, steps + ["close"], driver=driver, react=react)
         self.assertEqual(got[:len(writes)], [ordered(order) for order in writes], got)
         # Las restauraciones van separadas y su orden no está garantizado. Al cerrar, lo que con el
         # panel abierto se repone con `apply` va como `restore`, que omite lo que ya no está.
@@ -1584,9 +1663,14 @@ class PanelRestoreTests(unittest.TestCase):
             "retry failed": (["ok", "fail", "fail"], [self.BACK_B]),
             "retry succeeded": (["ok", "fail"], []),
         }
-        for name, (plan, restored) in cases.items():
+        self.check_table({name: (plan, steps, writes, restored) for name, (plan, restored) in cases.items()})
+
+    def check_table(self, cases):
+        """Casos {nombre: (guion, pasos, escrituras, reposiciones al cerrar)}, a la vez."""
+        done = self.at_once({name: partial(self.check_writes, *case) for name, case in cases.items()})
+        for name, result in done.items():
             with self.subTest(case=name):
-                self.check_writes(plan, steps, writes, restored)
+                result()
 
 
 class ParserTests(unittest.TestCase):
