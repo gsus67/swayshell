@@ -1733,7 +1733,7 @@ class SettingsTests(unittest.TestCase):
         node = shutil.which("node")
         if node is None:
             self.skipTest("node no disponible")
-        result = subprocess.run([node, str(ROOT / "tests/unit/settings.test.js")],  # noqa: S603
+        result = subprocess.run([node, str(ROOT / "tests/unit/settings.test.js")],  # noqa: S603 - resolved node, fixed local test
                                 capture_output=True, text=True, timeout=60, check=False)
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])
 

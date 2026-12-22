@@ -32,7 +32,7 @@ class SecurityTests(unittest.TestCase):
         self.target = self.directory / security.DROPIN.name
         self.user = pwd.getpwuid(os.getuid()).pw_name
         self.namespace = {"__name__": "test_helper"}
-        exec(compile(security.ROOT_HELPER, "<privileged-helper>", "exec"), self.namespace)
+        exec(compile(security.ROOT_HELPER, "<privileged-helper>", "exec"), self.namespace)  # noqa: S102 - repository code
 
     def configure(self, action="enable", user="alice", session="sway.desktop"):
         with patch.object(pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=1000, pw_shell="/bin/bash")):
@@ -303,8 +303,9 @@ ShellRoot {
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
-            result = subprocess.run([shutil.which("quickshell"), "-p", str(root / "shell.qml"), "--no-color"],
-                                    env=env, capture_output=True, text=True, timeout=10)
+            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+                [shutil.which("quickshell"), "-p", str(root / "shell.qml"), "--no-color"],
+                env=env, capture_output=True, text=True, timeout=10)
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
             self.assertIn("SECURITY_CONFIRMATION_OK", output)
