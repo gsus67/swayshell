@@ -7,14 +7,16 @@
 `booleans`, y con las acciones de escritura de un booleano descritas en «Cambiar un
 booleano (backend)»; cualquier otro argumento se rechaza. La interfaz (véase «Interfaz»)
 usa `summary` en la página Resumen y `booleans`, `preview-boolean` y `set-boolean` en la
-de Booleanos. El módulo no puede cambiar el modo: no existe ninguna función ni argv
-que lo modifique, y SELinux nunca se desactiva desde swayshell.
+de Booleanos. El único cambio de modo posible es el regreso a `enforcing` desde
+`permissive` (véase «Avisos de denegaciones: acciones»): no existe ninguna función ni argv
+que lleve a `permissive` o a `disabled`, y SELinux nunca se desactiva desde swayshell.
 
 ### Qué ejecuta
 
 Una lista cerrada de binarios oficiales de Fedora, buscados por ruta absoluta en
 `/usr/sbin` y `/usr/bin` (nunca por `PATH`): `sestatus`, `getenforce` y `getsebool` para
-leer, y `setsebool` y `pkexec` solo para «Cambiar un booleano (backend)».
+leer. Las escrituras pasan por `pkexec`; sus programas, y `matchpathcon` y `sealert`, se
+describen en los apartados de cada función.
 La búsqueda y las lecturas se hacen solo cuando se pide la información; importar el
 módulo o arrancar la sesión no ejecuta nada (regla 2 de `AGENTS.md`).
 
@@ -59,8 +61,8 @@ falla) devuelven una clave `selinux.*` presente en `i18n/es.json` y `i18n/en.jso
 ### Cambiar un booleano (backend)
 
 La interfaz es la página Booleanos (véase «Interfaz»); también se puede usar desde la línea
-de órdenes. Es la única escritura del módulo
-y nunca desactiva SELinux ni toca el modo (no existe `setenforce`). La interfaz no se
+de órdenes. Este cambio nunca desactiva SELinux
+ni toca el modo (las demás escrituras del módulo se describen más abajo). La interfaz no se
 eleva: el proceso corre siempre como usuario normal y solo el comando `setsebool` pasa por
 `pkexec` (Polkit pide la autorización).
 
@@ -271,7 +273,9 @@ filas.
   (`Accessible.checked`). Los textos están en `i18n/es.json` y `i18n/en.json` con las
   mismas claves.
 
-La interfaz no tiene `setenforce` ni ninguna forma de desactivar SELinux.
+La página de booleanos no toca el modo. El servicio solo puede pedir el regreso a
+`enforcing` desde `permissive` (`setenforce 1`); no tiene ninguna forma de pasar a
+`permissive` ni de desactivar SELinux.
 
 Pruebas: `tests/unit/test_security_window.py` ejecuta quickshell sin pantalla (falla si
 no está instalado): vista con los tres modos, sin herramientas, con error y con salidas
@@ -767,3 +771,49 @@ Las claves nuevas (`selinux.alert.*`, es y en) no forman parte de `ERROR_KEYS` n
 hostil y aleatoria (`random.Random` con semilla fija), integración con los
 validadores, que el módulo solo importe `re` y `selinux` y no haga E/S, y la paridad de
 las claves en `i18n/es.json` y `i18n/en.json`.
+
+## Avisos de denegaciones: acciones (PR 6b)
+
+Backend de los avisos en `selinux.py`, `selinux_cli.py` y `SelinuxService.qml`. La página
+de la interfaz no forma parte de esta entrega.
+
+### Acciones del puente
+
+| Acción | Qué hace | Polkit |
+| --- | --- | --- |
+| `alerts` | `sealert -l '*'` como el usuario; clasifica cada sugerencia | No |
+| `preview-apply-alert-fix <true\|false> <sugerencia>` | Comandos exactos de una sugerencia `safe` | No |
+| `apply-alert-fix <true\|false> <sugerencia>` | Aplica esa sugerencia | Sí |
+| `preview-set-enforcing` | Comando para volver a `enforcing` | No |
+| `set-enforcing` | `pkexec setenforce 1`, solo desde `permissive` | Sí |
+
+El primer argumento de las dos acciones de corrección es el `labelRule` del aviso.
+
+### Reglas
+
+- Nada lee avisos al arrancar ni al abrir la ventana: `loadAlerts()` solo se llama tras
+  una confirmación explícita.
+- `sealert` se ejecuta sin shell ni pty, con 60 s de límite y 1 MiB de salida. La salida
+  no traduce los finales de línea: una orden con CR queda como `advanced`, solo texto.
+- Sin `sealert` no se ejecuta nada y la respuesta `selinux.alerts_missing` lleva el
+  paquete `setroubleshoot-server`. La interfaz muestra su propia orden de instalación.
+- La sugerencia se vuelve a adaptar y validar al previsualizar y al aplicar. El `argv`
+  se construye desde los campos tipados; el texto de `sealert` nunca se ejecuta. Si no es
+  `safe`: `selinux.alert_not_applicable`.
+- Cada corrección usa el mismo cambio validado que las demás páginas (booleano,
+  `restorecon`, contexto de archivo con su reetiquetado, o puerto).
+- `set-enforcing` lee el modo justo antes: desde `enforcing` responde
+  `selinux.enforcing_unchanged` y con SELinux desactivado no hace nada. No existe ninguna
+  acción que lleve a `permissive` o a `disabled`.
+- El servicio solo aplica la petición cuyos comandos exactos están previsualizados. Estas
+  dos acciones no ofrecen el reintento en terminal.
+- La confirmación de una corrección se retira cuando la lista de avisos se vacía o se
+  sustituye; la del regreso a `enforcing`, cuando el modo deja de ser `permissive`.
+- Si una corrección queda a medias, o no se sabe si se aplicó (plazo agotado del puente o de
+  la interfaz, respuesta ilegible), el servicio marca `actionPartial`, conserva la reversión
+  y deja en `actionRetry` y `actionRelabelRetry` las peticiones que se pueden repetir desde
+  los contextos de archivos (vacías para un booleano o el modo). Del puente solo se aceptan
+  las de la misma regla.
+
+Pruebas: `tests/unit/test_selinux.py` (backend y puente) y
+`tests/unit/test_security_window.py` (servicio QML).
