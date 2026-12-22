@@ -69,7 +69,7 @@ function backlightArgs(name, value) {
     return deviceName(name) ? ["--device", name, "--min-value=1", "set", value] : null;
 }
 function label(value) {
-    return String(value).replace(/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, "").trim().slice(0, 80);
+    return String(value).replace(/[\x00-\x1f\x7f-\x9f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, "").trim().slice(0, 80);
 }
 function mac(value) { return typeof value === "string" && /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(value); }
 function devices(text) {
@@ -92,8 +92,34 @@ function bluetooth(show, known, paired, connected) {
     }))};
 }
 function deviceArgs(action, address, paired) {
-    return ["connect", "disconnect"].includes(action) && mac(address)
+    return ["connect", "disconnect", "remove"].includes(action) && mac(address)
         && paired.some(row => row.address === address) ? [action, address] : null;
+}
+const BLUETOOTH_ERRORS = ["auth_failed", "failed", "no_adapter", "not_found", "powered_off", "rejected",
+    "timeout", "unavailable"];
+const BLUETOOTH_PROMPTS = ["confirm", "authorize", "pin", "passkey", "display"];
+// One line of bluetooth_helper.py, rebuilt from closed lists; anything else is dropped.
+function bluetoothEvent(line) {
+    let data;
+    try { data = JSON.parse(line); } catch (error) { return null; }
+    if (!data || typeof data !== "object") return null;
+    const event = data.event;
+    if (["searching", "prompt_cancelled", "paired", "done"].includes(event)) return {event: event};
+    if (event === "error")
+        return {event: event, code: BLUETOOTH_ERRORS.includes(data.code) ? data.code : "failed"};
+    if (event === "devices" && Array.isArray(data.devices)) {
+        const rows = [];
+        data.devices.slice(0, 32).forEach(row => {
+            if (row && mac(row.address) && !rows.some(other => other.address === row.address))
+                rows.push({address: row.address,
+                    name: (typeof row.name === "string" ? label(row.name) : "") || row.address});
+        });
+        return {event: event, devices: rows};
+    }
+    if (event === "prompt" && BLUETOOTH_PROMPTS.includes(data.kind) && Number.isInteger(data.id) && data.id > 0
+        && typeof data.code === "string" && /^[0-9A-Za-z]{0,16}$/.test(data.code))
+        return {event: event, kind: data.kind, id: data.id, code: data.code};
+    return null;
 }
 function logindArgs(args) {
     return ["--system", "call", "org.freedesktop.login1", "/org/freedesktop/login1",

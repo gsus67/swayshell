@@ -52,6 +52,10 @@ Item {
     // button stands in for it; otherwise they would duplicate it.
     readonly property bool looseNetworkOff: !panel.services?.network?.moduleEnabled || stoodIn.includes("network")
     readonly property bool looseBluetoothOff: !panel.services?.bluetooth
+    // With the loose module off, forgetting, searching and pairing open here, only when asked for.
+    readonly property bool bluetoothManageable: looseBluetoothOff && !!panel.bluetooth?.available
+        && panel.bluetooth.powered && panel.bluetooth.canPair === true
+    property bool bluetoothManaging: false
     // The Wi-Fi and Bluetooth lists scroll past this height: three plain rows, plus what the taller row of
     // a connected network or device (its «Connected» line) takes over a plain one, plus the two gaps the
     // list leaves between its three rows.
@@ -428,6 +432,7 @@ Item {
                 objectName: "bluetoothList"
                 readonly property bool shown: panel.looseBluetoothOff && !!panel.bluetooth?.available
                     && panel.bluetooth.powered && (panel.bluetooth.devices?.length ?? 0) > 0
+                    && !bluetoothManager.active
 
                 width: parent.width
                 spacing: Math.round(Theme.spacing / 2)
@@ -519,6 +524,23 @@ Item {
                         }
                     }
                 }
+            }
+
+            IconButton {
+                objectName: "bluetoothManage"
+                visible: panel.bluetoothManageable
+                label: I18n.t(panel.bluetoothManaging ? "bluetooth.manage_close" : "bluetooth.manage")
+                ignoreAutoRepeat: true
+                onClicked: panel.bluetoothManaging = !panel.bluetoothManaging
+            }
+            Loader {
+                id: bluetoothManager
+                width: parent.width
+                active: panel.bluetoothManageable && panel.bluetoothManaging
+                visible: active
+                // Again once laid out: the pairing controls are focused as they appear.
+                onHeightChanged: if (active) panel.reveal(panel.focusedItem)
+                sourceComponent: BluetoothView { monitor: panel.bluetooth }
             }
 
             Card {

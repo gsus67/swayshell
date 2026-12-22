@@ -19,6 +19,8 @@ Rectangle {
     property bool checked: false
     property bool urgent: false
     property bool interactive: true
+    // For actions that move the keyboard elsewhere: a held key must not fire the next one.
+    property bool ignoreAutoRepeat: false
     // A label or indicator that is never a control (it has no action at all).
     property bool staticDisplay: false
     // Bar-sized control (height derived from bar.height); panels keep the roomy 28 px size.
@@ -169,6 +171,10 @@ Rectangle {
         onTapped: button.clicked()
     }
 
-    Keys.onSpacePressed: if (interactive) clicked()
-    Keys.onReturnPressed: if (interactive) clicked()
+    function pressKey(event: var): void {
+        if (interactive && !(ignoreAutoRepeat && event.isAutoRepeat)) clicked();
+    }
+
+    Keys.onSpacePressed: event => pressKey(event)
+    Keys.onReturnPressed: event => pressKey(event)
 }

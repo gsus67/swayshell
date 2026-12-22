@@ -23,11 +23,25 @@ Item {
     Component.onDestruction: if (followed) followed.unwatch()
     implicitWidth: 360
     implicitHeight: Math.min(520, contents.implicitHeight + 2 * Theme.spacing)
+    // Found devices and the pairing question can fall outside the panel: the focused control stays in view.
+    readonly property Item focusedItem: panel.Window.activeFocusItem
+    onFocusedItemChanged: reveal(focusedItem)
+    function reveal(item: var): void {
+        for (let ancestor = item?.parent; ancestor; ancestor = ancestor.parent) {
+            if (ancestor !== contents) continue;
+            const top = item.mapToItem(contents, 0, 0).y;
+            scroll.contentY = Math.max(0, Math.min(top, Math.max(scroll.contentY, top + item.height - scroll.height)));
+            return;
+        }
+    }
     Flickable {
+        id: scroll
         anchors.fill: parent
         anchors.margins: Theme.spacing
         clip: true
         contentHeight: contents.implicitHeight
+        // Again once new rows are laid out: a control focused as it appears has no final position yet.
+        onContentHeightChanged: panel.reveal(panel.focusedItem)
         boundsBehavior: Flickable.StopAtBounds
 
         ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
@@ -46,21 +60,7 @@ Item {
                 unavailable: !switchInteractive
                 onSwitchRequested: panel.monitor.setPower()
             }
-            ListRow { width: parent.width; label: I18n.t("bluetooth.paired"); detail: panel.monitor && panel.monitor.busy ? "…" : "" }
-            Repeater {
-                model: panel.monitor ? panel.monitor.devices : []
-                Column {
-                    required property var modelData
-                    width: contents.width
-                    ListRow { width: parent.width; label: parent.modelData.name; detail: parent.modelData.connected ? I18n.t("common.connected") : I18n.t("common.disconnected") }
-                    IconButton {
-                        label: parent.modelData.connected ? I18n.t("common.disconnect") : I18n.t("common.connect")
-                        interactive: !!panel.monitor && panel.monitor.powered && !panel.monitor.busy
-                        onClicked: panel.monitor.toggleDevice(parent.modelData.address)
-                    }
-                }
-            }
-            ListRow { width: parent.width; label: panel.monitor ? panel.monitor.message : "" }
+            BluetoothView { width: parent.width; monitor: panel.monitor }
         }
     }
 }

@@ -797,6 +797,360 @@ ShellRoot {
         ])
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_bluetooth_search_pair_and_forget_with_the_keyboard(self):
+        def prepare(root):
+            mock = root / "mock"
+            mock.mkdir()
+            for name in ("LocalRunner.qml", "HardwareModel.js"):
+                (mock / name).symlink_to(ROOT / "shell/core" / name)
+            service = (ROOT / "shell/core/BluetoothService.qml").read_text()
+            (mock / "BluetoothService.qml").write_text(service.replace("/usr/bin/bluetoothctl", str(root / "tool")))
+            (root / "fixture.json").write_text((ROOT / "tests/fixtures/hardware.json").read_text())
+            tool = root / "tool"
+            tool.write_text('''#!/usr/bin/python3
+import json
+from pathlib import Path
+import sys
+root = Path(__file__).parent
+fixture = json.loads((root / "fixture.json").read_text())
+args = sys.argv[1:]
+with (root / "calls").open("a") as log:
+    log.write(json.dumps(args) + "\\n")
+key = {"show": "show", "devices": "devices", "devices Paired": "paired",
+       "devices Connected": "connected"}.get(" ".join(args))
+if key:
+    print(fixture[key])
+''')
+            tool.chmod(0o700)
+            (root / "helper.py").write_text('''import json
+from pathlib import Path
+import sys
+def record(value):
+    with (Path(__file__).parent / "helper_calls").open("a") as log:
+        log.write(json.dumps(value) + "\\n")
+def say(**event):
+    print(json.dumps(event), flush=True)
+record(sys.argv[1:])
+if sys.argv[1] == "scan":
+    say(event="searching")
+    say(event="devices", devices=[{"address": "22:33:44:55:66:77", "name": "<img src=x>Pad"}])
+    sys.stdin.read()
+else:
+    say(event="prompt", kind="confirm", id=1, code="123456")
+    answer = sys.stdin.readline()
+    record(answer)
+    say(event="paired") if answer == "yes 1\\n" else say(event="error", code="rejected")
+''')
+
+        output = self.run_qml('''
+import QtQuick
+import QtTest
+import Quickshell
+import Quickshell.Io
+import qs.core
+import "mock" as Mock
+ShellRoot {
+    id: root
+    FileView { id: toolLog; path: FIXTURE + "/calls"; printErrors: false }
+    FileView { id: helperLog; path: FIXTURE + "/helper_calls"; printErrors: false }
+    Timer {
+        id: finish
+        interval: 200
+        onTriggered: {
+            console.log("CALLS " + JSON.stringify(toolLog.text()));
+            console.log("HELPER " + JSON.stringify(helperLog.text()));
+            Qt.quit();
+        }
+    }
+    property int phase: 0
+    property int attempts: 0
+    Mock.BluetoothService { id: bluetooth; settings: ({interval: 300}); helper: FIXTURE + "/helper.py" }
+    FloatingWindow {
+        implicitWidth: 400
+        implicitHeight: 700
+        TestEvent { id: event }
+        BluetoothView { id: view; width: 360; monitor: bluetooth }
+    }
+    function find(item, name) {
+        if (item.objectName === name && item.visible) return item;
+        for (const child of item.children) {
+            const found = find(child, name);
+            if (found) return found;
+        }
+        return null;
+    }
+    function press(key) { event.keyClick(key, 0, 0); }
+    function activate(name) { find(view, name).forceActiveFocus(); press(Qt.Key_Return); }
+    function focused() {
+        const item = view.Window.activeFocusItem;
+        return item ? item.objectName || item.label || "" : "";
+    }
+    function note(label, value) { console.log(label + " " + JSON.stringify(value)); }
+    Timer {
+        interval: 100; running: true; repeat: true
+        onTriggered: {
+            if (++root.attempts > 90) { root.note("STUCK", root.phase); Qt.quit(); return; }
+            const cancel = I18n.t("common.cancel");
+            if (root.phase === 0) {
+                bluetooth.watch();
+                bluetooth.refreshDevices();
+            } else if (root.phase === 1) {
+                if (bluetooth.devices.length !== 2 || bluetooth.busy) return;
+                root.note("OPENED", [bluetooth.searching, bluetooth.pairing]);
+                root.activate("bluetoothSearch");
+            } else if (root.phase === 2) {
+                if (bluetooth.found.length !== 1) return;
+                root.activate("bluetoothPair");
+            } else if (root.phase === 3) {
+                if (!bluetooth.prompt) return;
+                const buttons = root.find(view, "bluetoothAnswer");
+                root.note("PROMPT", [root.focused() === cancel, buttons.focusedButton.activeFocus,
+                    root.find(view, "bluetoothPrompt").textFormat === Text.PlainText,
+                    root.find(view, "bluetoothPrompt").text]);
+                root.press(Qt.Key_Tab);
+                root.press(Qt.Key_Return);
+            } else if (root.phase === 4) {
+                if (bluetooth.pairing || bluetooth.busy) return;
+                root.note("PAIRED", [bluetooth.message === I18n.t("bluetooth.paired_ok"), root.focused()]);
+                root.activate("bluetoothForget");
+                root.note("ASKED", root.focused() === cancel);
+                root.press(Qt.Key_Return);
+                root.note("KEPT", root.focused());
+                root.press(Qt.Key_Return);
+                root.press(Qt.Key_Tab);
+                root.press(Qt.Key_Return);
+            } else if (root.phase === 5) {
+                if (bluetooth.busy || view.settling) return;
+                root.activate("bluetoothSearch");
+            } else if (root.phase === 6) {
+                if (bluetooth.found.length !== 1) return;
+                bluetooth.unwatch();
+            } else {
+                if (bluetooth.searching) return;
+                root.note("CLOSED", [bluetooth.found.length, bluetooth.message]);
+                stop();
+                toolLog.reload();
+                helperLog.reload();
+                finish.start();
+            }
+            root.phase++;
+        }
+    }
+}
+''', prepare)
+
+        def data(label):
+            return json.loads(next(line.split(label + " ", 1)[1] for line in output.splitlines()
+                                   if label + " " in line))
+
+        self.assertNotIn("STUCK", output)
+        self.assertEqual(data("OPENED"), [False, False])
+        cancel_focused, button_focused, plain, text = data("PROMPT")
+        self.assertEqual([cancel_focused, button_focused, plain], [True, True, True])
+        self.assertIn("123456", text)
+        self.assertIn("<img src=x>Pad", text)
+        self.assertEqual(data("PAIRED"), [True, "bluetoothSearch"])
+        self.assertTrue(data("ASKED"))
+        self.assertEqual(data("KEPT"), "bluetoothForget")
+        self.assertEqual(data("CLOSED"), [0, ""])
+        # Nothing ran that the keyboard did not ask for, and forgetting waited for its confirmation.
+        helper = [json.loads(line) for line in data("HELPER").splitlines()]
+        self.assertEqual(helper, [["scan"], ["pair", "22:33:44:55:66:77"], "yes 1\n", ["scan"]])
+        removed = [call for call in map(json.loads, data("CALLS").splitlines()) if call[0] == "remove"]
+        self.assertEqual(len(removed), 1)
+        self.assertRegex(removed[0][1], r"^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$")
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_bluetooth_view_keeps_the_keyboard_and_names_what_it_acts_on(self):
+        # The monitor answers only when the test says so, as the real helper process does.
+        output = self.run_qml('''
+import QtQuick
+import QtTest
+import Quickshell
+import qs.core
+ShellRoot {
+    id: root
+    QtObject {
+        id: fake
+        property var devices: [{address: "11:22:33:44:55:66", name: "Speaker", connected: false}]
+        property var found: [{address: "22:33:44:55:66:77", name: "Pad"}]
+        property var prompt: null
+        property string targetName: "Pad"
+        property string message: ""
+        property bool powered: true
+        property bool busy: false
+        property bool searching: false
+        property bool pairing: false
+        property bool canPair: true
+        property var log: []
+        function pair(address) { log.push("pair"); }
+        function answer(id, accept) { log.push("answer " + accept); prompt = null; }
+        function cancelPairing() { log.push("cancel"); }
+        function search() { log.push("search"); }
+        function forget(address) { log.push("forget"); }
+        function release() {}
+    }
+    FloatingWindow {
+        implicitWidth: 400
+        implicitHeight: 700
+        TestEvent { id: event }
+        BluetoothView { id: view; width: 360; monitor: fake }
+    }
+    property int phase: 0
+    property int attempts: 0
+    function find(item, name) {
+        if (item.objectName === name && item.visible) return item;
+        for (const child of item.children) {
+            const found = find(child, name);
+            if (found) return found;
+        }
+        return null;
+    }
+    function press(key) { event.keyClick(key, 0, 0); }
+    function activate(name) { find(view, name).forceActiveFocus(); press(Qt.Key_Return); }
+    function focused() {
+        const item = view.Window.activeFocusItem;
+        return item ? item.objectName || item.label || "" : "";
+    }
+    function named(name) { return find(view, name).Accessible.name; }
+    function note(label, value) { console.log(label + " " + JSON.stringify(value)); }
+    Timer {
+        interval: 100; running: true; repeat: true
+        onTriggered: {
+            if (++root.attempts > 60) { root.note("STUCK", root.phase); Qt.quit(); return; }
+            const cancel = I18n.t("common.cancel");
+            if (root.phase === 0) {
+                root.note("NAMES", [root.named("bluetoothToggle"), root.named("bluetoothForget"),
+                    root.named("bluetoothPair")]);
+                root.activate("bluetoothPair");
+                root.note("ASKED_TO_PAIR", root.focused());
+            } else if (root.phase === 1) {
+                fake.pairing = true;
+                root.note("STARTED", root.focused());
+            } else if (root.phase === 2) {
+                fake.prompt = {kind: "confirm", id: 1, code: "123456"};
+            } else if (root.phase === 3) {
+                const buttons = root.find(view, "bluetoothAnswer");
+                root.note("QUESTION", [root.focused() === cancel, buttons.focusedButton.Accessible.name,
+                    root.named("bluetoothPrompt")]);
+                root.press(Qt.Key_Tab);
+                root.press(Qt.Key_Return);
+                root.press(Qt.Key_Return);
+                root.note("ANSWERED", [root.focused(), fake.log.slice()]);
+            } else if (root.phase === 4) {
+                if (view.settling) return;
+                root.find(view, "bluetoothCancelPairing").pressKey({isAutoRepeat: true});
+                fake.prompt = {kind: "display", id: 2, code: "654321"};
+            } else if (root.phase === 5) {
+                root.note("SHOWN_PASSKEY", [root.focused(), root.named("bluetoothCancelPairing")]);
+                root.find(view, "bluetoothForget").forceActiveFocus();
+                fake.pairing = false;
+                root.note("ELSEWHERE", root.focused());
+            } else if (root.phase === 6) {
+                fake.prompt = null;
+                fake.pairing = true;
+                root.find(view, "bluetoothCancelPairing").forceActiveFocus();
+                fake.pairing = false;
+                root.note("RETURNED", root.focused());
+            } else if (root.phase === 7) {
+                root.activate("bluetoothForget");
+                const buttons = root.find(view, "bluetoothForgetConfirmation");
+                root.note("FORGET", buttons.focusedButton.Accessible.name);
+                root.press(Qt.Key_Tab);
+                root.press(Qt.Key_Return);
+                root.press(Qt.Key_Return);
+            } else {
+                if (view.settling) return;
+                root.press(Qt.Key_Return);
+                root.note("LOG", fake.log);
+                Qt.quit();
+            }
+            root.phase++;
+        }
+    }
+}
+''')
+
+        def data(label):
+            line = next((line for line in output.splitlines() if label + " " in line), None)
+            self.assertIsNotNone(line, f"{label} missing from the probe output:\n{output}")
+            try:
+                return json.loads(line.split(label + " ", 1)[1])
+            except json.JSONDecodeError:
+                self.fail(f"{label} is not JSON: {line!r}\nprobe output:\n{output}")
+
+        self.assertNotIn("STUCK", output)
+        toggle, forget, pair = data("NAMES")
+        for name, device in ((toggle, "Speaker"), (forget, "Speaker"), (pair, "Pad")):
+            self.assertIn(device, name)
+        self.assertEqual(data("ASKED_TO_PAIR"), "bluetoothPair")
+        self.assertEqual(data("STARTED"), "bluetoothCancelPairing")
+        cancel_focused, answer_name, prompt_name = data("QUESTION")
+        self.assertTrue(cancel_focused)
+        self.assertIn("123456", answer_name)
+        self.assertIn("123456", prompt_name)
+        self.assertEqual(data("ANSWERED"), ["bluetoothCancelPairing", ["pair", "answer true"]])
+        shown_focus, shown_name = data("SHOWN_PASSKEY")
+        self.assertEqual(shown_focus, "bluetoothCancelPairing")
+        self.assertIn("654321", shown_name)
+        self.assertEqual(data("ELSEWHERE"), "bluetoothForget")
+        self.assertEqual(data("RETURNED"), "bluetoothSearch")
+        self.assertIn("Speaker", data("FORGET"))
+        self.assertEqual(data("LOG"), ["pair", "answer true", "forget", "search"])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_bluetooth_panel_keeps_the_focused_device_in_view(self):
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "modules/bluetooth" as Module
+ShellRoot {
+    id: root
+    QtObject {
+        id: fake
+        property var devices: []
+        property var found: Array.from({length: 20}, (_, i) =>
+            ({address: "22:33:44:55:66:" + (10 + i), name: "Device " + i}))
+        property var prompt: null
+        property string message: ""
+        property bool powered: true
+        property bool available: true
+        property bool busy: false
+        property bool searching: false
+        property bool pairing: false
+        property bool canPair: true
+        function watch() {}
+        function unwatch() {}
+        function refreshDevices() {}
+        function release() {}
+    }
+    FloatingWindow {
+        implicitWidth: 400
+        implicitHeight: 600
+        Module.Panel { id: panel; width: 360; height: 300; settings: ({}); screen: null; services: ({bluetooth: fake}) }
+    }
+    function pairButtons(item, found) {
+        if (item.objectName === "bluetoothPair") found.push(item);
+        for (const child of item.children) pairButtons(child, found);
+        return found;
+    }
+    Timer {
+        interval: 500; running: true
+        onTriggered: {
+            const buttons = root.pairButtons(panel, []);
+            const last = buttons[buttons.length - 1];
+            last.forceActiveFocus();
+            const top = last.mapToItem(panel, 0, 0).y;
+            console.log("SHOWN " + JSON.stringify([buttons.length, top >= 0 && top + last.height <= panel.height]));
+            Qt.quit();
+        }
+    }
+}
+''')
+        line = next(line for line in output.splitlines() if "SHOWN " in line)
+        self.assertEqual(json.loads(line.split("SHOWN ", 1)[1]), [20, True])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_nightlight_owned_process_toggle_and_unload(self):
         def prepare(root):
             mock = root / "mock"

@@ -737,8 +737,24 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
 - `bluetooth` usa `/usr/bin/bluetoothctl` y consultas fijas `show`, `devices`,
   `devices Paired` y `devices Connected`. Solo ofrece conectar/desconectar MAC
   mayúsculas validadas y presentes en la lista de emparejados. El interruptor
-  ejecuta `power on` o `power off`. No busca ni empareja dispositivos nuevos,
-  no gestiona PIN y muestra nombres externos saneados como texto plano.
+  ejecuta `power on` o `power off`. «Olvidar» ejecuta `remove` sobre un equipo
+  emparejado, solo tras confirmarlo. Los nombres externos se sanean y se muestran
+  como texto plano.
+  «Buscar equipos» y «Emparejar» usan `shell/core/bluetooth_helper.py`, que habla
+  con BlueZ por D-Bus (`python3-gobject-base`) y solo se ejecuta cuando el usuario
+  lo pide. La búsqueda termina a los 30 segundos, al pulsar «Detener la búsqueda»
+  o al cerrar el panel; el emparejamiento tiene un límite de 60 segundos (más
+  hasta 20 para volver a encontrar el equipo) y se cancela al cerrar. El ayudante
+  registra un agente de emparejamiento propio que solo responde por el equipo
+  elegido y no confirma ninguna pregunta por su cuenta: el código se confirma o se
+  rechaza en el panel, o se escribe el PIN o el código que muestre el equipo. Un
+  equipo sin pantalla ni teclado (auriculares, altavoces, muchos ratones) puede
+  emparejarse sin ninguna pregunta al pulsar «Emparejar» (modo «Just Works»), sin
+  protección frente a un intermediario. Rechaza las autorizaciones de
+  servicio. Tras emparejar marca el equipo como de confianza e intenta
+  conectarlo. Todo se maneja con el teclado. En ajustes rápidos, «Gestionar
+  dispositivos Bluetooth» abre los mismos controles cuando el módulo `bluetooth`
+  está apagado y el adaptador encendido.
   No ejecuta nada al arrancar: el widget se muestra mientras el módulo esté
   habilitado y no se comprueba `bluetoothctl` ni se lee `show` hasta que se abre un
   panel (el suyo o el de controles) o se pide una acción. Con un panel abierto,

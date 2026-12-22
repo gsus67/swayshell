@@ -94,6 +94,9 @@ function bluetoothService() {
     const ctx = vm.createContext({Model: model, snapshot: null, stage: '', nextAttempt: 0,
         retryDelay: 30000, messageKey: '', devicesPending: false, showOutput: '', knownOutput: '',
         pairedOutput: '', connectedOutput: '', watching: false, viewers: 0, failed: false,
+        helper: 'helper', found: [], prompt: null, target: '', targetName: '', scanWanted: false,
+        pairWanted: false, scanner: {running: false, command: []},
+        pairer: {running: false, command: [], written: [], write(data) { this.written.push(data); }},
         runner: {missing: false, busy: false,
             run(args) { calls.push(Array.from(args)); return this.accept !== false; }}});
     ctx.service = ctx;
@@ -291,4 +294,148 @@ test('power profiles parser, allowlist args, UI state and bus parsing', () => {
         ['--system', 'set-property', 'org.freedesktop.UPower.PowerProfiles',
             '/org/freedesktop/UPower/PowerProfiles', 'org.freedesktop.UPower.PowerProfiles',
             'ActiveProfile', 's', 'balanced']);
+});
+
+test('Bluetooth helper events are rebuilt from closed lists', () => {
+    const event = line => JSON.stringify(model.bluetoothEvent(line));
+    assert.equal(event('{"event":"paired","extra":"x"}'), '{"event":"paired"}');
+    for (const line of ['', 'nope', 'null', '1', '{"event":"reboot"}', '{"event":"devices","devices":"x"}',
+        '{"event":"prompt","kind":"run","id":1,"code":""}', '{"event":"prompt","kind":"confirm","id":"1","code":""}',
+        '{"event":"prompt","kind":"confirm","id":1}', '{"event":"prompt","kind":"confirm","id":1,"code":"<b>"}'])
+        assert.equal(model.bluetoothEvent(line), null, line);
+    assert.equal(event('{"event":"error","code":"<img>"}'), '{"event":"error","code":"failed"}');
+    const rows = model.bluetoothEvent(JSON.stringify({event: 'devices', devices: [
+        {address: 'AA:BB:CC:DD:EE:FF', name: '\u202e<b>Pad</b>'}, {address: 'AA:BB:CC:DD:EE:FF', name: 'again'},
+        {address: '1;reboot', name: 'bad'}, {address: '11:22:33:44:55:66', name: 7}, null]})).devices;
+    assert.equal(JSON.stringify(rows), JSON.stringify([{address: 'AA:BB:CC:DD:EE:FF', name: '<b>Pad</b>'},
+        {address: '11:22:33:44:55:66', name: '11:22:33:44:55:66'}]));
+});
+
+const FOUND = '22:33:44:55:66:77';
+function pairingService() {
+    const s = bluetoothService();
+    s.snapshot = model.bluetooth(f.show, f.devices, f.paired, f.connected);
+    return s;
+}
+function search(s) {
+    s.search();
+    s.scanLine(JSON.stringify({event: 'devices', devices: [{address: FOUND, name: 'Pad'}]}));
+}
+const ask = (s, kind, id) => s.pairLine(JSON.stringify({event: 'prompt', kind, id, code: '123456'}));
+
+test('Bluetooth searches and pairs only on request, with an address the search returned', () => {
+    const s = pairingService();
+    assert.equal(s.scanner.running, false);
+    search(s);
+    assert.deepEqual(Array.from(s.scanner.command), ['/usr/bin/python3', '-B', 'helper', 'scan']);
+    for (const address of [FOUND + ';reboot', 'FF:FF:FF:FF:FF:FF', '']) s.pair(address);
+    assert.equal(s.pairer.running, false);
+    s.pair(FOUND);
+    assert.equal(s.scanner.running, false);
+    assert.equal(s.targetName, 'Pad');
+    assert.deepEqual(Array.from(s.pairer.command), ['/usr/bin/python3', '-B', 'helper', 'pair', FOUND]);
+});
+
+test('Bluetooth confirms nothing without an answer to the question on screen', () => {
+    const s = pairingService();
+    search(s);
+    s.pair(FOUND);
+    ask(s, 'confirm', 1);
+    assert.deepEqual(s.pairer.written, []);
+    s.answer(2, true);
+    s.answer(1, true);
+    s.answer(1, true);
+    assert.deepEqual(s.pairer.written, ['yes 1\n']);
+    ask(s, 'pin', 2);
+    s.answer(2, true);
+    for (const code of ['', 'a b', '0000\nyes 2', 'x'.repeat(17)]) assert.equal(s.submitCode(2, code), false);
+    assert.equal(s.submitCode(2, '0000'), true);
+    ask(s, 'passkey', 3);
+    assert.equal(s.submitCode(3, '12a'), false);
+    ask(s, 'display', 4);
+    s.answer(4, true);
+    ask(s, 'authorize', 5);
+    s.answer(5, false);
+    assert.deepEqual(s.pairer.written, ['yes 1\n', 'code 2 0000\n', 'no 5\n']);
+    s.pairLine('{"event":"paired"}');
+    assert.equal(s.messageKey, 'bluetooth.paired_ok');
+    assert.equal(s.found.length, 0);
+    assert.deepEqual(s.calls, [['show']]);
+});
+
+test('Bluetooth search and pairing stop when nobody looks, and a dead helper is an error', () => {
+    const s = pairingService();
+    s.watch();
+    search(s);
+    s.unwatch();
+    assert.equal(s.scanner.running, false);
+    assert.equal(s.found.length, 0);
+    search(s);
+    s.pair(FOUND);
+    s.release();
+    assert.equal(s.pairer.running, false);
+    ask(s, 'confirm', 1);
+    assert.equal(s.prompt, null);
+    assert.equal(s.messageKey, '');
+    search(s);
+    s.scanner.running = false;
+    s.scanEnded();
+    assert.equal(s.messageKey, 'bluetooth.error_failed');
+    search(s);
+    s.scanLine('{"event":"error","code":"powered_off"}');
+    s.scanEnded();
+    assert.equal(s.messageKey, 'bluetooth.error_powered_off');
+});
+
+const pairFound = s => { search(s); s.pair(FOUND); };
+
+test('A failed bluetoothctl read does not silently cancel a search or a pairing', () => {
+    for (const [start, helper] of [[search, 'scanner'], [pairFound, 'pairer']]) {
+        const s = pairingService();
+        const previous = s.snapshot;
+        start(s);
+        s.refresh();
+        s.reply(1);
+        assert.equal(s[helper].running, true, helper);
+        assert.equal(s.snapshot, previous);
+        assert.equal(s.available, true);
+        assert.equal(s.busy, false);
+        assert.ok(s.nextAttempt > 0);
+    }
+    const idle = pairingService();
+    search(idle);
+    idle.stopSearch();
+    idle.refresh();
+    idle.reply(1);
+    assert.equal(idle.available, false);
+    assert.equal(idle.snapshot, null);
+    assert.equal(idle.found.length, 0);
+});
+
+test('Turning the adapter off stops a search or a pairing and says why', () => {
+    for (const [start, helper] of [[search, 'scanner'], [pairFound, 'pairer']]) {
+        const s = pairingService();
+        start(s);
+        Object.assign(s, {showOutput: f.show.replace('Powered: yes', 'Powered: no'), knownOutput: f.devices,
+            pairedOutput: f.paired, connectedOutput: f.connected});
+        s.publish();
+        assert.equal(s.powered, false);
+        assert.equal(s[helper].running, false, helper);
+        assert.equal(s.found.length, 0);
+        assert.equal(s.messageKey, 'bluetooth.error_powered_off');
+        s.publish();
+        assert.equal(s.messageKey, 'bluetooth.error_powered_off');
+    }
+});
+
+test('Bluetooth forgets only a paired address and reads the list again', () => {
+    const s = pairingService();
+    s.forget('FF:FF:FF:FF:FF:FF');
+    s.forget(s.devices[0].address + ';reboot');
+    assert.deepEqual(s.calls, []);
+    const address = s.devices[0].address;
+    s.forget(address);
+    assert.deepEqual(s.calls, [['remove', address]]);
+    s.reply(0);
+    assert.deepEqual(s.calls.slice(1), [['show']]);
 });

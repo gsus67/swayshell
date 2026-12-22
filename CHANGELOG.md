@@ -44,6 +44,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   se puede escribir la línea del oyente de inactividad, o fallan la recarga o el propio
   oyente, Ajustes y `swayshellctl` lo avisan; si un archivo de fondos ya escrito no se puede
   restaurar, también se avisa.
+- **Bluetooth: buscar, emparejar y olvidar (#218).** El panel de Bluetooth, y «Gestionar
+  dispositivos Bluetooth» en ajustes rápidos cuando el módulo `bluetooth` está apagado,
+  buscan equipos solo cuando se pide (hasta 30 segundos; también termina al cerrar), los
+  emparejan y permiten olvidarlos tras confirmarlo, todo con el teclado. Un agente propio
+  (`shell/core/bluetooth_helper.py`, BlueZ por D-Bus) pide confirmar o escribir el código y
+  no confirma ninguna pregunta por su cuenta; un equipo sin pantalla ni teclado puede
+  emparejarse sin preguntar nada («Just Works»). Las direcciones se validan y los nombres se
+  tratan como texto plano. No se ejecuta nada al arrancar.
 - **SELinux: adaptador de avisos de denegaciones (PR 6a, refs #207).** Módulo puro
   `lib/swayshell/selinux_alerts.py` que interpreta la salida de `sealert` y clasifica sus
   sugerencias en seguras, avanzadas o descartadas con un tokenizador cerrado (sin shell),

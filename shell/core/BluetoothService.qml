@@ -1,4 +1,6 @@
 import QtQuick
+import Quickshell
+import Quickshell.Io
 import qs.core as Core
 import "HardwareModel.js" as Model
 
@@ -28,14 +30,139 @@ Item {
     property int retryDelay: 30000
     property string messageKey: ""
     readonly property string message: Core.I18n.t(messageKey)
+    // Searching and pairing run in bluetooth_helper.py (BlueZ over D-Bus, with our own pairing agent), only
+    // on the user's action: a search ends by itself after its time limit, and both end when nobody looks.
+    readonly property bool canPair: true
+    property string helper: Quickshell.shellPath("core/bluetooth_helper.py")
+    readonly property bool searching: scanner.running
+    readonly property bool pairing: pairer.running
+    property bool scanWanted: false
+    property bool pairWanted: false
+    property var found: []
+    property var prompt: null
+    property string target: ""
+    property string targetName: ""
+    onWatchingChanged: if (!watching && viewers === 0) release()
     function watch(): void { viewers++; }
-    function unwatch(): void { viewers = Math.max(0, viewers - 1); }
+    function unwatch(): void {
+        viewers = Math.max(0, viewers - 1);
+        if (viewers === 0 && !watching) release();
+    }
+    function search(): void {
+        if (!known || !powered || scanner.running || pairer.running) return;
+        found = [];
+        messageKey = "";
+        scanWanted = true;
+        scanner.command = ["/usr/bin/python3", "-B", helper, "scan"];
+        scanner.running = true;
+    }
+    function stopSearch(): void {
+        scanWanted = false;
+        scanner.running = false;
+    }
+    function pair(address): void {
+        if (!known || !powered || pairer.running || !Model.mac(address)) return;
+        const device = found.find(row => row.address === address);
+        if (!device) return;
+        stopSearch();
+        target = address;
+        targetName = device.name;
+        prompt = null;
+        messageKey = "bluetooth.pairing";
+        pairWanted = true;
+        pairer.command = ["/usr/bin/python3", "-B", helper, "pair", address];
+        pairer.running = true;
+    }
+    function cancelPairing(): void {
+        if (!pairWanted) return;
+        pairWanted = false;
+        prompt = null;
+        messageKey = "";
+        pairer.running = false;
+    }
+    function release(): void {
+        stopSearch();
+        cancelPairing();
+        found = [];
+        if (messageKey.startsWith("bluetooth.")) messageKey = "";
+    }
+    // An answer counts only for the question on screen, and only a shown code or a request can be accepted.
+    function answer(id, accept): void {
+        if (!prompt || prompt.id !== id || prompt.kind === "display") return;
+        if (accept && prompt.kind !== "confirm" && prompt.kind !== "authorize") return;
+        pairer.write((accept === true ? "yes " : "no ") + id + "\n");
+        prompt = null;
+    }
+    function submitCode(id, value): bool {
+        if (!prompt || prompt.id !== id) return false;
+        const pattern = prompt.kind === "pin" ? /^[0-9A-Za-z]{1,16}$/
+            : prompt.kind === "passkey" ? /^[0-9]{1,6}$/ : null;
+        if (!pattern || !pattern.test(value)) return false;
+        pairer.write("code " + id + " " + value + "\n");
+        prompt = null;
+        return true;
+    }
+    function forget(address): void {
+        if (!known || busy) return;
+        const args = Model.deviceArgs("remove", address, devices);
+        if (!args) return;
+        messageKey = "";
+        start("action", args);
+    }
+    function scanLine(line): void {
+        const event = scanWanted ? Model.bluetoothEvent(line) : null;
+        if (!event) return;
+        if (event.event === "devices") found = event.devices;
+        else if (event.event === "done") {
+            scanWanted = false;
+            messageKey = found.length ? "" : "bluetooth.none_found";
+        } else if (event.event === "error") {
+            scanWanted = false;
+            messageKey = "bluetooth.error_" + event.code;
+        }
+    }
+    function pairLine(line): void {
+        const event = pairWanted ? Model.bluetoothEvent(line) : null;
+        if (!event) return;
+        if (event.event === "prompt") {
+            // Cleared first: a question that replaces another one starts again with Cancel focused.
+            prompt = null;
+            prompt = {kind: event.kind, id: event.id, code: event.code};
+        } else if (event.event === "prompt_cancelled") prompt = null;
+        else if (event.event === "paired") {
+            pairWanted = false;
+            prompt = null;
+            found = found.filter(row => row.address !== target);
+            messageKey = "bluetooth.paired_ok";
+            refreshDevices();
+        } else if (event.event === "error") {
+            pairWanted = false;
+            prompt = null;
+            messageKey = "bluetooth.error_" + event.code;
+        }
+    }
+    // A helper that ends without saying why (killed, or it never started) is a failure.
+    function scanEnded(): void {
+        if (!scanWanted) return;
+        scanWanted = false;
+        messageKey = "bluetooth.error_failed";
+    }
+    function pairEnded(): void {
+        if (!pairWanted) return;
+        pairWanted = false;
+        prompt = null;
+        messageKey = "bluetooth.error_failed";
+    }
     function failure(): void {
-        failed = true;
-        if (snapshot !== null) snapshot = null;
         stage = "";
         nextAttempt = Date.now() + retryDelay;
         retryDelay = Math.min(300000, retryDelay * 2);
+        // A search or a pairing talks to BlueZ by itself and reports its own errors: one failed
+        // `bluetoothctl` read must not hide the adapter and silently cancel it.
+        if (scanWanted || pairWanted) return;
+        failed = true;
+        if (snapshot !== null) snapshot = null;
+        release();
     }
     function start(kind, args): bool {
         stage = kind;
@@ -68,8 +195,26 @@ Item {
         stage = "";
         if (next === null) { failure(); return; }
         failed = false;
+        // Read before assigning: a view may go away with the adapter and release the helpers by itself.
+        const switchedOff = powered && !next.powered;
+        const interrupted = switchedOff && (scanWanted || pairWanted);
         if (JSON.stringify(snapshot) !== JSON.stringify(next)) snapshot = next;
         retryDelay = 30000; nextAttempt = 0;
+        if (switchedOff) release();
+        if (interrupted) messageKey = "bluetooth.error_powered_off";
+    }
+    Process {
+        id: scanner
+        // The helper ends when its input closes, so the pipe stays open while it runs.
+        stdinEnabled: true
+        stdout: SplitParser { onRead: data => service.scanLine(data) }
+        onRunningChanged: if (!running) service.scanEnded()
+    }
+    Process {
+        id: pairer
+        stdinEnabled: true
+        stdout: SplitParser { onRead: data => service.pairLine(data) }
+        onRunningChanged: if (!running) service.pairEnded()
     }
     LocalRunner {
         id: runner
