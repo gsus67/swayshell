@@ -276,6 +276,7 @@ Scope {
         previewLoading = true;
         if (previewProcess.running) {
             previewRestart = true;
+            previewDeadline.restart();
             previewStop();
             return;
         }

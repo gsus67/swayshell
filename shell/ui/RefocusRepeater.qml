@@ -23,7 +23,8 @@ Repeater {
         // Two saved networks can have the same name.
         if (entry.uuid !== undefined)
             return JSON.stringify([entry.uuid]);
-        return JSON.stringify([entry.isStream ? entry.id ?? entry.name : entry.name]);
+        // Entries without a name (the denial alerts) go by their id.
+        return JSON.stringify([entry.isStream ? entry.id ?? entry.name : entry.name ?? entry.id]);
     }
 
     // The controls of a row that can take the keyboard: itself, or the ones inside it. A plain item
