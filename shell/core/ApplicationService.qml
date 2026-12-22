@@ -7,14 +7,14 @@ Scope {
     id: apps
 
     property var entries: []
-    // False when another instance already provides the catalogue: apps.py does not run.
-    property bool scanning: true
-    // Until completion, a change of scanning is its initial binding: one scan, not two.
-    property bool completed: false
-    onScanningChanged: if (completed && scanning) refresh()
-    Component.onCompleted: {
-        completed = true;
-        if (scanning) refresh();
+    // False when the owner reads the catalogue only when it asks for it with refresh().
+    property bool autoScan: true
+    Component.onCompleted: if (autoScan) refresh()
+    // A run is under way or queued: asking again now would queue one more. A function, not a property:
+    // catalog.running reads true at once but notifies only when the process has started, so a binding
+    // would still say idle right after refresh().
+    function busy(): bool {
+        return catalog.running || reloadQueued.running;
     }
     property bool preferencesEnabled: false
     property var preferences: ({pinned: [], recent: []})

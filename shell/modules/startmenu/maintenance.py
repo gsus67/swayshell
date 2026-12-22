@@ -653,6 +653,7 @@ def capabilities(*, include_removals=False):
         "umu": component_available("umu"),
         "windows_vm": component_available("windows-vm"),
         "windows_vm_reason": windows_vm.reason(),
+        "windows_vm_complete": (windows_vm.read_state() or {}).get("complete") is True,
         "tools_installed": installed_tools(),
         "exe_handler": exe_handler.registered(),
         "lutris": available(LUTRIS),

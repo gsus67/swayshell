@@ -707,8 +707,32 @@ FocusScope {
         configuration.reload();
         maintenance.refresh();
         search.forceActiveFocus();
+        Qt.callLater(requestCatalogue);
     }
-    onVisibleChanged: if (visible) panel.apps.refresh()
+    // apps.py runs when the menu shows applications, at most once per opening. The First steps guide shows
+    // none, so opening it reads nothing; leaving it or searching from it does. Asked later, so that a caller
+    // that opens the menu and turns to the guide at once has already done so.
+    property bool catalogueRequested: false
+    function requestCatalogue(): void {
+        if (!visible || page === "first-steps" && !filtering)
+            return;
+        // Our own list may still be unread: the taskbar went away while the menu was open.
+        if (catalogueRequested && !(apps === localApps && localApps.loading))
+            return;
+        catalogueRequested = true;
+        // A scan already under way is enough: asking again would queue a second one.
+        if (!apps.busy())
+            apps.refresh();
+    }
+    onVisibleChanged: {
+        if (!visible)
+            catalogueRequested = false;
+        else
+            Qt.callLater(requestCatalogue);
+    }
+    onPageChanged: Qt.callLater(requestCatalogue)
+    onFilteringChanged: Qt.callLater(requestCatalogue)
+    onAppsChanged: Qt.callLater(requestCatalogue)
     onConfirmingChanged: if (!confirming) search.forceActiveFocus()
     onShowingShortcutsChanged: if (showingShortcuts) shortcutPanel.item?.forceActiveFocus()
     Component.onDestruction: if (confirming && power?.armedAction) power.cancel()
@@ -1460,7 +1484,8 @@ FocusScope {
         } else if (entry.launcher) {
             apps.launch(entry.launcher, panel);
         } else {
-            maintenance.run("windows-vm", "");
+            // The guide may have no application list, so no launcher: a finished installation is opened.
+            maintenance.run(maintenanceData.windows_vm_complete ? "open-windows-vm" : "windows-vm", "");
         }
     }
 
@@ -1726,7 +1751,8 @@ FocusScope {
 
     ApplicationService {
         id: localApps
-        scanning: !panel.services?.taskbar
+        // Read by requestCatalogue, and never while the taskbar has the list.
+        autoScan: false
         preferencesEnabled: panel.homeLayout && !panel.services?.taskbar
     }
 
