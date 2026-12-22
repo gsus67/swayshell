@@ -400,11 +400,12 @@ desactivado.
 (Wi-Fi), `bluetooth`, `nightlight` (luz nocturna) y `audio` (sonido). Con el tema
 Eleven, ese panel muestra sus mosaicos y, debajo, la lista de redes Wi-Fi y de
 dispositivos Bluetooth emparejados; mantener también los módulos sueltos duplicaba
-los controles. Esas listas no dependen del tema sino del módulo suelto: cada una
-aparece solo mientras su módulo (`network` o `bluetooth`) está apagado, también con
-el tema clásico, donde el panel las muestra con el mismo foco de teclado que con
-los mosaicos; con el módulo suelto activo no se listan, para no duplicarlo. No
-apaga `battery` (es la única interfaz de los perfiles de energía) ni
+los controles. La lista de cada uno aparece mientras su módulo (`network` o
+`bluetooth`) está apagado, también con el tema clásico, donde el panel las muestra
+con el mismo foco de teclado que con los mosaicos; con el módulo suelto visible en
+la barra no se listan, para no duplicarlo. No apaga `battery` (su panel es la única
+interfaz de los perfiles de energía; la barra oculta su botón mientras los ajustes
+rápidos muestran la batería, ver [Ajustes rápidos](#ajustes-rápidos)) ni
 `brightness`.
 
 **Si ya habías aplicado la disposición antes de este cambio**, elegir de nuevo el
@@ -514,11 +515,32 @@ Con el teclado:
 
 El botón de la barra reúne los iconos de red, volumen y batería disponibles; la
 batería baja sin cargador se marca en rojo. Si no hay ninguno de los tres,
-muestra el icono genérico. Las disposiciones Eleven y Crystal apagan los módulos
-sueltos `network` y `audio`, así que no se repiten junto a este botón. `battery`
-sigue en la barra: si prefieres un solo botón, desactívalo con
-`swayshellctl disable battery`. **No molestar** no tiene módulo propio: está en
+muestra el icono genérico. **No molestar** no tiene módulo propio: está en
 su mosaico y en el centro de notificaciones.
+
+#### Sin iconos repetidos
+
+Con Eleven o CrystalShell, mientras este botón está en la barra, los módulos
+sueltos `network`, `audio` y `battery` cuyo icono ya muestra no aparecen, sin
+huecos. No se cambia la configuración: al elegir otro tema, o si quitas
+`quicksettings`, vuelven a la barra al momento. Se decide en cada pantalla, según
+cómo quedaría la barra con esos módulos ya ocultos: si el botón no cabría en ella
+(por ejemplo, en una sección central porque otra ganaría sitio) o está guardado en
+la flecha de la bandeja, no se oculta nada.
+
+- Los paneles de los módulos sin botón propio en la barra (ocultos por este o
+  recortados por falta de sitio) siguen abriéndose con sus atajos y órdenes,
+  anclados a este botón; los de los módulos guardados en la bandeja, a la flecha.
+- El panel de Ajustes rápidos tiene una fila **Red** (punto de acceso, cable y
+  DNS) y la fila de la batería (perfiles de energía) abre su panel, ambas solo
+  mientras el módulo no tiene botón propio en la barra de esa pantalla y este
+  botón está en ella.
+- La rueda y el clic central sobre el botón cambian y silencian el volumen.
+- El porcentaje de batería se escribe en el botón, junto a su icono, mientras el
+  ajuste «Mostrar % en la barra» (`show-percent`) del módulo `battery` está
+  activado; en una barra vertical no se escribe, como en el módulo suelto.
+  Excepción: con `battery` guardado en la bandeja (en la flecha), el botón no
+  escribe el porcentaje aunque `show-percent` esté activado.
 
 ### Iconos ocultos
 
@@ -609,7 +631,9 @@ mosaicos, sin cambiar la distribución interna de los demás paneles.
   barra. Si fijas un porcentaje, manda el tuyo.
 - El botón de Inicio usa el color de acento y mide al menos 40 px de ancho.
 - Ajustes rápidos muestra en un solo botón los iconos de red, volumen y batería
-  disponibles; si no hay ninguno, conserva su icono general.
+  disponibles; si no hay ninguno, conserva su icono general. Los módulos sueltos
+  con esos iconos no se repiten a su lado (ver
+  [Sin iconos repetidos](#sin-iconos-repetidos)).
 - El panel de Ajustes rápidos muestra los mismos seis
   [mosaicos que Eleven](#ajustes-rápidos) en dos columnas, con el icono en un
   círculo que toma el color de acento cuando está activo. Volumen y brillo van
@@ -693,7 +717,8 @@ swayshellctl crystal-layout undo
   `brightness`. Si ya habías aplicado la disposición antes de este cambio, aplica
   solo este paso con `swayshellctl crystal-layout tiles` (sin repetir `apply`; ver
   [Disposición Eleven](#disposición-eleven)); falla sin cambiar nada si no hay una
-  disposición aplicada.
+  disposición aplicada. El botón suelto de `battery` sigue configurado, pero no se
+  dibuja junto al de ajustes rápidos ([Sin iconos repetidos](#sin-iconos-repetidos)).
 
 No toca el tema, el estilo, la altura, el acento, `dock.autohide` ni la
 posición del menú.

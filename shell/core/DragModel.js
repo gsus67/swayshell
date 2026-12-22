@@ -235,8 +235,22 @@ function fitted(islands, widths, limit, metrics) {
     return {width: width, ids: ids};
 }
 
+// What fits in every section of a bar holding those islands. Side sections
+// determine the limits of the inner ones.
+function fittedBar(groups, widths, metrics) {
+    const sideMax = sideLimit(metrics.width, metrics.spacing);
+    const left = fitted(groups.left, widths, sideMax, metrics);
+    const right = fitted(groups.right, widths, sideMax, metrics);
+    const center = fitted(groups.center, widths,
+                          centerLimit(metrics.width, left.width, right.width, metrics.spacing), metrics);
+    const inner = (name, side) => fitted(groups[name], widths,
+        innerLimit((metrics.width - center.width) / 2 - side.width, metrics.spacing), metrics);
+    return {left: left, "center-left": inner("center-left", left), center: center,
+            "center-right": inner("center-right", right), right: right};
+}
+
 // Apply the CLI placement to a copy, then measure the destination with its
-// post-move width limit. Side sections determine the limits of the inner ones.
+// post-move width limit.
 function fitsMove(layout, widths, args, metrics) {
     const [, source, section, side, anchor, placement] = args;
     const wholeGroup = args.includes("--group");
@@ -261,18 +275,7 @@ function fitsMove(layout, widths, args, metrics) {
         for (const name of sections())
             groups[name] = [flat(groups, name)];
     }
-    const sideMax = sideLimit(metrics.width, metrics.spacing);
-    const left = fitted(groups.left, widths, sideMax, metrics);
-    const right = fitted(groups.right, widths, sideMax, metrics);
     const moved = wholeGroup ? members.filter(id => widths[id] > 0) : members;
-    const fits = result => moved.length > 0 && moved.every(id => result.ids.includes(id));
-    if (section === "left" || section === "right")
-        return fits(section === "left" ? left : right);
-    const center = fitted(groups.center, widths,
-                          centerLimit(metrics.width, left.width, right.width, metrics.spacing), metrics);
-    if (section === "center")
-        return fits(center);
-    const gap = (metrics.width - center.width) / 2
-        - (section === "center-left" ? left.width : right.width);
-    return fits(fitted(groups[section], widths, innerLimit(gap, metrics.spacing), metrics));
+    const placed = fittedBar(groups, widths, metrics)[section].ids;
+    return moved.length > 0 && moved.every(id => placed.includes(id));
 }
