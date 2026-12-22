@@ -1247,11 +1247,14 @@ que están en uso. Las dos opciones públicas muestran solo su etiqueta.
   OWE, las ocultas y las que tienen un nombre que empieza por `-` no se pueden
   añadir desde la barra. La contraseña se pasa a `nmcli` por stdin
   (`passwd-file /dev/stdin`), nunca como argumento, y la guarda NetworkManager
-  en el perfil. El perfil se crea con un nombre temporal `swayshell-join-…` y
-  toma el nombre de la red, con la autoconexión activada, únicamente tras la
-  primera conexión correcta; si algo falla (por ejemplo, contraseña errónea o
-  plazo superado), el perfil se borra y el aviso indica el motivo. Los ajustes
-  rápidos ofrecen lo mismo en su lista de redes.
+  en el perfil. El perfil se crea solo en memoria (`save no`) con un nombre
+  temporal `swayshell-join-…`; únicamente tras la primera conexión correcta toma
+  el nombre de la red, activa la autoconexión y se guarda en disco. Si algo falla
+  (por ejemplo, contraseña errónea o plazo superado), el perfil se borra y el
+  aviso indica el motivo; uno temporal que haya quedado sin usar (cierre forzado
+  durante el alta) se borra en una lectura posterior, pasados tres minutos. Para
+  no duplicar redes guardadas, la barra compara el SSID de cada perfil, no su
+  nombre. Los ajustes rápidos ofrecen lo mismo en su lista de redes.
 - **Hotspot** muestra su estado, un interruptor y «Editar ajustes». Si la radio
   ya se usa para conectarse a una red Wi-Fi, avisa de que iniciar el hotspot
   desconectará esa red. Crea el perfil en memoria `swayshell-hotspot`, con IPv4

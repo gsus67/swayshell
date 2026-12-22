@@ -48,9 +48,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   rápidos permiten conectar a redes abiertas y WPA/WPA2/WPA3 Personal solo con teclado. La
   contraseña va a `nmcli` por stdin, nunca en los argumentos, y la guarda NetworkManager; un
   intento fallido borra el perfil creado, también si vence el plazo o se cierra el servicio
-  antes de conocer su UUID (se crea con un nombre temporal único). `nmcli` se ejecuta con
-  `C.UTF-8` para no alterar los nombres de red con caracteres no ASCII. Ni las redes nuevas
-  ni el hotspot aceptan nombres que empiecen por `-`, que `nmcli` podría leer como una opción.
+  antes de conocer su UUID (se crea con un nombre temporal único). El perfil solo llega al
+  disco tras conectar. Las redes guardadas se reconocen por el SSID del perfil. `nmcli` se
+  ejecuta con `C.UTF-8` para no alterar los nombres de red con caracteres no ASCII. Ni las
+  redes nuevas ni el hotspot aceptan nombres que empiecen por `-`, que `nmcli` podría leer
+  como una opción.
 - **Teclado: Intro del teclado numérico.** Los botones y las filas que solo respondían a
   Intro principal responden ya también al del teclado numérico, y las confirmaciones y los
   botones de energía se activan una sola vez por pulsación.

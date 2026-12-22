@@ -857,12 +857,21 @@ ShellRoot {
                 onClicked: probe.hit("extra")
                 Keys.onPressed: event => { if (event.key === Qt.Key_F10) event.accepted = true; }
             }
-            ConfirmationButtons {
-                id: confirmation
-                canConfirm: true
-                onCanceled: probe.hit("cancel")
-                onConfirmed: probe.hit("confirm")
+            // As power and the views with a confirmation: the panel forwards its keys to the focused button.
+            Item {
+                width: confirmation.width
+                height: confirmation.height
+                Keys.forwardTo: [confirmation.focusedButton]
+                ConfirmationButtons {
+                    id: confirmation
+                    canConfirm: true
+                    onCanceled: probe.hit("cancel")
+                    onConfirmed: probe.hit("confirm")
+                }
             }
+            // The control before a field: Tab goes from one tab stop to the next.
+            IconButton { id: beforeField; label: "before" }
+            ThemedField { id: field }
         }
     }
 
@@ -870,6 +879,9 @@ ShellRoot {
         running: true
         interval: 100
         onTriggered: {
+            beforeField.forceActiveFocus();
+            keys.keyClick(Qt.Key_Tab, Qt.NoModifier, 0);
+            console.log("TAB " + field.textInput.activeFocus);
             confirmation.active = true;
             const result = {};
             for (const key of [Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter]) {
@@ -878,6 +890,9 @@ ShellRoot {
                     button.forceActiveFocus();
                     keys.keyClick(key, Qt.NoModifier, 0);
                 }
+                keys.keyClick(Qt.Key_Right, Qt.NoModifier, 0);
+                keys.keyClick(key, Qt.NoModifier, 0);
+                plain.forceActiveFocus();
                 result[key === Qt.Key_Space ? "space" : key === Qt.Key_Return ? "return" : "enter"] = probe.hits;
             }
             console.log("RESULT " + JSON.stringify(result));
@@ -899,7 +914,8 @@ ShellRoot {
             for error in ("ReferenceError", "TypeError", "Binding loop"):
                 self.assertNotIn(error, output)
             payload = next(line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line)
-            once = {"plain": 1, "enter": 1, "all": 1, "extra": 1, "cancel": 1}
+            self.assertIn("TAB true", output)
+            once = {"plain": 1, "enter": 1, "all": 1, "extra": 1, "cancel": 1, "confirm": 1}
             self.assertEqual(json.loads(payload), {"space": once, "return": once, "enter": once})
 
     def test_hardware_icons_are_distinct_in_both_tables(self):

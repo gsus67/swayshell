@@ -14,7 +14,7 @@ Column {
     readonly property bool canConnect: network.available && network.wifiEnabled && !network.busy
     // Networks in range without a saved profile. `name` is what RefocusRepeater keys its rows by.
     readonly property var unsaved: network.hasWifi && network.wifiEnabled
-        ? network.networks.filter(ap => !ap.active && !known.some(profile => profile.name === ap.ssid))
+        ? network.networks.filter(ap => !ap.active && !known.some(profile => profile.ssid === ap.ssid))
             .map(ap => Object.assign({name: ap.ssid}, ap))
         : []
     readonly property bool showsJoinError: joinForm.showsError
@@ -40,12 +40,13 @@ Column {
             readonly property var accessPoint: connected && wifi.network.activeWifiProfiles.length === 1
                 ? wifi.network.networks.find(ap => ap.active) || null
                 : wifi.network.wifiEnabled ? wifi.network.networks.find(ap => ap.active === connected
-                    && ap.ssid === modelData.name) || null : null
+                    && ap.ssid === modelData.ssid) || null : null
             width: wifi.width
             spacing: Theme.menuRowSpacing
 
             ListRow {
                 id: profileRow
+                objectName: "savedNetwork"
                 width: parent.width - (connectButton.visible ? connectButton.width + saved.spacing : 0)
                 height: saved.connected ? Theme.menuDetailHeight : implicitHeight
                 label: saved.accessPoint?.ssid || saved.modelData.name
@@ -158,6 +159,8 @@ Column {
             focusHighlight: true
             Accessible.role: supported ? Accessible.Button : Accessible.StaticText
             Accessible.name: label
+            // «Connecting…» or «Not supported».
+            Accessible.description: contextLabel
             Accessible.onPressAction: choose()
             // Holding the key down must not go on into the form and connect.
             Keys.onReturnPressed: event => { if (!event.isAutoRepeat) choose(); }

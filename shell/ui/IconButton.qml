@@ -170,7 +170,9 @@ Rectangle {
     }
 
     // Space, Return and the keypad Enter activate. They are handled in `pressed`, which runs only for a
-    // key that no specific handler has taken: an instance that declares its own replaces this one.
+    // key that no specific handler has taken: an instance that declares a handler for one of those
+    // keys (onSpacePressed, onReturnPressed, onEnterPressed) replaces this one for that key, and one
+    // that declares its own Keys.onPressed adds to it.
     Keys.onPressed: event => {
         if (event.key !== Qt.Key_Space && event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter)
             return;

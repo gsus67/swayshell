@@ -13,12 +13,17 @@ Scope {
     property string reportedState: ""
     property string errorKey: ""
     readonly property string status: statusKey ? I18n.t(statusKey) : reportedState
-    readonly property string error: I18n.t(errorKey)
+    readonly property string error: I18n.t(errorKey, {name: joinLeftover})
+    // Temporary profile that could not be deleted, named in network.join_cleanup_failed.
+    property string joinLeftover: ""
     property var devices: []
     property var networks: []
     property var profiles: []
     property var activeWifiProfiles: []
+    // uuid -> SSID of the saved Wi-Fi profiles; a profile whose SSID is unknown is taken by its name.
+    property var profileSsids: ({})
     readonly property var wifiProfiles: activeWifiProfiles.concat(profiles.filter(profile => !wifiProfileActive(profile.uuid)))
+        .map(profile => Object.assign({ssid: profileSsids[profile.uuid] || profile.name}, profile))
     property var wiredProfiles: []
     property var connectionDetails: []
     readonly property var activeQuery: ["--fields", "NAME,UUID,TYPE,STATE,ACTIVE-PATH",
@@ -43,7 +48,8 @@ Scope {
     property string qrSvg: ""
     property bool qrMissing: false
     property string copyStatusKey: ""
-    // The network being joined: {ssid, kind, password, uuid}. The password is dropped once handed to nmcli.
+    // The network being joined: {ssid, name, kind, password, uuid}; `name` is the temporary profile
+    // name. The password is dropped once handed to nmcli.
     property var joining: null
     readonly property string joiningSsid: joining ? joining.ssid : ""
     // Emitted when an attempt ends; `key` is the i18n key of what went wrong, or "".
@@ -75,6 +81,7 @@ Scope {
         updateSnapshot("devices", []);
         updateSnapshot("networks", []);
         updateSnapshot("profiles", []);
+        updateSnapshot("profileSsids", {});
         updateSnapshot("activeWifiProfiles", []);
         updateSnapshot("wiredProfiles", []);
         updateSnapshot("connectionDetails", []);
@@ -86,6 +93,12 @@ Scope {
     function start(kind: string, args: var, input = ""): bool {
         if (!moduleEnabled || busy)
             return false;
+        launch(kind, args, input);
+        return true;
+    }
+
+    // Runs nmcli on the shared process, which the caller knows to be idle.
+    function launch(kind: string, args: var, input: string): void {
         task = kind;
         output = "";
         remaining = 131072;
@@ -99,7 +112,6 @@ Scope {
         process.input = input;
         process.stdinEnabled = input !== "";
         process.running = true;
-        return true;
     }
 
     function refresh(scan: bool): void {
@@ -144,7 +156,7 @@ Scope {
     function joinNetwork(ssid: string, security: string, password: string): bool {
         const name = Model.joinName();
         const plan = Model.joinPlan(ssid, security, password, name);
-        if (!available || !wifiEnabled || !plan.length || wifiProfiles.some(profile => profile.name === ssid)
+        if (!available || !wifiEnabled || !plan.length || wifiProfiles.some(profile => profile.ssid === ssid)
                 || !start("joinAdd", plan))
             return false;
         errorKey = "";
@@ -193,7 +205,12 @@ Scope {
             finishJoin(true, ok ? "" : "network.join_autoconnect_failed");
         } else {
             // Exit status 10 means there was no such profile: nothing was left behind.
-            finishJoin(false, ok || code === 10 ? errorKey : "network.join_cleanup_failed");
+            if (ok || code === 10) {
+                finishJoin(false, errorKey);
+            } else {
+                joinLeftover = joining.name;
+                finishJoin(false, "network.join_cleanup_failed");
+            }
         }
     }
 
@@ -205,13 +222,19 @@ Scope {
         joinFinished(ssid, ok, key);
     }
 
-    // nmcli run for a join that nobody will follow up: the service is going away or was disabled.
+    // nmcli run that nobody follows up: the service is going away, was disabled or is tidying up.
     function detachNmcli(args: var): void {
         if (args.length)
             Quickshell.execDetached(["/usr/bin/nmcli"].concat(args));
     }
 
-    // On destruction: finish a profile that already connected, delete one that did not.
+    // For a failure with no panel left to show it.
+    function warnDetached(key: string): void {
+        Quickshell.execDetached(["/usr/bin/notify-send", "--", I18n.t("network.title"), I18n.t(key)]);
+    }
+
+    // On destruction: finish a profile that already connected, delete one that did not. A delete that
+    // overtakes a pending add leaves an in-memory profile, which a later refresh removes.
     function abandonJoin(): void {
         if (!joining)
             return;
@@ -392,6 +415,17 @@ Scope {
                                        : Model.deleteArgs(join.uuid));
             else if (join && kind === "joinCleanup" && (failed || (code !== 0 && code !== 10)))
                 detachNmcli(Model.deleteJoinArgs(join.name));
+            else if (join && kind === "joinAutoconnect" && (failed || code !== 0)) {
+                if (!join.retried) {
+                    // Connected, but still temporary: try once again before telling the user.
+                    join.retried = true;
+                    joining = join;
+                    discarding = true;
+                    launch(kind, Model.joinAutoconnectArgs(join.uuid, join.ssid), "");
+                    return;
+                }
+                warnDetached("network.join_autoconnect_failed");
+            }
             if (moduleEnabled)
                 refresh(false);
             return;
@@ -427,6 +461,11 @@ Scope {
         if (failed || code !== 0) {
             if (kind === "ipv4Reapply" && !failed && code !== 8 && code !== 127) {
                 start("ipv4FallbackCheck", activeLinkQuery);
+                return;
+            }
+            // A profile that vanished meanwhile: keep the SSIDs already known.
+            if (kind === "ssids" && code !== 8 && code !== 127) {
+                start("active", activeQuery);
                 return;
             }
             if (kind === "details" && code !== 8 && code !== 127) {
@@ -484,8 +523,22 @@ Scope {
         } else if (kind === "profiles") {
             updateSnapshot("profiles", Model.profiles(data));
             updateSnapshot("wiredProfiles", Model.profiles(data, "802-3-ethernet"));
+            const ssidQuery = Model.profileSsidArgs(profiles.map(profile => profile.uuid));
+            if (ssidQuery.length) {
+                start("ssids", ssidQuery);
+            } else {
+                updateSnapshot("profileSsids", {});
+                start("active", activeQuery);
+            }
+        } else if (kind === "ssids") {
+            updateSnapshot("profileSsids", Model.profileSsids(data));
             start("active", activeQuery);
         } else if (kind === "active") {
+            const stale = Model.staleJoinUuids(profiles, data, Date.now());
+            if (stale.length) {
+                detachNmcli(Model.deleteProfilesArgs(stale));
+                updateSnapshot("profiles", profiles.filter(profile => !stale.includes(profile.uuid)));
+            }
             updateSnapshot("activeWifiProfiles", Model.activeWifiProfiles(data));
             updateActiveHotspot(Model.activeHotspot(data));
             const knownIpv4 = {};

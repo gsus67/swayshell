@@ -1133,7 +1133,9 @@ ShellRoot {
             {ssid: "Hotel", signal: 40, secured: true, active: false, security: "WPA2"},
             {ssid: "Bar", signal: 30, secured: false, active: false},
         ];
-        network.wifiProfiles = [{name: "Casa", uuid: "u-casa"}, {name: "Cafe", uuid: "u-cafe"}];
+        // A saved profile is recognised by its network name, whatever the profile is called.
+        network.wifiProfiles = [{name: "Casa", ssid: "Casa", uuid: "u-casa"},
+            {name: "Office", ssid: "Cafe", uuid: "u-cafe"}];
         bluetooth.devices = [
             {name: "Auriculares", address: "AA", connected: true},
             {name: "Raton", address: "BB", connected: false},
@@ -1151,9 +1153,15 @@ ShellRoot {
         // A saved profile that is not active, or a new open or WPA personal network, can be joined.
         require(!rows[0].joinable && !rows[1].joinable && rows[2].joinable && rows[3].joinable
             && !rows[4].joinable, "filas unibles");
-        // The «Connected» line takes the taller row; the others keep their own height.
-        require(rows[0].height === Theme.menuDetailHeight && rows[1].height === rows[1].implicitHeight
-            && rows[0].height > rows[1].height, "alto de las filas Wi-Fi: " + rows[0].height + " " + rows[1].height);
+        // The «Connected» line and the reason a network is not supported take the taller row; the others
+        // keep their own height.
+        require(rows[0].height === Theme.menuDetailHeight && rows[1].height === Theme.menuDetailHeight
+            && rows[2].height === rows[2].implicitHeight && rows[0].height > rows[2].height,
+            "alto de las filas Wi-Fi: " + rows[0].height + " " + rows[1].height + " " + rows[2].height);
+        require(rows[1].contextLabel === I18n.t("network.join_unsupported")
+            && rows[1].Accessible.description === I18n.t("network.join_unsupported")
+            && rows[0].Accessible.description === I18n.t("common.connected")
+            && rows[2].Accessible.description === "", "motivo de las filas Wi-Fi: " + rows[1].Accessible.description);
         // Only a row that can be joined is announced as a button.
         require(rows[2].Accessible.role === Accessible.Button && rows[1].Accessible.role === Accessible.StaticText
             && rows[0].Accessible.role === Accessible.StaticText, "rol de las filas Wi-Fi");
@@ -1213,7 +1221,8 @@ ShellRoot {
             keys.keyClick(Qt.Key_A);
         keys.keyClick(Qt.Key_Return);
         require(calls.length === before + 1 && calls[before] === "join:Hotel", "no conecta la red nueva: " + calls);
-        require(row.contextLabel === I18n.t("network.join_connecting"), "sin aviso de conexión");
+        require(row.contextLabel === I18n.t("network.join_connecting")
+            && row.Accessible.description === I18n.t("network.join_connecting"), "sin aviso de conexión");
         keys.keyClick(Qt.Key_Escape);
         network.joiningSsid = "";
         calls.splice(before, 1);
@@ -1254,9 +1263,15 @@ ShellRoot {
     }
     // The lists stay short and scroll, so the sliders below them remain in view.
     function checkListHeights() {
-        for (const name of ["wifiScroll", "bluetoothScroll"]) {
+        // Wi-Fi may pass the usual limit only by what its first three rows need.
+        const wifiScroll = find(panel.item, "wifiScroll");
+        relayout(wifiScroll);
+        const third = findAll(wifiScroll, "wifiNetwork")[2];
+        const limits = {wifiScroll: Math.max(panel.item.listMaxHeight, third.y + third.height),
+            bluetoothScroll: panel.item.listMaxHeight};
+        for (const name in limits) {
             const scroll = find(panel.item, name);
-            require(scroll.height <= panel.item.listMaxHeight, name + " alto: " + scroll.height);
+            require(scroll.height <= limits[name], name + " alto: " + scroll.height);
         }
         // The first three rows show whole, with the taller row of a connected network or device first and
         // without it: the gaps between the rows count too, or the third one is cut by what they add up to.
@@ -1282,8 +1297,8 @@ ShellRoot {
     // `where` names the theme in the messages. The Wi-Fi and Bluetooth lists go through the same checks
     // in every theme, so the tiled and the classic phases both call this.
     function checkListFocusScroll(where) {
-        if (!network.wifiProfiles.some(profile => profile.name === "Bar"))
-            network.wifiProfiles = [...network.wifiProfiles, {name: "Bar", uuid: "u-bar"}];
+        if (!network.wifiProfiles.some(profile => profile.ssid === "Bar"))
+            network.wifiProfiles = [...network.wifiProfiles, {name: "Bar", ssid: "Bar", uuid: "u-bar"}];
         const wifiRow = findAll(find(panel.item, "wifiList"), "wifiNetwork")[4];
         const deviceRow = findAll(find(panel.item, "bluetoothList"), "bluetoothDevice")[3];
         require(wifiRow.label === "Bar" && wifiRow.joinable && wifiRow.activeFocusOnTab, "fila Wi-Fi enfocable " + where);

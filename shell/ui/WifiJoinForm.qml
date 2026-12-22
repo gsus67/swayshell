@@ -15,8 +15,14 @@ Column {
     readonly property bool secured: security !== ""
     readonly property bool usable: network?.available === true && network.wifiEnabled === true
     readonly property bool connecting: opened && network?.joiningSsid === ssid
-    readonly property bool saved: opened && (network?.wifiProfiles ?? []).some(profile => profile.name === ssid)
-    readonly property bool ready: opened && usable && !network.busy && network.joinReady(ssid, security, password)
+    readonly property bool saved: opened && (network?.wifiProfiles ?? []).some(profile => profile.ssid === ssid)
+    readonly property bool busy: network?.busy === true
+    // Everything is filled in and only the busy service keeps it from being sent.
+    readonly property bool blocked: opened && usable && busy && !connecting
+        && network.joinReady(ssid, security, password)
+    readonly property bool ready: opened && usable && !busy && network.joinReady(ssid, security, password)
+    // Enter (or a click) arrived while the service was busy: say so until it is free again.
+    property bool deferred: false
     // The panel shows the service's error elsewhere: not while it is already shown here.
     readonly property bool showsError: visible && errorKey !== "" && errorKey === (network?.errorKey ?? "")
     // The form closed while it had the keyboard focus: the owner puts it back on the network's row.
@@ -27,6 +33,7 @@ Column {
 
     onVisibleChanged: if (!visible) dismiss(false)
     onUsableChanged: if (!usable) dismiss(true)
+    onBusyChanged: if (!busy) deferred = false
     // A profile made elsewhere replaces this form; the one being made here does not.
     onSavedChanged: if (saved && !connecting) dismiss(true)
 
@@ -34,6 +41,7 @@ Column {
         if (name !== ssid) {
             password = "";
             errorKey = "";
+            deferred = false;
         }
         security = protection;
         ssid = name;
@@ -68,13 +76,16 @@ Column {
         security = "";
         password = "";
         errorKey = "";
+        deferred = false;
         if (restore && inside)
             closed(previous);
     }
 
     function submit(): void {
-        if (!ready)
+        if (!ready) {
+            deferred = blocked;
             return;
+        }
         errorKey = "";
         if (network.joinNetwork(ssid, security, password))
             password = "";
@@ -122,14 +133,23 @@ Column {
             form.password = value;
             form.errorKey = "";
         }
+        description: status.text
         onAccepted: form.submit()
     }
 
     Text {
+        id: status
+        objectName: "wifiJoinStatus"
         width: parent.width
         visible: text !== ""
         text: form.connecting ? I18n.t("network.join_connecting")
-            : field.invalid ? I18n.t("network.join_password_invalid") : I18n.t(form.errorKey)
+            : field.invalid ? I18n.t("network.join_password_invalid")
+            : form.deferred ? I18n.t("network.join_busy")
+            : I18n.t(form.errorKey, {name: form.network?.joinLeftover ?? ""})
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: text
+        // Screen readers are told about it: the focus stays in the field.
+        onTextChanged: if (text !== "" && Accessible.announce) Accessible.announce(text)
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         color: form.connecting ? Theme.muted : Theme.warning
@@ -152,8 +172,9 @@ Column {
             objectName: "wifiJoinConnect"
             Keys.forwardTo: [repeats]
             label: I18n.t("network.connect_profile")
-            interactive: form.ready
-            opacity: interactive ? 1 : Theme.disabledControlOpacity
+            // Looks disabled while the service is busy, but still answers with the notice.
+            interactive: form.ready || form.blocked
+            opacity: form.ready ? 1 : Theme.disabledControlOpacity
             onClicked: form.submit()
         }
         // While connecting this only closes the form: the attempt goes on.

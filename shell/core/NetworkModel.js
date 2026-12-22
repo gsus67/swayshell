@@ -531,8 +531,9 @@ function canJoin(ssid, security) {
 // can be deleted even when its UUID never arrives (deadline, killed process, service destroyed).
 var JOIN_NAME_PREFIX = "swayshell-join-";
 
-function joinName() {
-    let suffix = "";
+function joinName(now) {
+    const seconds = Math.floor((now === undefined ? Date.now() : now) / 1000);
+    let suffix = ("00000000" + seconds.toString(16)).slice(-8);
     while (suffix.length < 16)
         suffix += Math.floor(Math.random() * 16).toString(16);
     return JOIN_NAME_PREFIX + suffix;
@@ -547,19 +548,65 @@ function deleteJoinArgs(name) {
     return validJoinName(name) ? ["connection", "delete", "id", name] : [];
 }
 
+// A join takes less than this. An older temporary profile that is not in use was left behind.
+var JOIN_STALE_SECONDS = 180;
+
+// Temporary profiles left by a crash or by a service that went away while nmcli was still adding one.
+// `saved` is the profile list and `activeText` the active connections.
+function staleJoinUuids(saved, activeText, now) {
+    const active = rows(activeText, 5).map(row => row[1]);
+    const start = JOIN_NAME_PREFIX.length;
+    return saved.filter(profile => validJoinName(profile.name) && !active.includes(profile.uuid)
+            && Math.abs(now / 1000 - parseInt(profile.name.slice(start, start + 8), 16)) > JOIN_STALE_SECONDS)
+        .map(profile => profile.uuid);
+}
+
+function uuidArgs(uuids) {
+    return uuids.reduce((args, uuid) => args.concat(["uuid", uuid]), []);
+}
+
+function deleteProfilesArgs(uuids) {
+    return uuids.length && uuids.every(validUuid) ? ["connection", "delete"].concat(uuidArgs(uuids)) : [];
+}
+
+// The profile list only has names: the network a saved profile belongs to is its SSID.
+function profileSsidArgs(uuids) {
+    return uuids.length && uuids.every(validUuid)
+        ? ["--fields", "connection.uuid,802-11-wireless.ssid", "connection", "show"].concat(uuidArgs(uuids)) : [];
+}
+
+// uuid -> SSID. The detail view is multiline, where nmcli does not escape values.
+function profileSsids(text) {
+    const result = {};
+    let uuid = "";
+    for (const line of text.split("\n")) {
+        const colon = line.indexOf(":");
+        if (colon < 0)
+            continue;
+        const property = line.slice(0, colon);
+        const content = line.slice(colon + 1);
+        if (property === "connection.uuid")
+            uuid = validUuid(content) ? content : "";
+        else if (property === "802-11-wireless.ssid" && uuid && validSsid(content))
+            result[uuid] = content;
+    }
+    return result;
+}
+
 // Profile for a new network. The password is never part of argv: it goes to stdin on activation.
-// Autoconnect stays off, and the name stays temporary, until the first activation has worked.
+// Until the first activation has worked the profile stays in memory (`save no`), with autoconnect
+// off and a temporary name, so that a crash or a power cut leaves nothing on disk.
 function joinPlan(ssid, security, password, name) {
     const kind = joinKind(security);
     if (!canJoin(ssid, security) || !validJoinSecret(kind, password) || !validJoinName(name))
         return [];
-    const args = ["connection", "add", "type", "wifi", "ifname", "*", "con-name", name, "ssid", ssid,
-                  "autoconnect", "no"];
+    const args = ["connection", "add", "save", "no", "type", "wifi", "ifname", "*", "con-name", name,
+                  "ssid", ssid, "autoconnect", "no"];
     return kind === "open" ? args : args.concat(["802-11-wireless-security.key-mgmt", kind]);
 }
 
 function addedUuid(text) {
-    // The name is the SSID and may contain quotes or parentheses; the UUID is the last group.
+    // nmcli quotes the profile name before the UUID; the UUID is the last group of the line.
     const match = /^Connection '.*' \(([0-9a-f-]+)\) successfully added\.$/m.exec(text);
     return match && validUuid(match[1]) ? match[1] : "";
 }
@@ -572,7 +619,8 @@ function joinStdin(kind, password) {
     return kind !== "open" && validJoinSecret(kind, password) ? pskLine(password) : "";
 }
 
-// The profile takes the network's name and connects automatically from now on.
+// The profile takes the network's name, connects automatically from now on and is written to disk:
+// `modify` without --temporary saves a profile that was only in memory.
 function joinAutoconnectArgs(uuid, ssid) {
     return validUuid(uuid) && validSsid(ssid) && ssid[0] !== "-"
         ? ["connection", "modify", "uuid", uuid, "connection.id", ssid, "connection.autoconnect", "yes"] : [];
