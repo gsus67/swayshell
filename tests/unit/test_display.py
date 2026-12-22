@@ -1,6 +1,5 @@
 """Módulo display: manifiesto, parsers puros, validación de argumentos y CLI con ejecutor inyectado."""
 
-import fcntl
 from importlib.util import module_from_spec, spec_from_file_location
 from io import StringIO
 import itertools
@@ -17,7 +16,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -460,6 +459,7 @@ class FakeSwayIpc:
         self._subscribers = {}  # conexión -> socket que pidió «input»
         self._clients = []  # todas las conexiones aceptadas, para cortarlas al cerrar
         self._reacted = False
+        self._closed = False
         self._idle = threading.Event()  # apagado mientras el caso actúa
         self._idle.set()
         self._lock = threading.Lock()  # protege el estado anterior y no mezcla envíos
@@ -474,6 +474,7 @@ class FakeSwayIpc:
         """Cierra el servidor y las conexiones y espera a que termine el caso, que puede estar escribiendo."""
         with self._lock:
             self._reacted = True  # ninguna actuación nueva
+            self._closed = True
             for client in self._clients:
                 try:
                     client.shutdown(socket.SHUT_RDWR)
@@ -495,6 +496,9 @@ class FakeSwayIpc:
                 return  # cerrado, o sin conexiones en todo el límite
             client.settimeout(30)  # limita cada lectura y cada envío
             with self._lock:
+                if self._closed:  # aceptada mientras se cerraba: close() ya no la iba a cortar
+                    client.close()
+                    return
                 self._clients.append(client)
             threading.Thread(target=self._serve, args=(client,), daemon=True).start()
 
@@ -561,6 +565,18 @@ class FakeSwayIpcTests(unittest.TestCase):
                 sway.close()
                 self.assertEqual(client.recv(4096), b"")
 
+    def test_a_connection_accepted_while_closing_is_cut_too(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sway = FakeSwayIpc(Path(directory) / "sway.sock", None)
+            sway.close()
+            late, peer = socket.socketpair()
+            with late, peer:
+                peer.settimeout(5)
+                # accept() que ya había devuelto la conexión cuando close() recorrió las demás.
+                sway.server = Mock(accept=Mock(side_effect=[(late, ""), OSError]))
+                sway._accept()
+                self.assertEqual(peer.recv(1), b"")
+
 
 @unittest.skipUnless(QS, "quickshell requerido para probar el comportamiento del panel")
 class PanelRestoreTests(unittest.TestCase):
@@ -573,6 +589,27 @@ class PanelRestoreTests(unittest.TestCase):
     CHANGE = ["idle", "change:0", "confirm"]
     FAILED_REVERT = CHANGE + ["revert", "idle"]
     CHANGE_B = ["change:1", "confirm"]
+
+    def settle(self, root, log, count, sway, failed):
+        """Espera las restauraciones separadas y cierra el servidor sin tapar por qué falló el sondeo."""
+        try:
+            try:
+                # La restauración se lanza separada: puede acabar después que el shell,
+                # también si la prueba falla.
+                deadline = time.monotonic() + 5
+                while len(log.read_text().splitlines()) < count and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                # Espera a que el último sustituto suelte el directorio antes de borrarlo.
+                with (root / "lock").open("a") as lock:
+                    lock_within(lock, timeout=15)
+            finally:
+                # El caso puede seguir escribiendo en el directorio desde el hilo del servidor.
+                sway.close()
+        except (AssertionError, TimeoutError) as error:
+            if not failed:
+                raise
+            # Queda primero el fallo del sondeo; este otro se informa aparte al acabar la prueba.
+            self.addCleanup(self.fail, f"Además: {error}")
 
     def run_panel(self, plan, steps, count, react=None, driver=DRIVER, view="Panel.qml"):
         with tempfile.TemporaryDirectory() as directory:
@@ -602,6 +639,7 @@ class PanelRestoreTests(unittest.TestCase):
                    "DISPLAY_FIXTURE": str(root), "DISPLAY_STEPS": json.dumps(steps),
                    "QML_XHR_ALLOW_FILE_READ": "1"}
             env.pop("WAYLAND_DISPLAY", None)
+            failed = True
             try:
                 result = run_in_group(
                     [QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env,
@@ -609,29 +647,11 @@ class PanelRestoreTests(unittest.TestCase):
                 )
                 output = result.stdout + result.stderr
                 self.assertIn("DISPLAY_DONE", output)
+                failed = False
             except subprocess.TimeoutExpired as error:
                 self.fail(log.read_text() + error.stdout[-2500:])
             finally:
-                # La restauración se lanza separada: puede acabar después que el shell,
-                # también si la prueba falla.
-                deadline = time.monotonic() + 5
-                while len(log.read_text().splitlines()) < count and time.monotonic() < deadline:
-                    time.sleep(0.05)
-                # Espera a que el último sustituto suelte el directorio antes de borrarlo.
-                try:
-                    with (root / "lock").open("a") as lock:
-                        deadline = time.monotonic() + 15
-                        while True:
-                            try:
-                                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                                break
-                            except BlockingIOError:
-                                if time.monotonic() > deadline:
-                                    self.fail("Un sustituto no suelta el directorio")
-                                time.sleep(0.05)
-                finally:
-                    # El caso puede seguir escribiendo en el directorio desde el hilo del servidor.
-                    sway.close()
+                self.settle(root, log, count, sway, failed)
             self.reads = len(reads.read_text().splitlines())
             self.subscriptions = sway.subscriptions
             self.requests = sway.requests

@@ -19,6 +19,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from tests.unit.probe_process import popen_in_group
+
 
 HELPER = Path(__file__).resolve().parents[2] / "shell/modules/startmenu/maintenance.py"
 FEDORA = ("/usr/bin/dnf5", ("fedora", "updates"))
@@ -30,6 +32,8 @@ class PackageMenuTests(unittest.TestCase):
         self.helper = runpy.run_path(str(HELPER))
         self.functions = self.helper["package_context"].__globals__
         self.enterContext(patch("sys.stdin.isatty", return_value=True))
+        # "Press Enter to close" at the end of an operation: answered here, tests that ask more patch their own.
+        self.enterContext(patch("builtins.input", return_value=""))
         # Web shortcuts read the application catalog and data directory: never the ones of this computer.
         data = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, {"XDG_DATA_HOME": str(data / "data"),
@@ -2440,11 +2444,9 @@ class PackageReaderTerminationTests(unittest.TestCase):
             fake.chmod(0o700)
             driver = root / "driver.py"
             driver.write_text(self.DRIVER)
-            reader = subprocess.Popen(  # noqa: S603 - fixed interpreter, driver and fake flatpak created by this test
-                [sys.executable, str(driver), str(HELPER), str(fake)],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            child = None
-            try:
+            # The group also holds the query: a failed assertion leaves neither of the two running.
+            with popen_in_group([sys.executable, str(driver), str(HELPER), str(fake)],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as reader:
                 self.assertTrue(self.wait_for(pid_file.exists, 10), "la consulta lenta no llegó a arrancar")
                 child = int(pid_file.read_text())
                 reader.send_signal(signal.SIGTERM)
@@ -2462,15 +2464,6 @@ class PackageReaderTerminationTests(unittest.TestCase):
 
                 self.assertTrue(self.wait_for(child_gone, 5), "la consulta lenta sobrevivió huérfana al lector")
                 self.assertEqual(code, 128 + signal.SIGTERM)
-            finally:
-                if reader.poll() is None:
-                    reader.kill()
-                    reader.wait(timeout=10)
-                if child is not None:
-                    try:
-                        os.kill(child, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
 
     def test_main_restores_the_previous_sigterm_handler(self):
         helper = runpy.run_path(str(HELPER))

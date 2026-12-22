@@ -681,7 +681,8 @@ class DesktopEntryTests(unittest.TestCase):
         try:
             result = run_in_group(
                 [QS, "-p", str(session / "shell.qml"), "--no-color"],
-                env=environment, timeout=45,
+                # About 24 s on an idle computer, its own inner waits included; a loaded one has gone past 45 s.
+                env=environment, timeout=120,
             )
         except subprocess.TimeoutExpired as error:
             self.fail(f"Start menu probe timed out\n{error.stdout!r}\n{error.stderr!r}")

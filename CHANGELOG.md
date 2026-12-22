@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Pruebas: ya no esperan Enter ni leen del terminal (refs #211, #234).** La ejecución de
+  las pruebas pone su entrada en `/dev/null`, suelta el terminal de control y hace fallar un
+  `input()` sin sustituir, así que tampoco `scripts/install.sh` lanzado por ellas puede
+  preguntar nada. Los sondeos terminan su grupo de procesos también si la ejecución recibe
+  SIGTERM, SIGHUP o SIGQUIT, y las reglas de las pruebas detectan más esperas sin límite y
+  sondeos sin grupo.
+
 - **Pantallas: posición, rotación, encendido y disposición completa (parte 2, refs #214).**
   `display_cli.py` añade `position`, `transform`, `enable`, `disable` y `apply`, y la escala
   admite dos decimales. Cada cambio de pantalla se comprueba releyendo las salidas y, si

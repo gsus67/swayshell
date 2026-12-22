@@ -3,11 +3,16 @@
 import contextlib
 import fcntl
 import os
+import select
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
+
+# They end the run without running any `finally`, and a group in its own session does not get them.
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 
 
 def group_running(pgid):
@@ -84,19 +89,69 @@ def read_until_closed(connection, timeout):
         received += chunk
 
 
+def read_line(stream, timeout):
+    """The next line of a pipe, as bytes; TimeoutError if it is not complete within the time limit.
+
+    It reads the descriptor byte by byte, so nothing after the line is left in a buffer. At end of file it
+    returns what there was.
+    """
+    deadline = time.monotonic() + timeout
+    line = b""
+    while not line.endswith(b"\n"):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([stream], [], [], remaining)[0]:
+            raise TimeoutError(f"No whole line within {timeout} s: {line[-500:]!r}")
+        byte = os.read(stream.fileno(), 1)
+        if not byte:
+            break
+        line += byte
+    return line
+
+
 @contextlib.contextmanager
 def popen_in_group(args, **options):
-    """Popen in its own session; nothing left in its process group outlives the block.
+    """Popen in its own session; nothing left in its process group outlives the block or a stopped run.
 
     Use it inside the temporary directory's block: cleanups registered on the test run after its removal.
+    Its input is /dev/null unless the options give another: never the one of the run.
     """
-    with subprocess.Popen(args, start_new_session=True, **options) as process:  # noqa: S603 - argv fijo de la prueba, sin shell
+    options.setdefault("stdin", subprocess.DEVNULL)
+    process = None
+    pending, previous = [], {}
+
+    def end():
+        # An unreaped leader, or a member still running, keeps the group id from being reused.
+        if process.returncode is None or group_running(process.pid):
+            end_group(process.pid)
+
+    def stop(signum, _frame):
+        if process is None:  # the child is being started: end it as soon as it is known
+            pending.append(signum)
+            return
         try:
-            yield process
+            end()
         finally:
-            # An unreaped leader, or a member still running, keeps the group id from being reused.
-            if process.returncode is None or group_running(process.pid):
-                end_group(process.pid)
+            signal.signal(signum, previous[signum])
+            signal.raise_signal(signum)
+
+    if threading.current_thread() is threading.main_thread():  # only that one may set handlers
+        for signum in STOP_SIGNALS:
+            # An ignored signal, as under nohup, does not end the run.
+            if signal.getsignal(signum) not in (signal.SIG_IGN, None):
+                previous[signum] = signal.signal(signum, stop)
+    try:
+        with subprocess.Popen(args, start_new_session=True, **options) as process:  # noqa: S603 - argv fijo de la prueba, sin shell
+            try:
+                if pending:
+                    stop(pending[0], None)
+                yield process
+            finally:
+                end()
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+        if process is None and pending:  # it could not be started
+            signal.raise_signal(pending[0])
 
 
 def run_in_group(args, timeout, **options):

@@ -272,17 +272,21 @@ class RdpReadyTests(unittest.TestCase):
         received = []
 
         def answer():
-            connection, _ = server.accept()
-            with connection:
-                connection.settimeout(5)
-                received.append(connection.recv(64))
-                if reply:
-                    connection.sendall(reply)
+            try:
+                connection, _ = server.accept()
+                with connection:
+                    connection.settimeout(5)
+                    received.append(connection.recv(64))
+                    if reply:
+                        connection.sendall(reply)
+            except OSError:
+                return  # nobody connected, or the probe hung up: `received` tells the test
 
         thread = threading.Thread(target=answer, daemon=True)
         thread.start()
         ready = windows_vm.rdp_ready(port=server.getsockname()[1], timeout=2)
-        thread.join(2)
+        thread.join(11)  # longer than the accept and the read together
+        self.assertFalse(thread.is_alive(), "The fake RDP server is still waiting")
         return ready, received
 
     def test_a_tpkt_answer_means_ready(self):

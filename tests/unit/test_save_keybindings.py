@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell import sway_reload  # noqa: E402
 from swayshell.sway_config import config_lock  # noqa: E402
+from tests.unit.probe_process import popen_in_group  # noqa: E402
 
 # Fails on every file but the empty control one: Sway starts, and that file is wrong.
 REJECTS = '[ "$3" = /dev/null ]'
@@ -86,11 +87,16 @@ class SaveKeybindingsTests(unittest.TestCase):
         self.assertEqual(result.stderr, "")
         return result.returncode, result.stdout.strip()
 
+    def waits_for_file(self, path):
+        """Shell of a fake program that goes on once the file exists. Bounded: the helper detaches from its
+        caller, so after a failed test nothing else would end the loop."""
+        return f"n=0; while [ ! -e '{path}' ] && [ $n -lt 1500 ]; do /usr/bin/sleep 0.02; n=$((n+1)); done"
+
     def start_helper(self, command=None):
-        """The helper running, with the new text already sent."""
-        caller = subprocess.Popen(  # noqa: S603 - this interpreter and the helper under test
+        """The helper running, with the new text already sent; ended with the test, before its directory goes."""
+        caller = self.enterContext(popen_in_group(
             command or self.command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        )
+        ))
         caller.stdin.write(AFTER.encode())
         caller.stdin.close()
         caller.stdin = None
@@ -159,7 +165,7 @@ class SaveKeybindingsTests(unittest.TestCase):
     def test_the_check_goes_on_and_restores_after_the_caller_is_killed(self):
         # What LocalRunner does when the panel is closed.
         release = self.base / "release"
-        self.fake("sway", f"while [ ! -e '{release}' ]; do /usr/bin/sleep 0.02; done\n{REJECTS}")
+        self.fake("sway", f"{self.waits_for_file(release)}\n{REJECTS}")
         self.fake("notify-send", "exit 0")
         interpreter, flag, *arguments = self.command()
         caller = self.start_helper([interpreter, flag, "-c", NOTIFYING, str(self.bin / "notify-send"), *arguments])
@@ -201,8 +207,7 @@ class SaveKeybindingsTests(unittest.TestCase):
 
     def test_a_stop_once_checked_waits_for_the_reload(self):
         pid, release, reloaded = self.base / "helper", self.base / "release", self.base / "reloaded"
-        self.swaymsg(f"echo $PPID > '{pid}'; while [ ! -e '{release}' ]; do /usr/bin/sleep 0.02; done; "
-                     f": > '{reloaded}'; exit 0")
+        self.swaymsg(f"echo $PPID > '{pid}'; {self.waits_for_file(release)}; : > '{reloaded}'; exit 0")
         caller = self.start_helper()
         self.wait_for(lambda: pid.exists() and pid.read_text().strip(), 10)
         for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
