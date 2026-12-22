@@ -196,10 +196,11 @@ para la operación compuesta y sus lecturas, y 85 para cualquier otra petición 
 privilegios. Ambos plazos cuentan los hasta 10 segundos que puede tardar la parada
 de la unidad.
 
-Matar al cliente `systemd-run` al vencer el plazo no termina la unidad que lleva
-el `pkexec` (#288). Cada unidad tiene un nombre único
+Matar al cliente `systemd-run`, al vencer el plazo o si la orden se corta, no
+termina la unidad que lleva el `pkexec` (#288). Cada unidad tiene un nombre único
 (`swayshell-priv-<16 hex>.service`), `RuntimeMaxSec` igual al plazo más 5 segundos
-y `TimeoutStopSec=5`, y al vencer el plazo se ejecuta
+y `TimeoutStopSec=5`, y al vencer el plazo (o cortarse la orden por una señal o un
+fallo de lectura) se ejecuta
 `/usr/bin/systemctl --user stop <unidad>`. La parada la pide el gestor de usuario,
 sin privilegios: alcanza lo que corre como el usuario, pero no está comprobado que
 detenga una orden que ya corre como `root` (ni que no la deje a medias). Si la parada

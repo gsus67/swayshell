@@ -478,7 +478,7 @@ def wrap_privileged_argv(argv, binaries, *, env=None, no_new_privs=None, timeout
 
 
 def _run_privileged(runner, argv, binaries, *, no_new_privs, timeout=WRITE_TIMEOUT_SECONDS):
-    """Run one pkexec argv; after the deadline also stop the transient unit that carries it."""
+    """Run one pkexec argv; after a deadline or a cut also stop the transient unit that carries it."""
     wrapped = wrap_privileged_argv(argv, binaries, no_new_privs=no_new_privs, timeout=timeout)
     result = runner(wrapped, timeout=timeout)
     # Only the client is dead: the unit, and pkexec in it, would still be able to apply the change.

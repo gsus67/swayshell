@@ -1,12 +1,13 @@
-"""Named transient user units for privileged commands, so a deadline reaches the unit too.
+"""Named transient user units for privileged commands, so a deadline or a cut reaches the unit too.
 
 Killing the `systemd-run` client does not end the unit it started: `pkexec` stays in it and can still
 apply the change later. The unit therefore gets a name, a limit kept by the user manager (in case the
-caller itself is killed) and an explicit stop when the caller's deadline passes.
+caller itself is killed) and an explicit stop when the caller's deadline passes or the command is cut
+off (a signal, a failed read or too much output).
 
 The stop is only known to reach what still runs as the user (`pkexec` waiting for the password).
-Nothing here assumes it ends a process that already runs as root: after a deadline the result of a
-change is uncertain and the state has to be read again.
+Nothing here assumes it ends a process that already runs as root: after a deadline or a cut the result
+of a change is uncertain and the state has to be read again.
 """
 
 import secrets

@@ -1222,7 +1222,7 @@ class BooleanBridgeTests(unittest.TestCase):
                 self.assertEqual(result, {"ok": False, "messageKey": "selinux.read_failed"})
         with patch.dict(self.cli.BOOLEAN_ACTIONS, {"set-boolean": lambda *args, **options: 1 / 0}):
             result, _ = self.call(["set-boolean", "virt_use_usb", "off", "session"], run=no_run)
-        self.assertEqual(result, {"ok": False, "messageKey": "selinux.read_failed"})
+        self.assertEqual(result, {"ok": False, "messageKey": "selinux.interrupted"})
 
     def test_terminal_mode_only_accepts_set_boolean_from_a_terminal_as_a_user(self):
         class Terminal:
@@ -2955,7 +2955,7 @@ class ContextBridgeTests(unittest.TestCase):
                 self.assertEqual(result, {"ok": False, "messageKey": "selinux.read_failed"})
         with patch.dict(self.cli.CONTEXT_ACTIONS, {"set-port": (lambda *args, **options: 1 / 0, 3, 3)}):
             result, _ = self.call(["set-port", "tcp", "80", "http_port_t"], run=no_run)
-        self.assertEqual(result, {"ok": False, "messageKey": "selinux.read_failed"})
+        self.assertEqual(result, {"ok": False, "messageKey": "selinux.interrupted"})
 
     def terminal(self, arguments, main_result=None, tty=True, euid=1000):
         class Terminal:
