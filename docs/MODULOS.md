@@ -1001,7 +1001,10 @@ cambio, ya no repone su posición, porque manda la disposición nueva; lo demás
 repone antes de guardar, aunque ya coincida, para que la CLI le busque sitio como
 se ha descrito arriba, y si eso falla no guarda (`display.error_unreverted`):
 el guardado queda esperando y se hace cuando la reposición sale bien o ya no
-queda nada sin deshacer. Si el panel se cierra entretanto, repone y guarda con
+queda nada sin deshacer; otra orden entretanto, como cambiar la distribución del
+teclado, no lo olvida. Si vuelve una pantalla mientras otra retiene el guardado
+porque ya no anuncia su modo, se repone enseguida, sin esperar a que la otra lo
+suelte. Si el panel se cierra entretanto, repone y guarda con
 `apply-save`, que no guarda si la reposición falla o si una pantalla presente ya no
 anuncia el modo que hay que reponer; una pantalla que ya no está no cuenta como
 fallo: se guarda el resto y `outputs.conf` conserva su línea anterior.

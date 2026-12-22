@@ -571,6 +571,8 @@ ShellRoot {
             else if (verb === "show") panel.outputs = driver.seen;
             else if (verb === "drop") panel.outputs = panel.outputs.slice(0, 1);
             else if (verb === "next") panel.apply(["layout-next"]);
+            // La segunda pantalla ya anuncia como mucho esos modos.
+            else if (verb === "modes" && panel.outputs[1]?.modes.length > Number(value)) return;
             else if (verb === "close") loader.active = false;
             driver.steps.shift();
             since = Date.now();
@@ -1086,6 +1088,46 @@ class PanelRestoreTests(unittest.TestCase):
                 edit(later)
         return react
 
+    def change_after_each_ready(self, *changes):
+        """Aplica a las pantallas un cambio de `changes` tras cada «ready»."""
+        def react(root, emit):
+            for change in changes:
+                deadline = time.monotonic() + 10
+                while not (root / "ready").exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                (root / "ready").unlink(missing_ok=True)
+                with (root / "lock").open("a") as lock:
+                    lock_within(lock, timeout=10)
+                    state = json.loads((root / "state.json").read_text())
+                    change(state["outputs"])
+                    (root / "state.json").write_text(json.dumps(state))
+                emit(IPC_EVENT_OUTPUT, {"change": "unspecified"})
+        return react
+
+    def test_an_output_returning_while_another_holds_the_save_is_restored_at_once(self):
+        # HDMI-A-1 se desconecta girada; DP-1 pierde su modo y retiene el guardado de eDP-1. La que
+        # vuelve se recoloca entonces: cuando DP-1 recupera el modo ya no se sabría de ella.
+        third = {"name": "DP-1", "make": "", "model": "", "serial": "", "active": True, "scale": 1,
+                 "exact_scale": 1, "mode": "c1", "modes": ["c1", "c2"], "x": 3840, "y": 0, "width": 1920,
+                 "height": 1080, "transform": "normal"}
+        removed = []
+        react = self.change_after_each_ready(
+            lambda outputs: removed.append(outputs.pop()),
+            lambda outputs: outputs.append(third),
+            lambda outputs: outputs[1].update(modes=["c2"]),
+            lambda outputs: outputs.append(dict(removed[0], transform="normal")),
+            lambda outputs: outputs[1].update(modes=["c1", "c2"]))
+        steps = ["idle", "rotate:1", "confirm", "ready", "gone:1", "expire", "writes:2", "idle",
+                 "ready", "outputs:2", "idle", "change:1", "confirm", "ready", "modes:1", "revert", "writes:4",
+                 "idle", "scale", "writes:5", "confirm", "keep", "idle",
+                 "ready", "outputs:3", "writes:6", "idle", "ready", "writes:8", "idle", "state"]
+        edp = {"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"}
+        writes = [["rotate", "HDMI-A-1", "90"], applied(edp), ["mode", "DP-1", "c2"],
+                  applied(edp, {"name": "DP-1", "x": 3840, "y": 0, "transform": "normal"}), self.SCALE,
+                  self.TURN_HDMI_BACK, applied({"name": "DP-1", "mode": "c1"}), self.SAVE]
+        output = self.check_writes([], steps, writes, [], react=react)
+        self.assertIn("DISPLAY_STATE  []", output)
+
     def test_a_change_on_a_disconnected_output_is_undone_when_it_returns(self):
         turn = ["rotate", "HDMI-A-1", "90"]
         edp = {"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"}
@@ -1147,6 +1189,12 @@ class PanelRestoreTests(unittest.TestCase):
                              restore, False, "display.error_timeout []"),
             "unplugged": ([], ["ready", "gone:1", "writes:5", "idle", "state"], [self.SAVE], [], True, " []"),
             "closed": ([], [], [], restore, False, None),
+            # Otra orden entre medias no olvida lo que falta por reponer.
+            "another order": ([], ["next", "writes:5", "idle", "state", "offered"], [["layout-next"]], restore,
+                              False, " []"),
+            "another order, then retried": (
+                [], ["next", "writes:5", "idle", "retry", "writes:7", "idle", "state"],
+                [["layout-next"], self.TURN_HDMI_BACK, self.SAVE], [], False, " []"),
         }
         done = self.at_once({
             (name, returned): partial(
@@ -1161,7 +1209,7 @@ class PanelRestoreTests(unittest.TestCase):
                 states = [line.split("DISPLAY_STATE ", 1)[1] for line in output.splitlines()
                           if "DISPLAY_STATE " in line]
                 self.assertEqual(states, ["display.error_unreverted []"] + ([state] if state else []))
-                if name == "retry failed":
+                if name in ("retry failed", "another order"):
                     self.assertIn("DISPLAY_OFFERED true false", output)
 
     # HDMI-A-1 pasa a b2, se desconecta hasta que expira y vuelve durante la cuenta atrás de otro

@@ -155,12 +155,13 @@ Item {
         if (writer.running)
             return;
         // Si lo leído coincide con lo confirmado, no queda nada que reponer. Antes se aparta lo
-        // de los monitores que ya no están: la lectura puede no haberse repasado aún. Salvo que la
-        // orden sea una reposición con un guardado esperando: recoloca aunque todo coincida, así
-        // que hasta que salga bien no se olvida, por si falla o se cierra el panel entretanto.
+        // de los monitores que ya no están: la lectura puede no haberse repasado aún. Salvo que
+        // falte recolocar, aunque todo coincida: porque la orden es esa reposición con un guardado
+        // esperando, o porque ya falló, sea cual sea la orden de ahora. Hasta que salga bien no
+        // se olvida, por si falla o se cierra el panel entretanto.
         if (pending === null && !stale) {
             defer();
-            if (!unreverted() && !(args[0] === "apply" && (saving || unsaved)))
+            if (!unreverted() && !misplaced && !(args[0] === "apply" && (saving || unsaved)))
                 confirmed = null;
         }
         writeError = "";
@@ -298,11 +299,11 @@ Item {
             return;
         defer();
         if (recall()) {
-            // Si va a guardarse, lo que vuelve se recoloca aunque en lo demás ya coincida.
-            const due = unsaved && held === null;
-            const args = unreverted() || due ? restoreArgs() : null;
+            // Con un guardado esperando, lo que vuelve se recoloca aunque en lo demás ya coincida,
+            // también si otra pantalla lo retiene todavía: al soltarlo ya no se sabría de esta.
+            const args = unreverted() || unsaved ? restoreArgs() : null;
             if (args !== null) {
-                saving = due;
+                saving = unsaved;
                 apply(args);
                 return;
             }
