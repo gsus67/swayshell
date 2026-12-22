@@ -869,11 +869,61 @@ modo de las que daban imagen, devuelve `display.error_restore`.
 El panel no ofrece cambiar de modo si la pantalla usa uno que no anuncia, porque
 no podría restaurarlo.
 
-Los cambios no se guardan: se pierden al recargar la configuración de Sway o al
-cerrar la sesión. Si `swaymsg` falta, falla o devuelve algo que no es JSON, el
-CLI imprime `{"ok": false, "error": "display.error_*"}` y sale con código
-distinto de cero; el panel muestra el texto traducido de esa clave. No usa red,
-no registra nada y no escribe archivos.
+Esos cambios son en vivo: se pierden al recargar la configuración de Sway o al
+cerrar la sesión si no se guardan con `save`. Si `swaymsg` falta, falla o
+devuelve algo que no es JSON, el CLI imprime
+`{"ok": false, "error": "display.error_*"}` y sale con código distinto de cero;
+el panel muestra el texto traducido de esa clave. No usa red ni registra nada, y
+solo `save` escribe un archivo.
+
+#### Guardar la disposición
+
+`display_cli.py save` (el panel todavía no lo ofrece) escribe el estado actual
+de las pantallas conectadas en
+`${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/outputs.conf`, dentro de su bloque
+`# BEGIN swayshell outputs` … `# END swayshell outputs`:
+
+```
+# BEGIN swayshell outputs
+output "Marca Modelo 1234" enable mode 1920x1080@60Hz scale 1 transform normal position 0 0
+output "HDMI-A-1" disable
+exec_always --no-startup-id ~/.local/bin/swayshellctl display-rescue
+# END swayshell outputs
+```
+
+Cada pantalla se identifica por «marca modelo serie», así que su ajuste la sigue
+a cualquier conector. Se usa el nombre del conector si falta la serie, si la
+comparten dos pantallas conectadas o si el texto no puede escribirse tal cual en
+la configuración. Las líneas de pantallas que no están conectadas se conservan
+(hasta 32, se descartan las más antiguas), igual que todo lo escrito fuera del
+bloque; dentro de él no añadas nada, porque se reescribe. Nunca se escriben
+líneas `bg`: el fondo sigue en la configuración de Sway.
+
+No se guarda nada si alguna pantalla encendida no da imagen o si no hay ninguna.
+El archivo se escribe de forma atómica, con el mismo cerrojo que los demás
+cambios de la configuración de Sway, y se comprueba con `sway --validate`; si no
+pasa o no se puede comprobar, vuelve el contenido anterior. No se recarga Sway:
+lo guardado es lo que ya se ve. Si Sway no puede arrancar para comprobarlo, se
+guarda y se avisa (`display.warn_unchecked`).
+
+En Sway, una línea `output` con «marca modelo serie» gana a la del nombre del
+conector. Si tu configuración tiene líneas `output` propias que sitúan, ajustan,
+encienden o apagan pantallas, `save` guarda igualmente y avisa
+(`display.warn_user_outputs`): revísalas, porque pueden cambiar el resultado al
+recargar. Las que solo ponen el fondo o la energía no cuentan.
+
+Con una pantalla guardada como apagada, el bloque lleva además
+`swayshellctl display-rescue`: al cargar la configuración, si todas las
+pantallas conectadas han quedado apagadas (por ejemplo, el portátil sin su
+monitor externo), las enciende. Solo actúa al cargar o recargar la
+configuración: si desconectas la única pantalla encendida con la sesión abierta,
+recarga Sway para recuperar la otra.
+
+El instalador incluye `outputs.conf` en el bloque gestionado, después de
+`keybindings.conf`, y lo crea vacío si falta; en una instalación anterior basta
+con volver a ejecutarlo (mientras tanto `save` responde
+`display.error_not_included`). Al desinstalar se retira la inclusión y se
+conserva el archivo.
 
 ### VPN WireGuard (opcional)
 

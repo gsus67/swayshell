@@ -22,6 +22,7 @@ from swayshell.config import (
 )
 from swayshell.foot_theme import apply_foot_theme
 from swayshell.i18n import LANGUAGES, argparse_messages, t, using_language
+from swayshell.outputs_config import FILE_NAME as OUTPUTS_FILE
 from swayshell.sway_reload import INTERRUPTED, blocks, check_reload, deferred_stop
 from swayshell.sway_config import (
     BEGIN, DEFAULT_WALLPAPER, END, WALLPAPER, append_block, block_bounds, config_lock, expand_config,
@@ -162,7 +163,8 @@ def with_block(content, keybindings, colors, wallpaper_lines, *, bindings):
     block = [PORTAL_ENVIRONMENT, AUTOSTART, EXE_SAVES_STARTUP, FIRST_STEPS_STARTUP,
              *WINDOW_RULES]
     block.extend(bindings)
-    block.extend((b"include " + os.fsencode(include), *colors, *wallpaper_lines))
+    outputs = shlex.quote(str(keybindings.with_name(OUTPUTS_FILE)))
+    block.extend((b"include " + os.fsencode(include), b"include " + os.fsencode(outputs), *colors, *wallpaper_lines))
     return append_block(content, BEGIN, block, END)
 
 
@@ -421,7 +423,8 @@ def check_writable_directory(path):
         raise PermissionError(t("autostart.directory_writable", path=path))
 
 
-def ensure_keybindings(path):
+def ensure_user_file(path):
+    """An empty private file for the managed block to include; an existing one is kept."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
         os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
@@ -639,17 +642,20 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
             for line, program in direct_execs:
                 print(t("autostart.bar_exec", path=path, line=line, program=program), file=sys.stderr)
     if not uninstall:
-        missing_keys = not os.path.lexists(keybindings)
-        if not missing_keys and not stat.S_ISREG(keybindings.lstat().st_mode):
-            raise ValueError(t("autostart.regular_file"))
-        if missing_keys:
-            check_writable_directory(keybindings.parent)
+        missing = []
+        for user_file in (keybindings, keybindings.with_name(OUTPUTS_FILE)):
+            if not os.path.lexists(user_file):
+                check_writable_directory(user_file.parent)
+                missing.append(user_file)
+            elif not stat.S_ISREG(user_file.lstat().st_mode):
+                raise ValueError(t("autostart.regular_file"))
     if updated == original:
         if dry_run or check:
             if validate and not uninstall:
                 require_valid_reload(path, notify=True)
-        elif not uninstall and missing_keys:
-            ensure_keybindings(keybindings)
+        elif not uninstall:
+            for user_file in missing:
+                ensure_user_file(user_file)
         return
 
     remove_file = (uninstall and (parts is not None or has_managed_base)
@@ -667,8 +673,9 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
             validate_candidate(path, updated)
         return
 
-    if not uninstall and missing_keys:
-        ensure_keybindings(keybindings)
+    if not uninstall:
+        for user_file in missing:
+            ensure_user_file(user_file)
     if remove_file:
         target.unlink()
     else:

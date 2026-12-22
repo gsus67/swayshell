@@ -762,15 +762,31 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(installed.count(task_view), 1)
                 self.assertLess(installed.index(task_view), installed.index(include))
                 self.assertLess(installed.index(include), installed.index(b"# END swayshell"))
+                outputs = keybindings.with_name("outputs.conf")
+                self.assertEqual(outputs.read_bytes(), b"")
+                self.assertEqual(stat.S_IMODE(outputs.stat().st_mode), 0o600)
+                outputs_include = include.replace(b"keybindings.conf", b"outputs.conf")
+                self.assertEqual(installed.count(outputs_include), 1)
+                self.assertLess(installed.index(include), installed.index(outputs_include))
+                self.assertLess(installed.index(outputs_include), installed.index(b"# END swayshell"))
                 keybindings.write_bytes(b"bindsym Mod4+y exec foot\n")
+                outputs.write_bytes(b"# mine\n")
                 result = self.install()
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(sway_config.read_bytes(), installed)
                 self.assertEqual(keybindings.read_bytes(), b"bindsym Mod4+y exec foot\n")
+                self.assertEqual(outputs.read_bytes(), b"# mine\n")
+                # Una instalación anterior sin el archivo lo recibe al reinstalar.
+                outputs.unlink()
+                result = self.install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(outputs.read_bytes(), b"")
+                outputs.write_bytes(b"# mine\n")
                 result = self.install("--uninstall")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(sway_config.read_bytes(), original)
                 self.assertEqual(keybindings.read_bytes(), b"bindsym Mod4+y exec foot\n")
+                self.assertEqual(outputs.read_bytes(), b"# mine\n")
 
     def test_autostart_preserves_user_files_binding(self):
         generated = b"bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshellctl files"
@@ -1566,7 +1582,7 @@ class InstallTests(unittest.TestCase):
                 # Checked before writing: nothing else of the installation is left behind either.
                 for path in (self.cli_link, self.unit_dir / "swayshell.service",
                              self.config_home / "xdg-desktop-portal/sway-portals.conf",
-                             self.config_dir / "keybindings.conf",
+                             self.config_dir / "keybindings.conf", self.config_dir / "outputs.conf",
                              self.sway_config.with_name("config.swayshell.bak")):
                     self.assertFalse(os.path.lexists(path), path)
                 self.assertEqual(list(self.sway_config.parent.glob(".swayshell-check-*")), [])

@@ -1,0 +1,270 @@
+"""Persistencia de pantallas: `save` escribe outputs.conf y `rescue` evita quedarse sin ninguna."""
+
+import copy
+import json
+import os
+from pathlib import Path
+import runpy
+import shlex
+import stat
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from swayshell.sway_config import config_lock
+from tests.unit.test_display import CLI, OUTPUTS, ROOT, FakeSway, run_main
+
+BEGIN = "# BEGIN swayshell outputs"
+END = "# END swayshell outputs"
+RESCUE = "exec_always --no-startup-id ~/.local/bin/swayshellctl display-rescue"
+PANEL = 'output "BOE 0x0BCA 0x00000000" enable mode 1920x1080@60.001Hz scale 1 transform normal position 0 0'
+# La serie de HDMI-A-1 lleva un salto de línea: no puede ir en la configuración y se usa el conector.
+EXTERNAL = 'output "HDMI-A-1" enable mode 3840x2160 scale 1.5 transform 90 position -1440 120'
+OFF = 'output "X Y Z1" disable'
+
+
+class SaveTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name)
+        self.bin = self.base / "bin"
+        self.bin.mkdir()
+        self.path = self.base / "xdg config/swayshell/outputs.conf"
+        self.config = self.base / "sway-config"
+        self.include()
+        environment = patch.dict(os.environ, {
+            "PATH": str(self.bin), "HOME": str(self.base), "XDG_STATE_HOME": str(self.base / "state"),
+            "XDG_CONFIG_HOME": str(self.base / "xdg config"), "SWAYSOCK": "",
+        })
+        environment.start()
+        self.addCleanup(environment.stop)
+        version = json.dumps({"loaded_config_file_name": str(self.config)})
+        self.fake("swaymsg", f"printf '%s' {shlex.quote(version)}")
+        self.fake("sway", "exit 0")
+
+    def include(self, before="", after=""):
+        self.config.write_text(f"{before}include {shlex.quote(str(self.path))}\n{after}")
+
+    def fake(self, name, body):
+        path = self.bin / name
+        path.write_text(f"#!/usr/bin/sh\n{body}\n")
+        path.chmod(0o700)
+
+    def sway(self, outputs=OUTPUTS, **options):
+        sway = FakeSway(outputs=outputs, **options)
+        sway.replies["get_version"] = json.dumps({"loaded_config_file_name": str(self.config)})
+        return sway
+
+    def save(self, outputs=OUTPUTS):
+        sway = self.sway(outputs)
+        code, result = run_main(["save"], sway)
+        self.assertEqual(sway.commands, [], "guardar solo lee")
+        return code, result
+
+    def entries(self):
+        lines = self.path.read_text().splitlines()
+        return [line for line in lines[lines.index(BEGIN) + 1:lines.index(END)] if not line.startswith("#")]
+
+    def put(self, *entries, before="", after=""):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(before + "\n".join([BEGIN, *entries, END, ""]) + after)
+
+    def test_save_writes_every_connected_output_in_a_private_managed_block(self):
+        self.assertEqual(self.save(), (0, {"ok": True}))
+        self.assertEqual(self.entries(), [PANEL, EXTERNAL, OFF, RESCUE])
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(self.path.parent.stat().st_mode), 0o700)
+        self.assertNotIn(" bg ", self.path.read_text())
+
+    def test_the_rescue_line_is_only_written_while_a_screen_is_saved_as_off(self):
+        self.assertEqual(self.save(OUTPUTS[:2])[0], 0)
+        self.assertEqual(self.entries(), [PANEL, EXTERNAL])
+
+    def test_a_missing_or_repeated_serial_falls_back_to_the_connector(self):
+        # Una copia por pantalla: deepcopy de la lista mantendría el mismo objeto repetido.
+        outputs = [copy.deepcopy(output) for output in (OUTPUTS[0], OUTPUTS[2], OUTPUTS[2])]
+        outputs[0]["serial"] = "Unknown"
+        outputs[2]["name"] = "DP-8"
+        self.assertEqual(self.save(outputs)[0], 0)
+        self.assertEqual(self.entries(), [PANEL.replace("BOE 0x0BCA 0x00000000", "eDP-1"),
+                                          'output "DP-9" disable', 'output "DP-8" disable', RESCUE])
+
+    def test_identifiers_that_sway_would_reinterpret_are_not_written(self):
+        for serial in ('a"b', "a$b", "a\\b", "a;b", "", "x" * 300):
+            with self.subTest(serial=serial):
+                outputs = copy.deepcopy([OUTPUTS[0]])
+                outputs[0]["serial"] = serial
+                self.assertEqual(self.save(outputs)[0], 0)
+                self.assertEqual(self.entries(), [PANEL.replace("BOE 0x0BCA 0x00000000", "eDP-1")])
+                self.path.unlink()
+
+    def test_a_custom_mode_is_saved_as_custom(self):
+        outputs = copy.deepcopy([OUTPUTS[0]])
+        outputs[0]["current_mode"] = {"width": 1600, "height": 900, "refresh": 60000}
+        self.assertEqual(self.save(outputs)[0], 0)
+        self.assertIn(" mode --custom 1600x900@60Hz ", self.entries()[0])
+
+    def test_saving_keeps_disconnected_screens_and_the_users_own_lines(self):
+        away = 'output "Acme Projector 77" enable mode 1280x720@60Hz scale 1 transform normal position 0 0'
+        self.put(away, 'output "BOE 0x0BCA 0x00000000" disable', 'output "eDP-1" disable',
+                 'output "HDMI-A-1" disable', "workspace 1 output eDP-1", RESCUE,
+                 before="# mine\n", after="set $mine 1\n")
+        self.assertEqual(self.save(OUTPUTS[:2])[0], 0)
+        self.assertEqual(self.entries(), [away, PANEL, EXTERNAL])
+        content = self.path.read_text()
+        self.assertTrue(content.startswith(f"# mine\n{BEGIN}\n"))
+        self.assertTrue(content.endswith(f"{END}\nset $mine 1\n"))
+
+    def test_disconnected_screens_are_bounded_dropping_the_oldest(self):
+        away = [f'output "Acme Screen {number}" disable' for number in range(40)]
+        self.put(*away)
+        self.assertEqual(self.save([OUTPUTS[0]])[0], 0)
+        self.assertEqual(self.entries(), [*away[-CLI.outputs_config.MAX_KEPT:], PANEL, RESCUE])
+
+    def test_saving_the_same_layout_does_not_rewrite_the_file(self):
+        self.assertEqual(self.save()[0], 0)
+        before = self.path.stat()
+        self.fake("sway", "exit 1")  # tampoco se vuelve a validar
+        self.assertEqual(self.save(), (0, {"ok": True}))
+        self.assertEqual(self.path.stat().st_ino, before.st_ino)
+
+    def test_nothing_is_saved_without_an_image_on_every_active_screen(self):
+        dark = copy.deepcopy(OUTPUTS)
+        dark[1]["power"] = False
+        no_mode = copy.deepcopy(OUTPUTS)
+        del no_mode[0]["current_mode"]
+        for outputs in (dark, no_mode, [OUTPUTS[2]], []):
+            with self.subTest(outputs=outputs):
+                self.assertEqual(self.save(outputs), (1, {"ok": False, "error": "display.error_no_image"}))
+                self.assertFalse(self.path.exists())
+
+    def test_a_configuration_that_does_not_include_the_file_is_reported(self):
+        self.config.write_text("output * bg /x fill\n")
+        self.assertEqual(self.save(), (1, {"ok": False, "error": "display.error_not_included"}))
+        self.assertFalse(self.path.exists())
+        self.put(OFF)
+        self.assertEqual(self.save()[1]["error"], "display.error_not_included")
+        self.assertEqual(self.entries(), [OFF])
+
+    def test_a_configuration_that_cannot_be_read_is_reported(self):
+        self.config.unlink()
+        self.assertEqual(self.save()[1]["error"], "display.error_config_unreadable")
+        self.assertFalse(self.path.exists())
+
+    def test_a_dynamic_include_does_not_stop_saving(self):
+        self.include(before="include '$(/usr/bin/true)'\n")
+        self.assertEqual(self.save(), (0, {"ok": True}))
+
+    def test_the_include_is_found_through_other_included_files(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.touch()
+        nested = self.base / "nested.conf"
+        nested.write_text(f"include {shlex.quote(str(self.path))}\n")
+        self.config.write_text(f"include {nested.name}\n")
+        self.assertEqual(self.save(), (0, {"ok": True}))
+
+    def test_a_rejected_file_is_restored(self):
+        self.put(OFF)
+        previous = self.path.read_bytes()
+        # Falla con cualquier archivo menos el vacío de control: Sway arranca y la config está mal.
+        for body, key in (('[ "$3" = /dev/null ]', "display.error_config_invalid"),
+                          ("exec /usr/bin/sleep 5", "display.error_unchecked")):
+            with self.subTest(key=key):
+                self.fake("sway", body)
+                with patch.object(CLI.sway_reload, "VALIDATE_TIMEOUT", 0.5):
+                    self.assertEqual(self.save(), (1, {"ok": False, "error": key}))
+                self.assertEqual(self.path.read_bytes(), previous)
+                self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_an_edit_made_while_the_file_is_checked_is_not_restored_over(self):
+        self.put(OFF)
+        self.fake("sway", f"[ \"$3\" = /dev/null ] && exit 0\nprintf '# mine\\n' > {shlex.quote(str(self.path))}\n"
+                  "exit 1")
+        self.assertEqual(self.save()[1]["error"], "display.error_restore_file")
+        self.assertEqual(self.path.read_text(), "# mine\n")
+
+    def test_a_sway_that_cannot_start_saves_and_says_so(self):
+        self.fake("sway", "exit 1")
+        self.assertEqual(self.save(), (0, {"ok": True, "warning": "display.warn_unchecked"}))
+        self.assertEqual(self.entries()[0], PANEL)
+
+    def test_own_output_lines_in_the_configuration_are_warned(self):
+        warned = (0, {"ok": True, "warning": "display.warn_user_outputs"})
+        for line in ("output eDP-1 scale 2", "output * mode 1920x1080", "output DP-1 disable",
+                     "output \"A B C\" position 0 0", "output eDP-1 bg /x fill transform 90",
+                     "output eDP-1 {\n    res 1920x1080\n}"):
+            with self.subTest(line=line):
+                self.include(before=line + "\n")
+                self.assertEqual(self.save(), warned)
+        with self.subTest("dentro de outputs.conf, fuera del bloque"):
+            self.include()
+            self.put(OFF, after="output eDP-1 scale 2\n")
+            self.assertEqual(self.save(), warned)
+
+    def test_wallpaper_and_power_lines_are_not_warned(self):
+        self.include(before='output * bg "/a b/mode.png" fill #000000\noutput * {\n    bg /x fill\n}\n'
+                            "# output eDP-1 scale 2\noutput * power on\nworkspace 1 output eDP-1\n")
+        self.assertEqual(self.save(), (0, {"ok": True}))
+
+    def test_a_file_that_is_not_ours_to_rewrite_is_left_alone(self):
+        self.path.parent.mkdir(parents=True)
+        target = self.base / "elsewhere"
+        target.write_text("# mine\n")
+        self.path.symlink_to(target)
+        self.assertEqual(self.save()[1]["error"], "display.error_outputs_file")
+        self.assertEqual(target.read_text(), "# mine\n")
+        self.path.unlink()
+        for content in (f"{BEGIN}\n", f"{END}\n{BEGIN}\n", "#" * (CLI.outputs_config.MAX_FILE_BYTES + 1)):
+            with self.subTest(content=content[:40]):
+                self.path.write_text(content)
+                self.assertEqual(self.save()[1]["error"], "display.error_outputs_file")
+                self.assertEqual(self.path.read_text(), content)
+
+    def test_another_change_to_the_configuration_makes_saving_give_up(self):
+        with config_lock(), patch.object(CLI.sway_reload, "LOCK_TIMEOUT", 0):
+            self.assertEqual(self.save(), (1, {"ok": False, "error": "display.error_busy"}))
+        self.assertFalse(self.path.exists())
+
+    def test_save_takes_no_arguments_and_never_runs_as_root(self):
+        self.assertEqual(run_main(["save", "x"], self.sway())[1]["error"], "display.error_usage")
+        with patch.object(CLI.os, "geteuid", return_value=0):
+            with self.assertRaises(CLI.DisplayError):
+                CLI.run(["save"], self.sway())
+        self.assertFalse(self.path.exists())
+
+
+class RescueTests(unittest.TestCase):
+    def test_every_screen_is_enabled_when_none_is_left(self):
+        outputs = [copy.deepcopy(OUTPUTS[2]) for _ in range(2)]
+        outputs[1]["name"] = "DP-8"
+        sway = FakeSway(outputs=outputs)
+        self.assertEqual(run_main(["rescue"], sway), (0, {"ok": True}))
+        self.assertEqual([call[3:] for call in sway.commands],
+                         [["output", "DP-9", "enable"], ["output", "DP-8", "enable"]])
+
+    def test_nothing_changes_while_a_screen_is_on(self):
+        dark = copy.deepcopy(OUTPUTS)
+        dark[0]["power"] = dark[1]["power"] = False  # apagadas por inactividad: siguen activas
+        for outputs in (OUTPUTS, dark, []):
+            with self.subTest(outputs=outputs):
+                sway = FakeSway(outputs=outputs)
+                self.assertEqual(run_main(["rescue"], sway), (0, {"ok": True}))
+                self.assertEqual(sway.commands, [])
+
+    def test_a_screen_that_does_not_come_back_is_reported(self):
+        sway = FakeSway(outputs=[OUTPUTS[2]], fail={"enable"}, once=False)
+        self.assertEqual(run_main(["rescue"], sway), (1, {"ok": False, "error": "display.error_not_applied"}))
+
+    def test_swayshellctl_runs_the_rescue(self):
+        ctl = runpy.run_path(str(ROOT / "bin/swayshellctl"))
+        with patch.object(ctl["subprocess"], "run") as run, patch.object(ctl["sys"], "argv",
+                                                                       ["swayshellctl", "display-rescue"]):
+            run.return_value.returncode = 0
+            self.assertEqual(ctl["main"](), 0)
+        self.assertEqual(run.call_args.args[0][1:], ["-B", str(ROOT / "shell/modules/display/display_cli.py"),
+                                                     "rescue"])
+
+
+if __name__ == "__main__":
+    unittest.main()
