@@ -179,6 +179,11 @@ def config_lock():
         yield
 
 
+def file_version(metadata):
+    """What identifies the exact file that was read or written, to notice later changes."""
+    return metadata.st_mtime_ns, metadata.st_size, metadata.st_dev, metadata.st_ino, metadata.st_mode
+
+
 def write_file(path, content, mode, *, backup=False, before_replace=None):
     with NamedTemporaryFile(dir=path.parent, prefix=".swayshell-", delete=False) as output:
         temporary = Path(output.name)

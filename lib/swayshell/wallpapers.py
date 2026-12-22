@@ -12,15 +12,19 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import time
 from uuid import uuid4
 
 from swayshell.config import (
     RGB_PATTERN, SCREEN_OFF_CHOICES, configured_lock_backend, configured_screen_off, screen_off_minutes, xdg_dir,
 )
+from swayshell.i18n import t
 from swayshell.sway_config import (
-    DEFAULT_WALLPAPER, IDLE, IDLE_MARKER, WALLPAPER, block_bounds, config_lock, logical_lines, write_file,
+    DEFAULT_WALLPAPER, IDLE, IDLE_MARKER, WALLPAPER, block_bounds, config_lock, file_version, logical_lines,
+    write_file,
 )
+from swayshell.sway_reload import START_FAILED, blocks, check_reload, in_session
 
 
 MAX_BYTES = 64 * 1024 * 1024
@@ -737,9 +741,12 @@ def refresh_listener(screen_off, *, home=None):
     with config_lock():
         edit = ConfigEdit.prepare(target, transform)
         apply_edits([edit])
-        changed = edit.updated != edit.original
-    if not changed:
-        return False
+        # Without a session nothing is reloaded: the file is saved for the next one.
+        if edit.updated == edit.original or not in_session():
+            return False
+        notice = check_applied([edit], target)
+    if notice:
+        print(t(notice), file=sys.stderr)
     stop_managed_listener(variants)
     reloaded = apply_live(["reload"])
     return bool(apply_live(["exec", shlex.join(managed)]) and reloaded)
@@ -824,10 +831,6 @@ def swaylock_options(mode, color, image):
     return options
 
 
-def file_version(metadata):
-    return metadata.st_mtime_ns, metadata.st_size, metadata.st_dev, metadata.st_ino, metadata.st_mode
-
-
 @dataclass
 class ConfigEdit:
     path: Path
@@ -906,9 +909,31 @@ def apply_edits(edits):
             if edit.written_version is not None:
                 completed.append(edit)
     except (OSError, WallpaperError):
-        for edit in reversed(completed):
-            edit.rollback()
+        rollback_edits(completed)
         raise
+
+
+def rollback_edits(edits):
+    """Put every written file back, even if one fails; False when any could not be."""
+    restored = True
+    for edit in reversed(edits):
+        if edit.written_version is not None:
+            try:
+                edit.rollback()
+            except (OSError, WallpaperError):
+                restored = False
+    return restored
+
+
+def check_applied(edits, sway_config):
+    """Before a reload: put the previous files back when Sway rejects the new ones.
+
+    Returns the notice to show when Sway could not start to check them.
+    """
+    result = check_reload(sway_config)
+    if blocks(result):
+        raise WallpaperError(result if rollback_edits(edits) else f"{result}_unrestored")
+    return result
 
 
 def run_command(arguments):
@@ -1021,6 +1046,13 @@ def change(action, target, mode, value, *, home, assets, library, sway_config, l
     else:
         raise WallpaperError("wallpaper.invalid_option")
     apply_edits(edits)
+    notice = ""
+    if live == ["reload"]:
+        if not in_session():
+            return "wallpaper.saved_offline"
+        notice = check_applied(edits, sway_config)
     if live and not apply_live(live):
         return "wallpaper.saved_offline"
+    if notice == START_FAILED:
+        return notice
     return "wallpaper.restored" if action == "restore" else "wallpaper.saved"

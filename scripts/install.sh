@@ -1117,6 +1117,8 @@ if exists "$polkit_unit_path" && { [[ -L $polkit_unit_path ]] ||
 fi
 preview=--check
 if $dry_run; then preview=--dry-run; fi
+# A reload follows only inside Sway: then a configuration it rejects is never left in place.
+if ! $dry_run && ! $no_reload && in_sway; then sway_options+=(--validate); fi
 edit_sway "$sway_config" "$preview" "${sway_options[@]}"
 if exists "$unit_dir/$legacy_unit.d"; then
     message install.legacy_dropins "path=$unit_dir/$legacy_unit.d" "unit=$unit" >&2
@@ -1196,7 +1198,7 @@ if ! exists "$app"; then ln -sT -- "$root" "$app"; fi
 if ! exists "$cli"; then ln -sT -- "$root/bin/swayshellctl" "$cli"; fi
 if ! exists "$keys"; then ln -sT -- "$root/scripts/sway-keys.sh" "$keys"; fi
 
-edit_sway "$sway_config" "${sway_options[@]}"
+edit_sway "$sway_config" "${sway_options[@]}" || fail install.sway_partial "path=$sway_config"
 
 old_path=$unit_dir/$legacy_unit
 # A dangling wants/requires link may be invisible in list-unit-files.
@@ -1258,12 +1260,19 @@ if in_sway; then
         systemctl --user start "$unit"
     fi
     if ! $no_reload; then
-        if swaymsg reload >/dev/null 2>&1; then
+        # The helper validates the configuration first and prints a key when there is something to say.
+        # Nothing is restored here: the messages of the installer must not claim that it was.
+        if reason=$(python3 -I "$root/shell/core/sway_reload.py" "$sway_config"); then
             # A reload discards the for_window rules added over IPC: forget the marker (see
             # start_installer_ui) so that running the installer again in this session adds the rule again.
             if [[ ${XDG_RUNTIME_DIR:-} == /* ]]; then rm -f -- "$XDG_RUNTIME_DIR/swayshell-installer-rule"; fi
+            if [[ -n $reason ]]; then message "$reason" >&2; fi
         else
-            message install.reload_failed >&2
+            case $reason in
+                sway.config_invalid) message install.reload_rejected >&2 ;;
+                sway.validate_unavailable|sway.validate_timeout) message install.reload_unchecked >&2 ;;
+                *) message install.reload_failed >&2 ;;
+            esac
         fi
     fi
     if command -v pgrep >/dev/null && pgrep -u "$EUID" -x waybar >/dev/null; then

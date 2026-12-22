@@ -6,8 +6,10 @@ import runpy
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 ABOUT = ROOT / "shell" / "modules" / "about"
@@ -143,30 +145,90 @@ class AboutUiTests(unittest.TestCase):
             generated = (root / "missing" / "nested" / "fastfetch.jsonc").read_text().split("\n", 1)[1]
             self.assertIn("kernel", json.loads(generated)["modules"])
 
+    def fake_sway(self, root, validator):
+        """Put a `sway` running `validator` and a `swaymsg` in front of the real ones."""
+        fakes = root / "bin"
+        fakes.mkdir()
+        loaded = root / "config"
+        loaded.touch()
+        version = json.dumps({"loaded_config_file_name": str(loaded)})
+        for name, body in (("sway", validator),
+                           ("swaymsg", f"[ \"$1\" = reload ] || printf '%s' '{version}'")):
+            path = fakes / name
+            path.write_text(f"#!/usr/bin/sh\nprintf '%s\\n' \"{name} $*\" >> '{root / 'calls'}'\n{body}\n")
+            path.chmod(0o700)
+        environment = patch.dict(os.environ, {
+            "PATH": f"{fakes}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
+            "SWAYSOCK": str(root / "sway.sock"), "XDG_STATE_HOME": str(root / "state"),
+        })
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def shortcut_fixture(self, root, validator="exit 0"):
+        """A copy of the shortcut editor with the real save helper and a fake Sway."""
+        about = root / "modules/about"
+        shutil.copytree(ABOUT, about, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(ROOT / "shell/core", root / "core", ignore=shutil.ignore_patterns("__pycache__"))
+        panel = about / "Panel.qml"
+        panel.write_text(panel.read_text().replace("    id: panel", "    id: panel\n    property alias editor: keys"))
+        (about / "read_sway_config.py").write_text(
+            "import json\nprint(json.dumps({'managed': True, 'config': "
+            "'bindsym Mod4+x exec selected\\nbindsym Mod4+Shift+t focus left'}))\n"
+        )
+        helper = str(ROOT / "shell/core/save_keybindings.py")
+        (root / "core/save_keybindings.py").write_text(
+            f"import runpy\nrunpy.run_path({helper!r}, run_name='__main__')\n"
+        )
+        self.fake_sway(root, validator)
+        keys = root / "swayshell" / "keybindings.conf"
+        keys.parent.mkdir()
+        keys.touch()
+        return keys
+
     def test_shortcut_capture_conflict_type_and_restore(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            about = root / "modules/about"
-            shutil.copytree(ABOUT, about, ignore=shutil.ignore_patterns("__pycache__"))
-            shutil.copytree(ROOT / "shell/core", root / "core")
-            panel = about / "Panel.qml"
-            panel.write_text(panel.read_text().replace("    id: panel", "    id: panel\n    property alias editor: keys"))
-            (about / "read_sway_config.py").write_text(
-                "import json\nprint(json.dumps({'managed': True, 'config': "
-                "'bindsym Mod4+x exec selected\\nbindsym Mod4+Shift+t focus left'}))\n"
-            )
-            reloader = root / "swaymsg"
-            reloader.write_text("#!/usr/bin/python3\nimport sys\nassert sys.argv[1:] == ['reload']\n")
-            reloader.chmod(0o700)
-            editor = root / "core/KeybindingsService.qml"
-            editor.write_text(editor.read_text().replace('"/usr/bin/swaymsg"', json.dumps(str(reloader))))
-            keys = root / "swayshell" / "keybindings.conf"
-            keys.parent.mkdir()
-            keys.touch()
+            keys = self.shortcut_fixture(root)
             output = self.run_probe(root, root, SHORTCUT_PROBE)
             self.assertIn("SHORTCUT_PASSED", output)
             self.assertNotIn("unbindsym", keys.read_text())
             self.assertNotIn("bindsym", keys.read_text())
+
+    def test_shortcut_rejected_by_sway_restores_the_file_and_says_why(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            # Fails on every file but the empty control one: Sway starts, and that file is wrong.
+            keys = self.shortcut_fixture(root, '[ "$3" = /dev/null ]')
+            output = self.run_probe(root, root, REJECTED_SHORTCUT_PROBE)
+            self.assertIn("SHORTCUT_REJECTED", output)
+            self.assertEqual(keys.read_text(), "")
+
+    def test_closing_the_panel_while_sway_checks_still_restores_the_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            release = root / "release"
+            keys = self.shortcut_fixture(
+                root, f"while [ ! -e '{release}' ]; do /usr/bin/sleep 0.02; done\n[ \"$3\" = /dev/null ]",
+            )
+            output = self.run_probe(root, root, CLOSED_SHORTCUT_PROBE)
+            self.assertIn("PANEL_CLOSED", output)
+            self.assertIn("sway --validate", (root / "calls").read_text())
+            self.assertIn("bindsym", keys.read_text())
+            release.touch()
+            deadline = time.monotonic() + 8
+            while keys.read_text() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(keys.read_text(), "")
+            self.assertNotIn("swaymsg reload", (root / "calls").read_text())
+
+    def test_shortcut_saved_without_a_check_says_so_and_is_kept(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            keys = self.shortcut_fixture(root, "exit 1")
+            probe = REJECTED_SHORTCUT_PROBE.replace('"sway.config_invalid"', '"sway.validate_start_failed"')
+            output = self.run_probe(root, root, probe.replace('keys.fileText === ""', 'keys.fileText !== ""'))
+            self.assertIn("SHORTCUT_REJECTED", output)
+            self.assertNotEqual(keys.read_text(), "")
 
 
 SYSTEM_PROBE = """
@@ -195,6 +257,103 @@ ShellRoot {
             } else if (ticks > 45) {
                 console.error("About timed out", missing.configReady, existing.configReady, missing.memory);
                 Qt.exit(1);
+            }
+        }
+    }
+}
+"""
+
+REJECTED_SHORTCUT_PROBE = """
+import QtQuick
+import Quickshell
+import "modules/about" as About
+
+ShellRoot {
+    FloatingWindow {
+        implicitWidth: 360
+        implicitHeight: 400
+        About.Panel {
+            id: panel
+            width: parent.width
+            height: 800
+            settings: ({})
+            services: ({})
+            screen: null
+            Component.onCompleted: view = "shortcuts"
+        }
+        Timer {
+            interval: 40
+            repeat: true
+            running: true
+            property bool sent: false
+            property int ticks: 0
+
+            onTriggered: {
+                const keys = panel.editor;
+                if (++ticks > 100) {
+                    console.error("Rejection timed out", keys.messageKey);
+                    Qt.exit(1);
+                } else if (!sent && keys.editable) {
+                    sent = true;
+                    keys.beginEdit(0);
+                    keys.typedText = "Ctrl + F6";
+                    keys.confirmEdit();
+                } else if (sent && keys.messageKey === "sway.config_invalid" && !keys.busy
+                           && keys.fileText === "") {
+                    console.info("SHORTCUT_REJECTED");
+                    Qt.quit();
+                }
+            }
+        }
+    }
+}
+"""
+
+CLOSED_SHORTCUT_PROBE = """
+import QtQuick
+import Quickshell
+import "modules/about" as About
+
+ShellRoot {
+    FloatingWindow {
+        implicitWidth: 360
+        implicitHeight: 400
+        Loader {
+            id: loader
+            width: parent.width
+            sourceComponent: About.Panel {
+                height: 800
+                settings: ({})
+                services: ({})
+                screen: null
+                Component.onCompleted: view = "shortcuts"
+            }
+        }
+        Timer {
+            interval: 40
+            repeat: true
+            running: true
+            property bool sent: false
+            property int ticks: 0
+            property int checking: 0
+
+            onTriggered: {
+                if (++ticks > 150) {
+                    console.error("Closing timed out");
+                    Qt.exit(1);
+                } else if (!sent) {
+                    const keys = loader.item.editor;
+                    if (!keys.editable) return;
+                    sent = true;
+                    keys.beginEdit(0);
+                    keys.typedText = "Ctrl + F6";
+                    keys.confirmEdit();
+                } else if (loader.active) {
+                    if (++checking > 25) loader.active = false;
+                } else {
+                    console.info("PANEL_CLOSED");
+                    Qt.quit();
+                }
             }
         }
     }

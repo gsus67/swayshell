@@ -1477,6 +1477,16 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(self.config()["idle"]["screenOff"], 5)
         self.assertIn(CLI["t"]("cli.screen_listener_failed"), self.err.getvalue())
 
+    def test_screen_off_says_why_sway_did_not_reload(self):
+        def fail(_value):
+            raise CLI["WallpaperError"]("sway.config_invalid")
+
+        with patch.dict(GLOBALS, refresh_listener=fail):
+            code, _ = self.run_cli("set", "screen-off", "5")
+        self.assertEqual(code, 0)
+        # The settings interface matches this exact line to show it instead of "saved".
+        self.assertIn(CLI["t"]("sway.config_invalid"), self.err.getvalue().splitlines())
+
     def test_auto_appearance_and_font_overrides(self):
         config = self.root / "config/swayshell/config.json"
         themes = config.parent / "themes"

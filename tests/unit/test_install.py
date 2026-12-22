@@ -1473,6 +1473,77 @@ class InstallTests(unittest.TestCase):
             )
         self.assertFalse((self.home / "pkill-called").exists())
 
+    def test_a_configuration_sway_rejects_is_never_left_in_place(self):
+        self.set_sway_session()
+        refuses_the_block = '! grep -qs "BEGIN swayshell" "$3"\n'
+        # The empty control file passes: Sway starts, and the file being checked is what is wrong.
+        for validator, original in (('[ "$3" = /dev/null ]\n', b"# user settings\n"),
+                                    (refuses_the_block, b"# user settings\n"), (refuses_the_block, None)):
+            with self.subTest(validator=validator, original=original):
+                if original is None:
+                    self.sway_config.unlink()
+                else:
+                    self.write_sway_config(original)
+                self.executable("sway", validator)
+                result = self.install()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("tiene errores", result.stderr)
+                if original is None:
+                    self.assertFalse(self.sway_config.exists())
+                else:
+                    self.assertEqual(self.sway_config.read_bytes(), original)
+                log = self.home / "swaymsg.log"
+                self.assertNotIn("reload", log.read_text().splitlines() if log.exists() else [])
+                # Checked before writing: nothing else of the installation is left behind either.
+                for path in (self.cli_link, self.unit_dir / "swayshell.service",
+                             self.config_home / "xdg-desktop-portal/sway-portals.conf",
+                             self.config_dir / "keybindings.conf",
+                             self.sway_config.with_name("config.swayshell.bak")):
+                    self.assertFalse(os.path.lexists(path), path)
+                self.assertEqual(list(self.sway_config.parent.glob(".swayshell-check-*")), [])
+
+    def test_a_file_rejected_only_once_written_is_restored_and_reported_as_partial(self):
+        self.set_sway_session()
+        original = b"# user settings\n"
+        self.write_sway_config(original)
+        accepts_the_candidate = 'case $3 in */.swayshell-check-*|/dev/null) exit 0 ;; esac\n'
+        edited = 'echo "# edited meanwhile" >> "$3"\n'
+        for extra, message in (("", "tiene errores"), (edited, "no se pudo restaurar")):
+            with self.subTest(message=message):
+                self.executable("sway", accepts_the_candidate + extra + 'exit 1\n')
+                result = self.install()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(message, result.stderr)
+                self.assertIn("quedó a medias", result.stderr)
+                content = self.sway_config.read_bytes()
+                if extra:
+                    # The edit made while Sway was checking is kept, not overwritten.
+                    self.assertTrue(content.endswith(b"# edited meanwhile\n"), content)
+                else:
+                    self.assertEqual(content, original)
+
+    def test_a_final_check_that_rejects_does_not_claim_a_failed_reload(self):
+        self.set_sway_session()
+        self.write_sway_config(b"# user settings\n")
+        self.executable("sway", 'if [ "$3" != /dev/null ] && '
+                        'grep -qs "start swayshell.service" "$HOME/systemctl.log"; then exit 1; fi\n')
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("tiene errores y no se ha recargado", result.stderr)
+        self.assertNotIn("falló swaymsg reload", result.stderr)
+        self.assertIn(b"# BEGIN swayshell", self.sway_config.read_bytes())
+        self.assertNotIn("reload", (self.home / "swaymsg.log").read_text().splitlines())
+
+    def test_a_sway_that_cannot_start_to_check_does_not_stop_the_installation(self):
+        self.set_sway_session()
+        self.write_sway_config(b"# user settings\n")
+        self.executable("sway", '[ "$1" != --validate ]\n')
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Sway no pudo arrancar", result.stderr)
+        self.assertIn(b"# BEGIN swayshell", self.sway_config.read_bytes())
+        self.assertIn("reload", (self.home / "swaymsg.log").read_text().splitlines())
+
     def test_incomplete_sway_block_aborts_before_writing(self):
         original = b"# BEGIN swayshell (scripts/install.sh)\n"
         self.write_sway_config(original)

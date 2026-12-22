@@ -79,10 +79,16 @@ Scope {
         onExited: (code, status) => complete(code === 0 && status === 0)
 
         function complete(success: bool): void {
-            const warningKey = "cli.sway_colors_failed";
+            // The setting was saved, but swayshellctl reports on stderr what Sway did not take.
+            const warningKeys = appearance ? ["cli.sway_colors_failed"]
+                : ["sway.config_invalid", "sway.validate_unavailable", "sway.validate_timeout",
+                    "sway.config_invalid_unrestored", "sway.validate_unavailable_unrestored",
+                    "sway.validate_timeout_unrestored", "sway.validate_start_failed"];
+            const lines = diagnostics.text.split("\n");
+            const warningKey = warningKeys.find(key => lines.includes(I18n.t(key)));
             if (!success)
                 writer.messageKey = appearance ? "startmenu.appearance_failed" : "settings.apply_failed";
-            else if (appearance && diagnostics.text.split("\n").includes(I18n.t(warningKey)))
+            else if (warningKey)
                 writer.messageKey = warningKey;
             else if (!appearance)
                 writer.messageKey = "settings.saved";

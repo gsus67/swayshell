@@ -1770,8 +1770,10 @@ def execute(args, config_dir):
     if screen_off_value is not None:
         try:
             refresh_listener(screen_off_value)
-        except (OSError, WallpaperError):
+        except (OSError, WallpaperError) as error:
             print(t("cli.screen_listener_failed"), file=sys.stderr)
+            if str(error).startswith("sway."):
+                print(t(str(error)), file=sys.stderr)
     status_output(report, pending_trust=not unrelated_to_modules(args))
     print(t("cli.config_applied"))
     return 0

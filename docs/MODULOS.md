@@ -1002,8 +1002,18 @@ archivo principal de Sway, dentro del bloque gestionado, y crea el archivo
 vacío si falta. Conserva los bindings del usuario antes de ese bloque, incluidos
 los de otros archivos. Vuelve a ejecutar el instalador si has colocado bindings
 después del bloque. Al desinstalar se retira la inclusión y se conserva el
-archivo con las reasignaciones. El editor escribe las reglas en ese archivo y
-ejecuta `swaymsg reload`. Si Sway rechaza la recarga, restaura el archivo anterior.
+archivo con las reasignaciones. El editor escribe las reglas en ese archivo,
+comprueba la configuración con `sway --validate` y solo entonces ejecuta
+`swaymsg reload`, que responde éxito aunque el archivo tenga errores. Si la
+comprobación encuentra errores (también en archivos incluidos), falta `sway`, no
+termina a tiempo o falla la recarga, restaura el archivo anterior y muestra el
+motivo. La comprobación usa el backend `headless` y el renderizador `pixman`, sin
+acceder a la GPU ni a la sesión. Si aun así Sway no puede arrancar, no culpa a la
+configuración: la aplica sin validar y avisa. Guardar, comprobar, restaurar y
+recargar lo hace un proceso aparte (`shell/core/save_keybindings.py`): cerrar el
+panel no lo detiene, y si la sesión termina durante la comprobación restaura el
+archivo anterior. Si el archivo cambió desde que se leyó o durante la
+comprobación, no lo pisa y lo avisa.
 
 ### Audio y red (opcionales)
 
