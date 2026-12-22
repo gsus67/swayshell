@@ -1726,6 +1726,7 @@ FocusScope {
 
     ApplicationService {
         id: localApps
+        scanning: !panel.services?.taskbar
         preferencesEnabled: panel.homeLayout && !panel.services?.taskbar
     }
 

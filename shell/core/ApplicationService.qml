@@ -7,6 +7,15 @@ Scope {
     id: apps
 
     property var entries: []
+    // False when another instance already provides the catalogue: apps.py does not run.
+    property bool scanning: true
+    // Until completion, a change of scanning is its initial binding: one scan, not two.
+    property bool completed: false
+    onScanningChanged: if (completed && scanning) refresh()
+    Component.onCompleted: {
+        completed = true;
+        if (scanning) refresh();
+    }
     property bool preferencesEnabled: false
     property var preferences: ({pinned: [], recent: []})
     property var preferenceQueue: []
@@ -135,7 +144,6 @@ Scope {
     Timer {
         id: catalogDeadline
         interval: 5000
-        running: true
         onTriggered: {
             apps.failed = true;
             apps.loading = false;
@@ -149,7 +157,6 @@ Scope {
     Process {
         id: catalog
         command: ["/usr/bin/python3", Quickshell.shellPath("modules/startmenu/apps.py"), I18n.selectedLanguage]
-        running: true
         stdout: StdioCollector {
             id: output
         }

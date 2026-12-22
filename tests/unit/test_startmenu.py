@@ -315,6 +315,119 @@ class LaunchTests(unittest.TestCase):
                     out.write.assert_not_called()
 
 
+CATALOGUE_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    id: root
+    readonly property bool shared: Quickshell.env("WITH_TASKBAR") === "1"
+    readonly property bool dropped: Quickshell.env("DROP_TASKBAR") === "1"
+    QtObject {
+        id: catalogue
+        property var entries: []
+        property var pinnedIds: []
+        property var recentIds: []
+        property bool moreOpen: false
+        property bool loading: false
+        property bool failed: false
+        property bool preferencesFailed: false
+        signal launchFinished(bool success, var origin)
+        function refresh() {}
+        function appIcon() { return ""; }
+    }
+    QtObject {
+        id: power
+        property string armedAction: ""
+        property bool busy: false
+        property string message: ""
+        property string lockReason: ""
+        function refreshHibernate() {}
+        function can(action) { return true; }
+        function cancel() {}
+    }
+    Window {
+        visible: true; width: 800; height: 700
+        // Loaded as PanelHost does it: a file URL, with services as initial properties.
+        Loader {
+            id: loader
+            Component.onCompleted: setSource(PANEL_URL, {
+                settings: {}, screen: {name: "OUT-1", width: 800, height: 700},
+                services: root.shared ? {power: power, taskbar: {applications: catalogue}} : {power: power}})
+        }
+    }
+    Timer {
+        running: true; interval: 100; repeat: true
+        property int ticks: 0
+        property int settled: 0
+        onTriggered: {
+            ticks++;
+            const panel = loader.item;
+            // A settings change can remove the taskbar while the menu stays open.
+            if (panel && root.dropped && ticks === 10) panel.services = {power: power};
+            const ready = panel && (root.shared && !root.dropped ? true
+                : !panel.applications.loading && panel.applications.entries.length === 1);
+            // Leave an unwanted scan time to show up.
+            settled = ready ? settled + 1 : 0;
+            if (settled >= 20) { console.log("CATALOGUE_OK"); Qt.quit(); }
+            else if (ticks > 200) { console.error("CATALOGUE_TIMEOUT"); Qt.exit(1); }
+        }
+    }
+}
+"""
+
+
+@unittest.skipUnless(QS, "Quickshell requerido")
+class CatalogueScanTests(unittest.TestCase):
+    def scans(self, with_taskbar, drop_taskbar=False):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = root / "shell"
+            (session / "modules").mkdir(parents=True)
+            for name in ("core", "ui", "icons"):
+                (session / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            for module in (ROOT / "shell/modules").iterdir():
+                if module != MODULE:
+                    (session / "modules" / module.name).symlink_to(module)
+            menu = session / "modules/startmenu"
+            shutil.copytree(MODULE, menu, ignore=shutil.ignore_patterns("__pycache__"))
+            for name in ("i18n", "themes", "bin", "lib", "config"):
+                (root / name).symlink_to(ROOT / name, target_is_directory=True)
+            marker = root / "scans"
+            # Only a run of apps.py is a scan: other helpers import it as a library.
+            (menu / "apps.py").write_text(
+                "if __name__ == '__main__':\n"
+                f"    open({str(marker)!r}, 'a').write('scan\\n')\n"
+                "    print('[{\"id\": \"a.desktop\", \"name\": \"A\", \"path\": \"/nonexistent\","
+                " \"generic\": \"\", \"keywords\": [], \"icon\": \"\"}]')\n", encoding="utf-8")
+            # The panel also probes for maintenance data: unrelated here, and it must not inspect the host.
+            (menu / "maintenance.py").write_text("print('{}')\n", encoding="utf-8")
+            (session / "shell.qml").write_text(
+                CATALOGUE_PROBE.replace("PANEL_URL", json.dumps((menu / "Panel.qml").as_uri())), encoding="utf-8")
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory,
+                   "XDG_STATE_HOME": str(root / "state"), "WITH_TASKBAR": "1" if with_taskbar else "",
+                   "DROP_TASKBAR": "1" if drop_taskbar else ""}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = run_in_group([QS, "-p", str(session / "shell.qml"), "--no-color"], timeout=60, env=env)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn("CATALOGUE_OK", output)
+            self.assertNotIn("TypeError", output)
+            self.assertNotIn("ReferenceError", output)
+            return marker.read_text().count("scan") if marker.exists() else 0
+
+    def test_menu_does_not_scan_again_when_the_taskbar_has_the_catalogue(self):
+        self.assertEqual(self.scans(with_taskbar=True), 0)
+
+    def test_menu_scans_without_the_taskbar(self):
+        self.assertEqual(self.scans(with_taskbar=False), 1)
+
+    def test_menu_scans_once_when_the_taskbar_goes_away_while_open(self):
+        self.assertEqual(self.scans(with_taskbar=True, drop_taskbar=True), 1)
+
+
 class DesktopEntryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

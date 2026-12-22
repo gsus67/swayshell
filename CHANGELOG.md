@@ -9,6 +9,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El menú Inicio no vuelve a escanear las aplicaciones si la barra de tareas ya las
+  tiene (#263).** Al abrirlo ya no ejecuta `apps.py` para una segunda lista que no se usaba;
+  sin barra de tareas sigue leyendo la suya.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con
