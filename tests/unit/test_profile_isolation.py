@@ -11,8 +11,8 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from tests.unit.profile_env import (MISE_DIRECTORIES, PROFILE_MARKER, SESSION_VARIABLES,  # noqa: E402
-                                    isolated_environment)
+from tests.unit.profile_env import (MISE_DIRECTORIES, PROFILE_MARKER, PROFILE_PREFIX,  # noqa: E402
+                                    SESSION_VARIABLES, isolated_environment)
 from tests.unit import test_install, test_installer  # noqa: E402
 
 # The two ways a module puts the repository on sys.path, needed when its file is run or discovered alone.
@@ -178,7 +178,7 @@ class ProfileIsolationTests(unittest.TestCase):
         base.pop(PROFILE_MARKER, None)
         base["HOME"] = str(self.canary / "HOME")
         # The first run makes a profile and removes it on exit; keep it, as a run still going would.
-        with tempfile.TemporaryDirectory(prefix="sws-") as running:
+        with tempfile.TemporaryDirectory(prefix=PROFILE_PREFIX) as running:
             isolated = {**base, "HOME": running, PROFILE_MARKER: running}
             reused = child(isolated)
             self.assertEqual(reused["HOME"], running)
@@ -188,7 +188,8 @@ class ProfileIsolationTests(unittest.TestCase):
             # HOME moved since (a test with its own profile, or the canary here): a new one.
             self.assertNotEqual(child({**isolated, "HOME": base["HOME"]})["HOME"], running)
         # Only a throwaway folder that still exists is reused, never whatever the marker names.
-        for name, stale in (("not a throwaway profile", str(self.canary)), ("removed", str(self.canary / "sws-gone"))):
+        for name, stale in (("not a throwaway profile", str(self.canary)),
+                            ("removed", str(self.canary / f"{PROFILE_PREFIX}gone"))):
             with self.subTest(name):
                 self.assertNotEqual(child({**base, "HOME": stale, PROFILE_MARKER: stale})["HOME"], stale)
         self.assertEqual(os.listdir(scratch), [])
