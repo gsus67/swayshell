@@ -25,6 +25,7 @@ METHODS = {
     "setDefaultZone": (BUS_NAME, "(s)"),
     "StartUnit": (SYSTEMD_INTERFACE, "(ss)"),
     "getActiveZones": (ZONE_INTERFACE, "()"),
+    "changeZoneOfInterface": (ZONE_INTERFACE, "(ss)"),
     "getZones": (ZONE_INTERFACE, "()"),
     "getZoneSettings2": (ZONE_INTERFACE, "(s)"),
     "getServices": (ZONE_INTERFACE, "(s)"),
@@ -36,7 +37,7 @@ METHODS = {
 }
 
 WRITE_METHODS = frozenset({"addPort", "removePort", "addService", "removeService",
-                           "setDefaultZone", "StartUnit"})
+                           "setDefaultZone", "StartUnit", "changeZoneOfInterface"})
 
 
 class FirewalldDBusError(ValueError):
@@ -65,6 +66,8 @@ def _error(error, *, writing=False):
             return FirewalldDBusError("already_enabled")
         if "not_enabled" in text:
             return FirewalldDBusError("not_enabled")
+        if "zone_already_set" in text:
+            return FirewalldDBusError("already_enabled")
     if any(word in text for word in ("accessdenied", "notauthorized", "permission denied", "not authorized", "not_authorized", "interactiveauthorizationrequired", "authenticationfailed", "interactive authentication required", "authentication is required")):
         return FirewalldDBusError("denied")
     if any(word in text for word in ("timeout", "timed out", "noreply", "cancelled")):
@@ -308,6 +311,10 @@ class FirewalldClient:
 
     def get_active_zones(self):
         return self._call("getActiveZones")
+
+    def change_zone_of_interface(self, zone, interface):
+        from .firewall import validate_interface, validate_zone
+        return self._call("changeZoneOfInterface", validate_zone(zone), validate_interface(interface))
 
     def get_zones(self):
         return self._call("getZones")

@@ -49,6 +49,7 @@ UFW_CONF_PATH = Path("/etc/ufw/ufw.conf")
 UFW_DEFAULT_PATH = Path("/etc/default/ufw")
 FIREWALLD_VENDOR_DIR = Path("/usr/lib/firewalld/zones")
 PROC_STATUS_PATH = Path("/proc/self/status")
+SYS_CLASS_NET_DIR = Path("/sys/class/net")
 
 SINGLE_PORT_RE = re.compile(r"[1-9][0-9]{0,4}", re.ASCII)
 PORT_RANGE_RE = re.compile(r"([1-9][0-9]{0,4})[-:]([1-9][0-9]{0,4})", re.ASCII)
@@ -57,6 +58,8 @@ UFW_TARGET_RE = re.compile(r"([1-9][0-9]{0,4})(?::([1-9][0-9]{0,4}))?(?:/(tcp|ud
 SERVICE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}", re.ASCII)
 ZONE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", re.ASCII)
 CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+# Kernel names have at most 15 bytes. "+" (a firewalld wildcard), "/", ":" and spaces are refused.
+INTERFACE_NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.@-]{0,14}", re.ASCII)
 
 UFW_RULE_LINE_RE = re.compile(
     r"^(?:\[\s*[0-9]+\s*\]\s+)?"
@@ -267,6 +270,13 @@ def validate_zone(zone):
     return zone
 
 
+def validate_interface(name):
+    if (not isinstance(name, str) or name == "lo" or ".." in name
+            or not INTERFACE_NAME_RE.fullmatch(name)):
+        raise FirewallError("firewall.interface_invalid")
+    return name
+
+
 def validate_ufw_policy(direction, policy):
     if not isinstance(direction, str) or direction not in UFW_DIRECTIONS:
         raise FirewallError("firewall.policy_invalid")
@@ -387,6 +397,15 @@ def argv_firewalld_permanent(action, zone, target, *, binaries):
     return [_require_binary(binaries, "pkexec", "firewall.pkexec_missing"),
             _require_binary(binaries, "firewall_cmd"), "--permanent", "--zone=" + zone,
             "--" + action + "=" + target]
+
+
+def argv_firewalld_interface_permanent(zone, interface, *, binaries):
+    """The pkexec step that persists the zone of one network interface."""
+    zone = validate_zone(zone)
+    interface = validate_interface(interface)
+    return [_require_binary(binaries, "pkexec", "firewall.pkexec_missing"),
+            _require_binary(binaries, "firewall_cmd"), "--permanent", "--zone=" + zone,
+            "--change-interface=" + interface]
 
 
 def argv_firewalld_runtime_to_permanent(*, binaries):
@@ -990,6 +1009,7 @@ def _base_payload(backend, binaries, exists=available):
         "zone": "",
         "zones": [],
         "ruleZones": [],
+        "interfaces": [],
         "incoming": "",
         "outgoing": "",
         "rules": [],
@@ -1077,6 +1097,45 @@ def _dbus_zone_lines(zone, settings):
     return [zone, *(line for key in order for line in blocks[key])]
 
 
+def _interface_list(bound, default_zone):
+    """Every assignable interface with its zone; ``bound`` maps names firewalld has assigned."""
+    try:
+        present = [entry.name for entry in SYS_CLASS_NET_DIR.iterdir() if entry.is_dir()]
+    except OSError:
+        present = []
+    interfaces = []
+    for name in sorted({*present, *bound}):
+        try:
+            validate_interface(name)
+        except FirewallError:
+            continue
+        zone = bound.get(name, default_zone)
+        if zone:
+            interfaces.append({"name": name, "zone": zone, "assigned": name in bound})
+    return interfaces
+
+
+def _dbus_bindings(active):
+    bound = {}
+    for zone, details in active.items():
+        names = details.get("interfaces", []) if isinstance(details, dict) else None
+        if not isinstance(names, (list, tuple)) or any(not isinstance(name, str) for name in names):
+            raise FirewalldDBusError("failed")
+        bound.update(dict.fromkeys(names, zone))
+    return bound
+
+
+def _cli_bindings(sections):
+    """Interfaces per zone from the indented "interfaces:" line of each zone section."""
+    bound = {}
+    for zone, lines in sections.items():
+        for line in lines[1:]:
+            key, separator, value = line.strip().partition(":")
+            if separator and key == "interfaces":
+                bound.update(dict.fromkeys(value.split(), zone))
+    return bound
+
+
 def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, privileged=False):
     deadline = time.monotonic() + 8
     client.deadline = deadline
@@ -1102,7 +1161,7 @@ def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, priv
         raise FirewalldDBusError("failed")
     rule_zones = list(dict.fromkeys([default, *active, *([requested_zone] if requested_zone else [])]))
     payload.update(active=True, zone=default, zones=list(dict.fromkeys([*zones, *rule_zones])),
-                   ruleZones=rule_zones)
+                   ruleZones=rule_zones, interfaces=_interface_list(_dbus_bindings(active), default))
     # Even runtime detail getters require config.info on some distributions.
     # Omitting interactive flags does not prevent firewalld from asking Polkit.
     if not privileged:
@@ -1171,6 +1230,10 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
         active_zones = [line.strip() for line in active_res.stdout.splitlines()
                         if line and not line[0].isspace()]
         active_zones = parse_firewalld_zones(" ".join(active_zones)) if active_res.returncode == 0 else []
+        # Unreadable bindings are unknown: never present them as the default zone.
+        if active_res.returncode == 0:
+            payload["interfaces"] = _interface_list(
+                _cli_bindings(_firewalld_zone_sections(active_res.stdout)), default_zone)
         payload.update(needsAuth=True, rulesLoaded=False, rules=[], incoming="", outgoing="",
                        ruleZones=list(dict.fromkeys(([default_zone] if default_zone else []) + active_zones)))
         payload["zones"] = list(dict.fromkeys([*payload["zones"], *payload["ruleZones"]]))
@@ -1191,8 +1254,14 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
 
     payload["needsAuth"] = result.returncode != 0 and _needs_auth_error(result)
     sections = _firewalld_zone_sections(result.stdout) if result.returncode == 0 else {}
+    # The full listing names every binding; a partial one does not.
+    bound = _cli_bindings(sections) if sections else None
     if not default_zone:
         default_zone = next((zone for zone, lines in sections.items() if "(default" in lines[0]), "")
+    if bound is None:
+        active_res = runner([firewall_cmd, "--get-active-zones"], timeout=3)
+        if active_res.returncode == 0:
+            bound = _cli_bindings(_firewalld_zone_sections(active_res.stdout))
     if not sections or default_zone not in sections:
         zone_flag = ["--zone=" + default_zone] if default_zone else []
         default_result = runner([firewall_cmd, *zone_flag, "--list-all"], timeout=5)
@@ -1214,6 +1283,8 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
         return payload
 
     payload["zone"] = default_zone
+    if bound is not None:
+        payload["interfaces"] = _interface_list(bound, default_zone)
     payload["zones"] = list(dict.fromkeys([*payload["zones"], *sections]))
     rule_zones = [default_zone] if default_zone in sections else []
     for zone, lines in sections.items():
@@ -1438,6 +1509,60 @@ def _split_scope(args):
     return args, permanent
 
 
+def _interface_args(args):
+    """Return (interface, zone) of a set-interface action, both validated."""
+    if len(args) != 2:
+        raise FirewallError("firewall.action_invalid")
+    return validate_interface(args[0]), validate_zone(args[1])
+
+
+def _perform_firewalld_interface(args, client, read, permanent_write):
+    """Bind an interface to a zone now, optionally persist it, then read it back."""
+    args, permanent = _split_scope(args)
+    interface = zone = error_key = permanent_error = detail = ""
+    try:
+        interface, zone = _interface_args(args)
+        client.change_zone_of_interface(zone, interface)
+    except FirewallError as error:
+        error_key = str(error)
+    except FirewalldDBusError as error:
+        # Already bound there: nothing to change now, persistence may still be missing.
+        if error.kind != "already_enabled":
+            error_key = {
+                "denied": "firewall.runtime_denied",
+                "cancelled": "firewall.runtime_cancelled",
+                "unavailable": "firewall.unavailable",
+            }.get(error.kind, "firewall.runtime_uncertain")
+            detail = str(error)
+
+    # Persistence only follows a definite runtime result.
+    if permanent and not error_key:
+        try:
+            result = permanent_write(zone, interface)
+            if result.returncode:
+                permanent_error = _classify_privileged_failure(result)
+                detail = sanitize_text(result.stderr or result.stdout, 140)
+        except FirewallError as error:
+            permanent_error = str(error)
+        if permanent_error:
+            detail = permanent_error + (": " + detail if detail else "")
+
+    state = read()
+    current = next((item["zone"] for item in state["interfaces"] if item["name"] == interface), "")
+    if error_key:
+        state.update(ok=False, messageKey=error_key, detail=detail)
+    elif not state["ok"] or current != zone:
+        state.update(ok=False, messageKey=permanent_error or "firewall.change_uncertain", detail=detail)
+    elif permanent_error:
+        # The missing-agent key is what offers the terminal retry.
+        state.update(ok=False, detail=detail, messageKey=(
+            permanent_error if permanent_error == "firewall.polkit_agent_missing"
+            else "firewall.interface_partial"))
+    else:
+        state["messageKey"] = "firewall.interface_saved"
+    return state
+
+
 def _preview_zone(zone, default_zone):
     # An action without a zone resolves the default zone before writing; show it resolved.
     return validate_zone(zone if zone != "" else default_zone)
@@ -1455,6 +1580,10 @@ def preview_command(action, args, *, backend, binaries=None, default_zone=""):
     args = list(args)
     if backend == "firewalld" and action in {"set-zone", "set-enabled"}:
         return []
+    if backend == "firewalld" and action == "set-interface":
+        args, permanent = _split_scope(args)
+        interface, zone = _interface_args(args)
+        return argv_firewalld_interface_permanent(zone, interface, binaries=bins) if permanent else []
     if backend == "firewalld" and action in FIREWALLD_RULE_ACTIONS:
         args, permanent = _split_scope(args)
         target, zone = _firewalld_runtime_target(action, args)
@@ -1473,6 +1602,9 @@ def preview_dbus(action, args, *, backend, default_zone=""):
         return _dbus.preview_call("setDefaultZone", validate_zone(args[0]))
     if action == "set-enabled" and args == ["on"]:
         return _dbus.preview_call("StartUnit", "firewalld.service", "replace")
+    if action == "set-interface":
+        interface, zone = _interface_args(_split_scope(args)[0])
+        return _dbus.preview_call("changeZoneOfInterface", zone, interface)
     if action not in FIREWALLD_RULE_ACTIONS:
         return None
     args, _permanent = _split_scope(args)
@@ -1613,6 +1745,22 @@ def perform_action(
             state["messageKey"] = ("firewall.zone_saved" if action == "set-zone" else
                                    "firewall.enabled_saved")
         return state
+
+    if backend == "firewalld" and action == "set-interface":
+        client = dbus_client or FirewalldClient(runner=runner)
+
+        def read_interfaces():
+            return read_status(
+                privileged=False, binaries=bins, runner=runner, exists=exists,
+                ufw_conf_path=ufw_conf_path, ufw_default_path=ufw_default_path,
+                no_new_privs=no_new_privs, dbus_client=client,
+            )
+
+        def write_interface(zone, interface):
+            cmd = argv_firewalld_interface_permanent(zone, interface, binaries=bins)
+            return runner(wrap_privileged_argv(cmd, bins, no_new_privs=no_new_privs), timeout=60)
+
+        return _perform_firewalld_interface(args, client, read_interfaces, write_interface)
 
     if backend == "firewalld" and action in {"add-port", "remove-port", "add-service", "remove-service"}:
         client = dbus_client or FirewalldClient(runner=runner)

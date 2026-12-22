@@ -5591,6 +5591,143 @@ ShellRoot {
      "refreshed=firewallReload | atonce=firewallReload | moved=elsewhere | unchanged=firewallRemoveRule | "
      "detached=firewallReload")
 
+    @unittest.skipUnless(QS, "quickshell requerido para probar el selector de interfaces")
+    def test_the_interface_selector_confirms_and_keeps_the_keyboard(self):
+        self.run_qml("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    FirewallService {
+        id: svc
+        property var calls: []
+        function run(args, privileged) { calls = calls.concat([args]); busy = true; return true; }
+        function previewStart() {
+            previewStarting = false;
+            previewLoading = false;
+            previewResult = {ok: true, steps: [{type: "argv", command: previewArgs.join(" "),
+                details: "", copyable: true}]};
+        }
+        function answer(zoneNames, zoneOfWifi) {
+            busy = false;
+            applyResponse({ok: true, backend: "firewalld", available: true, active: true, zone: "public",
+                zones: zoneNames, ruleZones: ["public"], canMutate: true, canSetZone: true,
+                canSavePermanent: true, rulesLoaded: true, rules: [], interfaces: [
+                    {name: "enp1s0", zone: "public", assigned: true},
+                    {name: "wlp2s0", zone: zoneOfWifi, assigned: zoneOfWifi !== "public"}]});
+        }
+    }
+
+    Window {
+        id: window
+        visible: true
+        width: 760
+        height: 900
+        FocusScope {
+            anchors.fill: parent
+            focus: true
+            FirewallView {
+                id: view
+                width: 720
+                firewall: svc
+            }
+        }
+    }
+
+    function find(item, predicate) {
+        if (!item) return null;
+        if (predicate(item)) return item;
+        for (const child of item.children || []) {
+            const found = find(child, predicate);
+            if (found) return found;
+        }
+        return null;
+    }
+    function named(name) { return find(view, item => item.objectName === name); }
+    function focused() { return window.activeFocusItem ? window.activeFocusItem.objectName : "none"; }
+    function press(target) {
+        target.forceActiveFocus(Qt.TabFocusReason);
+        target.clicked();
+    }
+    function pick(name) { press(named("firewallInterface_" + name)); }
+    function assign(zoneName) { press(named("firewallInterfaceZone_" + zoneName)); }
+    function answerButton(key) {
+        press(find(named("firewallConfirmationButtons"), item => item.label === I18n.t(key)));
+    }
+    function permanent() {
+        press(find(named("firewallConfirmation"), item => item.label === I18n.t("firewall.per_rule_permanent")));
+    }
+    function stateIs(key, name, zoneName) {
+        return named("firewallInterfaceState").text === I18n.t(key, {name: name, zone: zoneName});
+    }
+    function asks(key, zoneName) {
+        return view.confirmationText === I18n.t(key, {name: "wlp2s0", zone: zoneName});
+    }
+
+    readonly property var zoneNames: ["home", "public", "work"]
+    property var seen: []
+    property var steps: [
+        () => { svc.answer(zoneNames, "public"); view.currentTab = 1; },
+        () => { seen.push("first=" + stateIs("firewall.interface_assigned", "enp1s0", "public")); },
+        () => pick("wlp2s0"),
+        () => { seen.push("selected=" + [focused(), named("firewallInterface_wlp2s0").checked,
+            stateIs("firewall.interface_default", "wlp2s0", "public")].join(",")); },
+        () => assign("home"),
+        () => { seen.push("asked=" + asks("firewall.confirm_interface", "home") + " " + svc.previewArgs.join(" ")); },
+        () => answerButton("common.cancel"),
+        () => {},
+        () => { seen.push("canceled=" + focused() + "," + svc.calls.length); },
+        () => assign("home"),
+        () => permanent(),
+        () => { seen.push("permanent=" + svc.previewArgs.join(" ")); },
+        () => answerButton("common.confirm"),
+        () => {},
+        () => { seen.push("confirmed=" + focused() + "," + svc.calls.map(args => args.join(" ")).join(";")); },
+        // The same zones: the buttons stay and so does the keyboard.
+        () => svc.answer(zoneNames.slice(), "home"),
+        () => {},
+        () => { seen.push("refreshed=" + focused() + ","
+            + stateIs("firewall.interface_assigned", "wlp2s0", "home")); },
+        // The zone it already uses can be chosen again, as after a partial change.
+        () => assign("home"),
+        () => { seen.push("again=" + asks("firewall.confirm_interface_same", "home")); },
+        () => answerButton("common.cancel"),
+        () => {},
+        () => { seen.push("kept=" + focused()); },
+        // A reading with other zones builds the buttons again: the keyboard goes to the reload button.
+        () => assign("work"),
+        () => answerButton("common.confirm"),
+        () => {},
+        () => svc.answer(["home", "public", "trusted", "work"], "work"),
+        () => {},
+        () => { seen.push("rebuilt=" + focused()); }
+    ]
+    property int step: 0
+
+    Timer {
+        interval: 60
+        running: true
+        repeat: true
+        onTriggered: {
+            if (root.step < root.steps.length) {
+                root.steps[root.step++]();
+                return;
+            }
+            console.log("IFACE " + root.seen.join(" | "));
+            Qt.quit();
+        }
+    }
+}
+""", "IFACE first=true | selected=firewallInterface_wlp2s0,true,true | "
+     "asked=true set-interface wlp2s0 home --runtime | canceled=firewallInterfaceZone_home,0 | "
+     "permanent=set-interface wlp2s0 home --permanent | "
+     "confirmed=firewallInterfaceZone_home,set-interface wlp2s0 home --permanent | "
+     "refreshed=firewallInterfaceZone_home,true | again=true | kept=firewallInterfaceZone_home | "
+     "rebuilt=firewallReload")
+
 
 class SecurityWindowSourceTests(unittest.TestCase):
     def read(self, relative):
