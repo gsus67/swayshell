@@ -569,6 +569,8 @@ Scope {
             else if (!errorKey) {
                 if (isReadTask(kind))
                     errorKey = "network.read_failed";
+                else if (kind.startsWith("share"))
+                    setActionError("network.hotspot_share_failed");
                 else
                     setActionError(kind.startsWith("ipv4") ? "network.ipv4_save_failed" : "network.action_failed");
             }

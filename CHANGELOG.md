@@ -23,7 +23,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   tamaño que dejó una lectura no oculta que falta nmcli o NetworkManager ni que no se pudo
   leer el IPv4; el que dejó una acción solo cede ante la ausencia. Lo que dice un alta
   Wi-Fi (contraseña errónea, perfil temporal sin borrar…) se conserva incluso entonces,
-  también en los ajustes rápidos.
+  también en los ajustes rápidos. Estos muestran ahora el aviso de la red tal cual, en vez
+  de decir que no se pudo cambiar el estado de Wi-Fi ante cualquier fallo, también cuando
+  solo había fallado una lectura. Si no se puede leer el punto de acceso activo para mostrar el
+  QR o copiar la contraseña, el aviso lo dice así y no habla de perfiles ni de Wi-Fi.
 
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés

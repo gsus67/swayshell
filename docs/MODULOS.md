@@ -1479,7 +1479,8 @@ que están en uso. Las dos opciones públicas muestran solo su etiqueta.
   perfil temporal no se puede borrar, o tras conectar no se puede
   guardar, el formulario mantiene el aviso hasta que se cierra; un perfil temporal
   que no está conectado no cuenta como red guardada. Los ajustes rápidos ofrecen lo
-  mismo en su lista de redes.
+  mismo en su lista de redes y, fuera del formulario, muestran el mismo aviso de red
+  que el panel: no presentan una lectura fallida como un cambio de Wi-Fi fallido.
 - **Hotspot** muestra su estado, un interruptor y «Editar ajustes». Si la radio
   ya se usa para conectarse a una red Wi-Fi, avisa de que iniciar el hotspot
   desconectará esa red. Crea el perfil en memoria `swayshell-hotspot`, con IPv4

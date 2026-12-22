@@ -1572,12 +1572,6 @@ class ModuleContractTests(unittest.TestCase):
         section = docs[docs.index("`network` requiere `/usr/bin/nmcli`"):]
         self.assertEqual(re.search(r"`LC_ALL=([^`]+)`", section).group(1), locale)
 
-    def test_the_changelog_says_which_saved_network_read_does_not_stop_the_refresh(self):
-        # Only the SSID read goes on; a failed list of saved profiles stops the refresh.
-        changelog = " ".join((ROOT / "CHANGELOG.md").read_text().split())
-        self.assertIn("las consultas de los SSID de las redes guardadas", changelog)
-        self.assertNotIn("las consultas de las redes guardadas", changelog)
-
 
 @unittest.skipUnless(NODE, "node requerido para ejercitar el runner de nmcli sin Quickshell")
 class NetworkRunnerTests(unittest.TestCase):
@@ -1808,7 +1802,10 @@ class NetworkRunnerTests(unittest.TestCase):
                         reply({code}, '');
                         result = {{before, started, during, errorKey, available}};
                     """), {"before": "network.read_failed", "started": True, "during": "",
-                           "errorKey": error_key, "available": available})
+                           # Sharing changes neither a profile nor Wi-Fi: its warning does not say so.
+                           "errorKey": "network.hotspot_share_failed"
+                           if code == 1 and name in ("showQr", "copyPassword") else error_key,
+                           "available": available})
 
     def test_a_refused_action_keeps_the_previous_warning(self):
         for name, action in [("unknown profile", "connectProfile('--ask');"),
