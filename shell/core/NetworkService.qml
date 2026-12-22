@@ -139,15 +139,17 @@ Scope {
     }
 
     function setWifi(value: bool): void {
-        if (available)
-            start("action", ["radio", "wifi", value ? "on" : "off"]);
+        // An action that starts drops the previous warning, to show its own outcome.
+        if (available && start("action", ["radio", "wifi", value ? "on" : "off"]))
+            errorKey = "";
     }
 
     function connectProfile(uuid: string): void {
         // Only UUIDs from the current saved-profile snapshot are accepted.
         const args = Model.connectionArgs(uuid);
-        if (available && args.length && profiles.some(profile => profile.uuid === uuid))
-            start("action", args);
+        if (available && args.length && profiles.some(profile => profile.uuid === uuid)
+                && start("action", args))
+            errorKey = "";
     }
 
     function joinSupported(ssid: string, security: string): bool {
@@ -349,6 +351,7 @@ Scope {
         const plan = Model.hotspotPlan(wifiName, ssid, password);
         if (!available || !wifiEnabled || hotspotActive || !plan.length || !start("hotspotAdd", plan[0]))
             return false;
+        errorKey = "";
         startingHotspot = {ssid, password, uuid: ""};
         return true;
     }
@@ -364,20 +367,23 @@ Scope {
     }
 
     function stopHotspot(): void {
-        if (hotspotActive)
-            start("action", Model.hotspotStopArgs(activeHotspot.uuid));
+        if (hotspotActive && start("action", Model.hotspotStopArgs(activeHotspot.uuid)))
+            errorKey = "";
     }
 
     function showQr(): void {
         if (hotspotShareable && !qrProcess.running && start("shareQr", activeQuery)) {
+            errorKey = "";
             qrSvg = "";
             qrMissing = false;
         }
     }
 
     function copyPassword(): void {
-        if (hotspotShareable && !copyProcess.running && start("shareCopy", activeQuery))
+        if (hotspotShareable && !copyProcess.running && start("shareCopy", activeQuery)) {
+            errorKey = "";
             copyStatusKey = "";
+        }
     }
 
     function shareHotspot(kind: string): void {
@@ -472,21 +478,23 @@ Scope {
             readingIpv4 = "";
             if (code === 8 || code === 127) {
                 resetUnavailable();
-            } else if (!failed && code === 0) {
+                if (errorKey !== "network.ipv4_reapply_failed")
+                    errorKey = "network.nmcli_unavailable";
+                return;
+            }
+            if (!failed && code === 0) {
                 ipv4Reads = Object.assign({}, ipv4Reads, {[uuid]: "done"});
                 updateSnapshot("ipv4Profiles", Object.assign({}, ipv4Profiles, {[uuid]: Model.profileIpv4(data)}));
-            } else if (!failed && !ipv4Reads[uuid] && available && knownProfile(uuid)) {
-                ipv4Reads = Object.assign({}, ipv4Reads, {[uuid]: "retry"});
-                if (!startIpv4Read(uuid)) {
-                    ipv4Reads = Object.assign({}, ipv4Reads, {[uuid]: "done"});
-                    if (!errorKey)
-                        errorKey = "network.ipv4_read_failed";
-                }
-            } else {
-                ipv4Reads = Object.assign({}, ipv4Reads, {[uuid]: "done"});
-                if (!errorKey)
-                    errorKey = "network.ipv4_read_failed";
+                return;
             }
+            if (!failed && !ipv4Reads[uuid] && available && knownProfile(uuid)) {
+                ipv4Reads = Object.assign({}, ipv4Reads, {[uuid]: "retry"});
+                if (startIpv4Read(uuid))
+                    return;
+            }
+            ipv4Reads = Object.assign({}, ipv4Reads, {[uuid]: "done"});
+            if (!errorKey || errorKey === "network.read_failed")
+                errorKey = "network.ipv4_read_failed";
             return;
         }
         if (kind.startsWith("join")) {

@@ -16,7 +16,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   el refresco. «nmcli o NetworkManager no disponible» queda para cuando no hay nmcli o el
   servicio no está en marcha, también si eso se descubre en esas consultas, al cambiar Wi-Fi
   o al guardar un perfil. Si el IPv4 ya se había guardado, el aviso es que no se pudo
-  reaplicar.
+  reaplicar. Al empezar una acción se retira el aviso anterior, para que se vea lo que
+  pasa con ella.
 
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés

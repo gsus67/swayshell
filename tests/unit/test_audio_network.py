@@ -1755,6 +1755,79 @@ class NetworkRunnerTests(unittest.TestCase):
                 """), {"errorKey": "network.nmcli_unavailable", "available": False,
                        "statusKey": "network.unavailable"})
 
+    # A radio read that fails leaves NetworkManager available with a read warning on screen.
+    PREVIOUS_READ_FAILURE = (
+        "const uuid = 'aabbccdd-1111-2222-3333-444444444444';"
+        " refresh(false); reply(0, 'connected\\n'); reply(1, '');"
+        " wifiEnabled = true; profiles = [{name: 'cafe', uuid}];"
+        " wifiName = 'wlan0'; activeHotspot = {uuid}; hotspotShareable = true;"
+        " var hotspotActive = false; qrProcess.running = false; var copyProcess = {running: false};")
+    # The actions that drop the previous warning as they start, and what each one needs.
+    ACTIONS = {
+        "setWifi": "setWifi(false);",
+        "connectProfile": "connectProfile(uuid);",
+        "startHotspot": "activeHotspot = null; startHotspot('cafe', 'password123');",
+        "stopHotspot": "hotspotActive = true; stopHotspot();",
+        "showQr": "showQr();",
+        "copyPassword": "copyPassword();",
+    }
+
+    def test_an_action_replaces_a_previous_read_failure_with_its_own_outcome(self):
+        for name, action in self.ACTIONS.items():
+            for code, error_key, available in [(8, "network.nmcli_unavailable", False),
+                                               (127, "network.nmcli_unavailable", False),
+                                               (1, "network.action_failed", True)]:
+                with self.subTest(action=name, code=code):
+                    self.assertEqual(self.scenario(self.PREVIOUS_READ_FAILURE + f"""
+                        const before = errorKey;
+                        {action}
+                        const started = busy, during = errorKey;
+                        reply({code}, '');
+                        result = {{before, started, during, errorKey, available}};
+                    """), {"before": "network.read_failed", "started": True, "during": "",
+                           "errorKey": error_key, "available": available})
+
+    def test_a_refused_action_keeps_the_previous_warning(self):
+        for name, action in [("unknown profile", "connectProfile('--ask');"),
+                             ("no password", "startHotspot('cafe', '');"),
+                             ("no hotspot", "hotspotActive = false; stopHotspot();"),
+                             ("nothing to share", "hotspotShareable = false; showQr(); copyPassword();")]:
+            with self.subTest(name):
+                self.assertEqual(self.scenario(self.PREVIOUS_READ_FAILURE + action + """
+                    result = {errorKey, busy};
+                """), {"errorKey": "network.read_failed", "busy": False})
+
+    def test_an_ipv4_read_replaces_a_previous_read_failure(self):
+        for replies, error_key in [("reply(8, '');", "network.nmcli_unavailable"),
+                                   ("reply(127, '');", "network.nmcli_unavailable"),
+                                   ("reply(1, ''); reply(1, '');", "network.ipv4_read_failed"),
+                                   ("reply(1, ''); reply(8, '');", "network.nmcli_unavailable"),
+                                   ("profiles = []; reply(1, '');", "network.ipv4_read_failed"),
+                                   ("abort('network.timeout'); reply(-1, '');", "network.timeout")]:
+            with self.subTest(replies):
+                self.assertEqual(self.scenario(self.PREVIOUS_READ_FAILURE + """
+                    readIpv4(uuid);
+                    const started = busy;
+                """ + replies + """
+                    result = {started, errorKey, busy};
+                """), {"started": True, "errorKey": error_key, "busy": False})
+
+    def test_an_ipv4_read_without_networkmanager_reports_it_unless_a_reapply_failed(self):
+        for code in (8, 127):
+            for previous, error_key in [("", "network.nmcli_unavailable"),
+                                        ("network.action_failed", "network.nmcli_unavailable"),
+                                        ("network.ipv4_reapply_failed", "network.ipv4_reapply_failed")]:
+                with self.subTest(code=code, previous=previous):
+                    self.assertEqual(self.scenario(f"""
+                        available = true;
+                        const uuid = 'aabbccdd-1111-2222-3333-444444444444';
+                        profiles = [{{name: 'cafe', uuid}}];
+                        errorKey = '{previous}';
+                        readIpv4(uuid);
+                        reply({code}, '');
+                        result = {{errorKey, available}};
+                    """), {"errorKey": error_key, "available": False})
+
     def test_busy_process_rejects_parallel_actions(self):
         self.assertEqual(self.scenario("""
             available = true;

@@ -1363,11 +1363,15 @@ Las excepciones son las consultas de los SSID de los perfiles guardados y de los
 detalles de la conexión: si fallan, el refresco sigue con los SSID ya conocidos o
 deja los detalles vacíos, y solo avisa si fue por tiempo límite o por tamaño. La
 lectura IPv4 de un perfil va aparte: tras un código de error puntual se reintenta
-una vez al momento, si el perfil sigue existiendo, y solo avisa si también falla
-el reintento; por tiempo límite o por tamaño no se reintenta y avisa. Solo dos
-códigos significan ausencia: 8 (NetworkManager no está en marcha) y 127 (no hay
-`nmcli`). Con ellos se borran los datos y el estado pasa a «NetworkManager no
-disponible».
+una vez al momento y solo avisa si también falla el reintento. No hay reintento,
+y avisa al momento, si el perfil ya no está en la lista, o si la lectura falló
+por tiempo límite o por tamaño. Solo dos códigos significan ausencia: 8
+(NetworkManager no está en marcha) y 127 (no hay `nmcli`). Con ellos se borran
+los datos y el estado pasa a «NetworkManager no disponible».
+
+Una acción que llega a empezar retira el aviso anterior, para mostrar su propio
+resultado. La ausencia detectada al leer el IPv4 sustituye al aviso que hubiera,
+salvo al de que no se pudo reaplicar el IPv4.
 
 La rejilla muestra la dirección y la puerta de enlace de la interfaz activa de
 la pestaña, con la otra conexión activa como respaldo: las IPv4 o, si faltan,
