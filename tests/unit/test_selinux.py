@@ -669,6 +669,32 @@ class BridgeTests(unittest.TestCase):
             with self.subTest(language=language, over="home"):
                 self.assertTrue(catalog.get("selinux.ctx_access_user_home_t_over_home", "").strip())
 
+    def test_the_access_warning_of_user_home_t_says_what_each_service_needs_and_can_do(self):
+        # Fedora policy: the web server reads home files only with both booleans, and Samba with its
+        # own one also changes and deletes them.
+        for language, writes in (("es", "leer, cambiar y borrar"), ("en", "read, change and delete")):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text())
+            for key in ("selinux.ctx_access_user_home_t", "selinux.ctx_access_user_home_t_over_home"):
+                for needed in ("httpd_enable_homedirs", "httpd_read_user_content",
+                               "samba_enable_home_dirs", writes):
+                    with self.subTest(language=language, key=key, needed=needed):
+                        self.assertIn(needed, catalog[key])
+
+    def test_the_texts_on_home_rules_say_that_single_hidden_files_are_refused_too(self):
+        with self.assertRaisesRegex(Exception, "selinux.home_type_refused"):
+            se.validate_file_context("/home/ana/.netrc", "httpd_sys_content_t")
+        texts = {language: json.loads((ROOT / f"i18n/{language}.json").read_text())["selinux.home_type_refused"]
+                 for language in ("es", "en")}
+        guide = (ROOT / "docs/SELINUX.md").read_text(encoding="utf-8")
+        start = guide.index("- **Carpetas personales:**")
+        texts["SELINUX.md"] = guide[start:guide.index("\n- **", start + 1)]
+        design = (ROOT / "docs/DISENO-SELINUX-FIREWALL.md").read_text(encoding="utf-8")
+        texts["DISENO-SELINUX-FIREWALL.md"] = next(
+            line for line in design.splitlines() if line.startswith("| **Carpetas personales**"))
+        for where, text in texts.items():
+            with self.subTest(where=where):
+                self.assertIn(".netrc", text)
+
     def test_the_document_names_every_error_the_bridge_may_answer(self):
         text = (ROOT / "docs/SELINUX.md").read_text(encoding="utf-8")
         start = text.index("Una respuesta de error solo puede traer")

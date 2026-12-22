@@ -10,15 +10,19 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 - **SELinux: un tipo de servicio ya no abre una carpeta personal entera ni las ocultas
-  (#290).** Las reglas sobre `/home/<usuario>`, sobre sus carpetas ocultas (como `.ssh`) o sobre
-  lo que hay dentro de ellas solo admiten `user_home_t`; el formulario, las soluciones
-  sugeridas por las alertas y el ayudante rechazan el resto, y la alerta dice por qué. La
-  confirmación de una regla dice quién gana acceso y, con `user_home_t` sobre esas rutas, avisa
+  (#290).** Las reglas sobre `/home/<usuario>`, sobre sus carpetas y archivos ocultos (como `.ssh`
+  o `.netrc`) o sobre lo que hay dentro de esas carpetas solo admiten `user_home_t`; el
+  formulario, las soluciones sugeridas por las alertas y el ayudante rechazan el resto, y la
+  alerta dice por qué. La confirmación de una regla dice quién gana acceso y, con `user_home_t` sobre esas rutas, avisa
   de que puede sustituir etiquetas más restrictivas. Una regla antigua de ese tipo se puede
   quitar, pero no se ofrece reponerla.
-- **Cerrar la ventana de la terminal mientras arranca o termina ya no cambia la respuesta.** La
-  instalación desde SELinux o el cortafuegos espera siempre a `sudo` y conserva su código de
-  salida aunque llegue una señal en esos momentos.
+- **Ctrl+C o cerrar la ventana ya no falsean el resultado de la instalación.** En la terminal
+  que abren SELinux y el cortafuegos, interrumpir antes de que empiece la instalación no ejecuta
+  nada. A `sudo` en marcha se le espera siempre: si la última orden termina bien, se da por
+  hecha aunque la señal llegue mientras tanto, al volver de `sudo` o al cerrarse el programa;
+  tras una señal no empieza una segunda orden. Una señal para terminar el programa que llegue
+  justo antes de que la terminal se ponga a esperar la respuesta ya se atiende sin necesidad de
+  pulsar una tecla.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

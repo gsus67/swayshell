@@ -329,8 +329,9 @@ interfaz muestra antes de ejecutarla (diseño: `docs/DISENO-SELINUX-FIREWALL.md`
   normaliza: lo que no encaja se rechaza con `selinux.path_invalid`.
 - **Carpetas personales:** salvo `user_home_t` (la etiqueta normal de una carpeta
   personal), todos los tipos de la lista dejan entrar a algún servicio. Por eso no se pueden
-  asignar a una carpeta personal entera (`/home/ana`) ni a carpetas ocultas o a lo que hay
-  dentro de ellas (`/home/ana/.ssh`, `/home/ana/.config/app`): se rechaza con
+  asignar a una carpeta personal entera (`/home/ana`) ni a nada oculto que haya en ella:
+  carpetas ocultas y lo que contienen (`/home/ana/.ssh`, `/home/ana/.config/app`) o
+  archivos ocultos sueltos (`/home/ana/.netrc`). Se rechaza con
   `selinux.home_type_refused`, también en las soluciones sugeridas por las alertas. Una
   carpeta concreta y visible (`/home/ana/web`) sí se admite. Una regla así que ya exista se
   puede quitar, pero no se ofrece reponerla. La confirmación de cada regla dice quién gana
@@ -868,9 +869,10 @@ cuántos hay.
   terminal (cambiar o no confirmar la orden, Ctrl+C al pedir la clave o cerrar la ventana
   en cualquiera de esos momentos) deja la tarjeta sin ningún aviso. Interrumpir (Ctrl+C o
   cerrar la ventana) con la orden en marcha la deja con el aviso de que la instalación
-  puede haber quedado a medias. Si `sudoers` no conserva la credencial, `sudo` vuelve a
-  pedir la clave al ejecutar la orden, y una interrupción ahí ya cuenta como con la orden
-  en marcha.
+  puede haber quedado a medias, salvo que la última orden termine bien: entonces se da por
+  hecha. Tras la interrupción no empieza ninguna otra orden. Si `sudoers` no conserva la
+  credencial, `sudo` vuelve a pedir la clave al ejecutar la orden, y una interrupción ahí ya
+  cuenta como con la orden en marcha.
 - Si la ventana se reabre mientras una lectura detenida del estado o de los booleanos aún
   no ha terminado, se lanza otra al terminar esa. La espera tiene el mismo límite de tiempo
   que la lectura.
