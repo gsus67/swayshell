@@ -13,19 +13,16 @@ import codecs
 from hashlib import md5
 import os
 from pathlib import Path
-import re
 import signal
 import subprocess
 import sys
-import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
 from swayshell.config import configured_language  # noqa: E402
 from swayshell.i18n import t, using_language  # noqa: E402
 from swayshell.sway_config import ConfigBusy, config_lock, write_file  # noqa: E402
 from swayshell.sway_reload import (  # noqa: E402
-    LOCK_TIMEOUT, START_FAILED, STOP_SIGNALS, VALIDATE_TIMEOUT, blocks, candidate_file, check_reload, reload_session,
-    reload_sources,
+    LOCK_TIMEOUT, START_FAILED, STOP_SIGNALS, blocks, check_copies, check_reload, reload_session,
 )
 
 CHANGED = "sway.keys_changed"
@@ -82,35 +79,6 @@ def restore(path, expected, content, mode):
     return replace(path, expected, content, mode)
 
 
-def prevalidate(keys, content):
-    """Check the new shortcuts from copies, so that a rejected file is never put in place.
-
-    A copy of the file a reload reads includes a copy of the new shortcuts. Where the
-    inclusion is not written there as such, the check after writing has to do.
-    """
-    # The whole path only: `keybindings.conf.local` or `keybindings.conf.d/*` are other files.
-    included = re.compile(rb"""(?<![^\s"'])""" + re.escape(os.fsencode(keys)) + rb"""(?![^\s"'])""")
-    sources = reload_sources()
-    deadline = time.monotonic() + VALIDATE_TIMEOUT  # one for every copy: the editor waits for the total
-    for source in sources:
-        try:
-            text = source.read_bytes()
-        except OSError:
-            continue
-        if not included.search(text):
-            continue
-        with candidate_file(keys, content) as new_keys:
-            if new_keys is None:
-                continue
-            with candidate_file(source, included.sub(lambda _: os.fsencode(new_keys), text)) as candidate:
-                if candidate is None:
-                    continue
-                result = check_reload(candidate, replaced=source, deadline=deadline)
-        if blocks(result):
-            return result
-    return ""
-
-
 def save(keys, before, content):
     try:
         with config_lock(LOCK_TIMEOUT):
@@ -132,7 +100,7 @@ def apply(keys, before, content):
     if digest(original) != before:
         return CHANGED
     try:
-        rejected = prevalidate(keys, content)
+        rejected = check_copies(keys, content)
     except OSError:
         return WRITE_FAILED  # not even the copies could be written
     if rejected:

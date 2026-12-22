@@ -45,16 +45,63 @@ def config_lines(text):
         yield pending
 
 
-def expand_config(text, source, keys_path):
+def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BYTES):
+    """`text` with its includes in place, and whether `keys_path` is one of them.
+
+    `limit` bounds the bytes of all the files together. With `partial`, what cannot be
+    followed (a dynamic include, a file that cannot be read or does not fit) is left out
+    and the rest is still expanded; without it, any of those raises.
+    """
     seen = {source.resolve()}
     keys_path = Path(os.path.abspath(keys_path)) if keys_path is not None else None
     keys_target = keys_path.resolve() if keys_path is not None else None
-    budget = MAX_CONFIG_BYTES - len(text.encode())
+    budget = limit - len(text.encode())
     managed = False
     variables = dict(os.environ)
+    failures = (OSError, ValueError, RuntimeError)
+
+    def named(expression, directory):
+        """The paths an include names, in order."""
+        # Shell commands in include expressions are never evaluated.
+        if "$(" in expression or "`" in expression:
+            raise ValueError("dynamic include")
+        for token in shlex.split(expression, comments=True):
+            token = re.sub(r"\${([A-Za-z_]\w*)}|\$([A-Za-z_]\w*)",
+                           lambda match: variables.get(match[1] or match[2], match[0]), token)
+            pattern = directory / os.path.expanduser(token)
+            matches = list(islice(glob.iglob(str(pattern)), MAX_CONFIG_FILES + 1))
+            if len(matches) > MAX_CONFIG_FILES and not partial:
+                raise ValueError("too many includes")
+            yield from sorted(map(Path, matches))
+
+    def load(candidate):
+        """(text, directory) of an included file, or None when there is nothing new to read."""
+        nonlocal budget, managed
+        if Path(os.path.abspath(candidate)) == keys_path:
+            managed = not candidate.is_symlink() and candidate.is_file()
+            return None
+        try:
+            candidate = candidate.resolve(strict=True)
+        except FileNotFoundError:
+            return None
+        if candidate == keys_target or candidate in seen:
+            return None
+        if len(seen) >= MAX_CONFIG_FILES:
+            raise ValueError("too many includes")
+        seen.add(candidate)
+        if not stat.S_ISREG(candidate.lstat().st_mode):
+            raise ValueError("include is not a regular file")
+        fd = os.open(candidate, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise ValueError("include is not a regular file")
+            data = handle.read(max(budget, 0) + 1)
+        if len(data) > budget:
+            raise ValueError("configuration too large")
+        budget -= len(data)
+        return data.decode(errors="replace" if partial else "strict"), candidate.parent
 
     def expand(content, directory):
-        nonlocal budget, managed
         for line in config_lines(content):
             directive = line.strip()
             setting = re.fullmatch(r"set\s+\$([\w-]+)\s+(.+)", directive)
@@ -63,46 +110,21 @@ def expand_config(text, source, keys_path):
             if not re.match(r"^include\s+", directive):
                 yield line
                 continue
-
-            # Shell commands in include expressions are never evaluated.
-            expression = directive.split(None, 1)[1]
-            if "$(" in expression or "`" in expression:
-                raise ValueError("dynamic include")
-            for token in shlex.split(expression, comments=True):
-                token = re.sub(r"\${([A-Za-z_]\w*)}|\$([A-Za-z_]\w*)",
-                               lambda match: variables.get(match[1] or match[2], match[0]), token)
-                pattern = directory / os.path.expanduser(token)
-                matches = list(islice(glob.iglob(str(pattern)), MAX_CONFIG_FILES + 1))
-                if len(matches) > MAX_CONFIG_FILES:
-                    raise ValueError("too many includes")
-                for candidate in sorted(map(Path, matches)):
-                    if Path(os.path.abspath(candidate)) == keys_path:
-                        managed = not candidate.is_symlink() and candidate.is_file()
-                        continue
+            try:
+                for candidate in named(directive.split(None, 1)[1], directory):
                     try:
-                        candidate = candidate.resolve(strict=True)
-                    except FileNotFoundError:
+                        found = load(candidate)
+                    except failures:
+                        if not partial:
+                            raise
                         continue
-                    if candidate == keys_target:
-                        continue
-                    if candidate in seen:
-                        continue
-                    if len(seen) >= MAX_CONFIG_FILES:
-                        raise ValueError("too many includes")
-                    seen.add(candidate)
-                    if not stat.S_ISREG(candidate.lstat().st_mode):
-                        raise ValueError("include is not a regular file")
-                    fd = os.open(candidate, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-                    with os.fdopen(fd, "rb") as handle:
-                        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                            raise ValueError("include is not a regular file")
-                        data = handle.read(budget + 1)
-                    budget -= len(data)
-                    if budget < 0:
-                        raise ValueError("configuration too large")
-                    yield from expand(data.decode(), candidate.parent)
+                    if found:
+                        yield from expand(*found)
+            except failures:
+                if not partial:
+                    raise
 
-    if budget < 0:
+    if budget < 0 and not partial:
         raise ValueError("configuration too large")
     config = "\n".join(expand(text, source.parent))
     return {"config": config, "managed": managed}

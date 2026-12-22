@@ -1413,6 +1413,7 @@ def parse_args():
     commands.add_parser("task-view", help=t("cli.task_view_help"))
     commands.add_parser("search", help=t("cli.search_help"))
     commands.add_parser("exe-saves-startup", help=t("cli.exe_saves_startup_help"))
+    commands.add_parser("display-rescue", help=t("cli.display_rescue_help"))
     icons = commands.add_parser("exe-icons", help=t("cli.exe_icons_help"))
     icons.add_argument(
         "directory", nargs="?", default=".", metavar=t("cli.directory_metavar"), help=t("cli.exe_icons_directory_help")
@@ -1505,6 +1506,11 @@ def execute(args, config_dir):
         script = ROOT / "shell/modules/startmenu/exe_saves.py"
         return subprocess.run(  # noqa: S603 - fixed bundled helper, without a shell
             [sys.executable, "-B", str(script), "startup"], check=False,
+        ).returncode
+    if args.action == "display-rescue":
+        script = ROOT / "shell/modules/display/display_cli.py"
+        return subprocess.run(  # noqa: S603 - fixed bundled helper, without a shell
+            [sys.executable, "-B", str(script), "rescue"], check=False,
         ).returncode
     if args.action == "module":
         if args.module_action == "validate":
