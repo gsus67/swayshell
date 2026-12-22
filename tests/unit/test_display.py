@@ -3,14 +3,18 @@
 import fcntl
 from importlib.util import module_from_spec, spec_from_file_location
 from io import StringIO
+import itertools
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -29,7 +33,8 @@ _SPEC.loader.exec_module(CLI)
 
 OUTPUTS = [
     {
-        "name": "eDP-1", "make": "BOE", "model": "0x0BCA", "active": True, "scale": 1.0,
+        "name": "eDP-1", "make": "BOE", "model": "0x0BCA", "serial": "0x00000000", "active": True, "scale": 1.0,
+        "rect": {"x": 0, "y": 0, "width": 1920, "height": 1080}, "transform": "normal",
         "current_mode": {"width": 1920, "height": 1080, "refresh": 60001},
         "modes": [
             {"width": 1920, "height": 1080, "refresh": 60001},
@@ -39,10 +44,15 @@ OUTPUTS = [
             {"width": 12, "height": 720, "refresh": 60000},
         ],
     },
-    {"name": "HDMI-A-1", "make": "Dell‮\n", "model": "U2720Q", "active": True, "scale": 1.5,
+    {"name": "HDMI-A-1", "make": "Dell‮\n", "model": "U2720Q", "serial": "AB\n12", "active": True,
+     "scale": 1.5, "rect": {"x": -1440, "y": 120, "width": 1440, "height": 2560}, "transform": "90",
      "current_mode": {"width": 3840, "height": 2160, "refresh": 0},
      "modes": [{"width": 3840, "height": 2160, "refresh": 0}]},
-    {"name": "DP-9", "make": "X", "model": "Y", "active": False, "modes": []},
+    # Salida apagada tal como la describe Sway: sin modo, escala ni giro, y con rect a cero.
+    {"name": "DP-9", "make": "X", "model": "Y", "serial": "Z1", "active": False, "non_desktop": False,
+     "rect": {"x": 0, "y": 0, "width": 0, "height": 0},
+     "modes": [{"width": 1920, "height": 1080, "refresh": 60000}]},
+    {"name": "HEADSET-1", "active": False, "non_desktop": True, "modes": []},
     {"name": "bad name;", "active": True, "modes": []},
 ]
 INPUTS = [
@@ -128,13 +138,29 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("startDetached", (ROOT / "shell/core/ScriptProcess.qml").read_text())
         self.assertIn("pendingMode !== null", re.search(r"property bool busy:.*", panel).group(0))
 
-    def test_reads_clear_errors_and_poll_while_open(self):
+    def test_reads_on_open_and_on_sway_events_without_polling(self):
         panel = (MODULE_DIR / "Panel.qml").read_text()
+        widget = (MODULE_DIR / "Widget.qml").read_text()
+        events = (ROOT / "shell/core/DisplayEvents.qml").read_text()
         self.assertIn("readonly property string error: writeError || readError", panel)
         self.assertRegex(panel, r'panel\.keyboard = result\.keyboard;\s*panel\.readError = "";')
-        self.assertRegex(panel, r"Timer \{\s*interval: 3000\s*repeat: true\s*running: !panel\.busy\s*"
-                                r"onTriggered: panel\.refresh\(\)")
         self.assertIn("Component.onCompleted: refresh()", panel)
+        self.assertRegex(panel, r"DisplayEvents \{\s*onChanged: panel\.refresh\(\)")
+        # El único temporizador del panel es la cuenta atrás de la reversión.
+        self.assertEqual(re.findall(r"Timer \{\s*id: (\w+)", panel), ["revertCountdown"])
+        self.assertEqual(panel.count("Timer {"), 1)
+        for forbidden in ("Timer", "ScriptProcess"):
+            self.assertNotIn(forbidden, widget)
+        self.assertNotIn("Timer", events)
+        self.assertIn('subscriptions: ["output", "input"]', events)
+        self.assertIn("DisplayEvents 1.0 DisplayEvents.qml",
+                      (ROOT / "shell/core/qmldir").read_text().splitlines())
+
+    def test_disabled_outputs_are_listed_without_mode_or_scale_controls(self):
+        panel = (MODULE_DIR / "Panel.qml").read_text()
+        self.assertIn('I18n.t("display.output_off")', panel)
+        self.assertEqual(panel.count("visible: entry.modelData.active\n"), 2)
+        self.assertIn("visible: !entry.modelData.active\n", panel)
 
 
 # Sustituye a display_cli.py: registra las escrituras y sigue el guion de cada caso.
@@ -147,6 +173,9 @@ behaviour = "ok"
 with (fixture / "lock").open("w") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     state = json.loads((fixture / "state.json").read_text())
+    if args == ["status"]:
+        with (fixture / "reads.log").open("a") as log:
+            log.write("status\\n")
     if args != ["status"]:
         with (fixture / "writes.log").open("a") as log:
             log.write(json.dumps(args) + "\\n")
@@ -158,7 +187,7 @@ with (fixture / "lock").open("w") as lock:
                     output["mode"] = args[2]
         (fixture / "state.json").write_text(json.dumps(state))
 if args == ["status"]:
-    print(json.dumps({"ok": True, "keyboard": None, "outputs": state["outputs"]}))
+    print(json.dumps({"ok": True, "keyboard": state.get("keyboard"), "outputs": state["outputs"]}))
 elif behaviour == "hang":
     time.sleep(5)
 elif behaviour == "kill":
@@ -179,6 +208,14 @@ import "modules/display" as Display
 ShellRoot {
     id: driver
     property var steps: JSON.parse(Quickshell.env("DISPLAY_STEPS"))
+    property int waited: 0
+    // Veces que se ha reasignado `outputs` desde el paso «ready».
+    property int changes: 0
+
+    Connections {
+        target: loader.item
+        function onOutputsChanged() { driver.changes += 1; }
+    }
 
     function writes(): int {
         const request = new XMLHttpRequest();
@@ -218,7 +255,16 @@ ShellRoot {
             if (verb === "idle" && (panel.busy || panel.outputs.length === 0)) return;
             if (verb === "confirm" && !panel.confirmingMode) return;
             if (verb === "writes" && driver.writes() < Number(value)) return;
-            if (verb === "change") panel.changeMode(panel.outputs[Number(value)]);
+            if (verb === "outputs" && panel.outputs.length < Number(value)) return;
+            if (verb === "layout" && panel.keyboard?.active !== value) return;
+            if (verb === "wait" && ++driver.waited < Number(value)) return;
+            driver.waited = 0;
+            if (verb === "ready") {
+                driver.changes = 0;
+                Quickshell.execDetached(["/usr/bin/touch", Quickshell.env("DISPLAY_FIXTURE") + "/ready"]);
+            }
+            else if (verb === "report") console.info("DISPLAY_CHANGES " + driver.changes);
+            else if (verb === "change") panel.changeMode(panel.outputs[Number(value)]);
             else if (verb === "retry") {
                 // Se mira en el mismo turno: una escritura rápida no puede ocultar la pregunta.
                 panel.changeMode(panel.outputs[Number(value)]);
@@ -235,6 +281,122 @@ ShellRoot {
 '''
 
 
+# Carga solo el widget, anota cada texto de ayuda y termina al ver la última distribución.
+WIDGET_DRIVER = '''
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/display" as Display
+
+ShellRoot {
+    Display.Widget {
+        id: widget
+        settings: ({})
+        services: ({})
+        screen: null
+        // El texto sin distribución no cuenta: también cambia al cargarse el catálogo.
+        onTooltipChanged: if (tooltip !== I18n.t("display.open_unread")) console.info("DISPLAY_TOOLTIP " + tooltip)
+    }
+
+    Timer {
+        interval: 40
+        repeat: true
+        running: true
+        onTriggered: {
+            if (widget.tooltip.indexOf("German") < 0) return;
+            console.info("DISPLAY_DONE");
+            Qt.quit();
+        }
+    }
+}
+'''
+
+# Códigos del protocolo i3-ipc: petición de suscripción y eventos de Sway.
+IPC_SUBSCRIBE = 2
+IPC_EVENT_OUTPUT = 0x80000001
+IPC_EVENT_INPUT = 0x80000015
+
+
+class FakeSwayIpc:
+    """Servidor i3-ipc mínimo: anota las suscripciones y deja al caso emitir eventos.
+
+    Como Sway, envía cada evento una sola vez a cada conexión suscrita. El caso actúa una
+    sola vez aunque la suscripción llegue repetida (por la misma conexión o por otra).
+    """
+
+    def __init__(self, path, react):
+        self.path = str(path)
+        self.subscriptions = []
+        self.requests = []  # (conexión, temas) de cada petición, para diagnosticar fallos
+        self.react = react
+        self._connections = itertools.count(1)
+        self._subscribers = {}  # conexión -> socket que pidió «input»
+        self._reacted = False
+        self._lock = threading.Lock()  # protege el estado anterior y no mezcla envíos
+        self.server = socket.socket(socket.AF_UNIX)
+        self.server.bind(self.path)
+        self.server.listen()
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def close(self):
+        try:
+            self.server.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self.server.close()
+
+    def _accept(self):
+        while True:
+            try:
+                client = self.server.accept()[0]
+            except OSError:
+                return
+            threading.Thread(target=self._serve, args=(client,), daemon=True).start()
+
+    @staticmethod
+    def _send(client, kind, data):
+        payload = json.dumps(data).encode()
+        client.sendall(struct.pack("=6sII", b"i3-ipc", len(payload), kind) + payload)
+
+    def _broadcast(self, event, data):
+        with self._lock:
+            for client in self._subscribers.values():
+                try:
+                    self._send(client, event, data)
+                except OSError:
+                    pass  # conexión ya cerrada: las demás reciben el evento igualmente
+
+    def _serve(self, client):
+        connection = next(self._connections)
+        try:
+            with client, client.makefile("rb") as reader:
+                while len(header := reader.read(14)) == 14:
+                    _, length, kind = struct.unpack("=6sII", header)
+                    payload = reader.read(length)
+                    if kind != IPC_SUBSCRIBE:
+                        with self._lock:
+                            self._send(client, kind, [])
+                        continue
+                    topics = json.loads(payload)
+                    with self._lock:
+                        self.requests.append((connection, topics))
+                        self.subscriptions.extend(topics)
+                        self._send(client, kind, {"success": True})
+                        # Quickshell puede abrir además su propia conexión (escritorios y
+                        # pantallas): el caso solo actúa para las del módulo, que piden «input».
+                        first = False
+                        if "input" in topics:
+                            self._subscribers[connection] = client
+                            first, self._reacted = not self._reacted, True
+                    if first:
+                        self.react(self._broadcast)
+        except OSError:
+            pass  # el shell ya terminó
+        finally:
+            with self._lock:
+                self._subscribers.pop(connection, None)
+
+
 @unittest.skipUnless(QS, "quickshell requerido para probar el comportamiento del panel")
 class PanelRestoreTests(unittest.TestCase):
     A = ["mode", "eDP-1", "a2"]
@@ -247,7 +409,7 @@ class PanelRestoreTests(unittest.TestCase):
     FAILED_REVERT = CHANGE + ["revert", "idle"]
     CHANGE_B = ["change:1", "confirm"]
 
-    def run_panel(self, plan, steps, count):
+    def run_panel(self, plan, steps, count, react=None, driver=DRIVER, view="Panel.qml"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shell = root / "shell"
@@ -256,16 +418,23 @@ class PanelRestoreTests(unittest.TestCase):
             for name in ("core", "ui"):
                 (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
-            (module / "Panel.qml").symlink_to(MODULE_DIR / "Panel.qml")
+            (module / view).symlink_to(MODULE_DIR / view)
             (module / "display_cli.py").write_text(FAKE_CLI, encoding="utf-8")
-            (shell / "shell.qml").write_text(DRIVER, encoding="utf-8")
-            outputs = [{"name": name, "make": "", "model": "", "scale": 1, "mode": modes[0], "modes": modes}
+            (shell / "shell.qml").write_text(driver, encoding="utf-8")
+            outputs = [{"name": name, "make": "", "model": "", "active": True, "scale": 1,
+                        "mode": modes[0], "modes": modes}
                        for name, modes in (("eDP-1", ["a1", "a2", "a3"]), ("HDMI-A-1", ["b1", "b2"]))]
             (root / "state.json").write_text(json.dumps({"plan": plan, "outputs": outputs}), encoding="utf-8")
             log = root / "writes.log"
             log.touch()
+            reads = root / "reads.log"
+            reads.touch()
+            # El socket siempre es el del caso: la prueba no puede hablar con un Sway real.
+            sway = FakeSwayIpc(root / "sway.sock", lambda emit: react(root, emit) if react else None)
+            self.addCleanup(sway.close)
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "XDG_RUNTIME_DIR": str(root), "XDG_CONFIG_HOME": str(root), "XDG_CACHE_HOME": str(root),
+                   "SWAYSOCK": sway.path, "I3SOCK": sway.path,
                    "DISPLAY_FIXTURE": str(root), "DISPLAY_STEPS": json.dumps(steps),
                    "QML_XHR_ALLOW_FILE_READ": "1"}
             env.pop("WAYLAND_DISPLAY", None)
@@ -285,7 +454,90 @@ class PanelRestoreTests(unittest.TestCase):
             # Espera a que el último sustituto suelte el directorio antes de borrarlo.
             with (root / "lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
+            self.reads = len(reads.read_text().splitlines())
+            self.subscriptions = sway.subscriptions
+            self.requests = sway.requests
             return [json.loads(line) for line in log.read_text().splitlines()], output
+
+    def test_reads_once_on_open_when_sway_announces_nothing(self):
+        # La respuesta a la suscripción llega por el mismo socket, pero no es un evento.
+        writes, _ = self.run_panel([], ["idle", "wait:25", "close"], 0)
+        self.assertEqual((writes, self.reads), ([], 1))
+        self.assertIn("output", self.subscriptions)
+
+    def announce(self, kind, change, update, until):
+        """Con el panel ya en reposo, cambia el estado y anuncia un evento.
+
+        Devuelve la salida del shell y las lecturas hechas antes del evento.
+        """
+        earlier = []
+
+        def react(root, emit):
+            deadline = time.monotonic() + 10
+            while not (root / "ready").exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            earlier.append(len((root / "reads.log").read_text().splitlines()))
+            with (root / "lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                state = json.loads((root / "state.json").read_text())
+                update(state)
+                (root / "state.json").write_text(json.dumps(state))
+            emit(kind, {"change": change})
+
+        steps = ["idle", "wait:25", "ready", until, "wait:25", "report", "close"]
+        writes, output = self.run_panel([], steps, 0, react=react)
+        self.assertEqual(writes, [])
+        return output, earlier
+
+    def test_output_and_input_events_refresh_the_open_panel(self):
+        added = {"name": "DP-2", "make": "", "model": "", "active": False, "scale": None,
+                 "mode": "", "modes": []}
+        for kind, change in ((IPC_EVENT_OUTPUT, "unspecified"), (IPC_EVENT_INPUT, "added")):
+            with self.subTest(change=change):
+                output, earlier = self.announce(
+                    kind, change, lambda state: state["outputs"].append(added), "outputs:3")
+                self.assertEqual((earlier, self.reads), ([1], 2), self.requests)
+                self.assertIn("DISPLAY_CHANGES 1\n", output)
+                self.assertNotIn("Unable to assign", output)
+
+    def test_event_without_output_changes_keeps_the_rows(self):
+        keyboard = {"layouts": ["Spanish", "German"], "active": "German", "index": 1}
+        output, earlier = self.announce(
+            IPC_EVENT_INPUT, "xkb_layout", lambda state: state.update(keyboard=keyboard), "layout:German")
+        self.assertEqual((earlier, self.reads), ([1], 2), self.requests)
+        # Reasignar `outputs` recrearía las filas y quitaría el foco.
+        self.assertIn("DISPLAY_CHANGES 0\n", output)
+
+    def test_widget_reads_nothing_and_shows_only_valid_layout_announcements(self):
+        events = (
+            ("xkb_layout", {}),
+            ("xkb_layout", {"xkb_active_layout_name": 42}),
+            ("xkb_keymap", {"xkb_active_layout_name": ["Listed"]}),
+            ("added", {"xkb_active_layout_name": "Added"}),
+            ("libinput_config", {"xkb_active_layout_name": "Libinput"}),
+            ("xkb_layout", {"xkb_active_layout_name": "L" * 100}),
+            ("xkb_layout", {"xkb_active_layout_name": "Spanish"}),
+            # Al cambiar el mapa de teclado Sway anuncia solo `xkb_keymap`.
+            ("xkb_keymap", {"xkb_active_layout_name": "Ger\u202eman"}),
+        )
+
+        def switch(root, emit):
+            # Margen para que una lectura al cargar, que no debe existir, quede registrada.
+            time.sleep(1.5)
+            for change, keyboard in events:
+                emit(IPC_EVENT_INPUT, {"change": change, "input": {"type": "keyboard", **keyboard}})
+                time.sleep(0.05)
+
+        writes, output = self.run_panel([], [], 0, react=switch, driver=WIDGET_DRIVER, view="Widget.qml")
+        self.assertEqual((writes, self.reads), ([], 0))
+        self.assertIn("input", self.subscriptions)
+        tooltips = [line.split("DISPLAY_TOOLTIP ", 1)[1] for line in output.splitlines()
+                    if "DISPLAY_TOOLTIP " in line]
+        self.assertEqual(len(tooltips), 3, tooltips)
+        self.assertIn("L" * 80, tooltips[0])
+        self.assertNotIn("L" * 81, tooltips[0])
+        self.assertIn("Spanish", tooltips[1])
+        self.assertIn("German", tooltips[2])
 
     def test_closing_restores_only_unconfirmed_modes(self):
         # nombre: (guion del CLI, pasos antes de cerrar, escrituras, restauraciones al cerrar)
@@ -349,9 +601,9 @@ class PanelRestoreTests(unittest.TestCase):
 
 
 class ParserTests(unittest.TestCase):
-    def test_outputs_keep_active_valid_entries_with_unique_modes(self):
+    def test_outputs_keep_valid_entries_with_unique_modes(self):
         outputs = CLI.parse_outputs(OUTPUTS)
-        self.assertEqual([o["name"] for o in outputs], ["eDP-1", "HDMI-A-1"])
+        self.assertEqual([o["name"] for o in outputs], ["eDP-1", "HDMI-A-1", "DP-9"])
         first = outputs[0]
         self.assertEqual(first["mode"], "1920x1080@60.001Hz")
         self.assertEqual(first["modes"], ["1920x1080@60.001Hz", "1920x1080@48Hz", "1280x720@60Hz"])
@@ -359,6 +611,30 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(outputs[1]["mode"], "3840x2160")
         self.assertEqual(outputs[1]["make"], "Dell")
         self.assertEqual(outputs[1]["scale"], 1.5)
+
+    def test_outputs_include_disabled_ones_with_position_rotation_and_identity(self):
+        outputs = CLI.parse_outputs(OUTPUTS)
+        self.assertEqual(outputs[1], {
+            "name": "HDMI-A-1", "make": "Dell", "model": "U2720Q", "serial": "AB12", "active": True,
+            "mode": "3840x2160", "scale": 1.5, "x": -1440, "y": 120, "transform": "90",
+            "modes": ["3840x2160"]})
+        self.assertEqual(outputs[2], {
+            "name": "DP-9", "make": "X", "model": "Y", "serial": "Z1", "active": False,
+            "mode": "", "scale": None, "x": None, "y": None, "transform": "",
+            "modes": ["1920x1080@60Hz"]})
+
+    def test_outputs_discard_untrusted_position_rotation_and_state(self):
+        for rect, transform in ((None, None), ("0,0", 90), ({"x": "1", "y": 0}, "90; reboot"),
+                                ({"x": 0, "y": True}, ["normal"]), ({"x": 10 ** 9, "y": 0}, {"a": 1}),
+                                ({"x": 1.5, "y": 0}, "Normal")):
+            with self.subTest(rect=rect, transform=transform):
+                output = CLI.parse_outputs([dict(OUTPUTS[0], rect=rect, transform=transform)])[0]
+                self.assertEqual((output["x"], output["y"], output["transform"]), (None, None, ""))
+        # Solo `true` enciende: una apagada lo descarta aunque vengan modo, escala, posición y giro.
+        off = CLI.parse_outputs([dict(OUTPUTS[0], active="yes")])[0]
+        self.assertEqual({key: off[key] for key in ("active", "mode", "scale", "x", "y", "transform")},
+                         {"active": False, "mode": "", "scale": None, "x": None, "y": None, "transform": ""})
+        self.assertEqual(CLI.parse_outputs([dict(OUTPUTS[0], serial=7)])[0]["serial"], "")
 
     def test_outputs_reject_non_list(self):
         with self.assertRaises(CLI.DisplayError) as caught:
@@ -385,7 +661,7 @@ class ValidationTests(unittest.TestCase):
         outputs = CLI.parse_outputs(OUTPUTS)
         self.assertEqual(CLI.validate_name("eDP-1", outputs)["name"], "eDP-1")
         with self.assertRaises(CLI.DisplayError) as caught:
-            CLI.validate_name("DP-9", outputs)
+            CLI.validate_name("DP-7", outputs)
         self.assertEqual(caught.exception.key, "display.error_unknown_output")
 
     def test_modes(self):
@@ -414,7 +690,7 @@ class CommandTests(unittest.TestCase):
         code, result = run_main(["status"], sway)
         self.assertEqual(code, 0)
         self.assertTrue(result["ok"])
-        self.assertEqual([o["name"] for o in result["outputs"]], ["eDP-1", "HDMI-A-1"])
+        self.assertEqual([o["name"] for o in result["outputs"]], ["eDP-1", "HDMI-A-1", "DP-9"])
         self.assertEqual(result["keyboard"]["active"], "Spanish")
         self.assertEqual(sway.commands, [])
 
@@ -439,7 +715,10 @@ class CommandTests(unittest.TestCase):
             (["mode", "eDP-1 reboot", "1280x720@60Hz"], "display.error_invalid_name"),
             (["mode", "eDP-1;reboot", "1280x720@60Hz"], "display.error_invalid_name"),
             (["scale", "$HOME", "1"], "display.error_invalid_name"),
-            (["mode", "DP-9", "1280x720@60Hz"], "display.error_unknown_output"),
+            # DP-9 está apagada: figura en la lista, pero no admite modo ni escala.
+            (["mode", "DP-9", "1920x1080@60Hz"], "display.error_unknown_output"),
+            (["scale", "DP-9", "1"], "display.error_unknown_output"),
+            (["mode", "HEADSET-1", "1920x1080@60Hz"], "display.error_unknown_output"),
             (["mode", "eDP-1", "1280x720@60"], "display.error_invalid_mode"),
             (["mode", "eDP-1", "1280x720"], "display.error_unknown_mode"),
             (["mode", "eDP-1", "1024x768@60Hz"], "display.error_unknown_mode"),
