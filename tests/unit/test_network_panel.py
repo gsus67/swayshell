@@ -911,9 +911,9 @@ class NetworkServiceTests(unittest.TestCase):
             environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                            "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
             environment.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
-                capture_output=True, text=True, timeout=10,
+                timeout=10,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
