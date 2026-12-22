@@ -181,17 +181,21 @@ class FirewallBridgeTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("firewall_cli", ROOT / "shell/core/firewall_cli.py")
         cli = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cli)
-        texts = json.loads((ROOT / "i18n/en.json").read_text())
         result = {"ok": True, "rulesLoaded": True, "rules": [
             {"kind": "rule", "target": "something else", "removable": False, "unrecognized": True},
         ]}
-        output = io.StringIO()
-        with patch.object(cli.os, "geteuid", return_value=1000), patch.object(cli.sys, "stdin"), \
-                patch.object(cli, "detect_binaries", return_value={}), \
-                patch.object(cli, "main", return_value=result), contextlib.redirect_stdout(output):
-            self.assertEqual(cli.terminal_main(["en", "status-auth"]), 0)
-        self.assertIn("something else · " + texts["firewall.unrecognized"], output.getvalue())
-        self.assertIn(texts["firewall.rules_incomplete"], output.getvalue())
+        for language in ("es", "en"):
+            with self.subTest(language=language):
+                texts = json.loads((ROOT / f"i18n/{language}.json").read_text())
+                output = io.StringIO()
+                with patch.object(cli.os, "geteuid", return_value=1000), patch.object(cli.sys, "stdin"), \
+                        patch.object(cli, "detect_binaries", return_value={}), \
+                        patch.object(cli, "main", return_value=result), contextlib.redirect_stdout(output):
+                    self.assertEqual(cli.terminal_main([language, "status-auth"]), 0)
+                self.assertIn("something else · " + texts["firewall.unrecognized"], output.getvalue())
+                self.assertIn(texts["firewall.rules_incomplete_terminal"], output.getvalue())
+                # The terminal has no such section; only the panel does.
+                self.assertNotIn(texts["firewall.advanced_rules"], output.getvalue())
 
     def test_firewall_view_translations_exist_in_both_languages(self):
         import re

@@ -74,7 +74,7 @@ def terminal_main(arguments):
                     t("firewall.unrecognized") if rule.get("unrecognized") else "",
                 ) if value))
             if any(rule.get("unrecognized") for rule in rules):
-                print(t("firewall.rules_incomplete"))
+                print(t("firewall.rules_incomplete_terminal"))
     return 0 if result.get("ok") else 1
 
 

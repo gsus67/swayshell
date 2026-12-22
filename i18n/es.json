@@ -1665,6 +1665,7 @@
   "firewall.read_only": "Solo lectura",
   "firewall.unrecognized": "No reconocida",
   "firewall.rules_incomplete": "Lista incompleta: hay entradas del cortafuegos que no se reconocen. Aparecen tal como se han leído en «Todas las reglas y detalles», en solo lectura.",
+  "firewall.rules_incomplete_terminal": "Lista incompleta: hay entradas del cortafuegos que no se reconocen. Aparecen arriba tal como se han leído, con la marca «No reconocida».",
   "firewall.dir_in": "Entrante",
   "firewall.dir_out": "Saliente",
   "firewall.dir_fwd": "Enrutado",

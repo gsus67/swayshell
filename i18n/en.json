@@ -1665,6 +1665,7 @@
   "firewall.read_only": "Read-only",
   "firewall.unrecognized": "Not recognized",
   "firewall.rules_incomplete": "Incomplete list: some firewall entries are not recognized. They appear as they were read in “All rules and details”, read-only.",
+  "firewall.rules_incomplete_terminal": "Incomplete list: some firewall entries are not recognized. They appear above as they were read, marked “Not recognized”.",
   "firewall.dir_in": "Incoming",
   "firewall.dir_out": "Outgoing",
   "firewall.dir_fwd": "Routed",

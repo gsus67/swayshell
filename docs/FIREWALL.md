@@ -27,14 +27,6 @@ nombres que imprime `firewall-cmd`. firewalld envía siempre `target`,
 no se da por buena y la lectura pasa a `firewall-cmd`. Las listas vacías no
 vienen en el diccionario, así que su ausencia significa que no hay entradas.
 
-### Entradas no reconocidas
-
-Leer y escribir se validan por separado. Un servicio o un puerto que la
-validación de escritura no acepta, y una línea de `ufw status` que no se
-entiende, se muestran tal como se han leído (sin caracteres de control), en solo
-lectura y con la marca «No reconocida». La lista se señala como incompleta en el
-panel y en el listado de la terminal.
-
 Antes de cada lectura o escritura dirigida a firewalld se consulta
 `org.freedesktop.DBus.NameHasOwner`, mediante Gio o gdbus. Esta consulta no
 activa servicios. Si el nombre no tiene dueño, se devuelve el estado inactivo
@@ -71,6 +63,14 @@ lateral; véase `docs/SELINUX.md`); `open firewall` la abre en esta página.
 
 Pruebas simuladas de ambos transportes, del respaldo y de equivalencia JSON:
 `python3 -m unittest discover -s tests/unit -p 'test_firewal*.py'`.
+
+### Entradas no reconocidas
+
+Leer y escribir se validan por separado. Un servicio o un puerto que la
+validación de escritura no acepta, y una línea de `ufw status` que no se
+entiende, se muestran tal como se han leído (sin caracteres de control y
+recortados a 2048 caracteres), en solo lectura y con la marca «No reconocida».
+La lista se señala como incompleta en el panel y en el listado de la terminal.
 
 ## Zona predeterminada y encendido de firewalld
 
