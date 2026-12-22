@@ -113,13 +113,15 @@ COMPONENT_MAX_LENGTH = 255
 COMPONENT_CHARACTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._@+-")
 DIGITS = frozenset("0123456789")
 PORT_MAX = 65535
-# The local port rules the interface hands back (see `decode_local_ports`): bounded text and count.
-# The text travels as one command-line argument, which Linux limits to 128 KiB.
+# The port rules the interface hands back, the local ones and, to add a port, those of the policy
+# (see `decode_local_ports`): bounded text and count. Each list travels as one command-line argument,
+# which Linux limits to 128 KiB.
 LOCAL_PORTS_ARGUMENT_LIMIT = 96 * 1024
 MAX_LOCAL_PORTS = 1024
-# The read-only lists (nothing is handed back to an action): the rules of `file_contexts.local`, the
-# ports of the whole policy, and the label of one path. Every count and length is bounded; what does
-# not fit is `selinux.output_too_large`, never a cut list.
+# The read-only lists: the rules of `file_contexts.local` (never handed back to an action), the ports
+# of the whole policy (the ones that share a port with a new one are handed back to add it) and the
+# label of one path. Every count and length is bounded; what does not fit of an answer is
+# `selinux.output_too_large`, never a cut list.
 MAX_FILE_RULES = 512
 FILE_RULE_PATTERN_MAX = 512
 CONTEXT_MAX_LENGTH = 256
@@ -637,7 +639,7 @@ def build_remove_port(protocol, port, binaries):
 
 
 def build_list_local_ports(binaries):
-    """`[pkexec, semanage, "port", "-l", "-C"]`: the only read that needs privileges. Pure.
+    """`[pkexec, semanage, "port", "-l", "-C"]`: the local port rules, a privileged read. Pure.
 
     The store of the policy (`/var/lib/selinux`) is only readable by root, so the local port rules
     cannot be listed as the user: this is an explicit action with its own Polkit confirmation.
@@ -667,11 +669,11 @@ def port_rule(selinux_type, protocol, port):
 
 
 def decode_local_ports(text):
-    """The list of (type, protocol, port) in the JSON text the interface got from `list_local_ports`.
+    """The list of (type, protocol, port) in a JSON list of port rules the interface hands back.
 
-    Pure. It is data the interface hands back to the bridge so the preflight can compare against it
-    without a second Polkit prompt; it only ever makes a change harder (a conflict, a missing
-    rule), never wider. Anything that is not exactly a list of `{type, protocol, port}` is
+    The rules are those it got from `list_local_ports` or `list_policy_ports`. Pure. It is data the
+    interface hands back to the bridge so the preflight can compare against it without another
+    Polkit prompt; it only ever makes a change harder (a conflict, a missing rule), never wider. Anything that is not exactly a list of `{type, protocol, port}` is
     `selinux.action_invalid`.
     """
     if not _text(text) or len(text) > LOCAL_PORTS_ARGUMENT_LIMIT:

@@ -14,7 +14,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   de la política (cada lectura pide autorización); para quitarla, las locales. Sin ellas el
   cambio se rechaza, también desde una sugerencia de Avisos. Se considera conflicto compartir
   un puerto con una regla local, repetir un puerto o rango de la política, o solaparse con una
-  regla suya de un tipo no genérico. Deshacer o reintentar pide cargar las listas de nuevo.
+  regla suya de un tipo no genérico. Las listas se descartan tras un resultado incierto, un
+  intento en la terminal o un cambio de puerto lanzado desde Avisos, y entonces deshacer o
+  reintentar pide cargarlas de nuevo. Quitar una regla descarta solo la de la política, que hay
+  que volver a cargar antes de añadir un puerto (también para deshacer esa baja).
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

@@ -4194,6 +4194,7 @@ PORT_CACHE_QML = """
 import QtQuick
 import Quickshell
 import qs.core
+import "core/SelinuxContexts.js" as Contexts
 
 ShellRoot {
     id: root
@@ -4272,8 +4273,22 @@ ShellRoot {
         finished(portFix, 0, JSON.stringify({ok: true, messageKey: "selinux.port_applied"}));
         check("list_dropped", !ctx.applying && !ctx.applyOk
             && ctx.applyMessageKey === "selinux.preflight.read_failed");
-        ctx.completeApply(0, 0, JSON.stringify({ok: true, messageKey: "selinux.ports_loaded", rules: rules}));
+        // The answer a list really gives: only the drop keeps it from being stored.
+        ctx.completeApply(0, 0, JSON.stringify({ok: true, messageKey: "", rules: rules}));
         check("late_list_ignored", ctx.localPorts === null);
+    }
+
+    function listingPolicy() {
+        ctx.lastRequest = {action: "list-policy-ports"};
+        ctx.applyOk = false;
+        ctx.applyMessageKey = "";
+        ctx.applyTimedOut = false;
+        ctx.applying = true;
+        finished(portFix, 0, JSON.stringify({ok: true, messageKey: "selinux.port_applied"}));
+        check("policy_list_dropped", !ctx.applying && !ctx.applyOk
+            && ctx.applyMessageKey === "selinux.preflight.read_failed");
+        ctx.completeApply(0, 0, JSON.stringify({ok: true, messageKey: "", rules: rules}));
+        check("late_policy_list_ignored", ctx.policyPorts === null && !ctx.policyPortsLoaded);
     }
 
     function loadedMessage() {
@@ -4284,33 +4299,46 @@ ShellRoot {
         check("loaded_message_gone", !ctx.applyOk && ctx.applyMessageKey === "");
     }
 
+    function loadedPolicyMessage() {
+        ctx.lastRequest = {action: "list-policy-ports"};
+        ctx.applyOk = true;
+        ctx.applyMessageKey = "selinux.policy_ports_loaded";
+        finished(portFix, 0, JSON.stringify({ok: true, messageKey: "selinux.port_applied"}));
+        check("loaded_policy_dropped", ctx.policyPorts === null && !ctx.policyPortsLoaded);
+        check("loaded_policy_message_gone", !ctx.applyOk && ctx.applyMessageKey === "");
+    }
+
     // A preview already answered holds the old rules: it goes, and is asked for again without them.
     function readyPreview() {
         const add = {action: "set-port", protocol: "tcp", port: "9090", type: "http_port_t"};
         const remove = {action: "remove-port", protocol: "tcp", port: "2222"};
         const other = {action: "remove-context", pattern: "/srv/web(/.*)?"};
-        const ready = request => {
+        // `previewed` has the shape of `rulesFor`; `sent` is what applying that preview passes.
+        const ready = (request, previewed, sent) => {
             ctx.clearPreview();
             ctx.localPorts = rules;
             ctx.policyPorts = rules;
             ctx.previewRequest = request;
             ctx.previewResult = {request: request, commands: ["semanage"], command: "semanage", revert: null,
-                                 rules: rules};
+                                 rules: previewed};
+            check("previewed_lists_" + request.action,
+                JSON.stringify(Contexts.cliArguments(request, ctx.previewResult.rules)) === JSON.stringify(sent));
             finished(portFix, 0, JSON.stringify({ok: true, messageKey: "selinux.port_applied"}));
         };
-        ready(add);
+        ready(add, {local: rules, policy: []}, ["tcp", "9090", "http_port_t", JSON.stringify(rules), "[]"]);
         check("add_needs_rules", ctx.previewResult === null && !ctx.previewLoading && ctx.previewFailed
             && ctx.previewMessageKey === "selinux.preflight.ports_not_loaded" && ctx.previewRequest === add);
-        ready(remove);
+        ready(remove, {local: rules}, ["tcp", "2222", JSON.stringify(rules)]);
         check("remove_needs_rules", ctx.previewResult === null && !ctx.previewLoading && ctx.previewFailed
             && ctx.previewMessageKey === "selinux.preflight.ports_not_loaded");
-        ready(other);
+        ready(other, null, ["/srv/web(/.*)?"]);
         check("other_preview_kept", ctx.previewResult !== null);
         ctx.clearPreview();
     }
 
     function run() {
-        for (const step of [previewing, outcomes, starting, listing, loadedMessage, readyPreview]) {
+        for (const step of [previewing, outcomes, starting, listing, listingPolicy, loadedMessage,
+                loadedPolicyMessage, readyPreview]) {
             try {
                 step();
             } catch (error) {

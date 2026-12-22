@@ -89,7 +89,7 @@ def _call_with_port_lists(function, arguments, options):
     start, names = PORT_LISTS_ACTIONS.get(arguments[0], (len(positional), ()))
     for name, text in zip(names, positional[start:]):
         keywords[name] = decode_local_ports(text)
-    return function(*positional[:start], *positional[start + len(names):], **keywords)
+    return function(*positional[:start], **keywords)
 
 
 def _context_arguments_fit(arguments):

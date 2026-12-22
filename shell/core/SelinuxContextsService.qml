@@ -37,8 +37,8 @@ Scope {
         "selinux.preflight.read_failed", "selinux.preflight.ports_not_loaded",
         "selinux.alerts_missing", "selinux.alerts_unreadable",
         "selinux.alert_not_applicable", "selinux.enforcing_unchanged", "selinux.mode_failed"]
-    // What a finished action answers with, per action. The read of the local rules has no key of its
-    // own: the interface says that they were loaded.
+    // What a finished action answers with, per action. The reads of the port rules have no key of
+    // their own: the interface says that they were loaded.
     readonly property var appliedKeys: ({
         "set-context": ["selinux.context_applied", "selinux.context_relabeled"],
         "remove-context": ["selinux.context_removed", "selinux.context_removed_relabeled"],
@@ -271,8 +271,8 @@ Scope {
                         previewMessageKey = errorKey(parsed.messageKey, "selinux.read_failed");
                         return;
                     }
-                    // The read of the local rules has one command and nothing to undo: its answer is
-                    // only `command`.
+                    // A read of port rules has one command and nothing to undo: its answer is only
+                    // `command`.
                     const reading = Contexts.isListing(previewRequest);
                     const commands = reading ? [parsed.command] : parsed.commands;
                     if (Contexts.commandsMatch(commands, previewRequest)

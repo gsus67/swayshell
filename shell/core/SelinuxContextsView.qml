@@ -1143,8 +1143,9 @@ Item {
             }
         }
 
-        // The ports of the whole policy, only shown. Reading them needs authorization like the local
-        // rules: the same explicit confirmation (the exact command on screen), never at startup.
+        // The ports of the whole policy: shown here and compared with every port that is added.
+        // Reading them needs authorization like the local rules: the same explicit confirmation (the
+        // exact command on screen), never at startup.
         SecurityCard {
             objectName: "selinuxCtxPolicyPortsCard"
             width: parent.width

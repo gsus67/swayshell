@@ -46,7 +46,7 @@ const typeRule = /^[A-Za-z][A-Za-z0-9_]{0,127}$/;
 // The seconds the helper allows a rule step (semanage) and a relabel step (restorecon).
 const ruleSeconds = 160;
 const relabelSeconds = 300;
-// The seconds the helper allows the read of the local port rules.
+// The seconds the helper allows the read of a list of port rules (local or policy).
 const loadSeconds = 75;
 
 function isText(value) {
@@ -306,7 +306,8 @@ function validRules(rules) {
 }
 
 // The ports of the whole policy (`list-policy-ports`): the same shape, but a type may own many
-// ports and the list only reads, so there is no dedupe and the limit is the policy's.
+// ports and the list is taken as the policy gives it, so there is no dedupe and the limit is the
+// policy's.
 function validPolicyRules(rules) {
     if (!Array.isArray(rules) || rules.length > maxPolicyPorts)
         return null;
