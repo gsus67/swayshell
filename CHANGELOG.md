@@ -9,6 +9,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Los cambios de anclados, recientes y «Más» se guardan en el orden en que se hacen
+  (#304).** Un cambio pedido justo al terminar de guardarse otro podía adelantarse al que ya
+  esperaba: por ejemplo, al abrir y cerrar «Más» seguido, podía quedar abierto.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con
