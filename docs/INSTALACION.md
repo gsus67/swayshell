@@ -86,22 +86,46 @@ corrupción; no autentica el release.
 
 ## Volver a un release anterior
 
+Este procedimiento solo sirve desde `v0.1.16`: los releases anteriores
+(`v0.1.0-beta.1` a `v0.1.15`) no tienen tarball ni `SHA256SUMS`.
+
 Si `swayshell-src` es el árbol extraído de un release (no contiene `.git`),
 repite la [instalación verificada](#instalación-verificada-firmas) con la
 etiqueta anterior.
 
-Si es una copia Git, el bootstrap no retrocede ni acepta `--release`. Primero
-aparta la copia, que se conserva con tus cambios locales, y después sigue la
-instalación verificada con la etiqueta anterior:
+Si es una copia Git, el bootstrap no retrocede ni acepta `--release`: hay que
+apartar la copia, que se conserva con tus cambios locales. Sustituye `vX.Y.Z` y
+ejecuta esto en una carpeta vacía. Primero descarga y comprueba el release; la
+copia solo se aparta si todo lo anterior termina bien, justo antes del
+bootstrap:
 
 ```sh
-mv -T ~/.local/share/swayshell-src ~/.local/share/swayshell-src.git-copy
+release=vX.Y.Z
+base=https://github.com/gsus67/swayshell/releases/download/$release
+curl --fail --location --proto '=https' --proto-redir '=https' -o "swayshell-$release.tar.gz" "$base/swayshell-$release.tar.gz" &&
+  curl --fail --location --proto '=https' --proto-redir '=https' -o SHA256SUMS "$base/SHA256SUMS" &&
+  sha256sum --check SHA256SUMS &&
+  tar --extract --gzip --file "swayshell-$release.tar.gz" &&
+  mv -T ~/.local/share/swayshell-src ~/.local/share/swayshell-src.git-copy &&
+  bash swayshell/scripts/bootstrap.sh --release "$release"
 ```
 
-Si el bootstrap falla antes de preparar el release, devuelve la copia a su ruta
-con `mv -T` en sentido contrario. El release instalado no se actualiza desde el
-menú. Para deshacer solo la última actualización hecha desde el menú sin dejar
-de usar Git, consulta la
+Si falla la descarga, la comprobación, la extracción o el propio `mv`, la copia
+sigue en su ruta. Si falla el bootstrap, devuélvela; cuando ya haya creado
+`swayshell-src` (por ejemplo, si falla el instalador), estas órdenes apartan
+antes ese árbol:
+
+```sh
+src=~/.local/share/swayshell-src
+[ ! -e "$src" ] || mv -T "$src" "$src.failed-release"
+[ -e "$src" ] || mv -T "$src.git-copy" "$src"
+```
+
+Si el instalador del release llegó a ejecutarse, ejecuta después
+`~/.local/share/swayshell-src/scripts/install.sh` desde la copia recuperada.
+
+El release instalado no se actualiza desde el menú. Para deshacer solo la última
+actualización hecha desde el menú sin dejar de usar Git, consulta la
 [Política de actualizaciones y rollback](ACTUALIZACIONES.md).
 
 ## Checksums y firmas de releases
