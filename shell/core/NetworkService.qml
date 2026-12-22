@@ -511,15 +511,21 @@ Scope {
             pendingGlobalDns = null;
             const failedHotspot = startingHotspot;
             startingHotspot = null;
-            if (kind === "status" || code === 8 || code === 127)
+            // Only these mean there is nothing to talk to (see joinErrorKey). Anything else
+            // is a one-off failure: what is already known stays until the next refresh.
+            const absent = code === 8 || code === 127;
+            if (absent)
                 resetUnavailable();
-            if (["ipv4After", "ipv4Reapply", "ipv4FallbackCheck", "ipv4Up"].includes(kind))
+            else if (kind === "status" && !available)
+                statusKey = "common.unknown";
+            if (["ipv4After", "ipv4Reapply","ipv4FallbackCheck", "ipv4Up"].includes(kind))
                 errorKey = "network.ipv4_reapply_failed";
             else if (!errorKey && kind.startsWith("ipv4"))
                 errorKey = "network.ipv4_save_failed";
             if (!errorKey)
-                errorKey = ["status", "radio", "devices", "profiles", "active", "networks"].includes(kind)
-                    ? "network.nmcli_unavailable" : "network.action_failed";
+                errorKey = absent ? "network.nmcli_unavailable"
+                    : ["status", "radio", "devices", "profiles", "active", "networks"].includes(kind)
+                    ? "network.read_failed" : "network.action_failed";
             if (kind === "hotspotActivate" && failedHotspot?.uuid && available)
                 start("hotspotCleanup", Model.hotspotStopArgs(failedHotspot.uuid));
             else if (["globalDnsStep", "ipv4After", "ipv4Reapply", "ipv4FallbackCheck", "ipv4Up"].includes(kind) && available) {

@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Red: una lectura fallida ya no dice que falta nmcli o NetworkManager (#272).** Si falla
+  una sola consulta, el panel avisa de que no se pudo leer el estado de la red, conserva lo
+  que ya sabía y lo vuelve a intentar en el siguiente refresco periódico. «nmcli o
+  NetworkManager no disponible» queda para cuando no hay nmcli o el servicio no está en
+  marcha, también si eso se descubre al leer las redes guardadas o los detalles, o al
+  cambiar Wi-Fi o un perfil.
+
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

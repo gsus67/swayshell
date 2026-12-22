@@ -1654,6 +1654,80 @@ class NetworkRunnerTests(unittest.TestCase):
         ], "pending": {"busy": True, "deadline": True}, "available": True, "busy": False, "signal": 80,
             "address": ["192.0.2.10/24"], "deadline": False})
 
+    # Replies that take a full refresh up to each of its reads.
+    READ_STEPS = {
+        "status": [],
+        "radio": ["connected\n"],
+        "devices": ["connected\n", "enabled\n"],
+        "profiles": ["connected\n", "enabled\n", "wlan0:wifi:connected:cafe\n"],
+        "ssids": ["connected\n", "enabled\n", "wlan0:wifi:connected:cafe\n",
+                  "cafe:aabbccdd-1111-2222-3333-444444444444:802-11-wireless\n"],
+        "active": ["connected\n", "enabled\n", "wlan0:wifi:connected:cafe\n", ""],
+        "networks": ["connected\n", "enabled\n", "wlan0:wifi:connected:cafe\n", "", ""],
+        "details": ["connected\n", "enabled\n", "wlan0:wifi:connected:cafe\n", "", "", ""],
+    }
+
+    def failed_read(self, kind, code):
+        replies = json.dumps(self.READ_STEPS[kind])
+        return self.scenario(f"""
+            refresh(false);
+            for (const data of {replies}) reply(0, data);
+            const step = task;
+            reply({code}, '');
+            result = {{step, errorKey, available, statusKey}};
+        """)
+
+    def test_a_single_failed_read_is_not_reported_as_a_missing_nmcli(self):
+        for kind in ("status", "radio", "devices", "profiles", "active", "networks"):
+            # Generic error, nmcli's own wait expiring and a crash.
+            for code in (1, 3, -1):
+                with self.subTest(kind=kind, code=code):
+                    result = self.failed_read(kind, code)
+                    self.assertEqual(result["step"], kind)
+                    self.assertEqual(result["errorKey"], "network.read_failed")
+                    self.assertEqual(result["available"], kind != "status")
+                    self.assertNotEqual(result["statusKey"], "network.unavailable")
+
+    def test_a_read_without_nmcli_or_networkmanager_reports_them_as_unavailable(self):
+        for kind in self.READ_STEPS:
+            for code in (8, 127):
+                with self.subTest(kind=kind, code=code):
+                    self.assertEqual(self.failed_read(kind, code), {
+                        "step": kind, "errorKey": "network.nmcli_unavailable",
+                        "available": False, "statusKey": "network.unavailable"})
+
+    def test_a_failed_status_read_keeps_what_was_already_known(self):
+        for end, error_key in [("reply(1, '');", "network.read_failed"),
+                               ("abort('network.timeout'); reply(-1, '');", "network.timeout"),
+                               ("abort('network.output_limit'); reply(-1, '');", "network.output_limit")]:
+            with self.subTest(error_key):
+                self.assertEqual(self.scenario("""
+                    available = true; wifiEnabled = true; statusKey = 'common.connected';
+                    devices = [{type: 'wifi'}]; networks = [{ssid: 'old'}];
+                    refresh(false);
+                """ + end + """
+                    result = {errorKey, available, wifiEnabled, statusKey, devices, networks, busy};
+                """), {"errorKey": error_key, "available": True, "wifiEnabled": True,
+                       "statusKey": "common.connected", "devices": [{"type": "wifi"}],
+                       "networks": [{"ssid": "old"}], "busy": False})
+
+    def test_a_failed_first_read_leaves_the_status_unknown_instead_of_checking(self):
+        self.assertEqual(self.scenario("""
+            statusKey = 'network.checking_manager';
+            refresh(false); reply(1, '');
+            result = {errorKey, available, statusKey};
+        """), {"errorKey": "network.read_failed", "available": False, "statusKey": "common.unknown"})
+
+    def test_an_action_without_networkmanager_reports_it_as_unavailable(self):
+        for code in (8, 127):
+            with self.subTest(code=code):
+                self.assertEqual(self.scenario(f"""
+                    available = true;
+                    setWifi(false); reply({code}, '');
+                    result = {{errorKey, available, statusKey}};
+                """), {"errorKey": "network.nmcli_unavailable", "available": False,
+                       "statusKey": "network.unavailable"})
+
     def test_busy_process_rejects_parallel_actions(self):
         self.assertEqual(self.scenario("""
             available = true;
@@ -2279,7 +2353,7 @@ class NetworkRunnerTests(unittest.TestCase):
         """)
         self.assertEqual(failed, {
             "task": "",
-            "errorKey": "network.action_failed",
+            "errorKey": "network.nmcli_unavailable",
             "busy": False,
             "pendingGlobalDns": None,
             "globalDnsAppliedEvents": [],

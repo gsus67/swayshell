@@ -761,6 +761,7 @@
   "network.no_wifi": "No Wi-Fi",
   "network.output_limit": "nmcli response too large",
   "network.preparing": "Connecting (prepare)",
+  "network.read_failed": "Could not read the network status. It will be tried again.",
   "network.refresh": "Scan for networks",
   "network.connect_profile": "Connect",
   "network.tab_wifi": "Wi-Fi",
