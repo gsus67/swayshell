@@ -3612,6 +3612,35 @@ ShellRoot {
         sel.applyAlertsParsed(page);
     }
 
+    function insideCard(id) {
+        for (let item = view.Window.activeFocusItem; item; item = item.parent) {
+            if (item.objectName === "selinuxAlert_" + id) return true;
+        }
+        return false;
+    }
+
+    // Alerts have no name: only their id tells the cards apart when they are built again.
+    function cardFocus() {
+        const second = named(view, "selinuxSuggestionCopy_1_0");
+        second.forceActiveFocus(Qt.TabFocusReason);
+        check("focus_armed", second.activeFocus && insideCard(1));
+        // Same alerts, other counts: a Repeater keeps its rows when an equal list is assigned.
+        sel.applyAlertsParsed(Object.assign({}, page, {
+            alerts: page.alerts.map(alert => Object.assign({}, alert, {count: alert.count + 1}))
+        }));
+        const rebuilt = named(view, "selinuxSuggestionCopy_1_0");
+        check("focus_rebuilt", rebuilt !== second && rebuilt.activeFocus);
+
+        named(view, "selinuxSuggestionCopy_0_1").forceActiveFocus(Qt.TabFocusReason);
+        check("focus_first_armed", insideCard(0));
+        view.query = "nginx";
+        check("focus_filtered", named(view, "selinuxAlert_0") === null && shown(view, "selinuxAlert_1")
+            && !insideCard(1));
+        view.query = "";
+        // The following steps read the page as it was.
+        sel.applyAlertsParsed(page);
+    }
+
     function usbPreview() {
         const back = {action: "set-boolean", name: "virt_use_usb", value: "off", scope: "permanent"};
         sel.actionPreviewRestart = false;
@@ -3728,8 +3757,8 @@ ShellRoot {
     }
 
     function run() {
-        for (const step of [nothingAtOpen, reading, missingAndError, list, fixing, undoing, retrying,
-                            portsAndMode, returning]) {
+        for (const step of [nothingAtOpen, reading, missingAndError, list, cardFocus, fixing, undoing,
+                            retrying, portsAndMode, returning]) {
             try {
                 step();
             } catch (error) {
@@ -5871,6 +5900,14 @@ class SecurityWindowSourceTests(unittest.TestCase):
         section = docs[docs.index("## Interfaz de contextos y puertos (PR 5b)"):]
         section = section.split("\n## ", 2)[0] if section.count("\n## ") else section
         self.assertLessEqual(max(len(line) for line in section.splitlines()), 90)
+
+    def test_the_unreleased_changes_have_no_entry_twice(self):
+        unreleased = self.read("CHANGELOG.md").split("\n## Sin publicar\n", 1)[1].split("\n## ", 1)[0]
+        # The same title under two issue numbers is still the same entry.
+        titles = [" ".join(re.sub(r",\s*refs\s+#\d+", "", title).split())
+                  for title in re.findall(r"^- \*\*(.+?)\*\*", unreleased, re.MULTILINE | re.DOTALL)]
+        self.assertTrue(titles)
+        self.assertEqual(sorted({title for title in titles if titles.count(title) > 1}), [])
 
 
 if __name__ == "__main__":

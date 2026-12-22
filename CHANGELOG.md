@@ -16,7 +16,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   porcentaje de batería, si está activado, se escribe en ese botón en una barra horizontal,
   salvo que la batería esté guardada en la flecha de la bandeja.
 
-- **SELinux: página «Avisos» en la ventana de Seguridad (PR 6c, refs #150).** Los avisos de
 - **SELinux: página «Avisos» en la ventana de Seguridad (PR 6c, refs #209).** Los avisos de
   denegaciones se leen solo tras confirmar los comandos exactos, y cancelar o cerrar la
   ventana detiene la lectura. Las sugerencias seguras se revisan y aplican, las avanzadas
