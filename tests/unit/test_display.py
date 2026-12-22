@@ -332,7 +332,7 @@ with (fixture / "lock").open("w") as lock:
             entries = [dict(entry, exact_scale=entry["scale"]) if "scale" in entry else entry
                        for entry in json.loads(args[1])]
         # «unrestored»: queda aplicado y el CLI no puede reponerlo.
-        if behaviour in ("ok", "warn", "unrestored"):
+        if behaviour in ("ok", "warn", "unrestored", "slow"):
             for output in state["outputs"]:
                 for entry in entries:
                     if output["name"] == entry["name"]:
@@ -350,6 +350,9 @@ elif behaviour == "fail":
 elif behaviour == "unrestored":
     print(json.dumps({"ok": False, "error": "display.error_restore"}))
     sys.exit(1)
+elif behaviour == "slow":
+    time.sleep(1)
+    print(json.dumps({"ok": True}))
 elif behaviour == "same":
     print(json.dumps({"ok": True, "unchanged": True}))
 elif behaviour == "warn":
@@ -480,13 +483,20 @@ ShellRoot {
                 find(panel, "displayConfirm").children[value === "cancel" ? 0 : 1].clicked();
             else if (verb === "focused") console.info("DISPLAY_FOCUS " + focus(panel));
             else if (verb === "keep") panel.keep();
-            else if (verb === "keepscrolled") {
-                // Se mira nada más conservar: cualquier salto de la vista ya se ha producido.
+            else if (verb === "scrolled") {
+                // Se mira nada más cerrar la pregunta: cualquier salto de la vista ya se ha producido.
                 const view = find(panel, "displayScroll");
                 view.contentY = 20;
-                panel.keep();
+                panel[value]();
                 console.info("DISPLAY_SCROLL " + view.contentY);
             }
+            else if (verb === "offset")
+                console.info("DISPLAY_SCROLL " + find(panel, "displayScroll").contentY);
+            else if (verb === "asking")
+                // Si hay una pregunta a la vista, y su texto.
+                console.info("DISPLAY_ASKING " + (find(panel, "displayConfirm") !== null) + " "
+                    + JSON.stringify(panel.question()));
+            else if (verb === "written") console.info("DISPLAY_WRITTEN " + driver.writes());
             else if (verb === "question")
                 console.info("DISPLAY_QUESTION " + find(panel, "displayConfirm").question);
             else if (verb === "revert") panel.revert();
@@ -919,11 +929,13 @@ class PanelRestoreTests(unittest.TestCase):
         self.assertEqual([line.split("DISPLAY_OFFERED ", 1)[1] for line in output.splitlines()
                           if "DISPLAY_OFFERED " in line], ["true false", "false true"])
 
-    def unplug_and_plug_again(self, writes_before_plugging, again=False, returns=None, then=None):
+    def unplug_and_plug_again(self, writes_before_plugging, again=False, returns=None, then=None,
+                              without_first=False):
         """Desconecta HDMI-A-1 tras «ready» y lo devuelve, como estaba, tras esas escrituras.
 
         Con `again`, tras un segundo «ready» lo vuelve a desconectar. `returns` cambia lo que trae al
-        volver y `then`, tras un segundo «ready», lo que tiene ya conectado.
+        volver y `then`, tras un segundo «ready», lo que tiene ya conectado; con `without_first`,
+        además, eDP-1 se desconecta a la vez.
         """
         def react(root, emit):
             def wait(condition):
@@ -952,7 +964,12 @@ class PanelRestoreTests(unittest.TestCase):
                 edit(lambda outputs: outputs.pop())
             if then is not None:
                 wait((root / "ready").exists)
-                edit(lambda outputs: outputs[-1].update(then))
+                def later(outputs):
+                    outputs[-1].update(then)
+                    if without_first:
+                        del outputs[0]
+
+                edit(later)
         return react
 
     def test_a_change_on_a_disconnected_output_is_undone_when_it_returns(self):
@@ -1076,11 +1093,76 @@ class PanelRestoreTests(unittest.TestCase):
             [], ["idle", "change:1", "confirm", "ready", "serial:otro", "expire", "writes:2", "idle"],
             self.unplugged_mode_writes()[:2], [], react=self.unplug_and_plug_again(1, returns={"serial": "otro"}))
 
+    def test_another_monitor_on_the_port_closes_its_question_without_saving(self):
+        monitor = {"serial": "otro", "mode": "b3", "modes": ["b1", "b3"]}
+        edp = applied({"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"})
+        turn = ["rotate", "HDMI-A-1", "90"]
+        # nombre: (cambio, su orden, respuesta que ya no puede contar)
+        cases = {
+            "kept": ("change:1", self.B, "keep"),
+            "canceled": ("change:1", self.B, "revert"),
+            "countdown run out": ("change:1", self.B, "expire"),
+            "layout": ("rotate:1", turn, "keep"),
+        }
+        for name, (step, write, answer) in cases.items():
+            with self.subTest(case=name):
+                # Solo se deshace lo de la otra pantalla: ni b1 para el monitor nuevo ni `save`.
+                output = self.check_writes(
+                    [], ["idle", step, "confirm", "ready", "serial:otro", "asking", answer, "writes:2",
+                         "wait:40", "idle"],
+                    [write, edp], [], react=self.unplug_and_plug_again(1, returns=monitor))
+                self.assertIn('DISPLAY_ASKING false ""', output)
+        with self.subTest(case="while the change is still running"):
+            output = self.check_writes(
+                ["slow"], ["idle", "change:1", "writes:1", "ready", "serial:otro", "wait:40", "asking",
+                           "writes:2", "idle"],
+                [self.B, edp], [], react=self.unplug_and_plug_again(1, returns=monitor))
+            self.assertIn('DISPLAY_ASKING false ""', output)
+        with self.subTest(case="keyboard on the question"):
+            output = self.check_writes(
+                [], ["idle", "press:displayScale/1", "confirm", "ready", "serial:otro", "writes:2", "idle",
+                     "wait:5", "focused"],
+                [["scale", "HDMI-A-1", "1.2"], edp], [], self.window_driver(),
+                react=self.unplug_and_plug_again(1, returns=monitor))
+            self.assertRegex(output, r"DISPLAY_FOCUS \S+ display\w+ true")
+
+    def test_closing_a_question_does_not_jump_back_to_a_warning_already_shown(self):
+        driver = DRIVER.replace("height: 600", "height: 200")
+        self.assertNotEqual(driver, DRIVER)
+        kept = ["scale", "eDP-1", "1.5"]
+        for answer, extra in (("keep", []), ("revert", [back({"scale": 1.2}, {})])):
+            with self.subTest(answer=answer):
+                output = self.check_writes(
+                    [], self.MODE_CHANGE_UNPLUGGED[:-1] + [
+                        "scrolled:keep", "idle", "scale", "writes:4", "confirm",
+                        "scrolled:" + answer, "wait:25", "idle", "offset"],
+                    self.unplugged_mode_writes() + [kept, *extra], [], driver,
+                    react=self.unplug_and_plug_again(3, returns={"modes": ["b2"]}))
+                lines = [line.split("DISPLAY_SCROLL ", 1)[1] for line in output.splitlines()
+                         if "DISPLAY_SCROLL " in line]
+                # El aviso nuevo sí sube la vista; el ya mostrado, no.
+                self.assertEqual(lines, ["0", "20", "20"])
+
+    def test_a_waiting_save_is_done_when_undoing_leaves_nothing_to_restore(self):
+        # La deuda que retenía el guardado desaparece durante la cuenta atrás de eDP-1, que además
+        # se desconecta: no hay orden de reposición que lance la lectura.
+        for answer in ("revert", "expire"):
+            with self.subTest(answer=answer):
+                # Antes de cerrar: al cerrar el panel el guardado pendiente se haría de todos modos.
+                output = self.check_writes(
+                    [], self.MODE_CHANGE_UNPLUGGED + [
+                        "idle", "scale", "writes:4", "confirm", "ready", "gone:1", "wait:5",
+                        answer, "wait:40", "written"],
+                    self.unplugged_mode_writes() + [["scale", "eDP-1", "1.5"], self.SAVE],
+                    [], react=self.unplug_and_plug_again(3, returns={"modes": ["b2"]},
+                                                         then={"serial": "otro"}, without_first=True))
+                self.assertIn("DISPLAY_WRITTEN 5\n", output)
+
     def test_keeping_the_screen_that_was_warned_about_does_not_move_the_view(self):
         driver = DRIVER.replace("height: 600", "height: 200")
         self.assertNotEqual(driver, DRIVER)
         output = self.check_writes(
-            [], self.MODE_CHANGE_UNPLUGGED + ["idle", "scale:1", "writes:4", "confirm", "keepscrolled",
+            [], self.MODE_CHANGE_UNPLUGGED + ["idle", "scale:1", "writes:4", "confirm", "scrolled:keep",
                                               "writes:5", "idle"],
             self.unplugged_mode_writes() + [["scale", "HDMI-A-1", "1.2"], self.SAVE], [], driver,
             react=self.unplug_and_plug_again(3, returns={"modes": ["b2"]}))

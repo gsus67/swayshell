@@ -20,9 +20,9 @@ Item {
     property bool stale: false
     // Lectura pedida mientras otra seguía en curso (podría ser anterior a la escritura).
     property bool recheck: false
-    // Cambio a la espera de confirmación: {name, control} y además `layout: true` en posición y
-    // giro, o {field: "mode"|"scale", value, previous} en modo y escala. `control` es el
-    // objectName de quien lo pidió.
+    // Cambio a la espera de confirmación: {name, make, model, serial, control} del monitor por el
+    // que se pregunta y además `layout: true` en posición y giro, o {field: "mode"|"scale", value,
+    // previous} en modo y escala. `control` es el objectName de quien lo pidió.
     property var pending: null
     // Lo último confirmado, mientras pueda no ser lo aplicado: [{name, make, model, serial, x, y,
     // transform}] de las pantallas encendidas, más `mode` y `scale` en las que se han cambiado, o
@@ -40,7 +40,7 @@ Item {
     readonly property var warned: pending === null ? held : null
     // Otra pantalla retiene el guardado: la pregunta no puede prometerlo.
     readonly property bool withheld: pending !== null
-        && owed.some(entry => entry.name !== pending.name && panel.lost(entry))
+        && owed.some(entry => !panel.sameMonitor(entry, pending) && panel.lost(entry))
     // Reintento pedido y aún sin releer: su botón sigue a la vista, y con él el foco.
     property bool retrying: false
     // Guardado en marcha: si el panel se cierra, hay que relanzarlo.
@@ -64,7 +64,19 @@ Item {
     // Los errores y avisos salen arriba del todo.
     onErrorChanged: if (error !== "" && pending === null) scroll.contentY = 0
     onNoticesChanged: if (notices.length > 0) scroll.contentY = 0
-    onWarnedChanged: if (warned !== null) scroll.contentY = 0
+
+    // El último modo perdido del que se ha avisado: al cerrarse una pregunta vuelve el mismo
+    // aviso, y eso no mueve la vista.
+    property string announced: ""
+    onHeldChanged: if (held === null) announced = ""
+    onWarnedChanged: {
+        if (warned === null)
+            return;
+        const warning = JSON.stringify([identity(warned), warned.mode]);
+        if (warning !== announced)
+            scroll.contentY = 0;
+        announced = warning;
+    }
 
     // Con el teclado, lo enfocado no puede quedar fuera de la vista.
     readonly property Item focusedItem: panel.Window.activeFocusItem
@@ -98,7 +110,7 @@ Item {
     function giveBackFocus(asked: var): void {
         for (let index = 0; index < rows.count; index++) {
             const row = rows.itemAt(index);
-            if (row?.modelData.name === asked.name)
+            if (row && sameMonitor(row.modelData, asked))
                 row.giveBackFocus(asked.control);
         }
     }
@@ -157,7 +169,9 @@ Item {
             && ["make", "model", "serial"].every(key => output[key] === saved[key]);
     }
 
-    // Otro monitor en el conector: lo confirmado y lo debido al anterior se descarta.
+    // Otro monitor en el conector: lo confirmado y lo debido al anterior se descarta, y si se
+    // preguntaba por él la pregunta se cierra sin guardar y se deshace lo demás. Con la orden aún
+    // en marcha no se puede deshacer nada: se cierra en la lectura que la sigue.
     function forget(): void {
         const replaced = saved => outputs.some(output => output.name === saved.name && !sameMonitor(output, saved));
         if (owed.some(replaced))
@@ -166,6 +180,8 @@ Item {
             const left = confirmed.filter(saved => !replaced(saved));
             confirmed = left.length > 0 ? left : null;
         }
+        if (pending !== null && !writer.running && replaced(pending))
+            revert();
     }
 
     // Posiciones y giros a la vista.
@@ -314,8 +330,8 @@ Item {
         entry[field] = field === "scale" ? output.exact_scale : output.mode;
         confirmed = next;
         const previous = field === "scale" ? Math.round(entry.scale * 100) / 100 : entry.mode;
-        pending = {name: output.name, control: field === "scale" ? "displayScale" : "displayMode",
-            field: field, value: value, previous: previous};
+        pending = Object.assign(identity(output), {control: field === "scale" ? "displayScale" : "displayMode",
+            field: field, value: value, previous: previous});
         apply(args);
     }
 
@@ -343,8 +359,8 @@ Item {
         if (busy || unsettled || (action === "rotate" && value === angle(output.transform)))
             return;
         confirmed = snapshot();
-        pending = {name: output.name, control: (action === "rotate" ? "displayAngle" : "displaySide") + value,
-            layout: true};
+        pending = Object.assign(identity(output), {
+            control: (action === "rotate" ? "displayAngle" : "displaySide") + value, layout: true});
         apply([action, output.name, value]);
     }
 
@@ -400,7 +416,7 @@ Item {
         confirmed = null;
         // Lo que se debía a la pantalla cambiada queda sustituido por lo que se acaba de conservar,
         // y la disposición nueva manda sobre los sitios que se debían a las demás.
-        const debts = JSON.parse(JSON.stringify(owed.filter(entry => entry.name !== asked.name)));
+        const debts = JSON.parse(JSON.stringify(owed.filter(entry => !sameMonitor(entry, asked))));
         for (const entry of debts) {
             delete entry.x;
             delete entry.y;
@@ -432,8 +448,12 @@ Item {
         defer();
         recall();
         const args = restoreArgs();
+        // Sin nada que reponer no hay orden que acabe releyendo: se relee aquí, para que un
+        // guardado que esperaba no se quede sin hacer.
         if (args !== null)
             apply(args);
+        else
+            refresh();
     }
 
     // La pregunta del cambio pendiente; sin prometer el guardado si otra pantalla lo retiene.
@@ -782,7 +802,7 @@ Item {
             Column {
                 id: entry
                 required property var modelData
-                readonly property bool asking: panel.confirming && panel.pending.name === modelData.name
+                readonly property bool asking: panel.confirming && panel.sameMonitor(modelData, panel.pending)
                 width: contents.width
                 spacing: Math.round(Theme.spacing / 4)
 

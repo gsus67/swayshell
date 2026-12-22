@@ -962,7 +962,7 @@ Cerrar el panel también lo reintenta. Un cambio que falla y que la CLI ya ha
 repuesto no se vuelve a deshacer.
 
 Si una pantalla se desconecta antes de deshacer su cambio, el panel recuerda lo
-que tenía y lo repone cuando vuelve. Si entretanto se confirma otro cambio, ya no
+que tenía y lo repone cuando vuelve a su conector. Si entretanto se confirma otro cambio, ya no
 repone su posición, porque manda la disposición nueva; lo demás lo repone antes de
 guardar, y si eso falla no guarda (`display.error_unreverted`): el guardado queda
 esperando y se hace cuando la reposición sale bien o ya no queda nada sin
@@ -970,9 +970,17 @@ deshacer. Si el panel se cierra entretanto, repone y guarda con `apply-save`, qu
 no guarda si la reposición falla. Lo pendiente se pierde si el panel se cierra con
 la pantalla todavía desconectada.
 
-Lo pendiente es del monitor (marca, modelo y número de serie), no del conector: si
-en el mismo conector aparece otro, se descarta. Dos monitores que anuncien esos tres
-datos iguales no se distinguen.
+Lo pendiente es de un monitor (marca, modelo y número de serie) en un conector: solo
+se repone si ese monitor está en ese mismo conector. Si aparece en otro no se le
+repone nada, y lo pendiente sigue esperando en el anterior. Si en ese conector
+aparece otro monitor, se descarta. Dos monitores que anuncien esos tres datos iguales
+no se distinguen.
+
+Si durante la confirmación aparece otro monitor en el conector de la pantalla por la
+que se pregunta, la pregunta se cierra sin guardar: al monitor nuevo no se le repone
+nada y las demás pantallas vuelven a las posiciones y giros anteriores. Si la orden
+del cambio aún se está ejecutando, la pregunta no llega a salir y eso se hace cuando
+termina.
 
 Si una pantalla vuelve sin anunciar el modo que hay que reponer, el panel repone lo
 demás, avisa y no guarda: su modo actual nadie lo ha confirmado. Se guarda cuando se
