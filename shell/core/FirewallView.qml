@@ -647,8 +647,11 @@ Item {
         }
 
         Flow {
+            objectName: "firewallTabs"
             width: parent.width
             spacing: Theme.menuRowSpacing
+            Accessible.role: Accessible.PageTabList
+            Accessible.name: I18n.t("firewall.tabs")
             Repeater {
                 model: ["rules", "zones", "connections", "logs"]
                 IconButton {

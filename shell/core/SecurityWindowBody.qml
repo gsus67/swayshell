@@ -380,6 +380,9 @@ FocusScope {
                     objectName: "securityTab_" + modelData.id
                     label: I18n.t(modelData.tabKey) + rootItem.entryCount(modelData.id)
                     highlighted: current
+                    checkable: true
+                    checked: current
+                    Accessible.role: Accessible.PageTab
                     // While the Firewall page is working the other sections wait.
                     interactive: current || !rootItem.controller.pageLocked
                     opacity: interactive ? 1 : Theme.disabledControlOpacity

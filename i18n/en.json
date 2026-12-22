@@ -1776,6 +1776,7 @@
   "firewall.summary_incoming": "Unauthorized incoming",
   "firewall.summary_outgoing": "Outgoing",
   "firewall.policy_unknown": "Policy not reported",
+  "firewall.tabs": "Firewall views",
   "firewall.tab_rules": "Rules",
   "firewall.tab_zones": "Zones",
   "firewall.tab_connections": "Connections",

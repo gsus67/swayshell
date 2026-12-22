@@ -1776,6 +1776,7 @@
   "firewall.summary_incoming": "Entrada no autorizada",
   "firewall.summary_outgoing": "Salida",
   "firewall.policy_unknown": "Política no informada",
+  "firewall.tabs": "Vistas del cortafuegos",
   "firewall.tab_rules": "Reglas",
   "firewall.tab_zones": "Zonas",
   "firewall.tab_connections": "Conexiones",

@@ -676,6 +676,11 @@ ShellRoot {
             check(tag + "_tab_labels", selinuxTab.label === I18n.t("security.nav_selinux")
                 && firewallTab.label === I18n.t("security.nav_firewall"));
             check(tag + "_no_sidebar_rows", !body.sidebarItem.visible);
+            for (const id of ["selinux", "booleans", "contexts", "alerts", "firewall"]) {
+                const tab = named(body, "securityTab_" + id);
+                check(tag + "_tab_a11y_" + id, tab.Accessible.role === Accessible.PageTab
+                    && tab.Accessible.checkable && tab.Accessible.checked === (win.page === id));
+            }
         }
     }
 
@@ -844,6 +849,9 @@ ShellRoot {
             && !body.contextsPage.visible && body.firewallPage.currentTab === 0 && body.firewallPage.editorOpen
             && body.firewallPage.addMode === 0 && body.firewallPage.portText === "2222"
             && body.firewallPage.protocol === "tcp");
+        const fwTabs = named(body, "firewallTabs");
+        check("firewall_tabs_named", fwTabs && fwTabs.Accessible.role === Accessible.PageTabList
+            && fwTabs.Accessible.name === I18n.t("firewall.tabs"));
         check("ctx_link_changes_nothing", !body.firewallPage.confirming && body.firewallPage.pendingConfirmation === null
             && fw.runCalls === 0 && !fw.busy && !ctx.applying && ctx.previewRequest === null
             && !body.contextsPage.confirming);
@@ -867,6 +875,8 @@ ShellRoot {
         check("tabs_stop", win.page === "firewall");
         named(body, "securityTab_selinux").clicked();
         check("tabs_click", win.page === "selinux");
+        check("tabs_click_announced", named(body, "securityTab_selinux").Accessible.checked
+            && !named(body, "securityTab_firewall").Accessible.checked);
 
         // 1 (view of the lock). A working firewall dims the other entries and keeps the page.
         win.page = "firewall";
@@ -5497,6 +5507,13 @@ ShellRoot {
     }
     function cancel() { press("common.cancel"); }
     function confirm() { press("common.confirm"); }
+    // As the Repeater does when it builds the list again: the whole card leaves the view.
+    function detachRow() {
+        let item = named("firewallRemoveRule");
+        while (item.modelData === undefined)
+            item = item.parent;
+        item.parent = null;
+    }
 
     property var seen: []
     property var steps: [
@@ -5527,7 +5544,12 @@ ShellRoot {
         () => remove(), () => ask(), () => confirm(),
         () => svc.finishUnchanged(),
         () => {},
-        () => { seen.push("unchanged=" + focused()); }
+        () => { seen.push("unchanged=" + focused()); },
+        // The row that asked is out of the view but not destroyed yet, as during a refresh: it is not
+        // given the keyboard. This stays last, the row does not come back.
+        () => remove(), () => ask(), () => { detachRow(); cancel(); },
+        () => {},
+        () => { seen.push("detached=" + focused()); }
     ]
     property int step: 0
 
@@ -5546,7 +5568,8 @@ ShellRoot {
     }
 }
 """, "FOCUS canceled=firewallRemoveRule | confirmed=firewallRemoveRule calls=1 | "
-     "refreshed=firewallReload | atonce=firewallReload | moved=elsewhere | unchanged=firewallRemoveRule")
+     "refreshed=firewallReload | atonce=firewallReload | moved=elsewhere | unchanged=firewallRemoveRule | "
+     "detached=firewallReload")
 
 
 class SecurityWindowSourceTests(unittest.TestCase):
@@ -6071,6 +6094,10 @@ class SecurityWindowSourceTests(unittest.TestCase):
             for lang in ("es", "en"):
                 self.assertTrue(json.loads(self.read(f"i18n/{lang}.json"))[f"firewall.{key}"].strip(), (lang, key))
         self.assertIn("Theme.plainText(policyRow.heading, 48)", names)  # incoming or outgoing
+        self.assertRegex(firewall, r'Accessible\.role: Accessible\.PageTabList\n'
+                                   r' +Accessible\.name: I18n\.t\("firewall\.tabs"\)')
+        for lang in ("es", "en"):
+            self.assertTrue(json.loads(self.read(f"i18n/{lang}.json"))["firewall.tabs"].strip(), lang)
 
     def test_the_titles_of_the_window_are_headings_and_are_not_cut(self):
         for name, marker in (("CommandConfirmationCard.qml", "component Heading: Text"),
