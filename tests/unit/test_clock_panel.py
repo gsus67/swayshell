@@ -255,6 +255,13 @@ ShellRoot {
         keys.keyClick(Qt.Key_Space);
         keys.wait(100);
         require(removers().length === 5, "desplegar");
+        // The keypad Enter acts on the header as Return does.
+        keys.keyClick(Qt.Key_Enter);
+        keys.wait(100);
+        require(removers().length === 2, "plegar con el Intro numérico: " + removers().length);
+        keys.keyClick(Qt.Key_Enter);
+        keys.wait(100);
+        require(removers().length === 5 && window.activeFocusItem === mail, "desplegar con el Intro numérico");
         keys.keyClick(Qt.Key_Tab);
         require(window.activeFocusItem === groupClear("Mail"), "Tab hasta borrar el grupo");
         keys.keyClick(Qt.Key_Tab);

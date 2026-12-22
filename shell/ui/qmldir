@@ -13,3 +13,4 @@ PlainToolTip 1.0 PlainToolTip.qml
 SecurityPage 1.0 SecurityPage.qml
 StableFlickable 1.0 StableFlickable.qml
 RefocusRepeater 1.0 RefocusRepeater.qml
+WifiJoinForm 1.0 WifiJoinForm.qml

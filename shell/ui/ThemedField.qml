@@ -7,6 +7,8 @@ Rectangle {
 
     property string text: ""
     property string placeholder: ""
+    // What screen readers add to the name, such as the error that concerns this field.
+    property string description: ""
     property bool invalid: false
     property bool password: false
     property bool revealed: false
@@ -40,7 +42,10 @@ Rectangle {
         clip: true
         maximumLength: field.maximumLength
         text: field.text
+        // A field is reached with Tab, not only with the pointer.
+        activeFocusOnTab: true
         Accessible.name: Theme.plainText(field.placeholder, 64)
+        Accessible.description: field.description
         echoMode: field.password && !field.revealed ? TextInput.Password : TextInput.Normal
         selectByMouse: !field.password
         inputMethodHints: field.password

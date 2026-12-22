@@ -934,6 +934,16 @@ ShellRoot {
         function refresh(scan) { root.record("refresh:" + scan); }
         function connectProfile(uuid) { root.record("connect:" + uuid); }
         function wifiSignalIcon(signal) { return "S"; }
+        property string errorKey: ""
+        property string joiningSsid: ""
+        signal joinFinished(string ssid, bool ok, string key)
+        // As the service does: the message of the last join, until the error changes.
+        property string joinFailureKey: ""
+        onErrorKeyChanged: joinFailureKey = ""
+        onJoinFinished: (ssid, ok, key) => joinFailureKey = key
+        function joinSupported(ssid, security) { return security === "" || security === "WPA2"; }
+        function joinReady(ssid, security, password) { return security === "" ? password === "" : password.length >= 8; }
+        function joinNetwork(ssid, security, password) { root.record("join:" + ssid); joiningSsid = ssid; return true; }
     }
     QtObject {
         id: bluetooth
@@ -1123,12 +1133,14 @@ ShellRoot {
     function checkLists() {
         network.networks = [
             {ssid: "Casa", signal: 80, secured: true, active: true},
-            {ssid: "Vecino", signal: 60, secured: true, active: false},
+            {ssid: "Vecino", signal: 60, secured: true, active: false, security: "WPA2 802.1X"},
             {ssid: "Cafe", signal: 50, secured: false, active: false},
-            {ssid: "Hotel", signal: 40, secured: false, active: false},
+            {ssid: "Hotel", signal: 40, secured: true, active: false, security: "WPA2"},
             {ssid: "Bar", signal: 30, secured: false, active: false},
         ];
-        network.wifiProfiles = [{name: "Casa", uuid: "u-casa"}, {name: "Cafe", uuid: "u-cafe"}];
+        // A saved profile is recognised by its network name, whatever the profile is called.
+        network.wifiProfiles = [{name: "Casa", ssid: "Casa", uuid: "u-casa"},
+            {name: "Office", ssid: "Cafe", uuid: "u-cafe"}];
         bluetooth.devices = [
             {name: "Auriculares", address: "AA", connected: true},
             {name: "Raton", address: "BB", connected: false},
@@ -1143,19 +1155,27 @@ ShellRoot {
 
         const rows = findAll(wifiList, "wifiNetwork");
         require(rows.length === 5 && rows[0].label === "Casa" && rows[1].label === "Vecino", "filas Wi-Fi: " + rows.length);
-        // Only a saved profile that is not already active can be joined.
-        require(!rows[0].joinable && !rows[1].joinable && rows[2].joinable && !rows[3].joinable, "filas unibles");
-        // The «Connected» line takes the taller row; the others keep their own height.
-        require(rows[0].height === Theme.menuDetailHeight && rows[1].height === rows[1].implicitHeight
-            && rows[0].height > rows[1].height, "alto de las filas Wi-Fi: " + rows[0].height + " " + rows[1].height);
+        // A saved profile that is not active, or a new open or WPA personal network, can be joined.
+        require(!rows[0].joinable && !rows[1].joinable && rows[2].joinable && rows[3].joinable
+            && !rows[4].joinable, "filas unibles");
+        // The «Connected» line and the reason a network is not supported take the taller row; the others
+        // keep their own height.
+        require(rows[0].height === Theme.menuDetailHeight && rows[1].height === Theme.menuDetailHeight
+            && rows[2].height === rows[2].implicitHeight && rows[0].height > rows[2].height,
+            "alto de las filas Wi-Fi: " + rows[0].height + " " + rows[1].height + " " + rows[2].height);
+        require(rows[1].contextLabel === I18n.t("network.join_unsupported")
+            && rows[1].Accessible.description === I18n.t("network.join_unsupported")
+            && rows[0].Accessible.description === I18n.t("common.connected")
+            && rows[2].Accessible.description === "", "motivo de las filas Wi-Fi: " + rows[1].Accessible.description);
         // Only a row that can be joined is announced as a button.
         require(rows[2].Accessible.role === Accessible.Button && rows[1].Accessible.role === Accessible.StaticText
             && rows[0].Accessible.role === Accessible.StaticText, "rol de las filas Wi-Fi");
         const before = calls.length;
         rows[0].connect();
         rows[1].connect();
-        rows[3].connect();
-        require(calls.length === before, "conecta sin perfil guardado o ya activa: " + calls);
+        rows[4].connect();
+        require(calls.length === before, "conecta sin perfil compatible o ya activa: " + calls);
+        checkJoinForm(rows[3]);
         rows[2].connect();
         require(calls.length === before + 1 && calls[before] === "connect:u-cafe", "conexión al perfil: " + calls);
         find(panel.item, "wifiRefresh").clicked();
@@ -1180,6 +1200,92 @@ ShellRoot {
             "dispositivo ocupado actúa: " + calls);
         bluetooth.busy = false;
         checkRevealStaysInside();
+        checkJoinNoticeWithoutWifi();
+    }
+    // NetworkManager goes away during a join: the form leaves with the list and the reason stays in view,
+    // although any other error of an unavailable network keeps quiet.
+    function checkJoinNoticeWithoutWifi() {
+        const joinNotice = find(panel.item, "quickJoinError");
+        const notice = find(panel.item, "quickMessage");
+        for (const [key, ok] of [["network.nmcli_unavailable", false], ["network.nmcli_unavailable", true],
+                ["network.output_limit", false]]) {
+            findAll(find(panel.item, "wifiList"), "wifiNetwork")[3].connect();
+            const field = find(panel.item, "wifiJoinPassword");
+            require(field.visible, "formulario cerrado");
+            root.hasNetwork = false;
+            network.errorKey = "";
+            network.error = "gone";
+            network.errorKey = key;
+            require(!joinNotice.visible && notice.message === "", "aviso sin red ni alta: " + joinNotice.text);
+            network.joinFinished("Hotel", ok, key);
+            require(!field.visible && joinNotice.visible && joinNotice.text === "gone" && notice.message === "",
+                "el fallo del alta se pierde sin Wi-Fi: " + joinNotice.text + " / " + notice.message);
+            root.hasNetwork = true;
+            require(joinNotice.visible && joinNotice.text === "gone" && notice.message === "",
+                "aviso del alta al volver la red: " + joinNotice.text + " / " + notice.message);
+        }
+        network.error = "";
+        network.errorKey = "";
+        require(!joinNotice.visible, "el aviso no se retira con el error");
+    }
+    // A new network asks for its password under the list; Escape gives the keyboard back to its row.
+    function checkJoinForm(row) {
+        const before = calls.length;
+        const field = find(panel.item, "wifiJoinPassword");
+        require(!field.visible, "formulario abierto sin pedirlo");
+        row.forceActiveFocus();
+        keys.keyClick(Qt.Key_Return);
+        require(field.visible && field.textInput.activeFocus && calls.length === before, "no pide la contraseña");
+        for (let index = 0; index < 8; index++)
+            keys.keyClick(Qt.Key_A);
+        network.errorKey = "network.join_wrong_password";
+        network.joinFinished("Hotel", false, network.errorKey);
+        const notice = find(panel.item, "quickMessage");
+        network.error = "x";
+        require(notice.message === "", "error duplicado: " + notice.message);
+        keys.keyClick(Qt.Key_Escape);
+        require(!field.visible && row.activeFocus && calls.length === before, "Escape no vuelve a la fila");
+        const joinNotice = find(panel.item, "quickJoinError");
+        require(joinNotice.visible && joinNotice.text === "x" && notice.message === "",
+            "el error de la unión se pierde sin formulario: " + joinNotice.text + " / " + notice.message);
+        network.errorKey = "network.other";
+        require(!joinNotice.visible && notice.message === I18n.t("quicksettings.wifi_error"),
+            "otro error sin aviso genérico: " + notice.message);
+        network.error = "";
+        network.errorKey = "";
+        // Connected but not saved: the form stays with what it has to say and nothing left to send.
+        row.connect();
+        for (let index = 0; index < 8; index++)
+            keys.keyClick(Qt.Key_A);
+        network.errorKey = "network.join_autoconnect_failed";
+        network.error = I18n.t(network.errorKey);
+        network.joinFinished("Hotel", true, network.errorKey);
+        const status = find(panel.item, "wifiJoinStatus");
+        const close = find(panel.item, "wifiJoinCancel");
+        require(status.visible && status.text === network.error && !field.visible && close.activeFocus
+            && !find(panel.item, "wifiJoinConnect").visible, "aviso de perfil temporal: " + status.text);
+        require(notice.message === "" && !joinNotice.visible, "aviso duplicado: " + notice.message);
+        keys.keyClick(Qt.Key_Return);
+        require(!status.visible && row.activeFocus, "Cerrar no vuelve a la fila");
+        require(joinNotice.text === network.error && notice.message === "", "el aviso se pierde al cerrar");
+        network.error = "";
+        network.errorKey = "";
+        row.connect();
+        for (let index = 0; index < 8; index++)
+            keys.keyClick(Qt.Key_A);
+        keys.keyClick(Qt.Key_Return);
+        require(calls.length === before + 1 && calls[before] === "join:Hotel", "no conecta la red nueva: " + calls);
+        require(row.contextLabel === I18n.t("network.join_connecting")
+            && row.Accessible.description === I18n.t("network.join_connecting"), "sin aviso de conexión");
+        keys.keyClick(Qt.Key_Escape);
+        network.joiningSsid = "";
+        calls.splice(before, 1);
+        // The later checks start from unscrolled lists.
+        panel.item.forceActiveFocus();
+        let outer = find(panel.item, "wifiScroll");
+        outer.contentY = 0;
+        for (outer = outer.parent; outer.contentY === undefined; outer = outer.parent) {}
+        outer.contentY = 0;
     }
     // The panel only scrolls what it owns: a control outside its contents, in a Flickable of its own, is left alone.
     function checkRevealStaysInside() {
@@ -1211,9 +1317,15 @@ ShellRoot {
     }
     // The lists stay short and scroll, so the sliders below them remain in view.
     function checkListHeights() {
-        for (const name of ["wifiScroll", "bluetoothScroll"]) {
+        // Wi-Fi may pass the usual limit only by what its first three rows need.
+        const wifiScroll = find(panel.item, "wifiScroll");
+        relayout(wifiScroll);
+        const third = findAll(wifiScroll, "wifiNetwork")[2];
+        const limits = {wifiScroll: Math.max(panel.item.listMaxHeight, third.y + third.height),
+            bluetoothScroll: panel.item.listMaxHeight};
+        for (const name in limits) {
             const scroll = find(panel.item, name);
-            require(scroll.height <= panel.item.listMaxHeight, name + " alto: " + scroll.height);
+            require(scroll.height <= limits[name], name + " alto: " + scroll.height);
         }
         // The first three rows show whole, with the taller row of a connected network or device first and
         // without it: the gaps between the rows count too, or the third one is cut by what they add up to.
@@ -1239,8 +1351,8 @@ ShellRoot {
     // `where` names the theme in the messages. The Wi-Fi and Bluetooth lists go through the same checks
     // in every theme, so the tiled and the classic phases both call this.
     function checkListFocusScroll(where) {
-        if (!network.wifiProfiles.some(profile => profile.name === "Bar"))
-            network.wifiProfiles = [...network.wifiProfiles, {name: "Bar", uuid: "u-bar"}];
+        if (!network.wifiProfiles.some(profile => profile.ssid === "Bar"))
+            network.wifiProfiles = [...network.wifiProfiles, {name: "Bar", ssid: "Bar", uuid: "u-bar"}];
         const wifiRow = findAll(find(panel.item, "wifiList"), "wifiNetwork")[4];
         const deviceRow = findAll(find(panel.item, "bluetoothList"), "bluetoothDevice")[3];
         require(wifiRow.label === "Bar" && wifiRow.joinable && wifiRow.activeFocusOnTab, "fila Wi-Fi enfocable " + where);
