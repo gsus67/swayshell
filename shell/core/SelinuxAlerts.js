@@ -77,7 +77,8 @@ function suggestionOf(entry) {
         fields: fields,
         normalizations: entry.normalizations.slice(),
         reason: rejected ? rejectedReason : entry.reason,
-        original: entry.original
+        original: entry.original,
+        copyable: entry.copyable === true
     };
 }
 

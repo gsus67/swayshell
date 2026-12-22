@@ -719,8 +719,10 @@ de `selinux.py` (`validate_boolean`, `validate_relabel`, `validate_file_context`
   Unicode), así que pasa a `advanced`.
 - Una línea terminada en barra invertida se une con la siguiente. Después de `Do`, una
   orden sin prefijo se reconoce por el programa o por su forma, aunque no sea aplicable.
-- `adapt_suggestion(line)` → `{kind, fields, normalizations, reason, original}`; en una
-  sugerencia `safe`, la operación va en `fields["operation"]`.
+- `adapt_suggestion(line)` → `{kind, fields, normalizations, reason, original, copyable}`; en
+  una sugerencia `safe`, la operación va en `fields["operation"]`. `copyable` es `false` si
+  `original` puede no ser la orden tal como llegó: caracteres quitados o marcados, texto
+  recortado o líneas unidas por una barra invertida.
 - `classify_alert_suggestions(alert, validators=None)` aplica el adaptador a cada
   sugerencia y pasa las seguras por los validadores. `validators` es un diccionario
   `{"known_names": [...]}` con los booleanos conocidos (ver `read_booleans`); sin él, un
@@ -839,7 +841,8 @@ cuántos hay.
   coincidencias se muestra el término buscado y «Limpiar filtro».
 - Un aviso sin proceso o sin destino conocidos lleva un título alternativo.
 - Una sugerencia segura se aplica con «Revisar y aplicar…», tras ver los comandos exactos.
-  Una avanzada es de solo lectura, con «Copiar comando». Una descartada no se muestra.
+  Una avanzada es de solo lectura, con «Copiar comando» solo si el texto mostrado es la
+  orden tal como llegó (si no, lo dice una nota). Una descartada no se muestra.
 - El texto de `sealert` se pinta siempre como texto plano.
 - Tras aplicar, la tarjeta de resultado ofrece deshacer o reintentar cuando el servicio lo
   permite, cada uno con su propia confirmación. Deshacer una regla de puerto pide leer

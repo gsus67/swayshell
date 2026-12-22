@@ -49,6 +49,9 @@ Scope {
             }
         }
         onExited: (exitCode, exitStatus) => {
+            // 125: cancelled at the prompt (CANCELLED in terminal_prompt.py). Nothing changed.
+            if (exitCode === 125 && exitStatus === 0)
+                return;
             if (exitCode !== 0 || exitStatus !== 0)
                 root.failed = true;
             else if (root.selinux)

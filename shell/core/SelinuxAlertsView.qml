@@ -772,6 +772,8 @@ Item {
                             readonly property bool safe: entry.kind === "safe"
                             readonly property string key: alertCard.modelData.id + "_" + modelData.index
                             readonly property string original: Theme.plainText(entry.original, 4096)
+                            // Copying a cleaned or cut text would give a command that is not the one sealert wrote.
+                            readonly property bool copyable: entry.copyable && original === entry.original
                             readonly property bool detailsOpen: view.openDetails[key] === true
 
                             objectName: "selinuxSuggestion_" + key
@@ -797,6 +799,11 @@ Item {
                                 objectName: "selinuxSuggestionReason"
                                 visible: !suggestion.safe && Boolean(suggestion.entry.reason)
                                 text: visible ? I18n.t(suggestion.entry.reason) : ""
+                            }
+                            Note {
+                                objectName: "selinuxSuggestionNotCopyable"
+                                visible: !suggestion.safe && suggestion.original !== "" && !suggestion.copyable
+                                text: I18n.t("selinux.alerts_copy_altered")
                             }
                             Quoted {
                                 objectName: "selinuxSuggestionDetailsBox"
@@ -829,7 +836,7 @@ Item {
                                 }
                                 ActionButton {
                                     objectName: "selinuxSuggestionCopy_" + suggestion.key
-                                    visible: !suggestion.safe && suggestion.original !== ""
+                                    visible: !suggestion.safe && suggestion.original !== "" && suggestion.copyable
                                     label: I18n.t("selinux.alerts_copy")
                                     onClicked: Clipboard.copy(suggestion.original)
                                 }

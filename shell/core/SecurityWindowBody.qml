@@ -434,15 +434,16 @@ FocusScope {
                     visible: rootItem.controller.page === "selinux"
                     selinux: rootItem.controller.selinux
                     onBooleansRequested: rootItem.chooseEntry("booleans")
-                    // Same scroll contract as the booleans page.
+                    // Same scroll contract as the alerts page: once the change starts, what shows it is
+                    // at the top.
                     onConfirmingChanged: {
                         if (confirming) {
                             rootItem.scrollBeforeConfirmation = scroller.contentY;
                             scroller.contentY = 0;
                         }
                     }
-                    onConfirmationClosed: {
-                        if (rootItem.scrollBeforeConfirmation >= 0 && rootItem.controller.page === "selinux")
+                    onConfirmationClosed: started => {
+                        if (!started && rootItem.scrollBeforeConfirmation >= 0 && rootItem.controller.page === "selinux")
                             scroller.contentY = Math.min(rootItem.scrollBeforeConfirmation, rootItem.maxScroll());
                         rootItem.scrollBeforeConfirmation = -1;
                     }

@@ -2009,6 +2009,7 @@
   "selinux.alerts_do_port": "Allow port {port}/{protocol} with the type {type}.",
   "selinux.alerts_review": "Review and apply…",
   "selinux.alerts_copy": "Copy command",
+  "selinux.alerts_copy_altered": "Copying is not offered: the text shown may differ from the original command.",
   "security.nav_firewall": "Firewall",
   "security.nav_firewall_group": "Firewall",
   "ui.control_unavailable": "Unavailable right now",

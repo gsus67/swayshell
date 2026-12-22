@@ -2009,6 +2009,7 @@
   "selinux.alerts_do_port": "Permitir el puerto {port}/{protocol} con el tipo {type}.",
   "selinux.alerts_review": "Revisar y aplicar…",
   "selinux.alerts_copy": "Copiar comando",
+  "selinux.alerts_copy_altered": "No se puede copiar: el texto mostrado puede no ser idéntico a la orden original.",
   "security.nav_firewall": "Cortafuegos",
   "security.nav_firewall_group": "Cortafuegos",
   "ui.control_unavailable": "No disponible ahora",

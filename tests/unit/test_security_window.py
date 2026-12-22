@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -1101,6 +1102,11 @@ ShellRoot {
         body.scrollBeforeConfirmation = 7;
         body.alertsPage.confirmationClosed(false);
         check("alerts_cancel_restores", scroller.contentY === 7 && body.scrollBeforeConfirmation === -1);
+        win.page = "selinux";
+        scroller.contentY = 0;
+        body.scrollBeforeConfirmation = 7;
+        body.selinuxPage.confirmationClosed(true);
+        check("enforcing_started_stays_top", scroller.contentY === 0 && body.scrollBeforeConfirmation === -1);
         finish();
     }
 
@@ -3071,8 +3077,9 @@ USB_COMMAND = "/usr/bin/pkexec /usr/sbin/setsebool -P virt_use_usb on"
 ENFORCE_COMMAND = "/usr/bin/pkexec /usr/sbin/setenforce 1"
 
 
-def alert_suggestion(kind, original, fields=None, reason=None):
-    return {"kind": kind, "fields": fields, "normalizations": [], "reason": reason, "original": original}
+def alert_suggestion(kind, original, fields=None, reason=None, copyable=True):
+    return {"kind": kind, "fields": fields, "normalizations": [], "reason": reason, "original": original,
+            "copyable": copyable}
 
 
 ALERTS_ANSWER = {
@@ -3384,7 +3391,10 @@ PAGE_ALERTS = {
             "target": "/var/www/cache", "count": 1, "firstSeen": None, "lastSeen": "2026-12-20 10:00:00",
             "plugin": "catchall", "confidence": None, "advice": HOSTILE, "labelRule": False,
             "suggestions": [alert_suggestion("advanced", "audit2allow -M " + HOSTILE,
-                                             reason="selinux.alert.reason_program")],
+                                             reason="selinux.alert.reason_program"),
+                            # Two lines joined by the parser: not the command as written.
+                            alert_suggestion("advanced", "# echo \\ restorecon /srv/web",
+                                             reason="selinux.alert.reason_program", copyable=False)],
         },
     ],
 }
@@ -3557,6 +3567,10 @@ ShellRoot {
         named(view, "selinuxSuggestionCopy_0_1").clicked();
         check("copy", same(Clipboard.copied, ["ausearch -c qemu"]) && !sel.actionApplying
             && sel.actionRequest === null);
+        // A text that may differ from what sealert wrote is shown, but not offered to copy.
+        check("not_copyable", !shown(view, "selinuxSuggestionCopy_1_1")
+            && shown(named(view, "selinuxSuggestion_1_1"), "selinuxSuggestionNotCopyable")
+            && !shown(advanced, "selinuxSuggestionNotCopyable"));
 
         // Text of sealert is never rich text.
         const hostile = findAll(view, i => typeof i.text === "string" && i.text.indexOf("%(hostile)s") >= 0, []);
@@ -3938,6 +3952,15 @@ ShellRoot {
         }, until: () => !term.running && term.failed, then: () => {
             check("terminal_error_keeps", missing.alertsStatus === "missing");
         }},
+        // The user cancelled at the prompt: nothing was installed and nothing failed.
+        {act: () => {
+            term.launcher = %(cancelled)s;
+            check("terminal_cancel_opens", term.open(missing.alertsInstallHint) && !term.failed);
+        }, until: () => !term.running, then: () => {
+            check("terminal_cancel_keeps", !term.failed && missing.alertsStatus === "missing"
+                && shown(missingView, "selinuxAlertsMissing")
+                && !shown(missingView, "selinuxAlertsTerminalFailed"));
+        }},
         {act: () => {
             term.launcher = "/usr/bin/true";
             named(missingView, "missingPackageOpenTerminal").forceActiveFocus();
@@ -4094,8 +4117,32 @@ ShellRoot {
         check("loaded_message_gone", !ctx.applyOk && ctx.applyMessageKey === "");
     }
 
+    // A preview already answered holds the old rules: it goes, and is asked for again without them.
+    function readyPreview() {
+        const add = {action: "set-port", protocol: "tcp", port: "9090", type: "http_port_t"};
+        const remove = {action: "remove-port", protocol: "tcp", port: "2222"};
+        const other = {action: "remove-context", pattern: "/srv/web(/.*)?"};
+        const ready = request => {
+            ctx.clearPreview();
+            ctx.localPorts = rules;
+            ctx.previewRequest = request;
+            ctx.previewResult = {request: request, commands: ["semanage"], command: "semanage", revert: null,
+                                 rules: rules};
+            finished(portFix, 0, JSON.stringify({ok: true, messageKey: "selinux.port_applied"}));
+        };
+        ready(add);
+        check("add_asked_again", ctx.previewResult === null && ctx.previewLoading && !ctx.previewReady
+            && ctx.previewRequest === add);
+        ready(remove);
+        check("remove_needs_rules", ctx.previewResult === null && !ctx.previewLoading && ctx.previewFailed
+            && ctx.previewMessageKey === "selinux.preflight.read_failed");
+        ready(other);
+        check("other_preview_kept", ctx.previewResult !== null);
+        ctx.clearPreview();
+    }
+
     function run() {
-        for (const step of [outcomes, starting, listing, loadedMessage]) {
+        for (const step of [outcomes, starting, listing, loadedMessage, readyPreview]) {
             try {
                 step();
             } catch (error) {
@@ -4789,6 +4836,77 @@ ShellRoot {
 }
 """
 
+# Closing the window stops the reads of the real service: the processes it killed say nothing when
+# they end, whether the window stays closed or is opened again before they do.
+CLOSE_READS_QML = """
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    SelinuxService { id: real; interpreter: %(python)s; helper: %(slow)s }
+    SecurityWindow { id: win; selinux: real }
+""" + GAP_HELPERS_QML + """
+    property int phase: 0
+
+    function kept() {
+        return !real.loading && !real.booleansLoading && real.status === "ok" && real.mode === "permissive"
+            && real.messageKey === "" && real.booleansStatus === "ok" && real.booleans.length === 1
+            && real.booleansMessageKey === "";
+    }
+
+    function startReads() {
+        win.openOn(null, "selinux");
+        win.selectPage("booleans");
+        check("reading_" + phase, real.loading && real.booleansLoading);
+    }
+
+    function tick() {
+        ticks++;
+        if (ticks > 400) {
+            check("timed_out_" + phase, false);
+        } else if (phase %% 2 === 0) {
+            // Both processes are running before the window closes.
+            if (!real.testReadsStarted())
+                return;
+            win.close();
+            // The second time it is opened again before the processes have ended.
+            if (phase === 2) {
+                win.openOn(null, "booleans");
+                win.selectPage("selinux");
+            }
+            phase++;
+            return;
+        } else {
+            if (real.testReadsRunning())
+                return;
+            check("kept_" + phase, kept());
+            if (phase === 1) {
+                phase++;
+                startReads();
+                return;
+            }
+        }
+        ticker.stop();
+        finish("CLOSE_READS_QML");
+    }
+
+    Timer {
+        interval: 0
+        running: true
+        onTriggered: {
+            real.applyParsed(JSON.parse(summary("permissive")));
+            real.applyBooleansParsed(%(booleans)s);
+            root.startReads();
+            ticker.start();
+        }
+    }
+    Timer { id: ticker; interval: 25; repeat: true; onTriggered: root.tick() }
+}
+"""
+
 # Access for the tests to the processes and the Timer the service keeps to itself.
 SERVICE_HOOKS = ("    function stopAction(): void {", """    readonly property int actionDeadlineMs: actionDeadline.interval
     function testTarget(which: string): var {
@@ -4885,9 +5003,14 @@ class SelinuxQmlTests(QuickshellCase):
         def build(base):
             script = base / "sleeping_helper.py"
             script.write_text("import time\ntime.sleep(20)\n", encoding="utf-8")
+            # Ends as the prompt of the terminal does when the installation is cancelled.
+            cancelled = base / "cancelled.sh"
+            code = runpy.run_path(str(CORE / "terminal_prompt.py"))["CANCELLED"]
+            cancelled.write_text("#!/bin/sh\nexit %d\n" % code, encoding="utf-8")
+            cancelled.chmod(0o700)
             return ALERTS_FOLLOW_QML % {
                 "python": json.dumps(sys.executable), "helper": json.dumps(str(script)),
-                "enforce": ENFORCE_COMMAND,
+                "enforce": ENFORCE_COMMAND, "cancelled": json.dumps(str(cancelled)),
             }
 
         # The terminal of the test never reaches systemd-run: its launcher is a property.
@@ -4897,6 +5020,21 @@ class SelinuxQmlTests(QuickshellCase):
             ('["/usr/bin/systemd-run", "--user"', '[root.launcher, "--user"'),
         ]}
         self.run_qml(build, "ALERTS_FOLLOW_QML_OK", patches=patches)
+
+    def test_closing_the_window_during_a_read_keeps_the_last_good_state(self):
+        def build(base):
+            script = base / "sleeping_helper.py"
+            script.write_text("import time\ntime.sleep(20)\n", encoding="utf-8")
+            return CLOSE_READS_QML % {**self.gap_values(), "slow": json.dumps(str(script)),
+                                      "booleans": json.dumps(ONE_BOOLEAN)}
+
+        hooks = ("    function stopAction(): void {", """    function testReadsStarted(): bool {
+        return process.running && booleansProcess.running && !starting && !booleansStarting;
+    }
+    function testReadsRunning(): bool { return process.running || booleansProcess.running; }
+
+    function stopAction(): void {""")
+        self.run_qml(build, "CLOSE_READS_QML_OK", patches={"SelinuxService.qml": [hooks]})
 
     def test_port_fix_of_an_alert_drops_the_cached_port_rules(self):
         def build(base):

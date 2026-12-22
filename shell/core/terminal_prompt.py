@@ -12,6 +12,9 @@ from swayshell.i18n import t, using_language
 
 DNF_INSTALL = ("/usr/bin/dnf", "install")
 
+# Nothing was installed because the user said no; SelinuxPackageTerminal.qml reads it.
+CANCELLED = 125
+
 INSTALL_COMMANDS = {
     "sudo dnf install firewalld && sudo systemctl enable --now firewalld": (
         (*DNF_INSTALL, "firewalld"),
@@ -47,12 +50,15 @@ def main(arguments):
             readline.set_startup_hook()
         if entered != suggestion:
             print(t("startmenu.terminal_cancelled"))
-            return 0
+            return CANCELLED
         for command in commands:
             try:
                 status = subprocess.run(  # noqa: S603 - fixed argv confirmed on the terminal
                     ["/usr/bin/sudo", "--", *command], check=False,
                 ).returncode
+            except KeyboardInterrupt:
+                print(t("startmenu.terminal_cancelled"))
+                return CANCELLED
             except OSError:
                 print(t("startmenu.maintenance_exec_failed"))
                 return 1

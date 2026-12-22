@@ -167,7 +167,7 @@ class AdapterAcceptTests(unittest.TestCase):
     def test_boolean_one_becomes_on_and_keeps_persistence(self):
         result = sa.adapt_suggestion("setsebool -P b 1")
         self.assertEqual(result, {
-            "kind": "safe", "reason": None, "original": "setsebool -P b 1",
+            "kind": "safe", "reason": None, "original": "setsebool -P b 1", "copyable": True,
             "fields": {"operation": "boolean", "name": "b", "value": "on", "persistent": True},
             "normalizations": [sa.NORM_VALUE]})
 
@@ -187,7 +187,7 @@ class AdapterAcceptTests(unittest.TestCase):
     def test_restorecon_drops_verbose_and_unquotes_the_path(self):
         result = sa.adapt_suggestion("/sbin/restorecon -v '/srv/web'")
         self.assertEqual(result, {
-            "kind": "safe", "reason": None, "original": "/sbin/restorecon -v '/srv/web'",
+            "kind": "safe", "reason": None, "original": "/sbin/restorecon -v '/srv/web'", "copyable": True,
             "fields": {"operation": "restorecon", "path": "/srv/web", "recursive": False},
             "normalizations": [sa.NORM_PROGRAM, sa.NORM_QUOTES, sa.NORM_VERBOSE]})
 
@@ -237,7 +237,7 @@ class AdapterAcceptTests(unittest.TestCase):
         for line in PURE_CASES[:6]:
             with self.subTest(line=line):
                 result = sa.adapt_suggestion(line)
-                self.assertEqual(set(result), {"kind", "fields", "normalizations", "reason", "original"})
+                self.assertEqual(set(result), {"kind", "fields", "normalizations", "reason", "original", "copyable"})
                 self.assertEqual(result["kind"], "safe")
                 for value in result["fields"].values():
                     self.assertIsInstance(value, (str, bool))
@@ -411,7 +411,16 @@ class AdapterRejectTests(unittest.TestCase):
             with self.subTest(line=line):
                 result = sa.adapt_suggestion(line)
                 self.assertEqual(result, {"kind": "discarded", "fields": None, "normalizations": [],
-                                          "reason": sa.REASON_DISCARDED, "original": ""})
+                                          "reason": sa.REASON_DISCARDED, "original": "", "copyable": False})
+
+    def test_only_a_command_shown_as_written_can_be_copied(self):
+        for line in ("restorecon -v /srv/web", "# ausearch -c httpd --raw | audit2allow -M my"):
+            with self.subTest(line=line):
+                self.assertIs(sa.adapt_suggestion(line)["copyable"], True)
+        for line in ("rm /srv/a\u200bb", "rm /srv/a\ufffdb", "rm /srv/" + "a" * sa.MAX_LINE_CHARS,
+                     "# echo \\ restorecon /srv/web", "restorecon /srv/web \\"):
+            with self.subTest(line=line[:40]):
+                self.assertIs(sa.adapt_suggestion(line)["copyable"], False)
 
     def test_rule_9_everything_else_is_read_only_text(self):
         for line, reason in (
@@ -1096,7 +1105,7 @@ class ReviewRegressionTests(unittest.TestCase):
     def test_13_the_documentation_describes_the_real_answers(self):
         section = (ROOT / "docs/SELINUX.md").read_text().split("## Avisos de denegaciones", 1)[1]
         flat = " ".join(section.split())
-        self.assertIn("`{kind, fields, normalizations, reason, original}`", flat)
+        self.assertIn("`{kind, fields, normalizations, reason, original, copyable}`", flat)
         self.assertIn("`{ok, status, messageKey, alerts, total, truncated}`", flat)
         self.assertIn('`advice` es `""` y `suggestions` es `[]`', flat)
         self.assertIn("el flujo añade su propio `restorecon -R`", flat)

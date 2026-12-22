@@ -1866,9 +1866,12 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
     def test_terminal_prompt_prefills_a_known_suggestion_and_only_runs_it_on_enter(self):
         helper = ROOT / "shell/core/terminal_prompt.py"
         self.assertTrue(helper.is_file())
-        launch = runpy.run_path(helper)["main"]
+        module = runpy.run_path(helper)
+        launch, cancelled = module["main"], module["CANCELLED"]
+        # Its own code: not success, not a refusal and not the usual one of a failed command.
+        self.assertNotIn(cancelled, (0, 1, 2))
         suggestion = "sudo dnf install firewalld && sudo systemctl enable --now firewalld"
-        for line in (suggestion, suggestion + " && id", "", None):
+        for line in (suggestion, suggestion + " && id", "", None, KeyboardInterrupt):
             with (
                 self.subTest(line=line),
                 patch("os.geteuid", return_value=1000),
@@ -1884,10 +1887,12 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     startup_hook.call_args.args[0]()
                     if line is None:
                         raise EOFError
+                    if line is KeyboardInterrupt:
+                        raise KeyboardInterrupt
                     return line
 
                 with patch("builtins.input", side_effect=read_prompt):
-                    self.assertEqual(launch(["en", suggestion]), 0)
+                    self.assertEqual(launch(["en", suggestion]), 0 if line == suggestion else cancelled)
                 prefill.assert_called_once_with(suggestion)
                 self.assertEqual([call.args[0] for call in run.call_args_list], [
                     ["/usr/bin/sudo", "--", "/usr/bin/dnf", "install", "firewalld"],
@@ -1910,6 +1915,21 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             self.assertEqual(launch(["en", suggestion]), 0)
         self.assertEqual([call.args[0] for call in run.call_args_list],
                          [["/usr/bin/sudo", "--", "/usr/bin/dnf", "install", "setroubleshoot-server"]])
+
+    def test_terminal_prompt_interrupted_while_a_command_runs_is_a_cancellation(self):
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        suggestion = "sudo dnf install setroubleshoot-server"
+        with (
+            patch("os.geteuid", return_value=1000),
+            patch("os.path.samefile", return_value=True),
+            patch("sys.stdin.isatty", return_value=True),
+            patch("readline.insert_text"),
+            patch("readline.set_startup_hook"),
+            patch("subprocess.run", side_effect=KeyboardInterrupt),
+            patch("builtins.input", return_value=suggestion),
+            patch("sys.stdout", new_callable=io.StringIO),
+        ):
+            self.assertEqual(module["main"](["en", suggestion]), module["CANCELLED"])
 
     def test_terminal_prompt_only_admits_the_fedora_commands(self):
         helper = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")

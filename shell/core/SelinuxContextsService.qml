@@ -457,9 +457,15 @@ Scope {
     }
 
     // Someone else changes the local port rules: the cached list goes, and so does a list still being
-    // read (it may be older than the change) or the message that says the rules are loaded.
+    // read (it may be older than the change) or the message that says the rules are loaded. A preview
+    // of a port, ready or not, was built with the old rules: it is asked for again without them.
     function dropPorts(): void {
         localPorts = null;
+        const pending = previewRequest;
+        if (pending && (pending.action === "set-port" || pending.action === "remove-port")) {
+            clearPreview();
+            requestPreview(pending);
+        }
         if (lastRequest === null || lastRequest.action !== "list-local-ports")
             return;
         if (applying) {

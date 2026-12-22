@@ -9,8 +9,8 @@ Item {
     id: view
 
     signal booleansRequested()
-    // The confirmation card closed: the owner puts the scroll back.
-    signal confirmationClosed()
+    // The confirmation card closed. Unless the change started, the owner puts the scroll back.
+    signal confirmationClosed(bool started)
 
     // SelinuxService (status, mode, policy, configMode, messageKey, loading).
     property var selinux: null
@@ -66,15 +66,15 @@ Item {
 
     function cancelConfirmation(): void {
         if (confirming)
-            closeConfirmation();
+            closeConfirmation(false);
     }
 
     // The page is laid out without the card before the scroll and the focus are put back.
-    function closeConfirmation(): void {
+    function closeConfirmation(started: bool): void {
         confirming = false;
         selinux.clearActionPreview();
         content.forceLayout();
-        confirmationClosed();
+        confirmationClosed(started);
         const active = view.Window.activeFocusItem;
         if (visible && returnButton.visible && (!active || isInside(active)))
             returnButton.forceActiveFocus(Qt.TabFocusReason);
@@ -102,7 +102,7 @@ Item {
 
     function confirmEnforcing(): void {
         if (confirming && !busy && selinux.applyEnforcing())
-            closeConfirmation();
+            closeConfirmation(true);
     }
 
     Column {

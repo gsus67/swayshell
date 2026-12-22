@@ -1020,7 +1020,11 @@ Scope {
                 service.failRead("selinux.read_failed");
             }
         }
-        onExited: (code, exitStatus) => service.applyOutput(code, exitStatus, output.text)
+        // A read that was stopped (window closed, time limit) says nothing when its process ends.
+        onExited: (code, exitStatus) => {
+            if (service.loading)
+                service.applyOutput(code, exitStatus, output.text);
+        }
     }
 
     Process {
@@ -1036,7 +1040,10 @@ Scope {
                 service.failBooleans("selinux.read_failed");
             }
         }
-        onExited: (code, exitStatus) => service.applyBooleansOutput(code, exitStatus, booleansOutput.text)
+        onExited: (code, exitStatus) => {
+            if (service.booleansLoading)
+                service.applyBooleansOutput(code, exitStatus, booleansOutput.text);
+        }
     }
 
     Process {
