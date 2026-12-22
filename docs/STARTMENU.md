@@ -479,7 +479,7 @@ que activan `power` explícitamente conservan el widget. El antiguo ajuste
   configuración global y del sistema, desactiva los hooks y rechaza
   opciones locales que puedan alterar esas garantías.
   Compara el historial en una copia temporal. Superadas las comprobaciones de
-  la copia, muestra el canal
+  la copia instalada, muestra el canal
   ([stable o main](ACTUALIZACIONES.md#elegir-canal)) y el `git fetch` de esa
   consulta previa, que descarga en la copia temporal y no en la instalada. En
   el canal `stable`, tras esa consulta muestra además la línea «Versión estable
