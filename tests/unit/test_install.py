@@ -16,13 +16,13 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit.profile_env import isolated_environment  # noqa: E402
 sys.path.insert(0, str(ROOT / "lib"))
 from swayshell import shell_update
 from swayshell.foot_theme import stub_ini, theme_ini
 
-sys.path.insert(0, str(ROOT))
 from tests.unit.probe_process import popen_in_group, run_in_group  # noqa: E402
-from tests.unit.profile_env import isolated_environment  # noqa: E402
 
 # Executables of the base system the installer already requires (systemd, coreutils, util-linux,
 # PAM, bash), so they need no package of their own.

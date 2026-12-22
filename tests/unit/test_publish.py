@@ -3,12 +3,15 @@ import os
 from pathlib import Path
 import runpy
 import signal
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
 CLI = runpy.run_path(str(Path(__file__).resolve().parents[2] / "bin/swayshellctl"))
 from swayshell.config import ConfigError, atomic_json, load_json
 

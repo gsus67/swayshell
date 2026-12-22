@@ -9,7 +9,9 @@ import threading
 import unittest
 from pathlib import Path
 
-from tests.unit.probe_process import (STOP_SIGNALS, end_group, group_running, lock_within, popen_in_group,
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
+from tests.unit.probe_process import (STOP_SIGNALS, end_group, group_running, lock_within, popen_in_group,  # noqa: E402
                                       read_line, read_until_closed, reap, run_in_group)
 
 ROOT = Path(__file__).resolve().parents[2]

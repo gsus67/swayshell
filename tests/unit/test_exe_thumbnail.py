@@ -15,10 +15,10 @@ import zlib
 
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
 sys.path.insert(0, str(ROOT))
-import exe_thumbnail
 from tests.unit.profile_env import isolate_profile  # noqa: E402
+sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
+import exe_thumbnail
 
 CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
 

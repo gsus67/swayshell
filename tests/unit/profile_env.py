@@ -17,6 +17,21 @@ SESSION_VARIABLES = ("DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "I3SOCK", "SWAYSOCK"
 THEME_VARIABLES = ("QT_QUICK_CONTROLS_STYLE", "QT_STYLE_OVERRIDE")
 # Without a display, as in CI: Qt draws off screen and loads no theme of the desktop.
 QT_WITHOUT_DISPLAY = {"QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic"}
+# Where mise keeps its tools and settings, with the XDG variable and HOME folder each one defaults to.
+MISE_DIRECTORIES = (("MISE_DATA_DIR", "XDG_DATA_HOME", ".local/share"),
+                    ("MISE_CONFIG_DIR", "XDG_CONFIG_HOME", ".config"))
+
+
+def mise_directories():
+    """Those folders as they are now, so that they can be kept when HOME moves.
+
+    A node or python found on PATH may be a mise shim, which would otherwise find none of its tools in the
+    throwaway profile and download them there.
+    """
+    home = Path(os.environ.get("HOME") or Path.home())
+    return {name: os.environ[name] if name in os.environ
+            else str(Path(os.environ.get(base) or home / default) / "mise")
+            for name, base, default in MISE_DIRECTORIES}
 
 
 def isolated_environment(home):
@@ -24,7 +39,8 @@ def isolated_environment(home):
 
     No XDG_* variable is inherited, whatever its name. Without them the XDG base directories default to
     folders inside `home`; a test sets the ones it needs. Only XDG_RUNTIME_DIR, which has no default,
-    gets a private folder there. With no display left, Qt is told not to need one.
+    gets a private folder there. With no display left, Qt is told not to need one. Only the folders of
+    mise still point outside `home`.
     """
     environment = {name: value for name, value in os.environ.items()
                    if not name.startswith(("GDK_", "GTK_", "XDG_"))
@@ -32,6 +48,7 @@ def isolated_environment(home):
     runtime = Path(home) / "xdg-runtime"
     runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
     environment.update(QT_WITHOUT_DISPLAY)
+    environment.update(mise_directories())
     environment["HOME"] = str(home)
     environment["XDG_RUNTIME_DIR"] = str(runtime)
     return environment

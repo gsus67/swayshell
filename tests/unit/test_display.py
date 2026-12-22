@@ -24,6 +24,7 @@ MODULE_DIR = ROOT / "shell/modules/display"
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
 
 from swayshell.manifest import validate_manifest
 from tests.unit.probe_process import lock_within, run_in_group

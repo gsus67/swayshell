@@ -77,8 +77,10 @@ import warnings
 from pathlib import Path
 from urllib.parse import unquote
 
-import tests
-from tests.unit.probe_process import run_in_group
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
+import tests  # noqa: E402
+from tests.unit.probe_process import run_in_group  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 SCANNED_DIRS = (".github/", "bin/", "config/", "docs/", "examples/", "i18n/", "lib/",

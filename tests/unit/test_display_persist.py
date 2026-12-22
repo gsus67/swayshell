@@ -13,7 +13,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tests.unit.test_display import CLI, OUTPUTS, ROOT, FakeSway, run_main
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
+from tests.unit.test_display import CLI, OUTPUTS, ROOT, FakeSway, run_main  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "lib"))
 from swayshell.sway_config import config_lock  # noqa: E402

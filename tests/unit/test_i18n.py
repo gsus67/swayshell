@@ -14,13 +14,14 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
 sys.path.insert(0, str(ROOT / "lib"))
 from swayshell.config import validate_config
 from swayshell.i18n import LANGUAGES, confirm, t, using_language
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
 from swayshell.system_information import fastfetch_config
-sys.path.insert(0, str(ROOT))
 from tests.unit.probe_process import run_in_group
 
 

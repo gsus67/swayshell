@@ -12,12 +12,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Pruebas: ejecutarlas ya no escribe en el perfil de quien las lanza (refs #258).**
   Con `XDG_DATA_HOME` definida en la sesión, las pruebas del instalador reescribían el
   lanzador de programas de Windows y su generador de miniaturas, que quedaban apuntando a la
-  copia de trabajo temporal. Ahora toda la ejecución usa un perfil desechable, con `HOME`
-  propia y sin las variables `XDG_*` heredadas, y hay pruebas que fallan si ese aislamiento
-  deja de aplicarse. Tampoco heredan el tema ni la plataforma gráfica de la sesión, que sin
-  pantalla impedían abrir la ventana de prueba del instalador. La comprobación automática
-  instala ahora `xdg-utils` y `desktop-file-utils`, así que verifica también el lanzador y el
-  generador de miniaturas.
+  copia de trabajo temporal. Ahora las pruebas de Python usan un perfil desechable, tanto en
+  la suite completa como al lanzar un solo archivo (`discover -p` o `python3 tests/unit/…`):
+  tienen `HOME` propia, no heredan ninguna variable `XDG_*` (solo se define un
+  `XDG_RUNTIME_DIR` privado) ni las que llevan a la sesión, a Wine o a Zsh, y una prueba
+  falla si algún módulo no aplica ese aislamiento. La excepción son las carpetas de datos y
+  configuración de mise (`MISE_DATA_DIR` y `MISE_CONFIG_DIR`), que siguen apuntando a las
+  originales para que sus ejecutables encuentren las herramientas ya instaladas. Tampoco se
+  heredan el tema ni la plataforma gráfica de la sesión, que sin pantalla impedían abrir la
+  ventana de prueba del instalador. La comprobación automática instala ahora `xdg-utils` y
+  `desktop-file-utils`, así que verifica también el lanzador y el generador de miniaturas.
   Quien tenga esos archivos alterados debe borrar
   `~/.local/share/thumbnailers/swayshell-exe.thumbnailer` (o el equivalente en
   `XDG_DATA_HOME`) y volver a ejecutar el instalador desde su copia instalada.

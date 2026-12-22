@@ -20,6 +20,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 ORIGIN = "https://github.com/gsus67/swayshell.git"
 sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
 from tests.unit.probe_process import end_group, reap  # noqa: E402
 
 

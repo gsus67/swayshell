@@ -9,6 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
 from tests.unit.probe_process import run_in_group
 
 

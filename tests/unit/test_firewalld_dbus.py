@@ -8,6 +8,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
 from swayshell import firewall as fw
 from swayshell import firewalld_dbus as dbus

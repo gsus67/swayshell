@@ -17,11 +17,11 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit.profile_env import isolate_profile, isolated_environment  # noqa: E402
 sys.path.insert(0, str(ROOT / "lib"))
 HELPER = runpy.run_path(str(ROOT / "scripts/installer_ui.py"))
-sys.path.insert(0, str(ROOT))
 from tests.unit.probe_process import popen_in_group, run_in_group  # noqa: E402
-from tests.unit.profile_env import isolate_profile, isolated_environment  # noqa: E402
 CATALOG = {
     "lang": "es", "theme": "eleven", "ttyLogin": True,
     "themes": [{"id": "eleven"}, {"id": "other"}],

@@ -33,10 +33,36 @@ Para una regresión concreta, por ejemplo la política de CI:
 python3 -m unittest tests.unit.test_ci_workflows
 ```
 
-Revisa las omisiones: ciertas pruebas de interfaz necesitan ejecutables y una
-sesión gráfica adecuados. Un test omitido no valida ese comportamiento.
+Revisa las omisiones: ciertas pruebas de interfaz necesitan ejecutables que
+pueden faltar en el equipo. Un test omitido no valida ese comportamiento.
 Los dobles de procesos verifican decisiones locales, sin probar la instalación
 real ni la política de autorización del equipo.
+
+### Perfil desechable
+
+Las pruebas de Python no usan tu perfil: `tests/unit/profile_env.py` las pasa a
+una `HOME` temporal, sin ninguna variable `XDG_*` heredada (solo define un
+`XDG_RUNTIME_DIR` privado) y sin las variables que llevan a tu sesión o a tus
+archivos, entre ellas `DBUS_SESSION_BUS_ADDRESS`, `SWAYSOCK` y `WINEPREFIX`.
+Solo `MISE_DATA_DIR` y `MISE_CONFIG_DIR` siguen apuntando a tus carpetas, para
+que los ejecutables gestionados con mise encuentren sus herramientas.
+
+Las pruebas no usan tu sesión gráfica, aunque la tengas abierta: se eliminan
+`DISPLAY` y `WAYLAND_DISPLAY` y Qt dibuja fuera de pantalla
+(`QT_QPA_PLATFORM=offscreen`).
+
+Todo módulo de pruebas nuevo debe cargar ese aislamiento antes de importar o
+ejecutar código del proyecto, porque al lanzar un solo archivo no se carga por
+sí solo:
+
+```python
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
+```
+
+`tests/unit/test_profile_isolation.py` falla si un módulo no lo hace. Si una
+prueba necesita además un perfil vacío para ella sola, usa `isolate_profile` o
+`isolated_environment` del mismo archivo.
 
 ## Depurar la interfaz
 

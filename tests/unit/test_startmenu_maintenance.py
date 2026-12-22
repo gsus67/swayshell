@@ -20,8 +20,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from tests.unit.probe_process import end_group, group_running, reap
-from tests.unit.profile_env import isolate_profile
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.unit.profile_env import isolate_profile  # noqa: E402
+from tests.unit.probe_process import end_group, group_running, reap  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[2]

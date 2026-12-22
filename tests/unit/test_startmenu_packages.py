@@ -20,7 +20,9 @@ import unittest
 from unittest.mock import Mock, patch
 import zlib
 
-from tests.unit.probe_process import popen_in_group
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
+from tests.unit.probe_process import popen_in_group  # noqa: E402
 
 
 HELPER = Path(__file__).resolve().parents[2] / "shell/modules/startmenu/maintenance.py"
