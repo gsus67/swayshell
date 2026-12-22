@@ -226,7 +226,12 @@ Si falta alguna de las dos o no responde en 2 segundos, el shell intenta el
 respaldo con `swaylock`, que necesita `swaylock`, `pgrep`, `systemd-run` y el
 entorno de sesión (`WAYLAND_DISPLAY` y `SWAYSOCK`). Si el respaldo falla, sea por
 el motivo que sea, o no termina en 3 segundos, se detiene y el shell toma el
-bloqueo nativo: la sesión no se deja sin bloquear. Cuando de verdad falta `systemd-run` o
+bloqueo nativo. La única forma de que la sesión quede sin bloquear es que Sway
+rechace también ese bloqueo nativo y el respaldo, que se reintenta una vez, vuelva
+a fallar; el shell avisa entonces del fallo. Detener el respaldo es matar su
+proceso: la unidad transitoria que lanza `swaylock`, que le sobreviviría, comprueba
+antes con `lib/swayshell/lock_exec.py` que ese proceso siga vivo, así que no
+arranca `swaylock` tarde. Cuando de verdad falta `systemd-run` o
 `unix_chkpwd`, esa pantalla no puede verificar la contraseña y muestra un aviso;
 para salir, desde una TTY instala lo que falte y reinicia el servicio
 (`systemctl --user restart swayshell`), que recupera el bloqueo y vuelve a
@@ -309,7 +314,8 @@ está, a **Recargar**.
   un aviso sin desbloquear jamás la sesión. Si esa ausencia, o el plazo de
   2 segundos de su comprobación, se detecta antes de bloquear, se intenta primero
   `swaylock` y el bloqueo nativo queda como último recurso cuando el respaldo no
-  puede actuar: la sesión no se deja sin bloquear. Tras una caída o reinicio del shell
+  puede actuar: la sesión solo queda sin bloquear si Sway rechaza también ese
+  bloqueo nativo y el respaldo vuelve a fallar. Tras una caída o reinicio del shell
   con la sesión bloqueada, la nueva instancia detecta el marcador de sesión en
   `$XDG_RUNTIME_DIR` y vuelve a tomar el bloqueo (o puede ejecutarse
   `swayshellctl lock` desde una TTY si el servicio no se reinicia).

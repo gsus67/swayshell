@@ -191,7 +191,8 @@ Scope {
         }
     }
 
-    // Detiene un respaldo pendiente para que no lance swaylock más tarde.
+    // Detiene un respaldo pendiente. Basta con matar este proceso: la unidad que
+    // lanza swaylock comprueba antes que quien lo pidió siga vivo (lock_exec.py).
     function stopFallback(): void {
         fallbackProcess.retry = false;
         if (!fallbackProcess.running)
@@ -529,7 +530,8 @@ Scope {
         property bool abandoned: false
         property bool retry: false
 
-        command: ["/usr/bin/python3", "-B", lockScreen.helper, "session", "lock-fallback"]
+        // Sin "session": no escribe nada protegido y este es el proceso que se detiene.
+        command: ["/usr/bin/python3", "-B", lockScreen.helper, "lock-fallback"]
         stdinEnabled: false
         stdout: StdioCollector { id: fallbackOutput }
         onStarted: starting = false

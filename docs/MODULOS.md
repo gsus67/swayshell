@@ -829,7 +829,8 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   usuario (necesita `swaylock`, `pgrep`, `systemd-run` y el entorno de sesión) y
   termina correctamente si `swaylock` ya está activo para ese usuario. Si el motivo
   era una herramienta ausente o el plazo y ese respaldo falla o no termina en
-  3 segundos, toma el bloqueo nativo para no dejar la sesión sin bloquear; sin
+  3 segundos, toma el bloqueo nativo (si Sway lo rechaza también y `swaylock`
+  vuelve a fallar, la sesión queda sin bloquear y el shell avisa); sin
   `systemd-run` o `unix_chkpwd` esa pantalla no puede verificar la contraseña (ver
   [Diseño](DISENO.md)).
   Fondos y el instalador gestionan el listener de `swayidle` en el bloque de Sway.

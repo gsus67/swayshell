@@ -451,8 +451,9 @@ están disponibles sus requisitos. La llamada directa
 En su primer bloqueo, el nativo comprueba `systemd-run` y `unix_chkpwd`. Si falta
 alguno o la comprobación no responde en 2 segundos, intenta el respaldo con
 swaylock (necesita `swaylock`, `pgrep`, `systemd-run` y el entorno de sesión) y, si
-ese respaldo falla o no termina en 3 segundos, bloquea de forma nativa igualmente
-para no dejar la sesión sin bloquear. Cuando de verdad falta `systemd-run` o
+ese respaldo falla o no termina en 3 segundos, bloquea de forma nativa igualmente.
+La sesión solo queda sin bloquear si Sway rechaza también ese bloqueo y swaylock
+vuelve a fallar. Cuando de verdad falta `systemd-run` o
 `unix_chkpwd`, esa pantalla muestra un aviso y no puede verificar la contraseña:
 desde una TTY, instala lo que falte y ejecuta `systemctl --user restart swayshell`.
 

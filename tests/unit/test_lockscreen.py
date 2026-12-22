@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -18,7 +19,13 @@ from swayshell import wallpapers as bg
 from swayshell.config import ConfigError, configured_lock_backend, validate_config
 from shell.modules.startmenu import wallpapers as wallpaper_cli
 sys.path.insert(0, str(ROOT))
-from tests.unit.probe_process import run_in_group
+from tests.unit.probe_process import popen_in_group, run_in_group
+
+
+def locker_call():
+    """What the locker's unit runs: the guard that checks the requester, then swaylock."""
+    return ["--", sys.executable, "-I", "-B", str(ROOT / "lib/swayshell/lock_exec.py"),
+            str(os.getpid()), "/usr/bin/swaylock", "-f"]
 
 
 class LockIntegrationTests(unittest.TestCase):
@@ -64,7 +71,7 @@ class LockIntegrationTests(unittest.TestCase):
         probe, launch = [call.args[0] for call in run.call_args_list]
         self.assertEqual(probe, ["/usr/bin/pgrep", "-u", str(os.geteuid()), "-x", "swaylock"])
         self.assertEqual(launch[0], "/usr/bin/systemd-run")
-        self.assertEqual(launch[-3:], ["--", "/usr/bin/swaylock", "-f"])
+        self.assertEqual(launch[-len(locker_call()):], locker_call())
 
     @patch("swayshell.wallpapers.confirm_shell_locked", return_value=True)
     @patch("swayshell.wallpapers.run_command", return_value=True)
@@ -114,7 +121,7 @@ class LockIntegrationTests(unittest.TestCase):
         self.assertEqual(ipc_call[-3:], ["call", "swayshell", "lock"])
         self.assertEqual(pgrep_call, ["/usr/bin/pgrep", "-u", str(os.geteuid()), "-x", "swaylock"])
         self.assertEqual(fallback_call[0], "/usr/bin/systemd-run")
-        self.assertEqual(fallback_call[-3:], ["--", "/usr/bin/swaylock", "-f"])
+        self.assertEqual(fallback_call[-len(locker_call()):], locker_call())
 
     @patch("swayshell.wallpapers.confirm_shell_locked", return_value=False)
     @patch("swayshell.wallpapers.run_command", return_value=True)
@@ -178,7 +185,7 @@ class LockIntegrationTests(unittest.TestCase):
         self.assertEqual(pgrep_call, ["/usr/bin/pgrep", "-u", str(os.geteuid()), "-x", "swaylock"])
         self.assertEqual(fallback_call[0], "/usr/bin/systemd-run")
         self.assertIn("--setenv=XDG_RUNTIME_DIR=/run/user/1000", fallback_call)
-        self.assertEqual(fallback_call[-3:], ["--", "/usr/bin/swaylock", "-f"])
+        self.assertEqual(fallback_call[-len(locker_call()):], locker_call())
 
     @patch("swayshell.wallpapers.run_command", return_value=False)
     @patch("swayshell.wallpapers.executable", side_effect=lambda name: "/usr/bin/quickshell" if name == "quickshell" else None)
@@ -391,6 +398,7 @@ class LockIntegrationTests(unittest.TestCase):
         self.assertIn('"/usr/sbin/unix_chkpwd"', lock_auth)
         self.assertIn("RETRY_DELAY_MS = 2000", lock_auth)
         self.assertIn("TOOLS_TIMEOUT_MS = 2000", lock_auth)
+        self.assertIn("FALLBACK_TIMEOUT_MS = 3000", lock_auth)
         self.assertIn(r"/^[a-z_][a-z0-9_-]*\$?$/", lock_auth)
         for token in ('"--user"', '"--pipe"', '"--quiet"', '"--collect"', '"--wait"', '"nonull"'):
             self.assertIn(token, lock_auth)
@@ -921,6 +929,10 @@ ShellRoot {
             () => { screen.lock(); last("systemd-run").finish(0); last("unix_chkpwd").finish(1); },
             () => { last("unix_chkpwd").finish(1); },
             () => check(!screen.isLocked() && fallbacks() === 1, "fallback must be tried first"),
+            // Detener el respaldo solo cancela swaylock si el proceso detenido es el que
+            // lo pide: la capa "session" dejaría otro proceso vivo en su propia unidad.
+            () => check(matching("wallpapers.py lock-fallback").length === 1,
+                "stopping the fallback would not cancel its swaylock"),
             () => { fallbackAnswers("wallpaper.lock_tools_missing"); },
             () => check(screen.isLocked(), "failed fallback left the session unlocked")
                 && check(fallbacks() === 1 && failed === 0, "native lock reported as a failed lock")
@@ -1017,6 +1029,97 @@ ShellRoot {
     }
 }
 """
+
+
+# Como el gestor de usuario: la unidad no depende de quien la pide, así que sigue adelante
+# aunque ese proceso muera; aquí no arranca su orden hasta que la prueba quiere. Se queda en
+# el grupo de procesos de la prueba, que lo termina entero al acabar o vencer un plazo.
+FAKE_SYSTEMD_RUN = """
+import os, subprocess, sys, time
+from pathlib import Path
+
+state = Path(os.environ["LOCKTEST_STATE"])
+if sys.argv[1] == "--unit-body":
+    (state / "queued").touch()
+    deadline = time.monotonic() + 30
+    while not (state / "start").exists():
+        if not state.exists() or time.monotonic() > deadline:
+            sys.exit(1)
+        time.sleep(0.01)
+    code = subprocess.run(sys.argv[2:], check=False, timeout=10).returncode
+    (state / "done.tmp").write_text(str(code))
+    (state / "done.tmp").rename(state / "done")
+    sys.exit(code)
+command = sys.argv[sys.argv.index("--") + 1:]
+sys.exit(subprocess.run([sys.executable, __file__, "--unit-body", *command],
+                        check=False, timeout=45).returncode)
+"""
+
+FAKE_SWAYLOCK = """
+import os
+from pathlib import Path
+
+(Path(os.environ["LOCKTEST_STATE"]) / "locked").touch()
+"""
+
+
+class CancelledFallbackTests(unittest.TestCase):
+    """The real helper, the real locker unit command and a real SIGKILL, as the shell sends it."""
+
+    def wait_for(self, path, timeout):
+        deadline = time.monotonic() + timeout
+        while not path.exists():
+            self.assertLess(time.monotonic(), deadline, f"{path.name} never appeared")
+            time.sleep(0.01)
+
+    def run_fallback(self, end_requester):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            programs = state / "bin"
+            programs.mkdir()
+            for name, body in (("systemd-run", FAKE_SYSTEMD_RUN), ("swaylock", FAKE_SWAYLOCK),
+                               ("pgrep", "raise SystemExit(1)")):
+                program = programs / name
+                program.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+                program.chmod(0o700)
+            env = {
+                "PATH": str(programs), "LOCKTEST_STATE": directory, "XDG_RUNTIME_DIR": directory,
+                "WAYLAND_DISPLAY": "locktest-none", "SWAYSOCK": str(state / "none.sock"),
+            }
+            helper = ROOT / "shell/modules/startmenu/wallpapers.py"
+            command = [sys.executable, "-B", str(helper), "lock-fallback"]
+            with popen_in_group(command, env=env, stdout=subprocess.PIPE, text=True) as requester:
+                self.wait_for(state / "queued", timeout=10)
+                end_requester(requester)
+                (state / "start").touch()
+                self.wait_for(state / "done", timeout=10)
+                output = requester.communicate(timeout=10)[0]
+            return (state / "locked").exists(), (state / "done").read_text(), output
+
+    def test_locker_runs_while_the_requester_waits(self):
+        locked, code, output = self.run_fallback(lambda requester: None)
+        self.assertTrue(locked)
+        self.assertEqual(code, "0")
+        self.assertEqual(json.loads(output), {"message": ""})
+
+    def test_locker_never_starts_once_the_requester_was_killed(self):
+        def kill_unreaped(requester):
+            # La shell aún no ha recogido el proceso: queda como zombi.
+            requester.kill()
+            deadline = time.monotonic() + 10
+            while not os.waitid(os.P_PID, requester.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG):
+                self.assertLess(time.monotonic(), deadline, "the requester survived SIGKILL")
+                time.sleep(0.01)
+
+        def kill_reaped(requester):
+            requester.kill()
+            requester.wait(timeout=10)
+
+        for end_requester in (kill_unreaped, kill_reaped):
+            with self.subTest(end_requester=end_requester.__name__):
+                locked, code, _output = self.run_fallback(end_requester)
+                self.assertFalse(locked, "swaylock started after the fallback was stopped")
+                self.assertNotEqual(code, "0")
 
 
 @unittest.skipUnless(QS, "quickshell requerido para probar LockScreen")

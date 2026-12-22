@@ -220,8 +220,13 @@ si está disponible. Con `"quickshell"`, intenta primero el nativo y recurre a
 swaylock si el shell no llega a pedir el bloqueo. El nativo requiere una instancia
 de Quickshell con `WlSessionLock` y, para autenticar, `systemd-run` y `unix_chkpwd`
 (cuentas locales `pam_unix`); si faltan, intenta swaylock y, cuando este falla o no
-termina en 3 segundos, bloquea igualmente sin poder verificar la contraseña.
-Consulta [Energía](STARTMENU.md#energía).
+termina en 3 segundos, bloquea igualmente sin poder verificar la contraseña. Solo
+queda sin bloquear si Sway rechaza además ese bloqueo y swaylock vuelve a fallar.
+Cuando `swayshellctl lock` pide el bloqueo al shell, solo espera su confirmación
+unos 0,6 segundos (más lo que tarden las consultas), pero el primer bloqueo del
+shell puede tardar 5 (2 de comprobación y 3 de respaldo). Si entretanto swaylock
+tampoco puede actuar, la orden devuelve un error aunque el shell bloquee la sesión
+después. Consulta [Energía](STARTMENU.md#energía).
 
 El instalador no activa ni inicia servicios del sistema (NetworkManager,
 firewalld, fwupd, power-profiles-daemon): solo instala los paquetes. Si un
