@@ -13,11 +13,13 @@ from swayshell.i18n import t, using_language
 
 DNF_INSTALL = ("/usr/bin/dnf", "install")
 
-# SelinuxPackageTerminal.qml reads both. CANCELLED: the user said no at the prompt or at the
+# SelinuxPackageTerminal.qml reads all three. CANCELLED: the user said no at the prompt or at the
 # password, or closed the window there: nothing ran. INTERRUPTED: stopped after a command had
-# started, so part of the work may be done.
+# started, so part of the work may be done. KILLED: not an exit of this program but what foot
+# answers when it had to kill it, still waiting 60 s after its window was closed.
 CANCELLED = 125
 INTERRUPTED = 128 + signal.SIGINT
+KILLED = signal.SIGKILL
 # Closing the window hangs up the terminal and ends its program.
 WINDOW_CLOSED = (signal.SIGHUP, signal.SIGTERM)
 # How sudo ends when it is stopped rather than failing.
@@ -84,8 +86,8 @@ def run_confirmed(commands):
         interrupted = interrupted or status in STOPPED
         if interrupted and (status or position < len(commands) - 1):
             raise KeyboardInterrupt
-        if status == CANCELLED:
-            return 1  # a command that ran must not read as "nothing ran"
+        if status in (CANCELLED, KILLED):
+            return 1  # the status of a command must not read as one of the codes above
         if status:
             return status if status > 0 else 128 - status
     return 0
@@ -129,10 +131,10 @@ def main(arguments):
         try:
             try:
                 code = confirm(suggestion)
+                if code is not None:
+                    return code
             except KeyboardInterrupt:
                 return cancel()  # wherever it lands up to here, nothing has run
-            if code is not None:
-                return code
             try:
                 return run_confirmed(commands)
             except KeyboardInterrupt:

@@ -3975,6 +3975,15 @@ ShellRoot {
                 && shown(missingView, "selinuxAlertsTerminalInterrupted")
                 && !shown(missingView, "selinuxAlertsTerminalFailed"));
         }},
+        // Closed with the installation still running a minute later: the terminal killed its program.
+        {act: () => {
+            term.launcher = %(killed)s;
+            check("terminal_killed_opens", term.open(missing.alertsInstallHint) && !term.interrupted);
+        }, until: () => !term.running && (term.interrupted || term.failed), then: () => {
+            check("terminal_killed_says", term.interrupted && !term.failed
+                && shown(missingView, "selinuxAlertsTerminalInterrupted")
+                && !shown(missingView, "selinuxAlertsTerminalFailed"));
+        }},
         {act: () => {
             term.launcher = "/usr/bin/true";
             named(missingView, "missingPackageOpenTerminal").forceActiveFocus();
@@ -5046,7 +5055,7 @@ def unkillable(line, processes):
 
 
 # Access for the tests to the processes and the Timer the service keeps to itself.
-SERVICE_HOOKS =("    function stopAction(): void {", """    readonly property int actionDeadlineMs: actionDeadline.interval
+SERVICE_HOOKS = ("    function stopAction(): void {", """    readonly property int actionDeadlineMs: actionDeadline.interval
     function testTarget(which: string): var {
         return which === "apply" ? applyProcess : which === "action" ? actionProcess : terminal;
     }
@@ -5150,10 +5159,14 @@ class SelinuxQmlTests(QuickshellCase):
             interrupted = base / "interrupted.sh"
             interrupted.write_text("#!/bin/sh\nexit %d\n" % prompt["INTERRUPTED"], encoding="utf-8")
             interrupted.chmod(0o700)
+            # And as foot does when it had to kill that program.
+            killed = base / "killed.sh"
+            killed.write_text("#!/bin/sh\nexit %d\n" % prompt["KILLED"], encoding="utf-8")
+            killed.chmod(0o700)
             return ALERTS_FOLLOW_QML % {
                 "python": json.dumps(sys.executable), "helper": json.dumps(str(script)),
                 "enforce": ENFORCE_COMMAND, "cancelled": json.dumps(str(cancelled)),
-                "interrupted": json.dumps(str(interrupted)),
+                "interrupted": json.dumps(str(interrupted)), "killed": json.dumps(str(killed)),
             }
 
         # The terminal of the test never reaches systemd-run: its launcher is a property.

@@ -16,7 +16,8 @@ Scope {
     readonly property var command: terminal.command
     // The terminal could not be opened, or ended with an error: the page says so and keeps its card.
     property bool failed: false
-    // The installation was stopped with Ctrl+C after it had started: it may be half done.
+    // The installation had started when it was stopped, with Ctrl+C or by closing the window: it may
+    // be half done.
     property bool interrupted: false
     property bool starting: false
 
@@ -56,8 +57,9 @@ Scope {
             // the window closed there; nothing ran.
             if (exitCode === 125 && exitStatus === 0)
                 return;
-            // 130 (INTERRUPTED): stopped while the command ran.
-            if (exitCode === 130 && exitStatus === 0)
+            // 130 (INTERRUPTED): stopped while the command ran. 9 (KILLED): the window was closed and the
+            // program was still waiting a minute later, so foot killed it; the command may still be running.
+            if ((exitCode === 130 || exitCode === 9) && exitStatus === 0)
                 root.interrupted = true;
             else if (exitCode !== 0 || exitStatus !== 0)
                 root.failed = true;

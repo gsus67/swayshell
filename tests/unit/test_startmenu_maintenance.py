@@ -1944,6 +1944,8 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             (both, [[0], [KeyboardInterrupt, 1]], interrupted),
             # A command that ran never reads as "cancelled, nothing ran".
             (install, [[cancelled]], 1),
+            # Nor as "killed by the terminal", which only a closed window means.
+            (install, [[module["KILLED"]]], 1),
         ):
             # The password is asked for first, on its own.
             waits = [[0], *waits]
@@ -1999,36 +2001,93 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 self.assertNotIn("Interrupted.", output.getvalue())
                 self.assertEqual("Cancelled." in output.getvalue(), code == cancelled)
 
+    def test_terminal_prompt_signal_right_after_the_password_is_a_cancellation(self):
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        helper = ROOT / "shell/core/terminal_prompt.py"
+        suggestion = "sudo dnf install setroubleshoot-server"
+        # The signal lands once confirm() has returned, before any command starts.
+        line = next(number for number, text in enumerate(helper.read_text(encoding="utf-8").splitlines(), 1)
+                    if text.strip() == "if code is not None:")
+        code = module["main"].__code__
+
+        def trace(frame, event, _argument):
+            if frame.f_code is not code:
+                return None
+            if event == "line" and frame.f_lineno == line:
+                raise KeyboardInterrupt
+            return trace
+
+        with (
+            patch("os.geteuid", return_value=1000),
+            patch("os.path.samefile", return_value=True),
+            patch("sys.stdin.isatty", return_value=True),
+            patch("readline.insert_text"),
+            patch("readline.set_startup_hook"),
+            patch("subprocess.Popen", return_value=Mock(wait=Mock(return_value=0))) as popen,
+            patch("builtins.input", return_value=suggestion),
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+        ):
+            previous = sys.gettrace()
+            sys.settrace(trace)
+            try:
+                result = module["main"](["en", suggestion])
+            except KeyboardInterrupt:
+                result = "uncaught"  # unittest would stop the whole run on it
+            finally:
+                sys.settrace(previous)
+        self.assertEqual(result, module["CANCELLED"])
+        popen.assert_called_once_with(["/usr/bin/sudo", "-v"])
+        self.assertIn("Cancelled.", output.getvalue())
+
     def test_terminal_prompt_closed_window_says_whether_anything_ran(self):
         """The real program on a real pty, closed as a terminal window closes it. No sudo runs: a
-        sleeping Python process stands for it."""
+        Python process stands for it. The real one is root, so the signals of the user do not reach
+        it: the stand-in ignores them and ends, if at all, when the terminal is gone."""
         module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
         suggestion = "sudo dnf install setroubleshoot-server"
+        asleep = textwrap.dedent("""
+            import os, signal, sys, time
+            signal.signal(signal.SIGHUP, signal.SIG_IGN)
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            print('ASLEEP', flush=True)
+            if sys.argv[1] == 'transaction':
+                time.sleep(30)
+            try:
+                while os.read(0, 1024):
+                    pass
+            except OSError:
+                pass
+            time.sleep(0.2)  # a command takes a moment to end: the signal reaches the program first
+            sys.exit(1)
+        """)
         program = textwrap.dedent("""
             import os, runpy, subprocess, sys
             os.path.samefile = lambda first, second: True
-            popen, helper, sleeping, suggestion = subprocess.Popen, *sys.argv[1:]
+            popen, helper, sleeping, ending, asleep, suggestion = subprocess.Popen, *sys.argv[1:]
             def stand_in(argv):
-                asleep = (argv[1] == "-v") == (sleeping == "password")
-                code = "import time; print('ASLEEP', flush=True); time.sleep(30)" if asleep else ""
-                return popen([sys.executable, "-c", code])
+                here = (argv[1] == "-v") == (sleeping == "password")
+                return popen([sys.executable, "-c", asleep if here else "", ending])
             subprocess.Popen = stand_in
             sys.argv = [helper, "en", suggestion]
             runpy.run_path(helper, run_name="__main__")
         """)
         helper = str(ROOT / "shell/core/terminal_prompt.py")
-        # (where the window is closed, how, exit code)
-        for where, how, code in (
-            ("prompt", "close", module["CANCELLED"]),
-            ("prompt", "term", module["CANCELLED"]),
-            ("password", "close", module["CANCELLED"]),
-            ("command", "close", module["INTERRUPTED"]),
+        # (where the window is closed, how, how sudo ends, exit code)
+        for where, how, ending, code in (
+            ("prompt", "close", "eof", module["CANCELLED"]),
+            ("prompt", "term", "eof", module["CANCELLED"]),
+            # sudo reads the end of the terminal where it asks for the password.
+            ("password", "close", "eof", module["CANCELLED"]),
+            ("command", "close", "eof", module["INTERRUPTED"]),
+            # A package transaction outlasts the hang up: the terminal ends by killing the program.
+            ("command", "close", "transaction", -module["KILLED"]),
         ):
-            with self.subTest(where=where, how=how):
+            with self.subTest(where=where, how=how, ending=ending):
                 child, master = pty.fork()
                 if child == 0:
                     os.execv(sys.executable,  # noqa: S606 - this interpreter and a local fixture
-                             [sys.executable, "-B", "-c", program, helper, where, suggestion])
+                             [sys.executable, "-B", "-c", program, helper, where, ending, asleep,
+                              suggestion])
                 status = None
                 try:
                     def read_until(marker):
@@ -2039,6 +2098,15 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                                 seen += os.read(master, 1024)
                         self.assertIn(marker, seen)
 
+                    def wait_for_end(seconds):
+                        deadline = time.monotonic() + seconds
+                        while time.monotonic() < deadline:
+                            done, result = os.waitpid(child, os.WNOHANG)
+                            if done:
+                                return result
+                            time.sleep(0.02)
+                        return None
+
                     read_until(b"$ ")
                     if where != "prompt":
                         os.write(master, b"\r")
@@ -2048,20 +2116,22 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     else:
                         os.close(master)
                         master = None
-                        # The kernel hangs up only the session leader, the program. The terminal
-                        # signals the whole group, so what stands for sudo gets it too.
+                        # What foot does: SIGHUP to the group, SIGTERM 30 s later and SIGKILL at
+                        # 60 s (here, without the long waits).
                         os.killpg(child, signal.SIGHUP)
-                    deadline = time.monotonic() + 10
-                    while status is None and time.monotonic() < deadline:
-                        done, result = os.waitpid(child, os.WNOHANG)
-                        if done:
-                            status = result
-                        time.sleep(0.02)
+                    if ending == "transaction":
+                        status = wait_for_end(0.5)
+                        self.assertIsNone(status)
+                        os.killpg(child, signal.SIGTERM)
+                        status = wait_for_end(0.5)
+                        self.assertIsNone(status)
+                        os.killpg(child, signal.SIGKILL)
+                    status = wait_for_end(10)
                 finally:
                     if master is not None:
                         os.close(master)
                     if status is None:
-                        os.kill(child, signal.SIGKILL)
+                        os.killpg(child, signal.SIGKILL)
                         os.waitpid(child, 0)
                 self.assertIsNotNone(status)
                 self.assertEqual(os.waitstatus_to_exitcode(status), code)
