@@ -360,7 +360,7 @@ class InstallTests(unittest.TestCase):
         (self.tools / "quickshell").unlink()
         environment = {**self.env, "PATH": str(self.tools)}
         self.executable("fuzzel", 'printf launched > "$HOME/fuzzel.log"\n')
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: S603 - fixed shell and the binding of this repository
             ["/bin/sh", "-c", command], env=environment, capture_output=True,
             text=True, check=False, timeout=5,
         )
@@ -368,7 +368,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual((self.home / "fuzzel.log").read_text(), "launched")
         (self.tools / "fuzzel").unlink()
         (self.home / "fuzzel.log").unlink()
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: S603 - fixed shell and the binding of this repository
             ["/bin/sh", "-c", command], env=environment, capture_output=True,
             text=True, check=False, timeout=5,
         )

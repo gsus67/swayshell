@@ -8,8 +8,8 @@ Cada cambio de pantalla se verifica releyendo get_outputs; si falla, se restaura
 estado anterior. Nunca se apaga la última pantalla con imagen. Los cambios son en vivo;
 solo `save` escribe un archivo: el bloque gestionado de outputs.conf.
 `rescue` enciende las pantallas si la configuración ha dejado apagadas todas.
-Salida: un objeto JSON con "ok" y, si falla, una clave de error de I18n ("warning" es
-la clave de un aviso de algo que sí se ha hecho).
+Salida: un objeto JSON con "ok" y, si falla, una clave de error de I18n ("warnings" es
+la lista de claves de los avisos sobre algo que sí se ha hecho).
 """
 
 from contextlib import contextmanager
@@ -28,12 +28,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 from swayshell import outputs_config, sway_reload  # noqa: E402
 from swayshell.config import xdg_dir  # noqa: E402
 from swayshell.sway_config import (  # noqa: E402
-    MAX_CONFIG_BYTES, ConfigBusy, config_lock, expand_config, file_version, write_file,
+    ConfigBusy, config_lock, expand_config, file_version, write_file,
 )
 
 SWAYMSG = "/usr/bin/swaymsg"
 TIMEOUT_SECONDS = 5
 MAX_OUTPUT_BYTES = 1 << 20
+# La configuración principal y sus includes que `save` llega a revisar.
+MAX_REVIEW_BYTES = 1 << 20
 MAX_OUTPUTS = 16
 MAX_MODES = 64
 MAX_TEXT = 80
@@ -75,6 +77,7 @@ ERROR_BUSY = "display.error_busy"
 ERROR_NO_IMAGE = "display.error_no_image"
 ERROR_NOT_INCLUDED = "display.error_not_included"
 ERROR_CONFIG_UNREADABLE = "display.error_config_unreadable"
+ERROR_CONFIG_TOO_LARGE = "display.error_config_too_large"
 ERROR_OUTPUTS_FILE = "display.error_outputs_file"
 ERROR_CONFIG_INVALID = "display.error_config_invalid"
 ERROR_UNCHECKED = "display.error_unchecked"
@@ -583,7 +586,8 @@ def status(executor):
 def read_config(executor, path):
     """La configuración que ha cargado Sway, que tiene que incluir `path`.
 
-    Devuelve su texto con los demás archivos incluidos, sin `path`.
+    Devuelve su texto con los demás archivos incluidos, sin `path`. No se ejecuta nada:
+    lo que solo llega por un include dinámico, o no se puede leer, queda sin revisar.
     """
     version = query(executor, "get_version")
     loaded = version.get("loaded_config_file_name") if isinstance(version, dict) else None
@@ -591,15 +595,15 @@ def read_config(executor, path):
         raise DisplayError(ERROR_CONFIG_UNREADABLE)
     try:
         with open(loaded, "rb") as handle:
-            text = handle.read(MAX_CONFIG_BYTES).decode("utf-8", "replace")
-    except OSError:
+            data = handle.read(MAX_REVIEW_BYTES + 1)
+        # Leída a medias no se sabe si incluye `path` ni qué líneas tiene.
+        if len(data) > MAX_REVIEW_BYTES:
+            raise DisplayError(ERROR_CONFIG_TOO_LARGE)
+        text = data.decode("utf-8", "replace")
+        expanded = expand_config(text, Path(loaded), path, partial=True, limit=MAX_REVIEW_BYTES)
+    except (OSError, RuntimeError):
         raise DisplayError(ERROR_CONFIG_UNREADABLE) from None
     included = f"include {shlex.quote(str(path))}" in map(str.strip, text.splitlines())
-    try:
-        expanded = expand_config(text, Path(loaded), path)
-    except (OSError, ValueError, RuntimeError):
-        # Con un include dinámico o ilegible se revisa al menos el archivo principal.
-        expanded = {"config": text, "managed": False}
     if not included and not expanded["managed"]:
         raise DisplayError(ERROR_NOT_INCLUDED)
     return expanded["config"]
@@ -639,10 +643,17 @@ def restore_file(path, previous, mode, written):
         raise DisplayError(ERROR_RESTORE_FILE) from None
 
 
-def write_checked(path, previous, mode, content):
-    """Escribe outputs.conf y lo comprueba con `sway --validate`; si falla, lo repone.
+def check_result(result, stopped):
+    """Interrumpe si `sway --validate` rechaza el archivo o se ha pedido terminar."""
+    if stopped or sway_reload.blocks(result):
+        raise DisplayError(ERROR_CONFIG_INVALID if result == "sway.config_invalid" else ERROR_UNCHECKED)
 
-    Devuelve el aviso de no haber podido comprobarlo, o None.
+
+def write_checked(path, previous, mode, content):
+    """Comprueba con `sway --validate` una copia del contenido y solo entonces escribe outputs.conf.
+
+    Ya escrito se comprueba de nuevo junto a la configuración cargada y, si falla, se repone.
+    Devuelve si se ha guardado sin comprobar porque Sway no puede arrancar.
     """
     def unchanged():
         if outputs_config.read(path)[0] != previous:
@@ -650,16 +661,22 @@ def write_checked(path, previous, mode, content):
 
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with sway_reload.deferred_stop() as stopped:
+        # Lo rechazado no llega a estar en su sitio, ni aunque se mate el proceso.
+        with sway_reload.candidate_file(path, content) as candidate:
+            if candidate is not None:
+                check_result(sway_reload.validate_config(candidate), stopped)
         written = file_version(write_file(path, content, mode, before_replace=unchanged))
         result = sway_reload.check_reload(path)
-        if stopped or sway_reload.blocks(result):
+        try:
+            check_result(result, stopped)
+        except DisplayError:
             restore_file(path, previous, mode, written)
-            raise DisplayError(ERROR_CONFIG_INVALID if result == "sway.config_invalid" else ERROR_UNCHECKED)
-    return WARN_UNCHECKED if result == sway_reload.START_FAILED else None
+            raise
+    return result == sway_reload.START_FAILED
 
 
 def save_layout(executor):
-    """Guarda en outputs.conf el estado actual de las pantallas; devuelve el aviso o None.
+    """Guarda en outputs.conf el estado actual de las pantallas; devuelve los avisos.
 
     No se ordena nada a Sway ni se recarga: lo guardado es lo que ya se ve.
     """
@@ -679,26 +696,32 @@ def save_layout(executor):
         before, _, after = outputs_config.split(previous or b"")
         connected = {text for name, (_, identifier) in keys.items() for text in (name, identifier)}
         content = outputs_config.merge(previous or b"", output_lines(outputs, scales, custom, keys), connected)
-        warning = None
+        warnings = []
         if content != previous:
             mode = stat.S_IMODE(metadata.st_mode) if metadata else 0o600
-            warning = write_checked(path, previous, mode, content)
+            if write_checked(path, previous, mode, content):
+                warnings.append(WARN_UNCHECKED)
     except (OSError, ValueError):
         raise DisplayError(ERROR_OUTPUTS_FILE) from None
+    # Las variables de la configuración valen también en outputs.conf, que se incluye en ella.
+    variables = {}
     own = (config.encode("utf-8", "replace"), before, after)
-    return WARN_USER_OUTPUTS if any(map(outputs_config.sets_geometry, own)) else warning
+    # La lista, y no un generador: cada parte define variables para las siguientes.
+    if any([outputs_config.sets_geometry(part, variables) for part in own]):
+        warnings.append(WARN_USER_OUTPUTS)
+    return warnings
 
 
 def save(executor):
     with output_lock():
         try:
             with config_lock(sway_reload.LOCK_TIMEOUT):
-                warning = save_layout(executor)
+                warnings = save_layout(executor)
         except ConfigBusy:
             raise DisplayError(ERROR_BUSY) from None
         except OSError:
             raise DisplayError(ERROR_OUTPUTS_FILE) from None
-    return {"ok": True, "warning": warning} if warning else {"ok": True}
+    return {"ok": True, "warnings": warnings} if warnings else {"ok": True}
 
 
 def rescue(executor):

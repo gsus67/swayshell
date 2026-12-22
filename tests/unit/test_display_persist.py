@@ -6,13 +6,17 @@ import os
 from pathlib import Path
 import runpy
 import shlex
+import signal
 import stat
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from swayshell.sway_config import config_lock
 from tests.unit.test_display import CLI, OUTPUTS, ROOT, FakeSway, run_main
+
+sys.path.insert(0, str(ROOT / "lib"))
+from swayshell.sway_config import config_lock  # noqa: E402
 
 BEGIN = "# BEGIN swayshell outputs"
 END = "# END swayshell outputs"
@@ -99,6 +103,17 @@ class SaveTests(unittest.TestCase):
                 self.assertEqual(self.entries(), [PANEL.replace("BOE 0x0BCA 0x00000000", "eDP-1")])
                 self.path.unlink()
 
+    def test_an_identifier_longer_than_sway_compares_is_not_written(self):
+        # «BOE 0x0BCA » ocupa 11 bytes; cada «ñ», dos.
+        for serial, kept in (("x" * 116, True), ("x" * 117, False), ("ñ" * 58, True), ("ñ" * 59, False)):
+            with self.subTest(serial=serial):
+                outputs = copy.deepcopy([OUTPUTS[0]])
+                outputs[0]["serial"] = serial
+                self.assertEqual(self.save(outputs)[0], 0)
+                name = f"BOE 0x0BCA {serial}" if kept else "eDP-1"
+                self.assertEqual(self.entries(), [PANEL.replace("BOE 0x0BCA 0x00000000", name)])
+                self.path.unlink()
+
     def test_a_custom_mode_is_saved_as_custom(self):
         outputs = copy.deepcopy([OUTPUTS[0]])
         outputs[0]["current_mode"] = {"width": 1600, "height": 900, "refresh": 60000}
@@ -129,6 +144,20 @@ class SaveTests(unittest.TestCase):
         self.assertEqual(self.save(), (0, {"ok": True}))
         self.assertEqual(self.path.stat().st_ino, before.st_ino)
 
+    def test_saving_twice_is_stable_when_the_users_text_lacks_a_final_newline(self):
+        for text in ("# mine", "# mine\n", "# mine\n\n"):
+            with self.subTest(text=text):
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                self.path.write_text(text)
+                self.fake("sway", "exit 0")
+                self.assertEqual(self.save(), (0, {"ok": True}))
+                content, before = self.path.read_bytes(), self.path.stat()
+                self.fake("sway", "exit 1")
+                self.assertEqual(self.save(), (0, {"ok": True}))
+                self.assertEqual(self.path.read_bytes(), content)
+                self.assertEqual(self.path.stat().st_ino, before.st_ino)
+                self.assertTrue(content.startswith(text.encode()))
+
     def test_nothing_is_saved_without_an_image_on_every_active_screen(self):
         dark = copy.deepcopy(OUTPUTS)
         dark[1]["power"] = False
@@ -156,6 +185,28 @@ class SaveTests(unittest.TestCase):
         self.include(before="include '$(/usr/bin/true)'\n")
         self.assertEqual(self.save(), (0, {"ok": True}))
 
+    def test_what_cannot_be_followed_does_not_hide_the_other_included_files(self):
+        warned = (0, {"ok": True, "warnings": ["display.warn_user_outputs"]})
+        (self.base / "a-directory.conf").mkdir()
+        nested = self.base / "nested.conf"
+        nested.write_bytes(b"# caf\xe9\noutput eDP-1 scale 2\n")
+        ran = self.base / "ran"
+        for line in (f"include '$(/usr/bin/touch {shlex.quote(str(ran))})'", "include a-directory.conf",
+                     "include 'unbalanced"):
+            with self.subTest(line=line):
+                self.include(before=f"{line}\ninclude {nested.name}\n")
+                self.assertEqual(self.save(), warned)
+        self.assertFalse(ran.exists(), "no se ejecuta nada de la configuración")
+
+    def test_a_large_configuration_is_reviewed_whole_or_reported(self):
+        padding = "# " + "x" * 200 + "\n"
+        self.include(before="output eDP-1 scale 2\n" + padding * 1000)
+        self.assertEqual(self.save(), (0, {"ok": True, "warnings": ["display.warn_user_outputs"]}))
+        self.path.unlink()
+        self.include(before=padding * 6000)
+        self.assertEqual(self.save(), (1, {"ok": False, "error": "display.error_config_too_large"}))
+        self.assertFalse(self.path.exists())
+
     def test_the_include_is_found_through_other_included_files(self):
         self.path.parent.mkdir(parents=True)
         self.path.touch()
@@ -164,12 +215,33 @@ class SaveTests(unittest.TestCase):
         self.config.write_text(f"include {nested.name}\n")
         self.assertEqual(self.save(), (0, {"ok": True}))
 
-    def test_a_rejected_file_is_restored(self):
+    def test_a_rejected_text_is_never_put_in_place(self):
         self.put(OFF)
-        previous = self.path.read_bytes()
+        previous, before = self.path.read_bytes(), self.path.stat()
+        seen = self.base / "seen"
+        # Anota lo que hay en outputs.conf mientras se comprueba cada archivo.
+        note = f"/usr/bin/cat {shlex.quote(str(self.path))} >> {shlex.quote(str(seen))}\n"
         # Falla con cualquier archivo menos el vacío de control: Sway arranca y la config está mal.
         for body, key in (('[ "$3" = /dev/null ]', "display.error_config_invalid"),
                           ("exec /usr/bin/sleep 5", "display.error_unchecked")):
+            with self.subTest(key=key):
+                seen.unlink(missing_ok=True)
+                self.fake("sway", note + body)
+                with patch.object(CLI.sway_reload, "VALIDATE_TIMEOUT", 0.5):
+                    self.assertEqual(self.save(), (1, {"ok": False, "error": key}))
+                self.assertEqual(set(seen.read_bytes().splitlines()), set(previous.splitlines()))
+                self.assertEqual(self.path.read_bytes(), previous)
+                self.assertEqual((self.path.stat().st_ino, self.path.stat().st_mtime_ns),
+                                 (before.st_ino, before.st_mtime_ns))
+                self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_a_file_rejected_once_in_place_is_restored(self):
+        self.put(OFF)
+        previous = self.path.read_bytes()
+        # La copia pasa; el archivo ya en su sitio, no.
+        written = shlex.quote(str(self.path))
+        for body, key in ((f'[ "$3" != {written} ]', "display.error_config_invalid"),
+                          (f'[ "$3" != {written} ] || exec /usr/bin/sleep 5', "display.error_unchecked")):
             with self.subTest(key=key):
                 self.fake("sway", body)
                 with patch.object(CLI.sway_reload, "VALIDATE_TIMEOUT", 0.5):
@@ -177,20 +249,60 @@ class SaveTests(unittest.TestCase):
                 self.assertEqual(self.path.read_bytes(), previous)
                 self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
-    def test_an_edit_made_while_the_file_is_checked_is_not_restored_over(self):
+    def test_a_request_to_stop_while_the_copy_is_checked_leaves_the_file_alone(self):
         self.put(OFF)
-        self.fake("sway", f"[ \"$3\" = /dev/null ] && exit 0\nprintf '# mine\\n' > {shlex.quote(str(self.path))}\n"
-                  "exit 1")
-        self.assertEqual(self.save()[1]["error"], "display.error_restore_file")
-        self.assertEqual(self.path.read_text(), "# mine\n")
+        previous = self.path.read_bytes()
+        received = []
+        # Un receptor propio: la señal se reenvía al terminar y no debe acabar con las pruebas.
+        handler = signal.signal(signal.SIGHUP, lambda number, _frame: received.append(number))
+        self.addCleanup(signal.signal, signal.SIGHUP, handler)
+        self.fake("sway", "kill -HUP $PPID")
+        self.assertEqual(self.save(), (1, {"ok": False, "error": "display.error_unchecked"}))
+        self.assertEqual(received, [signal.SIGHUP])
+        self.assertEqual(self.path.read_bytes(), previous)
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_an_edit_made_while_the_file_is_checked_is_not_written_or_restored_over(self):
+        written = shlex.quote(str(self.path))
+        edit = f"printf '# mine\\n' > {written}\n"
+        for body, key in ((edit, "display.error_outputs_file"),  # mientras se comprueba la copia
+                          (f'[ "$3" = {written} ] || exit 0\n{edit}exit 1', "display.error_restore_file")):
+            with self.subTest(key=key):
+                self.put(OFF)
+                self.fake("sway", body)
+                self.assertEqual(self.save()[1]["error"], key)
+                self.assertEqual(self.path.read_text(), "# mine\n")
 
     def test_a_sway_that_cannot_start_saves_and_says_so(self):
         self.fake("sway", "exit 1")
-        self.assertEqual(self.save(), (0, {"ok": True, "warning": "display.warn_unchecked"}))
+        self.assertEqual(self.save(), (0, {"ok": True, "warnings": ["display.warn_unchecked"]}))
         self.assertEqual(self.entries()[0], PANEL)
 
+    def test_both_warnings_are_given_together(self):
+        self.fake("sway", "exit 1")
+        self.include(before="output eDP-1 scale 2\n")
+        self.assertEqual(self.save(), (0, {"ok": True, "warnings": ["display.warn_unchecked",
+                                                                    "display.warn_user_outputs"]}))
+
+    def test_output_lines_written_with_variables_are_warned(self):
+        warned = (0, {"ok": True, "warnings": ["display.warn_user_outputs"]})
+        for lines in ("set $s scale 2\noutput eDP-1 $s", "set $o output\n$o eDP-1 scale 2",
+                      'set $s "scale 2"\noutput eDP-1 $s', "set $a scale\nset $b $a 2\noutput eDP-1 $b",
+                      "set $s bg\nset $ss scale\noutput eDP-1 $ss 2", "set $s transform\noutput eDP-1 {\n  $s 90\n}"):
+            with self.subTest(lines=lines):
+                self.include(before=lines + "\n")
+                self.assertEqual(self.save(), warned)
+        with self.subTest("definida en la configuración y usada en outputs.conf"):
+            self.include(before="set $s scale 2\n")
+            self.put(OFF, after="output eDP-1 $s\n")
+            self.assertEqual(self.save(), warned)
+        with self.subTest("variables que solo ponen el fondo"):
+            self.path.unlink()
+            self.include(before='set $bg bg "/a b/x.png" fill\nset $m eDP-1\noutput $m $bg\n')
+            self.assertEqual(self.save(), (0, {"ok": True}))
+
     def test_own_output_lines_in_the_configuration_are_warned(self):
-        warned = (0, {"ok": True, "warning": "display.warn_user_outputs"})
+        warned = (0, {"ok": True, "warnings": ["display.warn_user_outputs"]})
         for line in ("output eDP-1 scale 2", "output * mode 1920x1080", "output DP-1 disable",
                      "output \"A B C\" position 0 0", "output eDP-1 bg /x fill transform 90",
                      "output eDP-1 {\n    res 1920x1080\n}"):

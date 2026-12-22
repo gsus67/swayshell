@@ -894,23 +894,36 @@ exec_always --no-startup-id ~/.local/bin/swayshellctl display-rescue
 Cada pantalla se identifica por «marca modelo serie», así que su ajuste la sigue
 a cualquier conector. Se usa el nombre del conector si falta la serie, si la
 comparten dos pantallas conectadas o si el texto no puede escribirse tal cual en
-la configuración. Las líneas de pantallas que no están conectadas se conservan
+la configuración (o pasa de los 127 bytes que Sway compara). Las líneas de
+pantallas que no están conectadas se conservan
 (hasta 32, se descartan las más antiguas), igual que todo lo escrito fuera del
 bloque; dentro de él no añadas nada, porque se reescribe. Nunca se escriben
 líneas `bg`: el fondo sigue en la configuración de Sway.
 
 No se guarda nada si alguna pantalla encendida no da imagen o si no hay ninguna.
-El archivo se escribe de forma atómica, con el mismo cerrojo que los demás
-cambios de la configuración de Sway, y se comprueba con `sway --validate`; si no
-pasa o no se puede comprobar, vuelve el contenido anterior. No se recarga Sway:
-lo guardado es lo que ya se ve. Si Sway no puede arrancar para comprobarlo, se
-guarda y se avisa (`display.warn_unchecked`).
+Antes de escribir, `sway --validate` comprueba una copia del contenido nuevo: si
+no pasa o no se puede comprobar, `outputs.conf` no se toca. El archivo se escribe
+de forma atómica, con el mismo cerrojo que los demás cambios de la configuración
+de Sway, y se comprueba otra vez junto a la configuración cargada; si esta segunda
+comprobación no pasa, vuelve el contenido anterior. Un corte de luz o un
+`SIGKILL` durante ella deja escrito un archivo que solo ha pasado la
+comprobación de la copia. No se recarga Sway: lo guardado es lo que ya se ve. Si
+Sway no puede arrancar para comprobarlo, se guarda y se avisa
+(`display.warn_unchecked`).
 
 En Sway, una línea `output` con «marca modelo serie» gana a la del nombre del
 conector. Si tu configuración tiene líneas `output` propias que sitúan, ajustan,
 encienden o apagan pantallas, `save` guarda igualmente y avisa
 (`display.warn_user_outputs`): revísalas, porque pueden cambiar el resultado al
 recargar. Las que solo ponen el fondo o la energía no cuentan.
+
+Para buscarlas se siguen los `include` y las variables definidas con `set`, pero
+no se ejecuta ningún comando: lo que solo llega por un `include` dinámico
+(`$(…)`), o por un archivo que no se puede leer, queda sin revisar. Se revisa
+hasta 1 MiB de configuración entre todos los archivos: los incluidos que no
+caben quedan sin revisar y, si el archivo principal pasa de ahí, no se guarda
+nada (`display.error_config_too_large`). Los avisos llegan juntos en la lista
+`warnings` de la respuesta.
 
 Con una pantalla guardada como apagada, el bloque lleva además
 `swayshellctl display-rescue`: al cargar la configuración, si todas las

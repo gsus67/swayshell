@@ -12,10 +12,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Pantallas: guardar la disposición (parte 4, refs #214).** `display_cli.py save` escribe las
   pantallas conectadas en `outputs.conf`, que el instalador incluye en su bloque de la
   configuración de Sway (vuelve a ejecutarlo en una instalación anterior). Identifica cada una
-  por «marca modelo serie», conserva las desconectadas, comprueba el archivo con
-  `sway --validate` y avisa si tu configuración tiene líneas `output` propias. Si una guardada
-  como apagada deja el equipo sin ninguna encendida al cargar la configuración,
-  `swayshellctl display-rescue` las enciende. El panel todavía no ofrece guardar.
+  por «marca modelo serie», conserva las desconectadas, comprueba el contenido con
+  `sway --validate` antes de escribirlo y avisa si tu configuración tiene líneas `output`
+  propias. Si una guardada como apagada deja el equipo sin ninguna encendida al cargar la
+  configuración, `swayshellctl display-rescue` las enciende. El panel todavía no ofrece
+  guardar.
 - **Pantallas: posición, rotación, encendido y disposición completa (parte 2, refs #214).**
   `display_cli.py` añade `position`, `transform`, `enable`, `disable` y `apply`, y la escala
   admite dos decimales. Cada cambio de pantalla se comprueba releyendo las salidas y, si
