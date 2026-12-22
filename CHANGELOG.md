@@ -22,7 +22,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   al mismo monitor en el mismo conector: si ahí aparece otro, a ese no se le repone nada y lo
   pendiente espera a que vuelva el suyo; si eso pasa mientras se pregunta por esa pantalla, la
   pregunta se cierra sin guardar. Pedir el lado que ya ocupa no pregunta nada y el panel se
-  desplaza cuando no cabe.
+  desplaza cuando no cabe. A una pantalla repuesta sin sitio conocido se le busca uno sin
+  huecos ni solapes, y si las pantallas no se pueden releer tras una orden, el panel ofrece
+  volver a leerlas y no cambia ni guarda nada hasta conseguirlo.
 - **Seguridad: accesibilidad y pulido de las ventanas de SELinux y cortafuegos (refs #150).**
   Las opciones elegidas, los botones repetidos, los campos no válidos (que ahora explican el
   motivo) y los grupos de opciones tienen nombre o estado accesible, y los títulos son

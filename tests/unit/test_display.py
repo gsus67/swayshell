@@ -323,6 +323,9 @@ with (fixture / "lock").open("w") as lock:
         # «gate:X»: la orden sigue en marcha hasta que exista «go» y entonces acaba como X.
         gated = behaviour.startswith("gate:")
         behaviour = behaviour.removeprefix("gate:")
+        # «X:blind»: acaba como X y falla la lectura siguiente.
+        state["blind"] = behaviour.endswith(":blind")
+        behaviour = behaviour.removesuffix(":blind")
         entries = []
         if args[0] == "mode":
             entries = [{"name": args[1], "mode": args[2]}]
@@ -342,10 +345,16 @@ with (fixture / "lock").open("w") as lock:
                     if output["name"] == entry["name"]:
                         output.update(entry)
         (fixture / "state.json").write_text(json.dumps(state))
+    elif state.pop("blind", False):
+        behaviour = "blind"
+        (fixture / "state.json").write_text(json.dumps(state))
 deadline = time.monotonic() + 10
 while gated and not (fixture / "go").exists() and time.monotonic() < deadline:
     time.sleep(0.02)
-if args == ["status"]:
+if behaviour == "blind":
+    print(json.dumps({"ok": False, "error": "display.error_swaymsg"}))
+    sys.exit(1)
+elif args == ["status"]:
     print(json.dumps({"ok": True, "keyboard": state.get("keyboard"), "outputs": state["outputs"]}))
 elif behaviour == "hang":
     time.sleep(5)
@@ -491,6 +500,8 @@ ShellRoot {
                 find(panel, "displayConfirm").children[value === "cancel" ? 0 : 1].clicked();
             else if (verb === "focused") console.info("DISPLAY_FOCUS " + focus(panel));
             else if (verb === "keep") panel.keep();
+            else if (verb === "keepable")
+                console.info("DISPLAY_KEEPABLE " + find(panel, "displayConfirm").canConfirm);
             else if (verb === "scrolled") {
                 // Se mira nada más cerrar la pregunta: cualquier salto de la vista ya se ha producido.
                 const view = find(panel, "displayScroll");
@@ -945,6 +956,30 @@ class PanelRestoreTests(unittest.TestCase):
         self.assertEqual([line.split("DISPLAY_OFFERED ", 1)[1] for line in output.splitlines()
                           if "DISPLAY_OFFERED " in line], ["true false", "false true"])
 
+    def logged(self, output, label):
+        return [line.split(label + " ", 1)[1] for line in output.splitlines() if label + " " in line]
+
+    # La orden, la lectura que la sigue (y falla) y margen; con la lectura sin hacer no hay «idle».
+    UNREAD = ["idle", "change:1", "writes:1", "wait:25"]
+
+    def test_a_failed_read_after_a_failed_restore_offers_to_read_again_and_keeps_what_was_confirmed(self):
+        # Lo leído es de antes de la orden: ni se ofrece otro cambio ni se olvida lo confirmado.
+        steps = self.UNREAD + ["offered", "scale", "rotate:0", "place:0", "wait:10", "offered"]
+        output = self.check_writes(["unrestored:blind"], steps, [self.B], [self.BACK_B])
+        self.assertEqual(self.logged(output, "DISPLAY_OFFERED"), ["true false", "true false"])
+
+    def test_reading_again_after_a_failed_restore_offers_to_undo_it(self):
+        steps = self.UNREAD + ["retry", "idle", "offered", *self.RETRY, "offered"]
+        output = self.check_writes(["unrestored:blind"], steps, [self.B, self.BACK_B], [])
+        self.assertEqual(self.logged(output, "DISPLAY_OFFERED"), ["true false", "false true"])
+
+    def test_a_change_that_could_not_be_read_back_is_kept_only_once_read(self):
+        # Con la pregunta abierta no hay «idle»: «confirm» espera a que la lectura valga.
+        steps = ["idle", "scale", "writes:1", "wait:25", "keepable", "retry", "confirm", "keepable",
+                 "keep", "idle"]
+        output = self.check_writes(["ok:blind"], steps, [self.SCALE, self.SAVE], [])
+        self.assertEqual(self.logged(output, "DISPLAY_KEEPABLE"), ["false", "true"])
+
     def unplug_and_plug_again(self, writes_before_plugging, again=False, returns=None, then=None,
                               without_first=False):
         """Desconecta HDMI-A-1 tras «ready» y lo devuelve, como estaba, tras esas escrituras.
@@ -1006,6 +1041,11 @@ class PanelRestoreTests(unittest.TestCase):
         for name, (before, steps, writes) in cases.items():
             with self.subTest(case=name):
                 self.check_writes([], unplugged + steps, writes, [], react=self.unplug_and_plug_again(before))
+        with self.subTest(case="returns already as confirmed"):
+            # Su sitio ya no vale: el CLI tiene que recolocarla aunque no haya nada más que reponer.
+            before, steps, writes = cases["returns during another countdown"]
+            self.check_writes([], unplugged + steps, writes, [],
+                              react=self.unplug_and_plug_again(before, returns={"transform": "normal"}))
 
     # HDMI-A-1 vuelve durante la cuenta atrás de otro cambio: al conservarlo hay que reponerlo
     # antes de guardar. Los pasos llegan hasta esa reposición, incluida.
@@ -1058,25 +1098,25 @@ class PanelRestoreTests(unittest.TestCase):
         cases = {
             "closed": ([], [], {}, True),
             "another screen kept": (
-                ["scale", "writes:4", "confirm", "keep", "idle", "held"],
+                ["scale", "writes:5", "confirm", "keep", "idle", "held"],
                 [["scale", "eDP-1", "1.5"]], {}, True),
             "that screen kept": (
-                ["scale:1", "writes:4", "confirm", "keep", "writes:5", "idle", "held"],
+                ["scale:1", "writes:5", "confirm", "keep", "writes:6", "idle", "held"],
                 [["scale", "HDMI-A-1", "1.2"], self.SAVE], {}, False),
-            "disconnected": (["ready", "gone:1", "writes:4", "idle", "held"], [self.SAVE], {"again": True}, False),
+            "disconnected": (["ready", "gone:1", "writes:5", "idle", "held"], [self.SAVE], {"again": True}, False),
             "mode announced again": (
-                ["ready", "writes:5", "idle", "held"],
+                ["ready", "writes:6", "idle", "held"],
                 [applied({"name": "HDMI-A-1", "mode": "b1"}), self.SAVE],
                 {"then": {"modes": ["b1", "b2"]}}, False),
             "another monitor on the port": (
-                ["ready", "writes:4", "idle", "held"], [self.SAVE], {"then": {"serial": "otro"}}, False),
+                ["ready", "writes:5", "idle", "held"], [self.SAVE], {"then": {"serial": "otro"}}, False),
         }
         for name, (steps, writes, changes, warned) in cases.items():
             with self.subTest(case=name):
                 react = self.unplug_and_plug_again(3, returns={"modes": ["b2"]}, **changes)
                 output = self.check_writes(
                     [], self.MODE_CHANGE_UNPLUGGED + ["idle", "held"] + steps,
-                    self.unplugged_mode_writes() + writes, [], react=react)
+                    self.unplugged_mode_writes() + [self.TURN_HDMI_BACK] + writes, [], react=react)
                 lines = self.held_lines(output)
                 self.assert_warns_about_the_mode(lines[0])
                 if warned:
@@ -1259,9 +1299,9 @@ class PanelRestoreTests(unittest.TestCase):
             with self.subTest(answer=answer):
                 output = self.check_writes(
                     [], self.MODE_CHANGE_UNPLUGGED[:-1] + [
-                        "scrolled:keep", "idle", "scale", "writes:4", "confirm",
+                        "scrolled:keep", "idle", "scale", "writes:5", "confirm",
                         "scrolled:" + answer, "wait:25", "idle", "offset"],
-                    self.unplugged_mode_writes() + [kept, *extra], [], driver,
+                    self.unplugged_mode_writes() + [self.TURN_HDMI_BACK, kept, *extra], [], driver,
                     react=self.unplug_and_plug_again(3, returns={"modes": ["b2"]}))
                 lines = [line.split("DISPLAY_SCROLL ", 1)[1] for line in output.splitlines()
                          if "DISPLAY_SCROLL " in line]
@@ -1276,20 +1316,21 @@ class PanelRestoreTests(unittest.TestCase):
                 # Antes de cerrar: al cerrar el panel el guardado pendiente se haría de todos modos.
                 output = self.check_writes(
                     [], self.MODE_CHANGE_UNPLUGGED + [
-                        "idle", "scale", "writes:4", "confirm", "ready", "gone:1", "wait:5",
+                        "idle", "scale", "writes:5", "confirm", "ready", "gone:1", "wait:5",
                         answer, "wait:40", "written"],
-                    self.unplugged_mode_writes() + [["scale", "eDP-1", "1.5"], self.SAVE],
+                    self.unplugged_mode_writes() + [self.TURN_HDMI_BACK, ["scale", "eDP-1", "1.5"], self.SAVE],
                     [], react=self.unplug_and_plug_again(3, returns={"modes": ["b2"]},
                                                          then={"serial": "otro"}, without_first=True))
-                self.assertIn("DISPLAY_WRITTEN 5\n", output)
+                self.assertIn("DISPLAY_WRITTEN 6\n", output)
 
     def test_keeping_the_screen_that_was_warned_about_does_not_move_the_view(self):
         driver = DRIVER.replace("height: 600", "height: 200")
         self.assertNotEqual(driver, DRIVER)
         output = self.check_writes(
-            [], self.MODE_CHANGE_UNPLUGGED + ["idle", "scale:1", "writes:4", "confirm", "scrolled:keep",
-                                              "writes:5", "idle"],
-            self.unplugged_mode_writes() + [["scale", "HDMI-A-1", "1.2"], self.SAVE], [], driver,
+            [], self.MODE_CHANGE_UNPLUGGED + ["idle", "scale:1", "writes:5", "confirm", "scrolled:keep",
+                                              "writes:6", "idle"],
+            self.unplugged_mode_writes() + [self.TURN_HDMI_BACK, ["scale", "HDMI-A-1", "1.2"], self.SAVE],
+            [], driver,
             react=self.unplug_and_plug_again(3, returns={"modes": ["b2"]}))
         self.assertIn("DISPLAY_SCROLL 20", output)
 
@@ -1304,9 +1345,9 @@ class PanelRestoreTests(unittest.TestCase):
         catalogs = [json.loads((ROOT / f"i18n/{lang}.json").read_text()) for lang in ("es", "en")]
         for name, (step, key) in cases.items():
             with self.subTest(case=name):
-                # Las cuatro escrituras y la reposición al cerrar.
+                # Las cinco escrituras y la reposición al cerrar.
                 _, output = self.run_panel(
-                    [], self.MODE_CHANGE_UNPLUGGED + ["idle", step, "writes:4", "confirm", "question", "close"], 5,
+                    [], self.MODE_CHANGE_UNPLUGGED + ["idle", step, "writes:5", "confirm", "question", "close"], 6,
                     react=self.unplug_and_plug_again(3, returns={"modes": ["b2"]}))
                 [question] = [line.split("DISPLAY_QUESTION ", 1)[1] for line in output.splitlines()
                               if "DISPLAY_QUESTION " in line]
@@ -1973,6 +2014,55 @@ class WriteTests(unittest.TestCase):
                 self.assertEqual(run_main(argv, sway), (1, {"ok": False, "error": key}))
                 self.assertEqual(sway.state(), before)
 
+    def test_restoring_a_screen_without_a_place_leaves_no_gaps_or_overlaps(self):
+        eDP = screen("eDP-1")
+        narrow = screen("eDP-1", 0, 0, 960, 540, scale=2.0)
+        half = screen("HDMI-A-1", 1920, 0, 960, 540, scale=2.0)
+        # nombre: (pantallas tal como están, lo que se repone de HDMI-A-1, posiciones que quedan)
+        cases = {
+            "turned back beside": ([eDP, screen("HDMI-A-1", 1920, 0, 1080, 1920, "90")],
+                                   {"transform": "normal"}, {"eDP-1": (0, 0), "HDMI-A-1": (1920, 0)}),
+            "turned back over a neighbour": (
+                [screen("eDP-1", 1080), screen("HDMI-A-1", 0, 0, 1080, 1920, "90")], {"transform": "normal"},
+                {"eDP-1": (1920, 0), "HDMI-A-1": (0, 0)}),
+            "back over a wider neighbour": (
+                [eDP, screen("HDMI-A-1", 1600)], {"transform": "normal"},
+                {"eDP-1": (0, 0), "HDMI-A-1": (1920, 0)}),
+            "back beyond a narrower neighbour": (
+                [narrow, screen("HDMI-A-1", 1920)], {"transform": "normal"},
+                {"eDP-1": (0, 0), "HDMI-A-1": (960, 0)}),
+            "on top of another": (
+                [eDP, screen("HDMI-A-1")], {"transform": "normal"}, {"eDP-1": (0, 0), "HDMI-A-1": (0, 1080)}),
+            "scaled back": ([eDP, half], {"scale": 1}, {"eDP-1": (0, 0), "HDMI-A-1": (1920, 0)}),
+            "scaled back between two": (
+                [eDP, half, screen("DP-2", 2880)], {"scale": 1},
+                {"eDP-1": (0, 0), "HDMI-A-1": (1920, 0), "DP-2": (3840, 0)}),
+            "mirrored, only its mode": (
+                [eDP, screen("HDMI-A-1")], {"mode": "1920x1080@48Hz"}, {"eDP-1": (0, 0), "HDMI-A-1": (0, 0)}),
+            "mode that leaves a gap": (
+                [eDP, screen("HDMI-A-1", 1920), screen("DP-2", 3840)], {"mode": "1280x720@60Hz"},
+                {"eDP-1": (0, 0), "HDMI-A-1": (1920, 0), "DP-2": (3200, 0)}),
+        }
+        for name, (outputs, settings, expected) in cases.items():
+            with self.subTest(case=name):
+                sway = FakeSway(outputs=outputs)
+                self.assertEqual(run_main(layout({"name": "HDMI-A-1", **settings}), sway), (0, {"ok": True}))
+                self.assertEqual({other: (item["x"], item["y"]) for other, item in sway.state().items()},
+                                 expected)
+
+    def test_a_layout_already_in_order_is_not_moved(self):
+        # Ni siquiera para llevarla a 0 0: nada la pisa ni queda suelta.
+        sway = FakeSway(outputs=[screen("eDP-1", 100), screen("HDMI-A-1", 2020)])
+        self.assertEqual(run_main(layout({"name": "HDMI-A-1", "transform": "normal"}), sway), (0, {"ok": True}))
+        self.assertEqual(self.words(sway), [["output", "HDMI-A-1", "transform", "normal"]])
+
+    def test_a_failed_reattach_restores_everything(self):
+        sway = FakeSway(outputs=[screen("eDP-1"), screen("HDMI-A-1", 1600)], ignore={"1920"})
+        before = sway.state()
+        self.assertEqual(run_main(layout({"name": "HDMI-A-1", "transform": "normal"}), sway),
+                         (1, {"ok": False, "error": "display.error_not_applied"}))
+        self.assertEqual(sway.state(), before)
+
     def test_apply_accepts_the_exact_scale_reported_by_status(self):
         # 123/120 no es representable con dos decimales y es lo que hay que reponer.
         for scale, sent in ((round(160 / 120, 6), "1.33333"), (1.025, "1.025")):
@@ -2147,7 +2237,9 @@ class WriteTests(unittest.TestCase):
     def test_sway_may_move_an_unlisted_output(self):
         moved = ("eDP-1", {"rect": {"x": 3000, "y": 0, "width": 1920, "height": 1080}})
         sway = FakeSway(drift={"1.25": moved})
-        self.assertEqual(run_main(layout({"name": "HDMI-A-1", "scale": 1.25}), sway), (0, {"ok": True}))
+        # Con su posición: sin ella, el CLI le buscaría sitio y fijaría el de todas.
+        argv = layout({"name": "HDMI-A-1", "scale": 1.25, "x": -1440, "y": 120})
+        self.assertEqual(run_main(argv, sway), (0, {"ok": True}))
         self.assertEqual(sway.state()["eDP-1"]["x"], 3000)
 
     def test_enabling_an_active_output_without_image_retries_and_checks_it(self):

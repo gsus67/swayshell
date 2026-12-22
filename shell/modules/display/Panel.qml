@@ -16,7 +16,7 @@ Item {
     property string readError: ""
     property string writeError: ""
     readonly property string error: writeError || readError
-    // Tras escribir, la vista no es fiable hasta la siguiente lectura.
+    // Tras escribir, la vista no es fiable hasta la siguiente lectura que salga bien.
     property bool stale: false
     // Lectura pedida mientras otra seguía en curso (podría ser anterior a la escritura).
     property bool recheck: false
@@ -58,8 +58,13 @@ Item {
     property int revertLeft: 0
     readonly property bool confirming: pending !== null && !displaced && revertCountdown.running
     readonly property bool busy: writer.running || stale || pending !== null
+    // La última lectura falló: lo que se tiene no vale y se ofrece leer otra vez.
+    readonly property bool unread: stale && readError !== ""
+    // Falló recolocar una pantalla que ya coincidía en lo demás: tampoco se guarda así.
+    property bool misplaced: false
+    readonly property bool unplaced: misplaced && confirmed !== null
     // Queda un cambio sin deshacer: solo se ofrece reintentarlo.
-    readonly property bool unsettled: !busy && unreverted()
+    readonly property bool unsettled: !busy && (unreverted() || unplaced)
 
     implicitWidth: Math.round(Theme.fieldWidth * 1.5) + 2 * Theme.spacing
     // Con varias pantallas no cabe: a partir de aquí se desplaza.
@@ -286,15 +291,19 @@ Item {
             return;
         defer();
         if (recall()) {
-            if (unreverted()) {
-                const args = restoreArgs();
-                if (args !== null)
-                    apply(args);
+            // Si va a guardarse, lo que vuelve se recoloca aunque en lo demás ya coincida.
+            const due = unsaved && held === null;
+            const args = unreverted() || due ? restoreArgs() : null;
+            if (args !== null) {
+                saving = due;
+                apply(args);
                 return;
             }
+            if (unreverted())
+                return;
             confirmed = null;
         }
-        if (unsaved && !unreverted())
+        if (unsaved && !unplaced && !unreverted())
             saveNow();
     }
 
@@ -311,6 +320,7 @@ Item {
         if (unreverted())
             unsaved = false;
         confirmed = null;
+        misplaced = false;
         if (unsaved && held === null)
             saveNow();
         else
@@ -436,10 +446,9 @@ Item {
         owed = debts;
         // La pregunta se cierra con la deuda ya al día: el aviso no llega a asomar en falso.
         pending = null;
-        // Una pantalla que volvió durante la cuenta atrás se repone antes de guardar.
+        // Una pantalla que volvió durante la cuenta atrás se repone antes de guardar, aunque ya
+        // coincida: su sitio se ha descartado y el CLI tiene que buscarle otro.
         recall();
-        if (!unreverted())
-            confirmed = null;
         const args = restoreArgs();
         if (args === null) {
             saveNow();
@@ -534,6 +543,9 @@ Item {
         arguments: ["status"]
         onExited: code => {
             const waiting = retryButton.activeFocus;
+            // El botón sigue a la vista mientras se repasa lo leído: no se pierde el foco.
+            if (waiting)
+                panel.retrying = true;
             try {
                 const result = JSON.parse(probe.text);
                 if (code !== 0 || result.ok !== true)
@@ -551,8 +563,10 @@ Item {
                 panel.recheck = false;
                 Qt.callLater(panel.refresh);
             } else {
-                panel.stale = false;
-                panel.settleDebts();
+                // Una lectura fallida no sirve: lo que se tiene sigue siendo anterior a la orden.
+                panel.stale = panel.readError !== "";
+                if (!panel.stale)
+                    panel.settleDebts();
                 panel.retrying = false;
             }
             if (waiting && !retryButton.visible)
@@ -585,6 +599,7 @@ Item {
             const first = panel.saving && writer.arguments[0] === "apply";
             panel.saving = first && ok;
             if (first && !ok) {
+                panel.misplaced = !panel.unreverted();
                 panel.unsaved = true;
                 panel.writeError = "display.error_unreverted";
             }
@@ -594,6 +609,7 @@ Item {
                 // Lo de un monitor que se ha ido mientras tanto no consta como repuesto.
                 panel.defer();
                 panel.confirmed = null;
+                panel.misplaced = false;
                 if (panel.unsaved) {
                     panel.unsaved = false;
                     panel.saving = true;
@@ -708,7 +724,7 @@ Item {
         Text {
             width: parent.width
             visible: retryButton.visible
-            text: I18n.t("display.unreverted")
+            text: I18n.t(panel.unread ? "display.unread" : "display.unreverted")
             textFormat: Text.PlainText
             wrapMode: Text.WordWrap
             color: Theme.critical
@@ -722,12 +738,19 @@ Item {
             id: retryButton
             objectName: "displayRetry"
             width: parent.width
-            visible: panel.unsettled || panel.retrying
+            visible: panel.unsettled || panel.retrying || panel.unread
             elideLabel: true
             ignoreAutoRepeat: true
-            label: I18n.t("display.revert_retry")
-            interactive: !panel.busy
-            onClicked: panel.retry()
+            label: I18n.t(panel.unread ? "display.read_retry" : "display.revert_retry")
+            interactive: !writer.running && (panel.unread || !panel.busy)
+            onClicked: {
+                if (!panel.unread) {
+                    panel.retry();
+                    return;
+                }
+                panel.retrying = true;
+                panel.refresh();
+            }
         }
 
         Text {

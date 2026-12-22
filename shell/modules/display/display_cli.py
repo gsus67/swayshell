@@ -780,26 +780,77 @@ def reflow(tracked, executor, before, name, wanted):
         return
     resize(rects, name, *current[name][2:])
     compact(rects)
-    for other, (x, y, _, _) in rects.items():
-        command(tracked, "output", other, "position", str(x), str(y))
-        wanted.setdefault(other, {}).update(x=x, y=y)
+    fix_positions(tracked, executor, rects, wanted)
+
+
+def fix_positions(tracked, executor, rects, wanted):
+    """Fija la posición de todas las pantallas de `rects` y comprueba el resultado."""
+    for name, (x, y, _, _) in rects.items():
+        command(tracked, "output", name, "position", str(x), str(y))
+        wanted.setdefault(name, {}).update(x=x, y=y)
     if not wait_for(executor, lambda outputs: matches(outputs, wanted)):
         raise DisplayError(ERROR_NOT_APPLIED)
 
 
-def apply_layout(executor, entries, resized=None):
+def find_places(tracked, executor, before, entries, wanted):
+    """Busca sitio a las pantallas ajustadas sin posición, sin dejar solapes ni huecos.
+
+    Una entrada sin posición es de una pantalla cuyo sitio se desconoce. Si otras piden la suya,
+    esas no se mueven; si ninguna la pide, las vecinas lo siguen siendo, como en `reflow`, y se
+    quitan los huecos. Una entrada sin giro puede seguir duplicando a otra pantalla.
+    """
+    loose = {entry["name"]: "transform" not in entry for entry in entries
+             if "x" not in entry and entry.get("active") is not False}
+    if not loose:
+        return
+    current = geometry(read_outputs(executor)[0])
+    if len(current) < 2:
+        return
+    pinned = any("x" in entry for entry in entries)
+    rects = {name: list(rect) for name, rect in current.items()}
+    if not pinned:
+        old = geometry(before)
+        previous = {name: list(old.get(name, rect)) for name, rect in current.items()}
+        resized = [name for name in current if previous[name][2:] != current[name][2:]]
+        if resized:
+            rects = {name: [*previous[name][:2], *current[name][2:]] for name in current}
+            rejoin(rects, previous, resized[0])
+    placed = [rect for name, rect in rects.items() if name not in loose]
+
+    def free(spot):
+        return not any(overlapping(spot, other) for other in placed)
+
+    for name, mirrors in loose.items():
+        rect = rects.get(name)
+        if rect is None:
+            continue
+        settled = free(rect) and any(touching(rect, other) for other in placed)
+        if placed and not settled and not (mirrors and rect in placed):
+            # Lo más cerca posible; a igual distancia, debajo o a la derecha.
+            rect[:] = min(filter(free, snug(rect, placed)),
+                          key=lambda spot: (abs(spot[0] - rect[0]) + abs(spot[1] - rect[1]), -spot[1], -spot[0]))
+        placed.append(rect)
+    if not pinned:
+        compact(rects)
+    # Si todas siguen igual entre sí, no hay nada que mover.
+    if len({(rect[0] - current[name][0], rect[1] - current[name][1]) for name, rect in rects.items()}) > 1:
+        fix_positions(tracked, executor, rects, wanted)
+
+
+def apply_layout(executor, entries, resized=None, unplaced=False):
     """`change_outputs` sin ningún otro cambio de pantallas a la vez."""
     with output_lock():
-        return change_outputs(executor, entries, resized)
+        return change_outputs(executor, entries, resized, unplaced)
 
 
-def change_outputs(executor, entries, resized=None):
+def change_outputs(executor, entries, resized=None, unplaced=False):
     """Aplica entradas ya validadas por validate_entry; verifica y restaura si algo falla.
 
     `entries` puede ser también una función que las calcula a partir de las pantallas actuales.
     Las pantallas que no figuran no reciben órdenes y deben conservar el encendido, la imagen
     y el modo; Sway puede recolocar las que no tienen posición fija. Con `resized`, si esa
-    pantalla cambia de tamaño se fija además la posición de todas. Indica si ha ordenado algo.
+    pantalla cambia de tamaño se fija además la posición de todas. Con `unplaced`, a las entradas
+    sin posición se les busca sitio (`find_places`). Indica si ha ordenado algo.
     """
     before, scales, custom = read_outputs(executor)
     if callable(entries):
@@ -832,6 +883,8 @@ def change_outputs(executor, entries, resized=None):
             raise DisplayError(ERROR_NOT_APPLIED)
         if resized is not None:
             reflow(tracked, executor, before, resized, wanted)
+        if unplaced:
+            find_places(tracked, executor, before, entries, wanted)
     except DisplayError as error:
         # Sin ningún comando enviado no hay nada que restaurar.
         if sent and not restore(executor, before, scales, custom, set(configure) | set(disable)):
@@ -990,7 +1043,7 @@ def save(executor, entries=None):
     """Guarda la disposición. Con `entries`, antes las aplica y solo guarda si se cumplen."""
     with output_lock():
         if entries is not None:
-            change_outputs(executor, entries)
+            change_outputs(executor, entries, unplaced=True)
         try:
             with config_lock(sway_reload.LOCK_TIMEOUT):
                 warnings = save_layout(executor)
@@ -1047,7 +1100,7 @@ def run(argv, executor=default_executor):
         changed = apply_layout(executor, arrangement(action, name, value))
         return {"ok": True} if changed else {"ok": True, "unchanged": True}
     if action == "apply" and len(args) == 1:
-        apply_layout(executor, parse_layout(args[0]))
+        apply_layout(executor, parse_layout(args[0]), unplaced=True)
         return {"ok": True}
     if action == "save" and not args:
         return save(executor)

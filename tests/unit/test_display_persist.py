@@ -453,6 +453,17 @@ class SaveTests(unittest.TestCase):
         # Lo guardado es lo ya repuesto, no lo que había antes.
         self.assertEqual(self.entries()[1], PANEL.replace("transform normal", "transform 90"))
 
+    def test_apply_save_saves_no_gap_left_by_a_screen_without_a_place(self):
+        # HDMI-A-1 quedó 320 px antes del borde de eDP-1 y solo se le repone el giro.
+        external = dict(OUTPUTS[1], scale=1.0, transform="normal",
+                        current_mode={"width": 1920, "height": 1080, "refresh": 60000},
+                        rect={"x": 1600, "y": 0, "width": 1920, "height": 1080})
+        entries = json.dumps([{"name": "HDMI-A-1", "transform": "normal"}])
+        self.assertEqual(run_main(["apply-save", entries], self.sway([OUTPUTS[0], external]))[0], 0)
+        saved = "\n".join(self.entries())
+        self.assertIn("position 1920 0", saved)
+        self.assertNotIn("position 1600 0", saved)
+
     def test_save_takes_no_arguments_and_never_runs_as_root(self):
         self.assertEqual(run_main(["save", "x"], self.sway())[1]["error"], "display.error_usage")
         with patch.object(CLI.os, "geteuid", return_value=0):
