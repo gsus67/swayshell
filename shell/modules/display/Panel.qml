@@ -24,7 +24,7 @@ Item {
     // giro, o {field: "mode"|"scale", value, previous} en modo y escala. `control` es el
     // objectName de quien lo pidió.
     property var pending: null
-    // Lo último confirmado, mientras pueda no ser lo aplicado: [{name, width, height, x, y,
+    // Lo último confirmado, mientras pueda no ser lo aplicado: [{name, make, model, serial, x, y,
     // transform}] de las pantallas encendidas, más `mode` y `scale` en las que se han cambiado, o
     // null. Se vacía al conservar un cambio o cuando deja de haber algo que reponer. Siempre se
     // reasigna.
@@ -32,10 +32,15 @@ Item {
     // Entradas de lo confirmado que aún no se pueden reponer: las de pantallas ausentes y el modo
     // que una presente ya no anuncia. Siempre se reasigna.
     property var owed: []
+    // Lo que se puede reponer; el resto de cada entrada dice de qué monitor es.
+    readonly property var settingKeys: ["x", "y", "transform", "mode", "scale"]
     // Deuda de modo de una pantalla presente que no lo anuncia: mientras quede, no se guarda.
     readonly property var held: owed.find(entry => panel.lost(entry)) ?? null
     // La deuda de la que se avisa: durante una confirmación manda la pregunta.
     readonly property var warned: pending === null ? held : null
+    // Otra pantalla retiene el guardado: la pregunta no puede prometerlo.
+    readonly property bool withheld: pending !== null
+        && owed.some(entry => entry.name !== pending.name && panel.lost(entry))
     // Reintento pedido y aún sin releer: su botón sigue a la vista, y con él el foco.
     property bool retrying: false
     // Guardado en marcha: si el panel se cierra, hay que relanzarlo.
@@ -141,10 +146,32 @@ Item {
         return confirmed?.find(entry => entry.name === name);
     }
 
+    // De qué monitor es algo: el conector solo no basta.
+    function identity(item: var): var {
+        return {name: item.name, make: item.make, model: item.model, serial: item.serial};
+    }
+
+    // `saved` es de este monitor y no de otro que ocupe ahora su conector.
+    function sameMonitor(output: var, saved: var): bool {
+        return output.name === saved.name
+            && ["make", "model", "serial"].every(key => output[key] === saved[key]);
+    }
+
+    // Otro monitor en el conector: lo confirmado y lo debido al anterior se descarta.
+    function forget(): void {
+        const replaced = saved => outputs.some(output => output.name === saved.name && !sameMonitor(output, saved));
+        if (owed.some(replaced))
+            owed = owed.filter(saved => !replaced(saved));
+        if (confirmed?.some(replaced)) {
+            const left = confirmed.filter(saved => !replaced(saved));
+            confirmed = left.length > 0 ? left : null;
+        }
+    }
+
     // Posiciones y giros a la vista.
     function snapshot(): var {
         return outputs.filter(output => output.active).map(output => {
-            const entry = {name: output.name, width: output.width, height: output.height};
+            const entry = identity(output);
             if (output.x !== null) {
                 entry.x = output.x;
                 entry.y = output.y;
@@ -161,7 +188,7 @@ Item {
 
     // La pantalla está, pero ni usa ni anuncia el modo de `saved`: no se puede reponer.
     function lost(saved: var): bool {
-        return saved.mode !== undefined && outputs.some(output => output.active && output.name === saved.name
+        return saved.mode !== undefined && outputs.some(output => output.active && sameMonitor(output, saved)
             && output.mode !== saved.mode && !(output.modes ?? []).includes(saved.mode));
     }
 
@@ -180,7 +207,7 @@ Item {
                 const rest = Object.assign({}, entry);
                 delete rest.mode;
                 left.push(rest);
-                due = {name: entry.name, mode: entry.mode};
+                due = Object.assign(identity(entry), {mode: entry.mode});
             }
             const older = debts.find(other => other.name === entry.name);
             debts = debts.filter(other => other !== older)
@@ -203,9 +230,9 @@ Item {
             } else if (lost(entry)) {
                 const rest = Object.assign({}, entry);
                 delete rest.mode;
-                if (Object.keys(rest).length > 1)
+                if (settingKeys.some(key => rest[key] !== undefined))
                     back.push(rest);
-                debts.push({name: entry.name, mode: entry.mode});
+                debts.push(Object.assign(identity(entry), {mode: entry.mode}));
             } else {
                 back.push(entry);
             }
@@ -329,7 +356,7 @@ Item {
             if (output === undefined)
                 continue;
             const entry = {name: saved.name};
-            for (const key of ["x", "y", "transform", "mode", "scale"]) {
+            for (const key of settingKeys) {
                 // Un modo que la pantalla ya no anuncia haría rechazar la orden entera.
                 if (saved[key] !== undefined && (key !== "mode" || (output.modes ?? []).includes(saved.mode)))
                     entry[key] = saved[key];
@@ -367,7 +394,6 @@ Item {
         if (asked !== null)
             giveBackFocus(asked);
         revertCountdown.stop();
-        pending = null;
         if (asked === null)
             return;
         // Lo que se ve queda confirmado: ningún cambio empieza con otro sin deshacer.
@@ -380,6 +406,8 @@ Item {
             delete entry.y;
         }
         owed = debts;
+        // La pregunta se cierra con la deuda ya al día: el aviso no llega a asomar en falso.
+        pending = null;
         // Una pantalla que volvió durante la cuenta atrás se repone antes de guardar.
         recall();
         if (!unreverted())
@@ -406,6 +434,19 @@ Item {
         const args = restoreArgs();
         if (args !== null)
             apply(args);
+    }
+
+    // La pregunta del cambio pendiente; sin prometer el guardado si otra pantalla lo retiene.
+    function question(): string {
+        // Al cerrarse, el texto puede recalcularse antes de que la fila deje de preguntar.
+        if (pending === null)
+            return "";
+        const args = {scale: pending.value, mode: pending.value, previous: pending.previous, seconds: revertLeft};
+        if (pending.layout)
+            return withheld ? I18n.t("display.layout_keep_unsaved", args) : I18n.t("display.layout_keep", args);
+        if (pending.field === "scale")
+            return withheld ? I18n.t("display.scale_keep_unsaved", args) : I18n.t("display.scale_keep", args);
+        return withheld ? I18n.t("display.mode_keep_unsaved", args) : I18n.t("display.mode_keep", args);
     }
 
     function nextScale(current: real): real {
@@ -468,6 +509,7 @@ Item {
                 // Sin cambios no se recrean las filas: un evento no debe quitar el foco.
                 if (JSON.stringify(result.outputs) !== JSON.stringify(panel.outputs))
                     panel.outputs = result.outputs;
+                panel.forget();
                 panel.keyboard = result.keyboard;
                 panel.readError = "";
             } catch (failure) {
@@ -904,19 +946,7 @@ Item {
                     id: prompt
                     width: parent.width
                     visible: entry.asking
-                    text: !entry.asking ? "" : panel.pending.layout
-                        ? I18n.t("display.layout_keep", {seconds: panel.revertLeft})
-                        : panel.pending.field === "scale"
-                        ? I18n.t("display.scale_keep", {
-                            scale: panel.pending.value,
-                            previous: panel.pending.previous,
-                            seconds: panel.revertLeft
-                        })
-                        : I18n.t("display.mode_keep", {
-                            mode: panel.pending.value,
-                            previous: panel.pending.previous,
-                            seconds: panel.revertLeft
-                        })
+                    text: entry.asking ? panel.question() : ""
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
                     color: Theme.text

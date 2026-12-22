@@ -970,11 +970,16 @@ deshacer. Si el panel se cierra entretanto, repone y guarda con `apply-save`, qu
 no guarda si la reposición falla. Lo pendiente se pierde si el panel se cierra con
 la pantalla todavía desconectada.
 
+Lo pendiente es del monitor (marca, modelo y número de serie), no del conector: si
+en el mismo conector aparece otro, se descarta. Dos monitores que anuncien esos tres
+datos iguales no se distinguen.
+
 Si una pantalla vuelve sin anunciar el modo que hay que reponer, el panel repone lo
 demás, avisa y no guarda: su modo actual nadie lo ha confirmado. Se guarda cuando se
 cambia algo en esa pantalla y se conserva, cuando vuelve a anunciar el modo anterior y
 se repone, o cuando se desconecta. Cerrar el panel antes deja la disposición sin
-guardar.
+guardar. Mientras tanto, la pregunta de un cambio en otra pantalla no ofrece guardar:
+dice que aún no se guardará.
 
 Al cerrarse la pregunta, el teclado vuelve al control que la abrió, y si la
 pantalla que tenía el teclado se desconecta, pasa a la primera que quede. Pedir

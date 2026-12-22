@@ -18,7 +18,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   vecinas se recolocan sin huecos ni solapes, y las superpuestas o espejadas se mueven juntas.
   Si un cambio no se puede deshacer, solo se ofrece reintentarlo, y el de una pantalla
   desconectada se repone cuando vuelve; si vuelve sin anunciar su modo anterior, se avisa y no
-  se guarda hasta cambiar algo en ella y conservarlo. Pedir el lado que ya ocupa no pregunta
+  se guarda hasta cambiar algo en ella y conservarlo. Lo pendiente es del monitor y no del
+  conector: si aparece otro en el mismo, se descarta. Pedir el lado que ya ocupa no pregunta
   nada y el panel se desplaza cuando no cabe.
 - **Seguridad: accesibilidad y pulido de las ventanas de SELinux y cortafuegos (refs #150).**
   Las opciones elegidas, los botones repetidos, los campos no válidos (que ahora explican el

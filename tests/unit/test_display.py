@@ -451,6 +451,7 @@ ShellRoot {
             if (verb === "outputs" && panel.outputs.length < Number(value)) return;
             if (verb === "gone" && panel.outputs.length > Number(value)) return;
             if (verb === "layout" && panel.keyboard?.active !== value) return;
+            if (verb === "serial" && panel.outputs[1]?.serial !== value) return;
             if (verb === "wait" && ++driver.waited < Number(value)) return;
             driver.waited = 0;
             if (verb === "ready") {
@@ -479,6 +480,15 @@ ShellRoot {
                 find(panel, "displayConfirm").children[value === "cancel" ? 0 : 1].clicked();
             else if (verb === "focused") console.info("DISPLAY_FOCUS " + focus(panel));
             else if (verb === "keep") panel.keep();
+            else if (verb === "keepscrolled") {
+                // Se mira nada más conservar: cualquier salto de la vista ya se ha producido.
+                const view = find(panel, "displayScroll");
+                view.contentY = 20;
+                panel.keep();
+                console.info("DISPLAY_SCROLL " + view.contentY);
+            }
+            else if (verb === "question")
+                console.info("DISPLAY_QUESTION " + find(panel, "displayConfirm").question);
             else if (verb === "revert") panel.revert();
             else if (verb === "rotate") panel.arrange("rotate", panel.outputs[Number(value)], "90");
             else if (verb === "place") panel.arrange("place", panel.outputs[Number(value)], "right");
@@ -737,7 +747,7 @@ class PanelRestoreTests(unittest.TestCase):
             (module / view).symlink_to(MODULE_DIR / view)
             (module / "display_cli.py").write_text(FAKE_CLI, encoding="utf-8")
             (shell / "shell.qml").write_text(driver, encoding="utf-8")
-            outputs = [{"name": name, "make": "", "model": "", "active": True, "scale": 1, "exact_scale": 1,
+            outputs = [{"name": name, "make": "", "model": "", "serial": "", "active": True, "scale": 1, "exact_scale": 1,
                         "mode": modes[0], "modes": modes, "x": x, "y": 0, "width": 1920, "height": 1080,
                         "transform": "normal"}
                        for name, modes, x in (("eDP-1", ["a1", "a2", "a3"], 0),
@@ -1025,6 +1035,8 @@ class PanelRestoreTests(unittest.TestCase):
                 ["ready", "writes:5", "idle", "held"],
                 [applied({"name": "HDMI-A-1", "mode": "b1"}), self.SAVE],
                 {"then": {"modes": ["b1", "b2"]}}, False),
+            "another monitor on the port": (
+                ["ready", "writes:4", "idle", "held"], [self.SAVE], {"then": {"serial": "otro"}}, False),
         }
         for name, (steps, writes, changes, warned) in cases.items():
             with self.subTest(case=name):
@@ -1038,6 +1050,62 @@ class PanelRestoreTests(unittest.TestCase):
                     self.assert_warns_about_the_mode(lines[-1])
                 else:
                     self.assertEqual(lines[-1], "-")
+
+    def test_another_monitor_on_the_same_port_gets_nothing_that_was_owed(self):
+        # nombre: lo que trae el otro monitor, ofrezca o no el modo del anterior.
+        cases = {
+            "offers the old mode": {"serial": "otro", "mode": "b3", "modes": ["b1", "b3"], "transform": "270"},
+            "does not offer it": {"make": "otro", "mode": "b3", "modes": ["b3"]},
+        }
+        for name, monitor in cases.items():
+            with self.subTest(case=name, when="during another countdown"):
+                output = self.check_writes(
+                    [], self.MODE_CHANGE_UNPLUGGED + ["writes:4", "idle", "held"],
+                    self.unplugged_mode_writes() + [self.SAVE], [],
+                    react=self.unplug_and_plug_again(3, returns=monitor))
+                self.assertEqual(self.held_lines(output), ["-"])
+            with self.subTest(case=name, when="idle"):
+                output = self.check_writes(
+                    [], ["idle", "change:1", "confirm", "ready", "gone:1", "expire", "writes:2", "outputs:2",
+                         "idle", "wait:25", "held"],
+                    self.unplugged_mode_writes()[:2], [], react=self.unplug_and_plug_again(2, returns=monitor))
+                self.assertEqual(self.held_lines(output), ["-"])
+
+    def test_a_monitor_swapped_during_the_countdown_is_not_reverted_to_the_old_one(self):
+        self.check_writes(
+            [], ["idle", "change:1", "confirm", "ready", "serial:otro", "expire", "writes:2", "idle"],
+            self.unplugged_mode_writes()[:2], [], react=self.unplug_and_plug_again(1, returns={"serial": "otro"}))
+
+    def test_keeping_the_screen_that_was_warned_about_does_not_move_the_view(self):
+        driver = DRIVER.replace("height: 600", "height: 200")
+        self.assertNotEqual(driver, DRIVER)
+        output = self.check_writes(
+            [], self.MODE_CHANGE_UNPLUGGED + ["idle", "scale:1", "writes:4", "confirm", "keepscrolled",
+                                              "writes:5", "idle"],
+            self.unplugged_mode_writes() + [["scale", "HDMI-A-1", "1.2"], self.SAVE], [], driver,
+            react=self.unplug_and_plug_again(3, returns={"modes": ["b2"]}))
+        self.assertIn("DISPLAY_SCROLL 20", output)
+
+    def test_the_question_does_not_offer_to_save_while_another_screen_holds_it_back(self):
+        # nombre: (cambio tras el aviso, pregunta)
+        cases = {
+            "scale": ("scale", "display.scale_keep_unsaved"),
+            "mode": ("change:0", "display.mode_keep_unsaved"),
+            "layout": ("rotate:0", "display.layout_keep_unsaved"),
+            "the held screen": ("scale:1", "display.scale_keep"),
+        }
+        catalogs = [json.loads((ROOT / f"i18n/{lang}.json").read_text()) for lang in ("es", "en")]
+        for name, (step, key) in cases.items():
+            with self.subTest(case=name):
+                # Las cuatro escrituras y la reposición al cerrar.
+                _, output = self.run_panel(
+                    [], self.MODE_CHANGE_UNPLUGGED + ["idle", step, "writes:4", "confirm", "question", "close"], 5,
+                    react=self.unplug_and_plug_again(3, returns={"modes": ["b2"]}))
+                [question] = [line.split("DISPLAY_QUESTION ", 1)[1] for line in output.splitlines()
+                              if "DISPLAY_QUESTION " in line]
+                # Cualquier valor en los huecos: los segundos dependen del momento.
+                texts = [".+".join(map(re.escape, re.split(r"\{\w+\}", catalog[key]))) for catalog in catalogs]
+                self.assertRegex(question, "(?:" + "|".join(texts) + ")")
 
     def test_a_save_waiting_for_a_mode_that_disappears_stays_unsaved(self):
         # La reposición falla y la pantalla deja de anunciar el modo: ni queda bloqueado en
