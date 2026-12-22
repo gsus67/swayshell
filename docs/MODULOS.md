@@ -1336,9 +1336,11 @@ ausencia del plugin QML no impida arrancar la barra.
 
 `network` requiere `/usr/bin/nmcli` y NetworkManager en ejecución. No usa
 `Quickshell.Networking`. `qs.core/NetworkService.qml` mantiene un único
-`Process` de nmcli con lista de argumentos, entorno de salida `LC_ALL=C`,
-un tiempo límite de 15 segundos y un máximo conservador de 128 KiB sumando stdout
-y stderr. No muestra ni registra stderr ni respuestas de activación. Las
+`Process` de nmcli con lista de argumentos, entorno de salida `LC_ALL=C.UTF-8`
+(mensajes sin traducir, con `LANGUAGE=C`, y nombres de red en UTF-8), un tiempo
+límite de 15 segundos (35 al activar un alta Wi-Fi) y un máximo conservador de
+128 KiB sumando stdout y stderr (512 KiB al leer los SSID de los perfiles
+guardados). No muestra ni registra stderr ni respuestas de activación. Las
 consultas usan `nmcli --terse --escape yes`. En la salida tabular, el parser
 `NetworkModel.js` respeta los escapes de dos puntos y barras invertidas y
 descarta filas malformadas; `device show` y `connection show` de un perfil usan
@@ -1372,12 +1374,15 @@ los datos y el estado pasa a «NetworkManager no disponible».
 
 Una acción que llega a empezar retira el aviso anterior, para mostrar su propio
 resultado. La ausencia, la descubra la consulta que la descubra, sustituye al
-aviso que hubiera, salvo al de que no se pudo reaplicar el IPv4; este tampoco se
-cambia si después una consulta agota el tiempo límite o el tamaño. El aviso de
-que no se pudo leer el IPv4 sustituye a los anteriores de lectura fallida, de
-tiempo límite y de respuesta demasiado grande (también si estos dos los dejó una
-acción), pero conserva los demás, como `network.action_failed` o el IPv4 sin
-guardar o sin reaplicar, para que no se pierda el resultado de la acción.
+aviso que hubiera, salvo al de que no se pudo reaplicar el IPv4 y al que dejó un
+alta Wi-Fi (por ejemplo, contraseña errónea o perfil temporal sin borrar). Esos
+dos tampoco se cambian si después una consulta agota el tiempo límite o el
+tamaño, y duran hasta el siguiente refresco o la siguiente acción; el estado sí
+pasa a «NetworkManager no disponible». El aviso de que no se pudo leer el IPv4
+sustituye a los anteriores de lectura fallida, de tiempo límite y de respuesta
+demasiado grande (también si estos dos los dejó una acción), pero conserva los
+demás, como `network.action_failed`, el IPv4 sin guardar o sin reaplicar o el de
+un alta Wi-Fi, para que no se pierda el resultado de la acción.
 
 La rejilla muestra la dirección y la puerta de enlace de la interfaz activa de
 la pestaña, con la otra conexión activa como respaldo: las IPv4 o, si faltan,

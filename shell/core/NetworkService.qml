@@ -195,6 +195,13 @@ Scope {
         return errorKey === "network.output_limit" ? errorKey : "network.join_autoconnect_failed";
     }
 
+    // For what a later nmcli run finds. That a saved IPv4 was not applied, and what a join had to
+    // say, stay until the next refresh or action.
+    function replaceWarning(key: string): void {
+        if (errorKey !== "network.ipv4_reapply_failed" && !joinFailureKey)
+            errorKey = key;
+    }
+
     function setJoinError(key: string): void {
         errorKey = key;
         joinFailureKey = key;
@@ -408,9 +415,7 @@ Scope {
     function abort(key: string): void {
         failed = true;
         output = "";
-        // A later step running out does not undo that the saved IPv4 was not applied.
-        if (errorKey !== "network.ipv4_reapply_failed")
-            errorKey = key;
+        replaceWarning(key);
         if (process.running && Number(process.processId) > 0)
             process.signal(9);
         else {
@@ -480,8 +485,7 @@ Scope {
             readingIpv4 = "";
             if (code === 8 || code === 127) {
                 resetUnavailable();
-                if (errorKey !== "network.ipv4_reapply_failed")
-                    errorKey = "network.nmcli_unavailable";
+                replaceWarning("network.nmcli_unavailable");
                 return;
             }
             if (!failed && code === 0) {
@@ -495,10 +499,10 @@ Scope {
                     return;
             }
             ipv4Reads = Object.assign({}, ipv4Reads, {[uuid]: "done"});
-            // It replaces the warnings of earlier reads, not those of an action. When this read
-            // itself ran out of time or space, its own warning stays.
+            // It replaces the warnings of earlier reads, not those of an action or a join. When this
+            // read itself ran out of time or space, its own warning stays.
             if (!failed && ["", "network.read_failed", "network.timeout", "network.output_limit"].includes(errorKey))
-                errorKey = "network.ipv4_read_failed";
+                replaceWarning("network.ipv4_read_failed");
             return;
         }
         if (kind.startsWith("join")) {
@@ -536,11 +540,9 @@ Scope {
                 statusKey = "common.unknown";
             if (["ipv4After", "ipv4Reapply", "ipv4FallbackCheck", "ipv4Up"].includes(kind))
                 errorKey = "network.ipv4_reapply_failed";
-            else if (absent) {
-                // Absence replaces any earlier warning, except that a saved IPv4 was not applied.
-                if (errorKey !== "network.ipv4_reapply_failed")
-                    errorKey = "network.nmcli_unavailable";
-            } else if (!errorKey) {
+            else if (absent)
+                replaceWarning("network.nmcli_unavailable");
+            else if (!errorKey) {
                 errorKey = kind.startsWith("ipv4") ? "network.ipv4_save_failed"
                     : ["status", "radio", "devices", "profiles", "active", "networks"].includes(kind)
                     ? "network.read_failed" : "network.action_failed";

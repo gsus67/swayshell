@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -1564,6 +1565,19 @@ class ModuleContractTests(unittest.TestCase):
                     self.assertIn([name], runtime["layout"]["right"])
                     self.assertTrue(runtime["modules"][name]["panel"].endswith("/Panel.qml"))
 
+    def test_the_documented_nmcli_locale_is_the_one_the_service_sets(self):
+        source = (ROOT / "shell/core/NetworkService.qml").read_text()
+        locale = re.search(r'environment: \(\{LC_ALL: "([^"]+)"', source).group(1)
+        docs = (ROOT / "docs/MODULOS.md").read_text()
+        section = docs[docs.index("`network` requiere `/usr/bin/nmcli`"):]
+        self.assertEqual(re.search(r"`LC_ALL=([^`]+)`", section).group(1), locale)
+
+    def test_the_changelog_says_which_saved_network_read_does_not_stop_the_refresh(self):
+        # Only the SSID read goes on; a failed list of saved profiles stops the refresh.
+        changelog = " ".join((ROOT / "CHANGELOG.md").read_text().split())
+        self.assertIn("las consultas de los SSID de las redes guardadas", changelog)
+        self.assertNotIn("las consultas de las redes guardadas", changelog)
+
 
 @unittest.skipUnless(NODE, "node requerido para ejercitar el runner de nmcli sin Quickshell")
 class NetworkRunnerTests(unittest.TestCase):
@@ -1598,7 +1612,7 @@ class NetworkRunnerTests(unittest.TestCase):
                     deadline: {running: false, restart() {this.running = true}, stop() {this.running = false}},
                     signals, result: null,
                     joining: null, wifiProfiles: [], joinEvents: [], detached: [], profileSsids: {},
-                    joinLeftover: '', I18n: {t: key => key}, wiredUuid: '',
+                    joinLeftover: '', joinFailureKey: '', I18n: {t: key => key}, wiredUuid: '',
                 };
                 state.joinFinished = (ssid, ok, key) => state.joinEvents.push([ssid, ok, key]);
                 state.Quickshell = {execDetached: command => state.detached.push(command)};
@@ -1611,7 +1625,16 @@ class NetworkRunnerTests(unittest.TestCase):
                 }.bind(state);
                 const context = vm.createContext(state);
                 vm.runInContext(methods, context);
-                const enabledHandler = source.match(/^    onModuleEnabledChanged: \{([\s\S]*?)^    \}/m)[1];
+                // As in QML: the handler of the source runs when errorKey really changes.
+                const errorHandler = source.match(/^    onErrorKeyChanged: (.*)$/m)[1];
+                let errorKey = state.errorKey;
+                Object.defineProperty(state, 'errorKey', {get: () => errorKey, set: value => {
+                    if (value === errorKey)
+                        return;
+                    errorKey = value;
+                    vm.runInContext(errorHandler, context);
+                }});
+                const enabledHandler =source.match(/^    onModuleEnabledChanged: \{([\s\S]*?)^    \}/m)[1];
                 state.setEnabled = value => {
                     state.moduleEnabled = value;
                     vm.runInContext('(function() {' + enabledHandler + '})()', context);
@@ -2281,6 +2304,71 @@ class NetworkRunnerTests(unittest.TestCase):
                 """)
                 self.assertEqual(result, {"last": last, "joining": None,
                                           "joinEvents": [["Cafe", ok, key]], "errorKey": key})
+
+    # Joins that end with something to say, and what they say.
+    JOIN_WARNINGS = {
+        "network.join_wrong_password": "reply(0, added); reply(4, ''); reply(0, '');",
+        "network.join_cleanup_failed": "reply(0, added); reply(4, ''); reply(1, '');",
+        "network.join_autoconnect_failed": "reply(0, added); reply(0, ''); reply(1, '');",
+        # This one is also a key that a later read is otherwise allowed to replace.
+        "network.output_limit": "abort('network.output_limit'); reply(-1, ''); reply(0, '');",
+    }
+    # How a later nmcli run can end badly.
+    BAD_ENDS = ("reply(8, '');", "reply(127, '');", "reply(1, '');",
+                "abort('network.timeout'); reply(-1, '');", "abort('network.output_limit'); reply(-1, '');")
+
+    def join_then(self, key, script):
+        return self.scenario(self.JOIN_SETUP + f"""
+            joinNetwork('Cafe', 'WPA2', 'sample input');
+            {self.JOIN_WARNINGS[key]}
+            {script}
+            result = {{errorKey, joinFailureKey, available,
+                      leftover: errorKey === 'network.join_cleanup_failed' ? joinLeftover : ''}};
+        """)
+
+    def test_the_refresh_after_a_join_keeps_what_the_join_had_to_say(self):
+        for key in self.JOIN_WARNINGS:
+            leftover = self.JOIN_NAME if key == "network.join_cleanup_failed" else ""
+            for end in self.BAD_ENDS:
+                # The first read of the refresh, and one after the status was read.
+                for before in ("", "reply(0, 'connected\\n');"):
+                    with self.subTest(key=key, end=end, before=before):
+                        absent = end.startswith(("reply(8", "reply(127"))
+                        self.assertEqual(self.join_then(key, before + end), {
+                            "errorKey": key, "joinFailureKey": key,
+                            "available": not absent, "leftover": leftover})
+
+    # The rest of the refresh that follows a join, with one saved profile.
+    AFTER_JOIN_REFRESH = (
+        "for (const data of ['connected\\n', 'enabled\\n', '', `Office:${uuid}:802-11-wireless\\n`,"
+        " '', '']) reply(0, data);")
+
+    def test_an_ipv4_read_keeps_what_the_join_had_to_say(self):
+        for key in self.JOIN_WARNINGS:
+            for failure in ("reply(8, '');", "reply(127, '');", "reply(1, ''); reply(1, '');",
+                            "abort('network.timeout'); reply(-1, '');"):
+                with self.subTest(key=key, failure=failure):
+                    result = self.join_then(key, self.AFTER_JOIN_REFRESH + "readIpv4(uuid);" + failure)
+                    self.assertEqual((result["errorKey"], result["joinFailureKey"]), (key, key))
+
+    def test_a_join_cleanup_that_runs_out_but_finds_nothing_keeps_the_reason(self):
+        for reason in ("network.timeout", "network.output_limit"):
+            with self.subTest(reason):
+                self.assertEqual(self.scenario(self.JOIN_SETUP + f"""
+                    joinNetwork('Cafe', 'WPA2', 'sample input');
+                    reply(0, added); reply(4, '');
+                    abort('{reason}'); reply(10, '');
+                    result = {{errorKey, joinFailureKey, joinEvents}};
+                """), {"errorKey": "network.join_wrong_password",
+                       "joinFailureKey": "network.join_wrong_password",
+                       "joinEvents": [["Cafe", False, "network.join_wrong_password"]]})
+
+    def test_the_next_refresh_and_an_action_forget_what_the_join_had_to_say(self):
+        for next_step in ("refresh(false);", "setWifi(false);"):
+            with self.subTest(next_step):
+                result = self.join_then("network.join_wrong_password",
+                                        "reply(0, 'connected\\n'); reply(1, '');" + next_step + "reply(8, '');")
+                self.assertEqual((result["errorKey"], result["joinFailureKey"]), ("network.nmcli_unavailable", ""))
 
     def test_client_profiles_skip_an_inactive_join_leftover(self):
         result = self.scenario(f"""

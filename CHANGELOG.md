@@ -12,13 +12,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Red: una lectura fallida ya no dice que falta nmcli o NetworkManager (#272, #301).** Si falla
   una consulta del estado de la red, o la respuesta de estado o de radio no se entiende, el
   panel avisa, conserva lo que ya sabía y lo vuelve a intentar en el siguiente refresco
-  periódico; las consultas de las redes guardadas y de los detalles, si fallan, no detienen
-  el refresco. «nmcli o NetworkManager no disponible» queda para cuando no hay nmcli o el
+  periódico; las consultas de los SSID de las redes guardadas y de los detalles de la
+  conexión, si fallan, no detienen el refresco (la de la lista de perfiles guardados sí).
+  «nmcli o NetworkManager no disponible» queda para cuando no hay nmcli o el
   servicio no está en marcha, también si eso se descubre en esas consultas, al cambiar Wi-Fi
   o al guardar un perfil. Si el IPv4 ya se había guardado, el aviso es que no se pudo
   reaplicar. Al empezar una acción se retira el aviso anterior, para que se vea lo que
   pasa con ella. Un aviso previo de tiempo límite o de tamaño tampoco oculta ya que falta
-  nmcli o NetworkManager ni que no se pudo leer el IPv4.
+  nmcli o NetworkManager ni que no se pudo leer el IPv4. La excepción es lo que dice un
+  alta Wi-Fi (contraseña errónea, perfil temporal sin borrar…): las lecturas que la siguen
+  ya no lo sustituyen, fallen como fallen, también en los ajustes rápidos.
 
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés

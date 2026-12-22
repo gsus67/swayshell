@@ -630,7 +630,13 @@ class NetworkServiceTests(unittest.TestCase):
                 ("saving exits 127", ["autoconnect-exit-127"], True, gone, True,
                  ["add", "up", "autoconnect-failed"]),
                 ("saving passes the output limit", ["autoconnect-flood"], True, "network.output_limit", True,
-                 ["add", "up", "autoconnect-failed"])]:
+                 ["add", "up", "autoconnect-failed"]),
+                # The read that follows the join finds no NetworkManager: what the join said stays.
+                ("NetworkManager leaves after a wrong password", ["reject-password", "gone-after-join"], False,
+                 "network.join_wrong_password", False, ["add", "wrong-password", "delete"]),
+                ("NetworkManager leaves after a failed cleanup",
+                 ["reject-password", "fail-delete", "gone-after-join"], False,
+                 "network.join_cleanup_failed", False, ["add", "wrong-password", "delete-failed"])]:
             with self.subTest(name), tempfile.TemporaryDirectory() as directory:
                 probe = JOIN_END_PROBE.replace("EXPECTED", json.dumps([joined, key, available]))
                 root, result = self.run_form_probe(directory, probe, flags)
@@ -1219,6 +1225,9 @@ def save():
     names.write_text(json.dumps(ssids))
 
 if args == ["--fields", "STATE", "general", "status"]:
+    log = root / "calls"
+    if (root / "gone-after-join").exists() and log.exists() and "delete" in log.read_text():
+        sys.exit(8)
     print("connected")
 elif args == ["radio", "wifi"]:
     print("enabled")
@@ -1272,7 +1281,8 @@ elif args[:3] == ["connection", "up", "uuid"]:
     assert args[3] in profiles
     if args[4:]:
         assert args[4:] == ["passwd-file", "/dev/stdin"]
-        if sys.stdin.read() != "802-11-wireless-security.psk:good\\040pass1\n":
+        secret = sys.stdin.read()
+        if secret != "802-11-wireless-security.psk:good\\040pass1\n" or (root / "reject-password").exists():
             called("wrong-password")
             sys.exit(4)
     (root / "active").write_text(args[3])
