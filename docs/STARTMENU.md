@@ -479,11 +479,15 @@ que activan `power` explícitamente conservan el widget. El antiguo ajuste
   configuración global y del sistema, desactiva los hooks y rechaza
   opciones locales que puedan alterar esas garantías.
   Compara el historial en una copia temporal. Si hay una actualización
-  que puede aplicarse directamente, muestra los commits actual y nuevo,
-  la lista de cambios de `git log --oneline` y los comandos completos.
-  Con tu confirmación, descarga el commit mostrado, lo aplica con
-  `git merge --ff-only` y ejecuta `swayshellctl apply` y
-  `swayshellctl restart`, que renueva además las
+  que puede aplicarse directamente, muestra el canal
+  ([stable o main](ACTUALIZACIONES.md#elegir-canal)), la versión instalada y la
+  nueva (si hay etiquetas de versión) y los **Cambios nuevos**: el asunto de
+  cada cambio, sin identificadores de commit, sin fusiones y sin prefijos
+  técnicos como `fix:` o `feat:`. Cuando hay versiones nuevas, los agrupa por
+  versión; enumera hasta 60 e indica cuántos más quedan.
+  Con tu confirmación, muestra los comandos que va a ejecutar, descarga
+  exactamente la revisión comparada, la aplica con `git merge --ff-only` y ejecuta
+  `swayshellctl apply` y `swayshellctl restart`, que renueva además las
   [unidades de usuario](ACTUALIZACIONES.md#unidades-de-usuario) instaladas que no
   hayas modificado. Si ya está al día, hay cambios locales, el historial
   se ha desviado o el origen no coincide, el terminal explica el motivo.
