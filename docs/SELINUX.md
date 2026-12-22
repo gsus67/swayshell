@@ -208,11 +208,12 @@ prueba por separado.
   `selinux.apply_failed`, `selinux.boolean_unchanged`, las de contextos y puertos
   (`selinux.path_invalid`, `selinux.type_invalid`, `selinux.port_invalid`,
   `selinux.context_failed`, `selinux.relabel_failed`, `selinux.port_failed`,
-  `selinux.path_symlink`) y las siete
-  `selinux.preflight.*` (las 25 del `ERROR_KEYS` del backend; una prueba compara ambas
-  listas); cualquier otra (desconocida, de un texto que
+  `selinux.path_symlink`) y las ocho
+  `selinux.preflight.*` (con las de los avisos, las 31 del `ERROR_KEYS` del backend; una
+  prueba compara ambas listas); cualquier otra (desconocida, de un texto que
   no es un error, o que no es una cadena) se muestra como `selinux.read_failed`. La
-  misma lista la aplica el puente (`error_key()` en `lib/swayshell/selinux.py`, usada por `selinux_cli.py`) antes de imprimir el JSON.
+  misma lista la aplica el puente (`error_key()` en `lib/swayshell/selinux.py`, usada por
+  `selinux_cli.py`) antes de imprimir el JSON.
   Tras un tiempo agotado el servicio mata el proceso auxiliar, descarta cualquier
   respuesta tardía y no admite otra lectura hasta que el proceso termina; si el
   intérprete no puede arrancar, la lectura acaba como `selinux.read_failed`.
@@ -354,20 +355,22 @@ elude a Polkit.
 |---|---|
 | `set-context` | `semanage fcontext -a -t TIPO REGEX` y, si se pide, `restorecon -R RUTA` |
 | `remove-context` | `semanage fcontext -d REGEX` y `restorecon -R BASE` (dos pasos) |
-
-`REGEX` es el patrón con cada `.` escapado como `\.` (`fcontext_regex` en
-`lib/swayshell/selinux.py`); el resto, incluido el sufijo `(/.*)?`, va tal cual.
 | `set-port` | `semanage port -a -t TIPO -p PROTO PUERTO` |
 | `remove-port` | `semanage port -d -p PROTO PUERTO` |
 | `relabel` | `restorecon [-R] RUTA` |
 | `list-local-ports` | `semanage port -l -C` (lectura privilegiada explícita) |
+| `list-policy-ports` | `semanage port -l` (lectura privilegiada explícita) |
+
+`REGEX` es el patrón con cada `.` escapado como `\.` (`fcontext_regex` en
+`lib/swayshell/selinux.py`); el resto, incluido el sufijo `(/.*)?`, va tal cual.
 
 Las vistas previas (`preview-context`, `preview-port`, `preview-relabel`,
-`preview-remove-context`, `preview-remove-port`, `preview-list-local-ports`) no
-ejecutan nada con privilegios y devuelven `command` (los pasos, uno por línea, con
-`shlex.join`), `commands`, y los datos para revertir (`revert`, `revertCommands`). La
-orden de la vista previa es exactamente la que se ejecuta. El resultado de un cambio
-trae la misma forma más la clave de resultado: `selinux.context_applied`,
+`preview-remove-context`, `preview-remove-port`, `preview-list-local-ports`,
+`preview-list-policy-ports`) no ejecutan nada con privilegios y devuelven `command` (los
+pasos, uno por línea, con `shlex.join`), `commands`, y los datos para revertir (`revert`,
+`revertCommands`). La orden de la vista previa es exactamente la que se ejecuta. El
+resultado de un cambio trae la misma forma más la clave de resultado:
+`selinux.context_applied`,
 `selinux.context_relabeled`, `selinux.context_removed`,
 `selinux.context_removed_relabeled`, `selinux.relabel_applied`, `selinux.port_applied`
 o `selinux.port_removed`.
@@ -381,15 +384,15 @@ aplica y el segundo falla, el resultado trae `partial: true`, la clave del fallo
 `{"action": "remove-context", "pattern"}` y nada más, porque esa acción recibe solo el
 patrón y decide ella si la carpeta existe; `revertCommands` del alta trae el
 `restorecon -R` solo si existe, pero la interfaz debe pedir de nuevo
-`preview-remove-context` antes de revertir y mostrar esa vista previa; en la baja `set-context` con el tipo que tenía, si sigue en la lista
-cerrada, y con `relabelPath` = la base si la carpeta existe): la regla ya está puesta
-(o ya quitada) y no se oculta. Si el **primer** paso agota su plazo, no se sabe si se
-aplicó: el resultado es `partial: true` con `command` y `retry` con la misma acción,
-que es segura porque la comprobación previa rechaza el duplicado (alta) o la regla ya
-ausente (baja). Si había segundo paso, trae además `relabelRetry` (el mismo
-reetiquetado recursivo): si el primero sí se aplicó, repetir la acción se rechaza y el
-`restorecon -R` que no llegó a correr solo se reintenta con él. Los plazos son 160 s
-para una regla y 300 s para un
+`preview-remove-context` antes de revertir y mostrar esa vista previa; en la baja
+`set-context` con el tipo que tenía, si sigue en la lista cerrada, y con `relabelPath` =
+la base si la carpeta existe): la regla ya está puesta (o ya quitada) y no se oculta. Si
+el **primer** paso agota su plazo, no se sabe si se aplicó: el resultado es
+`partial: true` con `command` y `retry` con la misma acción, que es segura porque la
+comprobación previa rechaza el duplicado (alta) o la regla ya ausente (baja). Si había
+segundo paso, trae además `relabelRetry` (el mismo reetiquetado recursivo): si el primero
+sí se aplicó, repetir la acción se rechaza y el `restorecon -R` que no llegó a correr
+solo se reintenta con él. Los plazos son 160 s para una regla y 300 s para un
 reetiquetado; el servicio de la interfaz (PR 5b) debe esperar algo más que su plazo.
 Un tiempo agotado es `selinux.timeout` («pudo aplicarse»): el proceso hijo se mata y, si
 no se puede matar, no se espera sin límite.
@@ -429,16 +432,26 @@ lanza es `getenforce`:
   también con `/srv/webx`; si no queda ningún nombre, choca con todo) y una
   base igual o bajo el **origen** de una equivalencia de `subs`/`subs_dist`; el destino se
   ignora, como hace `semanage`.
-- **Reglas de puertos:** decisión: `semanage port -l -C` falla sin privilegios porque el
-  almacén de la política (`/var/lib/selinux`) es de root, así que el preflight no puede
-  basarse en leerlo como usuario. La interfaz pide las reglas con la acción privilegiada
-  explícita `list-local-ports` (una autorización de Polkit, orden visible) y las pasa
-  como último argumento opcional JSON a `preview-port`, `set-port`, `preview-remove-port`
-  y `remove-port` (una lista de `{type, protocol, port}`, validada de nuevo, como mucho
-  1024 reglas y 96 KiB). Aplicar **no** vuelve a listar, para no pedir una segunda
-  autorización: sin esos datos no se compara y `semanage` rechaza por sí mismo el
-  duplicado o la baja de una regla inexistente (`selinux.port_failed`). Las reglas
-  `sctp` y `dccp` se ignoran.
+- **Reglas de puertos:** decisión: `semanage port -l` y `-l -C` fallan sin privilegios
+  porque el almacén de la política (`/var/lib/selinux`) es de root, así que el preflight
+  no puede basarse en leerlo como usuario. La interfaz pide las reglas con las acciones
+  privilegiadas explícitas `list-local-ports` y `list-policy-ports` (una autorización de
+  Polkit cada una, orden visible) y las pasa como argumentos JSON finales (listas de
+  `{type, protocol, port}`, validadas de nuevo, como mucho 1024 reglas y 96 KiB cada
+  una): el alta (`preview-port`, `set-port`) necesita la local y la de la política, en
+  ese orden; la baja (`preview-remove-port`, `remove-port`), solo la local. Lo mismo vale
+  para una sugerencia de puerto de una alerta (`preview-apply-alert-fix`,
+  `apply-alert-fix`). De la política se envían solo las reglas que comparten algún puerto
+  con el nuevo (como mucho 256). Sin las listas necesarias el cambio se rechaza
+  (`selinux.preflight.ports_not_loaded`): no se cuenta con que `semanage` rechace un
+  duplicado, porque puede modificar la regla existente. Aplicar **no** vuelve a listar,
+  para no pedir otra autorización. Las reglas `sctp` y `dccp` se ignoran.
+  - El alta es un conflicto si una regla local del mismo protocolo comparte algún puerto
+    con la nueva, si la política tiene ese mismo puerto o rango, o si una regla de la
+    política comparte algún puerto y su tipo no es uno de los genéricos
+    (`reserved_port_t`, `hi_reserved_port_t`, `unreserved_port_t`, `ephemeral_port_t`),
+    cuyos rangos cubren los puertos que nadie más tiene.
+  - La baja exige una regla local con exactamente ese puerto o rango.
 - **Montajes:** `/proc/self/mounts`.
 
 - `selinux.preflight.disabled`: SELinux está desactivado.
@@ -449,8 +462,10 @@ lanza es `getenforce`:
   con `-R`.
 - `selinux.preflight.conflict`: ya hay una regla local con el mismo patrón, con un
   ascendiente con sufijo `(/.*)?` que ya cubre la ruta o por debajo de ella (la nueva la
-  ocultaría), la base es igual o está bajo el origen de una equivalencia, o ya hay una
-  regla para ese protocolo y puerto.
+  ocultaría), la base es igual o está bajo el origen de una equivalencia, o el puerto o
+  rango choca con una regla local o de la política (ver «Reglas de puertos»).
+- `selinux.preflight.ports_not_loaded`: falta la lista de reglas de puertos que la
+  comprobación necesita.
 - `selinux.preflight.rule_missing`: la baja pide una regla local que no existe (de
   archivos, solo las de «all files»).
 - `selinux.preflight.read_failed`: una lectura falló, venció el plazo, se cortó la
@@ -462,12 +477,14 @@ La reversión solo se ofrece si el tipo que tenía la regla está en la lista ce
 ### Puente
 
 `selinux_cli.py` añade las acciones de la tabla y de las vistas previas, con su número
-exacto de argumentos (cualquier otro es `selinux.action_invalid`; el JSON de reglas de
-puertos es el único argumento opcional y, si no es una lista exacta, se rechaza antes
-de ejecutar nada). `list-local-ports` no existe en el modo terminal. El modo terminal
-admite `set-boolean`, `set-context`, `set-port`, `relabel`, `remove-context` y
-`remove-port`, imprime todos los pasos y luego el mensaje traducido; rechaza las
-vistas previas, un idioma que no sea `es` o `en`, la ausencia de terminal y a root.
+exacto de argumentos (cualquier otro es `selinux.action_invalid`; los JSON de reglas de
+puertos son los únicos argumentos opcionales: `set-port` y `preview-port` necesitan los
+dos, y con menos responden `selinux.preflight.ports_not_loaded`; si alguno no es una
+lista exacta, se rechaza antes de ejecutar nada). El modo terminal admite
+`set-boolean`, `set-context`, `set-port`, `relabel`, `remove-context` y `remove-port`,
+imprime todos los pasos y luego el mensaje traducido; rechaza las lecturas (`list-*` y
+`check-label`), las vistas previas, un idioma que no sea `es` o `en`, la ausencia de
+terminal y a root.
 
 ### Pruebas
 
@@ -497,10 +514,11 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
   una regla de la lista cargada. La lista de reglas locales no se lee sola: el paso
   explícito «Cargar personalizaciones completas (autorización)» pide la vista previa de
   `list-local-ports` y, solo si se confirma, lo ejecuta con Polkit. La lista cargada se
-  pasa como último argumento JSON (`rules`) de `set-port` y `remove-port`, tanto en la
-  vista previa como al aplicar; sin ella, quitar una regla se rechaza con
-  `selinux.preflight.read_failed`. Hay búsqueda y «Limpiar búsqueda»; la lista se corta a
-  50 filas y «Mostrar más» añade otras 50.
+  pasa como argumento JSON de `set-port` y `remove-port`, tanto en la vista previa como
+  al aplicar; el alta añade después las reglas de la política que comparten algún puerto
+  (hay que cargar también «los puertos de la política»). Sin las listas necesarias, el
+  alta y la baja se rechazan con `selinux.preflight.ports_not_loaded`. Hay búsqueda y
+  «Limpiar búsqueda»; la lista se corta a 50 filas y «Mostrar más» añade otras 50.
 - Ningún formulario ejecuta nada: «Revisar cambio» abre la tarjeta de confirmación con la
   orden exacta que devuelve la vista previa (`preview-set-context`, `preview-remove-port`,
   etc.), lista para copiar, y la nota de que el sistema pedirá autorización. «Confirmar»
@@ -522,22 +540,23 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
   vista previa.
 - «Deshacer este cambio» usa `revert`/`relabelPath` del resultado y también pasa por una
   vista previa nueva (deshacer una regla de archivos pide `preview-remove-context`).
-  Deshacer un cambio de puertos necesita la lista cargada y, si no la hay, lo explica.
-  Un reetiquetado no tiene reversión.
+  Deshacer un cambio de puertos necesita las listas cargadas (la local y, si la
+  reversión vuelve a añadir la regla, también la de la política) y, si faltan, lo
+  explica. Un reetiquetado no tiene reversión.
 - Un plazo agotado sin respuesta (o de una sola orden del puente: `set-port`,
   `remove-port`, `relabel`), un puente que termina con salida anómala (cierre brusco,
   código distinto de 0) o una respuesta ilegible o de otra forma no son un fallo simple:
   el cambio pudo aplicarse. Se trata como
   incierto (`markUncertain`): resultado parcial con la misma acción para reintentar, se
-  borra la lista de puertos cargada y se conserva la reversión. Quitar un puerto pide
-  cargar la lista de nuevo (`selinux.ctx_retry_ports_note`) y su botón no se habilita
-  hasta entonces. Si el cambio tenía reetiquetado (regla con ruta o baja de dos pasos),
-  también se ofrece «Reetiquetar de nuevo». La lectura de reglas (`list-local-ports`) no
-  cambia nada y sigue siendo un fallo simple.
+  borran las listas de puertos cargadas y se conserva la reversión. Añadir o quitar un
+  puerto pide cargarlas de nuevo (`selinux.ctx_retry_ports_note`) y su botón no se
+  habilita hasta entonces. Si el cambio tenía reetiquetado (regla con ruta o baja de dos
+  pasos), también se ofrece «Reetiquetar de nuevo». La lectura de reglas
+  (`list-local-ports`) no cambia nada y sigue siendo un fallo simple.
 - Un `relabelRetry` solo se acepta si su ruta es la base de la regla o está por debajo
   (`retryMatches`): una ruta ajena, un prefijo textual (`/srv/webextra`) o un ascendiente
   se descartan.
-- El resultado usa las claves de `errorKeys` (las mismas 24 que `ERROR_KEYS`) o la de
+- El resultado usa las claves de `errorKeys` (las mismas que `ERROR_KEYS`) o la de
   éxito exacta de la acción; cualquier otra pasa a la clave genérica de la acción. Los
   textos están en `i18n/es.json` y `i18n/en.json` con las mismas claves.
 
@@ -547,8 +566,8 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
   `selinux.port_failed` o `selinux.privilege_unavailable`) aparece «Reintentar en una
   terminal». No aparece tras un éxito, un resultado parcial o incierto, un rechazo previo
   ni al leer las reglas. El botón solo arma la confirmación: pide una vista previa nueva
-  (con la lista de puertos cargada, si la acción la lleva) y una nota de que se abrirá una
-  terminal.
+  (con las listas de puertos cargadas, si la acción las lleva) y una nota de que se abrirá
+  una terminal.
 - Solo «Confirmar», con la vista previa en pantalla igual al cambio
   (`previewMatches`), llama a `retryInTerminal`: `systemd-run --user` con la terminal
   del tema y `selinux_cli.py --terminal <idioma> <acción> …`, con las mismas
@@ -557,7 +576,8 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
   terminal. Mientras está abierta, la ventana se oculta, no cede la página y se rechaza
   cualquier otra acción.
 - Al cerrarse, la página no supone qué pasó (`selinux.ctx_terminal_done`): se borra la
-  lista de puertos cargada y el siguiente cambio la pide de nuevo.
+  lista de puertos cargada (la local y la de la política) y el siguiente cambio las pide
+  de nuevo.
 
 ### Acceso directo a Cortafuegos
 
@@ -575,10 +595,10 @@ allí. Los rangos no tienen enlace.
 
 `tests/unit/test_security_window.py` (quickshell sin pantalla): navegación y bloqueo de la
 página, vista previa obligatoria antes de aplicar, rechazo de una vista previa que no es
-la del cambio, reglas de puertos como último argumento, plazos de 160 y 300 s, reversión,
-reintentos (también tras un plazo agotado y con la ruta de reetiquetado comprobada),
-reintento en terminal, enlace a Cortafuegos, claves de error, paridad de `i18n` y que las
-vistas nuevas solo usan colores del tema.
+la del cambio, reglas de puertos como argumentos finales, plazos de 160 y 300 s,
+reversión, reintentos (también tras un plazo agotado y con la ruta de reetiquetado
+comprobada), reintento en terminal, enlace a Cortafuegos, claves de error, paridad de
+`i18n` y que las vistas nuevas solo usan colores del tema.
 
 ## Lecturas de contextos y puertos (PR 5c)
 
@@ -671,8 +691,10 @@ no se eleva nunca ni lo hace por su cuenta.
   4096 × (128 × 12 + 128) + 1024 = 6816768; la peor lista válida (4096 reglas con el tipo
   más largo) ya superaba los 524288 que se aceptaban antes.
 - Plazo de 75 s más margen (85 s en la interfaz). Si falla, se usa la clave de error
-  `selinux.preflight.read_failed`; no se añade ninguna clave de error nueva.
+  `selinux.preflight.read_failed`.
 - La interfaz muestra la nota, «Cargar puertos de la política», búsqueda y «Mostrar más».
+  La lista se usa además para comprobar cada puerto que se añade (ver «Reglas de
+  puertos»); se descarta, como la local, al cambiar los puertos.
 
 ### Plazos de la interfaz
 
@@ -789,12 +811,14 @@ de la interfaz se describe en «Página de avisos (PR 6c)».
 | Acción | Qué hace | Polkit |
 | --- | --- | --- |
 | `alerts` | `sealert -l '*'` como el usuario (y `getsebool -a` si hay avisos); clasifica cada sugerencia | No |
-| `preview-apply-alert-fix <true\|false> <sugerencia>` | Comandos exactos de una sugerencia `safe` | No |
-| `apply-alert-fix <true\|false> <sugerencia>` | Aplica esa sugerencia | Sí |
+| `preview-apply-alert-fix <true\|false> <sugerencia> [<locales> <política>]` | Comandos exactos de una sugerencia `safe` | No |
+| `apply-alert-fix <true\|false> <sugerencia> [<locales> <política>]` | Aplica esa sugerencia | Sí |
 | `preview-set-enforcing` | Comando para volver a `enforcing` | No |
 | `set-enforcing` | `pkexec setenforce 1`, solo desde `permissive` | Sí |
 
 El primer argumento de las dos acciones de corrección es el `labelRule` del aviso.
+`<locales>` y `<política>` son los JSON de «Reglas de puertos»: van los dos o ninguno, y
+una sugerencia de puerto los necesita.
 
 ### Reglas
 
@@ -864,13 +888,15 @@ cuántos hay.
 - Tras aplicar, la tarjeta de resultado ofrece deshacer o reintentar cuando el servicio lo
   permite, cada uno con su propia confirmación. Deshacer una regla de puerto pide leer
   antes las reglas locales en la página de contextos.
+- Aplicar una solución que añade un puerto pide leer antes en la página de contextos las
+  reglas locales y las de la política: la comprobación las necesita.
 - La tarjeta solo sigue la petición lanzada desde Avisos, también tras cerrar y reabrir la
   ventana; un cambio hecho después en otra página no aparece en ella. También informa de que
   se cerró la terminal de reintento, como aviso y no como error. Volver a Enforcing conserva
   el deshacer del arreglo anterior.
 - Al terminar o cancelar, el foco pasa al resultado o a un control visible.
-- Una solución de puerto descarta la lista de reglas locales ya cargada al empezar y al
-  terminar (también una lectura en curso): hay que volver a leerla.
+- Una solución de puerto descarta las listas de puertos ya cargadas al empezar y al
+  terminar (también una lectura en curso): hay que volver a leerlas.
 - Mientras se aplica un cambio, la página no cede la selección ni retiene el teclado, para
   que Polkit pueda pedir la autorización.
 - El resumen ofrece «Volver a Enforcing» solo en modo permisivo, con confirmación.

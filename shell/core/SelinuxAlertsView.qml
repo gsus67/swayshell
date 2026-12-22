@@ -248,9 +248,17 @@ Item {
             retry: failed ? again : null, terminal: selinux.canRetryInTerminal ? again : null});
     }
 
-    // Removing a rule of a port needs the local rules, which only the contexts page reads.
+    // A change of ports is compared with the rules of the ports, which only the contexts page reads.
     function needsPorts(request: var): bool {
-        return Boolean(request) && request.action === "remove-port" && !(contexts && contexts.portsLoaded);
+        return Boolean(request) && (request.action === "remove-port" || request.action === "set-port")
+            && !(contexts && contexts.rulesFor(request));
+    }
+
+    // The rules that a fix of a port is compared with, or null (not a port, or not loaded).
+    function fixRules(alertId: int, index: int): var {
+        const fix = selinux.fixRequest(alertId, index);
+        return fix && contexts && fix.fields.operation === "port" ? contexts.rulesFor(Alerts.requestOf(fix.fields))
+            : null;
     }
 
     function canFollow(request: var): bool {
@@ -371,7 +379,7 @@ Item {
             previewOwner = "";
         } else if (pending.kind === "fix") {
             previewOwner = "fix";
-            selinux.requestFixPreview(pending.alertId, pending.index);
+            selinux.requestFixPreview(pending.alertId, pending.index, fixRules(pending.alertId, pending.index));
         } else if (pending.kind === "follow") {
             previewOwner = pending.via;
             if (pending.via === "boolean")

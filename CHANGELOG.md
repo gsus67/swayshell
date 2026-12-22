@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **SELinux: añadir un puerto compara rangos y las reglas de la política (#299).** Antes de
+  añadir una etiqueta de puerto hay que cargar en Contextos → Puertos las reglas locales y las
+  de la política (cada lectura pide autorización); para quitarla, las locales. Sin ellas el
+  cambio se rechaza, también desde una sugerencia de Avisos. Se considera conflicto compartir
+  un puerto con una regla local, repetir un puerto o rango de la política, o solaparse con una
+  regla suya de un tipo no genérico. Deshacer o reintentar pide cargar las listas de nuevo.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

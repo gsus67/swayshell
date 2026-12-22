@@ -710,29 +710,56 @@ class FileContextRemoveTests(unittest.TestCase):
 
 
 class PortTests(unittest.TestCase):
-    def test_without_the_list_nothing_is_compared_and_only_getenforce_runs(self):
-        for protocol, port in (("tcp", "8888"), ("udp", "5900-5910"), ("tcp", "22")):
-            with self.subTest(protocol=protocol, port=port):
-                run = Fake()
-                self.assertEqual(pf.check_port_add(protocol, port, BINARIES, run), {"mode": "enforcing"})
-                self.assertEqual(run.calls, [[GETENFORCE]])
+    # As `semanage port -l` answers for the whole policy: its generic ranges cover every port.
+    POLICY = [("reserved_port_t", "tcp", "1-511"), ("hi_reserved_port_t", "tcp", "512-1023"),
+              ("unreserved_port_t", "tcp", "1024-32767"), ("ephemeral_port_t", "tcp", "32768-60999"),
+              ("unreserved_port_t", "tcp", "61001-65535"), ("http_port_t", "tcp", "80"),
+              ("http_cache_port_t", "tcp", "8080"), ("vnc_port_t", "tcp", "5985-5999"),
+              ("dns_port_t", "udp", "53")]
 
-    def test_a_free_port_passes(self):
-        for protocol, port in (("udp", "8888"), ("tcp", "8889"), ("tcp", "5900-5910"), ("tcp", "88")):
+    def add(self, protocol, port, local=LOCAL_PORTS, policy=None):
+        policy = self.POLICY if policy is None else policy
+        return pf.check_port_add(protocol, port, BINARIES, Fake(), local, policy)
+
+    def test_both_lists_are_required_to_add_a_port(self):
+        for local, policy in ((None, None), (None, self.POLICY), (LOCAL_PORTS, None)):
+            with self.subTest(local=local is not None, policy=policy is not None):
+                reject(self, "selinux.preflight.ports_not_loaded", pf.check_port_add, "tcp", "9999", BINARIES,
+                       Fake(), local, policy)
+
+    def test_a_free_port_passes_although_a_generic_range_of_the_policy_covers_it(self):
+        for protocol, port in (("udp", "8888"), ("tcp", "8889"), ("tcp", "5900-5910"), ("tcp", "88"),
+                               ("tcp", "600"), ("tcp", "40000-40010"), ("tcp", "62000"), ("udp", "80")):
             with self.subTest(protocol=protocol, port=port):
-                self.assertEqual(pf.check_port_add(protocol, port, BINARIES, Fake(), LOCAL_PORTS),
-                                 {"mode": "enforcing"})
+                self.assertEqual(self.add(protocol, port), {"mode": "enforcing"})
+
+    def test_a_local_rule_that_shares_a_port_is_a_conflict(self):
+        local = [("http_port_t", "tcp", "8000-8010")]
+        for port in ("8000-8010", "8000", "8005", "8010", "8010-8020", "7990-8000", "7000-9000", "8002-8003"):
+            with self.subTest(port=port):
+                reject(self, "selinux.preflight.conflict", self.add, "tcp", port, local, [])
+        for protocol, port in (("tcp", "7999"), ("tcp", "8011"), ("tcp", "8011-8020"), ("udp", "8005")):
+            with self.subTest(protocol=protocol, port=port):
+                self.assertEqual(self.add(protocol, port, local, []), {"mode": "enforcing"})
+
+    def test_a_port_the_policy_gives_to_a_service_is_a_conflict(self):
+        for protocol, port in (("tcp", "80"), ("tcp", "8080"), ("tcp", "70-90"), ("tcp", "5999"),
+                               ("tcp", "5999-6005"), ("udp", "53")):
+            with self.subTest(protocol=protocol, port=port):
+                reject(self, "selinux.preflight.conflict", self.add, protocol, port, [])
+
+    def test_the_very_range_of_a_generic_rule_of_the_policy_is_a_conflict(self):
+        for port in ("1-511", "512-1023", "1024-32767", "32768-60999", "61001-65535"):
+            with self.subTest(port=port):
+                reject(self, "selinux.preflight.conflict", self.add, "tcp", port, [], self.POLICY[:5])
 
     def test_a_local_rule_for_the_same_protocol_and_port_is_a_conflict(self):
         for protocol, port in (("tcp", "8888"), ("tcp", "2222"), ("tcp", "22"), ("udp", "5900-5910")):
             with self.subTest(protocol=protocol, port=port):
-                reject(self, "selinux.preflight.conflict", pf.check_port_add, protocol, port, BINARIES, Fake(),
-                       LOCAL_PORTS)
+                reject(self, "selinux.preflight.conflict", self.add, protocol, port)
 
-    def test_remove_without_the_list_cannot_know_the_type(self):
-        run = Fake()
-        self.assertEqual(pf.check_port_remove("tcp", "22", BINARIES, run), {"type": ""})
-        self.assertEqual(run.calls, [[GETENFORCE]])
+    def test_remove_without_the_local_list_is_refused(self):
+        reject(self, "selinux.preflight.ports_not_loaded", pf.check_port_remove, "tcp", "22", BINARIES, Fake())
 
     def test_remove_answers_the_type_or_says_the_rule_is_missing(self):
         self.assertEqual(pf.check_port_remove("tcp", "22", BINARIES, Fake(), LOCAL_PORTS), {"type": "ssh_port_t"})
@@ -851,7 +878,7 @@ class SystemChangesTests(unittest.TestCase):
 class ModuleTests(unittest.TestCase):
     def test_the_keys_are_exactly_the_closed_list_of_the_backend(self):
         self.assertEqual(pf.PREFLIGHT_KEYS, {key for key in se.ERROR_KEYS if key.startswith("selinux.preflight.")})
-        self.assertEqual(len(pf.PREFLIGHT_KEYS), 7)
+        self.assertEqual(len(pf.PREFLIGHT_KEYS), 8)
 
     def test_every_failure_is_a_selinux_error_with_a_listed_key(self):
         try:
