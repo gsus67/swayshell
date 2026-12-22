@@ -59,6 +59,7 @@ LINKED_ROOTS = frozenset({"/var/mnt"})
 MNT_LINK = 6
 POINT_BUSY = 7
 MNT_MISSING = 8
+POINT_UNREADABLE = 9
 MARKER = "# swayshell:"
 # Sin esta opción gvfs oculta el montaje fstab y no aparece en el gestor de archivos.
 GVFS_SHOW = "x-gvfs-show"
@@ -358,7 +359,7 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
                  mount_root=MOUNT_ROOT, runner=None):
     """Prepara los pasos de activación. Devuelve (código, plan); código None si es ejecutable.
 
-    Con POINT_BUSY el plan solo lleva «name», la carpeta que no se puede usar.
+    Con POINT_BUSY o POINT_UNREADABLE el plan solo lleva «name», la carpeta que no se puede usar.
     """
     if not (valid_uuid(uuid) and valid_id(uid) and valid_id(gid)):
         return 2, None
@@ -397,8 +398,8 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
     try:
         busy = not created and (not point.is_dir() or any(point.iterdir()))
     except OSError:
-        # Sin poder listarla no se puede dar por vacía.
-        busy = True
+        # Sin poder listarla no se puede dar por vacía ni por ocupada.
+        return POINT_UNREADABLE, {"name": str(point)}
     if busy:
         return POINT_BUSY, {"name": str(point)}
     line = fstab_line(uuid, str(point), row["fstype"], int(uid), int(gid))
@@ -837,9 +838,9 @@ def run(action, value, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
         return 2
     if code is not None:
         print(t({2: "startmenu.disks_rejected", 3: "startmenu.disks_already" if action == MOUNT_AT_BOOT
-                 else "startmenu.disks_not_enabled", MNT_LINK: "startmenu.disks_mnt_link",
-                 POINT_BUSY: "startmenu.disks_point_busy", MNT_MISSING: "startmenu.disks_mnt_missing"}.get(
-                     code, "startmenu.disks_failed"), **(plan or {})))
+                 else "startmenu.disks_not_enabled", MNT_LINK: "startmenu.disks_mnt_link_unchanged",
+                 POINT_BUSY: "startmenu.disks_point_busy", POINT_UNREADABLE: "startmenu.disks_point_unreadable",
+                 MNT_MISSING: "startmenu.disks_mnt_missing"}.get(code, "startmenu.disks_failed"), **(plan or {})))
         return code
     host = "".join(char for char in socket.gethostname() if char.isprintable())
     label = "startmenu.disks_repair" if plan.get("repair") else ACTIONS_LABELS[action]

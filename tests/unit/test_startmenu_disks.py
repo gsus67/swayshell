@@ -22,6 +22,7 @@ sys.path.insert(0, str(MODULE))
 import disks  # noqa: E402
 import disk_actions  # noqa: E402
 from swayshell import ownership  # noqa: E402
+from swayshell.i18n import using_language  # noqa: E402
 
 REQUIRED_KEYS = (
     "startmenu.disks", "startmenu.disks_enable", "startmenu.disks_disable", "startmenu.disks_at_boot",
@@ -32,6 +33,7 @@ REQUIRED_KEYS = (
     "startmenu.disks_rolled_back", "startmenu.source_fstab", "startmenu.disks_repair",
     "startmenu.disks_repaired", "startmenu.disks_hidden_in_files", "startmenu.disks_in_fstab",
     "startmenu.disks_mnt_link", "startmenu.disks_mnt_missing", "startmenu.disks_point_busy",
+    "startmenu.disks_point_unreadable", "startmenu.disks_mnt_link_unchanged",
 )
 
 
@@ -358,10 +360,33 @@ class EnableTests(DisksLayout):
                                        runner=runner, **self.paths()), disks.POINT_BUSY)
         self.assertIn(disks.t("startmenu.disks_point_busy", name=str(self.mount_root / "DATOS")), out.getvalue())
         self.assertEqual(runner.calls, [])
-        # Una carpeta que no se puede listar no se da por vacía.
-        with patch.object(disks.Path, "iterdir", side_effect=PermissionError):
-            self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[self.row()], **self.paths())[0],
-                             disks.POINT_BUSY)
+
+    def test_an_unreadable_mount_point_is_not_reported_as_occupied(self):
+        self.fstab.write_text("")
+        point = self.mount_root / "DATOS"
+        point.mkdir()
+        runner = FakeRunner()
+        # Una carpeta que no se puede listar no se da por vacía, pero tampoco por ocupada.
+        for language in ("es", "en"):
+            with self.subTest(language=language), using_language(language), \
+                    patch.object(disks.Path, "iterdir", side_effect=PermissionError), \
+                    patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(disks.run(disks.MOUNT_AT_BOOT, "1234-ABCD", 1000, 1000, rows=[self.row()],
+                                           runner=runner, **self.paths()), disks.POINT_UNREADABLE)
+                self.assertEqual(out.getvalue().strip(),
+                                 disks.t("startmenu.disks_point_unreadable", name=str(point)))
+                self.assertNotEqual(out.getvalue().strip(),
+                                    disks.t("startmenu.disks_point_busy", name=str(point)))
+        self.assertEqual(runner.calls, [])
+        self.assertEqual(self.fstab.read_text(), "")
+
+    def test_only_an_attempted_action_says_that_nothing_was_changed(self):
+        for language, phrase in (("es", "no se ha cambiado nada"), ("en", "nothing was changed")):
+            with self.subTest(language=language), using_language(language):
+                # Estado fijo de la fila y motivo para desactivar Abrir y Desmontar.
+                self.assertNotIn(phrase, disks.t("startmenu.disks_mnt_link").lower())
+                # Respuesta de «montar al iniciar».
+                self.assertIn(phrase, disks.t("startmenu.disks_mnt_link_unchanged").lower())
 
     def test_enable_rolls_back_when_findmnt_verification_fails(self):
         self.fstab.write_text("UUID=FFFF-0000 /mnt/otro ext4 defaults 0 0\n")
@@ -1255,7 +1280,7 @@ class IconRepairTests(DisksLayout):
             with patch("sys.stdout", new_callable=io.StringIO) as out:
                 self.assertEqual(disks.run(disks.MOUNT_AT_BOOT, "1234-ABCD", 1000, 1000,
                                            rows=[self.row()], runner=runner, **self.paths()), disks.MNT_LINK)
-            self.assertIn(disks.t("startmenu.disks_mnt_link"), out.getvalue())
+            self.assertIn(disks.t("startmenu.disks_mnt_link_unchanged"), out.getvalue())
             self.assertNotIn(disks.t("startmenu.disks_rejected"), out.getvalue())
             self.assertEqual(runner.calls, [])
             # Lo que ya estaba escrito se puede seguir reparando y quitando.

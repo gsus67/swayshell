@@ -386,6 +386,8 @@ punto escrito en `/etc/fstab` con la ruta real. **Montar al iniciar** usa la
 carpeta `/mnt/<nombre>` (la etiqueta del disco sin caracteres especiales o, sin
 etiqueta, un nombre derivado del UUID), que no debe existir o debe estar vacía:
 si el disco ya está montado justo en ella y tiene contenido, desmóntalo antes.
+Si no se puede leer su contenido, tampoco se usa: el aviso dice que no se sabe
+si está vacía.
 Solo se admite ese enlace con ese destino. Si `/mnt` es un enlace a otro
 destino, pasa por otro enlace o lleva a una carpeta que otros usuarios puedan
 modificar, **Montar al iniciar** y la reparación no cambian nada; el aviso de

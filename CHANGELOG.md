@@ -18,10 +18,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   desmontarlo antes. La regla de SELinux se escribe con la ruta que admite la política. Con
   cualquier otro destino, una cadena de enlaces o carpetas que otros puedan modificar, «montar
   al iniciar» y la reparación no cambian nada; tampoco se admiten enlaces dentro de `/mnt`.
-  «Montar al iniciar» explica con avisos propios que el problema es el enlace de `/mnt` o una
-  carpeta que no está vacía, permite corregir una línea ya escrita aunque el disco esté montado
-  tras un enlace no admitido y compara los puntos de `/etc/fstab` sin tener en cuenta barras
-  repetidas o finales. Un disco ya montado detrás de un enlace no admitido, en una ruta
+  «Montar al iniciar» explica con avisos propios que el problema es el enlace de `/mnt`, una
+  carpeta que no está vacía o una cuyo contenido no se puede leer, permite corregir una línea
+  ya escrita aunque el disco esté montado tras un enlace no admitido y compara los puntos de
+  `/etc/fstab` sin tener en cuenta barras repetidas o finales. Un disco ya montado detrás de un enlace no admitido, en una ruta
   propia del sistema como `/var/mnt/<nombre>`, muestra en el menú el aviso del enlace en vez
   de «Partición del sistema», sin permitir abrirlo, desmontarlo ni activar su montaje al
   iniciar. Desde dentro del servicio aislado, los archivos de `root` se ven con
