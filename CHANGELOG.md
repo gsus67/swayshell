@@ -28,6 +28,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   del ICO, paleta o filtros incluidos) ya no se da por icono válido, ni un ICO con más de
   32 imágenes.
 
+- **Excepciones de seguridad de ruff explicadas (#235).** Cada `noqa` de las reglas `S`
+  fuera de las pruebas que se conserva indica su motivo en la misma línea, y se quitan cinco
+  que no suprimían nada. No cambia el comportamiento.
 - **Análisis de seguridad de las pruebas (#232).** Se atienden los avisos de
   `ruff check --select S` en `tests/`: una comprobación con `assert` pasa a lanzar el error
   de forma explícita y los falsos positivos se marcan línea a línea con su motivo. El CI y

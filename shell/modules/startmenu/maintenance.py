@@ -1339,7 +1339,8 @@ def ensure_aur_helper():
         print("\n".join(rows))
         if not confirm("startmenu.aur_build_helper"):
             return None
-        result = subprocess.run([MAKEPKG, "--syncdeps", "--install"], cwd=directory, check=False)  # noqa: S603
+        result = subprocess.run(  # noqa: S603 - fixed makepkg argv, run only after the user confirms
+            [MAKEPKG, "--syncdeps", "--install"], cwd=directory, check=False)
         return result.returncode if result.returncode or aur_helper() else 1
 
 
@@ -2484,7 +2485,8 @@ def archive_module(directory, name):
         try:
             os.rename(name, name, src_dir_fd=fd, dst_dir_fd=backup_fd)
             try:
-                result = subprocess.run(module_command("apply"), check=False).returncode  # noqa: S603
+                result = subprocess.run(  # noqa: S603 - current interpreter and bundled CLI, no shell
+                    module_command("apply"), check=False).returncode
             except BaseException:
                 os.rename(name, name, src_dir_fd=backup_fd, dst_dir_fd=fd)
                 raise

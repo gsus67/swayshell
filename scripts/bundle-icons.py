@@ -124,20 +124,21 @@ def _render_glyph(extension, data, tile):
         source.write_bytes(data)
         raster = Path(work) / "raster.png"
         if extension == ".svg":
-            subprocess.run([tools[1], "-w", "512", "-a", "-o", str(raster), str(source)], check=True,  # noqa: S603
-                           timeout=RENDER_TIMEOUT)
+            subprocess.run(  # noqa: S603 - rsvg-convert resolved on PATH, private temporary paths, no shell
+                [tools[1], "-w", "512", "-a", "-o", str(raster), str(source)], check=True, timeout=RENDER_TIMEOUT)
         else:
             raster = source
         mask = Path(work) / "mask.png"
         flatten = ["-background", "black" if tile == "light" else "white", "-alpha", "remove", "-alpha", "off",
                    "-colorspace", "Gray", "-auto-level"]
-        subprocess.run([tools[0], str(raster), *flatten, *(["-negate"] if tile == "dark" else []),  # noqa: S603
-                        str(mask)], check=True, timeout=RENDER_TIMEOUT)
+        subprocess.run(  # noqa: S603 - magick resolved on PATH, fixed options and private paths, no shell
+            [tools[0], str(raster), *flatten, *(["-negate"] if tile == "dark" else []), str(mask)],
+            check=True, timeout=RENDER_TIMEOUT)
         size = webicons.raster_size(raster.read_bytes()) or (512, 512)
         output = Path(work) / "glyph.png"
-        subprocess.run([tools[0], "-size", f"{size[0]}x{size[1]}", "xc:black", str(mask), "-alpha", "off",  # noqa: S603
-                        "-compose", "CopyOpacity", "-composite", f"PNG32:{output}"], check=True,
-                       timeout=RENDER_TIMEOUT)
+        subprocess.run(  # noqa: S603 - magick resolved on PATH, numeric size and private paths, no shell
+            [tools[0], "-size", f"{size[0]}x{size[1]}", "xc:black", str(mask), "-alpha", "off",
+             "-compose", "CopyOpacity", "-composite", f"PNG32:{output}"], check=True, timeout=RENDER_TIMEOUT)
         return ".png", output.read_bytes()
 
 

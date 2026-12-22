@@ -275,7 +275,6 @@ class InstallScriptWindowTests(unittest.TestCase):
         output = bytearray()
         deadline = time.monotonic() + 60
         asked = 0
-        answered = 0
         while time.monotonic() < deadline:
             if select.select([master], [], [], 0.1)[0]:
                 try:
@@ -285,8 +284,8 @@ class InstallScriptWindowTests(unittest.TestCase):
                 if not chunk:
                     break
                 output += chunk
-                if replies and len(output) > answered and bytes(output).rstrip().endswith(b"[S/n]"):
-                    answered = len(output)
+                # Count questions: the echo of an Enter leaves the answered one as the last text on screen.
+                if replies and output.count(b"[S/n]") > asked:
                     os.write(master, replies[min(asked, len(replies) - 1)])
                     asked += 1
             elif process.poll() is not None:

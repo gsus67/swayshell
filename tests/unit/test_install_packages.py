@@ -470,6 +470,12 @@ class InstallerPackagesTests(unittest.TestCase):
 
     def run_in_terminal(self, script, answer, *script_args, piped=False, redirect_stdin=False, prompt=b"[S/n]",
                         typed_ahead=b""):
+        """Run the script in a terminal; each question gets the next reply, typed once it is on screen.
+
+        The installer discards what was typed before a question, so replies are never sent together.
+        `answer` is one reply, or a sequence with one per question.
+        """
+        replies = [answer] if isinstance(answer, bytes) else list(answer)
         reader, writer = os.pipe()
         pid, terminal = pty.fork()
         if pid == 0:
@@ -485,7 +491,7 @@ class InstallerPackagesTests(unittest.TestCase):
         os.close(reader)
         self.addCleanup(os.close, terminal)
         output = bytearray()
-        answered = False
+        asked = 0
         finished = 0
         deadline = time.monotonic() + 15
         try:
@@ -507,9 +513,10 @@ class InstallerPackagesTests(unittest.TestCase):
                 if not chunk:
                     break
                 output.extend(chunk)
-                if not answered and prompt in output:
-                    os.write(terminal, answer)
-                    answered = True
+                if output.count(prompt) > asked:
+                    self.assertLess(asked, len(replies), f"Unexpected question: {output.decode(errors='replace')}")
+                    os.write(terminal, replies[asked])
+                    asked += 1
             else:
                 self.fail("Bootstrap did not exit")
             finished, status = os.waitpid(pid, 0)
@@ -763,7 +770,7 @@ class InstallerPackagesTests(unittest.TestCase):
         for name in ("quickshell", "sway", "git", "chromium", "flatpak",
                      "bluetoothctl", "wlsunset", "fzf", "thunar", "mousepad", "imv", "mpv", "xdg-mime"):
             self.stub(name)
-        status, output = self.run_in_terminal(self.install_script, b"\n\n")
+        status, output = self.run_in_terminal(self.install_script, b"\n")
         self.assertEqual(status, 0, output)
         listed, prompt, _ = output.partition("¿Instalar todos los paquetes opcionales?")
         self.assertTrue(prompt, output)
@@ -781,7 +788,7 @@ class InstallerPackagesTests(unittest.TestCase):
         for name in ("quickshell", "sway", "git", "chromium", "flatpak", "bluetoothctl", "wlsunset",
                      "fzf", "thunar", "mousepad", "imv", "mpv", "xdg-mime"):
             self.stub(name)
-        status, output = self.run_in_terminal(self.install_script, b"n\nn\n")
+        status, output = self.run_in_terminal(self.install_script, b"n\n")
         self.assertEqual(status, 0, output)
         self.assertEqual(output.count("[S/n]"), 1)
         self.assertIn("btop — No disponible. Monitor de procesos", output)
@@ -795,7 +802,7 @@ class InstallerPackagesTests(unittest.TestCase):
         for name in ("quickshell", "sway", "chromium", "flatpak", "bluetoothctl", "wlsunset",
                      "fastfetch", "fzf", "thunar", "mousepad", "imv", "mpv", "xdg-mime"):
             self.stub(name)
-        status, output = self.run_in_terminal(self.install_script, b"\n\n")
+        status, output = self.run_in_terminal(self.install_script, (b"\n", b"\n"))
         self.assertEqual(status, 0, output)
         prompts = [line for line in output.splitlines() if line.endswith("[S/n]")]
         self.assertEqual(prompts, ["¿Instalar las dependencias obligatorias? [S/n]",
@@ -827,7 +834,7 @@ class InstallerPackagesTests(unittest.TestCase):
         self.fake_git("git.next")
         for name in ("git", "bwrap", "icotool", "wrestool"):
             (self.bin / name).unlink()
-        status, output = self.run_in_terminal(self.install_script, b"\nn\n")
+        status, output = self.run_in_terminal(self.install_script, b"\n")
         self.assertEqual(status, 0, output)
         self.assertEqual(output.count("[S/n]"), 1, output)
         self.assertIn("¿Instalar las dependencias obligatorias?", output)
@@ -844,7 +851,7 @@ class InstallerPackagesTests(unittest.TestCase):
         (self.bin / "dnf").rename(self.bin / "dnf-available")
         self.stub("dnf", 'for package in "$@"; do [[ $package != icoutils ]] || exit 1; done\n'
                   'exec "$STUB_BIN/dnf-available" "$@"\n')
-        status, output = self.run_in_terminal(self.install_script, b"\nn\n")
+        status, output = self.run_in_terminal(self.install_script, b"\n")
         self.assertEqual(status, 0, output)
         self.assertEqual(output.count("[S/n]"), 1, output)
         self.assertIn("Aviso: faltan herramientas para los iconos de programas de Windows: icotool wrestool.", output)
@@ -863,7 +870,7 @@ class InstallerPackagesTests(unittest.TestCase):
         (self.bin / "dnf").rename(self.bin / "dnf-available")
         self.stub("dnf", 'for package in "$@"; do [[ $package != tumbler ]] || exit 1; done\n'
                   'exec "$STUB_BIN/dnf-available" "$@"\n')
-        status, output = self.run_in_terminal(self.install_script, b"\nn\n")
+        status, output = self.run_in_terminal(self.install_script, b"\n")
         self.assertEqual(status, 0, output)
         self.assertIn("¿Instalar las dependencias obligatorias?", output)
         self.assertIn("Aviso: faltan los iconos o las miniaturas: tumbler.", output)

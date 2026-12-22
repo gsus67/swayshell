@@ -145,7 +145,7 @@ def change(action, user, session, *, runner=None, state=None):
             action, user if action == "enable" else "", session if action == "enable" else ""]
     try:
         result = runner(args, check=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE, text=True, timeout=120)  # noqa: S603
+                        stderr=subprocess.PIPE, text=True, timeout=120)
         return "" if result.returncode == 0 else "security.failed"
     except (OSError, subprocess.SubprocessError):
         return "security.failed"

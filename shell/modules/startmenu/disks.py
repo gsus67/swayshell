@@ -207,7 +207,7 @@ def partitions(runner=None):
     runner = runner or subprocess.run
     try:
         result = runner([LSBLK, "-J", "-o", LSBLK_FIELDS], check=False, stdin=subprocess.DEVNULL,
-                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=5)  # noqa: S603
+                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
         return []
     if getattr(result, "returncode", 1):
@@ -380,7 +380,7 @@ def succeeded(result):
 
 def run_step(runner, args, data=None):
     try:
-        return runner(args, check=False, **({"input": data} if data is not None else {}))  # noqa: S603
+        return runner(args, check=False, **({"input": data} if data is not None else {}))
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -575,7 +575,7 @@ def local_rules(output, point):
 def query_output(args, runner):
     """Salida de una consulta sin traducir; None si falla."""
     try:
-        result = runner(args, check=False, stdout=subprocess.PIPE, text=True,  # noqa: S603
+        result = runner(args, check=False, stdout=subprocess.PIPE, text=True,
                         env={**os.environ, "LC_ALL": "C"})
     except (OSError, UnicodeError, subprocess.SubprocessError):
         return None

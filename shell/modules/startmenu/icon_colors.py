@@ -272,7 +272,7 @@ def _svg_pixels(data):
     checker = expat.ParserCreate()
     checker.StartDoctypeDeclHandler = _refuse_doctype
     checker.Parse(data, True)
-    root = ElementTree.fromstring(data)  # noqa: S314
+    root = ElementTree.fromstring(data)  # noqa: S314 - expat has just refused any DOCTYPE, so no entity is declared
     if any(element.tag.rsplit("}", 1)[-1].lower() in SVG_COMPLEX for element in root.iter()):
         raise ValueError("unsupported SVG element")
     stack = [(root, "black", "none", "black")]
