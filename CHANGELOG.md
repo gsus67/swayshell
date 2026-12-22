@@ -9,6 +9,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Excepciones de seguridad de ruff explicadas (#235).** Cada `noqa` de las reglas `S`
+  fuera de las pruebas que se conserva indica su motivo en la misma línea, y se quitan cinco
+  que no suprimían nada. No cambia el comportamiento.
 - **Pantallas: posición, rotación, encendido y disposición completa (parte 2, refs #214).**
   `display_cli.py` añade `position`, `transform`, `enable`, `disable` y `apply`, y la escala
   admite dos decimales. Cada cambio de pantalla se comprueba releyendo las salidas y, si

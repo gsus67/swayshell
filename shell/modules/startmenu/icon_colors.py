@@ -210,7 +210,7 @@ def _svg_rgb(paint):
 
 def _svg_pixels(data):
     # The caller has already rejected DTDs and entities and bounded the input size.
-    root = ElementTree.fromstring(data)  # noqa: S314
+    root = ElementTree.fromstring(data)  # noqa: S314 - classify_icon rejects DOCTYPE/ENTITY markup first
     if any(element.tag.rsplit("}", 1)[-1].lower() in SVG_COMPLEX for element in root.iter()):
         raise ValueError("unsupported SVG element")
     stack = [(root, "black", "none", "black")]
