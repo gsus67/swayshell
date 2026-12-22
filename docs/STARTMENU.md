@@ -147,6 +147,10 @@ activarlo. Volver desde un destino de Inicio regresa a la guía.
 La guía no instala nada ni pide contraseñas. Si una acción necesita un paquete,
 sigue las reglas de siempre: terminal flotante y confirmación.
 
+Abrir la guía no consulta el sistema. Las comprobaciones se hacen al pasar a otra
+sección, al buscar o al elegir la fila de Windows de una instalación que quedó a
+medias.
+
 En cada inicio de sesión, `swayshellctl first-steps` espera al shell y abre
 Inicio en esta página. **No mostrar al iniciar sesión** lo desactiva; la elección
 se guarda como `firstSteps.dismissed` en el `config.json` de swayshell. También

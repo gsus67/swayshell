@@ -118,7 +118,8 @@ FocusScope {
         ];
         // The Windows machine is only mentioned where there already is one.
         const launcher = catalogLauncher(windowsVmEntry("windows-vm"));
-        if (launcher || removals.windows_vm)
+        // An install that never finished only leaves its state file, which stands in until the probe answers.
+        if (launcher || removals.windows_vm || maintenance.loading && windowsState.present)
             rows.push(Object.assign(step("step-windows", "startmenu.first_steps_windows", "windows-vm",
                 "Open the Windows machine", I18n.t("startmenu.first_steps_windows_detail")),
                 launcher ? {catalogAction: "open", launcher} : {}));
@@ -129,6 +130,10 @@ FocusScope {
     }
     // Where a step led, so that Back returns to the guide.
     property var stepOrigin: null
+    // The system is asked once a section needs it: the guide that opens at login does not.
+    property bool probePending: true
+    // The guide step waiting for that answer.
+    property string pendingStep: ""
     readonly property var powerActions: [
         item("lock", "power.lock", "locked", "Lock"),
         item("suspend", "power.suspend", "suspend", "Suspend Sleep"),
@@ -703,15 +708,36 @@ FocusScope {
         searchPalette ? 440 : Theme.crystal ? 600 : elevenLayout ? 720 : Math.max(Theme.menuMinHeight, Theme.menuHeight))
 
     Component.onCompleted: {
-        power?.refreshHibernate();
         configuration.reload();
-        maintenance.refresh();
         search.forceActiveFocus();
     }
+    // Deferred so that whoever opened the menu can name its page first. The timer
+    // goes away with the panel: a call queued with Qt.callLater would outlive a
+    // menu closed at once and run without its functions.
+    Timer {
+        interval: 1
+        running: true
+        onTriggered: panel.probeForPage()
+    }
+    onPageChanged: probeForPage()
+    onFilteringChanged: probeForPage()
     onVisibleChanged: if (visible) panel.apps.refresh()
     onConfirmingChanged: if (!confirming) search.forceActiveFocus()
     onShowingShortcutsChanged: if (showingShortcuts) shortcutPanel.item?.forceActiveFocus()
     Component.onDestruction: if (confirming && power?.armedAction) power.cancel()
+
+    function probeForPage(): void {
+        if (page !== "first-steps" || filtering)
+            probeSystem();
+    }
+
+    function probeSystem(): void {
+        if (!probePending)
+            return;
+        probePending = false;
+        power?.refreshHibernate();
+        maintenance.refresh();
+    }
 
     function webIcon(id: string): var {
         return WebIcon.select(webIcons[id] || maintenanceData.web_icons?.[id], Theme.light);
@@ -1077,6 +1103,7 @@ FocusScope {
     function setPage(target, selection = 0) {
         search.clear();
         armedLayout = "";
+        pendingStep = "";
         page = target;
         localMessage = "";
         // A disk error belongs to the disk that failed: another disk's page starts clean.
@@ -1270,12 +1297,19 @@ FocusScope {
         if (level === "first-steps") {
             if (entry.id === "step-dismiss")
                 return services?.settingsWriter && !services.settingsWriter.running ? "" : "settings.working";
-            if (entry.id !== "step-files" && entry.id !== "step-windows")
+            if (entry.id === "step-files") {
+                if (maintenance.launching) return "settings.working";
+                // Until the probe answers, the list of applications tells whether Thunar is there.
+                const thunar = maintenance.loading
+                    ? !apps.entries.length || catalogLauncher({launchIds: ["thunar.desktop"]})
+                    : maintenanceData.thunar;
+                return thunar ? "" : "startmenu.thunar_missing";
+            }
+            // Before the probe nothing is known against the step: choosing it asks first.
+            if (entry.id !== "step-windows" || probePending)
                 return "";
             if (maintenance.loading) return "startmenu.maintenance_loading";
             if (maintenance.launching) return "settings.working";
-            if (entry.id === "step-files")
-                return maintenanceData.thunar ? "" : "startmenu.thunar_missing";
             return maintenanceData.windows_vm_reason || Requirements.actionReason("windows-vm",
                 {loading: false, launching: false, foot: maintenanceData.foot,
                     terminal: maintenanceData.terminal}) || "";
@@ -1459,6 +1493,9 @@ FocusScope {
             maintenance.openComputer();
         } else if (entry.launcher) {
             apps.launch(entry.launcher, panel);
+        } else if (probePending) {
+            pendingStep = entry.id;
+            probeSystem();
         } else {
             maintenance.run("windows-vm", "");
         }
@@ -1771,8 +1808,20 @@ FocusScope {
         }
     }
 
+    WindowsVmState {
+        id: windowsState
+    }
+
     MaintenanceService {
         id: maintenance
+        probeOnStart: false
+        onLoadingChanged: {
+            const step = loading ? undefined : panel.firstStepRows.find(entry => entry.id === panel.pendingStep);
+            if (!step)
+                return;
+            panel.pendingStep = "";
+            panel.activate(Object.assign({page: "first-steps"}, step));
+        }
         onLaunchFinished: (success, files) => {
             if (success)
                 panel.close();

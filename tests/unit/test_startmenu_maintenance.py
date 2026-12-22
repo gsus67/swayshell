@@ -2218,8 +2218,13 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     self.assertNotIn(leftover, source)
         # The only thing the service may run by itself is the probe, which the session instance turns off.
         service = sources["core/MaintenanceService.qml"]
-        self.assertEqual(re.findall(r"running:\s*maintenance\.(\w+)", service), ["probeOnStart"])
-        self.assertRegex(sources["shell.qml"], r"id: sessionMaintenance\s+probeOnStart: false\n")
+        self.assertEqual(service.count("Process {"), 2)
+        self.assertEqual(re.findall(r"\brunning:\s*([^\n]+)", service), ["maintenance.probeOnStart"])
+        for starter in ("Component.onCompleted", "Timer"):
+            self.assertNotIn(starter, service)
+        shell = sources["shell.qml"]
+        self.assertRegex(shell, r"id: sessionMaintenance\s+probeOnStart: false\n")
+        self.assertEqual(set(re.findall(r"sessionMaintenance\.(\w+)", shell)), {"openComputer", "openTaskManager"})
 
     def test_mise_is_installed_from_the_menu_and_never_offered_unprompted(self):
         main = self.helper["main"]

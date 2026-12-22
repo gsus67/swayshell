@@ -10,10 +10,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 - **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si
-  faltaba, abría por su cuenta una terminal para instalarlo (en Fedora, desde un repositorio
-  de terceros). Ahora solo se ofrece cuando lo pides: desde el instalador interactivo en una
-  sesión de Sway o desde **Instalar → Desarrollo → mise**. El aviso del instalador indica
-  esa entrada del menú.
+  faltaba la primera vez, abría por su cuenta una terminal para instalarlo (en Fedora, desde
+  un repositorio de terceros). Ahora solo se ofrece cuando lo pides: desde el instalador
+  interactivo en una sesión de Sway o desde **Instalar → Desarrollo → mise**. El aviso del
+  instalador indica esa entrada del menú. **Primeros pasos**, que se abre al iniciar sesión,
+  tampoco consulta ya el sistema hasta que pasas a otra sección, buscas o eliges una fila
+  que lo necesita. Si existe `~/.local/state/swayshell/mise-offered`, ya no se usa y puedes
+  borrarlo.
 - **Seguridad: accesibilidad y pulido de las ventanas de SELinux y cortafuegos (refs #150).**
   Las opciones elegidas, los botones repetidos, los campos no válidos (que ahora explican el
   motivo) y los grupos de opciones tienen nombre o estado accesible, y los títulos son
