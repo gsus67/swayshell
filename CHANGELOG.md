@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Análisis de seguridad de las pruebas (#232).** Se atienden los avisos de
+  `ruff check --select S` en `tests/`: una comprobación con `assert` pasa a lanzar el error
+  de forma explícita y los falsos positivos se marcan línea a línea con su motivo. El CI y
+  la guía de contribución ya no excluyen `tests/` de ese análisis. No cambia lo que
+  comprueban las pruebas.
+
 - **Pantallas: posición, rotación, encendido y disposición completa (parte 2, refs #214).**
   `display_cli.py` añade `position`, `transform`, `enable`, `disable` y `apply`, y la escala
   admite dos decimales. Cada cambio de pantalla se comprueba releyendo las salidas y, si

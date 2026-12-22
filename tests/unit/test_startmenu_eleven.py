@@ -97,8 +97,9 @@ class PreferenceTests(unittest.TestCase):
                 update("toggle", "extra.desktop", env)
             self.assertEqual(saved.read_bytes(), before)
             self.assertEqual(update("list", environment=env)["pinned"], ids)
-            result = subprocess.run([sys.executable, str(MODULE / "preferences.py"), "toggle", "extra.desktop"],
-                                    env={**os.environ, **env}, capture_output=True, check=False)
+            result = subprocess.run(  # noqa: S603 - current interpreter and repository script
+                [sys.executable, str(MODULE / "preferences.py"), "toggle", "extra.desktop"],
+                env={**os.environ, **env}, capture_output=True, check=False)
             self.assertEqual(result.returncode, 1)
             self.assertEqual(saved.read_bytes(), before)
             self.assertEqual(update("toggle", ids[10], env)["pinned"], [*ids[:10], *ids[11:]])
@@ -109,7 +110,8 @@ class PreferenceTests(unittest.TestCase):
                 "for number in range(20): update('toggle', f'{sys.argv[2]}{number}.desktop')\n")
         with tempfile.TemporaryDirectory() as directory:
             env = {**os.environ, "XDG_CONFIG_HOME": directory}
-            writers = [subprocess.Popen([sys.executable, "-c", code, str(MODULE), prefix], env=env)
+            writers = [subprocess.Popen(  # noqa: S603 - current interpreter and a fixed script
+                [sys.executable, "-c", code, str(MODULE), prefix], env=env)
                        for prefix in ("a", "b")]
             self.assertEqual([writer.wait(timeout=60) for writer in writers], [0, 0])
             pinned = PREFERENCES["update"]("list", environment={"XDG_CONFIG_HOME": directory})["pinned"]
