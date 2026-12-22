@@ -869,7 +869,12 @@ ShellRoot {
     property bool hasPorts: false
     property var focusedPort: null
     property var opened: []
-    readonly property var services: ({network: network, bluetooth: bluetooth, nightlight: nightlight,
+    // What the bar answers: the modules this button stands in for. Unless a test says otherwise, the ones
+    // the real widget declares, as on a bar where everything fits.
+    property var stoodIn: null
+    readonly property var services: ({standsInFor: (button, output) =>
+            button === "quicksettings" ? root.stoodIn ?? bar.item?.replaces ?? [] : [],
+        network: network, bluetooth: bluetooth, nightlight: nightlight,
         audio: audio, battery: battery, power: power, notifications: minimal ? null : dnd,
         openModule: (moduleId, output) => root.opened = root.opened.concat([moduleId])})
 
@@ -1878,12 +1883,16 @@ ShellRoot {
             opened = [];
             link.Accessible.pressAction();
             require(JSON.stringify(opened) === '["network"]', "no abre Red: " + opened);
-            // Kept in the tray, this module hides nothing: the loose ones are in the bar.
-            panel.item.services = Object.assign(panelServices(true), {overflow: [{id: "quicksettings"}]});
+            // The bar keeps the loose network and battery buttons (no room for this one, or this one in
+            // the tray): nothing stands in for them here, whatever the theme.
+            stoodIn = ["audio"];
             phase++;
         } else if (phase === 12) {
             require(!find(panel.item, "wifiList").visible && !find(panel.item, "networkPanel").visible,
-                "red duplicada con los controles en la bandeja");
+                "red duplicada con su botón en la barra");
+            require(find(panel.item, "wifiNetwork") === null, "filas Wi-Fi con su botón en la barra");
+            require(!find(panel.item, "battery").actionable, "acceso a la batería con su botón en la barra");
+            stoodIn = null;
             // Off again, with the same tiled theme: the lists come back.
             panel.item.services = panelServices(false);
             phase++;

@@ -44,13 +44,13 @@ Item {
 
     // Eleven and Crystal replace the switches with the same tiles.
     readonly property bool tileLayout: Theme.eleven || Theme.crystal
+    // The loose modules with no button on the bar of this screen that the quick settings button stands
+    // in for. The bar decides it: it knows the theme, the tray and what fits.
+    readonly property var stoodIn: panel.services?.standsInFor?.("quicksettings", panel.screen?.name ?? "") ?? []
     // The lists below stand in for the loose Wi-Fi and Bluetooth modules, whatever the theme: they only
-    // show when that module is off (the Eleven/Crystal layout turns them off), or they would duplicate it.
-    // In those themes the bar also hides the loose network button behind this one, unless this one is
-    // itself kept in the tray.
-    readonly property bool replacesLoose: tileLayout
-        && !(panel.services?.overflow ?? []).some(entry => entry.id === "quicksettings")
-    readonly property bool looseNetworkOff: !panel.services?.network?.moduleEnabled || replacesLoose
+    // show when that module is off (the Eleven/Crystal layout turns them off) or, for Wi-Fi, when this
+    // button stands in for it; otherwise they would duplicate it.
+    readonly property bool looseNetworkOff: !panel.services?.network?.moduleEnabled || stoodIn.includes("network")
     readonly property bool looseBluetoothOff: !panel.services?.bluetooth
     // The Wi-Fi and Bluetooth lists scroll past this height: three plain rows, plus what the taller row of
     // a connected network or device (its «Connected» line) takes over a plain one, plus the two gaps the
@@ -301,9 +301,10 @@ Item {
             }
 
             // The switches and tiles only turn the radios on and off: the networks and the paired
-            // devices are listed here, so connecting does not need the loose modules. They are only
-            // listed while the matching loose module is off, whatever the theme: otherwise they
-            // would duplicate it.
+            // devices are listed here, so connecting does not need the loose modules. Each list shows
+            // while the matching loose module is off, whatever the theme; the Wi-Fi one also while this
+            // button stands in for the network one (Eleven and CrystalShell). Otherwise they would
+            // duplicate it.
             Column {
                 id: wifiList
                 objectName: "wifiList"
@@ -711,11 +712,11 @@ Item {
                 }
             }
 
-            // The hidden network button was the way to the hotspot, wired and DNS settings.
+            // With no network button on the bar, this is the way to the hotspot, wired and DNS settings.
             PanelLink {
                 objectName: "networkPanel"
                 moduleId: "network"
-                opens: panel.replacesLoose && panel.services?.network?.moduleEnabled === true
+                opens: panel.stoodIn.includes("network") && panel.services?.network?.moduleEnabled === true
                     && panel.network?.available === true
                 visible: opens
                 icon: visible ? panel.network.icon : ""
@@ -726,7 +727,7 @@ Item {
             PanelLink {
                 objectName: "battery"
                 moduleId: "battery"
-                opens: panel.replacesLoose && !!panel.services?.battery
+                opens: panel.stoodIn.includes("battery") && !!panel.services?.battery
                 visible: !!panel.battery?.available
                 width: opens ? parent.width : implicitWidth
                 icon: visible ? Icons.batteryIcon(panel.battery.percent, panel.battery.entries[0].charging,

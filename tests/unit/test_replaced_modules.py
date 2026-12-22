@@ -55,6 +55,8 @@ class ReplacedModulesTests(unittest.TestCase):
         sections = source[source.index("            Section {"):source.index("            BarDrag {")]
         sections = sections.replace("dragController: barDrag", "dragController: null")
         section = source[source.index("    component Section: Item {"):]
+        stands_in = source[source.index("    function standsInFor("):]
+        stands_in = stands_in[:stands_in.index("\n    }\n") + len("\n    }\n")]
         layout = layout or ('{"left": [["network"], ["clock"]], "right": [["audio", "battery"], '
                             '["quicksettings"]]}')
         fixture = '''
@@ -70,6 +72,7 @@ ShellRoot {
     property var runtime: ({layout: Resolved.emptyLayout(), modules: {}})
     property var services: ({replaced: ["network", "audio", "battery"]})
     property var widths: ({})
+    property var overflow: []
     property int changes: 0
     signal panelRequested(string moduleId, string output)
 
@@ -95,7 +98,7 @@ ShellRoot {
                     modules[id] = {id: id, name: id, panel: id === "clock" ? "" : "panel",
                         settings: root.widths[id] ? {width: root.widths[id]} : {},
                         widget: Qt.resolvedUrl(id === "quicksettings" ? "Button.qml" : "Plain.qml")};
-        root.runtime = {layout: full, modules: modules};
+        root.runtime = {layout: full, modules: modules, bar: {overflow: root.overflow}};
     }
     function hosts() {
         let found = [];
@@ -112,6 +115,20 @@ ShellRoot {
     }
     function request(id) {
         root.panelRequested(id, "TEST");
+    }
+    function requested(ids) {
+        panelHost.opened = [];
+        for (const id of ids)
+            root.request(id);
+        return panelHost.opened.slice();
+    }
+    function covered() {
+        return root.standsInFor("quicksettings", "TEST").sort();
+    }
+%STANDS_IN%
+    QtObject {
+        id: barWindows
+        property var instances: [bar]
     }
 
     Window {
@@ -151,7 +168,8 @@ ShellRoot {
     }
 ''' + section
         fixture = (fixture.replace("%WIDTH%", str(width)).replace("%LAYOUT%", layout)
-                   .replace("%WIDTHS%", widths).replace("%STEPS%", steps))
+                   .replace("%WIDTHS%", widths).replace("%STEPS%", steps)
+                   .replace("%STANDS_IN%", stands_in))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "shell"
             root.mkdir()
@@ -258,12 +276,55 @@ ShellRoot {
         self.assertEqual(results["without"], [])
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_module_left_on_the_bar_is_not_stood_in_for(self):
+        # The centred button would lose its room, so the network keeps its own button.
+        results = self.probe('''
+            r => {},
+            r => { r.covered = root.covered(); r.opened = root.requested(["network"]);
+                   r.elsewhere = root.standsInFor("quicksettings", "OTHER"); }
+        ''', layout=CENTRED["center"], widths='({"wide": 440})')
+        self.assertNotIn("network", results["covered"])
+        self.assertEqual(results["opened"], ["network"])
+        self.assertEqual(results["elsewhere"], [])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_replaced_module_that_does_not_fit_opens_its_panel_from_the_button(self):
+        # Nothing is hidden, as above, and the side has no room for the network and battery buttons.
+        results = self.probe('''
+            r => {},
+            r => { r.shown = root.state().shown; r.replaced = bar.replacedModules; r.covered = root.covered();
+                   r.opened = root.requested(["network", "battery", "audio"]); }
+        ''', layout='{"left": [["audio"], ["network", "battery"], ["wide"]], "center": [["quicksettings"]]}',
+            widths='({"audio": 200, "network": 300, "wide": 440})')
+        self.assertEqual(results["shown"], ["audio", "quicksettings"])
+        self.assertEqual(results["replaced"], [])
+        self.assertEqual(results["covered"], ["battery", "network"])
+        # One panel for each request, the visible audio module by itself.
+        self.assertEqual(results["opened"], ["network", "battery", "audio"])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_module_in_the_tray_opens_once_and_keeps_a_way_without_it(self):
+        results = self.probe('''
+            r => { root.overflow = ["network"];
+                   root.setLayout({left: [["network"]], right: [["tray"], ["quicksettings"]]}); },
+            r => { r.covered = root.covered(); r.tray = root.requested(["network"]);
+                   root.setLayout({left: [["network"]], right: [["quicksettings"]]}); },
+            r => { r.shown = root.state().shown; r.without = root.requested(["network"]); }
+        ''')
+        self.assertIn("network", results["covered"])
+        self.assertEqual(results["tray"], ["network"])
+        self.assertEqual(results["shown"], ["quicksettings"])
+        self.assertEqual(results["without"], ["network"])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_a_replaced_module_still_opens_its_panel_from_the_button(self):
         results = self.probe('''
-            r => { root.request("audio"); root.request("battery"); root.request("network");
-                   r.hidden = panelHost.opened.slice(); root.replace([]); },
-            r => { panelHost.opened = []; root.request("audio"); r.shown = panelHost.opened.slice(); }
+            r => { r.covered = root.covered();
+                   r.hidden = root.requested(["audio", "battery", "network"]); root.replace([]); },
+            r => { r.uncovered = root.covered(); r.shown = root.requested(["audio"]); }
         ''')
+        self.assertEqual(results["covered"], ["audio", "battery", "network"])
+        self.assertEqual(results["uncovered"], [])
         self.assertEqual(results["hidden"], ["audio", "battery", "network"])
         # Shown again, the module opens its own panel: once, not once more from the button.
         self.assertEqual(results["shown"], ["audio"])

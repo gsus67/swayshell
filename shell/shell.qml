@@ -37,6 +37,7 @@ ShellRoot {
                                       firewall: securityWindow, lock: sessionLockScreen, packages: packageWindow,
                                       exeSaves: exeSavesWindow,
                                       openModule: (moduleId, output) => root.openModule(moduleId, output),
+                                      standsInFor: (buttonId, output) => root.standsInFor(buttonId, output),
                                       openTaskManager: () => root.openTaskManager(),
                                       startMenuEnabled: root.runtime.modules.startmenu !== undefined,
                                       overflow: root.overflowEntries,
@@ -65,6 +66,12 @@ ShellRoot {
         // Later: opening it closes the panel that is asking.
         Qt.callLater(() => root.panelRequested(moduleId, output));
         return true;
+    }
+
+    // Modules with no button of their own on the bar of that screen, whose status this button shows there.
+    function standsInFor(buttonId: string, output: string): var {
+        const standIns = barWindows.instances.find(window => window.modelData.name === output)?.standIns ?? {};
+        return Object.keys(standIns).filter(id => standIns[id] === buttonId);
     }
 
     // Keep the shell usable when the optional notifications plugin is absent.
@@ -455,6 +462,7 @@ ShellRoot {
     }
 
     Variants {
+        id: barWindows
         model: Quickshell.screens
 
         PanelWindow {
@@ -480,8 +488,12 @@ ShellRoot {
 
             // Modules that a button of this bar already shows (ModuleHost.replaces), so they are not repeated.
             property var replacedModules: []
-            // The buttons that answer came from.
+            // The buttons the last answer came from.
             property var replacingButtons: []
+            // Module id → button of this bar that shows its status, for the modules with no button of
+            // their own here: hidden by it, cut for lack of room or kept in the tray.
+            property var standIns: ({})
+            property bool trayShown: false
             // Decided on the bar as it would be with them already hidden, never on what is hidden now:
             // hiding them moves the limits of every section, and the answer must not undo itself.
             // A button replaces its modules only if it is on that bar.
@@ -497,15 +509,28 @@ ShellRoot {
                         continue;
                     // Modules kept in the tray are not on the bar.
                     const candidate = ids.concat(host.replaces.filter(id => !overflow.includes(id)));
-                    const shown = Object.values(bar.fittedWithout(sections, candidate))
-                        .reduce((all, fitted) => all.concat(fitted.ids), []);
+                    const shown = bar.shownWithout(sections, candidate);
                     if (buttons.concat(host.entry.id).every(id => shown.includes(id))) {
                         ids = candidate;
                         buttons.push(host.entry.id);
                     }
                 }
-                return {ids: ids, buttons: buttons,
+                const shown = bar.shownWithout(sections, ids);
+                const standIns = {};
+                for (const host of hosts) {
+                    if (!shown.includes(host.entry.id))
+                        continue;
+                    for (const id of host.replaces)
+                        if (!shown.includes(id))
+                            standIns[id] = host.entry.id;
+                }
+                return {ids: ids, buttons: buttons, standIns: standIns, trayShown: shown.includes("tray"),
                         loading: hosts.filter(host => host.loading).map(host => host.entry.id)};
+            }
+            // The modules that would be on the bar with those hidden.
+            function shownWithout(sections: var, hidden: var): var {
+                return Object.values(bar.fittedWithout(sections, hidden))
+                    .reduce((all, fitted) => all.concat(fitted.ids), []);
             }
             // What would fit in each section with those modules hidden; a failed one never is.
             function fittedWithout(sections: var, hidden: var): var {
@@ -527,9 +552,19 @@ ShellRoot {
                 // A rebuilt bar keeps the last answer until its buttons are back.
                 if (next.loading.some(id => bar.replacingButtons.includes(id)))
                     return;
-                bar.replacingButtons = next.buttons;
+                bar.replacingButtons = next.buttons.concat(Object.values(next.standIns));
+                bar.trayShown = next.trayShown;
                 if (JSON.stringify(next.ids) !== JSON.stringify(bar.replacedModules))
                     bar.replacedModules = next.ids;
+                if (JSON.stringify(next.standIns) !== JSON.stringify(bar.standIns))
+                    bar.standIns = next.standIns;
+            }
+            // The module of this bar that opens the panel of one without a button: the tray for those
+            // kept in it, else the button that stands in for it.
+            function presenter(moduleId: string): string {
+                if (bar.trayShown && Resolved.overflowIds(root.runtime).includes(moduleId))
+                    return "tray";
+                return bar.standIns[moduleId] ?? "";
             }
             // Run later: the sections are still being measured, or created, when it changes.
             onReplacementChanged: Qt.callLater(bar.applyReplaced)
@@ -830,7 +865,9 @@ ShellRoot {
                         // Cumulative length of preceding islands and modules must fit. No
                         // module is exempt: if even the first does not fit it is hidden.
                         readonly property bool fits: {
-                            if (!module.wanted)
+                            // A rebuilt bar can re-run this while the old module waits to be deleted,
+                            // its island already gone (replacedModules changing makes it wanted again).
+                            if (!module.wanted || !island)
                                 return false;
                             const own = island.lengthThrough(module.index);
                             const before = section.lengthBefore(island.index);
@@ -882,11 +919,9 @@ ShellRoot {
                                     return;
                                 if (module.entry.id === moduleId) {
                                     module.openPanel();
-                                } else if (module.visible && ((module.replaces.includes(moduleId)
-                                            && section.barWindow.replacedModules.includes(moduleId))
-                                        || (module.entry.id === "tray"
-                                            && Resolved.overflowIds(root.runtime).includes(moduleId)))) {
-                                    // A module without its own button: kept in the tray or replaced by this one.
+                                } else if (module.visible
+                                        && module.entry.id === section.barWindow.presenter(moduleId)) {
+                                    // A module without its own button: this one opens its panel.
                                     const hidden = root.runtime.modules[moduleId];
                                     if (hidden && hidden.panel !== "")
                                         module.present(hidden);
