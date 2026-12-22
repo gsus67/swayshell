@@ -62,16 +62,23 @@ concatenated, split in lines or with its extension in a variable; program checks
 """
 
 import ast
+import builtins
 import inspect
+import os
+import pty
 import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import warnings
 from pathlib import Path
 from urllib.parse import unquote
+
+import tests
+from tests.unit.probe_process import run_in_group
 
 ROOT = Path(__file__).resolve().parents[2]
 SCANNED_DIRS = (".github/", "bin/", "config/", "docs/", "examples/", "i18n/", "lib/",
@@ -329,7 +336,7 @@ def tracked_files():
     if GIT is None:
         raise FileNotFoundError("git is not installed; cannot list tracked files")
     listing = subprocess.run(  # noqa: S603 - absolute binary from shutil.which, constant argv
-        [GIT, "-C", str(ROOT), "ls-files", "-z"], capture_output=True, check=True).stdout
+        [GIT, "-C", str(ROOT), "ls-files", "-z"], capture_output=True, check=True, timeout=60).stdout
     for name in filter(None, listing.decode("utf-8", "replace").split("\0")):
         if (ROOT / name).is_file():
             yield name
@@ -1608,8 +1615,279 @@ def python_sources():
             yield name, text
 
 
+# Test hygiene (#211): a wait without a limit hangs the suite, and a probe that outlives its test keeps
+# writing into the temporary directory while it is removed.
+SUBPROCESS_WAITS = tuple(f"subprocess.{name}" for name in
+                         ("run", "call", "check_call", "check_output", "getoutput", "getstatusoutput"))
+PROBE_PROGRAM = re.compile(
+    r"\bQS\b|\bQML_TEST\b|quickshell|qmltestrunner|\bwhich\(.qs.\)|\binstaller-preview\b")
+# The one place that may start a process with Popen: it ends the group before waiting for it.
+GROUP_HELPER = "tests/unit/probe_process.py"
+
+
+def is_none(node):
+    return isinstance(node, ast.Constant) and node.value is None
+
+
+def omits_limit(arguments, position):
+    """Whether the positional arguments leave out the time limit, or give it as None."""
+    return len(arguments) <= position or is_none(arguments[position])
+
+
+def unbounded_wait(node):
+    """Whether this call can wait for ever."""
+    called = ast.unparse(node.func)
+    method = node.func.attr if isinstance(node.func, ast.Attribute) else ""
+    limit = next((keyword.value for keyword in node.keywords if keyword.arg == "timeout"), None)
+    if limit is not None:
+        return is_none(limit)
+    # They wait for whoever types or writes, and take no limit at all.
+    if called in ("input", "builtins.input") or method in ("readline", "readlines"):
+        return True
+    # real_run is the name the fakes give the unpatched subprocess.run.
+    if called in (*SUBPROCESS_WAITS, "real_run"):
+        return True
+    if called in ("os.wait", "os.wait3", "os.wait4", "os.waitpid", "os.waitid"):
+        return "WNOHANG" not in ast.unparse(node)
+    if called in ("fcntl.flock", "fcntl.lockf"):
+        return not re.search(r"LOCK_NB|LOCK_UN", ast.unparse(node))
+    if called == "select.select":
+        return omits_limit(node.args, 3)
+    if method in ("wait", "join"):  # str.join and os.path.join always take an argument
+        return omits_limit(node.args, 0)
+    if method in ("communicate", "wait_for"):
+        return omits_limit(node.args, 1)
+    return False
+
+
+def wait_findings(name, source):
+    """Line numbers of the waits without a limit in a test file."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call):
+            continue
+        # A bare Popen outlives a failed test, and leaving its block waits for the child without a limit:
+        # popen_in_group does neither.
+        popen = name != GROUP_HELPER and ast.unparse(node.func) in ("subprocess.Popen", "Popen")
+        if popen or unbounded_wait(node):
+            found.append(node.lineno)
+    return sorted(found)
+
+
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def enclosing_functions(tree):
+    """The innermost function around each node that has one."""
+    scopes = {}
+    for function in ast.walk(tree):  # breadth first: an inner function overwrites the outer one
+        if isinstance(function, FUNCTIONS):
+            scopes.update((node, function) for statement in function.body for node in ast.walk(statement))
+    return scopes
+
+
+def bound_values(tree):
+    """Every value each name or attribute is ever given, annotated and augmented assignments included."""
+    values = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and node.value is not None:
+            targets = [node.target]
+        else:
+            continue
+        for target in targets:
+            if isinstance(target, (ast.Name, ast.Attribute)):
+                values.setdefault(ast.unparse(target), []).append(node.value)
+    return values
+
+
+def parameter_values(tree, function, name):
+    """What the parameter is given in this file: its default and the arguments of the calls of the function."""
+    signature = function.args
+    positional = [argument.arg for argument in (*signature.posonlyargs, *signature.args)]
+    defaults = dict(zip(reversed(positional), reversed(signature.defaults)))
+    defaults.update((argument.arg, value) for argument, value in zip(signature.kwonlyargs, signature.kw_defaults))
+    if defaults.get(name) is not None:
+        yield defaults[name]
+    method = positional[:1] in (["self"], ["cls"])
+    positional = positional[method:]
+    for call in ast.walk(tree):
+        if not isinstance(call, ast.Call):
+            continue
+        if ast.unparse(call.func) not in ((f"self.{function.name}", f"cls.{function.name}") if method
+                                          else (function.name,)):
+            continue
+        if name in positional:
+            yield from call.args[positional.index(name):positional.index(name) + 1]
+        elif signature.vararg and name == signature.vararg.arg:
+            yield from call.args[len(positional):]
+        yield from (keyword.value for keyword in call.keywords if keyword.arg == name)
+
+
+def command_texts(tree, command):
+    """The source of a command and of everything its names stand for."""
+    scopes, assigned = enclosing_functions(tree), bound_values(tree)
+    pending, seen = [command], set()
+    while pending:
+        expression = pending.pop()
+        yield ast.unparse(expression)
+        function = scopes.get(expression)
+        parameters = [] if function is None else [
+            argument.arg for argument in ast.walk(function.args)
+            if isinstance(argument, ast.arg) and argument.arg not in ("self", "cls")]
+        for node in ast.walk(expression):
+            if not isinstance(node, (ast.Name, ast.Attribute)):
+                continue
+            name = ast.unparse(node)
+            key = (name, function if name in parameters else None)
+            if key in seen:
+                continue
+            seen.add(key)
+            pending += parameter_values(tree, function, name) if name in parameters else assigned.get(name, [])
+
+
+def ungrouped_probe_findings(source):
+    """Line numbers of the Quickshell or QML runner launches that do not end their process group."""
+    tree = ast.parse(source)
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if ast.unparse(node.func) not in (*SUBPROCESS_WAITS, "subprocess.Popen"):
+            continue
+        command = node.args[0] if node.args else next(
+            (keyword.value for keyword in node.keywords if keyword.arg == "args"), None)
+        if command is not None and any(PROBE_PROGRAM.search(text) for text in command_texts(tree, command)):
+            found.append(node.lineno)
+    return sorted(found)
+
+
+def unexplained_exec_findings(source):
+    """Line numbers of exec or eval calls whose line gives no reason to silence the security lint."""
+    lines = source.splitlines()
+    return sorted(node.lineno for node in ast.walk(ast.parse(source))
+                  if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                  and node.func.id in ("exec", "eval")
+                  and not re.search(r"# noqa: S(?:102|307) - \S", lines[node.lineno - 1]))
+
+
+# Runs with a pseudo-terminal as its input and controlling terminal, with lines already typed in it: anything it
+# manages to read is what a test could have waited for.
+TERMINAL_PROBE = """
+import os, subprocess, sys
+import tests
+try:
+    print("input read", repr(input()))
+except AssertionError:
+    print("input refused")
+print("stdin", repr(sys.stdin.read()))
+try:
+    os.close(os.open("/dev/tty", os.O_RDONLY))
+    print("tty open")
+except OSError:
+    print("no tty")
+subprocess.run(["/usr/bin/sh", "-c", 'read -r line && echo "child read"; (: </dev/tty) 2>/dev/null && echo "child tty"; '
+                'echo child done'], check=True, timeout=10)
+"""
+
+
+def test_sources():
+    for path in sorted((ROOT / "tests").rglob("*.py")):
+        yield path.relative_to(ROOT).as_posix(), path.read_text(encoding="utf-8")
+
+
 class ProjectRulesTests(unittest.TestCase):
     MAINTENANCE = MAINTENANCE
+
+    def test_this_run_cannot_read_from_the_terminal(self):
+        self.assertIs(builtins.input, tests.refuse_input)
+        self.assertEqual(os.fstat(0).st_rdev, os.stat(os.devnull).st_rdev)
+        with self.assertRaises(OSError):  # the installer asks there when its input is not a terminal
+            os.close(os.open("/dev/tty", os.O_RDONLY))
+
+    def test_tests_started_in_a_terminal_cannot_read_from_it(self):
+        # The redirection makes the pseudo-terminal the controlling one of the new session.
+        for case, launch in (("session leader", 'exec "$2" -u -c "$3" <"$1"'),
+                             ("child of the leader", 'exec <"$1"; "$2" -u -c "$3"; exit')):
+            master, slave = pty.openpty()
+            try:
+                os.write(master, b"typed\nmore\n\x04")
+                with self.subTest(case):
+                    result = run_in_group(["/usr/bin/sh", "-c", launch, "sh", os.ttyname(slave), sys.executable,
+                                           TERMINAL_PROBE], timeout=20, cwd=ROOT)
+                    self.assertEqual(result.stdout.splitlines(),
+                                     ["input refused", "stdin ''", "no tty", "child done"], result.stderr)
+            finally:
+                os.close(slave)
+                os.close(master)
+
+    def test_no_test_waits_without_a_limit(self):
+        found = [f"{name}:{line}" for name, source in test_sources() for line in wait_findings(name, source)]
+        self.assertEqual([], found)
+
+    def test_waits_without_a_limit_are_found(self):
+        for source in ("subprocess.run(argv)", "subprocess.check_output(argv, timeout=None)", "process.wait()",
+                       "process.communicate()", "process.communicate(data)", "thread.join()", "event.wait()",
+                       "os.waitpid(pid, 0)", "fcntl.flock(file, fcntl.LOCK_EX)", "select.select([a], [], [])",
+                       "with subprocess.Popen(argv) as process:\n    process.wait(timeout=1)",
+                       "real_run(args, **options)", "self.wait_for(condition)",
+                       "process.wait(None)", "process.communicate(None, None)", "process.communicate(data, None)",
+                       "thread.join(None)", "self.wait_for(condition, None)", "select.select([a], [], [], None)",
+                       "subprocess.Popen(argv)", "process = subprocess.Popen(argv)", "Popen(argv)",
+                       "self.enterContext(subprocess.Popen(argv))", "stack.enter_context(subprocess.Popen(argv))",
+                       "process.stdout.readline()", "file.readlines()", "input()", "builtins.input('? ')"):
+            with self.subTest(source=source):
+                self.assertEqual([1], wait_findings("tests/unit/x.py", source))
+        for source in ("subprocess.run(argv, timeout=5)", "process.wait(5)", "process.wait(timeout=5)",
+                       "process.communicate(data, 5)", "', '.join(names)", "os.waitpid(pid, os.WNOHANG)",
+                       "fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)", "select.select([a], [], [], 1)",
+                       "self.wait_for(condition, 10)", "patch('builtins.input', return_value='')",
+                       "read_line(process.stdout, timeout=5)"):
+            with self.subTest(source=source):
+                self.assertEqual([], wait_findings("tests/unit/x.py", source))
+        self.assertEqual([], wait_findings(GROUP_HELPER, "subprocess.Popen(argv)"))
+
+    def test_probes_end_their_process_group(self):
+        found = [f"{name}:{line}" for name, source in test_sources() for line in ungrouped_probe_findings(source)]
+        self.assertEqual([], found)
+
+    def test_ungrouped_probes_are_found(self):
+        for source in ('subprocess.run([QS, "-p", path], timeout=5)', "subprocess.Popen([QML_TEST])",
+                       'subprocess.run([shutil.which("quickshell")], timeout=5)',
+                       'subprocess.run(command, timeout=5)\ncommand = [QS, "-p", path]'):
+            with self.subTest(source=source):
+                self.assertEqual([1], ungrouped_probe_findings(source))
+        for line, source in (
+            (1, "subprocess.run(args=[QS], timeout=5)"),
+            (1, 'subprocess.run([CLI, "installer-preview"], timeout=5)'),
+            (2, "command: list = [QS]\nsubprocess.run(command, timeout=5)"),
+            (3, "command = [NODE]\ncommand = [QS]\nsubprocess.run(command, timeout=5)"),
+            (3, "command = [QS]\ncommand = [NODE]\nsubprocess.run(command, timeout=5)"),
+            (3, "base = [QS]\ncommand = base + ['-p']\nsubprocess.run(command, timeout=5)"),
+            (2, "def probe(command):\n    subprocess.run(command, timeout=5)\nprobe([QS])"),
+            (2, "def probe(*args):\n    subprocess.run([*args], timeout=5)\nprobe(QS, path)"),
+            (2, "def probe(command=(QS,)):\n    subprocess.run(command, timeout=5)"),
+            (5, "class T:\n    def setUp(self):\n        self.cmd = [QS]\n    def probe(self):\n"
+                "        subprocess.run(self.cmd, timeout=5)"),
+            (3, "class T:\n    def run_it(self, program):\n        subprocess.run([program], timeout=5)\n"
+                "    def test(self):\n        self.run_it(program=QS)"),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual([line], ungrouped_probe_findings(source))
+        for source in ("run_in_group([QS], timeout=5)\nsubprocess.run([NODE])",
+                       "def probe(*args):\n    subprocess.run([CLI, *args], timeout=5)\nprobe('status')",
+                       "def probe(command):\n    subprocess.run(command, timeout=5)\n"
+                       "def other(command):\n    run_in_group(command, 5)\nother([QS])"):
+            with self.subTest(source=source):
+                self.assertEqual([], ungrouped_probe_findings(source))
+
+    def test_exec_in_tests_is_explained(self):
+        found = [f"{name}:{line}" for name, source in test_sources() for line in unexplained_exec_findings(source)]
+        self.assertEqual([], found)
+        self.assertEqual([1], unexplained_exec_findings("exec(code, namespace)"))
+        self.assertEqual([1], unexplained_exec_findings("eval(code)  # noqa: S307"))
+        self.assertEqual([], unexplained_exec_findings("exec(code)  # noqa: S102 - constant of this repository"))
 
     def test_ai_tools_are_exactly_the_approved_list_of_agents_md(self):
         source = (ROOT / MAINTENANCE).read_text(encoding="utf-8")
@@ -2067,7 +2345,7 @@ class ProjectRulesTests(unittest.TestCase):
         folders = (".github/", "bin/", "config/", "docs/", "examples/", "i18n/", "lib/", "scripts/", "shell/",
                    "systemd/", "themes/")
         listing = subprocess.run(  # noqa: S603 - absolute binary from shutil.which, constant argv
-            [GIT, "-C", str(ROOT), "ls-files", "-z"], capture_output=True, check=True).stdout
+            [GIT, "-C", str(ROOT), "ls-files", "-z"], capture_output=True, check=True, timeout=60).stdout
         covered = {name for name in listing.decode("utf-8", "replace").split("\0")
                    if (ROOT / name).is_file() and ("/" not in name or name.startswith(folders))}
         texts = {name for name in covered if not name.endswith((".png", ".jpeg"))} - {"AGENTS.md", "CHANGELOG.md"}

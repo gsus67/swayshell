@@ -20,6 +20,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from tests.unit.probe_process import end_group, group_running, reap
+
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "shell/modules/startmenu"
@@ -2176,9 +2178,13 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 finally:
                     if master is not None:
                         os.close(master)
+                    # pty.fork made it the leader: what it started goes with it.
                     if status is None:
-                        os.killpg(child, signal.SIGKILL)
-                        os.waitpid(child, 0)
+                        os.kill(child, signal.SIGKILL)  # even if it has not made its session yet
+                        end_group(child)
+                        reap(child, timeout=10)
+                    elif group_running(child):
+                        end_group(child)
                 self.assertIsNotNone(status)
                 self.assertEqual(os.waitstatus_to_exitcode(status), code)
 
@@ -2245,7 +2251,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     commands.append(args[1])
                     return SimpleNamespace(returncode=7 if args[1] == "self-update" else 0)
                 self.assertNotEqual(args[0], "/usr/bin/curl")
-                return real_run(args, **kwargs)
+                return real_run(args, timeout=kwargs.pop("timeout", 60), **kwargs)
 
             with patch("subprocess.run", side_effect=run), patch("builtins.input") as prompt:
                 self.assertEqual(main(["run-floating", "en", "install-mise", ""]), 0)
