@@ -18,7 +18,9 @@ Scope {
     property string joinLeftover: ""
     // The error, when a join reported it: a panel shows it even if Wi-Fi went away meanwhile.
     property string joinFailureKey: ""
-    onErrorKeyChanged: joinFailureKey = ""
+    // The error, when an action left it: a later read that fails does not replace it.
+    property string actionFailureKey: ""
+    onErrorKeyChanged: joinFailureKey = actionFailureKey = ""
     property var devices: []
     property var networks: []
     property var profiles: []
@@ -200,6 +202,23 @@ Scope {
     function replaceWarning(key: string): void {
         if (errorKey !== "network.ipv4_reapply_failed" && !joinFailureKey)
             errorKey = key;
+    }
+
+    // For a read that fails: it does not take the place of what an action had to say either.
+    function replaceReadWarning(key: string): void {
+        if (!actionFailureKey)
+            replaceWarning(key);
+    }
+
+    // The queries that only tell what there is; every other task is a step of an action.
+    function isReadTask(kind: string): bool {
+        return ["status", "radio", "devices", "profiles", "ssids", "active", "networks", "details",
+                "ipv4Read"].includes(kind);
+    }
+
+    function setActionError(key: string): void {
+        errorKey = key;
+        actionFailureKey = key;
     }
 
     function setJoinError(key: string): void {
@@ -415,7 +434,12 @@ Scope {
     function abort(key: string): void {
         failed = true;
         output = "";
-        replaceWarning(key);
+        if (isReadTask(task)) {
+            replaceReadWarning(key);
+        } else {
+            replaceWarning(key);
+            actionFailureKey = errorKey;
+        }
         if (process.running && Number(process.processId) > 0)
             process.signal(9);
         else {
@@ -501,8 +525,8 @@ Scope {
             ipv4Reads = Object.assign({}, ipv4Reads, {[uuid]: "done"});
             // It replaces the warnings of earlier reads, not those of an action or a join. When this
             // read itself ran out of time or space, its own warning stays.
-            if (!failed && ["", "network.read_failed", "network.timeout", "network.output_limit"].includes(errorKey))
-                replaceWarning("network.ipv4_read_failed");
+            if (!failed)
+                replaceReadWarning("network.ipv4_read_failed");
             return;
         }
         if (kind.startsWith("join")) {
@@ -543,16 +567,18 @@ Scope {
             else if (absent)
                 replaceWarning("network.nmcli_unavailable");
             else if (!errorKey) {
-                errorKey = kind.startsWith("ipv4") ? "network.ipv4_save_failed"
-                    : ["status", "radio", "devices", "profiles", "active", "networks"].includes(kind)
-                    ? "network.read_failed" : "network.action_failed";
+                if (isReadTask(kind))
+                    errorKey = "network.read_failed";
+                else
+                    setActionError(kind.startsWith("ipv4") ? "network.ipv4_save_failed" : "network.action_failed");
             }
             if (kind === "hotspotActivate" && failedHotspot?.uuid && available)
                 start("hotspotCleanup", Model.hotspotStopArgs(failedHotspot.uuid));
             else if (["globalDnsStep", "ipv4After", "ipv4Reapply", "ipv4FallbackCheck", "ipv4Up"].includes(kind) && available) {
-                const keptError = errorKey;
+                const keptError = errorKey, keptActionKey = actionFailureKey;
                 refresh(false);
                 errorKey = keptError;
+                actionFailureKey = keptActionKey;
             }
             return;
         }
@@ -673,7 +699,7 @@ Scope {
             const uuid = Model.addedHotspotUuid(data);
             if (!uuid) {
                 startingHotspot = null;
-                errorKey = "network.action_failed";
+                setActionError("network.action_failed");
                 return;
             }
             startingHotspot.uuid = uuid;

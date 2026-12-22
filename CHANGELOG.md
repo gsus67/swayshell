@@ -18,10 +18,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   servicio no está en marcha, también si eso se descubre en esas consultas, al cambiar Wi-Fi
   o al guardar un perfil. Si el IPv4 ya se había guardado, el aviso es que no se pudo
   reaplicar. Al empezar una acción se retira el aviso anterior, para que se vea lo que
-  pasa con ella. Un aviso previo de tiempo límite o de tamaño tampoco oculta ya que falta
-  nmcli o NetworkManager ni que no se pudo leer el IPv4. La excepción es lo que dice un
-  alta Wi-Fi (contraseña errónea, perfil temporal sin borrar…): las lecturas que la siguen
-  ya no lo sustituyen, fallen como fallen, también en los ajustes rápidos.
+  pasa con ella. Las lecturas que la siguen ya no sustituyen lo que dejó, fallen como
+  fallen (tampoco si agotan el tiempo límite o el tamaño). Un aviso de tiempo límite o de
+  tamaño que dejó una lectura no oculta que falta nmcli o NetworkManager ni que no se pudo
+  leer el IPv4; el que dejó una acción solo cede ante la ausencia. Lo que dice un alta
+  Wi-Fi (contraseña errónea, perfil temporal sin borrar…) se conserva incluso entonces,
+  también en los ajustes rápidos.
 
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés

@@ -1612,7 +1612,7 @@ class NetworkRunnerTests(unittest.TestCase):
                     deadline: {running: false, restart() {this.running = true}, stop() {this.running = false}},
                     signals, result: null,
                     joining: null, wifiProfiles: [], joinEvents: [], detached: [], profileSsids: {},
-                    joinLeftover: '', joinFailureKey: '', I18n: {t: key => key}, wiredUuid: '',
+                    joinLeftover: '', joinFailureKey: '', actionFailureKey: '', I18n: {t: key => key}, wiredUuid: '',
                 };
                 state.joinFinished = (ssid, ok, key) => state.joinEvents.push([ssid, ok, key]);
                 state.Quickshell = {execDetached: command => state.detached.push(command)};
@@ -1634,7 +1634,7 @@ class NetworkRunnerTests(unittest.TestCase):
                     errorKey = value;
                     vm.runInContext(errorHandler, context);
                 }});
-                const enabledHandler =source.match(/^    onModuleEnabledChanged: \{([\s\S]*?)^    \}/m)[1];
+                const enabledHandler = source.match(/^    onModuleEnabledChanged: \{([\s\S]*?)^    \}/m)[1];
                 state.setEnabled = value => {
                     state.moduleEnabled = value;
                     vm.runInContext('(function() {' + enabledHandler + '})()', context);
@@ -1920,18 +1920,101 @@ class NetworkRunnerTests(unittest.TestCase):
                     """), {"before": key, "idle": True, "errorKey": "network.ipv4_read_failed",
                            "busy": False})
 
-    def test_a_failed_ipv4_read_keeps_the_warning_of_a_failed_action(self):
-        for key in ("network.action_failed", "network.ipv4_save_failed", "network.ipv4_reapply_failed"):
-            with self.subTest(key):
-                self.assertEqual(self.scenario(f"""
-                    available = true;
-                    const uuid = 'aabbccdd-1111-2222-3333-444444444444';
-                    profiles = [{{name: 'cafe', uuid}}];
-                    errorKey = '{key}';
-                    readIpv4(uuid);
-                    reply(1, ''); reply(1, '');
-                    result = {{errorKey, busy}};
-                """), {"errorKey": key, "busy": False})
+    FAILED_READS = {
+        "exit status": "reply(1, ''); reply(1, '');",
+        "deadline": "abort('network.timeout'); reply(-1, '');",
+        "output limit": "abort('network.output_limit'); reply(-1, '');",
+    }
+    WIFI_PROFILE = (
+        "available = true; wifiEnabled = true; wifiName = 'wlan0'; var hotspotActive = false;"
+        " const uuid = 'aabbccdd-1111-2222-3333-444444444444';"
+        " profiles = [{name: 'cafe', uuid}];"
+        r" const active = uuid + ':wlan0:/org/freedesktop/NetworkManager/ActiveConnection/3\n';")
+    APPLY_IPV4 = "applyIpv4(uuid, {addressEdited: true, method: 'auto'}); reply(0, active);"
+    # What a failed action leaves on screen once nothing else is running.
+    FAILED_ACTIONS = [
+        ("action", "setWifi(false); reply(1, '');", "network.action_failed"),
+        ("action deadline", "setWifi(false); abort('network.timeout'); reply(-1, '');", "network.timeout"),
+        ("action output limit", "setWifi(false); abort('network.output_limit'); reply(-1, '');",
+         "network.output_limit"),
+        ("hotspot without identifier", "startHotspot('cafe', 'password123'); reply(0, '');",
+         "network.action_failed"),
+        ("ipv4 not saved", APPLY_IPV4 + " reply(1, '');", "network.ipv4_save_failed"),
+        ("ipv4 not applied", APPLY_IPV4 + " reply(0, ''); reply(0, active); reply(1, ''); reply(0, active);"
+         " reply(1, ''); abort('network.timeout'); reply(-1, '');", "network.ipv4_reapply_failed"),
+    ]
+
+    def test_a_later_failed_ipv4_read_keeps_the_warning_of_a_failed_action(self):
+        for name, action, key in self.FAILED_ACTIONS:
+            for failure, replies in self.FAILED_READS.items():
+                with self.subTest(action=name, failure=failure):
+                    self.assertEqual(self.scenario(self.WIFI_PROFILE + action + """
+                        const before = errorKey, idle = !busy;
+                        readIpv4(uuid);
+                        const reading = task;
+                    """ + replies + """
+                        result = {before, idle, reading, errorKey, busy};
+                    """), {"before": key, "idle": True, "reading": "ipv4Read", "errorKey": key,
+                           "busy": False})
+
+    # A global DNS change that fails is followed by a refresh that keeps its warning.
+    FAILED_GLOBAL_DNS = [
+        ("refused", "applyGlobalDns('dhcp', ''); reply(0, ''); reply(1, '');", "network.action_failed"),
+        ("deadline", "applyGlobalDns('dhcp', ''); reply(0, ''); abort('network.timeout'); reply(-1, '');",
+         "network.timeout"),
+        ("output limit", "applyGlobalDns('dhcp', ''); reply(0, '');"
+         " abort('network.output_limit'); reply(-1, '');", "network.output_limit"),
+    ]
+
+    def test_a_refresh_that_runs_out_keeps_the_warning_of_a_failed_action(self):
+        for name, action, key in self.FAILED_GLOBAL_DNS:
+            for limit in ("network.timeout", "network.output_limit"):
+                with self.subTest(action=name, limit=limit):
+                    self.assertEqual(self.scenario(self.WIFI_PROFILE + action + f"""
+                        const step = task;
+                        abort('{limit}'); reply(-1, '');
+                        result = {{step, errorKey, busy}};
+                    """), {"step": "status", "errorKey": key, "busy": False})
+
+    def test_the_warning_of_a_failed_action_outlives_the_refresh_that_follows_it(self):
+        # The refresh completes; the SSID read runs out on the way and IPv4 is read afterwards.
+        refresh = (r"reply(0, 'connected\n'); reply(0, 'enabled\n'); reply(0, '');"
+                   r" reply(0, 'cafe:' + uuid + ':802-11-wireless\n');"
+                   " abort('network.timeout'); reply(-1, ''); reply(0, '');")
+        for name, action, key in self.FAILED_GLOBAL_DNS:
+            for failure, replies in self.FAILED_READS.items():
+                with self.subTest(action=name, failure=failure):
+                    self.assertEqual(self.scenario(self.WIFI_PROFILE + action + refresh + """
+                        const idle = !busy;
+                        readIpv4(uuid);
+                        const reading = task;
+                    """ + replies + """
+                        result = {idle, reading, errorKey, busy};
+                    """), {"idle": True, "reading": "ipv4Read", "errorKey": key, "busy": False})
+
+    def test_absence_replaces_an_action_warning_that_a_failed_read_had_kept(self):
+        for code in (8, 127):
+            for name, action, key in self.FAILED_GLOBAL_DNS:
+                with self.subTest(code=code, action=name):
+                    self.assertEqual(self.scenario(self.WIFI_PROFILE + action + f"""
+                        abort('network.timeout'); reply(-1, '');
+                        const before = errorKey;
+                        readIpv4(uuid); reply({code}, '');
+                        result = {{before, errorKey, available}};
+                    """), {"before": key, "errorKey": "network.nmcli_unavailable", "available": False})
+
+    def test_a_new_refresh_or_action_ends_the_protection_of_an_action_warning(self):
+        for name, restart in [("refresh", "refresh(false);"),
+                              ("action", "setWifi(true); reply(0, '');")]:
+            for limit in ("network.timeout", "network.output_limit"):
+                with self.subTest(name, limit=limit):
+                    self.assertEqual(self.scenario(self.WIFI_PROFILE + f"""
+                        setWifi(false); reply(1, '');
+                        {restart}
+                        const cleared = errorKey;
+                        abort('{limit}'); reply(-1, '');
+                        result = {{cleared, errorKey}};
+                    """), {"cleared": "", "errorKey": limit})
 
     def test_busy_process_rejects_parallel_actions(self):
         self.assertEqual(self.scenario("""
