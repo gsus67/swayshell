@@ -490,8 +490,9 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
         ancestry = run_git(git_args(*repo.args, "merge-base", "--is-ancestor", current, latest),
                            accepted=(0, 1), alternates=alternates)
         if ancestry.returncode:
-            # Ask the preview: it is never shallow, so no parents are hidden. 128 means the walk
-            # needs history that neither side has (main was rewritten), which is a divergence.
+            # Ask the preview: it is never shallow, so no parents are hidden. 128 is Git's status for
+            # any fatal error. The expected one is a walk needing history that neither side has (main
+            # was rewritten); others, such as a damaged object, are reported as a divergence too.
             if channel == "stable" and not run_git(
                     git_args(*preview_args, "merge-base", "--is-ancestor", latest, current),
                     accepted=(0, 1, 128), alternates=repo.common_dir / "objects").returncode:

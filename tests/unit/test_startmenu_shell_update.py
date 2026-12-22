@@ -359,21 +359,8 @@ class ShellUpdateTests(unittest.TestCase):
                 self.assertFalse(any("fetch" in args for args in self.calls))
 
     def test_stable_ahead_is_successful_and_leaves_checkout_untouched(self):
-        local = self.add_commit(self.clone, "local", "ahead")
-        before = {path.relative_to(self.clone): path.read_bytes()
-                  for path in self.clone.rglob("*") if path.is_file()}
-        for language, message in (("en", "already ahead of the latest stable release"),
-                                  ("es", "por delante del último release estable")):
-            status, output, prompt = self.run_update("y", language=language)
-            self.assertEqual(status, 0, output)
-            self.assertIn(message, output)
-            self.assertIn("--channel main", output)
-            prompt.assert_not_called()
-        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), local)
-        self.assertEqual(before, {path.relative_to(self.clone): path.read_bytes()
-                                  for path in self.clone.rglob("*") if path.is_file()})
-        self.assertFalse(self.actions.exists())
-        self.assertFalse((self.root / "state/swayshell/last-working.json").exists())
+        self.add_commit(self.clone, "local", "ahead")
+        self.assert_stable_ahead_without_changes()
 
     def quick_install_clone(self):
         """The documented quick install: `git clone --depth 1` of main, which hides every parent of HEAD."""
@@ -382,10 +369,14 @@ class ShellUpdateTests(unittest.TestCase):
         self.git(self.clone, "remote", "set-url", "origin", shell_update.ORIGIN)
         self.assertEqual(self.git(self.clone, "rev-parse", "--is-shallow-repository"), "true")
 
-    def add_unreleased_commit(self):
-        """Move upstream main past the latest tag."""
-        self.add_commit(self.upstream, "unreleased", "not released yet")
-        self.git(self.upstream, "tag", "-d", f"v0.0.{self.release_number}")
+    def add_unreleased_commits(self):
+        """Move upstream main two commits past the latest tag.
+
+        With only one, the parent of HEAD is the release itself and main's history is never needed.
+        """
+        for name in ("unreleased-1", "unreleased-2"):
+            self.add_commit(self.upstream, name, f"{name}: not released yet")
+            self.git(self.upstream, "tag", "-d", f"v0.0.{self.release_number}")
 
     def assert_stable_ahead_without_changes(self):
         head = self.git(self.clone, "rev-parse", "HEAD")
@@ -396,25 +387,27 @@ class ShellUpdateTests(unittest.TestCase):
             status, output, prompt = self.run_update("y", language=language)
             self.assertEqual(status, 0, output)
             self.assertIn(message, output)
+            self.assertIn("--channel main", output)
             prompt.assert_not_called()
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), head)
         self.assertEqual(before, {path.relative_to(self.clone): path.read_bytes()
                                   for path in self.clone.rglob("*") if path.is_file()})
         self.assertFalse(self.actions.exists())
+        self.assertFalse((self.root / "state/swayshell/last-working.json").exists())
 
     def test_stable_quick_install_ahead_of_the_release_is_reported_as_ahead(self):
-        self.add_unreleased_commit()
+        self.add_unreleased_commits()
         self.quick_install_clone()
         self.assert_stable_ahead_without_changes()
 
     def test_stable_quick_install_with_local_commits_is_reported_as_ahead(self):
-        self.add_unreleased_commit()
+        self.add_unreleased_commits()
         self.quick_install_clone()
         self.add_commit(self.clone, "local", "local history")
         self.assert_stable_ahead_without_changes()
 
     def test_stable_quick_install_of_a_rewritten_main_is_reported_as_diverged(self):
-        self.add_unreleased_commit()
+        self.add_unreleased_commits()
         self.quick_install_clone()
         head = self.git(self.clone, "rev-parse", "HEAD")
         # A new root: the parents of the installed commit are no longer published.
