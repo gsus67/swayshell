@@ -673,8 +673,8 @@ def decode_local_ports(text):
 
     The rules are those it got from `list_local_ports` or `list_policy_ports`. Pure. It is data the
     interface hands back to the bridge so the preflight can compare against it without another
-    Polkit prompt; it only ever makes a change harder (a conflict, a missing rule), never wider. Anything that is not exactly a list of `{type, protocol, port}` is
-    `selinux.action_invalid`.
+    Polkit prompt; it only ever makes a change harder (a conflict, a missing rule), never wider.
+    Anything that is not exactly a list of `{type, protocol, port}` is `selinux.action_invalid`.
     """
     if not _text(text) or len(text) > LOCAL_PORTS_ARGUMENT_LIMIT:
         raise SelinuxError("selinux.action_invalid")

@@ -694,7 +694,9 @@ no se eleva nunca ni lo hace por su cuenta.
   `selinux.preflight.read_failed`.
 - La interfaz muestra la nota, «Cargar puertos de la política», búsqueda y «Mostrar más».
   La lista se usa además para comprobar cada puerto que se añade (ver «Reglas de
-  puertos»); se descarta, como la local, al cambiar los puertos.
+  puertos»). Al añadir un puerto desde la página se conserva y se actualiza, como la local;
+  al quitarlo se descarta (la local se conserva actualizada). Las dos se descartan tras un
+  resultado incierto, un intento en la terminal o un cambio de puerto lanzado desde Avisos.
 
 ### Plazos de la interfaz
 
