@@ -814,10 +814,13 @@ escala (1, 1.2, 1.5 y 2) y ciclar los modos que anuncia cada pantalla.
 Todo pasa por `display_cli.py` (solo biblioteca estándar), que ejecuta
 `/usr/bin/swaymsg` con listas de argumentos, sin shell, con plazo de 5 s y
 nunca como administrador. `status` devuelve cada salida, también las apagadas,
-con `name`, `make`, `model`, `serial`, `active`, `mode`, `scale`, `x`, `y`,
-`transform` (rotación) y `modes`; de una apagada Sway no describe modo, escala,
-posición ni rotación (`""` o `null`). Las salidas que no son de escritorio
-(visores) se omiten.
+con `name`, `make`, `model`, `serial`, `active`, `power`, `mode`, `scale`, `x`,
+`y`, `transform` (rotación) y `modes`; `active` indica que la pantalla está
+encendida en Sway y `power`, que además da imagen (una activa puede no darla:
+apagada con `output … power off`, o porque la gráfica no admite su
+configuración). De una apagada Sway no describe modo, escala, posición ni
+rotación (`""` o `null`). Las salidas que no son de escritorio (visores) se
+omiten.
 
 Además de `status` y `layout-next`, el CLI cambia las pantallas en vivo (el
 panel usa por ahora solo `scale` y `mode`):
@@ -848,11 +851,15 @@ apagar. Una activa apagada con `output … power off` no cuenta. Si hay que
 encender la sustituta, ninguna se apaga hasta que las pedidas estén encendidas.
 Los cambios de pantallas se hacen de uno en uno. Sway responde antes de
 aplicarlos, así que el CLI espera 0,1 s y relee `get_outputs` (hasta cinco
-veces, separadas 0,2 s) para comprobar que los ha aplicado; si un comando falla
-o el resultado no coincide, restaura los ajustes de las pantallas tocadas (un
-modo personalizado, con `--custom`) y la posición de las que estaban
-encendidas. Si tampoco puede comprobar la restauración, devuelve
-`display.error_restore`.
+veces, separadas 0,2 s) para comprobar que los ha aplicado y que dan imagen las
+pantallas que se encienden y las que ya la daban y no se apagan, aunque no
+figuren en la petición (Sway responde bien aunque deje una sin imagen). `enable`
+(o `"active": true`) sobre una activa sin imagen vuelve a enviar `enable`; si
+sigue sin ella, por ejemplo tras un `power off`, es un fallo. Si un comando
+falla o el resultado no coincide, restaura los ajustes de las pantallas tocadas
+(un modo personalizado, con `--custom`) y la posición de las que estaban
+encendidas. Si tampoco puede comprobar la restauración, incluida la imagen de
+las que la daban, devuelve `display.error_restore`.
 
 El panel no ofrece cambiar de modo si la pantalla usa uno que no anuncia, porque
 no podría restaurarlo.

@@ -393,6 +393,8 @@ def restore(executor, before, scales, custom, touched):
                 wanted[name] = {"active": False}
             continue
         fields = {"active": True}
+        if output["power"]:
+            fields["power"] = True
         if output["x"] is not None:
             fields.update(x=output["x"], y=output["y"])
         if name in touched:
@@ -444,10 +446,11 @@ def output_lock():
 def plan_layout(entries, before):
     """Contrasta las entradas con las pantallas actuales, sin cambiar nada.
 
-    Devuelve los comandos de ajuste por pantalla, las que se apagan y los valores a comprobar.
+    Devuelve los comandos de ajuste por pantalla, las que se apagan, los valores a comprobar
+    y si alguna de las que ya dan imagen sigue encendida.
     """
     known = {output["name"]: output for output in before}
-    configure, disable, wanted = {}, [], {}
+    configure, disable, wanted, lighting = {}, [], {}, set()
     for entry in entries:
         name = entry["name"]
         output = known.get(name)
@@ -465,15 +468,22 @@ def plan_layout(entries, before):
             validate_mode(entry["mode"], output)
         values = {key: value for key, value in entry.items() if key not in ("name", "active")}
         wanted[name] = {"active": True, **values}
-        words = ([] if output["active"] else ["enable"]) + settings_words(values)
+        words = settings_words(values)
+        # Una activa sin imagen también se enciende: Sway reintenta su configuración.
+        if entry.get("active") is True and not output["power"]:
+            lighting.add(name)
+            words.insert(0, "enable")
         if words:
             configure[name] = words
     # Una activa sin imagen no cuenta: ajustarla no la enciende.
-    remaining = {name for name, output in known.items() if output["power"]} - set(disable)
-    lighting = any(fields["active"] and not known[name]["active"] for name, fields in wanted.items())
-    if disable and not remaining and not lighting:
+    lit = {name for name, output in known.items() if output["power"]} - set(disable)
+    if disable and not lit and not lighting:
         raise DisplayError(ERROR_LAST_OUTPUT)
-    return configure, disable, wanted, bool(remaining)
+    # Sway responde bien aunque deje sin imagen una pantalla (figure o no en la petición)
+    # cuya configuración no admite la gráfica: hay que comprobarlo en todas estas.
+    for name in lit | lighting:
+        wanted.setdefault(name, {})["power"] = True
+    return configure, disable, wanted, bool(lit)
 
 
 def apply_layout(executor, entries):
@@ -486,25 +496,32 @@ def apply_layout(executor, entries):
         configure, disable, wanted, others_on = plan_layout(entries, before)
         if not configure and not disable:
             return
+        sent = False
+
+        def tracked(argv):
+            nonlocal sent
+            sent = sent or "--" in argv  # Solo los comandos lo llevan; las lecturas, no.
+            return executor(argv)
+
         try:
             # Apagar antes libera recursos gráficos, pero solo si otra sigue encendida.
             if others_on:
                 for name in disable:
-                    disable_output(executor, name, disable)
+                    disable_output(tracked, name, disable)
             for name, words in configure.items():
-                command(executor, "output", name, *words)
+                command(tracked, "output", name, *words)
             if not others_on and disable:
                 # Antes de apagar ninguna, las pedidas en su lugar tienen que estar encendidas.
                 started = {name: {"active": True} for name in configure}
                 if not wait_for(executor, lambda outputs: matches(outputs, started)):
                     raise DisplayError(ERROR_NOT_APPLIED)
                 for name in disable:
-                    disable_output(executor, name, disable)
-            if not wait_for(executor, lambda outputs: matches(outputs, wanted)
-                            and any(output["active"] for output in outputs)):
+                    disable_output(tracked, name, disable)
+            if not wait_for(executor, lambda outputs: matches(outputs, wanted)):
                 raise DisplayError(ERROR_NOT_APPLIED)
         except DisplayError as error:
-            if not restore(executor, before, scales, custom, set(configure) | set(disable)):
+            # Sin ningún comando enviado no hay nada que restaurar.
+            if sent and not restore(executor, before, scales, custom, set(configure) | set(disable)):
                 raise DisplayError(ERROR_RESTORE) from None
             raise error
 

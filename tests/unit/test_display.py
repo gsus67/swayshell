@@ -71,17 +71,20 @@ class FakeSway:
     `ignore` son palabras con las que Sway responde bien sin aplicar; `fail`, palabras cuyo
     comando rechaza. Con `once`, cada una afecta solo al primer comando que la contiene.
     Como Sway, responde antes de aplicar: el cambio llega tras `delay` esperas del CLI.
-    `unlit` son pantallas que al encenderse quedan sin imagen (`power` a false), y
+    `unlit` son pantallas que al encenderse quedan sin imagen (`power` a false).
+    `degrade` es {palabra: pantalla}: al aplicar un comando con esa palabra, Sway no
+    admite la configuración y deja esa pantalla sin imagen hasta el cambio siguiente.
     `went_dark` indica si en algún momento no quedó ninguna con imagen.
     """
 
     def __init__(self, command_reply=SUCCESS, outputs=OUTPUTS, inputs=INPUTS, ignore=(), fail=(), once=True,
-                 delay=1, unlit=()):
+                 delay=1, unlit=(), degrade=None):
         self.calls = []
         self.command_reply = command_reply
         self.replies = {"get_outputs": json.dumps(outputs), "get_inputs": json.dumps(inputs)}
         self.ignore, self.fail, self.once = set(ignore), set(fail), once
         self.delay, self.unlit = delay, set(unlit)
+        self.degrade, self.degraded = dict(degrade or {}), None
         self.pending, self.waited, self.went_dark = [], 0, False
 
     def __call__(self, argv):
@@ -96,7 +99,10 @@ class FakeSway:
                     if self.once:
                         triggers.difference_update(hit)
                     return reply
-            self.pending.append((argv[4], list(words)))
+            victim = None
+            for word in [word for word in self.degrade if word in words]:
+                victim = self.degrade.pop(word) if self.once else self.degrade[word]
+            self.pending.append((argv[4], list(words), victim))
         return self.command_reply
 
     def sleep(self, seconds):
@@ -110,8 +116,14 @@ class FakeSway:
         """Aplica a la vez todos los cambios pendientes."""
         if not self.pending:
             return
-        for name, words in self.pending:
+        for name, words, victim in self.pending:
             self.apply(name, list(words))
+            # Cada cambio vuelve a buscar una configuración válida para todas.
+            if self.degraded:
+                self.set_power(self.degraded, True)
+            if victim:
+                self.set_power(victim, False)
+            self.degraded = victim
         self.pending, self.waited = [], 0
         if not any(item["active"] and item["power"] for item in self.state().values()):
             self.went_dark = True
@@ -151,6 +163,13 @@ class FakeSway:
                 output["rect"] = {**output["rect"], "x": int(words.pop(0)), "y": int(words.pop(0))}
             else:
                 raise AssertionError(word)
+        self.replies["get_outputs"] = json.dumps(outputs)
+
+    def set_power(self, name, power):
+        outputs = json.loads(self.replies["get_outputs"])
+        for output in outputs:
+            if output.get("name") == name and output["active"]:
+                output["power"] = power
         self.replies["get_outputs"] = json.dumps(outputs)
 
     def state(self):
@@ -788,6 +807,14 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(result["keyboard"]["active"], "Spanish")
         self.assertEqual(sway.commands, [])
 
+    def test_every_status_field_is_documented(self):
+        docs = (ROOT / "docs/MODULOS.md").read_text(encoding="utf-8")
+        section = docs.split("### Pantallas y teclado", 1)[1].split("\n### ", 1)[0]
+        fields = section.split("`status` devuelve", 1)[1].split("\n\n", 1)[0]
+        for name in run_main(["status"], FakeSway())[1]["outputs"][0]:
+            with self.subTest(name=name):
+                self.assertIn(f"`{name}`", fields)
+
     def test_layout_next_runs_the_fixed_command(self):
         sway = FakeSway()
         code, result = run_main(["layout-next"], sway)
@@ -1071,7 +1098,60 @@ class WriteTests(unittest.TestCase):
         with patch.object(CLI, "plan_layout", side_effect=plan_then_power_off):
             code, result = run_main(["disable", "eDP-1"], sway)
         self.assertEqual((code, result["error"]), (1, "display.error_last_output"))
-        self.assertNotIn("eDP-1", self.disabled(sway))
+        # No se llegó a enviar nada, así que tampoco se restaura.
+        self.assertEqual(sway.commands, [])
+
+    def assert_undone(self, sway, argv):
+        before = sway.state()
+        self.assertEqual(run_main(argv, sway), (1, {"ok": False, "error": "display.error_not_applied"}))
+        self.assertEqual(sway.state(), before)
+
+    def test_an_enabled_output_without_image_is_not_a_success(self):
+        for argv in (["enable", "DP-9"], layout({"name": "DP-9", "active": True, "x": 3000, "y": 0})):
+            with self.subTest(argv=argv):
+                sway = FakeSway(unlit={"DP-9"})
+                self.assert_undone(sway, argv)
+                self.assertEqual(self.disabled(sway), ["DP-9"])
+
+    def test_a_change_that_leaves_the_only_output_without_image_is_undone(self):
+        sway = FakeSway(outputs=[OUTPUTS[0]], degrade={"1.25": "eDP-1"})
+        self.assert_undone(sway, ["scale", "eDP-1", "1.25"])
+        self.assertTrue(sway.state()["eDP-1"]["power"])
+
+    def test_an_unlisted_output_that_loses_its_image_fails_the_change(self):
+        for argv, word in ((["enable", "DP-9"], "enable"), (["scale", "HDMI-A-1", "1.25"], "1.25")):
+            with self.subTest(argv=argv):
+                self.assert_undone(FakeSway(degrade={word: "eDP-1"}), argv)
+
+    def test_a_restore_that_leaves_an_output_without_image_is_reported(self):
+        sway = FakeSway(outputs=[OUTPUTS[0]], ignore={"90"}, degrade={"normal": "eDP-1"})
+        self.assertEqual(run_main(["transform", "eDP-1", "90"], sway),
+                         (1, {"ok": False, "error": "display.error_restore"}))
+        self.assertFalse(sway.state()["eDP-1"]["power"])
+
+    def test_enabling_an_active_output_without_image_retries_and_checks_it(self):
+        outputs = [dict(OUTPUTS[0], power=False), OUTPUTS[1]]
+        for argv in (["enable", "eDP-1"], layout({"name": "eDP-1", "active": True})):
+            with self.subTest(argv=argv, lights=False):
+                sway = FakeSway(outputs=outputs, unlit={"eDP-1"})
+                self.assert_undone(sway, argv)
+                self.assertEqual(self.words(sway)[0], ["output", "eDP-1", "enable"])
+            with self.subTest(argv=argv, lights=True):
+                sway = FakeSway(outputs=outputs)
+                self.assertEqual(run_main(argv, sway), (0, {"ok": True}))
+                self.assertEqual(self.words(sway), [["output", "eDP-1", "enable"]])
+                self.assertTrue(sway.state()["eDP-1"]["power"])
+
+    def test_an_active_output_without_image_can_replace_the_only_lit_one(self):
+        sway = FakeSway(outputs=[dict(OUTPUTS[0], power=False), OUTPUTS[1]])
+        argv = layout({"name": "eDP-1", "active": True}, {"name": "HDMI-A-1", "active": False})
+        self.assertEqual(run_main(argv, sway), (0, {"ok": True}))
+        self.assertEqual(self.words(sway), [["output", "eDP-1", "enable"], ["output", "HDMI-A-1", "disable"]])
+        self.assertFalse(sway.went_dark)
+
+    def test_adjusting_a_powered_off_output_does_not_demand_an_image(self):
+        sway = FakeSway(outputs=[dict(OUTPUTS[0], power=False)])
+        self.assertEqual(run_main(["scale", "eDP-1", "1.25"], sway), (0, {"ok": True}))
 
     def test_invalid_write_arguments_never_reach_sway_commands(self):
         entry = {"name": "eDP-1", "scale": 1}
