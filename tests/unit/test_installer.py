@@ -112,7 +112,7 @@ class InstallerProtocolTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("action=install\n", result.stdout)
         self.assertIn("optional=\n", result.stdout)
-        finished = subprocess.Popen([sys.executable, "-c", ""])  # noqa: S603
+        finished = subprocess.Popen([sys.executable, "-c", ""])
         finished.wait()
         self.assertEqual(self.helper("wait", str(self.directory), str(finished.pid)).returncode, 3)
 

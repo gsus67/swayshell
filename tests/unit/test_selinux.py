@@ -353,7 +353,7 @@ class RunArgvTests(unittest.TestCase):
 
     def test_output_exit_status_and_clean_environment(self):
         code = "import os, sys; sys.stdout.write(os.environ.get('LC_ALL', '') + ',' + str(sorted(k for k in os.environ if k in ('HOME', 'PATH', 'LD_PRELOAD', 'USER'))))"
-        with patch.dict(os.environ, {"HOME": "/home/x", "LD_PRELOAD": "/tmp/x.so", "USER": "x"}):
+        with patch.dict(os.environ, {"HOME": "/home/x", "LD_PRELOAD": "/tmp/x.so", "USER": "x"}):  # noqa: S108 - hostile value, never written
             result = se.run_argv([sys.executable, "-I", "-c", code])
         self.assertEqual((result.returncode, result.stdout), (0, "C,[]"))
         result = se.run_argv([sys.executable, "-I", "-c", "import sys; sys.exit(3)"])
@@ -467,7 +467,7 @@ class BinaryDetectionTests(unittest.TestCase):
                           "setenforce": ""})
 
     def test_detection_never_consults_the_path_variable(self):
-        with patch.dict(os.environ, {"PATH": "/tmp/evil"}), patch("shutil.which", side_effect=AssertionError):
+        with patch.dict(os.environ, {"PATH": "/tmp/evil"}), patch("shutil.which", side_effect=AssertionError):  # noqa: S108 - hostile PATH, never written
             se.detect_binaries(exists=lambda path: False)
 
 
@@ -739,7 +739,7 @@ class PureBooleanTests(unittest.TestCase):
                          {"pkexec": PKEXEC, "setsebool": ""}, {"pkexec": "pkexec", "setsebool": SETSEBOOL},
                          {"pkexec": PKEXEC, "setsebool": "setsebool"}, {"pkexec": None, "setsebool": 5},
                          # Absolute but not an official path: a planted program is never run.
-                         {"pkexec": "/tmp/x", "setsebool": SETSEBOOL}, {"pkexec": PKEXEC, "setsebool": "/tmp/x"},
+                         {"pkexec": "/tmp/x", "setsebool": SETSEBOOL}, {"pkexec": PKEXEC, "setsebool": "/tmp/x"},  # noqa: S108 - rejected path
                          {"pkexec": "/usr/sbin/pkexec", "setsebool": SETSEBOOL},
                          {"pkexec": PKEXEC, "setsebool": "/usr/local/bin/setsebool"},
                          {"pkexec": PKEXEC, "setsebool": "/usr/bin/../bin/setsebool"},
@@ -868,14 +868,14 @@ class BooleanBackendTests(unittest.TestCase):
 
     def test_the_wrapped_command_gets_the_user_bus_variables_in_its_own_environment(self):
         bus = {"XDG_RUNTIME_DIR": "/run/user/1000", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus"}
-        seen = self.popen_environments(WRAPPED, {**bus, "WAYLAND_DISPLAY": "wayland-1", "PATH": "/tmp/evil"})
+        seen = self.popen_environments(WRAPPED, {**bus, "WAYLAND_DISPLAY": "wayland-1", "PATH": "/tmp/evil"})  # noqa: S108 - hostile PATH, never written
         self.assertEqual(len(seen), 1)
         self.assertEqual(seen[0][0][0], SYSTEMD_RUN)
         self.assertEqual(seen[0][1], {"LC_ALL": "C", "LANG": "C", **bus})
 
     def test_the_wrapped_environment_defaults_to_the_process_environment(self):
         with patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/run/user/7", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/x",
-                                     "LD_PRELOAD": "/tmp/x.so"}):
+                                     "LD_PRELOAD": "/tmp/x.so"}):  # noqa: S108 - hostile value, never written
             seen = self.popen_environments(WRAPPED)
         self.assertEqual(seen[0][1], {"LC_ALL": "C", "LANG": "C", "XDG_RUNTIME_DIR": "/run/user/7",
                                       "DBUS_SESSION_BUS_ADDRESS": "unix:path=/x"})
@@ -899,7 +899,7 @@ class BooleanBackendTests(unittest.TestCase):
         self.assertIsNone(se.wrapped_environment(None, bus))
 
     def test_without_a_known_systemd_run_the_validated_argv_runs_as_it_is(self):
-        for unit_runner in ("", None, "/tmp/x", "systemd-run", "/usr/sbin/systemd-run", 7):
+        for unit_runner in ("", None, "/tmp/x", "systemd-run", "/usr/sbin/systemd-run", 7):  # noqa: S108 - rejected path
             run = counted(self.OUTPUTS)
             with self.subTest(systemd_run=unit_runner):
                 se.set_boolean("virt_use_usb", "off", "session", binaries={**WRITE_BINARIES, "systemd_run": unit_runner},
@@ -1387,7 +1387,7 @@ class PureContextTests(unittest.TestCase):
                         "/mnt", "/media", "/home", "/var", "/var/www", "/var/www/", "/srvx", "/srvx/web",
                         "/srv-x/web", "/mnt2/x", "/medi/x", "/homes/x", "/var/wwwx/a", "/var/ww/x", "/var/log/x",
                         "/var/lib/x", "/etc/passwd", "/etc", "/usr/share/x", "/bin/x", "/boot/x", "/dev/x",
-                        "/proc/self", "/sys/x", "/run/x", "/root/x", "/tmp/x", "/opt/x", "/lib/x", "/sbin/x",
+                        "/proc/self", "/sys/x", "/run/x", "/root/x", "/tmp/x", "/opt/x", "/lib/x", "/sbin/x",  # noqa: S108 - rejected path
                         # The suffix is one literal, once, at the end.
                         "/srv/web(/.*)", "/srv/web(/.*)?(/.*)?", "/srv/web(/.*)?/x", "/srv/(/.*)?", "/srv(/.*)?",
                         "(/.*)?", "/srv/web(/.+)?", "/srv/web(/.*)? ", "/srv/web(/.*)?\n", "/srv/web/(/.*)?",
@@ -1561,7 +1561,7 @@ class PureContextTests(unittest.TestCase):
     def test_missing_relative_or_unofficial_programs_are_refused(self):
         for binaries in (None, {}, {"pkexec": PKEXEC}, {"semanage": SEMANAGE, "restorecon": RESTORECON},
                          {**CONTEXT_BINARIES, "pkexec": ""}, {**CONTEXT_BINARIES, "semanage": ""},
-                         {**CONTEXT_BINARIES, "semanage": "semanage"}, {**CONTEXT_BINARIES, "semanage": "/tmp/semanage"},
+                         {**CONTEXT_BINARIES, "semanage": "semanage"}, {**CONTEXT_BINARIES, "semanage": "/tmp/semanage"},  # noqa: S108 - rejected path
                          {**CONTEXT_BINARIES, "semanage": "/usr/local/bin/semanage"},
                          {**CONTEXT_BINARIES, "semanage": "/usr/sbin/../sbin/semanage"},
                          {**CONTEXT_BINARIES, "semanage": "/usr/sbin/semanage "},
@@ -1576,7 +1576,7 @@ class PureContextTests(unittest.TestCase):
                     if binaries and binaries.get("semanage") == SEMANAGE and binaries.get("pkexec") == PKEXEC:
                         continue
                     self.reject("selinux.privilege_unavailable", builder, *args, binaries)
-        for binaries in ({**CONTEXT_BINARIES, "restorecon": ""}, {**CONTEXT_BINARIES, "restorecon": "/tmp/restorecon"},
+        for binaries in ({**CONTEXT_BINARIES, "restorecon": ""}, {**CONTEXT_BINARIES, "restorecon": "/tmp/restorecon"},  # noqa: S108 - rejected path
                          {**CONTEXT_BINARIES, "restorecon": SEMANAGE}, {**CONTEXT_BINARIES, "restorecon": "restorecon"},
                          {**CONTEXT_BINARIES, "pkexec": ""}, {}, None):
             with self.subTest(restorecon=binaries):
@@ -2560,7 +2560,7 @@ class ReadOnlyContextTests(unittest.TestCase):
 
     def test_the_label_check_needs_the_official_program_and_refuses_root(self):
         for binaries in (CONTEXT_BINARIES, {**LABEL_BINARIES, "matchpathcon": ""},
-                         {**LABEL_BINARIES, "matchpathcon": "/tmp/matchpathcon"}):
+                         {**LABEL_BINARIES, "matchpathcon": "/tmp/matchpathcon"}):  # noqa: S108 - rejected path
             run = LabelRun()
             with self.subTest(binaries=binaries.get("matchpathcon")), self.assertRaises(se.SelinuxError) as raised:
                 se.check_label(BASE, binaries=binaries, run=run, **USER)
@@ -2969,7 +2969,7 @@ class AlertListTests(unittest.TestCase):
 
     def test_without_sealert_it_names_the_package_and_runs_nothing(self):
         for binaries in (CONTEXT_BINARIES, {**ALERT_BINARIES, "sealert": ""},
-                         {**ALERT_BINARIES, "sealert": "/tmp/sealert"}):
+                         {**ALERT_BINARIES, "sealert": "/tmp/sealert"}):  # noqa: S108 - rejected path
             with self.subTest(binaries=binaries.get("sealert")):
                 self.assertEqual(se.list_alerts(binaries=binaries, run=no_run, **USER), {
                     "ok": False, "messageKey": "selinux.alerts_missing", "package": "setroubleshoot-server",
@@ -3106,7 +3106,7 @@ class AlertFixTests(unittest.TestCase):
     def test_only_safe_suggestions_are_applied(self):
         for suggestion in ("setenforce 0", "# setenforce 1", "set''enforce 0", "semodule -i my.pp",
                            "ausearch -c 'x' --raw | audit2allow -M x", "setsebool -P virt_use_usb 1; reboot",
-                           "setsebool -P virt_use_usb 1 && id", "/tmp/setsebool -P virt_use_usb 1",
+                           "setsebool -P virt_use_usb 1 && id", "/tmp/setsebool -P virt_use_usb 1",  # noqa: S108 - rejected suggestion
                            "setsebool -P virt_use_usb true", "restorecon /etc/passwd", "restorecon -v /srv/web\r",
                            "restorecon -v /srv/web\n" + BOOLEAN_FIX, "restorecon '$(id)'", "restorecon -F /srv/web",
                            "semanage port -a -t PORT_TYPE -p tcp 80", f"semanage fcontext -a -t bin_t {BASE}",
@@ -3227,8 +3227,8 @@ class SetEnforcingTests(unittest.TestCase):
         self.assertEqual(se.build_set_enforcing({"pkexec": PKEXEC, "setenforce": "/usr/bin/setenforce"}),
                          [PKEXEC, "/usr/bin/setenforce", "1"])
         for binaries in ({}, None, {"pkexec": PKEXEC}, {"setenforce": SETENFORCE},
-                         {"pkexec": PKEXEC, "setenforce": "/tmp/setenforce"},
-                         {"pkexec": "/tmp/pkexec", "setenforce": SETENFORCE}):
+                         {"pkexec": PKEXEC, "setenforce": "/tmp/setenforce"},  # noqa: S108 - rejected path
+                         {"pkexec": "/tmp/pkexec", "setenforce": SETENFORCE}):  # noqa: S108 - rejected path
             with self.subTest(binaries=binaries), self.assertRaises(se.SelinuxError) as raised:
                 se.build_set_enforcing(binaries)
             self.assertEqual(str(raised.exception), "selinux.privilege_unavailable")

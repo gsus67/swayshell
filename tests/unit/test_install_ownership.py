@@ -85,7 +85,7 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
         return match.group(0)
 
     def run_shell(self, body):
-        return subprocess.run(
+        return subprocess.run(  # noqa: S603 - fixed Bash running repository functions
             ["/bin/bash", "--noprofile", "--norc", "-c", self.prefix + body,
              "ownership", str(ROOT), str(self.directory), sys.executable],
             env={**os.environ, "HOME": str(self.directory)},

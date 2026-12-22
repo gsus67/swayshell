@@ -59,7 +59,7 @@ La configuración de CI está en `.github/workflows/`; `ruff` está fijado a
 gitleaks detect --no-banner --redact --source .
 osv-scanner scan --recursive .
 shellcheck scripts/*.sh tests/smoke/*.sh
-ruff check --select S --exclude tests .
+ruff check --select S .
 ```
 
 Amplía ShellCheck a los scripts afectados que estén fuera de esos patrones.

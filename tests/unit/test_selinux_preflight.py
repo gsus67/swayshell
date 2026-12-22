@@ -202,7 +202,7 @@ class PolicyFilesTests(unittest.TestCase):
                 reject(self, "selinux.preflight.read_failed", pf.policy_type, reader_of({CONFIG: line + "\n"}))
 
     def test_a_name_outside_the_closed_list_never_builds_a_path(self):
-        for name in ("../../tmp", "targeted/../x", "evil", "", "Targeted", "targeted2", "mls\x00", "/tmp", "target ed"):
+        for name in ("../../tmp", "targeted/../x", "evil", "", "Targeted", "targeted2", "mls\x00", "/tmp", "target ed"):  # noqa: S108 - rejected name
             reader = reader_of({CONFIG: f"SELINUXTYPE={name}\n"})
             with self.subTest(name=name):
                 reject(self, "selinux.preflight.read_failed", pf.read_file_context_rules, reader)
@@ -274,7 +274,7 @@ class ModeTests(unittest.TestCase):
                      done("", returncode=-2, os_error=True), "", "\n", "Unknown\n", "enforcing now\n"):
             with self.subTest(mode=mode):
                 reject(self, "selinux.preflight.read_failed", pf.check_mode, BINARIES, Fake(mode=mode))
-        for binaries in (None, {}, {"getenforce": ""}, {"getenforce": "/tmp/getenforce"},
+        for binaries in (None, {}, {"getenforce": ""}, {"getenforce": "/tmp/getenforce"},  # noqa: S108 - rejected path
                          {"getenforce": "getenforce"}, {"getenforce": None}, {"getenforce": "/usr/sbin/semanage"}):
             with self.subTest(binaries=binaries):
                 run = Fake()

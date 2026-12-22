@@ -37,7 +37,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/ruff-venv"
           "$RUNNER_TEMP/ruff-venv/bin/pip" install --disable-pip-version-check ruff==0.17.7
-          "$RUNNER_TEMP/ruff-venv/bin/ruff" check --select S --exclude tests .
+          "$RUNNER_TEMP/ruff-venv/bin/ruff" check --select S .
 
   shellcheck:
     runs-on: ubuntu-latest

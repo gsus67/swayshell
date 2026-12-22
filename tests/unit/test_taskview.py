@@ -78,7 +78,7 @@ ShellRoot {
                                XDG_RUNTIME_DIR=directory, XDG_CONFIG_HOME=directory)
             environment.pop("WAYLAND_DISPLAY", None)
             environment.pop("SWAYSOCK", None)
-            result = subprocess.run([QS, "-p", str(shell / "shell.qml")], env=environment,  # noqa: S603
+            result = subprocess.run([QS, "-p", str(shell / "shell.qml")], env=environment,  # noqa: S603 - resolved quickshell, local QML written here
                                     capture_output=True, text=True, timeout=30, check=False)
             output = result.stdout + result.stderr
             self.assertIn("TASKVIEW [[3,5,7],5,5,7,[7],1,0,0]", output)

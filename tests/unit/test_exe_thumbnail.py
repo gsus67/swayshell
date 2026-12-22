@@ -42,7 +42,8 @@ def text_chunks(data):
     while data[offset + 4:offset + 8] == b"tEXt":
         length = struct.unpack(">I", data[offset:offset + 4])[0]
         body = data[offset + 4:offset + 8 + length]
-        assert struct.unpack(">I", data[offset + 8 + length:offset + 12 + length])[0] == zlib.crc32(body)
+        if struct.unpack(">I", data[offset + 8 + length:offset + 12 + length])[0] != zlib.crc32(body):
+            raise AssertionError("tEXt chunk checksum mismatch")
         key, value = body[4:].split(b"\0")
         found[key.decode()] = value.decode("latin-1")
         offset += 12 + length
@@ -545,10 +546,10 @@ class ExeThumbnailTests(unittest.TestCase):
         settings.mkdir(parents=True)
         for lang, message in (("es", "No se encontraron archivos .exe."), ("en", "No .exe files were found.")):
             (settings / "config.json").write_text(f'{{"lang": "{lang}"}}')
-            result = subprocess.run([*command, "exe-icons"], cwd=empty, env=environment,  # noqa: S603
+            result = subprocess.run([*command, "exe-icons"], cwd=empty, env=environment,  # noqa: S603 - current interpreter and repository CLI
                                     capture_output=True, text=True, check=False)
             self.assertEqual((result.returncode, result.stdout.strip()), (0, message), result.stderr)
-        missing = subprocess.run([*command, "exe-icons", str(empty / "no")], env=environment,  # noqa: S603
+        missing = subprocess.run([*command, "exe-icons", str(empty / "no")], env=environment,  # noqa: S603 - repository CLI, test-owned path
                                  capture_output=True, text=True, check=False)
         self.assertEqual(missing.returncode, 1)
         self.assertIn("folder", missing.stderr)
