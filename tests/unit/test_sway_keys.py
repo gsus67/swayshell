@@ -25,6 +25,7 @@ class SwayKeysTests(unittest.TestCase):
         self.log = Path(temporary.name) / "calls"
         self.env = {**os.environ, "HOME": str(self.home), "LOG": str(self.log),
                     "XDG_CONFIG_HOME": str(self.home / ".config"),
+                    "LC_ALL": "",  # The host's override would hide the locale each test sets.
                     "PATH": f"{self.bin}:/usr/bin:/bin"}
         self.stub("grim", 'printf "grim <%s>\\n" "$@" >> "$LOG"\n'
                   '[ "${FAIL_GRIM:-0}" = 0 ] || exit 1\n')
@@ -90,6 +91,12 @@ class SwayKeysTests(unittest.TestCase):
                 result = self.run_helper("full")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"notify <{title}>\n", self.log.read_text())
+
+    def test_notification_locale_override_wins_over_message_locale(self):
+        self.env.update(LC_ALL="es_ES.UTF-8", LC_MESSAGES="en_US.UTF-8", LANG="en_US.UTF-8")
+        result = self.run_helper("full")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("notify <Captura guardada>\n", self.log.read_text())
 
     def test_clip_copies_full_screen_png_without_file_or_notification(self):
         # wl-copy reads a temporary file after grim finishes, but each stub keeps its own log.

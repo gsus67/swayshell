@@ -2605,7 +2605,7 @@ class ExeLauncherTests(unittest.TestCase):
         ).returncode
 
     def isolate_launcher_path(self):
-        for tool in ("realpath", "mkdir", "chmod", "flock", "date", "mktemp", "ln", "rm"):
+        for tool in ("realpath", "mkdir", "chmod", "flock", "date", "mktemp", "ln", "readlink", "rm"):
             (self.bin / tool).symlink_to(Path("/usr/bin") / tool)
         self.env["PATH"] = str(self.bin)
 
@@ -2681,6 +2681,80 @@ class ExeLauncherTests(unittest.TestCase):
         self.assertTrue(linked.is_symlink())
         self.assertEqual(len(list(self.cache.glob("launch-*.log"))), 32)
         self.assertIn(b"umu-run is missing.", self.notification.read_bytes())
+
+    def assert_notifications(self, language):
+        """Run every failure path and compare the body of each notification."""
+        shutil.rmtree(self.cache, ignore_errors=True)
+        for tool in self.bin.iterdir():
+            tool.unlink()
+        self.stub("umu-run", 'exit 23\n')
+        self.stub("notify-send", 'printf "%s\\0" "$@" > "$EXE_NOTIFY"\n')
+        self.env.update(PATH=f"{self.bin}:/usr/bin", XDG_CACHE_HOME=str(self.cache.parent))
+        self.launcher = MODULE / "run-exe.sh"  # A failed subtest must not leave the rewritten copy behind.
+        target = self.home / "test & game.exe"
+        target.touch()
+        unsupported = self.home / "test.txt"
+        unsupported.touch()
+        bodies = []
+
+        def run(path, status):
+            self.notification.unlink(missing_ok=True)
+            self.assertEqual(self.launch(path), status)
+            bodies.append(os.fsdecode(self.notification.read_bytes()).split("\0")[-2])
+
+        run(self.home / "missing.exe", 2)
+        run(unsupported, 2)
+        run(target, 23)
+        failed = (self.cache / "latest.log").resolve()
+        self.env["XDG_CACHE_HOME"] = str(target)  # A file cannot hold the log directory.
+        run(target, 1)
+        self.env["XDG_CACHE_HOME"] = str(self.cache.parent)
+        script = self.launcher.read_text()
+        self.assertIn("umu=/usr/local/bin/umu-run", script)
+        # A copy inside the same tree layout, so that no system-wide umu-run is ever reached.
+        self.launcher = self.home / "tree/shell/modules/startmenu/run-exe.sh"
+        self.launcher.parent.mkdir(parents=True, exist_ok=True)
+        self.launcher.write_text(script.replace("/usr/local/bin/umu-run", str(self.home / "no-umu-run")))
+        self.launcher.chmod(0o700)
+        library = self.home / "tree/lib"
+        if not library.exists():
+            library.symlink_to(MODULE.parents[2] / "lib", target_is_directory=True)
+        (self.bin / "umu-run").unlink()
+        self.isolate_launcher_path()
+        (self.bin / "python3").symlink_to("/usr/bin/python3")
+        run(target, 127)
+        missing = (self.cache / "latest.log").resolve()
+
+        name = str(target).replace("&", "&amp;")
+        expected = {
+            "es": ["Selecciona un archivo .exe o .msi que exista."] * 2 + [
+                f"No se pudo abrir {name} (código 23). Registro: {failed}",
+                "No se pudo crear el registro de ejecución.",
+                f"Falta umu-run. Registro: {missing}"],
+            "en": ["Select an existing .exe or .msi file."] * 2 + [
+                f"Could not open {name} (exit 23). Log: {failed}",
+                "Could not create the launch log.",
+                f"umu-run is missing. Log: {missing}"],
+        }[language]
+        self.assertEqual(bodies, expected)
+
+    def test_notifications_use_configured_language_before_locale(self):
+        config = self.home / ".config/swayshell/config.json"
+        config.parent.mkdir(parents=True)
+        for language, locale in (("es", "en_US.UTF-8"), ("en", "es_ES.UTF-8")):
+            with self.subTest(language=language):
+                config.write_text(json.dumps({"lang": language}))
+                self.env.update(LANG=locale)
+                self.assert_notifications(language)
+
+    def test_notifications_follow_locale_precedence_without_configured_language(self):
+        for override, messages, lang, language in (
+            ("", "", "es_ES.UTF-8", "es"), ("", "es_ES.UTF-8", "en_US.UTF-8", "es"),
+            ("en_US.UTF-8", "es_ES.UTF-8", "es_ES.UTF-8", "en"), ("", "", "", "en"),
+        ):
+            with self.subTest(override=override, messages=messages, lang=lang):
+                self.env.update(LC_ALL=override, LC_MESSAGES=messages, LANG=lang)
+                self.assert_notifications(language)
 
     @unittest.skipUnless(shutil.which("shellcheck"), "ShellCheck is unavailable")
     def test_launcher_passes_shellcheck(self):
