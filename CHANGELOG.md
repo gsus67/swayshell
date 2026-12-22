@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **SELinux: backend de los avisos de denegaciones (PR 6b, refs #209).** El puente y el
+  servicio leen los avisos con `sealert` (solo cuando se pide), aplican únicamente las
+  sugerencias seguras, reconstruidas con los validadores propios, y permiten volver del
+  modo permisivo a `enforcing` (nunca al contrario), siempre tras previsualizar el comando
+  exacto y autorizarlo con Polkit. La página de la interfaz llega en una parte posterior.
 - **SELinux: adaptador de avisos de denegaciones (PR 6a, refs #207).** Módulo puro
   `lib/swayshell/selinux_alerts.py` que interpreta la salida de `sealert` y clasifica sus
   sugerencias en seguras, avanzadas o descartadas con un tokenizador cerrado (sin shell),

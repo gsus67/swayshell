@@ -432,7 +432,8 @@ class RunArgvTests(unittest.TestCase):
 class BinaryDetectionTests(unittest.TestCase):
     def test_closed_list_of_absolute_official_paths(self):
         self.assertEqual(set(se.BINARY_PATHS), {"sestatus", "getenforce", "getsebool", "setsebool", "semanage",
-                                                "restorecon", "matchpathcon", "pkexec", "systemd_run"})
+                                                "restorecon", "matchpathcon", "pkexec", "systemd_run",
+                                                "sealert", "setenforce"})
         for name, paths in se.BINARY_PATHS.items():
             for path in paths:
                 with self.subTest(path=path):
@@ -444,22 +445,26 @@ class BinaryDetectionTests(unittest.TestCase):
         self.assertEqual(se.BINARY_PATHS["semanage"], ("/usr/sbin/semanage", "/usr/bin/semanage"))
         self.assertEqual(se.BINARY_PATHS["restorecon"], ("/usr/sbin/restorecon", "/usr/bin/restorecon"))
         self.assertEqual(se.BINARY_PATHS["matchpathcon"], ("/usr/sbin/matchpathcon", "/usr/bin/matchpathcon"))
+        self.assertEqual(se.BINARY_PATHS["sealert"], ("/usr/bin/sealert",))
+        self.assertEqual(se.BINARY_PATHS["setenforce"], ("/usr/sbin/setenforce", "/usr/bin/setenforce"))
         # The label check reads as the user: it is not one of the programs of the read-only status.
         self.assertNotIn("matchpathcon", se.READ_BINARIES)
 
     def test_first_existing_path_wins_and_absent_is_empty(self):
         present = {"/usr/bin/sestatus", "/usr/sbin/getenforce", "/usr/bin/getenforce", "/usr/bin/setsebool",
                    "/usr/bin/semanage", "/usr/sbin/restorecon", "/usr/bin/matchpathcon", "/usr/bin/pkexec",
-                   "/usr/bin/systemd-run"}
+                   "/usr/bin/systemd-run", "/usr/bin/sealert", "/usr/sbin/setenforce"}
         found = se.detect_binaries(exists=present.__contains__)
         self.assertEqual(found, {"sestatus": "/usr/bin/sestatus", "getenforce": "/usr/sbin/getenforce",
                                  "getsebool": "", "setsebool": "/usr/bin/setsebool",
                                  "semanage": "/usr/bin/semanage", "restorecon": "/usr/sbin/restorecon",
                                  "matchpathcon": "/usr/bin/matchpathcon",
-                                 "pkexec": "/usr/bin/pkexec", "systemd_run": "/usr/bin/systemd-run"})
+                                 "pkexec": "/usr/bin/pkexec", "systemd_run": "/usr/bin/systemd-run",
+                                 "sealert": "/usr/bin/sealert", "setenforce": "/usr/sbin/setenforce"})
         self.assertEqual(se.detect_binaries(exists=lambda path: False),
                          {"sestatus": "", "getenforce": "", "getsebool": "", "setsebool": "", "semanage": "",
-                          "restorecon": "", "matchpathcon": "", "pkexec": "", "systemd_run": ""})
+                          "restorecon": "", "matchpathcon": "", "pkexec": "", "systemd_run": "", "sealert": "",
+                          "setenforce": ""})
 
     def test_detection_never_consults_the_path_variable(self):
         with patch.dict(os.environ, {"PATH": "/tmp/evil"}), patch("shutil.which", side_effect=AssertionError):
@@ -492,10 +497,16 @@ class ImportAndSurfaceTests(unittest.TestCase):
             spec.loader.exec_module(module)
         self.assertTrue(callable(module.main))
 
-    def test_there_is_no_way_to_change_the_mode(self):
+    def test_the_mode_only_ever_goes_to_enforcing(self):
+        library = (ROOT / "lib/swayshell/selinux.py").read_text()
+        # The only argv with setenforce ends in the constant 1: no value of the caller reaches it.
+        self.assertEqual(library.count('[pkexec, setenforce, "1"]'), 1)
+        self.assertNotRegex(library, r'setenforce, (?!"1"\])')
         for path in ("lib/swayshell/selinux.py", "lib/swayshell/selinux_preflight.py", "shell/core/selinux_cli.py"):
             source = (ROOT / path).read_text()
-            for word in ("setenforce", "enforce 0", "selinux=0", "shell=True"):
+            # Only the library names the program: the preflight and the bridge never do, in any form.
+            program = "setenforce 0" if path.endswith("/selinux.py") else "setenforce"
+            for word in (program, "enforce 0", "selinux=0", "shell=True"):
                 with self.subTest(path=path, word=word):
                     self.assertNotIn(word, source)
             # The policy files are read (never written) by the unprivileged preflight and by nothing else.
@@ -512,9 +523,9 @@ class ImportAndSurfaceTests(unittest.TestCase):
         self.assertNotIn("os.environ", (ROOT / "shell/core/selinux_cli.py").read_text())
         self.assertNotIn("os.environ", (ROOT / "lib/swayshell/selinux_preflight.py").read_text())
         # The writers are the boolean, the file context and the port ones (the others have their own
-        # names: remove_*, relabel); none of them names the mode or SELinux itself.
+        # names: remove_*, relabel, apply_alert_fix) and the one-way return to enforcing.
         self.assertEqual([name for name in dir(se) if name.startswith(("set_", "disable", "enable", "write", "perform"))],
-                         ["set_boolean", "set_context", "set_port"])
+                         ["set_boolean", "set_context", "set_enforcing", "set_port"])
 
     def test_only_the_official_binaries_are_named_with_a_path(self):
         for path in ("lib/swayshell/selinux.py", "lib/swayshell/selinux_preflight.py", "shell/core/selinux_cli.py"):
@@ -523,8 +534,8 @@ class ImportAndSurfaceTests(unittest.TestCase):
             if path.endswith("/selinux.py"):
                 self.assertEqual(paths, {f"/usr/{directory}/{name}" for directory in ("sbin", "bin")
                                          for name in ("sestatus", "getenforce", "getsebool", "setsebool",
-                                                      "semanage", "restorecon", "matchpathcon")}
-                                 | {"/usr/bin/pkexec", "/usr/bin/systemd-run"})
+                                                      "semanage", "restorecon", "matchpathcon", "setenforce")}
+                                 | {"/usr/bin/pkexec", "/usr/bin/systemd-run", "/usr/bin/sealert"})
             else:  # the preflight and the bridge take every program from the detected binaries
                 self.assertEqual(paths, set(), path)
 
@@ -581,7 +592,8 @@ class BridgeTests(unittest.TestCase):
                 "selinux.preflight.path_missing",
                 "selinux.preflight.conflict", "selinux.preflight.nested_mount",
                 "selinux.preflight.rule_missing", "selinux.preflight.disabled",
-                "selinux.preflight.read_failed"}
+                "selinux.preflight.read_failed", "selinux.alerts_missing", "selinux.alerts_unreadable",
+                "selinux.alert_not_applicable", "selinux.enforcing_unchanged", "selinux.mode_failed"}
         self.assertEqual(set(se.ERROR_KEYS), keys)
         self.assertEqual({key for key in keys if key.startswith("selinux.preflight.")},
                          set(preflight.PREFLIGHT_KEYS))
@@ -613,7 +625,7 @@ class BridgeTests(unittest.TestCase):
 
     def test_message_keys_exist_in_both_catalogs(self):
         keys = set(se.ERROR_KEYS) | set(se.APPLIED_KEYS)
-        self.assertEqual(len(se.APPLIED_KEYS), 8)
+        self.assertEqual(len(se.APPLIED_KEYS), 9)
         for language in ("es", "en"):
             catalog = json.loads((ROOT / f"i18n/{language}.json").read_text())
             with self.subTest(language=language):
@@ -1008,8 +1020,34 @@ class BooleanBackendTests(unittest.TestCase):
             self.assertEqual(str(raised.exception), "selinux.root_unsupported")
 
     def test_the_mode_is_never_touched(self):
-        source = (ROOT / "lib/swayshell/selinux.py").read_text()
-        self.assertEqual(sorted(set(re.findall(r'"(setenforce)"', source))), [])
+        # The module names `setenforce` in one place only, and that place builds a fixed argv
+        # towards enforcing: no other code path can run it, neither with "0" nor "Permissive".
+        tree = ast.parse((ROOT / "lib/swayshell/selinux.py").read_text())
+        mentions = []
+        for top in tree.body:
+            if isinstance(top, ast.Expr) and isinstance(top.value, ast.Constant):
+                continue  # the module docstring
+            target = top.targets[0] if isinstance(top, ast.Assign) else top
+            owner = getattr(target, "id", getattr(target, "name", ""))
+            for node in ast.walk(top):
+                if isinstance(node, ast.Constant) and "setenforce" in str(node.value).lower():
+                    mentions.append((owner, node.value))
+                elif isinstance(node, ast.Name) and node.id == "SETENFORCE_PATHS":
+                    mentions.append((owner, node.id))
+        self.assertEqual(sorted(mentions), sorted([
+            ("SETENFORCE_PATHS", "SETENFORCE_PATHS"),
+            ("SETENFORCE_PATHS", "/usr/sbin/setenforce"), ("SETENFORCE_PATHS", "/usr/bin/setenforce"),
+            ("BINARY_PATHS", "setenforce"), ("BINARY_PATHS", "SETENFORCE_PATHS"),
+            ("build_set_enforcing", "setenforce"), ("build_set_enforcing", "SETENFORCE_PATHS")]))
+        build = next(node for node in tree.body if getattr(node, "name", "") == "build_set_enforcing")
+        expected = ast.parse('pkexec, setenforce = _privileged_tools(binaries, "setenforce", SETENFORCE_PATHS)\n'
+                             'return [pkexec, setenforce, "1"]')
+        self.assertEqual([ast.dump(node) for node in build.body[1:]],  # body[0] is the docstring
+                         [ast.dump(node) for node in expected.body])
+        run = ScriptedRun("Permissive\n")
+        se.set_enforcing(binaries=ALERT_BINARIES, run=run, **USER)
+        self.assertEqual(run.privileged(), [ENFORCE])
+        # The booleans never run it: only getsebool and `pkexec setsebool`.
         calls = []
         for name, value in (("virt_use_usb", "off"), ("abrt_anon_write", "on")):
             for scope in ("session", "permanent"):
@@ -1075,7 +1113,13 @@ class BooleanBridgeTests(unittest.TestCase):
                           ["set_boolean", "virt_use_usb", "on", "session"],
                           ["Set-Boolean", "virt_use_usb", "on", "session"],
                           ["setsebool", "-P", "virt_use_usb", "on"], ["setenforce", "0", "x", "y"],
-                          ["set-enforcing"], ["set-enforcing", "1"], ["apply", "virt_use_usb", "on", "session"],
+                          ["set-enforcing", "1"], ["set-enforcing", "0"], ["set-enforcing", ""],
+                          ["set-enforcing", "virt_use_usb", "on", "session"],
+                          ["Set-Enforcing"], ["SET-ENFORCING"], ["set_enforcing"],
+                          ["preview-set-enforcing", "1"], ["preview-set-enforcing", "0"],
+                          ["preview-set-enforcing", "x", "y"],
+                          ["Preview-Set-Enforcing"], ["preview_set_enforcing"],
+                          ["apply", "virt_use_usb", "on", "session"],
                           ["summary", "virt_use_usb", "on", "session"], ["booleans", "x"], ["--terminal"],
                           ["--terminal", "en", "set-boolean", "virt_use_usb", "on", "session"],
                           [""], []):
@@ -2895,6 +2939,384 @@ class ContextBridgeTests(unittest.TestCase):
                                         {"ok": False, "messageKey": "selinux.relabel_failed", "command": "x"})
         self.assertEqual(code, 1)
         self.assertTrue(output.splitlines()[1].startswith("The files were not relabelled"))
+
+
+SEALERT = "/usr/bin/sealert"
+SETENFORCE = "/usr/sbin/setenforce"
+GETSEBOOL = BINARIES["getsebool"]
+ALERT_BINARIES = {**CONTEXT_BINARIES, "sealert": SEALERT, "setsebool": SETSEBOOL, "setenforce": SETENFORCE}
+ENFORCE = [PKEXEC, SETENFORCE, "1"]
+BOOLEAN_FIX = "setsebool -P virt_use_usb 0"
+RESTORECON_FIX = "restorecon -v '/srv/web'"
+FCONTEXT_FIX = f"semanage fcontext -a -t {HTTPD} '{PATTERN}'"
+PORT_FIX = "semanage port -a -t http_port_t -p tcp 8080"
+
+
+def alert_output(*commands, newline="\n"):
+    """Output shaped like `sealert -l '*'` with one alert whose solution is `commands`."""
+    return newline.join((
+        "SELinux is preventing /usr/sbin/httpd from write access on the directory /srv/web.", "",
+        "*****  Plugin catchall_boolean (89.3 confidence) suggests   **********", "",
+        "If you want to allow this", "Do", *commands, "", "Additional Information:",
+        "Alert Count                   4", ""))
+
+
+class AlertListTests(unittest.TestCase):
+    def listed(self, output, booleans=GETSEBOOL_NORMAL):
+        run = runner({SEALERT: output if isinstance(output, se.CommandResult) else done(output),
+                      GETSEBOOL: done(booleans), BINARIES["getenforce"]: done("Enforcing\n")})
+        return se.list_alerts(binaries=ALERT_BINARIES, run=run, **USER), run
+
+    def test_without_sealert_it_names_the_package_and_runs_nothing(self):
+        for binaries in (CONTEXT_BINARIES, {**ALERT_BINARIES, "sealert": ""},
+                         {**ALERT_BINARIES, "sealert": "/tmp/sealert"}):
+            with self.subTest(binaries=binaries.get("sealert")):
+                self.assertEqual(se.list_alerts(binaries=binaries, run=no_run, **USER), {
+                    "ok": False, "messageKey": "selinux.alerts_missing", "package": "setroubleshoot-server",
+                    "installHint": "sudo dnf install setroubleshoot-server"})
+
+    def test_reads_as_the_user_with_a_fixed_argv_and_classifies_each_suggestion(self):
+        result, run = self.listed(alert_output(
+            "# setsebool -P virt_use_usb 1", "# setsebool -P not_a_boolean 1",
+            "# ausearch -c 'httpd' --raw | audit2allow -M my-httpd", "# setenforce 0"))
+        self.assertEqual(run.calls, [[SEALERT, "-l", "*"], [GETSEBOOL, "-a"]])
+        self.assertEqual(run.options[0], {"timeout": se.ALERTS_TIMEOUT_SECONDS, "limit": se.ALERTS_OUTPUT_LIMIT})
+        self.assertEqual((result["ok"], result["status"], result["total"], result["truncated"]), (True, "ok", 1, False))
+        (alert,) = result["alerts"]
+        self.assertEqual((alert["source"], alert["count"], alert["labelRule"]), ("/usr/sbin/httpd", 4, False))
+        self.assertEqual([entry["kind"] for entry in alert["suggestions"]], ["safe", "advanced", "advanced"])
+        self.assertEqual(alert["suggestions"][0]["fields"],
+                         {"operation": "boolean", "name": "virt_use_usb", "value": "on", "persistent": True})
+        self.assertNotIn("setenforce", json.dumps(result))
+
+    def test_the_output_limit_is_the_one_of_the_parser(self):
+        from swayshell import selinux_alerts
+        self.assertEqual(se.ALERTS_OUTPUT_LIMIT, selinux_alerts.MAX_INPUT_CHARS)
+
+    def test_no_alerts_reads_nothing_else(self):
+        result, run = self.listed("")
+        self.assertEqual((result["ok"], result["alerts"], result["total"]), (True, [], 0))
+        self.assertEqual(run.calls, [[SEALERT, "-l", "*"]])
+
+    def test_an_output_that_cannot_be_trusted_is_an_error(self):
+        for output, key in ((done(returncode=1), "selinux.read_failed"),
+                            (done(os_error=True), "selinux.read_failed"),
+                            (done(timed_out=True), "selinux.timeout"),
+                            (done("x", truncated=True), "selinux.output_too_large"),
+                            (done("something else entirely\n"), "selinux.alerts_unreadable")):
+            with self.subTest(key=key), self.assertRaises(se.SelinuxError) as raised:
+                self.listed(output)
+            self.assertEqual(str(raised.exception), key)
+
+    def test_crlf_output_is_read_and_a_cr_never_cleans_a_command(self):
+        result, _ = self.listed(alert_output("# setsebool -P virt_use_usb 1", newline="\r\n"))
+        (alert,) = result["alerts"]
+        self.assertEqual(alert["count"], 4)
+        self.assertEqual([entry["kind"] for entry in alert["suggestions"]], ["advanced"])
+        result, _ = self.listed(alert_output("# restorecon /srv/web\r# setsebool -P virt_use_usb 1"))
+        self.assertEqual([entry["kind"] for entry in result["alerts"][0]["suggestions"]], ["advanced"])
+
+    def test_without_the_list_of_booleans_no_boolean_is_applicable(self):
+        run = runner({SEALERT: done(alert_output("# setsebool -P virt_use_usb 1")),
+                      GETSEBOOL: done(returncode=1), BINARIES["getenforce"]: done("Enforcing\n")})
+        result = se.list_alerts(binaries=ALERT_BINARIES, run=run, **USER)
+        self.assertEqual((result["ok"], result["alerts"][0]["suggestions"][0]["kind"]), (True, "advanced"))
+
+    def test_the_label_rule_of_an_alert_covers_every_suggestion_that_names_fcontext(self):
+        result, _ = self.listed(alert_output("# " + FCONTEXT_FIX, "# " + RESTORECON_FIX))
+        (alert,) = result["alerts"]
+        self.assertTrue(alert["labelRule"])
+        self.assertEqual([entry["kind"] for entry in alert["suggestions"]], ["safe", "advanced"])
+
+    def test_root_is_refused_before_running(self):
+        with self.assertRaises(se.SelinuxError) as raised:
+            se.list_alerts(binaries=ALERT_BINARIES, run=no_run, euid=0)
+        self.assertEqual(str(raised.exception), "selinux.root_unsupported")
+
+    def test_more_than_200_alerts_are_cut_and_said_so(self):
+        result, run = self.listed(alert_output("# setsebool -P virt_use_usb 1") * 201)
+        self.assertEqual((result["ok"], result["messageKey"], result["total"], len(result["alerts"]),
+                          result["truncated"]), (True, "selinux.alert.more_alerts", 200, 200, True))
+        # The booleans are read once for all of them.
+        self.assertEqual(run.calls, [[SEALERT, "-l", "*"], [GETSEBOOL, "-a"]])
+
+
+class AlertFixTests(unittest.TestCase):
+    def fix(self, function, suggestion, label_rule="false", run=None, **options):
+        run = run or ScriptedRun()
+        return function(label_rule, suggestion, binaries=ALERT_BINARIES, run=run, readers=readers(),
+                        **USER, **options), run
+
+    def boolean_run(self):
+        return runner({GETSEBOOL: done(GETSEBOOL_NORMAL), PKEXEC: done("")})
+
+    def test_a_boolean_is_rebuilt_from_its_fields(self):
+        command = f"{PKEXEC} {SETSEBOOL} -P virt_use_usb off"
+        result, run = self.fix(se.preview_alert_fix, "# " + BOOLEAN_FIX, run=self.boolean_run())
+        self.assertEqual(result, {
+            "ok": True, "messageKey": "", "operation": "boolean", "command": command, "commands": [command],
+            "previousValue": "on",
+            "revert": {"action": "set-boolean", "name": "virt_use_usb", "value": "on", "scope": "permanent"},
+            "revertCommands": [f"{PKEXEC} {SETSEBOOL} -P virt_use_usb on"]})
+        self.assertEqual(run.calls, [[GETSEBOOL, "-a"]])
+        result, run = self.fix(se.apply_alert_fix, "# " + BOOLEAN_FIX, run=self.boolean_run())
+        self.assertEqual((result["ok"], result["messageKey"], result["operation"], result["command"]),
+                         (True, "selinux.boolean_applied", "boolean", command))
+        self.assertEqual(run.calls[1:], [[PKEXEC, SETSEBOOL, "-P", "virt_use_usb", "off"]])
+
+    def test_a_session_boolean_that_already_has_the_value_runs_nothing(self):
+        for function in (se.preview_alert_fix, se.apply_alert_fix):
+            result, run = self.fix(function, "setsebool virt_use_usb 1", run=self.boolean_run())
+            self.assertEqual((result["ok"], result["messageKey"]), (False, "selinux.boolean_unchanged"))
+            self.assertEqual(run.calls, [[GETSEBOOL, "-a"]])
+
+    def test_a_boolean_the_system_does_not_have_runs_nothing_privileged(self):
+        run = self.boolean_run()
+        with self.assertRaises(se.SelinuxError) as raised:
+            self.fix(se.apply_alert_fix, "setsebool -P not_a_boolean 1", run=run)
+        self.assertEqual(str(raised.exception), "selinux.boolean_unknown")
+        self.assertEqual(run.calls, [[GETSEBOOL, "-a"]])
+
+    def test_each_operation_previews_and_applies_the_same_validated_commands(self):
+        regex = se.fcontext_regex(PATTERN)
+        for suggestion, operation, argvs, key in (
+                (RESTORECON_FIX, "restorecon", [[PKEXEC, RESTORECON, BASE]], "selinux.relabel_applied"),
+                (f"restorecon -R {BASE}", "restorecon", [[PKEXEC, RESTORECON, "-R", BASE]],
+                 "selinux.relabel_applied"),
+                # The relabel that goes with a label rule is our own, derived from the pattern.
+                (FCONTEXT_FIX, "fcontext", [[PKEXEC, SEMANAGE, "fcontext", "-a", "-t", HTTPD, regex],
+                                            [PKEXEC, RESTORECON, "-R", BASE]], "selinux.context_relabeled"),
+                (PORT_FIX, "port", [[PKEXEC, SEMANAGE, "port", "-a", "-t", "http_port_t", "-p", "tcp", "8080"]],
+                 "selinux.port_applied")):
+            with self.subTest(suggestion=suggestion):
+                commands = [shlex.join(argv) for argv in argvs]
+                result, run = self.fix(se.preview_alert_fix, suggestion)
+                self.assertEqual((result["ok"], result["operation"], result["commands"]), (True, operation, commands))
+                self.assertEqual(run.privileged(), [])
+                result, run = self.fix(se.apply_alert_fix, suggestion)
+                self.assertEqual((result["ok"], result["messageKey"], result["operation"]), (True, key, operation))
+                self.assertEqual(run.privileged(), argvs)
+
+    def test_a_restorecon_that_goes_with_a_label_rule_is_never_applied(self):
+        for function in (se.preview_alert_fix, se.apply_alert_fix):
+            with self.assertRaises(se.SelinuxError) as raised:
+                self.fix(function, RESTORECON_FIX, label_rule="true", run=no_run)
+            self.assertEqual(str(raised.exception), "selinux.alert_not_applicable")
+
+    def test_only_safe_suggestions_are_applied(self):
+        for suggestion in ("setenforce 0", "# setenforce 1", "set''enforce 0", "semodule -i my.pp",
+                           "ausearch -c 'x' --raw | audit2allow -M x", "setsebool -P virt_use_usb 1; reboot",
+                           "setsebool -P virt_use_usb 1 && id", "/tmp/setsebool -P virt_use_usb 1",
+                           "setsebool -P virt_use_usb true", "restorecon /etc/passwd", "restorecon -v /srv/web\r",
+                           "restorecon -v /srv/web\n" + BOOLEAN_FIX, "restorecon '$(id)'", "restorecon -F /srv/web",
+                           "semanage port -a -t PORT_TYPE -p tcp 80", f"semanage fcontext -a -t bin_t {BASE}",
+                           "semanage fcontext -d /srv/web", "bash -c id", "", "x" * 5000):
+            with self.subTest(suggestion=suggestion[:60]), self.assertRaises(se.SelinuxError) as raised:
+                self.fix(se.apply_alert_fix, suggestion, run=no_run)
+            self.assertEqual(str(raised.exception), "selinux.alert_not_applicable")
+
+    def test_the_arguments_have_one_shape(self):
+        for label_rule, suggestion in (("", BOOLEAN_FIX), ("yes", BOOLEAN_FIX), ("True", BOOLEAN_FIX),
+                                       (True, BOOLEAN_FIX), (None, BOOLEAN_FIX), ("false", None),
+                                       ("false", [BOOLEAN_FIX])):
+            with self.subTest(label_rule=label_rule), self.assertRaises(se.SelinuxError) as raised:
+                self.fix(se.apply_alert_fix, suggestion, label_rule=label_rule, run=no_run)
+            self.assertEqual(str(raised.exception), "selinux.action_invalid")
+
+    def test_root_is_refused_before_anything_else(self):
+        # With a suggestion that would be refused too, only the refusal of root comes first.
+        for function in (se.preview_alert_fix, se.apply_alert_fix):
+            for suggestion in (BOOLEAN_FIX, "setenforce 0"):
+                for euid in (0, lambda: 0):
+                    with self.subTest(function=function.__name__, suggestion=suggestion):
+                        with self.assertRaises(se.SelinuxError) as raised:
+                            function("false", suggestion, binaries=ALERT_BINARIES, run=no_run, readers=readers(),
+                                     euid=euid)
+                        self.assertEqual(str(raised.exception), "selinux.root_unsupported")
+
+    def test_a_permanent_boolean_that_already_has_the_value_offers_no_revert(self):
+        command = f"{PKEXEC} {SETSEBOOL} -P virt_use_usb on"
+        result, _ = self.fix(se.preview_alert_fix, "setsebool -P virt_use_usb 1", run=self.boolean_run())
+        self.assertEqual((result["ok"], result["previousValue"], result["commands"], result["revert"],
+                          result["revertCommands"]), (True, "on", [command], None, []))
+        # The running value says nothing about the persistent one: the change still runs.
+        result, run = self.fix(se.apply_alert_fix, "setsebool -P virt_use_usb 1", run=self.boolean_run())
+        self.assertEqual((result["ok"], run.calls[-1]), (True, [PKEXEC, SETSEBOOL, "-P", "virt_use_usb", "on"]))
+
+    def test_a_session_boolean_that_changes_reverts_in_the_session_too(self):
+        result, _ = self.fix(se.preview_alert_fix, "setsebool virt_use_usb 0", run=self.boolean_run())
+        self.assertEqual(result["commands"], [f"{PKEXEC} {SETSEBOOL} virt_use_usb off"])
+        self.assertEqual(result["revert"],
+                         {"action": "set-boolean", "name": "virt_use_usb", "value": "on", "scope": "session"})
+        self.assertEqual(result["revertCommands"], [f"{PKEXEC} {SETSEBOOL} virt_use_usb on"])
+        result, run = self.fix(se.apply_alert_fix, "setsebool virt_use_usb 0", run=self.boolean_run())
+        self.assertEqual((result["ok"], run.calls[-1]), (True, [PKEXEC, SETSEBOOL, "virt_use_usb", "off"]))
+
+    def test_each_rule_fix_carries_its_way_back(self):
+        regex = se.fcontext_regex(PATTERN)
+        for suggestion, revert, revert_argvs in (
+                (RESTORECON_FIX, None, []),
+                (FCONTEXT_FIX, {"action": "remove-context", "pattern": PATTERN},
+                 [[PKEXEC, SEMANAGE, "fcontext", "-d", regex], [PKEXEC, RESTORECON, "-R", BASE]]),
+                (PORT_FIX, {"action": "remove-port", "protocol": "tcp", "port": "8080"},
+                 [[PKEXEC, SEMANAGE, "port", "-d", "-p", "tcp", "8080"]])):
+            for function in (se.preview_alert_fix, se.apply_alert_fix):
+                with self.subTest(suggestion=suggestion, function=function.__name__):
+                    result, _ = self.fix(function, suggestion)
+                    self.assertEqual((result["revert"], result["revertCommands"]),
+                                     (revert, [shlex.join(argv) for argv in revert_argvs]))
+
+    def test_a_fix_that_fails_or_stops_half_way_says_what_is_left(self):
+        rule = {"action": "set-context", "pattern": PATTERN, "type": HTTPD, "relabelPath": BASE}
+        relabel = {"action": "relabel", "path": BASE, "scope": "recursive"}
+        failed, late = done(returncode=1), done(timed_out=True)
+        for suggestion, writes, key, partial, retry, relabel_retry in (
+                (RESTORECON_FIX, [failed], "selinux.relabel_failed", None, None, None),
+                (RESTORECON_FIX, [late], "selinux.timeout", None, None, None),
+                (PORT_FIX, [failed], "selinux.port_failed", None, None, None),
+                (PORT_FIX, [late], "selinux.timeout", None, None, None),
+                (FCONTEXT_FIX, [failed], "selinux.context_failed", False, None, None),
+                (FCONTEXT_FIX, [late], "selinux.timeout", True, rule, relabel),
+                (FCONTEXT_FIX, [done(""), failed], "selinux.relabel_failed", True, relabel, None),
+                (FCONTEXT_FIX, [done(""), late], "selinux.timeout", True, relabel, None)):
+            with self.subTest(suggestion=suggestion, key=key, writes=len(writes)):
+                result, run = self.fix(se.apply_alert_fix, suggestion, run=ScriptedRun(writes=writes))
+                self.assertEqual((result["ok"], result["messageKey"], result.get("partial"), result.get("retry"),
+                                  result.get("relabelRetry")), (False, key, partial, retry, relabel_retry))
+                # Nothing runs after the step that failed.
+                self.assertEqual(len(run.privileged()), len(writes))
+        for write, key in ((done(returncode=126), "selinux.apply_failed"), (late, "selinux.timeout")):
+            with self.subTest(suggestion=BOOLEAN_FIX, key=key):
+                result, _ = self.fix(se.apply_alert_fix, BOOLEAN_FIX,
+                                     run=runner({GETSEBOOL: done(GETSEBOOL_NORMAL), PKEXEC: write}))
+                self.assertEqual((result["ok"], result["messageKey"], result["previousValue"]), (False, key, "on"))
+
+    def test_each_fix_runs_in_a_transient_unit_with_the_session_it_was_given(self):
+        session = {"XDG_RUNTIME_DIR": "/run/user/4242",
+                   "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/4242/bus"}
+        binaries = {**ALERT_BINARIES, "systemd_run": SYSTEMD_RUN}
+        regex = se.fcontext_regex(PATTERN)
+        for suggestion, argvs in (
+                (BOOLEAN_FIX, [[PKEXEC, SETSEBOOL, "-P", "virt_use_usb", "off"]]),
+                (RESTORECON_FIX, [[PKEXEC, RESTORECON, BASE]]),
+                (FCONTEXT_FIX, [[PKEXEC, SEMANAGE, "fcontext", "-a", "-t", HTTPD, regex],
+                                [PKEXEC, RESTORECON, "-R", BASE]]),
+                (PORT_FIX, [[PKEXEC, SEMANAGE, "port", "-a", "-t", "http_port_t", "-p", "tcp", "8080"]])):
+            run = (runner({GETSEBOOL: done(GETSEBOOL_NORMAL), SYSTEMD_RUN: done("")})
+                   if suggestion == BOOLEAN_FIX else ScriptedRun())
+            with self.subTest(suggestion=suggestion):
+                result = se.apply_alert_fix("false", suggestion, binaries=binaries, run=run, readers=readers(),
+                                            env=session, **USER)
+                self.assertTrue(result["ok"])
+                wrapped = [(call, options) for call, options in zip(run.calls, run.options)
+                           if call[0] == SYSTEMD_RUN]
+                self.assertEqual([call[call.index("--") + 1:] for call, _ in wrapped], argvs)
+                for call, options in wrapped:
+                    for name, value in session.items():
+                        self.assertIn(f"--setenv={name}={value}", call)
+                        self.assertEqual(options["env"][name], value)
+
+
+class SetEnforcingTests(unittest.TestCase):
+    def call(self, function, mode="Permissive\n", writes=(), binaries=ALERT_BINARIES):
+        run = ScriptedRun(mode, writes)
+        return function(binaries=binaries, run=run, **USER), run
+
+    def test_the_argv_is_fixed(self):
+        self.assertEqual(se.build_set_enforcing(ALERT_BINARIES), ENFORCE)
+        self.assertEqual(se.build_set_enforcing({"pkexec": PKEXEC, "setenforce": "/usr/bin/setenforce"}),
+                         [PKEXEC, "/usr/bin/setenforce", "1"])
+        for binaries in ({}, None, {"pkexec": PKEXEC}, {"setenforce": SETENFORCE},
+                         {"pkexec": PKEXEC, "setenforce": "/tmp/setenforce"},
+                         {"pkexec": "/tmp/pkexec", "setenforce": SETENFORCE}):
+            with self.subTest(binaries=binaries), self.assertRaises(se.SelinuxError) as raised:
+                se.build_set_enforcing(binaries)
+            self.assertEqual(str(raised.exception), "selinux.privilege_unavailable")
+
+    def test_from_permissive_it_previews_and_then_runs_that_argv(self):
+        result, run = self.call(se.preview_set_enforcing)
+        self.assertEqual(result, {"ok": True, "messageKey": "", "command": shlex.join(ENFORCE)})
+        self.assertEqual(run.calls, [[GETENFORCE]])
+        result, run = self.call(se.set_enforcing)
+        self.assertEqual(result, {"ok": True, "messageKey": "selinux.enforcing_applied",
+                                  "command": shlex.join(ENFORCE)})
+        self.assertEqual(run.calls, [[GETENFORCE], ENFORCE])
+        self.assertEqual(run.options[1], {"timeout": se.SESSION_TIMEOUT_SECONDS})
+
+    def test_any_other_state_runs_nothing_privileged(self):
+        for mode, key in (("Enforcing\n", "selinux.enforcing_unchanged"),
+                          ("Disabled\n", "selinux.preflight.disabled"),
+                          ("nonsense\n", "selinux.preflight.read_failed"),
+                          (done(returncode=1), "selinux.preflight.read_failed")):
+            for function in (se.preview_set_enforcing, se.set_enforcing):
+                run = ScriptedRun(mode)
+                with self.subTest(mode=mode, function=function.__name__):
+                    with self.assertRaises(se.SelinuxError) as raised:
+                        function(binaries=ALERT_BINARIES, run=run, **USER)
+                    self.assertEqual(str(raised.exception), key)
+                    self.assertEqual(run.privileged(), [])
+
+    def test_root_is_refused_before_the_mode_is_read(self):
+        for function in (se.preview_set_enforcing, se.set_enforcing):
+            for euid in (0, lambda: 0):
+                with self.subTest(function=function.__name__), self.assertRaises(se.SelinuxError) as raised:
+                    function(binaries=ALERT_BINARIES, run=no_run, euid=euid)
+                self.assertEqual(str(raised.exception), "selinux.root_unsupported")
+
+    def test_failures_and_the_transport_wrapper(self):
+        for write, key in ((done(returncode=126), "selinux.mode_failed"), (done(os_error=True), "selinux.mode_failed"),
+                           (done(timed_out=True), "selinux.timeout")):
+            with self.subTest(key=key):
+                result, _ = self.call(se.set_enforcing, writes=[write])
+                self.assertEqual(result, {"ok": False, "messageKey": key, "command": shlex.join(ENFORCE)})
+        result, run = self.call(se.set_enforcing, binaries={**ALERT_BINARIES, "systemd_run": SYSTEMD_RUN})
+        self.assertEqual(run.calls[-1][0], SYSTEMD_RUN)
+        self.assertEqual(run.calls[-1][-4:], ["--", *ENFORCE])
+        self.assertEqual(result["command"], shlex.join(ENFORCE))
+
+
+class AlertBridgeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("swayshell_selinux_cli_alerts", ROOT / "shell/core/selinux_cli.py")
+        cls.cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.cli)
+
+    def call(self, arguments, run, **options):
+        options.setdefault("binaries", ALERT_BINARIES)
+        return self.cli.main(arguments, run=run, euid=lambda: 1000, **options)
+
+    def test_alerts_answer_json_and_their_errors(self):
+        run = runner({SEALERT: done(alert_output("# " + PORT_FIX)), GETSEBOOL: done(GETSEBOOL_NORMAL)})
+        result = self.call(["alerts"], run)
+        self.assertEqual((result["ok"], result["total"]), (True, 1))
+        self.assertEqual(json.loads(json.dumps(result)), result)
+        self.assertEqual(self.call(["alerts"], runner({SEALERT: done("nonsense")})),
+                         {"ok": False, "messageKey": "selinux.alerts_unreadable"})
+        self.assertEqual(self.call(["alerts"], no_run, binaries=CONTEXT_BINARIES)["installHint"],
+                         "sudo dnf install setroubleshoot-server")
+
+    def test_the_fix_and_the_return_to_enforcing(self):
+        for action, privileged in (("preview-apply-alert-fix", 0), ("apply-alert-fix", 1)):
+            run = ScriptedRun()
+            result = self.call([action, "false", PORT_FIX], run, readers=readers())
+            self.assertEqual((result["ok"], result["operation"], len(run.privileged())), (True, "port", privileged))
+        for action, privileged in (("preview-set-enforcing", []), ("set-enforcing", [ENFORCE])):
+            run = ScriptedRun("Permissive\n")
+            self.assertTrue(self.call([action], run)["ok"])
+            self.assertEqual(run.privileged(), privileged)
+        self.assertEqual(self.call(["set-enforcing"], ScriptedRun()),
+                         {"ok": False, "messageKey": "selinux.enforcing_unchanged"})
+
+    def test_no_other_argument_shape_runs_anything(self):
+        for arguments in (["alerts", "-a"], ["set-enforcing", "0"], ["set-enforcing", "1"],
+                          ["preview-set-enforcing", "1"], ["apply-alert-fix"], ["apply-alert-fix", "false"],
+                          ["apply-alert-fix", "false", PORT_FIX, "x"], ["preview-apply-alert-fix"],
+                          ["preview-apply-alert-fix", "false"], ["preview-apply-alert-fix", "false", PORT_FIX, "x"],
+                          ["set-permissive"]):
+            with self.subTest(arguments=arguments):
+                self.assertEqual(self.call(arguments, no_run), {"ok": False, "messageKey": "selinux.action_invalid"})
+        self.assertTrue({"alerts", "apply-alert-fix", "set-enforcing"}.isdisjoint(self.cli.TERMINAL_ACTIONS))
 
 
 if __name__ == "__main__":

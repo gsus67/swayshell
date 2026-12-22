@@ -4,13 +4,15 @@ import Quickshell
 import Quickshell.Io
 import qs.core
 import "ThemedTerminal.js" as ThemedTerminal
+import "SelinuxAlerts.js" as Alerts
 
-// SELinux state and booleans. Nothing runs until refresh() or loadBooleans() is called (the
-// Security window does it when it opens on the page). The interface never raises its own
-// privileges and never changes the mode: the only write is the change of one boolean, which the
-// helper (selinux_cli.py) validates again and runs through pkexec only after the exact command was
-// previewed and confirmed. Any answer that is not the exact shape of the helper's JSON is
-// discarded and shown as a failure.
+// SELinux state, booleans and denial alerts. Nothing runs until a function asks for it (the
+// Security window reads state and booleans when it opens on the page; the alerts only after an
+// explicit confirmation). The interface never raises its own privileges. The writes are the change
+// of one boolean, the fix of one safe suggestion of an alert and the return from permissive to
+// enforcing mode (never the other way): the helper (selinux_cli.py) validates each one again and
+// runs it through pkexec only after the exact command was previewed and confirmed. Any answer that
+// is not the exact shape of the helper's JSON is discarded and shown as a failure.
 Scope {
     id: service
 
@@ -33,8 +35,9 @@ Scope {
         "selinux.port_invalid", "selinux.context_failed", "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
         "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
         "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
-        "selinux.preflight.read_failed"]
-    // The only message key of a change that worked.
+        "selinux.preflight.read_failed", "selinux.alerts_missing", "selinux.alerts_unreadable",
+        "selinux.alert_not_applicable", "selinux.enforcing_unchanged", "selinux.mode_failed"]
+    // The only message key of a boolean change that worked.
     readonly property string appliedKey: "selinux.boolean_applied"
 
     // "" until the first answer; then "ok", "unavailable" or "error".
@@ -89,13 +92,59 @@ Scope {
     property bool terminalStarting: false
     // The change failed (authorization denied or the command failed): it can be retried in a terminal.
     readonly property bool canRetryInTerminal: lastRequest !== null && !applyOk
-        && applyMessageKey === "selinux.apply_failed" && !applying && !terminal.running
+        && applyMessageKey === "selinux.apply_failed" && !applying && !actionApplying && !terminal.running
+
+    // The denial alerts (sealert through the helper): "" until asked, then "ok", "missing" (the
+    // package of sealert, with its install command) or "error".
+    property string alertsStatus: ""
+    property var alerts: []
+    property int alertsTotal: 0
+    property bool alertsTruncated: false
+    property string alertsMessageKey: ""
+    property string alertsInstallHint: ""
+    property bool alertsLoading: false
+    property bool alertsStarting: false
+    // The helper gives sealert 60 s and then reads the booleans.
+    property int alertsTimeoutMs: 90000
+
+    // The confirmation of a fix or of the return to enforcing: the request on screen and the exact
+    // commands the helper would run for it.
+    property var actionRequest: null
+    property var actionPreview: null
+    property string actionPreviewMessageKey: ""
+    property bool actionPreviewLoading: false
+    property bool actionPreviewFailed: false
+    property bool actionPreviewRestart: false
+    property bool actionPreviewStarting: false
+    property int actionPreviewTimeoutMs: 30000
+    readonly property bool actionPreviewReady: actionPreview !== null && !actionPreviewLoading && !actionPreviewFailed
+    readonly property var actionPreviewSteps: actionPreviewReady
+        ? actionPreview.commands.map(command => ({type: "argv", command: command, copyable: true})) : []
+
+    // The fix in progress and the outcome of the last one. `actionPartial`: only part of it applied,
+    // or it is not known whether it did. Then `actionRetry` and `actionRelabelRetry` are what can be
+    // asked for again, as requests of the file contexts page (null when there is none).
+    property var actionRetry: null
+    property var actionRelabelRetry: null
+    property bool actionApplying: false
+    property bool actionApplyStarting: false
+    property bool actionApplyTimedOut: false
+    property bool actionOk: false
+    property bool actionPartial: false
+    property var actionRevert: null
+    property string actionMessageKey: ""
+    property var lastAction: null
+    // Added to the time the helper may take for the steps of a fix.
+    property int actionMarginMs: 15000
 
     Component.onDestruction: {
         stopProcess();
         stopBooleans();
         clearPreview();
         stopApply();
+        stopAlerts();
+        clearActionPreview();
+        stopAction();
         if (terminal.running)
             terminal.running = false;
     }
@@ -387,7 +436,8 @@ Scope {
     // Runs `set-boolean` for the previewed change (nothing else): the helper validates it again
     // and only the setsebool command goes through pkexec. False when nothing was started.
     function applyBoolean(name: string, value: string, scope: string): bool {
-        if (applying || applyProcess.running || terminal.running || !previewMatches(name, value, scope))
+        if (applying || applyProcess.running || actionApplying || actionProcess.running || terminal.running
+                || !previewMatches(name, value, scope))
             return false;
         applying = true;
         applyStarting = true;
@@ -471,6 +521,334 @@ Scope {
         return true;
     }
 
+    // ---- Denial alerts ------------------------------------------------------------------
+
+    // Reads the alerts. Only for an explicit, confirmed request: nothing else in the service calls it.
+    function loadAlerts(): bool {
+        if (alertsLoading || alertsProcess.running)
+            return false;
+        dropFixPreview();
+        alertsLoading = true;
+        alertsStarting = true;
+        alertsDeadline.restart();
+        alertsProcess.command = [interpreter, "-B", helper, "alerts"];
+        alertsProcess.running = true;
+        return true;
+    }
+
+    function stopAlerts(): void {
+        alertsDeadline.stop();
+        killProcess(alertsProcess);
+        alertsStarting = false;
+        alertsLoading = false;
+    }
+
+    function clearAlerts(): void {
+        stopAlerts();
+        failAlerts("");
+        alertsStatus = "";
+    }
+
+    // A pending fix refers to a suggestion of the list: it goes when that list is emptied or replaced.
+    function dropFixPreview(): void {
+        if (actionRequest !== null && actionRequest.action === "apply-alert-fix" && !actionApplying)
+            clearActionPreview();
+    }
+
+    function failAlerts(key: string): void {
+        dropFixPreview();
+        alertsStatus = "error";
+        alerts = [];
+        alertsTotal = 0;
+        alertsTruncated = false;
+        alertsMessageKey = key;
+        alertsInstallHint = "";
+    }
+
+    function applyAlertsOutput(code: int, exitStatus: int, response: string): void {
+        alertsDeadline.stop();
+        alertsStarting = false;
+        // A read that was stopped (cleared or timed out) says nothing when its process ends.
+        if (!alertsLoading)
+            return;
+        alertsLoading = false;
+        if (code === 0 && exitStatus === 0 && typeof response === "string" && response.length <= Alerts.responseLimit) {
+            try {
+                if (applyAlertsParsed(JSON.parse(response)))
+                    return;
+            } catch (error) {}
+        }
+        failAlerts("selinux.read_failed");
+    }
+
+    function applyAlertsParsed(parsed: var): bool {
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || typeof parsed.ok !== "boolean")
+            return false;
+        if (!parsed.ok) {
+            failAlerts(errorKey(parsed.messageKey));
+            if (alertsMessageKey === "selinux.alerts_missing") {
+                // The command shown is our own, never a text of the answer.
+                alertsStatus = "missing";
+                alertsInstallHint = Alerts.installHint;
+            }
+            return true;
+        }
+        const answer = Alerts.parseAlerts(parsed);
+        if (answer === null)
+            return false;
+        // One asked for while this list was being read belongs to the old one.
+        dropFixPreview();
+        alerts = answer.alerts;
+        alertsTotal = answer.total;
+        alertsTruncated = answer.truncated;
+        alertsMessageKey = answer.messageKey;
+        alertsInstallHint = "";
+        alertsStatus = "ok";
+        return true;
+    }
+
+    // ---- Fix of a suggestion and return to enforcing --------------------------------------
+
+    // The request of one safe suggestion of the list on screen, or null.
+    function fixRequest(alertId: int, index: int): var {
+        const alert = alertsStatus === "ok" ? alerts[alertId] : undefined;
+        const entry = alert ? alert.suggestions[index] : undefined;
+        if (!entry || entry.kind !== "safe")
+            return null;
+        return {action: "apply-alert-fix", fields: entry.fields,
+            arguments: [alert.labelRule ? "true" : "false", entry.original]};
+    }
+
+    // The return to enforcing mode, only from permissive.
+    function enforcingRequest(): var {
+        return status === "ok" && mode === "permissive"
+            ? {action: "set-enforcing", fields: {operation: "enforcing"}, arguments: []} : null;
+    }
+
+    // The confirmation of the return to enforcing only stands while the mode is permissive.
+    onModeChanged: {
+        if (!actionApplying && actionRequest !== null && actionRequest.action === "set-enforcing"
+                && enforcingRequest() === null)
+            clearActionPreview();
+    }
+
+    function sameAction(first: var, second: var): bool {
+        return first !== null && second !== null && first.action === second.action
+            && JSON.stringify(first.arguments) === JSON.stringify(second.arguments)
+            && JSON.stringify(first.fields) === JSON.stringify(second.fields);
+    }
+
+    function requestFixPreview(alertId: int, index: int): void {
+        requestActionPreview(fixRequest(alertId, index), "selinux.alert_not_applicable");
+    }
+
+    function requestEnforcingPreview(): void {
+        requestActionPreview(enforcingRequest(), "selinux.enforcing_unchanged");
+    }
+
+    // Asks the helper for the exact commands of `request` (nothing runs with privileges); a null
+    // request is refused with `refusal` and nothing is sent.
+    function requestActionPreview(request: var, refusal: string): void {
+        if (actionApplying)
+            return;
+        actionRequest = request;
+        actionPreview = null;
+        actionPreviewFailed = request === null;
+        actionPreviewMessageKey = request === null ? refusal : "";
+        actionPreviewLoading = request !== null;
+        actionPreviewRestart = actionPreviewLoading && actionPreviewProcess.running;
+        if (request === null)
+            actionPreviewDeadline.stop();
+        if (actionPreviewProcess.running)
+            killProcess(actionPreviewProcess);
+        else if (request !== null)
+            actionPreviewStart();
+    }
+
+    function clearActionPreview(): void {
+        actionPreviewDeadline.stop();
+        actionPreviewRestart = false;
+        actionRequest = null;
+        actionPreview = null;
+        actionPreviewMessageKey = "";
+        actionPreviewFailed = false;
+        actionPreviewLoading = false;
+        actionPreviewStarting = false;
+        killProcess(actionPreviewProcess);
+    }
+
+    function actionPreviewStart(): void {
+        actionPreviewRestart = false;
+        actionPreviewStarting = true;
+        actionPreviewDeadline.restart();
+        actionPreviewProcess.command = [interpreter, "-B", helper,
+            actionRequest.action === "set-enforcing" ? "preview-set-enforcing" : "preview-apply-alert-fix",
+            ...actionRequest.arguments];
+        actionPreviewProcess.running = true;
+    }
+
+    function failActionPreview(key: string): void {
+        actionPreviewDeadline.stop();
+        actionPreviewLoading = false;
+        actionPreview = null;
+        actionPreviewFailed = true;
+        actionPreviewMessageKey = key;
+    }
+
+    // The preview of a good answer, or null: the commands must be exactly those of the request.
+    function previewedAction(parsed: var, request: var): var {
+        const enforcing = request.action === "set-enforcing";
+        const commands = enforcing ? [parsed.command] : parsed.commands;
+        if (!Alerts.commandsMatch(commands, Alerts.stepsOf(request.fields)))
+            return null;
+        if (!enforcing && (parsed.operation !== request.fields.operation
+                || !Alerts.revertMatches(parsed.revert, request.fields)))
+            return null;
+        return {commands: commands.slice(), revert: enforcing ? null : parsed.revert ?? null};
+    }
+
+    function completeActionPreview(code: int, exitStatus: int, response: string): void {
+        actionPreviewStarting = false;
+        if (actionPreviewRestart) {
+            actionPreviewStart();
+            return;
+        }
+        if (!actionPreviewLoading)
+            return;
+        if (code === 0 && exitStatus === 0 && typeof response === "string" && response.length <= 65536) {
+            try {
+                const parsed = JSON.parse(response);
+                if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.ok === "boolean") {
+                    if (!parsed.ok) {
+                        failActionPreview(errorKey(parsed.messageKey));
+                        return;
+                    }
+                    const preview = previewedAction(parsed, actionRequest);
+                    if (preview !== null) {
+                        actionPreviewDeadline.stop();
+                        actionPreview = preview;
+                        actionPreviewLoading = false;
+                        return;
+                    }
+                }
+            } catch (error) {}
+        }
+        failActionPreview("selinux.read_failed");
+    }
+
+    function applyFix(alertId: int, index: int): bool {
+        return applyActionRequest(fixRequest(alertId, index));
+    }
+
+    function applyEnforcing(): bool {
+        return applyActionRequest(enforcingRequest());
+    }
+
+    // Runs only the request whose exact commands are previewed on screen. False when nothing started.
+    function applyActionRequest(request: var): bool {
+        if (actionApplying || actionProcess.running || applying || applyProcess.running || terminal.running
+                || !actionPreviewReady || !sameAction(request, actionRequest))
+            return false;
+        actionApplying = true;
+        actionApplyStarting = true;
+        actionApplyTimedOut = false;
+        actionOk = false;
+        actionPartial = false;
+        actionRevert = null;
+        actionRetry = null;
+        actionRelabelRetry = null;
+        actionMessageKey = "";
+        lastAction = {action: request.action, fields: request.fields, revert: actionPreview.revert};
+        actionDeadline.interval = Alerts.deadlineSeconds(request.fields) * 1000 + actionMarginMs;
+        actionDeadline.restart();
+        actionProcess.command = [interpreter, "-B", helper, request.action, ...request.arguments];
+        actionProcess.running = true;
+        return true;
+    }
+
+    function stopAction(): void {
+        actionDeadline.stop();
+        killProcess(actionProcess);
+        actionApplyStarting = false;
+        actionApplying = false;
+    }
+
+    function failAction(key: string): void {
+        actionOk = false;
+        actionMessageKey = key;
+    }
+
+    // Part of the change applied, or it is not known whether it did (`answer` null): the way back
+    // stays, and so does what is left to ask for again.
+    function markActionPartial(answer: var): void {
+        if (lastAction === null)
+            return;
+        const retries = Alerts.retriesOf(lastAction.fields, answer);
+        actionPartial = true;
+        actionRevert = lastAction.revert;
+        actionRetry = retries.retry;
+        actionRelabelRetry = retries.relabelRetry;
+    }
+
+    // The outcome of a change that ran is not known (the interface gave up waiting, or the helper died
+    // or answered something unreadable).
+    function failUnknownAction(): void {
+        failAction("selinux.timeout");
+        markActionPartial(null);
+    }
+
+    // The key of a change that never started: nothing ran, so nothing changed.
+    function actionFailureKey(): string {
+        return lastAction !== null && lastAction.action === "set-enforcing"
+            ? "selinux.mode_failed" : "selinux.apply_failed";
+    }
+
+    // The confirmation is closed. Whatever the outcome, what this service shows and the change may
+    // have touched (the mode or the booleans) is read again; it keeps no file contexts or ports.
+    function afterAction(): void {
+        clearActionPreview();
+        if (lastAction === null)
+            return;
+        if (lastAction.fields.operation === "enforcing")
+            refresh();
+        else if (lastAction.fields.operation === "boolean")
+            loadBooleans();
+    }
+
+    function completeAction(code: int, exitStatus: int, response: string): void {
+        actionDeadline.stop();
+        actionApplyStarting = false;
+        actionApplying = false;
+        if (actionApplyTimedOut)
+            return;
+        let handled = false;
+        if (code === 0 && exitStatus === 0 && typeof response === "string" && response.length <= 65536) {
+            try {
+                const parsed = JSON.parse(response);
+                if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.ok === "boolean"
+                        && lastAction !== null
+                        && (!parsed.ok || parsed.messageKey === Alerts.appliedKeyOf(lastAction.fields))) {
+                    handled = true;
+                    if (parsed.ok) {
+                        actionOk = true;
+                        actionMessageKey = parsed.messageKey;
+                        actionRevert = lastAction.revert;
+                    } else {
+                        failAction(errorKey(parsed.messageKey));
+                        // The helper's own limit on a single command does not say whether it finished.
+                        if (parsed.partial === true)
+                            markActionPartial(parsed);
+                        else if (actionMessageKey === "selinux.timeout")
+                            markActionPartial(null);
+                    }
+                }
+            } catch (error) {}
+        }
+        if (!handled)
+            failUnknownAction();
+        afterAction();
+    }
+
     Timer {
         id: deadline
         interval: service.timeoutMs
@@ -517,6 +895,88 @@ Scope {
             service.failApply("selinux.timeout");
             service.loadBooleans();
         }
+    }
+
+    Timer {
+        id: alertsDeadline
+        interval: service.alertsTimeoutMs
+        repeat: false
+        onTriggered: {
+            service.stopAlerts();
+            service.failAlerts("selinux.timeout");
+        }
+    }
+
+    Timer {
+        id: actionPreviewDeadline
+        interval: service.actionPreviewTimeoutMs
+        repeat: false
+        onTriggered: {
+            service.actionPreviewRestart = false;
+            service.failActionPreview("selinux.timeout");
+            service.killProcess(actionPreviewProcess);
+        }
+    }
+
+    // After a time-out the fix may still have been applied: the message says so.
+    Timer {
+        id: actionDeadline
+        repeat: false
+        onTriggered: {
+            service.actionApplyTimedOut = true;
+            service.stopAction();
+            service.failUnknownAction();
+            service.afterAction();
+        }
+    }
+
+    Process {
+        id: alertsProcess
+        stdinEnabled: false
+        stdout: StdioCollector { id: alertsCollector }
+        onStarted: service.alertsStarting = false
+        onRunningChanged: {
+            if (!running && service.alertsStarting) {
+                alertsDeadline.stop();
+                service.alertsStarting = false;
+                service.alertsLoading = false;
+                service.failAlerts("selinux.read_failed");
+            }
+        }
+        onExited: (code, exitStatus) => service.applyAlertsOutput(code, exitStatus, alertsCollector.text)
+    }
+
+    Process {
+        id: actionPreviewProcess
+        stdinEnabled: false
+        stdout: StdioCollector { id: actionPreviewOutput }
+        onStarted: service.actionPreviewStarting = false
+        onRunningChanged: {
+            if (!running && service.actionPreviewStarting) {
+                service.actionPreviewStarting = false;
+                if (service.actionPreviewRestart)
+                    service.actionPreviewStart();
+                else if (service.actionPreviewLoading)
+                    service.failActionPreview("selinux.read_failed");
+            }
+        }
+        onExited: (code, exitStatus) => service.completeActionPreview(code, exitStatus, actionPreviewOutput.text)
+    }
+
+    Process {
+        id: actionProcess
+        stdinEnabled: false
+        stdout: StdioCollector { id: actionOutput }
+        onStarted: service.actionApplyStarting = false
+        onRunningChanged: {
+            if (!running && service.actionApplyStarting) {
+                actionDeadline.stop();
+                service.actionApplyStarting = false;
+                service.actionApplying = false;
+                service.failAction(service.actionFailureKey());
+            }
+        }
+        onExited: (code, exitStatus) => service.completeAction(code, exitStatus, actionOutput.text)
     }
 
     Process {
