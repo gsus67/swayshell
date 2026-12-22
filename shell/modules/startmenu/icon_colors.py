@@ -115,9 +115,6 @@ def _png_image(data, check_indices=True):
             if palette is not None or has_data or not 0 < len(chunk) <= 3 * 256:
                 raise ValueError("invalid PNG palette")
             palette = tuple(struct.iter_unpack("BBB", chunk))
-            # A color image loses the transparency given before its palette, and takes no other one.
-            if kind == 2 and transparent is not None:
-                transparent = ()
         elif tag == b"tRNS":
             # As in Qt, only the first usable one before the image data counts; any other is ignored, as is
             # one in an image with an alpha channel.
@@ -126,6 +123,12 @@ def _png_image(data, check_indices=True):
                     transparent = chunk
                 elif kind in (0, 2) and len(chunk) == 2 * PNG_CHANNELS[kind]:
                     transparent = struct.unpack(f">{PNG_CHANNELS[kind]}H", chunk)
+                    if kind == 2:
+                        # Qt draws a 16-bit color image with transparency corrupted, and in an 8-bit
+                        # one compares only the low byte of each sample.
+                        if depth == 16:
+                            raise ValueError("16-bit color PNG with transparency")
+                        transparent = tuple(value & 0xff for value in transparent)
         elif tag == b"IDAT":
             if has_data and previous != b"IDAT":
                 raise ValueError("split PNG image data")

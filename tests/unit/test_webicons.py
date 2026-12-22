@@ -245,7 +245,10 @@ class WebIconsTests(unittest.TestCase):
             "greyscale, repeated": (0, grey, (trns(b"\0\x07"), grey_white, None), "color"),
             "RGB": (2, rgb, (plte, rgb_white, None), "dark"),
             "RGB, odd length": (2, rgb, (trns(b"\0\xff" * 2 + b"\0"), None), "color"),
-            "RGB, before the palette": (2, rgb, (rgb_white, plte, None), "color"),
+            "RGB, before the palette": (2, rgb, (rgb_white, plte, None), "dark"),
+            "RGB, before and after the palette": (2, rgb, (rgb_white, plte, trns(bytes(6)), None), "dark"),
+            "RGB, only the low byte counts": (2, rgb, (trns(b"\x01\xff" * 3), None), "dark"),
+            "greyscale, both bytes count": (0, grey, (trns(b"\x01\xff"), None), "color"),
             "greyscale with alpha": (4, b"\0\0\xff\xff\xff", (trns(b"\0\xff" * 2), None), "color"),
             "RGB with alpha": (6, b"\0" + bytes(3) + b"\xff" * 5, (trns(b"\0\xff" * 4), None), "color"),
         }
@@ -254,6 +257,23 @@ class WebIconsTests(unittest.TestCase):
                 image = png(kind, scanline, *chunks)
                 self.assertTrue(valid(".png", image))
                 self.assertEqual(classify(".png", image), tone)
+
+    def test_16_bit_rgb_png_with_transparency_is_not_an_icon(self):
+        valid = self.webicons["valid_icon"]
+        header = struct.pack(">IIBBBBB", 1, 1, 16, 2, 0, 0, 0)
+        idat = png_chunk(b"IDAT", zlib.compress(bytes(7)))
+        trns = png_chunk(b"tRNS", bytes(6))
+
+        def png(*chunks):
+            return (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header) + b"".join(chunks)
+                    + png_chunk(b"IEND", b""))
+
+        self.assertTrue(valid(".png", png(idat)))
+        self.assertFalse(valid(".png", png(trns, idat)))
+        self.assertFalse(valid(".ico", ico_of(png(trns, idat))))
+        # A transparency that is ignored does no harm.
+        self.assertTrue(valid(".png", png(idat, trns)))
+        self.assertTrue(valid(".png", png(png_chunk(b"tRNS", bytes(2)), idat)))
 
     def test_an_ico_cannot_multiply_the_cost_of_its_images(self):
         valid = self.webicons["valid_icon"]
