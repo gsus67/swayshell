@@ -31,6 +31,8 @@ import shlex
 import subprocess
 import time
 
+from swayshell.child_process import die_with_parent
+
 SESTATUS_PATHS = ("/usr/sbin/sestatus", "/usr/bin/sestatus")
 GETENFORCE_PATHS = ("/usr/sbin/getenforce", "/usr/bin/getenforce")
 GETSEBOOL_PATHS = ("/usr/sbin/getsebool", "/usr/bin/getsebool")
@@ -194,6 +196,8 @@ def run_argv(argv, *, timeout=TIMEOUT_SECONDS, limit=OUTPUT_LIMIT, env=None, dis
     `discard` is for a command whose output nobody reads (a relabel): it is still drained, so the
     pipe never fills, but it is neither kept nor limited, and a long output never kills the process
     half way. The deadline still applies.
+
+    A command with the minimal environment is killed if this process is (`die_with_parent`).
     """
     try:
         process = subprocess.Popen(  # noqa: S603 - fixed absolute executables and list argv, no shell
@@ -204,6 +208,7 @@ def run_argv(argv, *, timeout=TIMEOUT_SECONDS, limit=OUTPUT_LIMIT, env=None, dis
             env=dict(COMMAND_ENV if env is None else env),
             shell=False,
             close_fds=True,
+            preexec_fn=die_with_parent() if env is None else None,
         )
     except OSError:
         return CommandResult(-2, os_error=True)

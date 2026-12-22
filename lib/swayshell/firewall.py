@@ -18,6 +18,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 
 from . import firewalld_dbus as _dbus
+from .child_process import die_with_parent
 from .firewalld_dbus import FirewalldClient, FirewalldDBusError
 
 FIREWALL_CMD_PATHS = (
@@ -820,6 +821,8 @@ def run_argv(argv, *, timeout=15):
             errors="replace",
             stdin=subprocess.DEVNULL,
             env=env,
+            # Killed with the helper; a privileged one (pkexec) is setuid and keeps running.
+            preexec_fn=die_with_parent(),
         )
         return CommandResult(completed.returncode, completed.stdout, completed.stderr)
     except subprocess.TimeoutExpired:
