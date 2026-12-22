@@ -563,7 +563,7 @@ las escrituras: `setsebool`, `semanage fcontext -a`/`-d`, `semanage port
      cualquier acción privilegiada. La interfaz pasa el resultado (listas de
      `{type, protocol, port}`) como parámetros JSON finales: el alta
      (`preview-port`/`set-port`) lleva la local y, de la política, las reglas
-     que comparten algún puerto con el nuevo; la baja
+     que comparten algún puerto con el nuevo (como mucho 256); la baja
      (`preview-remove-port`/`remove-port`), solo la local. El puente las vuelve
      a validar (`decode_local_ports`: forma exacta, tipos y puertos con la
      gramática de la fila **Puerto**, tope de reglas y de tamaño). **Aplicar no

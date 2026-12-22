@@ -575,9 +575,10 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
   Se ejecuta como el usuario y no se eleva: la autorización la pide el puente en la
   terminal. Mientras está abierta, la ventana se oculta, no cede la página y se rechaza
   cualquier otra acción.
-- Al cerrarse, la página no supone qué pasó (`selinux.ctx_terminal_done`): se borra la
-  lista de puertos cargada (la local y la de la política) y el siguiente cambio las pide
-  de nuevo.
+- Al cerrarse, la página no supone qué pasó (`selinux.ctx_terminal_done`). Si el cambio
+  era de puertos, el aviso es `selinux.ctx_terminal_done_ports` y además se borran las
+  listas cargadas (la local y la de la política): hay que volver a cargar la local para
+  quitar una regla, y las dos para añadirla.
 
 ### Acceso directo a Cortafuegos
 

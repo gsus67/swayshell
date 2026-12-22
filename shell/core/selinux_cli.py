@@ -48,9 +48,9 @@ ALERT_ACTIONS = {
 # `list-local-ports` and `list-policy-ports` are the only reads that ask Polkit (the policy store is
 # root-only): their rules come back as the JSON arguments of the port actions, checked by
 # `decode_local_ports` (removing takes the local ones; adding takes both, the policy ones at least
-# those that share a port with the new one). The preflight refuses a change without them. `list-file-rules`
-# (the file `file_contexts.local`) and `check-label` (`matchpathcon`) read as the user, with no
-# privilege and no preview, and never change anything.
+# those that share a port with the new one, which the interface cuts to 256). The preflight refuses a
+# change without them. `list-file-rules` (the file `file_contexts.local`) and `check-label`
+# (`matchpathcon`) read as the user, with no privilege and no preview, and never change anything.
 CONTEXT_ACTIONS = {
     "preview-context": (preview_context, 2, 3),
     "set-context": (set_context, 2, 3),

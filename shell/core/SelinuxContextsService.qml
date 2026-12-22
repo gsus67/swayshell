@@ -186,6 +186,12 @@ Scope {
         return null;
     }
 
+    // Whether `request` changes a port and the rules it has to be compared with are not loaded.
+    function needsPorts(request: var): bool {
+        return Boolean(request) && (request.action === "remove-port" || request.action === "set-port")
+            && !rulesFor(request);
+    }
+
     // The cached rules of the ports may no longer be those of the system: both lists go.
     function forgetPorts(): void {
         localPorts = null;
@@ -627,7 +633,9 @@ Scope {
     function terminalFinished(): void {
         if (terminalNeverStarted)
             return;
-        if (lastRequest && (lastRequest.action === "set-port" || lastRequest.action === "remove-port"))
+        const ports = Boolean(lastRequest)
+            && (lastRequest.action === "set-port" || lastRequest.action === "remove-port");
+        if (ports)
             forgetPorts();
         terminalDone = true;
         applyOk = false;
@@ -635,7 +643,7 @@ Scope {
         applyRetry = null;
         applyRelabelRetry = null;
         applyRevert = null;
-        applyMessageKey = "selinux.ctx_terminal_done";
+        applyMessageKey = ports ? "selinux.ctx_terminal_done_ports" : "selinux.ctx_terminal_done";
     }
 
     Timer {

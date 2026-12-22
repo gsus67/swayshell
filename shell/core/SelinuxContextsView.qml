@@ -134,10 +134,10 @@ Item {
         && contexts.previewMatches(pendingConfirmation)
     readonly property string confirmationText: pendingConfirmation ? summaryFor(pendingConfirmation) : ""
     readonly property var revertRequest: contexts ? contexts.revertRequest : null
-    readonly property bool revertNeedsPorts: needsPorts(revertRequest)
+    readonly property bool revertNeedsPorts: Boolean(contexts) && contexts.needsPorts(revertRequest)
     // A change of ports asks for its rules again (the preflight compares it with them): after an answer
     // that was lost they were dropped, so the retry waits until they are loaded.
-    readonly property bool retryNeedsPorts: Boolean(contexts) && needsPorts(contexts.applyRetry)
+    readonly property bool retryNeedsPorts: Boolean(contexts) && contexts.needsPorts(contexts.applyRetry)
     readonly property bool showResult: resultVisible && !confirming && Boolean(contexts) && !contexts.applying
         && contexts.applyMessageKey !== ""
 
@@ -254,12 +254,6 @@ Item {
 
     function loadPolicyPorts(): void {
         arm(policyRequest, false, false);
-    }
-
-    // Whether `request` changes a port and the rules it has to be compared with are not loaded.
-    function needsPorts(request: var): bool {
-        return Boolean(request) && (request.action === "remove-port" || request.action === "set-port")
-            && !contexts.rulesFor(request);
     }
 
     // The two reads that need no authorization: only a click or Enter on the control asks for them.

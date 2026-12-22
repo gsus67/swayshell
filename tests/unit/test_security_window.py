@@ -2422,6 +2422,9 @@ ShellRoot {
         sl.terminalFinished();
         check("l_done_drops_rules", sl.terminalDone && sl.localPorts === null && !sl.portsLoaded
             && sl.policyPorts === null);
+        // Both lists went, so the message asks for both: adding another rule needs the policy one too.
+        check("l_done_says_which_rules", sl.applyMessageKey === "selinux.ctx_terminal_done_ports" && vl.showResult
+            && named(vl, "selinuxCtxResultText").text === I18n.t("selinux.ctx_terminal_done_ports"));
 
         // 16. An answer that never came (or a single command of the helper that ran out of time) is not a
         // plain failure: the port may have changed, so the cached rules go and the same change can be
@@ -6290,8 +6293,11 @@ class SecurityWindowSourceTests(unittest.TestCase):
                          {"shown", "total"})
         self.assertEqual(set(re.findall(r"\{(\w+)\}", tables["en"]["selinux.ctx_open_firewall"])),
                          {"port", "protocol"})
-        for key in ("ctx_retry_ports_note", "ctx_terminal_done", "ctx_open_firewall"):
+        for key in ("ctx_retry_ports_note", "ctx_terminal_done", "ctx_terminal_done_ports", "ctx_open_firewall"):
             self.assertIn("selinux." + key, context_keys)
+        # After a change of ports in a terminal both lists are dropped: the message names the policy one too.
+        for lang, word in (("es", "política"), ("en", "policy")):
+            self.assertIn(word, tables[lang]["selinux.ctx_terminal_done_ports"], lang)
         for key in ("selinux.retry_terminal", "selinux.terminal_note"):
             for lang, table in tables.items():
                 self.assertTrue(table.get(key, "").strip(), (lang, key))

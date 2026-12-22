@@ -2045,6 +2045,7 @@
   "selinux.ctx_revert_ports_note": "Para deshacer un cambio de puertos, carga antes sus reglas en la pestaña Puertos: las de este equipo y, si se va a añadir una, también las de la política.",
   "selinux.ctx_retry_ports_note": "Para intentar de nuevo este cambio de puertos, carga antes sus reglas en la pestaña Puertos: las de este equipo y, si se va a añadir una, también las de la política.",
   "selinux.ctx_terminal_done": "Se cerró la terminal. Su propia salida indica si el cambio se hizo; carga de nuevo las reglas locales para ver el estado actual.",
+  "selinux.ctx_terminal_done_ports": "Se cerró la terminal. Su propia salida indica si el cambio se hizo. Para ver el estado actual, carga de nuevo en la pestaña Puertos las reglas de este equipo; para añadir otra, también las de la política.",
   "selinux.ctx_open_firewall": "Abrir {port}/{protocol} en Cortafuegos",
   "selinux.ctx_persistence_note": "Estas reglas se guardan en este equipo y siguen aplicándose tras reiniciar. Deshacer o reintentar vuelve a mostrar los comandos antes de ejecutar nada.",
   "selinux.alert.input_invalid": "La salida de los avisos de SELinux no es un texto válido.",

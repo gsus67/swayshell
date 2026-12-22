@@ -544,9 +544,10 @@ def check_port_add(protocol, port, binaries, run, local_ports=None, policy_ports
     """Before `port -a`: mode, and no existing rule of that protocol that the new one would change.
 
     Both lists of (type, protocol, port) from the privileged loads are required, `local_ports`
-    (`semanage port -l -C`) and `policy_ports` (`semanage port -l`, whole or at least every rule
-    that shares a port with `port`): without one of them it is `ports_not_loaded`. `semanage port
-    -a` cannot be relied on to refuse an existing rule (it may modify it instead).
+    (`semanage port -l -C`) and `policy_ports` (`semanage port -l`, whole or only the rules that
+    share a port with `port`, which the interface cuts to 256): without one of them it is
+    `ports_not_loaded`. `semanage port -a` cannot be relied on to refuse an existing rule (it may
+    modify it instead).
 
     A conflict is a local rule that shares any port with the new one, a rule of the policy for the
     very same port or range, or one that shares a port with it unless its type is one of the
