@@ -325,6 +325,14 @@ interfaz muestra antes de ejecutarla (diseño: `docs/DISENO-SELINUX-FIREWALL.md`
   espacios, metacaracteres, un `+` justo detrás de un `.` (`.+` es un comodín que casa
   también con `/`: `/srv/.+` etiquetaría todo `/srv`) ni caracteres no ASCII. Nada se
   normaliza: lo que no encaja se rechaza con `selinux.path_invalid`.
+- **Carpetas personales:** salvo `user_home_t` (la etiqueta normal de una carpeta
+  personal), todos los tipos de la lista dejan entrar a algún servicio. Por eso no se pueden
+  asignar a una carpeta personal entera (`/home/ana`) ni a carpetas ocultas o a lo que hay
+  dentro de ellas (`/home/ana/.ssh`, `/home/ana/.config/app`): se rechaza con
+  `selinux.home_type_refused`, también en las soluciones sugeridas por las alertas. Una
+  carpeta concreta y visible (`/home/ana/web`) sí se admite. Una regla así que ya exista se
+  puede quitar, pero no se ofrece reponerla. La confirmación de cada regla dice quién gana
+  acceso.
 - **`+` y `.` en el patrón de una regla:** `semanage` lee el patrón como expresión
   regular. Un `+` en el patrón (alta y baja de regla) se **rechaza**: `/srv/c++`
   etiquetaría `/srv/cc` y `/srv/my+dir` etiquetaría `/srv/mydir`, no la carpeta elegida.

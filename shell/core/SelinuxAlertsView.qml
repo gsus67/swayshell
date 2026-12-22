@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.ui
 import "SelinuxAlerts.js" as Alerts
+import "SelinuxContexts.js" as Contexts
 
 // The denial alerts of the Security window (docs/DISENO-SELINUX-FIREWALL.md, section 2.4). Nothing is
 // read until a confirmation that shows the exact command is accepted. A safe suggestion is applied
@@ -178,6 +179,12 @@ Item {
         return alert.confidence >= 80 ? I18n.t("selinux.alerts_suggested_high")
             : alert.confidence >= 50 ? I18n.t("selinux.alerts_suggested_medium")
             : I18n.t("selinux.alerts_suggested_low");
+    }
+
+    // The line of a confirmation that says who gains access; nothing when it adds no label rule.
+    function accessText(type: string): string {
+        const key = Contexts.accessKey(type);
+        return key === "" ? "" : "\n" + I18n.t(key);
     }
 
     // What a safe suggestion does, from its typed fields and never from the text of sealert.
@@ -515,9 +522,15 @@ Item {
                 if (pending.kind === "read")
                     return I18n.t("selinux.alerts_read_confirm");
                 if (pending.kind === "follow")
-                    return I18n.t("selinux.alerts_follow_confirm");
+                    return I18n.t("selinux.alerts_follow_confirm") + view.accessText(
+                        pending.request.action === "set-context" ? pending.request.type : "");
                 const alert = view.alerts[pending.alertId];
-                return alert ? I18n.t("selinux.alerts_fix_confirm", {source: alert.source}) : "";
+                if (!alert)
+                    return "";
+                const entry = alert.suggestions[pending.index];
+                return I18n.t("selinux.alerts_fix_confirm", {source: alert.source})
+                    + view.accessText(entry && entry.fields && entry.fields.operation === "fcontext"
+                        ? entry.fields.type : "");
             }
             steps: view.steps
             loading: view.previewLoading

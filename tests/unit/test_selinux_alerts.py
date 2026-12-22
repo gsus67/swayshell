@@ -1991,12 +1991,16 @@ class PurityAndCatalogTests(unittest.TestCase):
         patchers = forbidden_io()
         for patcher in patchers:
             patcher.start()
-            self.addCleanup(patcher.stop)
-        for line in PURE_CASES:
-            sa.adapt_suggestion(line)
-        parsed = sa.parse_sealert_output(SEALERT_THREE)
-        for alert in parsed["alerts"]:
-            sa.classify_alert_suggestions(alert, {"known_names": KNOWN})
+        # Not a cleanup: unittest reads the source for a traceback before the cleanups run.
+        try:
+            for line in PURE_CASES:
+                sa.adapt_suggestion(line)
+            parsed = sa.parse_sealert_output(SEALERT_THREE)
+            for alert in parsed["alerts"]:
+                sa.classify_alert_suggestions(alert, {"known_names": KNOWN})
+        finally:
+            for patcher in reversed(patchers):
+                patcher.stop()
 
     def test_the_module_only_imports_re_and_the_pure_validators(self):
         tree = ast.parse((ROOT / "lib/swayshell/selinux_alerts.py").read_text())

@@ -623,7 +623,8 @@ class BridgeTests(unittest.TestCase):
                 "selinux.output_too_large", "selinux.action_invalid", "selinux.boolean_invalid",
                 "selinux.boolean_unknown", "selinux.privilege_unavailable", "selinux.apply_failed",
                 "selinux.boolean_unchanged", "selinux.path_invalid", "selinux.type_invalid",
-                "selinux.port_invalid", "selinux.context_failed", "selinux.relabel_failed",
+                "selinux.port_invalid", "selinux.home_type_refused", "selinux.context_failed",
+                "selinux.relabel_failed",
                 "selinux.port_failed", "selinux.path_symlink", "selinux.preflight.symlink",
                 "selinux.preflight.path_missing",
                 "selinux.preflight.conflict", "selinux.preflight.nested_mount",
@@ -658,6 +659,13 @@ class BridgeTests(unittest.TestCase):
             with self.subTest(reported=value), patch.dict(
                     self.cli.READERS, {"summary": lambda **options: {"ok": False, "messageKey": value}}):
                 self.assertEqual(self.call(["summary"]), {"ok": False, "messageKey": "selinux.read_failed"})
+
+    def test_every_file_type_says_who_gains_access_in_both_catalogs(self):
+        for language in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text())
+            for name in se.FILE_CONTEXT_TYPES:
+                with self.subTest(language=language, file_type=name):
+                    self.assertTrue(catalog.get("selinux.ctx_access_" + name, "").strip())
 
     def test_message_keys_exist_in_both_catalogs(self):
         keys = set(se.ERROR_KEYS) | set(se.APPLIED_KEYS)
@@ -705,12 +713,72 @@ class ForbiddenEnvironment(dict):
     __getitem__ = get = __contains__ = __iter__ = keys = items = copy = _fail
 
 
-class PureBooleanTests(unittest.TestCase):
-    def setUp(self):
-        for patcher in forbidden_io():
-            patcher.start()
-            self.addCleanup(patcher.stop)
+class NoIOTestCase(unittest.TestCase):
+    """The traps of `forbidden_io()` are set only while the code of a test runs. unittest formats an
+    error as soon as a test or a subtest fails, before any cleanup, and reads the source for the
+    traceback: with the traps still set, the whole run would abort without a report."""
 
+    traps = ()
+
+    def io_patches(self):
+        return forbidden_io()
+
+    def set_traps(self):
+        self.traps = self.io_patches()
+        for patcher in self.traps:
+            patcher.start()
+
+    def lift_traps(self):
+        for patcher in reversed(self.traps):
+            patcher.stop()
+        self.traps = ()
+
+    def _callTestMethod(self, method):
+        self.set_traps()
+        try:
+            super()._callTestMethod(method)
+        finally:
+            self.lift_traps()
+
+    @contextlib.contextmanager
+    def subTest(self, *args, **params):
+        with super().subTest(*args, **params):
+            try:
+                yield
+            finally:
+                self.lift_traps()
+        self.set_traps()  # unittest has recorded the outcome: the rest of the test is trapped again
+
+
+class NoIOTestCaseTests(unittest.TestCase):
+    def test_a_failure_is_reported_and_the_traps_stay_on_for_the_test_code(self):
+        seen = []
+
+        class Sample(NoIOTestCase):
+            def test_subtests(self):
+                for index in range(2):
+                    with self.subTest(index=index):
+                        seen.append(open)
+                        self.fail("in a subtest")
+                seen.append(open)
+                os.stat("/")
+
+            def test_method(self):
+                seen.append(open)
+                self.fail("in the method")
+
+        real_open, real_stat = open, os.stat
+        result = unittest.TestResult()
+        unittest.defaultTestLoader.loadTestsFromTestCase(Sample).run(result)
+        # Two subtests, the trap hit after them and the plain method: four failures, no crash.
+        self.assertEqual((result.testsRun, len(result.failures), len(result.errors)), (2, 4, 0))
+        self.assertEqual(len(seen), 4)
+        self.assertNotIn(real_open, seen)
+        self.assertIn("input or output in a pure function", result.failures[-1][1])
+        self.assertEqual((open, os.stat), (real_open, real_stat))
+
+
+class PureBooleanTests(NoIOTestCase):
     def reject(self, key, *args, **kwargs):
         with self.assertRaises(se.SelinuxError) as raised:
             se.validate_boolean(*args, **kwargs)
@@ -1384,12 +1452,7 @@ class ScriptedRun:
         return [option for call, option in zip(self.calls, self.options) if call[0] in (PKEXEC, SYSTEMD_RUN)]
 
 
-class PureContextTests(unittest.TestCase):
-    def setUp(self):
-        for patcher in forbidden_io():
-            patcher.start()
-            self.addCleanup(patcher.stop)
-
+class PureContextTests(NoIOTestCase):
     def reject(self, key, function, *args):
         with self.assertRaises(se.SelinuxError) as raised:
             function(*args)
@@ -1447,6 +1510,30 @@ class PureContextTests(unittest.TestCase):
                 self.reject("selinux.path_invalid", se.pattern_base, pattern)
         self.assertGreater(len(too_long), se.PATH_MAX_LENGTH)
 
+    # A whole home, and hidden folders of a home with whatever they hold.
+    EXPOSING_HOMES = ("/home/ana", "/home/ana(/.*)?", "/home/ana/.ssh", "/home/ana/.ssh(/.*)?",
+                      "/home/ana/.config/app(/.*)?", "/home/ana/docs/.git(/.*)?", "/home/.snapshots/x")
+    OPEN_PATTERNS = ("/home/ana/web", "/home/ana/web(/.*)?", "/home/ana/www/site.example.com(/.*)?",
+                     "/srv/.hidden(/.*)?", "/srv/ana", "/var/www/.well-known(/.*)?", "/mnt/disk")
+
+    def test_a_service_type_never_opens_a_whole_home_or_a_hidden_folder_of_one(self):
+        service_types = [name for name in se.FILE_CONTEXT_TYPES if name != "user_home_t"]
+        self.assertEqual(len(service_types), len(se.FILE_CONTEXT_TYPES) - 1)
+        for pattern in self.EXPOSING_HOMES:
+            for file_type in service_types:
+                with self.subTest(pattern=pattern, file_type=file_type):
+                    self.reject("selinux.home_type_refused", se.validate_file_context, pattern, file_type)
+                    self.reject("selinux.home_type_refused", se.build_set_file_context, pattern, file_type,
+                                CONTEXT_BINARIES)
+            # The ordinary label of a home opens nothing, and a rule already there can still be removed.
+            with self.subTest(pattern=pattern):
+                self.assertEqual(se.validate_file_context(pattern, "user_home_t"), (pattern, "user_home_t"))
+                self.assertEqual(se.validate_remove_file_context(pattern), pattern)
+        for pattern in self.OPEN_PATTERNS:
+            for file_type in se.FILE_CONTEXT_TYPES:
+                with self.subTest(pattern=pattern, file_type=file_type):
+                    self.assertEqual(se.validate_file_context(pattern, file_type), (pattern, file_type))
+
     def test_a_plus_is_a_name_for_restorecon_but_not_for_a_pattern(self):
         # `restorecon` takes the path literally, so `+` is a character of a name there; in the
         # pattern it would be a repetition of `semanage` and would label other folders.
@@ -1469,7 +1556,7 @@ class PureContextTests(unittest.TestCase):
         # only the `argv` of `semanage` has `\.`, and the suffix is written as it is.
         for pattern, regex in (("/srv/web", "/srv/web"), ("/srv/web(/.*)?", "/srv/web(/.*)?"),
                                ("/srv/a.b", "/srv/a\\.b"), ("/srv/a.b(/.*)?", "/srv/a\\.b(/.*)?"),
-                               ("/srv/.hidden", "/srv/\\.hidden"), ("/home/u/.config(/.*)?", "/home/u/\\.config(/.*)?"),
+                               ("/srv/.hidden", "/srv/\\.hidden"), ("/srv/u/.config(/.*)?", "/srv/u/\\.config(/.*)?"),
                                ("/var/www/site.example.com", "/var/www/site\\.example\\.com"),
                                ("/srv/a..b/c.d(/.*)?", "/srv/a\\.\\.b/c\\.d(/.*)?")):
             with self.subTest(pattern=pattern):
@@ -1914,6 +2001,22 @@ class ContextBackendTests(unittest.TestCase):
         self.assertNotIn("followUp", result)
         self.assertEqual({call[0] for call in run.calls}, {GETENFORCE, PKEXEC})
 
+    def test_a_service_type_over_a_hidden_folder_of_a_home_is_never_run(self):
+        for function in (se.preview_context, se.set_context):
+            with self.subTest(function=function.__name__), self.assertRaises(se.SelinuxError) as raised:
+                self.plan(function, "/home/ana/.ssh(/.*)?", HTTPD, run=no_run)
+            self.assertEqual(str(raised.exception), "selinux.home_type_refused")
+
+    def test_an_old_rule_over_a_hidden_home_folder_is_removed_and_not_offered_back(self):
+        pattern = "/home/ana/.ssh(/.*)?"
+        regex = "/home/ana/\\.ssh(/.*)?"
+        local = POLICY_FILES + "file_contexts.local"
+        files = {**FILE_RULES, local: FILE_RULES[local] + f"{regex}\tsystem_u:object_r:{HTTPD}:s0\n"}
+        result, run = self.plan(se.remove_context, pattern, readers=readers(files=files))
+        self.assertEqual((result["ok"], result["revert"]), (True, None))
+        self.assertEqual(run.privileged(), [[PKEXEC, SEMANAGE, "fcontext", "-d", regex],
+                                            [PKEXEC, RESTORECON, "-R", "/home/ana/.ssh"]])
+
     def test_if_the_removal_fails_the_relabel_never_runs(self):
         for outcome, key, partial in ((done("", returncode=1), "selinux.context_failed", False),
                                       (done("", returncode=-2, os_error=True), "selinux.context_failed", False),
@@ -2350,18 +2453,13 @@ def label_answers(verification, expected=LABEL_EXPECTED + "\n", code=None):
                     done(verification, returncode=code) if isinstance(verification, str) else verification)
 
 
-class ReadOnlyContextTests(unittest.TestCase):
+class ReadOnlyContextTests(NoIOTestCase):
     """The reads that need no privilege: the local file rules and the label of a path."""
 
-    def setUp(self):
-        for patcher in forbidden_io():
-            patcher.start()
-            self.addCleanup(patcher.stop)
+    def io_patches(self):
         # The default reader of the path walk (os.lstat) is a machine with no links; a test that needs
         # links or missing parts injects its own reader, as the preflight tests do.
-        patcher = patch("os.lstat", lstat_reader())
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        return [*forbidden_io(), patch("os.lstat", lstat_reader())]
 
     def rules(self, files=None, **options):
         return se.list_file_rules(binaries=CONTEXT_BINARIES, run=no_run, readers=readers(files=files), **USER,
@@ -3137,6 +3235,13 @@ class AlertFixTests(unittest.TestCase):
         for function in (se.preview_alert_fix, se.apply_alert_fix):
             with self.assertRaises(se.SelinuxError) as raised:
                 self.fix(function, RESTORECON_FIX, label_rule="true", run=no_run)
+            self.assertEqual(str(raised.exception), "selinux.alert_not_applicable")
+
+    def test_a_label_rule_that_would_open_a_hidden_home_folder_is_not_applied(self):
+        suggestion = f"semanage fcontext -a -t {HTTPD} '/home/ana/.ssh(/.*)?'"
+        for function in (se.preview_alert_fix, se.apply_alert_fix):
+            with self.assertRaises(se.SelinuxError) as raised:
+                self.fix(function, suggestion, run=no_run)
             self.assertEqual(str(raised.exception), "selinux.alert_not_applicable")
 
     def test_only_safe_suggestions_are_applied(self):

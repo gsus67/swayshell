@@ -118,6 +118,9 @@ Item {
     readonly property bool portValid: Contexts.validRequest(portRequest)
     // A path that was typed and is not one the helper accepts.
     readonly property bool filePathInvalid: filePath.trim() !== "" && !Contexts.validPattern(filePath.trim())
+    // A valid path whose chosen type would open a home: said under the path, or nothing explains it.
+    readonly property bool fileHomeRefused: Contexts.validPattern(filePath.trim())
+        && Contexts.exposesHome(fileRequest.pattern, fileType)
     readonly property bool fileRelabelInvalid: fileRelabel && fileRelabelPath.trim() !== ""
         && !Contexts.pathInside(fileRelabelPath.trim(), filePath.trim())
     // The real reason: the path itself, the rule's path still missing or wrong, or one outside it.
@@ -174,7 +177,7 @@ Item {
         switch (request.action) {
         case "set-context":
             return I18n.t(request.relabelPath ? "selinux.ctx_confirm_set_context_relabel"
-                : "selinux.ctx_confirm_set_context", safe);
+                : "selinux.ctx_confirm_set_context", safe) + "\n" + I18n.t(Contexts.accessKey(request.type));
         case "remove-context":
             return I18n.t("selinux.ctx_confirm_remove_context", safe);
         case "relabel":
@@ -636,8 +639,9 @@ Item {
                     text: view.filePath
                     placeholder: I18n.t("selinux.ctx_file_path")
                     maximumLength: 4096
-                    invalid: view.filePathInvalid
-                    description: invalid ? I18n.t("selinux.ctx_invalid_path") : ""
+                    invalid: view.filePathInvalid || view.fileHomeRefused
+                    description: invalid ? I18n.t(view.filePathInvalid ? "selinux.ctx_invalid_path"
+                        : "selinux.home_type_refused") : ""
                     enabled: view.idle
                     onEdited: value => view.filePath = value
                     onAccepted: if (view.fileValid && view.idle) view.review(view.fileRequest)

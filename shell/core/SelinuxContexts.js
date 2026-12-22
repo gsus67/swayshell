@@ -105,6 +105,19 @@ function validFileType(type) {
     return fileTypes.indexOf(type) >= 0;
 }
 
+// A service type over a whole home of /home, or over something hidden in one (keys, sessions,
+// settings): the helper refuses it. user_home_t is the ordinary label of a home.
+function exposesHome(pattern, type) {
+    const parts = components(splitPattern(pattern).base);
+    return parts !== null && type !== "user_home_t" && parts[0] === "home"
+        && (parts.length === 2 || parts.slice(1).some(name => name.startsWith(".")));
+}
+
+// The sentence that says who gets access with a rule of that type.
+function accessKey(type) {
+    return validFileType(type) ? "selinux.ctx_access_" + type : "";
+}
+
 function validPortType(type) {
     return portTypes.indexOf(type) >= 0;
 }
@@ -149,7 +162,7 @@ function validRequest(request) {
     switch (request.action) {
     case "set-context":
         return sameKeys(request, ["action", "pattern", "type", "relabelPath"]) && validPattern(request.pattern)
-            && validFileType(request.type)
+            && validFileType(request.type) && !exposesHome(request.pattern, request.type)
             && (request.relabelPath === null || (validPath(request.relabelPath)
                 && pathInside(request.relabelPath, request.pattern)));
     case "remove-context":

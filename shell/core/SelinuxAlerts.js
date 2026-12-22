@@ -53,6 +53,7 @@ function fieldsOf(fields) {
             ? {operation: "restorecon", path: fields.path, recursive: fields.recursive} : null;
     case "fcontext":
         return Contexts.validPattern(fields.pattern) && Contexts.validFileType(fields.type)
+                && !Contexts.exposesHome(fields.pattern, fields.type)
             ? {operation: "fcontext", pattern: fields.pattern, type: fields.type} : null;
     case "port":
         return Contexts.validProtocol(fields.protocol) && Contexts.validPort(fields.port)

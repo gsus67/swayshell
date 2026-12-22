@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **SELinux: un tipo de servicio ya no abre una carpeta personal entera ni las ocultas
+  (#290).** Las reglas sobre `/home/<usuario>`, sobre sus carpetas ocultas (como `.ssh`) o sobre
+  lo que hay dentro de ellas solo admiten `user_home_t`; el formulario, las soluciones
+  sugeridas por las alertas y el ayudante rechazan el resto. La confirmación de una regla dice
+  quién gana acceso. Una regla antigua de ese tipo se puede quitar, pero no se ofrece
+  reponerla.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con
