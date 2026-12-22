@@ -25,6 +25,26 @@ PANEL = 'output "BOE 0x0BCA 0x00000000" enable mode 1920x1080@60.001Hz scale 1 t
 # La serie de HDMI-A-1 lleva un salto de línea: no puede ir en la configuración y se usa el conector.
 EXTERNAL = 'output "HDMI-A-1" enable mode 3840x2160 scale 1.5 transform 90 position -1440 120'
 OFF = 'output "X Y Z1" disable'
+# Lee la configuración y sus include como Sway: una variable sin `set` anterior es un error.
+STRICT_SWAY = """import re, shlex, sys
+from pathlib import Path
+
+known = set()
+
+
+def check(path):
+    for line in Path(path).read_text().splitlines():
+        words = shlex.split(line, comments=True)
+        if words[:1] == ["include"]:
+            check(words[1])
+        elif words[:1] == ["set"]:
+            known.add(words[1])
+        elif words and not known.issuperset(re.findall(r"[$][a-z_]+", line)):
+            sys.exit("Error on line: unknown variable")
+
+
+check(sys.argv[3])
+"""
 
 
 class SaveTests(unittest.TestCase):
@@ -215,6 +235,32 @@ class SaveTests(unittest.TestCase):
         self.config.write_text(f"include {nested.name}\n")
         self.assertEqual(self.save(), (0, {"ok": True}))
 
+    def check_variables(self):
+        """A `sway` that, like the real one, rejects variables not set in what it reads."""
+        path = self.bin / "sway"
+        path.write_text(f"#!{sys.executable}\n" + STRICT_SWAY)
+        path.chmod(0o700)
+
+    def test_outputs_conf_is_checked_inside_the_configuration_that_sets_its_variables(self):
+        own = "bindsym $mod+p exec foot\noutput eDP-1 bg $wall fill\n"
+        nested = self.base / "nested.conf"
+        nested.write_text(f"include {shlex.quote(str(self.path))}\n")
+        self.check_variables()
+        for name, include in (("directo", self.path), ("a través de otro archivo", nested)):
+            with self.subTest(name):
+                self.config.write_text(f"set $mod Mod4\nset $wall /x.png\ninclude {shlex.quote(str(include))}\n")
+                self.put(OFF, after=own)
+                self.assertEqual(self.save(), (0, {"ok": True}))
+                self.assertEqual(self.entries(), [PANEL, EXTERNAL, OFF, RESCUE])
+                self.assertTrue(self.path.read_text().endswith(own))
+
+    def test_a_variable_that_nothing_sets_is_still_rejected(self):
+        self.put(OFF, after="bindsym $mod+p exec foot\n")
+        previous = self.path.read_bytes()
+        self.check_variables()
+        self.assertEqual(self.save(), (1, {"ok": False, "error": "display.error_config_invalid"}))
+        self.assertEqual(self.path.read_bytes(), previous)
+
     def test_a_rejected_text_is_never_put_in_place(self):
         self.put(OFF)
         previous, before = self.path.read_bytes(), self.path.stat()
@@ -238,10 +284,10 @@ class SaveTests(unittest.TestCase):
     def test_a_file_rejected_once_in_place_is_restored(self):
         self.put(OFF)
         previous = self.path.read_bytes()
-        # La copia pasa; el archivo ya en su sitio, no.
-        written = shlex.quote(str(self.path))
-        for body, key in ((f'[ "$3" != {written} ]', "display.error_config_invalid"),
-                          (f'[ "$3" != {written} ] || exec /usr/bin/sleep 5', "display.error_unchecked")):
+        # La copia pasa; la configuración ya con el archivo en su sitio, no.
+        config = shlex.quote(str(self.config))
+        for body, key in ((f'[ "$3" != {config} ]', "display.error_config_invalid"),
+                          (f'[ "$3" != {config} ] || exec /usr/bin/sleep 5', "display.error_unchecked")):
             with self.subTest(key=key):
                 self.fake("sway", body)
                 with patch.object(CLI.sway_reload, "VALIDATE_TIMEOUT", 0.5):
@@ -263,10 +309,10 @@ class SaveTests(unittest.TestCase):
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
     def test_an_edit_made_while_the_file_is_checked_is_not_written_or_restored_over(self):
-        written = shlex.quote(str(self.path))
-        edit = f"printf '# mine\\n' > {written}\n"
+        config = shlex.quote(str(self.config))
+        edit = f"printf '# mine\\n' > {shlex.quote(str(self.path))}\n"
         for body, key in ((edit, "display.error_outputs_file"),  # mientras se comprueba la copia
-                          (f'[ "$3" = {written} ] || exit 0\n{edit}exit 1', "display.error_restore_file")):
+                          (f'[ "$3" = {config} ] || exit 0\n{edit}exit 1', "display.error_restore_file")):
             with self.subTest(key=key):
                 self.put(OFF)
                 self.fake("sway", body)
@@ -314,6 +360,21 @@ class SaveTests(unittest.TestCase):
             self.put(OFF, after="output eDP-1 scale 2\n")
             self.assertEqual(self.save(), warned)
 
+    def test_every_way_sway_reads_a_geometry_line_is_found(self):
+        for lines in ("output eDP-1\n{\n    scale 2\n}", "output eDP-1\n\n    {\n    scale 2\n}",
+                      'output eDP-1 "scale" 2', "output eDP-1 'res' 1920x1080", 'output eDP-1 {\n    "pos" 0 0\n}',
+                      "output eDP-1 toggle", "output eDP-1 power on scale 2", "output eDP-1 bg /x fill toggle"):
+            with self.subTest(lines=lines):
+                self.assertTrue(CLI.outputs_config.sets_geometry(f"{lines}\n".encode()))
+
+    def test_power_toggles_and_wallpaper_values_are_not_geometry(self):
+        for lines in ("output eDP-1 power toggle", "output eDP-1 dpms toggle", 'output * "dpms" "toggle"',
+                      "output * {\n    power toggle\n}", 'output * bg "scale" fill', "output * background mode fill",
+                      "output eDP-1\n{\n    bg /x fill\n}\nfloating_modifier Mod4 normal\n{\n    scale 2",
+                      "output eDP-1\nexec foot\n{\n    scale 2", "output eDP-1\n# x\n{\n    scale 2"):
+            with self.subTest(lines=lines):
+                self.assertFalse(CLI.outputs_config.sets_geometry(f"{lines}\n".encode()))
+
     def test_wallpaper_and_power_lines_are_not_warned(self):
         self.include(before='output * bg "/a b/mode.png" fill #000000\noutput * {\n    bg /x fill\n}\n'
                             "# output eDP-1 scale 2\noutput * power on\nworkspace 1 output eDP-1\n")
@@ -332,6 +393,25 @@ class SaveTests(unittest.TestCase):
                 self.path.write_text(content)
                 self.assertEqual(self.save()[1]["error"], "display.error_outputs_file")
                 self.assertEqual(self.path.read_text(), content)
+
+    def test_a_file_that_would_outgrow_its_limit_is_not_written(self):
+        self.path.parent.mkdir(parents=True)
+        content = "#" * (CLI.outputs_config.MAX_FILE_BYTES - 1) + "\n"
+        self.path.write_text(content)
+        self.assertEqual(self.save(), (1, {"ok": False, "error": "display.error_outputs_file"}))
+        self.assertEqual(self.path.read_text(), content)
+
+    def test_only_the_first_64_files_of_the_configuration_are_reviewed(self):
+        screen = self.base / "screen.conf"
+        screen.write_text("output eDP-1 scale 2\n")
+        for index in range(63):
+            (self.base / f"empty-{index}.conf").touch()
+        # El principal cuenta: tras 62 incluidos, `screen` es el archivo 64; tras 63, ya no entra.
+        for ahead, warnings in ((62, ["display.warn_user_outputs"]), (63, None)):
+            with self.subTest(ahead=ahead):
+                empty = "".join(f"include empty-{index}.conf\n" for index in range(ahead))
+                self.include(before=f"{empty}include {screen.name}\n")
+                self.assertEqual(self.save()[1].get("warnings"), warnings)
 
     def test_another_change_to_the_configuration_makes_saving_give_up(self):
         with config_lock(), patch.object(CLI.sway_reload, "LOCK_TIMEOUT", 0):

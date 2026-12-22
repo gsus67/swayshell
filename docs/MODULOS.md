@@ -936,15 +936,20 @@ bloque; dentro de él no añadas nada, porque se reescribe. Nunca se escriben
 líneas `bg`: el fondo sigue en la configuración de Sway.
 
 No se guarda nada si alguna pantalla encendida no da imagen o si no hay ninguna.
-Antes de escribir, `sway --validate` comprueba una copia del contenido nuevo: si
-no pasa o no se puede comprobar, `outputs.conf` no se toca. El archivo se escribe
-de forma atómica, con el mismo cerrojo que los demás cambios de la configuración
-de Sway, y se comprueba otra vez junto a la configuración cargada; si esta segunda
-comprobación no pasa, vuelve el contenido anterior. Un corte de luz o un
-`SIGKILL` durante ella deja escrito un archivo que solo ha pasado la
-comprobación de la copia. No se recarga Sway: lo guardado es lo que ya se ve. Si
-Sway no puede arrancar para comprobarlo, se guarda y se avisa
-(`display.warn_unchecked`).
+`outputs.conf` no se comprueba suelto, porque puede usar variables definidas en
+la configuración que lo incluye. Antes de escribir, `sway --validate` comprueba
+una copia de esa configuración que incluye una copia del contenido nuevo: si no
+pasa o no se puede comprobar, `outputs.conf` no se toca. Esto requiere que el
+`include` con su ruta completa esté escrito en el archivo que lee la recarga; si
+llega a través de otro archivo o de un patrón, solo hay la comprobación
+posterior. El archivo se escribe de forma atómica, con el mismo cerrojo que los
+demás cambios de la configuración de Sway, y se comprueba la configuración ya con
+él en su sitio; si esta comprobación no pasa, vuelve el contenido anterior. Un
+corte de luz o un `SIGKILL` durante ella deja escrito un archivo que solo ha
+pasado la comprobación de las copias, si la hubo. No se recarga Sway: lo guardado
+es lo que ya se ve. Si Sway no puede arrancar para comprobarlo, se guarda y se
+avisa (`display.warn_unchecked`). Tampoco se guarda si con las líneas nuevas el
+archivo pasara de 64 KiB (`display.error_outputs_file`).
 
 En Sway, una línea `output` con «marca modelo serie» gana a la del nombre del
 conector. Si tu configuración tiene líneas `output` propias que sitúan, ajustan,
@@ -955,10 +960,10 @@ recargar. Las que solo ponen el fondo o la energía no cuentan.
 Para buscarlas se siguen los `include` y las variables definidas con `set`, pero
 no se ejecuta ningún comando: lo que solo llega por un `include` dinámico
 (`$(…)`), o por un archivo que no se puede leer, queda sin revisar. Se revisa
-hasta 1 MiB de configuración entre todos los archivos: los incluidos que no
-caben quedan sin revisar y, si el archivo principal pasa de ahí, no se guarda
-nada (`display.error_config_too_large`). Los avisos llegan juntos en la lista
-`warnings` de la respuesta.
+hasta 1 MiB de configuración y 64 archivos, contando el principal: los incluidos
+que no caben quedan sin revisar y, si el archivo principal pasa de 1 MiB, no se
+guarda nada (`display.error_config_too_large`). Los avisos llegan juntos en la
+lista `warnings` de la respuesta.
 
 Con una pantalla guardada como apagada, el bloque lleva además
 `swayshellctl display-rescue`: al cargar la configuración, si todas las
@@ -1183,8 +1188,9 @@ atiende al terminar la operación. `SIGKILL` o un corte de luz no se pueden
 atender: en ese intervalo puede quedar el archivo nuevo sin comprobar y algún
 temporal `.swayshell-*` junto a él, que se puede borrar. Si ocurre, ejecuta
 `sway --validate`. La configuración principal de Sway y la de bloqueo tienen
-copias (`*.swayshell.bak` y `*.swayshell-wallpaper.bak`); `keybindings.conf` no
-tiene copia, así que hay que corregir o borrar en él las líneas que se señalen.
+copias (`*.swayshell.bak` y `*.swayshell-wallpaper.bak`); `keybindings.conf` y
+`outputs.conf` no tienen copia, así que hay que corregir o borrar en ellos las
+líneas que se señalen.
 
 ### Audio y red (opcionales)
 

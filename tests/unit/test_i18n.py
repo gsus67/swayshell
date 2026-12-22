@@ -36,6 +36,12 @@ class I18nTests(unittest.TestCase):
                             "firewall.authorization_required", "firewall.rules_unavailable"):
                     self.assertNotEqual(t(key), key)
 
+    def test_catalog_lines_put_a_space_after_the_colon(self):
+        for language in LANGUAGES:
+            with self.subTest(language=language):
+                lines = (ROOT / f"i18n/{language}.json").read_text(encoding="utf-8").splitlines()
+                self.assertEqual([line for line in lines if re.match(r'\s*"(?:[^"\\]|\\.)*":(?! )', line)], [])
+
     def test_zone_confirmation_warns_about_remote_connection(self):
         for language, warning in (("es", "conexión remota"), ("en", "remote connection")):
             with self.subTest(language=language), using_language(language):

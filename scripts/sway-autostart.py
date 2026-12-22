@@ -430,7 +430,7 @@ def ensure_user_file(path):
         os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
     except FileExistsError:
         if not stat.S_ISREG(path.lstat().st_mode):
-            raise ValueError(t("autostart.regular_file")) from None
+            raise ValueError(t("autostart.regular_user_file", path=path)) from None
 
 
 def effective_colors(colors, before, after, source):
@@ -648,7 +648,7 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
                 check_writable_directory(user_file.parent)
                 missing.append(user_file)
             elif not stat.S_ISREG(user_file.lstat().st_mode):
-                raise ValueError(t("autostart.regular_file"))
+                raise ValueError(t("autostart.regular_user_file", path=user_file))
     if updated == original:
         if dry_run or check:
             if validate and not uninstall:

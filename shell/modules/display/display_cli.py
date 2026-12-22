@@ -650,9 +650,10 @@ def check_result(result, stopped):
 
 
 def write_checked(path, previous, mode, content):
-    """Comprueba con `sway --validate` una copia del contenido y solo entonces escribe outputs.conf.
+    """Comprueba con `sway --validate` la configuración con una copia del contenido y solo entonces escribe.
 
-    Ya escrito se comprueba de nuevo junto a la configuración cargada y, si falla, se repone.
+    outputs.conf no se comprueba suelto: puede usar variables de la configuración que lo incluye.
+    Ya escrito se comprueba de nuevo la configuración y, si falla, se repone.
     Devuelve si se ha guardado sin comprobar porque Sway no puede arrancar.
     """
     def unchanged():
@@ -662,11 +663,9 @@ def write_checked(path, previous, mode, content):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with sway_reload.deferred_stop() as stopped:
         # Lo rechazado no llega a estar en su sitio, ni aunque se mate el proceso.
-        with sway_reload.candidate_file(path, content) as candidate:
-            if candidate is not None:
-                check_result(sway_reload.validate_config(candidate), stopped)
+        check_result(sway_reload.check_copies(path, content), stopped)
         written = file_version(write_file(path, content, mode, before_replace=unchanged))
-        result = sway_reload.check_reload(path)
+        result = sway_reload.check_reload()
         try:
             check_result(result, stopped)
         except DisplayError:

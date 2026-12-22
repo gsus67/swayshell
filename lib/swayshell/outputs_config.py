@@ -34,6 +34,8 @@ ENTRY = re.compile(
 )
 GEOMETRY = frozenset((b"mode", b"modeline", b"resolution", b"res", b"position", b"pos", b"scale",
                       b"transform", b"enable", b"disable", b"toggle"))
+# The word after these is their value, as in `power toggle`, not another setting.
+TAKES_VALUE = frozenset((b"bg", b"background", b"dpms", b"power"))
 
 
 def output_keys(items):
@@ -90,7 +92,8 @@ def merge(content, entries, connected):
     """`content` with the lines `entries` in its managed block.
 
     Lines saved earlier for screens that are not `connected` (their names and
-    identifiers) stay; everything outside the block is left as it was.
+    identifiers) stay; everything outside the block is left as it was. ValueError when
+    the result would be too large to be read again.
     """
     before, inside, after = split(content)
     # The newline added ahead of the block is taken off, so that it is added and marked again.
@@ -104,7 +107,10 @@ def merge(content, entries, connected):
     block = kept[-MAX_KEPT:] + [line.encode() for line in entries]
     if any(line.endswith(b" disable") for line in block):
         block.append(RESCUE)
-    return append_block(before, BEGIN, block, END) + after
+    merged = append_block(before, BEGIN, block, END) + after
+    if len(merged) > MAX_FILE_BYTES:
+        raise ValueError("file too large")
+    return merged
 
 
 def substitute(line, variables):
@@ -121,23 +127,33 @@ def substitute(line, variables):
     return VARIABLE.sub(replace, line[:MAX_EXPANDED])[:MAX_EXPANDED]
 
 
+def unquote(word):
+    """`word` without its surrounding quotes, which Sway removes from the arguments of `output`."""
+    quoted = len(word) > 1 and word[:1] == word[-1:] and word[:1] in (b'"', b"'")
+    return word[1:-1] if quoted else word
+
+
 def sets_geometry(content, variables=None):
     """Whether these lines of configuration place, size or switch a screen with `output`.
 
     `variables` holds those set by earlier lines and receives the ones set by these.
     """
     variables = {} if variables is None else variables
-    found = inside = False
+    found = inside = opening = False
     for _, _, line in logical_lines(content.splitlines(keepends=True)):
         words = WORD.findall(line)
-        if not words or words[0].startswith(b"#"):
+        if not words:
+            continue
+        # Sway also opens the block of a line when `{` comes alone after it, past blank lines.
+        if opening and words == [b"{"]:
+            inside, opening = True, False
+            continue
+        opening = False
+        if words[0].startswith(b"#"):
             continue
         if len(words) > 2 and words[0].lower() == b"set":
             name = words[1] if words[1].startswith(b"$") else b"$" + words[1]
-            value = substitute(b" ".join(words[2:]), variables)
-            if len(value) > 1 and value[:1] == value[-1:] and value[:1] in (b'"', b"'"):
-                value = value[1:-1]
-            variables[name] = value
+            variables[name] = unquote(substitute(b" ".join(words[2:]), variables))
             continue
         words = WORD.findall(substitute(line, variables))
         if not words:
@@ -148,7 +164,10 @@ def sets_geometry(content, variables=None):
         elif words[0].lower() == b"output":
             arguments = words[2:]
             inside = words[-1] == b"{"
+            opening = not inside
         else:
             continue
-        found = found or any(word.lower() in GEOMETRY for word in arguments)
+        arguments = [unquote(word).lower() for word in arguments]
+        found = found or any(word in GEOMETRY and previous not in TAKES_VALUE
+                             for previous, word in zip([b"", *arguments], arguments))
     return found

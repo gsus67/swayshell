@@ -787,6 +787,16 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(sway_config.read_bytes(), original)
                 self.assertEqual(keybindings.read_bytes(), b"bindsym Mod4+y exec foot\n")
                 self.assertEqual(outputs.read_bytes(), b"# mine\n")
+                # Un archivo propio que no es regular detiene la instalación y se dice cuál es.
+                for user_file in (keybindings, outputs):
+                    user_file.unlink()
+                    user_file.symlink_to(user_file.with_name("elsewhere"))
+                    result = self.install()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(str(user_file), result.stderr)
+                    self.assertEqual(sway_config.read_bytes(), original)
+                    user_file.unlink()
+                    user_file.touch()
 
     def test_autostart_preserves_user_files_binding(self):
         generated = b"bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshellctl files"
