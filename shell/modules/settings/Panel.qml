@@ -14,6 +14,8 @@ Item {
     required property var services
 
     property string page: "modules"
+    // Set by PanelHost while the closed panel animates out.
+    property bool leaving: false
 
     implicitWidth: Math.min(Theme.menuWideWidth, screen ? screen.width - 2 * Theme.spacing : Theme.menuWideWidth)
     implicitHeight: Math.min(Theme.menuFallbackHeight, screen ? screen.height * Theme.menuMaxHeightRatio : Theme.menuFallbackHeight)
@@ -37,6 +39,7 @@ Item {
             Tab { key: "modules"; label: I18n.t("settings.modules") }
             Tab { key: "screen"; label: I18n.t("settings.screen") }
             Tab { key: "timezone"; label: I18n.t("startmenu.timezone") }
+            Tab { key: "sway"; label: I18n.t("settings.sway") }
         }
 
         Item {
@@ -79,6 +82,12 @@ Item {
                 anchors.fill: parent
                 active: panel.page === "timezone"
                 sourceComponent: zonesPage
+            }
+
+            Loader {
+                anchors.fill: parent
+                active: panel.page === "sway"
+                sourceComponent: SwayPage { watched: !panel.leaving }
             }
         }
 

@@ -153,6 +153,77 @@ class SwayReloadTests(unittest.TestCase):
                     status = helper["main"]([])
                 self.assertEqual((status, output.getvalue()), expected)
 
+    def button(self, sway="exit 0"):
+        """What the Settings button gets from the helper: exit status and output lines."""
+        self.fake("sway", sway)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            status = self.helper()["main"](["--errors"])
+        return status, output.getvalue().splitlines()
+
+    def test_the_button_reloads_a_valid_configuration(self):
+        self.assertEqual(self.button(), (0, []))
+        self.assertIn("swaymsg reload", self.calls())
+
+    def test_the_button_gets_the_wrong_lines_and_nothing_is_reloaded(self):
+        first = "Error on line 3 'foo': Unknown/invalid command 'foo' (/x/config)"
+        second = "Error on line 9 'bar': Unknown/invalid command 'bar' (/x/config)"
+        log = self.base / "sway.log"
+        log.write_text(f"00:00 [INFO] [sway/main.c:1] starting\n00:00 [ERROR] [sway/config.c:2] {first}\n"
+                       f"00:00 [ERROR] [sway/config.c:2] {second}\n00:00 [ERROR] Error(s) loading config!\n")
+        cat = shutil.which("cat", path=os.defpath)
+        self.assertEqual(self.button(f"{cat} '{log}' >&2; exit 1"), (1, ["sway.config_invalid", first, second]))
+        self.assertNotIn("swaymsg reload", self.calls())
+
+    def test_the_lines_shown_are_bounded_and_printable(self):
+        wrong = b"x" * 1000
+        output = b"".join(b"Error on line %d '\x1b[31m\t\xff%s'\n" % (number, wrong) for number in range(50))
+        lines = sway_reload.error_lines(output)
+        self.assertEqual(len(lines), sway_reload.ERROR_LINES)
+        self.assertTrue(all(line.isprintable() and len(line) <= sway_reload.ERROR_WIDTH for line in lines))
+        self.assertTrue(lines[0].startswith("Error on line 0 ' [31m \ufffdxx"), lines[0][:40])
+
+    def test_the_button_is_told_when_the_reload_cannot_run(self):
+        self.swaymsg(loaded=self.config, reload_status=1)
+        self.assertEqual(self.button(), (1, ["sway.reload_failed"]))
+        (self.bin / "swaymsg").unlink()
+        self.assertEqual(self.button(), (1, ["sway.validate_unavailable"]))
+
+    def test_the_button_does_not_wait_for_ever_for_another_change(self):
+        with patch.object(sway_reload, "LOCK_TIMEOUT", 0), config_lock():
+            self.assertEqual(self.button(), (1, ["sway.busy"]))
+        self.assertEqual(self.calls(), [])
+
+    def test_the_button_waits_longer_than_the_helper_can_take(self):
+        longest = (sway_reload.LOCK_TIMEOUT + sway_reload.QUERY_TIMEOUT
+                   + sway_reload.VALIDATE_TIMEOUT + sway_reload.RELOAD_TIMEOUT)
+        service = (ROOT / "shell/core/SwayReload.qml").read_text(encoding="utf-8")
+        milliseconds = re.search(r"id: runner\b.*?timeoutMs: (\d+)", service, re.DOTALL)
+        self.assertGreaterEqual(int(milliseconds[1]), (longest + 5) * 1000)
+
+    def test_sway_is_reloaded_from_settings_only_on_request(self):
+        panel = "".join((ROOT / f"shell/modules/settings/{name}.qml").read_text(encoding="utf-8")
+                        for name in ("Panel", "SwayPage"))
+        service = (ROOT / "shell/core/SwayReload.qml").read_text(encoding="utf-8")
+        self.assertIn('Quickshell.shellPath("core/sway_reload.py"), "--errors"', service)
+        self.assertEqual(len(re.findall(r"\brunner\.run\(", service)), 1)
+        # Only the button calls it: neither opening the panel nor a file change does.
+        self.assertEqual(len(re.findall(r"\bSwayReload\.run\(", panel)), 1)
+        self.assertRegex(panel, r"onClicked: if \(interactive\) SwayReload\.run\(\)")
+        # The process must not belong to the panel, which is destroyed when it closes.
+        self.assertNotRegex(panel, r"\b(LocalRunner|Process)\b")
+
+    def test_every_message_of_the_button_is_translated(self):
+        sources = "".join((ROOT / path).read_text(encoding="utf-8")
+                          for path in ("shell/modules/settings/Panel.qml", "shell/modules/settings/SwayPage.qml",
+                                       "shell/core/SwayReload.qml", "shell/core/SettingsModel.js"))
+        keys = set(re.findall(r'"(settings\.(?:reload\w*|sway))"', sources))
+        keys |= {"sway.validate_unavailable", "sway.validate_timeout", "sway.validate_start_failed"}
+        self.assertGreaterEqual(len(keys), 11)
+        for language in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            self.assertEqual(sorted(keys - set(catalog)), [], language)
+
     def test_a_sway_that_cannot_start_does_not_blame_the_configuration(self):
         self.fake("sway", "echo 'Unable to create backend' >&2; exit 1")
         self.assertEqual(sway_reload.reload_config(), "sway.validate_start_failed")
