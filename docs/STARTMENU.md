@@ -768,9 +768,10 @@ Cada elemento de **Desarrollo** y de **Creación y streaming** lleva su propio
 icono.
 
 **mise** es una dependencia. Si falta, `scripts/install.sh` ofrece instalarla
-en una terminal flotante cuando hay una sesión de Sway. Si ejecutaste el
-instalador fuera de Sway, el primer inicio que lo necesite presenta la oferta.
-Puedes repetirla desde **Instalar → Desarrollo → mise**.
+en una terminal flotante cuando se ejecuta de forma interactiva (sin `--yes` ni
+ventana) en una sesión de Sway. En los demás casos, o si la rechazaste,
+instálala desde **Instalar → Desarrollo → mise**. swayshell no la busca ni la
+propone al arrancar.
 
 En Arch, el gestor instala el paquete firmado del repositorio Extra.
 [Paquete oficial de Arch](https://archlinux.org/packages/extra/x86_64/mise/).
