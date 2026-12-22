@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
+  notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
+  según el idioma configurado y, si no hay, según la configuración regional. La apertura con
+  doble clic conserva `LANG`, `LC_ALL` y `LC_MESSAGES` de la sesión. El aviso de captura
+  guardada también respeta `LC_ALL`.
 - **Cortafuegos: zona de cada interfaz de red (refs #150).** La pestaña Zonas permite ver a
   qué zona de firewalld pertenece cada interfaz y asignarle otra, solo en ejecución o
   también de forma permanente, con vista previa exacta y confirmación. La lectura y la

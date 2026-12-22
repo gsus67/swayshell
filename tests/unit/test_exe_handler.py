@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -13,6 +14,7 @@ import exe_handler
 import exe_thumbnail
 from apps import discover
 
+NOTIFY_FAILURE = exe_handler.notify_failure  # setUp replaces it in every test.
 
 class ExeHandlerTests(unittest.TestCase):
     def setUp(self):
@@ -38,7 +40,8 @@ class ExeHandlerTests(unittest.TestCase):
         target.touch()
         with patch.object(exe_handler.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run, \
                 patch("builtins.input", side_effect=AssertionError("A double click must not prompt")):
-            with patch.dict(os.environ, {"PROTONPATH": "/custom proton", "DISPLAY": ":99"}):
+            with patch.dict(os.environ, {"PROTONPATH": "/custom proton", "DISPLAY": ":99", "LANG": "es_ES.UTF-8",
+                                         "LC_MESSAGES": "en_US.UTF-8", "LC_ALL": "es_MX.UTF-8"}):
                 self.assertEqual(exe_handler.main(["open", str(target)]), 0)
         args = run.call_args.args[0]
         self.assertEqual(args[0], "/usr/bin/systemd-run")
@@ -46,6 +49,9 @@ class ExeHandlerTests(unittest.TestCase):
         self.assertIn("--expand-environment=no", args)
         self.assertIn("--setenv=PROTONPATH=/custom proton", args)
         self.assertIn("--setenv=DISPLAY=:99", args)
+        # The service that reports a failed launch needs the session's language.
+        for setting in ("LANG=es_ES.UTF-8", "LC_MESSAGES=en_US.UTF-8", "LC_ALL=es_MX.UTF-8"):
+            self.assertIn(f"--setenv={setting}", args)
         self.assertEqual(args[args.index("--") + 1:],
                          ["/usr/bin/python3", "-IB", str(MODULE / "exe_handler.py"), "launch", str(target)])
         self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
@@ -78,6 +84,27 @@ class ExeHandlerTests(unittest.TestCase):
             self.assertEqual(exe_handler.main(["open", str(target)]), 7)
         run.assert_called_once()
         self.notify.assert_called_once()
+
+    def test_handler_notification_uses_configured_language_before_locale(self):
+        english = "Could not open the file. Use an existing .exe or .msi file and check the Proton installation."
+        spanish = ("No se pudo abrir el archivo. Usa un archivo .exe o .msi que exista "
+                   "y revisa la instalación de Proton.")
+        config = self.root / "config/swayshell/config.json"
+        config.parent.mkdir(parents=True)
+        for configured, locale, body in (
+            ("es", {"LANG": "en_US.UTF-8"}, spanish),
+            ("en", {"LANG": "es_ES.UTF-8"}, english),
+            (None, {"LANG": "es_ES.UTF-8"}, spanish),
+            (None, {"LANG": "es_ES.UTF-8", "LC_MESSAGES": "en_US.UTF-8"}, english),
+            (None, {"LC_MESSAGES": "en_US.UTF-8", "LC_ALL": "es_ES.UTF-8"}, spanish),
+            (None, {}, english),
+        ):
+            with self.subTest(configured=configured, locale=locale), patch.dict(os.environ, locale), \
+                    patch.object(exe_handler, "xdg") as xdg:
+                config.write_text(json.dumps({"lang": configured} if configured else {}))
+                NOTIFY_FAILURE()
+                self.assertEqual(xdg.call_args.args[0],
+                                 ["/usr/bin/notify-send", "--", "swayshell · Proton", body])
 
     def test_launch_reuses_runner_even_if_icon_extraction_fails(self):
         target = self.root / "game.exe"

@@ -13,6 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from default_apps import XDG_MIME, config_file, existing_config, xdg, xdg_environment
 from exe_thumbnail import run_extractor, user_path
+from swayshell.config import configured_language  # default_apps adds lib/ to the path.
+from swayshell.i18n import t, using_language
 
 
 RUN_EXE = Path(__file__).resolve().with_name("run-exe.sh")
@@ -278,8 +280,10 @@ def game_entry(path):
 
 
 def notify_failure():
-    xdg(["/usr/bin/notify-send", "--", "swayshell · Proton",
-         "Could not open the file. Use an existing .exe or .msi file and check the Proton installation."], os.environ)
+    locale = os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or ""
+    with using_language(configured_language(fallback="es" if locale.startswith("es") else "en")):
+        body = t("startmenu.exe_open_failed")
+    xdg(["/usr/bin/notify-send", "--", "swayshell · Proton", body], os.environ)
 
 
 def main(args):
@@ -296,7 +300,8 @@ def main(args):
             from launch import SESSION_VARIABLES
 
             session = [f"--setenv={name}={os.environ[name]}" for name in
-                       (*SESSION_VARIABLES, "WINEPREFIX", "GAMEID", "PROTONPATH") if name in os.environ]
+                       (*SESSION_VARIABLES, "LANG", "LC_ALL", "LC_MESSAGES", "WINEPREFIX", "GAMEID", "PROTONPATH")
+                       if name in os.environ]
             # The double click authorizes this launch. Start outside the shell
             # service so its NoNewPrivileges setting is not inherited by Proton.
             result = subprocess.run(  # noqa: S603 - fixed executable, no shell; path follows --
