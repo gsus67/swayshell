@@ -610,6 +610,8 @@
   "install.dry_unit_kept": "Se conservaría {unit}: tiene cambios tuyos o es un enlace, y el enlace {app} no apunta a este repositorio.",
   "install.unit_kept": "Se conserva {unit}: tiene cambios tuyos o es un enlace, y el enlace {app} no apunta a este repositorio.",
   "install.dry_unit_backup": "{unit} tiene cambios tuyos o es un enlace: antes de quitarla se guardaría una copia.",
+  "install.dry_unit_backup_found": "{unit} tiene cambios tuyos o es un enlace y ya existe una copia idéntica en {path}: no se guardaría otra.",
+  "install.unit_dropins": "Aviso: la desinstalación no quita los ajustes adicionales de {path}. Bórralos si no los necesitas.",
   "install.dry_uninstall_foot": "Se quitarían {path}/swayshell-theme.ini y, solo si su contenido es exactamente el stub generado, foot.ini; un foot.ini con tus ajustes conserva todo salvo la línea include= del tema.",
   "install.dry_uninstall_sway": "Se revisaría {path} para quitar el autoarranque gestionado y restaurar los bloques de barra comentados por swayshell.",
   "install.dry_wait": "Se dejaría swayshell preparado para el próximo inicio de sesión en Sway.",

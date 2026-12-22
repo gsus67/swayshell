@@ -378,7 +378,8 @@ para actualizar los enlaces, recargar las unidades y reiniciar el servicio.
   y los módulos de `sway-bar`. La CLI enumera en stderr las rutas omitidas,
   incluidos los enlaces de módulos. Si el `config.json` antiguo apunta a un
   destino inexistente, corrige el enlace y vuelve a ejecutar el instalador.
-- El instalador retira `sway-bar.service`. Si detecta
+- El instalador retira `sway-bar.service`. Si la habías editado, o es un enlace
+  roto, guarda antes una copia en `sway-bar.service.swayshell.bak`. Si detecta
   `sway-bar.service.d/`, avisa y conserva los archivos. Revisa qué ajustes
   necesitas trasladar con `systemctl --user edit swayshell.service`.
 - El cambio de destino IPC de `swaybar` a `swayshell` es incompatible.
@@ -421,7 +422,10 @@ otro sitio, las conserva sin deshabilitarlas ni detenerlas y lo avisa. Si no
 puede deshabilitar una unidad, se detiene con un error, salvo que sea un enlace
 roto o una unidad enmascarada con un enlace; al reintentarlo no repite una copia
 idéntica. La previsualización indica las unidades que quitaría, las que
-conservaría y las copias que guardaría.
+conservaría, las copias que guardaría y, si ya existe una idéntica, su ruta.
+Los ajustes adicionales de `swayshell.service.d/` o
+`swayshell-polkit.service.d/` (los que crea `systemctl --user edit`) no se
+borran: si quitas la unidad, la desinstalación avisa de su ruta.
 Las directivas se restauran incluso si ya retiraste el bloque de autoarranque.
 Si el archivo de Sway sigue tal como quedó tras instalar,
 recupera los bytes originales. Para aplicar la restauración en una sesión

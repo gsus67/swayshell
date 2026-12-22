@@ -16,7 +16,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   retirar el repositorio del que dependen, y la reinstalación se detenía por una unidad sin
   gestionar. Si el enlace `app` no es el de este repositorio, las que no reconoce se
   conservan con un aviso, y reintentar no repite copias idénticas. La previsualización
-  indica las unidades que quitaría, las que conservaría y las copias que haría.
+  indica las unidades que quitaría, las que conservaría, las copias que haría y las
+  idénticas que ya existen. Los ajustes de `swayshell.service.d/` y
+  `swayshell-polkit.service.d/` se conservan y se avisa de su ruta. Al instalar, de un
+  enlace roto `sway-bar.service` también se guarda una copia antes de retirarlo.
 - **Seguridad: accesibilidad y pulido de las ventanas de SELinux y cortafuegos (refs #150).**
   Las opciones elegidas, los botones repetidos, los campos no válidos (que ahora explican el
   motivo) y los grupos de opciones tienen nombre o estado accesible, y los títulos son

@@ -598,6 +598,7 @@ class InstallTests(unittest.TestCase):
         self.unit_dir.mkdir(parents=True)
         old = self.unit_dir / "sway-bar.service"
         old.symlink_to("missing")
+        backup = old.with_name(old.name + ".swayshell.bak")
         links = []
         for suffix in ("wants", "requires"):
             directory = self.unit_dir / f"sway-session.target.{suffix}"
@@ -613,6 +614,24 @@ class InstallTests(unittest.TestCase):
                 self.assertFalse(link.is_symlink())
         calls = self.log.read_text().splitlines()
         self.assertEqual(calls.count("--user disable --now sway-bar.service"), 1)
+        self.assertTrue(backup.is_symlink())
+        self.assertEqual(os.readlink(backup), "missing")
+
+    def test_install_copies_a_broken_legacy_link_before_disabling_removes_it(self):
+        self.unit_dir.mkdir(parents=True)
+        old = self.unit_dir / "sway-bar.service"
+        old.symlink_to("missing")
+        # systemd also removes a linked unit when disabling it.
+        self.fake_disable('[ "$4" != sway-bar.service ] || '
+                          'rm -f -- "$XDG_CONFIG_HOME/systemd/user/$4"')
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        backup = old.with_name(old.name + ".swayshell.bak")
+        self.assertFalse(old.is_symlink())
+        self.assertTrue(backup.is_symlink())
+        self.assertEqual(os.readlink(backup), "missing")
+        self.assertTrue(self.said("install.unit_backup", result.stderr, unit=old, path=backup),
+                        result.stderr)
 
     def test_install_removes_orphan_links_and_preserves_foreign_legacy_unit(self):
         self.unit_dir.mkdir(parents=True)
@@ -865,6 +884,61 @@ class InstallTests(unittest.TestCase):
                 self.assertTrue(self.said("install.dry_unit_backup", result.stdout, unit=unit), result.stdout)
                 self.assertTrue(unit.is_symlink())
                 self.assertEqual(list(self.unit_dir.glob("*.bak*")), [])
+
+    def test_uninstall_dry_run_names_the_identical_copy_that_already_exists(self):
+        self.write_sway_config(b"# Sway config\n")
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name in ("swayshell-polkit.service", "swayshell.service"):
+            unit = self.unit_dir / name
+            content = (ROOT / "systemd" / name).read_bytes() + b"Environment=MINE=1\n"
+            for linked in (False, True):
+                # The first name the backup would take, and a later one next to a different copy.
+                for suffix in ("", ".AbCd1234"):
+                    with self.subTest(unit=name, linked=linked, suffix=suffix):
+                        first = unit.with_name(name + ".swayshell.bak")
+                        copy = unit.with_name(first.name + suffix)
+                        if suffix:
+                            first.write_bytes(b"something else\n")
+                        unit.unlink()
+                        if linked:
+                            target = self.home / f"mine-{name}"
+                            target.write_bytes(content)
+                            unit.symlink_to(target)
+                            copy.symlink_to(target)
+                        else:
+                            unit.write_bytes(content)
+                            copy.write_bytes(content)
+                        before = sorted(self.unit_dir.glob("*.bak*"))
+                        result = self.install("--uninstall", "--dry-run")
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertTrue(self.said("install.dry_unit_backup_found", result.stdout,
+                                                  unit=unit, path=copy), result.stdout)
+                        self.assertFalse(self.said("install.dry_unit_backup", result.stdout, unit=unit),
+                                         result.stdout)
+                        self.assertEqual(sorted(self.unit_dir.glob("*.bak*")), before)
+                        for path in before:
+                            path.unlink()
+            unit.unlink()
+            unit.write_bytes((ROOT / "systemd" / name).read_bytes())
+
+    def test_uninstall_warns_about_the_unit_settings_it_leaves_behind(self):
+        self.write_sway_config(b"# Sway config\n")
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        directories = [self.unit_dir / f"{name}.d"
+                       for name in ("swayshell-polkit.service", "swayshell.service")]
+        for directory in directories:
+            directory.mkdir()
+            (directory / "override.conf").write_bytes(b"[Service]\nEnvironment=MINE=1\n")
+        for args in (("--uninstall", "--dry-run"), ("--uninstall",)):
+            with self.subTest(args=args):
+                result = self.install(*args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                output = result.stdout if "--dry-run" in args else result.stderr
+                for directory in directories:
+                    self.assertTrue(self.said("install.unit_dropins", output, path=directory), output)
+                    self.assertTrue((directory / "override.conf").is_file())
 
     def test_uninstall_keeps_unrecognised_units_when_the_app_link_is_not_ours(self):
         self.write_sway_config(b"# Sway config\n")

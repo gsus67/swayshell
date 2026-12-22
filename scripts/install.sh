@@ -1009,18 +1009,28 @@ same_copy() {
     fi
 }
 
+existing_copy() {
+    # Print the copy of the unit at $1 that already holds what is there now; fail if none does.
+    local copy
+    for copy in "$1.swayshell.bak" "$1.swayshell.bak".*; do
+        if same_copy "$copy" "$1"; then
+            printf '%s\n' "$copy"
+            return 0
+        fi
+    done
+    return 1
+}
+
 backup_edited_unit() {
     # The unit $1 at $2 is about to be replaced or removed: keep a copy of the user's edits.
     # A link is copied as a link, so its target is neither read nor touched.
     local backup=$2.swayshell.bak copy
     edited_unit "$1" "$2" || return 0
     # A retry after a failed disable finds the copy it made before.
-    for copy in "$backup" "$backup".*; do
-        if same_copy "$copy" "$2"; then
-            message install.unit_backup "unit=$2" "path=$copy" >&2
-            return 0
-        fi
-    done
+    if copy=$(existing_copy "$2"); then
+        message install.unit_backup "unit=$2" "path=$copy" >&2
+        return 0
+    fi
     if exists "$backup"; then backup=$(mktemp -- "$backup.XXXXXXXX"); fi
     cp --remove-destination -pP -- "$2" "$backup"
     message install.unit_backup "unit=$2" "path=$backup" >&2
@@ -1036,15 +1046,27 @@ removable_unit() {
     { [[ -f $2 ]] && ! edited_unit "$1" "$2"; } || owns_link "$app" "$root"
 }
 
+warn_dropins() {
+    # Settings added with `systemctl --user edit` stay after the unit at $1 goes away.
+    if [[ -d $1.d ]]; then message install.unit_dropins "path=$1.d"; fi
+}
+
 preview_unit() {
     # What uninstalling would do with the unit $1 at $2.
+    local copy
     installed_unit "$2" || return 0
     if ! removable_unit "$1" "$2"; then
         message install.dry_unit_kept "unit=$2" "app=$app"
         return
     fi
     message install.dry_uninstall_unit "unit=$2"
-    if edited_unit "$1" "$2"; then message install.dry_unit_backup "unit=$2"; fi
+    warn_dropins "$2"
+    edited_unit "$1" "$2" || return 0
+    if copy=$(existing_copy "$2"); then
+        message install.dry_unit_backup_found "unit=$2" "path=$copy"
+    else
+        message install.dry_unit_backup "unit=$2"
+    fi
 }
 
 disable_unit() {
@@ -1067,6 +1089,7 @@ remove_unit() {
         if [[ -L $link && ! -e $link ]]; then rm -f -- "$link"; fi
     done
     systemctl --user daemon-reload
+    warn_dropins "$2" >&2
 }
 
 ensure_directory() {
@@ -1318,6 +1341,9 @@ if owns_unit "$old_path" || [[ -L $old_path && ! -e $old_path ]]; then
     for link in "$old_path" "${legacy_links[@]}"; do
         if [[ -L $link && ! -e $link ]]; then broken=true; fi
     done
+    # An older installer wrote it and the user may have edited or linked it since: keep a copy.
+    # It goes first, because disabling a linked unit also removes its link.
+    backup_edited_unit "$unit" "$old_path"
     if ! systemctl --user disable --now "$legacy_unit"; then
         if ! $broken; then fail install.disable_failed "unit=$legacy_unit"; fi
         if systemctl --user is-active --quiet "$legacy_unit"; then
@@ -1325,8 +1351,6 @@ if owns_unit "$old_path" || [[ -L $old_path && ! -e $old_path ]]; then
         fi
         if (( ${#legacy_links[@]} )); then rm -f -- "${legacy_links[@]}"; fi
     fi
-    # An older installer wrote it and the user may have edited it since: keep a copy.
-    if [[ -f $old_path && ! -L $old_path ]]; then backup_edited_unit "$unit" "$old_path"; fi
     rm -f -- "$old_path"
     message install.legacy_removed "unit=$legacy_unit" >&2
 elif exists "$old_path"; then
