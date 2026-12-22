@@ -266,6 +266,12 @@ class SystemCleanupTests(unittest.TestCase):
                 self.assertFalse(cleanup.confirmed())
             with patch("builtins.input", return_value="sí"):
                 self.assertTrue(cleanup.confirmed())
+            # What was typed before the question is dropped before reading the answer.
+            steps = []
+            with patch.object(cleanup, "discard_typed_input", side_effect=lambda: steps.append("discard")), \
+                    patch("builtins.input", side_effect=lambda _prompt: steps.append("ask") or "n"):
+                self.assertFalse(cleanup.confirmed())
+            self.assertEqual(steps, ["discard", "ask"])
 
 
 if __name__ == "__main__":

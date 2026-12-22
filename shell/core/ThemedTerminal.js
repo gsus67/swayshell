@@ -117,5 +117,9 @@ function maintenance(action, theme, i18n) {
     if (!Object.prototype.hasOwnProperty.call(maintenanceTitles, action))
         return [];
     const title = maintenanceTitles[action].map(key => i18n.t(key)).join(" · ");
-    return command("swayshell-maintenance-" + action, title, theme);
+    const args = command("swayshell-maintenance-" + action, title, theme);
+    // The AUR recipe is reviewed by scrolling back: it must not depend on the history kept by foot.ini.
+    if (action === "install-aur")
+        args.push("-o", "scrollback.lines=10000");
+    return args;
 }

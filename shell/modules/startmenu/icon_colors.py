@@ -1,12 +1,19 @@
 """Classify bounded favicon pixels and SVG paints without image dependencies."""
 
+from itertools import islice
 import re
 import struct
 from xml.etree import ElementTree
+from xml.parsers import expat
 import zlib
 
 
 MAX_EDGE = 512
+MAX_ICO_IMAGES = 32
+# What bounds the cost of validating and classifying an ICO: several entries may name the same few bytes,
+# so the pixels of every entry add up. Room for each size up to 256 px in three color depths, or for two
+# images of 512 px.
+MAX_ICO_PIXELS = 2 * MAX_EDGE * MAX_EDGE
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
 PNG_DEPTHS = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
@@ -35,8 +42,6 @@ def _scanline(raw, previous, step, filter_type):
     row = bytearray(raw)
     if filter_type == 0:
         return row
-    if filter_type > 4:
-        raise ValueError("invalid PNG filter")
     for index in range(len(row)):
         left = row[index - step] if index >= step else 0
         above = previous[index]
@@ -68,6 +73,8 @@ def _samples(row, depth):
 def _png_row_pixels(row, width, depth, kind, palette, transparent):
     values = _samples(row, depth)
     scale = (1 << depth) - 1
+    # Color and alpha are seen in 8 bits, rounded as Qt does: a 16-bit alpha of 128 or less is nothing.
+    half = scale // 2
     for _ in range(width):
         sample = tuple(next(values) for _ in range(PNG_CHANNELS[kind]))
         if kind == 3:
@@ -75,39 +82,70 @@ def _png_row_pixels(row, width, depth, kind, palette, transparent):
             if index >= len(transparent) or transparent[index]:
                 yield palette[index]
             continue
-        if (kind in (4, 6) and sample[-1] == 0) or sample == transparent:
+        if (kind in (4, 6) and (sample[-1] * 255 + half) // scale == 0) or sample == transparent:
             continue
         rgb = sample[:1] * 3 if kind in (0, 4) else sample[:3]
-        if rgb[0] != rgb[1] or rgb[0] != rgb[2]:
-            yield rgb
-            continue
-        yield tuple(value * 255 // scale for value in rgb)
+        yield tuple((value * 255 + half) // scale for value in rgb)
 
 
-def _png_pixels(data):
+def _png_image(data, check_indices=True):
+    """What a PNG needs to be drawn; raises unless it is whole, from IHDR to IEND, and undamaged."""
     width, height, depth, kind, compression, filtering, interlace = struct.unpack_from(">IIBBBBB", data, 16)
-    if (not 0 < width <= MAX_EDGE or not 0 < height <= MAX_EDGE
+    if (data[8:16] != b"\0\0\0\x0dIHDR" or not 0 < width <= MAX_EDGE or not 0 < height <= MAX_EDGE
             or depth not in PNG_DEPTHS.get(kind, ()) or compression or filtering or interlace not in (0, 1)):
         raise ValueError("unsupported PNG header")
-    palette = ()
-    transparent = ()
+    palette = None
+    transparent = None
     compressed = bytearray()
-    offset = 33
-    while offset + 12 <= len(data):
+    previous = b""
+    has_data = False
+    offset = 8
+    # The first chunk has been checked above to be the header.
+    while True:
+        if offset + 12 > len(data):
+            raise ValueError("PNG without IEND")
         length, tag = struct.unpack_from(">I4s", data, offset)
         end = offset + 8 + length
-        if end + 4 > len(data):
-            raise ValueError("incomplete PNG chunk")
+        if end + 4 > len(data) or zlib.crc32(data[offset + 4:end]) != struct.unpack_from(">I", data, end)[0]:
+            raise ValueError("damaged PNG chunk")
         chunk = data[offset + 8:end]
+        # What is refused below is not an icon: it breaks the PNG specification, although Qt draws some of it,
+        # or, only for a 16-bit color image with transparency, it is valid but Qt draws it corrupted.
         if tag == b"PLTE":
+            if palette is not None or has_data or not 0 < len(chunk) <= 3 * 256:
+                raise ValueError("invalid PNG palette")
             palette = tuple(struct.iter_unpack("BBB", chunk))
         elif tag == b"tRNS":
-            transparent = chunk if kind == 3 else tuple(value for value, in struct.iter_unpack(">H", chunk))
+            # As in Qt, only the first usable one before the image data counts; any other is ignored, as is
+            # one in an image with an alpha channel.
+            if transparent is None and not has_data:
+                if kind == 3 and palette is not None and 0 < len(chunk) <= len(palette):
+                    transparent = chunk
+                elif kind in (0, 2) and len(chunk) == 2 * PNG_CHANNELS[kind]:
+                    transparent = struct.unpack(f">{PNG_CHANNELS[kind]}H", chunk)
+                    if kind == 2:
+                        # Qt draws a 16-bit color image with transparency corrupted, and in an 8-bit
+                        # one compares only the low byte of each sample.
+                        if depth == 16:
+                            raise ValueError("16-bit color PNG with transparency")
+                        transparent = tuple(value & 0xff for value in transparent)
         elif tag == b"IDAT":
+            if has_data and previous != b"IDAT":
+                raise ValueError("split PNG image data")
+            has_data = True
             compressed.extend(chunk)
         elif tag == b"IEND":
             break
+        # A lowercase first letter marks the chunks a reader may skip, and the third one is reserved as
+        # uppercase; the header comes only once.
+        elif offset != 8 and not (tag.isalpha() and tag[:1].islower() and tag[2:3].isupper()):
+            raise ValueError("unknown critical or misnamed PNG chunk")
+        previous = tag
         offset = end + 4
+    palette = palette or ()
+    transparent = transparent or ()
+    if kind == 3 and not 0 < len(palette) <= 1 << depth:
+        raise ValueError("invalid PNG palette")
 
     bits = PNG_CHANNELS[kind] * depth
     step = (bits + 7) // 8
@@ -119,8 +157,26 @@ def _png_pixels(data):
     expected = sum(rows * (stride + 1) for _, rows, stride in passes)
     inflater = zlib.decompressobj()
     inflated = inflater.decompress(compressed, expected + 1)
+    # Stricter than Qt on purpose: rows to spare, like the indices outside the palette refused below, make
+    # an image that is not an icon.
     if len(inflated) != expected or not inflater.eof:
         raise ValueError("invalid PNG image data")
+    offset = 0
+    for _, rows, stride in passes:
+        end = offset + rows * (stride + 1)
+        # Each row starts with the number of its filter.
+        if max(inflated[offset:end:stride + 1]) > 4:
+            raise ValueError("invalid PNG filter")
+        offset = end
+    # Only a palette shorter than its depth allows can be overrun, and the indices are behind the filters.
+    if check_indices and kind == 3 and len(palette) < 1 << depth:
+        for columns, row in _png_rows(step, passes, inflated):
+            _check_indices(row, depth, columns, len(palette))
+    return depth, kind, step, palette, transparent, passes, inflated
+
+
+def _png_rows(step, passes, inflated):
+    """Every row of the image data with its filter undone, after the number of pixels it holds."""
     offset = 0
     for columns, rows, stride in passes:
         previous = bytes(stride)
@@ -128,25 +184,85 @@ def _png_pixels(data):
             end = offset + stride + 1
             previous = _scanline(inflated[offset + 1:end], previous, step, inflated[offset])
             offset = end
-            yield from _png_row_pixels(previous, columns, depth, kind, palette, transparent)
+            yield columns, previous
 
 
-def _dib_pixels(data, width, height):
+def _check_indices(row, depth, width, colors):
+    """Raises unless the pixels of a row, without its padding, are all inside the palette."""
+    if max(islice(_samples(row, depth), width)) >= colors:
+        raise ValueError("palette index out of range")
+
+
+def whole_png(data):
+    try:
+        _png_image(data)
+    except (ValueError, struct.error, zlib.error):
+        return False
+    return True
+
+
+def _dib_layout(data, width, height, compressions=(0,), check_indices=True):
+    """Offsets inside the bitmap of an ICO image; raises unless its header is sound and its pixels are there."""
     header, dib_width, dib_height, planes, depth, compression = struct.unpack_from("<IiiHHI", data)
     if (not 40 <= header <= len(data) or dib_width != width or abs(dib_height) not in (height, 2 * height)
-            or planes != 1 or compression != 0 or depth not in (1, 4, 8, 16, 24, 32)):
+            or planes != 1 or compression not in compressions or depth not in (1, 4, 8, 16, 24, 32)
+            or (compression == 3 and depth not in (16, 32))):
         raise ValueError("unsupported ICO bitmap")
-    colors = struct.unpack_from("<I", data, 32)[0] if depth <= 8 else 0
+    colors = 0
     if depth <= 8:
-        colors = colors or (1 << depth)
+        colors = struct.unpack_from("<I", data, 32)[0] or (1 << depth)
         if colors > 1 << depth:
             raise ValueError("invalid ICO palette")
-    palette_end = header + colors * 4
+    # A 40-byte header with channel masks (compression 3) keeps them right after it.
+    palette_end = header + colors * 4 + (12 if compression == 3 and header == 40 else 0)
     stride = ((width * depth + 31) // 32) * 4
-    mask_stride = ((width + 31) // 32) * 4
     pixel_end = palette_end + stride * height
     if pixel_end > len(data):
         raise ValueError("incomplete ICO bitmap")
+    if check_indices and depth <= 8 and colors < 1 << depth:
+        for start in range(palette_end, pixel_end, stride):
+            _check_indices(data[start:start + stride], depth, width, colors)
+    return header, depth, palette_end, stride, pixel_end
+
+
+def whole_ico(data):
+    """Whether the ICO directory names at least one image and every one of them is complete and drawable."""
+    count = int.from_bytes(data[4:6], "little")
+    end = 6 + 16 * count
+    if not 0 < count <= MAX_ICO_IMAGES or end > len(data):
+        return False
+    pixels = 0
+    try:
+        for width, height, size, offset in struct.iter_unpack("<BB6xII", data[6:end]):
+            if offset < end or offset + size > len(data):
+                return False
+            frame = data[offset:offset + size]
+            png = frame.startswith(PNG_SIGNATURE)
+            # A PNG is as large as its own header says, whatever the directory says.
+            width, height = struct.unpack_from(">II", frame, 16) if png else (width or 256, height or 256)
+            pixels += width * height
+            if pixels > MAX_ICO_PIXELS:
+                return False
+            if png:
+                _png_image(frame)
+            else:
+                _dib_layout(frame, width, height, compressions=(0, 3))
+    except (ValueError, struct.error, zlib.error):
+        return False
+    return True
+
+
+def _png_pixels(data):
+    # Only accepted images are classified: their indices are not checked a second time, and one outside
+    # the palette would still raise while the pixels are read.
+    depth, kind, step, palette, transparent, passes, inflated = _png_image(data, check_indices=False)
+    for columns, row in _png_rows(step, passes, inflated):
+        yield from _png_row_pixels(row, columns, depth, kind, palette, transparent)
+
+
+def _dib_pixels(data, width, height):
+    header, depth, palette_end, stride, pixel_end = _dib_layout(data, width, height, check_indices=False)
+    mask_stride = ((width + 31) // 32) * 4
     palette = tuple((r, g, b) for b, g, r, _ in struct.iter_unpack("BBBB", data[header:palette_end]))
     alpha = depth == 32 and any(data[palette_end + 3:pixel_end:4])
     mask = not alpha and len(data) >= pixel_end + mask_stride * height
@@ -173,7 +289,7 @@ def _dib_pixels(data, width, height):
 def _ico_tone(data):
     count = struct.unpack_from("<H", data, 4)[0]
     directory_end = 6 + 16 * count
-    if not 0 < count <= 32 or directory_end > len(data):
+    if not 0 < count <= MAX_ICO_IMAGES or directory_end > len(data):
         return "color"
     tones = set()
     for index in range(count):
@@ -208,10 +324,17 @@ def _svg_rgb(paint):
     raise ValueError("unsupported SVG paint")
 
 
+def _refuse_doctype(*_declaration):
+    raise ValueError("SVG with a DOCTYPE")
+
+
 def _svg_pixels(data):
-    # webicons validates and size-bounds fetched, bundled and cached SVGs before they are classified. The byte
-    # search in classify_icon only matches ASCII-compatible encodings, so it does not replace that validation.
-    root = ElementTree.fromstring(data)  # noqa: S314 - webicons refuses any DOCTYPE in fetched, bundled and cached icons; bundle-icons also reads local repository files
+    # The caller has bounded the input size. Expat reads the encoding here as ElementTree does (UTF-16
+    # too), so a DOCTYPE cannot hide in it, and entities can only be declared inside one.
+    checker = expat.ParserCreate()
+    checker.StartDoctypeDeclHandler = _refuse_doctype
+    checker.Parse(data, True)
+    root = ElementTree.fromstring(data)  # noqa: S314 - expat has just refused any DOCTYPE, so no entity is declared
     if any(element.tag.rsplit("}", 1)[-1].lower() in SVG_COMPLEX for element in root.iter()):
         raise ValueError("unsupported SVG element")
     stack = [(root, "black", "none", "black")]
@@ -245,8 +368,10 @@ def classify_icon(extension, data):
             return _tone(_png_pixels(data))
         if extension == ".ico":
             return _ico_tone(data)
-        if extension == ".svg" and not re.search(br"<!\s*(?:doctype|entity)\b", data, re.I):
+        if extension == ".svg":
             return _tone(_svg_pixels(data))
-    except (ElementTree.ParseError, IndexError, RuntimeError, ValueError, struct.error, zlib.error):
+    # LookupError covers IndexError and an XML declaration naming an unknown encoding.
+    except (ElementTree.ParseError, expat.ExpatError, LookupError, RuntimeError, ValueError,
+            struct.error, zlib.error):
         pass
     return "color"

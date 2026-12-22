@@ -783,7 +783,7 @@ const i18n = {t(key) {
     return messages[key];
 }};
 const theme = {fontFamily: 'DejaVu Sans Mono', bodyFontSize: 14};
-console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, theme, i18n).slice(0, 5))));
+console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, theme, i18n))));
 """
         for lang, install, update in (("es", "Instalar", "Actualizar"), ("en", "Install", "Update")):
             with self.subTest(language=lang):
@@ -795,6 +795,8 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 for action, argv in zip(actions, json.loads(result.stdout), strict=True):
                     self.assertEqual(argv[:4], ["/usr/bin/foot", "-a", f"swayshell-maintenance-{action}", "-T"])
                     self.assertTrue(argv[4])
+                    # Reviewing an AUR recipe scrolls back, whatever history foot.ini keeps.
+                    self.assertEqual("scrollback.lines=10000" in argv, action == "install-aur")
                     if action in {"install-mise", "offer-mise"}:
                         self.assertEqual(argv[4], f"{install} · mise")
                     elif action == "update-mise":

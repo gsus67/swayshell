@@ -58,6 +58,20 @@ fedora_gpg_key() {
     return 1
 }
 
+# Keep in sync with install.sh: what was typed before a question is on screen must not answer it.
+discard_typed_input() {
+    [[ -t 0 ]] || return 0
+    local python _
+    if python=$(type -P python3); then
+        "$python" -I -B -c 'import sys, termios; termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)' \
+            2>/dev/null && return 0
+    fi
+    while read -r -t 0 2>/dev/null; do
+        read -r -n 1 -t 0.05 _ 2>/dev/null || break
+    done
+    return 0
+}
+
 install_git() {
     local sudo_bin answer repo channel key
     if ! type -P dnf >/dev/null || ! sudo_bin=$(type -P sudo); then
@@ -86,6 +100,11 @@ install_git() {
     printf '\n' >&2
     if $dry_run; then return; fi
     if ! $yes; then
+        if [[ -t 0 ]]; then
+            discard_typed_input
+        else
+            { discard_typed_input </dev/tty; } 2>/dev/null || true
+        fi
         say '¿Instalar Git desde los repositorios oficiales? [S/n] ' \
             'Install Git from the official repositories? [Y/n] ' >&2
         if [[ -t 0 ]]; then

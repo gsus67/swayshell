@@ -19,7 +19,7 @@ import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 from swayshell.config import xdg_dir
-from swayshell.i18n import t, using_language
+from swayshell.i18n import discard_typed_input, t, using_language
 
 
 DAY = 24 * 60 * 60
@@ -724,6 +724,7 @@ def report(result, failed=False):
 def confirmed():
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         return False
+    discard_typed_input()
     try:
         return input(t("cleanup.confirm") + " ").strip().casefold() in {"s", "sí", "si", "y", "yes"}
     except (EOFError, KeyboardInterrupt):

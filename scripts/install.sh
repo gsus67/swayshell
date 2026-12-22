@@ -359,6 +359,12 @@ detect_package_manager() {
 
 confirm_default_yes() {
     local answer
+    # Enter accepts, so one typed before the question is on screen must not answer it.
+    if [[ -t 0 ]]; then
+        discard_typed_input
+    else
+        { discard_typed_input </dev/tty; } 2>/dev/null || true
+    fi
     message "$@" >&2
     if [[ -t 0 ]]; then
         IFS= read -r answer || return 1
