@@ -12,6 +12,7 @@ Item {
     property double lastLaunch: 0
     // Failure backoff only; the minimum between launches is measured from lastLaunch.
     property double nextAttempt: 0
+    property int backoff: 0 // The wait that produced nextAttempt.
     property int retryDelay: 30000
     property var nvidiaCards: []
     // Declared in the module settings: nothing is executed to find out what is installed.
@@ -39,8 +40,9 @@ Item {
 
     function refresh(): void {
         generation++;
-        // A clock set back would otherwise hold queries until the old time returns.
-        if (Date.now() < lastLaunch) { lastLaunch = 0; nextAttempt = 0; }
+        // A clock change must not stretch either wait: each one counts at most from now.
+        if (Date.now() < lastLaunch) lastLaunch = Date.now();
+        nextAttempt = Math.min(nextAttempt, Date.now() + backoff);
         if (!nvidiaEnabled || startFailed || pending || process.running || Date.now() < nextAttempt) return;
         // NVIDIA queries can wake a suspended dGPU, even when sysfs is available.
         if (Date.now() - lastLaunch < Math.max(5, Model.interval(settings.interval)) * 1000) return;
@@ -75,10 +77,12 @@ Item {
         // The declaration can be withdrawn while a query is in flight.
         nvidiaCards = nvidiaEnabled && !failed && code === 0 ? Model.nvidia(output) : [];
         if (nvidiaEnabled && !nvidiaCards.length) {
-            nextAttempt = Date.now() + retryDelay;
+            backoff = retryDelay;
+            nextAttempt = Date.now() + backoff;
             retryDelay = Math.min(300000, retryDelay * 2);
         } else {
             retryDelay = 30000;
+            nextAttempt = 0;
         }
         pending = false;
         output = "";
