@@ -1098,9 +1098,10 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   El manejador está disponible para archivos compatibles, pero no aparece como
   entrada independiente en el menú de aplicaciones. Solo instala su archivo
   `.desktop`, que abre los archivos con `exe_handler.py`, del repositorio. Las
-  versiones anteriores copiaban además `run-exe.sh` como `swayshell-run-exe.sh`: desde v0.1.0-beta.1
-  hasta v0.1.26, siempre en `~/.local/share/swayshell/`, desde donde lo ejecutaba
-  el `.desktop`; desde v0.1.27, en `$XDG_DATA_HOME/swayshell/`, ya sin usarlo.
+  versiones anteriores copiaban además `run-exe.sh` como
+  `swayshell-run-exe.sh`: desde v0.1.0-beta.1 hasta v0.1.26, siempre en
+  `~/.local/share/swayshell/`, desde donde lo ejecutaba el `.desktop`; desde
+  v0.1.27, en `$XDG_DATA_HOME/swayshell/`, ya sin usarlo.
   La copia propia se borra de ambas rutas como último paso al instalar, registrar
   o quitar la asociación; si la operación falla, no se borra nada antiguo y la
   limpieza queda para la siguiente que termine bien. La excepción es quitarla
