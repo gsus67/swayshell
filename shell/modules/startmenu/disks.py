@@ -16,11 +16,13 @@ import os
 import re
 import shlex
 import socket
+import stat
 import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from swayshell import selinux as se, selinux_preflight
 from swayshell.config import xdg_dir
 from swayshell.i18n import confirm, t
 
@@ -49,6 +51,7 @@ FSTAB = Path("/etc/fstab")
 BACKUP = Path("/etc/fstab.swayshell.bak")
 STAGED = Path("/etc/fstab.swayshell.new")
 MOUNT_ROOT = Path("/mnt")
+ROOT_UID = 0
 MARKER = "# swayshell:"
 # Sin esta opción gvfs oculta el montaje fstab y no aparece en el gestor de archivos.
 GVFS_SHOW = "x-gvfs-show"
@@ -171,9 +174,40 @@ def used_mountpoints(text):
     return {fields[1] for fields in entry_fields(text) if len(fields) >= 2 and fields[1].startswith("/")}
 
 
-def is_system(row):
+def linked_root(mount_root=MOUNT_ROOT):
+    """Carpeta real de mount_root cuando esa base fija es un enlace de root (/mnt -> var/mnt).
+
+    None si no es un enlace o no es de fiar: solo se admite un salto hacia una carpeta que,
+    como las que la contienen, sea de root y nadie más pueda cambiar.
+    """
+    try:
+        link = os.lstat(mount_root)
+        if not stat.S_ISLNK(link.st_mode) or link.st_uid != ROOT_UID:
+            return None
+        real = Path(os.path.realpath(mount_root))
+        if os.path.normpath(mount_root.parent / os.readlink(mount_root)) != str(real):
+            return None
+        chain = [os.lstat(folder) for folder in (real, *real.parents)]
+    except OSError:
+        return None
+    for depth, folder in enumerate(chain):
+        # En una carpeta superior con «sticky», como /tmp, nadie puede renombrar lo ajeno.
+        sticky = depth and folder.st_mode & stat.S_ISVTX
+        if (not stat.S_ISDIR(folder.st_mode) or folder.st_uid not in (0, ROOT_UID)
+                or (folder.st_mode & 0o022 and not sticky)):
+            return None
+    return real
+
+
+def is_system(row, mount_root=MOUNT_ROOT):
     point = str(row.get("mountpoint") or "")
-    return row.get("fstype") in SYSTEM_FSTYPES or point in SYSTEM_MOUNTPOINTS or point.startswith(SYSTEM_PREFIXES)
+    if row.get("fstype") in SYSTEM_FSTYPES:
+        return True
+    real_root = linked_root(mount_root)
+    # Con /mnt enlazado, lsblk informa la ruta real (/var/mnt/<nombre>): no es del sistema.
+    if real_root and point.startswith(f"{real_root}/"):
+        return False
+    return point in SYSTEM_MOUNTPOINTS or point.startswith(SYSTEM_PREFIXES)
 
 
 def parse_lsblk(payload):
@@ -287,7 +321,7 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
         return 2, None
     listing = partitions(runner) if rows is None else rows
     row = next((entry for entry in listing if entry.get("uuid") == uuid), None)
-    if row is None or is_system(row) or not valid_fstype(row.get("fstype")):
+    if row is None or is_system(row, mount_root) or not valid_fstype(row.get("fstype")):
         return 2, None
     text = read_fstab(fstab)
     if text is None:
@@ -300,7 +334,9 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
     if not valid_name(name):
         return 2, None
     point = mount_root / name
-    if point.parent != mount_root or str(point) in used_mountpoints(text):
+    # fstab puede nombrar el mismo punto por la ruta real de una base enlazada.
+    taken = {str(point), str((linked_root(mount_root) or mount_root) / name)}
+    if point.parent != mount_root or taken & used_mountpoints(text):
         return 2, None
     created = not point.exists()
     if point.is_symlink() or (not created and (not point.is_dir() or any(point.iterdir()))):
@@ -420,14 +456,21 @@ def selinux_active(enforce=SELINUX_ENFORCE):
 
 
 def icon_point(value, mount_root=MOUNT_ROOT):
-    """Directorio real <mount_root>/<nombre>, sin enlaces ni metacaracteres; None si no lo es."""
+    """Directorio real <base>/<nombre>, sin enlaces ni metacaracteres; None si no lo es.
+
+    <base> es mount_root o, si es un enlace de root, su carpeta real. Devuelve la ruta real.
+    """
     if not isinstance(value, str) or not value:
         return None
     point = Path(value)
-    if str(point) != value or point.parent != mount_root or not valid_name(point.name):
+    if str(point) != value or not valid_name(point.name):
         return None
+    real_root = linked_root(mount_root)
+    if point.parent not in (mount_root, real_root):
+        return None
+    point = (real_root or mount_root) / point.name
     try:
-        real = point.is_dir() and not point.is_symlink() and os.path.realpath(point) == value
+        real = point.is_dir() and not point.is_symlink() and os.path.realpath(point) == str(point)
     except OSError:
         return None
     return point if real else None
@@ -547,8 +590,30 @@ def rule_covers(spec, point):
     return below.startswith(prefix) or prefix.startswith(below) or ("|" in spec and point in spec)
 
 
-def local_rules(output, point):
-    """(está la regla propia, líneas que chocan) de «fcontext -l -C -n»; None si no se entiende."""
+def rule_path(point, mount_root, reader=None):
+    """Ruta con la que escribir la regla de point.
+
+    Si la política declara la carpeta real de una base enlazada equivalente a la fija,
+    semanage solo admite la regla con la fija y restorecon la aplica a la real.
+    """
+    if point.parent == mount_root:
+        return str(point)
+    try:
+        equivalences = selinux_preflight.read_file_context_rules(reader)[1]
+    except se.SelinuxError:
+        # Sin poder leerlas se usa la real: si no vale, semanage la rechaza sin cambiar nada.
+        return str(point)
+    if (str(point.parent), str(mount_root)) in equivalences:
+        return str(mount_root / point.name)
+    return str(point)
+
+
+def local_rules(output, point, *aliases):
+    """(está la regla propia, líneas que chocan) de «fcontext -l -C -n»; None si no se entiende.
+
+    aliases son otras rutas del mismo directorio: sus reglas también chocan.
+    """
+    paths = (point, *aliases)
     own, conflicts = False, []
     for line in (" ".join(raw.split()) for raw in output.splitlines()):
         if not line:
@@ -557,8 +622,8 @@ def local_rules(output, point):
             return None
         if " = " in line:
             # Equivalencia: choca si cualquiera de sus lados contiene a point o está dentro.
-            if any(side == point or side.startswith(point + "/") or point.startswith(side.rstrip("/") + "/")
-                   for side in line.split(" = ", 1)):
+            if any(side == path or side.startswith(path + "/") or path.startswith(side.rstrip("/") + "/")
+                   for side in line.split(" = ", 1) for path in paths):
                 conflicts.append(line)
             continue
         fields = line.split(" ")
@@ -567,7 +632,7 @@ def local_rules(output, point):
         spec, kind, label = fields[0], " ".join(fields[1:-1]), fields[-1].split(":")
         if spec == point + TREE and kind == "all files" and label[2:3] == [USER_TYPE]:
             own = True
-        elif rule_covers(spec, point):
+        elif any(rule_covers(spec, path) for path in paths):
             conflicts.append(line)
     return own, conflicts
 
@@ -590,13 +655,16 @@ def icons_state(value, *, mount_root=MOUNT_ROOT, enforce=SELINUX_ENFORCE, mounts
         return None
     if context(point) == USER_TYPE and not ((pending or pending_dir()) / point.name).exists():
         return None
-    return "" if stores_labels(value, mounts) else "startmenu.disks_labels_unsupported"
+    return "" if stores_labels(str(point), mounts) else "startmenu.disks_labels_unsupported"
 
 
 def repair_icons(value, *, runner, mount_root=MOUNT_ROOT, enforce=SELINUX_ENFORCE, mounts=MOUNTS,
                  semanage=SEMANAGE, restorecon=RESTORECON, context=context_type, device=device_id,
-                 pending=None):
+                 pending=None, reader=None):
     """Etiqueta un /mnt/<nombre> como user_home_t. Devuelve None si se cancela."""
+    point = icon_point(value, mount_root)
+    # Se opera sobre la ruta real: es la que figura en /proc/self/mounts.
+    value = value if point is None else str(point)
 
     def usable():
         return (icon_point(value, mount_root) is not None and selinux_active(enforce)
@@ -623,7 +691,8 @@ def repair_icons(value, *, runner, mount_root=MOUNT_ROOT, enforce=SELINUX_ENFORC
 
     if nested():
         return 2
-    spec = value + TREE
+    ruled = rule_path(point, mount_root, reader)
+    spec = ruled + TREE
     query = [SUDO, "--", semanage, "fcontext", "-l", "-C", "-n"]
     rule = [SUDO, "--", semanage, "fcontext", "-a", "-t", USER_TYPE, spec]
     relabel = [SUDO, "--", restorecon, "-R", value]
@@ -633,7 +702,8 @@ def repair_icons(value, *, runner, mount_root=MOUNT_ROOT, enforce=SELINUX_ENFORC
     # «semanage -a» modificaría sin avisar una regla previa: se consulta antes de proponer nada.
     print(t("startmenu.terminal_command", command=shlex.join(query)))
     output = query_output(query, runner)
-    found = None if output is None else local_rules(output, value)
+    aliases = {value, str(mount_root / point.name)} - {ruled}
+    found = None if output is None else local_rules(output, ruled, *aliases)
     if found is None:
         print(t("startmenu.disks_icons_query_failed"))
         return 1

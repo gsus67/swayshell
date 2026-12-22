@@ -895,10 +895,128 @@ class IconRepairTests(DisksLayout):
         self.assertEqual(self.calls, [])
         self.assertEqual(disks.icon_point(str(self.point), self.mount_root), self.point)
 
-    def test_a_symlinked_mount_root_is_rejected(self):
+    def test_a_symlinked_mount_root_not_owned_by_root_is_rejected(self):
         alias = self.directory / "alias"
         alias.symlink_to(self.mount_root, target_is_directory=True)
-        self.assertIsNone(disks.icon_point(str(alias / "datos"), alias))
+        with patch.object(disks, "ROOT_UID", os.getuid() + 1):
+            self.assertIsNone(disks.icon_point(str(alias / "datos"), alias))
+            self.assertIsNone(disks.icon_point(str(self.point), alias))
+
+    def link_mount_root(self):
+        """Deja mount_root como enlace (como /mnt -> var/mnt) con el disco en la ruta real."""
+        real = self.directory / "var_mnt"
+        self.mount_root.rename(real)
+        self.mount_root.symlink_to(real.name, target_is_directory=True)
+        self.enterContext(patch.object(disks, "ROOT_UID", os.getuid()))
+        self.real_point = real / "datos"
+        self.mounts.write_text(f"/dev/sda1 {self.real_point} ext4 rw,seclabel 0 0\n")
+        self.equivalences = ""
+        return real
+
+    def policy_file(self, path):
+        if path.endswith(".subs_dist"):
+            return self.equivalences
+        raise FileNotFoundError(path)
+
+    def linked_repair(self, value):
+        selinux = {**self.selinux(), "reader": self.policy_file}
+        with patch("builtins.input", return_value="y"), patch("sys.stdout", new_callable=io.StringIO) as out:
+            code = disks.run(disks.REPAIR_ICONS, str(value), 1000, 1000, mount_root=self.mount_root,
+                             runner=self.runner, selinux=selinux)
+        return code, out.getvalue()
+
+    def linked_commands(self, ruled):
+        return [self.query(), self.command("fcontext", "-a", "-t", "user_home_t", f"{ruled}(/.*)?"),
+                self.command("-R", str(self.real_point))]
+
+    def test_a_mount_root_linked_by_root_is_accepted_with_its_real_path(self):
+        self.link_mount_root()
+        options = {key: value for key, value in self.selinux().items() if key not in ("restorecon", "device")}
+        self.assertEqual(disks.icons_state(str(self.real_point), mount_root=self.mount_root, **options), "")
+        # lsblk informa la ruta real; la escrita con la base fija lleva al mismo sitio.
+        for value in (self.real_point, self.point):
+            with self.subTest(value=value):
+                self.assertEqual(disks.icon_point(str(value), self.mount_root), self.real_point)
+                self.calls, self.label = [], "unlabeled_t"
+                self.assertEqual(self.linked_repair(value)[0], 0)
+                self.assertEqual(self.calls, self.linked_commands(self.real_point))
+
+    def test_the_rule_uses_the_fixed_base_when_selinux_declares_the_equivalence(self):
+        real = self.link_mount_root()
+        self.equivalences = f"# comentario\n/var/home /home\n{real} {self.mount_root}\n"
+        self.assertEqual(self.linked_repair(self.real_point)[0], 0)
+        self.assertEqual(self.calls, self.linked_commands(self.point))
+
+    def test_unreadable_equivalences_leave_the_real_path(self):
+        self.link_mount_root()
+        self.equivalences = "una-sola-columna\n"
+        self.assertEqual(self.linked_repair(self.real_point)[0], 0)
+        self.assertEqual(self.calls, self.linked_commands(self.real_point))
+
+    def test_local_rules_under_either_spelling_of_a_linked_base_stop_the_repair(self):
+        real = self.link_mount_root()
+        for equivalent in (False, True):
+            self.equivalences = f"{real} {self.mount_root}\n" if equivalent else ""
+            for line in (self.local_rule(f"{self.point}/web(/.*)?"),
+                         self.local_rule(f"{self.real_point}/web(/.*)?"),
+                         f"{self.mount_root} = /home\n", f"{real} = /home\n"):
+                with self.subTest(equivalent=equivalent, line=line):
+                    self.local, self.calls = line, []
+                    self.assertEqual(self.linked_repair(self.real_point)[0], 1)
+                    self.assertEqual(self.calls, [self.query()])
+
+    def test_links_inside_a_linked_mount_root_are_still_rejected(self):
+        real = self.link_mount_root()
+        elsewhere = self.directory / "otro"
+        elsewhere.mkdir()
+        (real / "enlace").symlink_to(self.real_point, target_is_directory=True)
+        (real / "fuera").symlink_to(elsewhere, target_is_directory=True)
+        (self.real_point / "sub").mkdir()
+        alias = self.directory / "alias"
+        alias.symlink_to(real, target_is_directory=True)
+        for value in (real / "enlace", self.mount_root / "enlace", real / "fuera", self.mount_root / "fuera",
+                      real / "datos" / "sub", alias / "datos", elsewhere, real):
+            with self.subTest(value=value):
+                self.mounts.write_text(f"/dev/sda1 {value} ext4 rw,seclabel 0 0\n")
+                self.assertIsNone(disks.icon_point(str(value), self.mount_root))
+                self.assertEqual(self.linked_repair(value)[0], 2)
+        self.assertEqual(self.calls, [])
+
+    def test_an_untrusted_linked_base_is_rejected(self):
+        real = self.link_mount_root()
+        value = str(self.real_point)
+        with patch.object(disks, "ROOT_UID", os.getuid() + 1):
+            self.assertIsNone(disks.icon_point(value, self.mount_root))
+        for folder in (real, self.directory):
+            with self.subTest(writable=folder):
+                mode = folder.stat().st_mode
+                folder.chmod(0o777)
+                self.assertIsNone(disks.icon_point(value, self.mount_root))
+                folder.chmod(mode)
+        # Un enlace intermedio podría reapuntarse: solo se admite un salto a una carpeta real.
+        middle = self.directory / "medio"
+        middle.symlink_to(real, target_is_directory=True)
+        self.mount_root.unlink()
+        self.mount_root.symlink_to(middle, target_is_directory=True)
+        self.assertIsNone(disks.icon_point(value, self.mount_root))
+        self.assertIsNone(disks.icon_point(str(self.point), self.mount_root))
+
+    def test_a_disk_under_a_linked_mount_root_is_not_a_system_partition(self):
+        real = self.link_mount_root()
+        row = self.row(mountpoint=str(self.real_point))
+        with patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)):
+            self.assertFalse(disks.is_system(row, self.mount_root))
+            for other in (self.row(mountpoint=str(self.directory / "otro")), self.row(mountpoint=f"{real}x/a"),
+                          self.row(fstype="swap", mountpoint=str(self.real_point))):
+                self.assertTrue(disks.is_system(other, self.mount_root))
+
+    def test_mount_at_boot_sees_the_real_path_of_a_linked_base_as_used(self):
+        real = self.link_mount_root()
+        self.fstab.write_text(f"UUID=FFFF-0000 {real / 'DATOS'} ext4 defaults 0 0\n")
+        runner = FakeRunner()
+        self.assertEqual(disks.run(disks.MOUNT_AT_BOOT, "1234-ABCD", 1000, 1000,
+                                   rows=[self.row()], runner=runner, **self.paths()), 2)
+        self.assertEqual(runner.calls, [])
 
     def test_repair_queries_local_rules_then_shows_and_runs_the_two_sudo_commands(self):
         code, out = self.repair()
