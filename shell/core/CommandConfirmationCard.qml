@@ -68,6 +68,8 @@ SecurityCard {
         font.family: Theme.fontFamily
         font.pixelSize: Theme.labelFontSize
         font.bold: true
+        Accessible.role: Accessible.Heading
+        Accessible.name: text
     }
 
     component PreviewText: Rectangle {
@@ -113,7 +115,7 @@ SecurityCard {
             width: Math.min(parent.width / 3, 140)
             text: field.name
             textFormat: Text.PlainText
-            elide: Text.ElideRight
+            wrapMode: Text.Wrap
             color: Theme.muted
             font.family: Theme.fontFamily
             font.pixelSize: Theme.labelFontSize

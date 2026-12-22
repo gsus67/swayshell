@@ -42,6 +42,8 @@ SecurityCard {
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.bodyFontSize
                 font.bold: true
+                Accessible.role: Accessible.Heading
+                Accessible.name: text
             }
         }
 

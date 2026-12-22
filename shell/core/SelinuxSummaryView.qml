@@ -125,7 +125,9 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 text: I18n.t("selinux.title")
                 textFormat: Text.PlainText
-                elide: Text.ElideRight
+                wrapMode: Text.Wrap
+                Accessible.role: Accessible.Heading
+                Accessible.name: text
                 color: Theme.text
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.bodyFontSize + 5
@@ -302,10 +304,12 @@ Item {
                     visible: view.mode !== "" && view.mode !== "disabled" && view.selinux.policy !== ""
                     text: I18n.t("selinux.policy", {policy: view.selinux ? view.selinux.policy : ""})
                     textFormat: Text.PlainText
-                    elide: Text.ElideRight
+                    wrapMode: Text.Wrap
                     color: Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.labelFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
                 }
 
                 Text {
@@ -316,10 +320,12 @@ Item {
                         mode: view.selinux && view.selinux.configMode !== ""
                             ? I18n.t("selinux.mode_" + view.selinux.configMode) : ""})
                     textFormat: Text.PlainText
-                    elide: Text.ElideRight
+                    wrapMode: Text.Wrap
                     color: Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.labelFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
                 }
 
                 Text {

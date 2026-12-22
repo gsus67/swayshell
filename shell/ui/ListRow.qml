@@ -7,6 +7,8 @@ Item {
 
     property string label: ""
     property string detail: ""
+    // What the row shows besides its name (a port, a state), for a screen reader.
+    property string accessibleDescription: ""
     property string icon: ""
     property url iconSource: ""
     property string iconTone: ""
@@ -46,6 +48,7 @@ Item {
     Accessible.checkable: switchVisible
     Accessible.checked: switchChecked
     Accessible.name: label
+    Accessible.description: accessibleDescription
     Accessible.onPressAction: if (switchInteractive) switchRequested()
     Keys.onSpacePressed: event => {
         if (switchInteractive && !event.isAutoRepeat) switchRequested();

@@ -241,6 +241,16 @@ Para etiquetas secundarias usa `Theme.muted`, `Theme.labelFontSize` y
 en el marco del panel y `Theme.switchShape` en interruptores). Obtén los glifos mediante
 `Icons.glyph()` y muestra traducciones con `I18n.t()`.
 
+Para la accesibilidad de la ventana de Seguridad, cada control se alcanza con Tab y
+se activa con Intro o Espacio. Si el rótulo de un botón se repite, su nombre
+accesible dice sobre qué actúa (`description` en `IconButton`, con
+`accessibleNameLimit` mayor si el nombre puede ser largo). Una elección entre
+varias publica `checkable` y `checked`, porque `highlighted` solo cambia el aspecto,
+y su grupo tiene nombre. Un campo no válido explica el motivo real, y los títulos
+usan `Accessible.Heading` y no se recortan con puntos suspensivos. En Cortafuegos,
+al cerrar una confirmación el foco vuelve a quien la pidió o, si ese control ya no
+está, a **Recargar**.
+
 ## Seguridad
 
 - Dependencias de los repositorios oficiales de Fedora. La barra y su servicio

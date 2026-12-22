@@ -10,6 +10,8 @@ Rectangle {
     property url iconSource: ""
     property string iconTone: ""
     property string description: ""
+    // Raised where the end of a long name is what tells two buttons apart.
+    property int accessibleNameLimit: 128
     property int labelFontSize: compact ? Theme.barFontSize : Theme.bodyFontSize
     property color contentColor: compact ? Theme.barForeground : Theme.text
     property bool highlighted: false
@@ -69,7 +71,7 @@ Rectangle {
     // labels that never were a control (they are not focusable and read as text).
     activeFocusOnTab: !staticDisplay
     Accessible.role: staticDisplay ? Accessible.StaticText : Accessible.Button
-    Accessible.name: Theme.plainText(description || label, 128)
+    Accessible.name: Theme.plainText(description || label, accessibleNameLimit)
     Accessible.checkable: checkable && !staticDisplay
     Accessible.checked: checkable && checked
     Accessible.description: interactive || staticDisplay ? "" : I18n.t("ui.control_unavailable")
