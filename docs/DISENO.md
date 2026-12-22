@@ -193,13 +193,16 @@ usuario para conservar la protección de escritura de la unidad de
 Quickshell. El instalador conserva los fondos y el listener de bloqueo
 (`swayidle` → `swayshellctl lock`) del bloque gestionado al reconstruirlo.
 
-`swayshellctl lock` y el helper del menú de inicio usan `swaylock` por defecto
-cuando está instalado. El ajuste de usuario en
+`swayshellctl lock` usa `swaylock` por defecto cuando están disponibles sus
+requisitos. Bloquear desde el menú de Inicio o el panel `power` activa el bloqueo
+nativo sin consultar `lock.backend`, con `swaylock` como respaldo. El ajuste de
+usuario en
 `$XDG_CONFIG_HOME/swayshell/config.json` es `"lock": {"backend": "swaylock"}`;
 para elegir el bloqueo nativo se usa `"lock": {"backend": "quickshell"}`.
 Solo se aceptan esos dos valores. Si falta el ajuste o el archivo es ilegible o
-inválido, se usa `swaylock`; si el ejecutable no está instalado, se intenta el
-bloqueo nativo. Un fallo al ejecutar swaylock se comunica como error.
+inválido, se usa `swaylock`; si faltan sus requisitos (`swaylock`, `pgrep`,
+`systemd-run` o el entorno de sesión), se intenta el bloqueo nativo. Un fallo al
+ejecutar swaylock se comunica como error.
 La inactividad y el apagado de pantallas siguen delegados en `swayidle`, cuyo
 listener invoca el mismo comando y respeta la selección en cada bloqueo.
 Los ejecutables se resuelven a rutas absolutas y se ejecutan con listas de
@@ -214,13 +217,15 @@ reducida y ligeramente oscurecido, y muestra la caja de contraseña con el tema
 (`Theme.panelBackground`, `Theme.surfaceGlass`, borde y tipografía) y foco solo en
 la pantalla activa. El shell conserva `NoNewPrivileges=yes`; la clave se verifica
 en un ayudante aparte de una unidad transitoria del gestor de usuario
-(`systemd-run --user --pipe --quiet --collect --wait -- <unix_chkpwd> <usuario> nullok`,
+(`systemd-run --user --pipe --quiet --collect --wait -- <unix_chkpwd> <usuario> nonull`,
 buscando `unix_chkpwd` en `/usr/bin` y `/usr/sbin`); este diseño cubre solo cuentas
-locales (`pam_unix`). `IpcHandler` expone `lock()` e `isLocked()` (activo solo
-cuando el compositor confirma el bloqueo) en el destino `swayshell`. Cuando se
-usa el backend nativo, los puntos de entrada comprueban `isLocked()` tras un
-breve retardo y recurren a `swaylock` cuando el
-shell no está disponible o Sway rechaza `WlSessionLock`. Si el shell cae o se
+locales (`pam_unix`). `IpcHandler` expone `lock()` e `isLocked()` en el destino
+`swayshell`; `isLocked()` devuelve la propiedad `locked` de `WlSessionLock`, que
+el shell activa al pedir el bloqueo y vuelve a `false` si Sway lo rechaza.
+`swayshellctl lock`, cuando usa el backend nativo, comprueba `isLocked()` tras un
+breve retardo y recurre a `swaylock` si el shell no está disponible o no responde
+que está bloqueado. La propia pantalla de bloqueo recurre a `swaylock` si faltan
+las herramientas de autenticación o Sway rechaza `WlSessionLock`. Si el shell cae o se
 reinicia con la sesión bloqueada, un marcador privado en `$XDG_RUNTIME_DIR`
 asociado a la sesión activa de Sway permite al nuevo shell detectar el bloqueo y
 volver a mostrarlo automáticamente (y, si el servicio está detenido, puede

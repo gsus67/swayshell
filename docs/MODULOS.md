@@ -828,14 +828,15 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   Reiniciar (`/usr/bin/systemctl reboot`) y Apagar (`/usr/bin/systemctl poweroff`). Cerrar sesión usa
   `I3.dispatch("exit")` de Quickshell. La unidad de usuario pasa a Quickshell
   el socket de Sway como `I3SOCK`.
-- En el panel de energía, Hibernar aparece si `CanHibernate` de logind devuelve
-  `yes`; en la lista [Energía](STARTMENU.md#energía) del menú de Inicio la fila
-  permanece visible y atenuada si no lo permite. En cambio, el desplegable del
-  botón de energía de los diseños Eleven y Crystal solo muestra Hibernar si
-  `CanHibernate` devuelve `yes` y existe `/usr/bin/busctl`, y Suspender si existe
-  `/usr/bin/systemctl`. El servicio no consulta `CanHibernate` al arrancar:
-  solo al abrir el panel de energía o el menú de Inicio. Solicita
-  `Hibernate` a logind mediante `/usr/bin/busctl`. Salvo Bloquear, cada acción
+- Hibernar está disponible si `CanHibernate` de logind devuelve `yes` y existe
+  `/usr/bin/busctl`. Si no lo está, el panel de energía y el desplegable del botón
+  de energía de los diseños Eleven y Crystal ocultan la acción; en la lista
+  [Energía](STARTMENU.md#energía) del menú de Inicio la fila permanece visible y
+  atenuada. Si falta `/usr/bin/systemctl`, ese desplegable también oculta
+  Suspender, mientras que el panel y la lista la muestran desactivada. El servicio
+  no consulta `CanHibernate` al arrancar: solo al abrir el panel de energía o el
+  menú de Inicio. Solicita `Hibernate` a logind mediante `/usr/bin/busctl`. Salvo
+  Bloquear, cada acción
   exige pulsar Confirmar entre 400 ms y 5 segundos después de elegirla. Cancelar
   recibe el foco inicial. Cancelar o cerrar el panel elimina la confirmación.
 
