@@ -205,12 +205,19 @@ Item {
         const active = view.Window.activeFocusItem;
         focusWasInside = Boolean(active) && isAncestor(view, active);
         focusOrigin = focusWasInside ? active : null;
+        watchingFocus = false;
         pendingConfirmation = Object.assign({permanent: false}, action);
     }
 
     // What had the keyboard when the confirmation opened (it may be destroyed before it closes).
     property Item focusOrigin: null
     property bool focusWasInside: false
+    // What restoreFocus gave the keyboard to: the refresh after the change may still destroy it.
+    property Item focusRestored: null
+    property bool watchingFocus: false
+    readonly property Item focusedItem: view.Window.activeFocusItem
+    onFocusedItemChanged: if (watchingFocus) Qt.callLater(view.keepFocus)
+    onVisibleChanged: if (!visible) watchingFocus = false
     onConfirmingChanged: if (!confirming) Qt.callLater(view.restoreFocus)
 
     function isAncestor(ancestor: var, item: var): bool {
@@ -230,8 +237,23 @@ Item {
         const active = view.Window.activeFocusItem;
         if (active && !isAncestor(view, active) && !isAncestor(active, view))
             return;
-        const target = focusOrigin && focusOrigin.visible ? focusOrigin : reloadButton;
+        // A row already replaced by a refresh may not be destroyed yet, but it is no longer in the view.
+        const target = focusOrigin && focusOrigin.visible && isAncestor(view, focusOrigin)
+            ? focusOrigin : reloadButton;
         target.forceActiveFocus(Qt.TabFocusReason);
+        focusRestored = target;
+        watchingFocus = true;
+    }
+
+    // A refresh builds the lists again. If that takes away what restoreFocus chose, the keyboard falls
+    // back to an ancestor of this view: give it to the reload button. Anywhere else, the user moved it.
+    function keepFocus(): void {
+        const active = view.Window.activeFocusItem;
+        if (!watchingFocus || confirming || !visible || !active || active === focusRestored)
+            return;
+        watchingFocus = false;
+        if (isAncestor(active, view))
+            reloadButton.forceActiveFocus(Qt.TabFocusReason);
     }
 
     function cancelConfirmation(): void {
@@ -329,6 +351,8 @@ Item {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             spacing: Theme.menuRowSpacing / 2
+            Accessible.role: Accessible.Grouping
+            Accessible.name: Theme.plainText(policyRow.heading, 48)
 
             Repeater {
                 model: ["allow", "deny", "reject"]
@@ -560,6 +584,8 @@ Item {
                 spacing: Theme.menuRowSpacing
                 visible: Boolean(view.firewall && view.firewall.backend === "firewalld"
                     && view.pendingConfirmation && ["port", "service", "toggle", "remove"].includes(view.pendingConfirmation.kind))
+                Accessible.role: Accessible.Grouping
+                Accessible.name: I18n.t("firewall.duration")
                 Repeater {
                     model: ["firewall.until_restart", "firewall.per_rule_permanent"]
                     IconButton {
@@ -688,6 +714,8 @@ Item {
                     Flow {
                         width: parent.width
                         spacing: Theme.menuRowSpacing
+                        Accessible.role: Accessible.Grouping
+                        Accessible.name: I18n.t("firewall.zone")
 
                         Repeater {
                             model: view.firewall ? view.firewall.zones : []
@@ -887,6 +915,8 @@ Item {
                         Row {
                             width: parent.width
                             spacing: Theme.menuRowSpacing
+                            Accessible.role: Accessible.Grouping
+                            Accessible.name: I18n.t("firewall.rule_mode")
 
                             IconButton {
                                 label: I18n.t("firewall.mode_port")
@@ -934,6 +964,8 @@ Item {
                                 Row {
                                     id: protoRow
                                     spacing: Theme.menuRowSpacing / 2
+                                    Accessible.role: Accessible.Grouping
+                                    Accessible.name: I18n.t("firewall.protocol")
 
                                     Repeater {
                                         model: ["tcp", "udp"]
@@ -984,6 +1016,8 @@ Item {
                             Flow {
                                 width: parent.width
                                 spacing: Theme.menuRowSpacing
+                                Accessible.role: Accessible.Grouping
+                                Accessible.name: I18n.t("firewall.mode_service")
 
                                 Repeater {
                                     model: view.firewall ? view.firewall.commonServices : []
@@ -1037,6 +1071,8 @@ Item {
                     width: parent.width
                     spacing: Theme.menuRowSpacing
                     visible: Boolean(view.firewall && view.firewall.ruleZones && view.firewall.ruleZones.length > 1)
+                    Accessible.role: Accessible.Grouping
+                    Accessible.name: I18n.t("firewall.rule_zone")
                     Repeater {
                         model: view.firewall ? view.firewall.ruleZones || [] : []
                         IconButton {
@@ -1285,6 +1321,8 @@ Item {
                                 // Each rule has this button: its name says which one it removes.
                                 description: I18n.t("firewall.remove_named", {rule: [kindText.text, targetText.text,
                                     ruleDetail.text].filter(part => part !== "").join(" ")})
+                                // The whole rule: two long ones may differ only at the end.
+                                accessibleNameLimit: 8192
                                 labelFontSize: Theme.labelFontSize
                                 interactive: view.rulesEditable
                                 color: Theme.surfaceGlass

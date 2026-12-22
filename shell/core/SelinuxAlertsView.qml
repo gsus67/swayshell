@@ -444,6 +444,7 @@ Item {
         color: Theme.text
         font.pixelSize: Theme.bodyFontSize
         font.bold: true
+        Accessible.role: Accessible.Heading
     }
 
     // Selectable text of sealert, never rich text.
@@ -482,6 +483,8 @@ Item {
     }
 
     component ActionButton: IconButton {
+        // Their names end with the alert's title, which carries a whole path.
+        accessibleNameLimit: 8192
         labelFontSize: Theme.labelFontSize
         color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
     }
@@ -493,7 +496,6 @@ Item {
 
         Title {
             objectName: "selinuxAlertsTitle"
-            Accessible.role: Accessible.Heading
             text: view.status === "ok" ? I18n.t("selinux.alerts_title_count", {count: view.selinux.alertsTotal})
                 : I18n.t("selinux.alerts_title")
         }
@@ -753,7 +755,6 @@ Item {
 
                     Title {
                         objectName: "selinuxAlertTitle"
-                        Accessible.role: Accessible.Heading
                         text: view.titleText(alertCard.modelData)
                     }
                     Note {

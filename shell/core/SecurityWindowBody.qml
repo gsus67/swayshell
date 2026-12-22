@@ -225,11 +225,13 @@ FocusScope {
                     width: parent.width
                     text: I18n.t("security.title")
                     textFormat: Text.PlainText
-                    elide: Text.ElideRight
+                    wrapMode: Text.Wrap
                     color: Theme.text
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.bodyFontSize + 2
                     font.bold: true
+                    Accessible.role: Accessible.Heading
+                    Accessible.name: text
                 }
 
                 Repeater {
@@ -257,19 +259,21 @@ FocusScope {
                             topPadding: Theme.spacing / 2
                             text: I18n.t(entry.modelData.groupKey)
                             textFormat: Text.PlainText
-                            elide: Text.ElideRight
+                            wrapMode: Text.Wrap
                             color: Theme.muted
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.labelFontSize
                             font.bold: true
                             font.capitalization: Font.AllUppercase
+                            Accessible.role: Accessible.Heading
+                            Accessible.name: text
                         }
 
                         Rectangle {
                             id: navItem
                             objectName: "securityNav_" + entry.modelData.id
                             width: parent.width
-                            height: Math.round(Theme.rowHeight * 1.25)
+                            height: Math.max(Math.round(Theme.rowHeight * 1.25), navLabel.implicitHeight + Theme.spacing)
                             radius: Theme.controlRadius
                             color: entry.current ? Qt.alpha(Theme.accent, 0.2)
                                 : hover.hovered ? Theme.surfaceGlass : Theme.clear
@@ -319,6 +323,7 @@ FocusScope {
                             }
 
                             Text {
+                                id: navLabel
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.leftMargin: Theme.spacing
@@ -326,7 +331,7 @@ FocusScope {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: I18n.t(entry.modelData.labelKey) + rootItem.entryCount(entry.modelData.id)
                                 textFormat: Text.PlainText
-                                elide: Text.ElideRight
+                                wrapMode: Text.Wrap
                                 color: Theme.text
                                 font.family: Theme.fontFamily
                                 font.pixelSize: Theme.bodyFontSize

@@ -193,7 +193,8 @@ prueba por separado.
   reglas de puertos, se parten en líneas en vez de recortarse. Cada grupo de opciones tiene
   nombre; los botones repetidos (**Quitar** de una regla de puerto; **Detalles**,
   **Aplicar** y **Copiar** de una sugerencia) dicen sobre qué actúan. Un campo no válido
-  muestra debajo el motivo, que es también su descripción accesible.
+  muestra debajo el motivo, que es también su descripción accesible. El título y los
+  grupos de la barra lateral son también encabezados, y sus entradas se parten en líneas.
 - `shell/core/SelinuxService.qml` ejecuta `python3 core/selinux_cli.py summary` solo
   cuando se abre o se cambia a la página de SELinux (o con «Volver a leer»); nunca al
   arrancar la sesión ni al abrir otra página (regla 2). Una respuesta que no tenga

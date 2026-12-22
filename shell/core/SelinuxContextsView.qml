@@ -120,6 +120,10 @@ Item {
     readonly property bool filePathInvalid: filePath.trim() !== "" && !Contexts.validPattern(filePath.trim())
     readonly property bool fileRelabelInvalid: fileRelabel && fileRelabelPath.trim() !== ""
         && !Contexts.pathInside(fileRelabelPath.trim(), filePath.trim())
+    // The real reason: the path itself, the rule's path still missing or wrong, or one outside it.
+    readonly property string fileRelabelReason: !Contexts.validPath(fileRelabelPath.trim())
+        ? "selinux.ctx_invalid_path" : !Contexts.validPattern(filePath.trim())
+        ? "selinux.ctx_invalid_rule_first" : "selinux.ctx_invalid_inside"
     readonly property bool removeInvalid: removePattern.trim() !== "" && !removeValid
     readonly property bool relabelInvalid: relabelPath.trim() !== "" && !relabelValid
     readonly property bool portInvalid: portSpec.trim() !== "" && !Contexts.validPort(portSpec.trim())
@@ -679,7 +683,7 @@ Item {
                     placeholder: I18n.t("selinux.ctx_file_relabel_path")
                     maximumLength: 4096
                     invalid: view.fileRelabelInvalid
-                    description: invalid ? I18n.t("selinux.ctx_invalid_inside") : ""
+                    description: invalid ? I18n.t(view.fileRelabelReason) : ""
                     enabled: view.idle
                     onEdited: value => view.fileRelabelPath = value
                 }

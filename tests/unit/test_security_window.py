@@ -5423,6 +5423,132 @@ class SelinuxQmlTests(QuickshellCase):
         self.run_qml(build, "SERVICE_QML_OK", after=started_once)
 
 
+class FirewallConfirmationFocusTests(QuickshellCase):
+    """The keyboard after a confirmation of the real FirewallView, with the helper simulated."""
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar el foco de Cortafuegos")
+    def test_the_keyboard_comes_back_after_a_confirmation_and_after_the_refresh(self):
+        self.run_qml("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    FirewallService {
+        id: svc
+        property var calls: []
+        function run(args, privileged) { calls = calls.concat([args]); busy = true; return true; }
+        function previewStart() {
+            previewStarting = false;
+            previewLoading = false;
+            previewResult = {ok: true, steps: [{type: "argv", command: "pkexec " + previewArgs.join(" "),
+                details: "", copyable: true}]};
+        }
+        function answer(list) {
+            busy = false;
+            applyResponse({ok: true, rules: list.map(rule => Object.assign({}, rule))});
+        }
+        // After a removal the list is shorter, so the rows are built again.
+        function finish() { answer(rules.slice(1)); }
+        // With the same contents the view keeps its rows.
+        function finishUnchanged() { answer(rules); }
+    }
+
+    Window {
+        id: window
+        visible: true
+        width: 760
+        height: 900
+        FocusScope {
+            anchors.fill: parent
+            focus: true
+            FirewallView {
+                id: view
+                width: 720
+                firewall: svc
+            }
+            Item { id: elsewhere; objectName: "elsewhere"; activeFocusOnTab: true }
+        }
+    }
+
+    function find(item, predicate) {
+        if (!item) return null;
+        if (predicate(item)) return item;
+        for (const child of item.children || []) {
+            const found = find(child, predicate);
+            if (found) return found;
+        }
+        return null;
+    }
+    function named(name) { return find(view, item => item.objectName === name); }
+    function button(label) {
+        return find(named("firewallConfirmationButtons"), item => item.label === label);
+    }
+    function focused() { return window.activeFocusItem ? window.activeFocusItem.objectName : "none"; }
+    function remove() { named("firewallRemoveRule").forceActiveFocus(Qt.TabFocusReason); }
+    function ask() { named("firewallRemoveRule").clicked(); }
+    // As a real user: the pressed button has the keyboard, and closing the confirmation hides it.
+    function press(key) {
+        const target = button(I18n.t(key));
+        target.forceActiveFocus(Qt.TabFocusReason);
+        target.clicked();
+    }
+    function cancel() { press("common.cancel"); }
+    function confirm() { press("common.confirm"); }
+
+    property var seen: []
+    property var steps: [
+        () => {
+            svc.applyResponse({ok: true, backend: "ufw", available: true, active: true, incoming: "deny",
+                outgoing: "allow", canMutate: true, rulesLoaded: true, rules: [22, 80, 443, 8080].map(port => (
+                    {id: "ufw:" + port, kind: "port", target: port + "/tcp", protocol: "tcp", action: "allow",
+                        direction: "in", from: "Anywhere", families: "IPv4", removable: true}))});
+            view.advancedOpen = true;
+        },
+        () => remove(), () => ask(), () => cancel(),
+        () => { seen.push("canceled=" + focused()); ask(); },
+        () => confirm(),
+        () => { seen.push("confirmed=" + focused() + " calls=" + svc.calls.length); svc.finish(); },
+        () => {},
+        () => { seen.push("refreshed=" + focused()); },
+        // The same after the helper answers at once, before the keyboard was given back.
+        () => remove(), () => ask(), () => { confirm(); svc.finish(); },
+        () => {},
+        () => { seen.push("atonce=" + focused()); },
+        // The user went somewhere else before the refresh: nothing takes the keyboard back.
+        () => remove(), () => ask(), () => confirm(),
+        () => elsewhere.forceActiveFocus(Qt.TabFocusReason),
+        () => svc.finish(),
+        () => {},
+        () => { seen.push("moved=" + focused()); },
+        // Nothing was removed: the row that asked is still there and keeps the keyboard.
+        () => remove(), () => ask(), () => confirm(),
+        () => svc.finishUnchanged(),
+        () => {},
+        () => { seen.push("unchanged=" + focused()); }
+    ]
+    property int step: 0
+
+    Timer {
+        interval: 60
+        running: true
+        repeat: true
+        onTriggered: {
+            if (root.step < root.steps.length) {
+                root.steps[root.step++]();
+                return;
+            }
+            console.log("FOCUS " + root.seen.join(" | "));
+            Qt.quit();
+        }
+    }
+}
+""", "FOCUS canceled=firewallRemoveRule | confirmed=firewallRemoveRule calls=1 | "
+     "refreshed=firewallReload | atonce=firewallReload | moved=elsewhere | unchanged=firewallRemoveRule")
+
+
 class SecurityWindowSourceTests(unittest.TestCase):
     def read(self, relative):
         return (ROOT / relative).read_text(encoding="utf-8")
@@ -5937,6 +6063,43 @@ class SecurityWindowSourceTests(unittest.TestCase):
         self.assertEqual(len(uses), contexts.count("Choices {"))
         for body in uses:
             self.assertIn("Accessible.name: ", body)
+        firewall = self.read("shell/core/FirewallView.qml")
+        names = re.findall(r"Accessible\.role: Accessible\.Grouping\n +Accessible\.name: (.+)", firewall)
+        self.assertEqual(len(names), firewall.count("Accessible.role: Accessible.Grouping"))
+        for key in ("zone", "duration", "rule_mode", "protocol", "mode_service", "rule_zone"):
+            self.assertIn(f'I18n.t("firewall.{key}")', names)
+            for lang in ("es", "en"):
+                self.assertTrue(json.loads(self.read(f"i18n/{lang}.json"))[f"firewall.{key}"].strip(), (lang, key))
+        self.assertIn("Theme.plainText(policyRow.heading, 48)", names)  # incoming or outgoing
+
+    def test_the_titles_of_the_window_are_headings_and_are_not_cut(self):
+        for name, marker in (("CommandConfirmationCard.qml", "component Heading: Text"),
+                             ("MissingPackageCard.qml", "text: card.title"),
+                             ("SecurityWindowBody.qml", 'text: I18n.t("security.title")'),
+                             ("SecurityWindowBody.qml", 'objectName: "securityGroup_"'),
+                             ("SelinuxAlertsView.qml", "component Title: Note")):
+            source = self.read("shell/core/" + name)
+            start = source.index(marker)
+            block = source[start:source.index("}", start)]
+            self.assertIn("Accessible.role: Accessible.Heading", block, (name, marker))
+            self.assertNotIn("elide", block, (name, marker))
+        self.assertNotIn("elide", self.read("shell/core/SecurityWindowBody.qml"))
+
+    def test_long_names_keep_what_tells_two_buttons_apart(self):
+        self.assertIn("Theme.plainText(description || label, accessibleNameLimit)",
+                      self.read("shell/ui/IconButton.qml"))
+        self.assertIn("accessibleNameLimit: 8192", self.qml_block(
+            self.read("shell/core/FirewallView.qml"), 'objectName: "firewallRemoveRule"'))
+        self.assertIn("accessibleNameLimit: 8192", self.qml_block(
+            self.read("shell/core/SelinuxAlertsView.qml"), "component ActionButton: IconButton"))
+
+    def test_the_relabel_path_says_why_it_is_not_accepted(self):
+        contexts = self.read("shell/core/SelinuxContextsView.qml")
+        self.assertIn("description: invalid ? I18n.t(view.fileRelabelReason)", contexts)
+        for key in ("ctx_invalid_path", "ctx_invalid_rule_first", "ctx_invalid_inside"):
+            self.assertIn(f'"selinux.{key}"', contexts)
+            for lang in ("es", "en"):
+                self.assertTrue(json.loads(self.read(f"i18n/{lang}.json"))[f"selinux.{key}"].strip(), (lang, key))
 
     def test_headings_and_keyboard_scrolling_of_the_firewall(self):
         source = self.read("shell/core/FirewallView.qml")
@@ -5946,8 +6109,6 @@ class SecurityWindowSourceTests(unittest.TestCase):
         activity = self.qml_block(source, 'objectName: "firewallActivityList"', 1200)
         for part in ("activeFocusOnTab: ", "Keys.onUpPressed", "Keys.onDownPressed", "Accessible.name: "):
             self.assertIn(part, activity, part)
-        # The keyboard goes back to what asked for a confirmation, so Esc keeps working.
-        self.assertIn("function restoreFocus()", source)
         # Disabling the firewall is not offered, and no comment says it is.
         self.assertNotIn("disabling the firewall", source)
         # The names of the fields of a confirmation are never cut.
