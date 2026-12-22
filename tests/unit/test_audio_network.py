@@ -1989,6 +1989,23 @@ class NetworkRunnerTests(unittest.TestCase):
                         result = {idle, reading, errorKey, busy};
                     """), {"idle": True, "reading": "ipv4Read", "errorKey": key, "busy": False})
 
+    def test_a_hotspot_cleanup_that_runs_out_keeps_why_the_hotspot_failed(self):
+        add = (r"""startHotspot('cafe', 'password123');"""
+               r""" reply(0, "Connection 'swayshell-hotspot' (" + uuid + ") successfully added.\n");""")
+        for failure, key in [("reply(4, '');", "network.action_failed"),
+                             ("abort('network.timeout'); reply(-1, '');", "network.timeout"),
+                             ("abort('network.output_limit'); reply(-1, '');", "network.output_limit")]:
+            for limit in ("network.timeout", "network.output_limit"):
+                with self.subTest(failure=failure, limit=limit):
+                    self.assertEqual(self.scenario(self.WIFI_PROFILE + add + failure + f"""
+                        const step = task;
+                        abort('{limit}'); reply(-1, '');
+                        const after = errorKey, idle = !busy;
+                        readIpv4(uuid); reply(1, ''); reply(1, '');
+                        result = {{step, after, idle, errorKey, busy}};
+                    """), {"step": "hotspotCleanup", "after": key, "idle": True, "errorKey": key,
+                           "busy": False})
+
     def test_absence_replaces_an_action_warning_that_a_failed_read_had_kept(self):
         for code in (8, 127):
             for name, action, key in self.FAILED_GLOBAL_DNS:

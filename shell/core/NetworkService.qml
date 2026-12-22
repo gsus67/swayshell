@@ -436,7 +436,8 @@ Scope {
         output = "";
         if (isReadTask(task)) {
             replaceReadWarning(key);
-        } else {
+        } else if (!actionFailureKey) {
+            // Otherwise this step only cleans up after a failed action, whose warning stays.
             replaceWarning(key);
             actionFailureKey = errorKey;
         }

@@ -1378,7 +1378,9 @@ el IPv4 sin guardar o sin reaplicar, el de un alta Wi-Fi o el de su propio tiemp
 límite o tamaño) no lo cambia ninguna consulta posterior que falle, ya sea por un
 código de error, por el tiempo límite o por una respuesta demasiado grande, para
 que no se pierda el resultado de la acción: dura hasta el siguiente refresco o la
-siguiente acción. La ausencia, la descubra la consulta que la descubra,
+siguiente acción. Tampoco lo cambia la limpieza que sigue a un hotspot que no
+se pudo activar (el borrado de su perfil), aunque agote el tiempo límite o el
+tamaño. La ausencia, la descubra la consulta que la descubra,
 sustituye al aviso que hubiera, salvo al de que no se pudo reaplicar el IPv4 y
 al que dejó un alta Wi-Fi (por ejemplo, contraseña errónea o perfil temporal sin
 borrar); con ellos el estado sí pasa a «NetworkManager no disponible». El aviso
@@ -1479,8 +1481,14 @@ que están en uso. Las dos opciones públicas muestran solo su etiqueta.
   perfil temporal no se puede borrar, o tras conectar no se puede
   guardar, el formulario mantiene el aviso hasta que se cierra; un perfil temporal
   que no está conectado no cuenta como red guardada. Los ajustes rápidos ofrecen lo
-  mismo en su lista de redes y, fuera del formulario, muestran el mismo aviso de red
-  que el panel: no presentan una lectura fallida como un cambio de Wi-Fi fallido.
+  mismo en su lista de redes. Fuera del formulario, muestran el texto de aviso de
+  red del panel solo si NetworkManager consta como disponible y se ha leído un
+  adaptador Wi-Fi, o si el aviso lo dejó un alta Wi-Fi (ese se mantiene aunque la
+  red desaparezca). En los demás casos no muestran aviso de red: sin `nmcli` o sin
+  NetworkManager, si falla la primera lectura (o la primera tras una ausencia)
+  antes de conocer los dispositivos, y en equipos sin Wi-Fi (por ejemplo, solo
+  Ethernet); el aviso se ve entonces en el panel de red. No presentan una lectura
+  fallida como un cambio de Wi-Fi fallido.
 - **Hotspot** muestra su estado, un interruptor y «Editar ajustes». Si la radio
   ya se usa para conectarse a una red Wi-Fi, avisa de que iniciar el hotspot
   desconectará esa red. Crea el perfil en memoria `swayshell-hotspot`, con IPv4

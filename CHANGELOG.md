@@ -25,8 +25,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Wi-Fi (contraseña errónea, perfil temporal sin borrar…) se conserva incluso entonces,
   también en los ajustes rápidos. Estos muestran ahora el aviso de la red tal cual, en vez
   de decir que no se pudo cambiar el estado de Wi-Fi ante cualquier fallo, también cuando
-  solo había fallado una lectura. Si no se puede leer el punto de acceso activo para mostrar el
+  solo había fallado una lectura; lo muestran con NetworkManager disponible y un adaptador
+  Wi-Fi leído, o si lo dejó un alta Wi-Fi (en los demás casos se ve en el panel de red).
+  Si no se puede leer el punto de acceso activo para mostrar el
   QR o copiar la contraseña, el aviso lo dice así y no habla de perfiles ni de Wi-Fi.
+  Si un punto de acceso no se puede activar y el borrado de su perfil agota el tiempo
+  límite o el tamaño, se conserva el aviso del primer fallo.
 
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
