@@ -85,26 +85,33 @@ usar la ventana, nunca al arrancar el escritorio, y la devuelve en `bootState`:
 `enabled`; `disabled` (incluye `enabled-runtime`, `linked` y `linked-runtime`,
 que el siguiente arranque no inicia); `masked`; `conf_disabled`; o `unknown` si
 no hay `systemctl` o la respuesta es otra. Con UFW no basta con la unidad:
-`ufw.service` no carga reglas si `/etc/ufw/ufw.conf` no tiene `ENABLED=yes` (o
-`YES`). Ese archivo lo interpreta la shell; SwayShell no la ejecuta y solo
-entiende este subconjunto: líneas vacías, comentarios y `NOMBRE=valor`, con
-comillas sin expansiones y un comentario tras el valor. Solo el espacio y el
-tabulador separan y solo `\n` termina la línea: el retorno de carro de un
-archivo CRLF, un espacio duro o un salto de página forman parte del valor. Una
-línea como `ENABLED = yes` no asigna nada. Cualquier otra cosa (`export`,
-`unset`, `;`, `$`, `\`, bloques como `if`) deja el resultado sin determinar.
+`ufw.service` no carga reglas si no queda `ENABLED=yes` (o `YES`). `ufw-init`
+carga con la shell, con `set -e`, primero `/etc/default/ufw` y después
+`/etc/ufw/ufw.conf`, así que cuentan los dos (manda el segundo) y una línea que
+falle aborta la carga. SwayShell no ejecuta ni imita la shell: solo entiende los
+dos archivos si todas sus líneas son vacías, comentarios o `NOMBRE=valor`, sin
+espacios alrededor, con el valor sin comillas o entre comillas completas y sin
+expansiones. Cualquier otra cosa deja el resultado sin determinar: un comentario
+tras el valor, `ENABLED = yes`, `export`, `unset`, `;`, `$`, `\`, bloques como
+`if`, el retorno de carro de un archivo CRLF, un byte nulo, un espacio duro, un
+salto de página o asignar un nombre que la shell protege o necesita (`UID`,
+`PATH`, `IFS` y similares).
 
-Si el archivo se entiende y no queda `ENABLED=yes`, incluso vacío,
+Si ambos se entienden y no queda `ENABLED=yes` (también con `ufw.conf` vacío),
 `bootConfOff` es verdadero, sea cual sea el estado de la unidad, y con la unidad
-habilitada `bootState` es `conf_disabled`. Si no se puede leer o entender,
-`bootConfOff` es falso y con la unidad habilitada `bootState` es `unknown`.
+habilitada `bootState` es `conf_disabled`. Si alguno no se puede leer o
+entender, o `/etc/default/ufw` está vacío, `bootConfOff` es falso y con la unidad
+habilitada `bootState` es `unknown`. Las políticas predeterminadas tampoco se
+toman de un `/etc/default/ufw` que no se entienda.
 
 La tarjeta de estado muestra el resultado; salvo con `enabled`, la tarjeta y la
 salida de la terminal advierten de que el cortafuegos puede quedar apagado tras
 reiniciar. Con UFW, si además de la unidad falla `ENABLED=yes`, se muestran los
-dos avisos. La confirmación de activar los repite. El aviso de `ufw.conf` pide
-editar la línea a `ENABLED=yes`: UFW da por habilitado un `ENABLED=Yes` o un
-`yes` seguido de retorno de carro, así que `sudo ufw enable` no lo reescribe.
+dos avisos. La confirmación de activar los repite, salvo el de `ufw.conf`
+cuando activar ya reescribe la línea (`bootConfFixable`): `ufw.conf` tiene una
+línea `ENABLED` que UFW no lee como `yes`, por ejemplo `ENABLED=no`. En los
+demás casos el aviso pide editar la línea a `ENABLED=yes`; UFW da por habilitado
+un `ENABLED=Yes`, así que `sudo ufw enable` no lo reescribe.
 Con `disabled` y `masked` se indica la orden para la unidad. SwayShell no
 ejecuta ninguna de esas órdenes ni edita el archivo. Con `firewalld`
 enmascarado y detenido el aviso dice además que no se puede activar, porque

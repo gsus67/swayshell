@@ -77,8 +77,8 @@ Item {
                 : I18n.t("firewall.boot_masked", {unit: firewall.backend});
         return state === "unknown" ? I18n.t("firewall.boot_unknown") : "";
     }
-    // ufw.conf without ENABLED=yes, whatever the unit says. The advice is to edit it:
-    // ufw takes "Yes" or a CRLF "yes" as enabled and so never rewrites the line.
+    // ufw's files without ENABLED=yes, whatever the unit says. The advice is to edit
+    // ufw.conf: ufw takes "Yes" as enabled and so never rewrites the line.
     readonly property string confWarning: firewall
         && (firewall.bootConfOff || firewall.bootState === "conf_disabled")
         ? I18n.t("firewall.boot_conf_disabled") : ""
@@ -89,8 +89,11 @@ Item {
             return "";
         if (pendingConfirmation.kind === "save-permanent")
             return I18n.t("firewall.confirm_save_permanent");
-        if (pendingConfirmation.kind === "activate")
-            return I18n.t("firewall.confirm_activate") + (bootWarning ? " " + bootWarning : "");
+        if (pendingConfirmation.kind === "activate") {
+            // Activating rewrites a fixable ufw.conf line: no edit is asked for here.
+            const warning = firewall && firewall.bootConfFixable ? unitWarning : bootWarning;
+            return I18n.t("firewall.confirm_activate") + (warning ? " " + warning : "");
+        }
         if (pendingConfirmation.kind === "zone")
             return I18n.t("firewall.confirm_zone", {zone: pendingConfirmation.zone});
         if (pendingConfirmation.kind === "interface") {

@@ -40,6 +40,8 @@ Scope {
     property string bootState: ""
     // ufw.conf lacks ENABLED=yes, so ufw loads no rules at boot.
     property bool bootConfOff: false
+    // Activating rewrites that line, so there is nothing to edit first.
+    property bool bootConfFixable: false
     property bool canSetZone: false
     property bool canSavePermanent: false
     property var commonServices: []
@@ -418,6 +420,8 @@ Scope {
             bootState = data.bootState;
         if (typeof data.bootConfOff === "boolean")
             bootConfOff = data.bootConfOff;
+        if (typeof data.bootConfFixable === "boolean")
+            bootConfFixable = data.bootConfFixable;
         if (typeof data.zone === "string")
             zone = data.zone;
         if (Array.isArray(data.zones))

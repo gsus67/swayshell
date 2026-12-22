@@ -5764,10 +5764,10 @@ ShellRoot {
         }
         return null;
     }
-    function read(state, backend, key, active, canMutate, confOff) {
+    function read(state, backend, key, active, canMutate, confOff, fixable) {
         svc.applyResponse({ok: true, backend: backend, available: true, active: active,
             canMutate: canMutate, canSetEnabled: canMutate, rules: [], bootState: state,
-            bootConfOff: confOff});
+            bootConfOff: confOff, bootConfFixable: Boolean(fixable)});
         const line = find(view, item => item.objectName === "firewallBootState");
         const unit = state === "enabled" || state === "conf_disabled" ? ""
             : I18n.t("firewall.boot_" + key, {unit: backend});
@@ -5777,7 +5777,8 @@ ShellRoot {
         view.pendingConfirmation = {kind: "activate"};
         const asked = view.confirmationText;
         view.pendingConfirmation = null;
-        const warned = [unit, conf].filter(Boolean).join("\\n");
+        // Activating rewrites a fixable line: the confirmation must not ask to edit it.
+        const warned = [unit, fixable ? "" : conf].filter(Boolean).join("\\n");
         return key + "=" + (line.visible && line.text === expected) + ","
             + (asked === I18n.t("firewall.confirm_activate") + (warned ? " " + warned : ""));
     }
@@ -5796,7 +5797,9 @@ ShellRoot {
                 ["conf_disabled", "ufw", "conf_no_button", false, false, true],
                 ["disabled", "ufw", "disabled", false, true, true],
                 ["masked", "ufw", "masked", true, true, true],
-                ["unknown", "firewalld", "unknown", false, true, false]]
+                ["unknown", "firewalld", "unknown", false, true, false],
+                ["conf_disabled", "ufw", "conf_fixable", false, true, true, true],
+                ["disabled", "ufw", "disabled", false, true, true, true]]
                 .map(item => root.read.apply(root, item));
             console.log("BOOT " + seen.join(" | "));
             Qt.quit();
@@ -5805,7 +5808,7 @@ ShellRoot {
 }
 """, "BOOT enabled=true,true | disabled=true,true | masked_firewalld=true,true | masked=true,true | "
      "masked=true,true | conf_disabled=true,true | conf_active=true,true | conf_no_button=true,true | "
-     "disabled=true,true | masked=true,true | unknown=true,true")
+     "disabled=true,true | masked=true,true | unknown=true,true | conf_fixable=true,true | disabled=true,true")
 
 
 class SecurityWindowSourceTests(unittest.TestCase):
