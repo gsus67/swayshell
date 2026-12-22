@@ -781,36 +781,55 @@ def parse_ufw_status(text):
     }
 
 
-# NAME=value as the shell reads it: one word, then at most a comment.
-UFW_ASSIGNMENT_RE = re.compile(r"""([A-Za-z_]\w*)=((?:"[^"]*"|'[^']*'|[^\s"'])*)(?:\s+#.*)?""")
+# The subset of shell read from ufw's files: NAME=word, then at most a comment. Only space
+# and tab are blanks, so a CR or a hard space belongs to the word. Expansions, escapes and
+# operators are not interpreted.
+UFW_WORD_PART = r"""[^ \t"'$`\\;&|<>()]|"[^"$`\\]*"|'[^']*'"""
+UFW_ASSIGNMENT_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=((?:" + UFW_WORD_PART + r")*)(?:[ \t]+#.*)?")
+# "ENABLED = x" asks for a command called ENABLED: it fails and assigns nothing.
+UFW_NOT_ASSIGNMENT_RE = re.compile(r"""ENABLED[ \t]+=[^"'$`\\;&|<>()]*""")
 
 
 def _shell_assignments(text):
-    """(name, value) of each plain assignment line in a file that ufw-init sources with the shell.
+    """(name, value) per assignment line of a file that ufw-init sources with the shell.
 
-    No spaces around "="; a "#" starts a comment only after a space, outside quotes.
+    A line outside the subset above yields (None, None): it could set or unset anything.
     """
-    for raw_line in (text or "").splitlines():
-        match = UFW_ASSIGNMENT_RE.fullmatch(raw_line.strip())
-        if not match:
+    for raw_line in (text or "").split("\n"):
+        line = raw_line.strip(" \t")
+        # A line of only CR, form feed and the like is a command that fails: nothing changes.
+        if not line.strip() or line.startswith("#") or UFW_NOT_ASSIGNMENT_RE.fullmatch(line):
             continue
-        name, value = match.groups()
-        if len(value) > 1 and value[0] in "\"'" and value[-1] == value[0]:
-            value = value[1:-1]
-        yield name, value
+        match = UFW_ASSIGNMENT_RE.fullmatch(line)
+        if not match:
+            yield None, None
+            continue
+        name, word = match.groups()
+        yield name, "".join(part[1:-1] if part[0] in "\"'" else part
+                            for part in re.findall(UFW_WORD_PART, word))
+
+
+def ufw_conf_enabled(text):
+    """Whether ufw-init loads rules after sourcing ufw.conf; None when that cannot be told."""
+    if text is None:
+        return None
+    enabled = False
+    for name, value in _shell_assignments(text):
+        if name is None:
+            return None
+        if name == "ENABLED":
+            # The only two spellings ufw-init accepts.
+            enabled = value in ("yes", "YES")
+    return enabled
 
 
 def parse_ufw_config_files(ufw_conf_text, default_ufw_text, *, include_routed=False):
-    active = False
+    active = ufw_conf_enabled(ufw_conf_text) is True
     incoming = ""
     outgoing = ""
     routed = ""
-    for key, value in _shell_assignments(ufw_conf_text):
-        if key == "ENABLED":
-            # The only two spellings ufw-init accepts.
-            active = value in ("yes", "YES")
     for key, value in _shell_assignments(default_ufw_text):
-        mapped = UFW_FILE_POLICY_MAP.get(value.upper(), "")
+        mapped = UFW_FILE_POLICY_MAP.get((value or "").upper(), "")
         if key == "DEFAULT_INPUT_POLICY" and mapped:
             incoming = mapped
         elif key == "DEFAULT_OUTPUT_POLICY" and mapped:
@@ -969,7 +988,9 @@ def _missing_polkit_agent_error(result):
 
 def _read_text_file(path, unreadable=""):
     try:
-        return Path(path).read_text(encoding="utf-8", errors="replace")
+        # Newlines untranslated: the shell keeps the CR of a CRLF file in the value.
+        with open(path, encoding="utf-8", errors="replace", newline="") as handle:
+            return handle.read()
     except OSError:
         return unreadable
 
@@ -1012,13 +1033,13 @@ def read_boot_state(backend, binaries, runner, ufw_conf_path):
     says ENABLED=yes: conf_off reports that whatever the unit says, and an enabled unit then
     reads as conf_disabled. Read-only and unprivileged: nothing is ever enabled from here.
     """
-    conf_text = _read_text_file(ufw_conf_path, None) if backend == "ufw" else None
-    conf_off = conf_text is not None and not parse_ufw_config_files(conf_text, "")["active"]
+    enabled = ufw_conf_enabled(_read_text_file(ufw_conf_path, None)) if backend == "ufw" else None
+    conf_off = enabled is False
     if not binaries.get("systemctl"):
         return "unknown", conf_off
     state = runner([binaries["systemctl"], "is-enabled", backend + ".service"], timeout=3).stdout.strip()
     if state == "enabled" and backend == "ufw":
-        if conf_text is None:
+        if enabled is None:
             return "unknown", conf_off
         return ("conf_disabled" if conf_off else state), conf_off
     if state in {"enabled", "masked"}:
@@ -1413,6 +1434,8 @@ def read_status(
     ufw = bins["ufw"]
     # None when unreadable: an empty file is read, and means not enabled.
     ufw_conf_text = _read_text_file(ufw_conf_path, None)
+    # Unreadable, or beyond what is read of it: the file does not say whether ufw is on.
+    conf_unknown = ufw_conf_enabled(ufw_conf_text) is None
     conf = parse_ufw_config_files(ufw_conf_text, _read_text_file(ufw_default_path), include_routed=True)
     _set_ufw_rules(payload, conf)
     if privileged:
@@ -1435,11 +1458,11 @@ def read_status(
         return payload
 
     # The readable configuration still supplies default policies.
-    if ufw_conf_text is None and bins.get("systemctl"):
+    if conf_unknown and bins.get("systemctl"):
         unit = runner([bins["systemctl"], "is-active", "ufw.service"], timeout=5)
         if unit.returncode == 0 and unit.stdout.strip() == "active":
             payload["active"] = True
-    if payload["active"] or ufw_conf_text is None:
+    if payload["active"] or conf_unknown:
         payload["needsAuth"] = True
         payload["rulesLoaded"] = False
     else:

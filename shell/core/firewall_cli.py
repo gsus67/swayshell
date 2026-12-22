@@ -70,13 +70,13 @@ def terminal_main(arguments):
             # Literal keys: the catalog coverage test reads them.
             if state not in ("enabled", "conf_disabled"):
                 unit = result["backend"]
-                masked = (t("firewall.boot_masked_firewalld", unit=unit) if unit == "firewalld"
+                masked = (t("firewall.boot_masked_firewalld", unit=unit)
+                          if unit == "firewalld" and not result.get("active")
                           else t("firewall.boot_masked", unit=unit))
                 print({"disabled": t("firewall.boot_disabled", unit=unit), "masked": masked}.get(
                     state, t("firewall.boot_unknown")))
-            # Activation was just tried, so give the command instead of "activate it".
             if state == "conf_disabled" or result.get("bootConfOff"):
-                print(t("firewall.boot_conf_disabled_active"))
+                print(t("firewall.boot_conf_disabled"))
         if action == ["status-auth"] and result.get("rulesLoaded"):
             for rule in result.get("rules", []):
                 print(" · ".join(value for value in (

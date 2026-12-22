@@ -5771,16 +5771,15 @@ ShellRoot {
         const line = find(view, item => item.objectName === "firewallBootState");
         const unit = state === "enabled" || state === "conf_disabled" ? ""
             : I18n.t("firewall.boot_" + key, {unit: backend});
-        // "Activating fixes this" only where the button is there to press.
-        const conf = !confOff ? "" : I18n.t(!active && canMutate
-            ? "firewall.boot_conf_disabled" : "firewall.boot_conf_disabled_active");
+        // ufw keeps an ENABLED=Yes it takes as enabled: the advice is always to edit the file.
+        const conf = confOff ? I18n.t("firewall.boot_conf_disabled") : "";
         const expected = [unit, conf].filter(Boolean).join("\\n") || I18n.t("firewall.boot_enabled");
         view.pendingConfirmation = {kind: "activate"};
         const asked = view.confirmationText;
         view.pendingConfirmation = null;
-        // Activating writes ENABLED=yes, so that warning is not part of its confirmation.
+        const warned = [unit, conf].filter(Boolean).join("\\n");
         return key + "=" + (line.visible && line.text === expected) + ","
-            + (asked === I18n.t("firewall.confirm_activate") + (unit ? " " + unit : ""));
+            + (asked === I18n.t("firewall.confirm_activate") + (warned ? " " + warned : ""));
     }
 
     Timer {
@@ -5790,6 +5789,7 @@ ShellRoot {
             const seen = [["enabled", "firewalld", "enabled", false, true, false],
                 ["disabled", "firewalld", "disabled", false, true, false],
                 ["masked", "firewalld", "masked_firewalld", false, true, false],
+                ["masked", "firewalld", "masked", true, true, false],
                 ["masked", "ufw", "masked", false, true, false],
                 ["conf_disabled", "ufw", "conf_disabled", false, true, true],
                 ["conf_disabled", "ufw", "conf_active", true, true, true],
@@ -5804,8 +5804,8 @@ ShellRoot {
     }
 }
 """, "BOOT enabled=true,true | disabled=true,true | masked_firewalld=true,true | masked=true,true | "
-     "conf_disabled=true,true | conf_active=true,true | conf_no_button=true,true | disabled=true,true | "
-     "masked=true,true | unknown=true,true")
+     "masked=true,true | conf_disabled=true,true | conf_active=true,true | conf_no_button=true,true | "
+     "disabled=true,true | masked=true,true | unknown=true,true")
 
 
 class SecurityWindowSourceTests(unittest.TestCase):

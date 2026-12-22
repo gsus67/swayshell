@@ -86,22 +86,29 @@ usar la ventana, nunca al arrancar el escritorio, y la devuelve en `bootState`:
 que el siguiente arranque no inicia); `masked`; `conf_disabled`; o `unknown` si
 no hay `systemctl` o la respuesta es otra. Con UFW no basta con la unidad:
 `ufw.service` no carga reglas si `/etc/ufw/ufw.conf` no tiene `ENABLED=yes` (o
-`YES`), así que se lee ese archivo como lo lee la shell: admite comillas y un
-comentario tras el valor, y no admite espacios junto al `=`. Si falta, incluso
-con el archivo vacío, `bootConfOff` es verdadero, sea cual sea el estado de la
-unidad. Con la unidad habilitada, `bootState` es entonces `conf_disabled`, o
-`unknown` si el archivo no se puede leer.
+`YES`). Ese archivo lo interpreta la shell; SwayShell no la ejecuta y solo
+entiende este subconjunto: líneas vacías, comentarios y `NOMBRE=valor`, con
+comillas sin expansiones y un comentario tras el valor. Solo el espacio y el
+tabulador separan y solo `\n` termina la línea: el retorno de carro de un
+archivo CRLF, un espacio duro o un salto de página forman parte del valor. Una
+línea como `ENABLED = yes` no asigna nada. Cualquier otra cosa (`export`,
+`unset`, `;`, `$`, `\`, bloques como `if`) deja el resultado sin determinar.
+
+Si el archivo se entiende y no queda `ENABLED=yes`, incluso vacío,
+`bootConfOff` es verdadero, sea cual sea el estado de la unidad, y con la unidad
+habilitada `bootState` es `conf_disabled`. Si no se puede leer o entender,
+`bootConfOff` es falso y con la unidad habilitada `bootState` es `unknown`.
 
 La tarjeta de estado muestra el resultado; salvo con `enabled`, la tarjeta y la
 salida de la terminal advierten de que el cortafuegos puede quedar apagado tras
 reiniciar. Con UFW, si además de la unidad falla `ENABLED=yes`, se muestran los
-dos avisos. La confirmación de activar solo repite el de la unidad, porque
-activar UFW escribe `ENABLED=yes`. Cuando el botón de activar no se muestra
-(UFW activo o sin `pkexec`) y en la terminal, el aviso de `ufw.conf` indica
-`sudo ufw enable`. Con `disabled` y `masked` se indica la orden para la unidad.
-SwayShell no ejecuta ninguna de esas órdenes. Con `firewalld` enmascarado el
-aviso dice además que no se puede activar, porque systemd rechaza arrancar una
-unidad enmascarada.
+dos avisos. La confirmación de activar los repite. El aviso de `ufw.conf` pide
+editar la línea a `ENABLED=yes`: UFW da por habilitado un `ENABLED=Yes` o un
+`yes` seguido de retorno de carro, así que `sudo ufw enable` no lo reescribe.
+Con `disabled` y `masked` se indica la orden para la unidad. SwayShell no
+ejecuta ninguna de esas órdenes ni edita el archivo. Con `firewalld`
+enmascarado y detenido el aviso dice además que no se puede activar, porque
+systemd rechaza arrancar una unidad enmascarada.
 
 Después de cada intento de cambio de zona o encendido se relee el estado básico
 sin privilegios, sin cargar reglas ni exigirlas para verificar el cambio. Para el

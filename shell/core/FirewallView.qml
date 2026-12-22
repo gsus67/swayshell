@@ -72,20 +72,16 @@ Item {
             return I18n.t("firewall.boot_disabled", {unit: firewall.backend});
         // systemd refuses to start a masked unit; ufw is activated without going through its own.
         if (state === "masked")
-            return firewall.backend === "firewalld"
+            return firewall.backend === "firewalld" && !firewall.active
                 ? I18n.t("firewall.boot_masked_firewalld", {unit: firewall.backend})
                 : I18n.t("firewall.boot_masked", {unit: firewall.backend});
         return state === "unknown" ? I18n.t("firewall.boot_unknown") : "";
     }
-    // ufw.conf without ENABLED=yes, whatever the unit says. "Activating fixes it" only
-    // where the button is shown: not while ufw is active or cannot be changed from here.
-    readonly property string confWarning: {
-        if (!firewall || !(firewall.bootConfOff || firewall.bootState === "conf_disabled"))
-            return "";
-        return !firewall.active && firewall.canMutate
-            ? I18n.t("firewall.boot_conf_disabled")
-            : I18n.t("firewall.boot_conf_disabled_active");
-    }
+    // ufw.conf without ENABLED=yes, whatever the unit says. The advice is to edit it:
+    // ufw takes "Yes" or a CRLF "yes" as enabled and so never rewrites the line.
+    readonly property string confWarning: firewall
+        && (firewall.bootConfOff || firewall.bootState === "conf_disabled")
+        ? I18n.t("firewall.boot_conf_disabled") : ""
     // Why the firewall may be off after a restart.
     readonly property string bootWarning: [unitWarning, confWarning].filter(Boolean).join("\n")
     readonly property string confirmationText: {
@@ -93,10 +89,8 @@ Item {
             return "";
         if (pendingConfirmation.kind === "save-permanent")
             return I18n.t("firewall.confirm_save_permanent");
-        if (pendingConfirmation.kind === "activate") {
-            // Activating writes ENABLED=yes in ufw.conf, so only the unit warning remains.
-            return I18n.t("firewall.confirm_activate") + (unitWarning ? " " + unitWarning : "");
-        }
+        if (pendingConfirmation.kind === "activate")
+            return I18n.t("firewall.confirm_activate") + (bootWarning ? " " + bootWarning : "");
         if (pendingConfirmation.kind === "zone")
             return I18n.t("firewall.confirm_zone", {zone: pendingConfirmation.zone});
         if (pendingConfirmation.kind === "interface") {
