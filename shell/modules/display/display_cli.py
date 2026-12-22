@@ -2,26 +2,40 @@
 """Lectura y ajuste de pantallas y distribución de teclado mediante swaymsg.
 
 Subcomandos: status, layout-next, mode NAME WxH@Hz, scale NAME N, position NAME X Y,
-transform NAME VALOR, enable NAME, disable NAME, apply JSON.
+transform NAME VALOR, enable NAME, disable NAME, apply JSON, save, rescue.
 Todo valor recibido se valida antes de llegar a swaymsg; nunca se usa una shell.
 Cada cambio de pantalla se verifica releyendo get_outputs; si falla, se restaura el
-estado anterior. Nunca se apaga la última pantalla con imagen. Los cambios son en vivo:
-no se escribe ningún archivo.
-Salida: un objeto JSON con "ok" y, si falla, una clave de error de I18n.
+estado anterior. Nunca se apaga la última pantalla con imagen. Los cambios son en vivo;
+solo `save` escribe un archivo: el bloque gestionado de outputs.conf.
+`rescue` enciende las pantallas si la configuración ha dejado apagadas todas.
+Salida: un objeto JSON con "ok" y, si falla, una clave de error de I18n ("warnings" es
+la lista de claves de los avisos sobre algo que sí se ha hecho).
 """
 
 from contextlib import contextmanager
 import fcntl
 import json
 import os
+from pathlib import Path
 import re
+import shlex
+import stat
 import subprocess
 import sys
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+from swayshell import outputs_config, sway_reload  # noqa: E402
+from swayshell.config import xdg_dir  # noqa: E402
+from swayshell.sway_config import (  # noqa: E402
+    ConfigBusy, config_lock, expand_config, file_version, write_file,
+)
+
 SWAYMSG = "/usr/bin/swaymsg"
 TIMEOUT_SECONDS = 5
 MAX_OUTPUT_BYTES = 1 << 20
+# La configuración principal y sus includes que `save` llega a revisar.
+MAX_REVIEW_BYTES = 1 << 20
 MAX_OUTPUTS = 16
 MAX_MODES = 64
 MAX_TEXT = 80
@@ -59,6 +73,17 @@ ERROR_LAYOUT = "display.error_invalid_layout"
 ERROR_LAST_OUTPUT = "display.error_last_output"
 ERROR_NOT_APPLIED = "display.error_not_applied"
 ERROR_RESTORE = "display.error_restore"
+ERROR_BUSY = "display.error_busy"
+ERROR_NO_IMAGE = "display.error_no_image"
+ERROR_NOT_INCLUDED = "display.error_not_included"
+ERROR_CONFIG_UNREADABLE = "display.error_config_unreadable"
+ERROR_CONFIG_TOO_LARGE = "display.error_config_too_large"
+ERROR_OUTPUTS_FILE = "display.error_outputs_file"
+ERROR_CONFIG_INVALID = "display.error_config_invalid"
+ERROR_UNCHECKED = "display.error_unchecked"
+ERROR_RESTORE_FILE = "display.error_restore_file"
+WARN_USER_OUTPUTS = "display.warn_user_outputs"
+WARN_UNCHECKED = "display.warn_unchecked"
 
 
 class DisplayError(Exception):
@@ -312,7 +337,11 @@ def read_outputs(executor):
     Devuelve las pantallas, la escala sin redondear de cada una y los nombres de las que usan
     un modo que no anuncian (solo se repone con `--custom`).
     """
-    data = query(executor, "get_outputs")
+    return describe(query(executor, "get_outputs"))
+
+
+def describe(data):
+    """Lo mismo que read_outputs, a partir de una respuesta de get_outputs ya leída."""
     outputs = parse_outputs(data)
     named = [item for item in data if isinstance(item, dict) and isinstance(item.get("name"), str)]
     scales = {
@@ -554,6 +583,165 @@ def status(executor):
     return {"ok": True, "outputs": outputs, "keyboard": keyboard}
 
 
+def read_config(executor, path):
+    """La configuración que ha cargado Sway, que tiene que incluir `path`.
+
+    Devuelve su texto con los demás archivos incluidos, sin `path`. No se ejecuta nada:
+    lo que solo llega por un include dinámico, o no se puede leer, queda sin revisar.
+    """
+    version = query(executor, "get_version")
+    loaded = version.get("loaded_config_file_name") if isinstance(version, dict) else None
+    if not isinstance(loaded, str) or not os.path.isabs(loaded) or not os.path.isfile(loaded):
+        raise DisplayError(ERROR_CONFIG_UNREADABLE)
+    try:
+        with open(loaded, "rb") as handle:
+            data = handle.read(MAX_REVIEW_BYTES + 1)
+        # Leída a medias no se sabe si incluye `path` ni qué líneas tiene.
+        if len(data) > MAX_REVIEW_BYTES:
+            raise DisplayError(ERROR_CONFIG_TOO_LARGE)
+        text = data.decode("utf-8", "replace")
+        expanded = expand_config(text, Path(loaded), path, partial=True, limit=MAX_REVIEW_BYTES)
+    except (OSError, RuntimeError):
+        raise DisplayError(ERROR_CONFIG_UNREADABLE) from None
+    included = f"include {shlex.quote(str(path))}" in map(str.strip, text.splitlines())
+    if not included and not expanded["managed"]:
+        raise DisplayError(ERROR_NOT_INCLUDED)
+    return expanded["config"]
+
+
+def output_lines(outputs, scales, custom, keys):
+    """Una línea `output` por pantalla conectada con su estado actual."""
+    lines = []
+    for output in outputs:
+        name = output["name"]
+        words = ["disable"]
+        if output["active"]:
+            values = {key: output[key] for key in ("mode", "transform") if output[key]}
+            values["scale"] = scales.get(name, output["scale"])
+            if output["x"] is not None:
+                values.update(x=output["x"], y=output["y"])
+            words = ["enable", *settings_words(values)]
+            if name in custom:
+                words.insert(words.index("mode") + 1, "--custom")
+        lines.append(" ".join(["output", f'"{keys[name][0]}"', *words]))
+    return lines
+
+
+def restore_file(path, previous, mode, written):
+    """Repone outputs.conf, salvo que alguien lo haya cambiado después de escribirlo."""
+    def still_ours():
+        if file_version(path.lstat()) != written:
+            raise DisplayError(ERROR_RESTORE_FILE)
+
+    try:
+        if previous is None:
+            still_ours()
+            path.unlink()
+        else:
+            write_file(path, previous, mode, before_replace=still_ours)
+    except OSError:
+        raise DisplayError(ERROR_RESTORE_FILE) from None
+
+
+def check_result(result, stopped):
+    """Interrumpe si `sway --validate` rechaza el archivo o se ha pedido terminar."""
+    if stopped or sway_reload.blocks(result):
+        raise DisplayError(ERROR_CONFIG_INVALID if result == "sway.config_invalid" else ERROR_UNCHECKED)
+
+
+def write_checked(path, previous, mode, content):
+    """Comprueba con `sway --validate` la configuración con una copia del contenido y solo entonces escribe.
+
+    outputs.conf no se comprueba suelto: puede usar variables de la configuración que lo incluye.
+    Ya escrito se comprueba de nuevo la configuración y, si falla, se repone.
+    Devuelve si se ha guardado sin comprobar porque Sway no puede arrancar.
+    """
+    def unchanged():
+        if outputs_config.read(path)[0] != previous:
+            raise DisplayError(ERROR_OUTPUTS_FILE)
+
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with sway_reload.deferred_stop() as stopped:
+        # Lo rechazado no llega a estar en su sitio, ni aunque se mate el proceso.
+        check_result(sway_reload.check_copies(path, content), stopped)
+        written = file_version(write_file(path, content, mode, before_replace=unchanged))
+        result = sway_reload.check_reload()
+        try:
+            check_result(result, stopped)
+        except DisplayError:
+            restore_file(path, previous, mode, written)
+            raise
+    return result == sway_reload.START_FAILED
+
+
+def save_layout(executor):
+    """Guarda en outputs.conf el estado actual de las pantallas; devuelve los avisos.
+
+    No se ordena nada a Sway ni se recarga: lo guardado es lo que ya se ve.
+    """
+    data = query(executor, "get_outputs")
+    outputs, scales, custom = describe(data)
+    active = [output for output in outputs if output["active"]]
+    # Sin imagen no se sabe si el modo y la escala sirven.
+    if not active or not all(output["power"] and output["mode"] for output in active):
+        raise DisplayError(ERROR_NO_IMAGE)
+    path = xdg_dir("XDG_CONFIG_HOME", ".config") / outputs_config.FILE_NAME
+    config = read_config(executor, path)
+    names = {output["name"] for output in outputs}
+    keys = outputs_config.output_keys(
+        [item for item in data if isinstance(item, dict) and str(item.get("name")) in names])
+    try:
+        previous, metadata = outputs_config.read(path)
+        before, _, after = outputs_config.split(previous or b"")
+        connected = {text for name, (_, identifier) in keys.items() for text in (name, identifier)}
+        content = outputs_config.merge(previous or b"", output_lines(outputs, scales, custom, keys), connected)
+        warnings = []
+        if content != previous:
+            mode = stat.S_IMODE(metadata.st_mode) if metadata else 0o600
+            if write_checked(path, previous, mode, content):
+                warnings.append(WARN_UNCHECKED)
+    except (OSError, ValueError):
+        raise DisplayError(ERROR_OUTPUTS_FILE) from None
+    # Las variables de la configuración valen también en outputs.conf, que se incluye en ella.
+    variables = {}
+    own = (config.encode("utf-8", "replace"), before, after)
+    # La lista, y no un generador: cada parte define variables para las siguientes.
+    if any([outputs_config.sets_geometry(part, variables) for part in own]):
+        warnings.append(WARN_USER_OUTPUTS)
+    return warnings
+
+
+def save(executor):
+    with output_lock():
+        try:
+            with config_lock(sway_reload.LOCK_TIMEOUT):
+                warnings = save_layout(executor)
+        except ConfigBusy:
+            raise DisplayError(ERROR_BUSY) from None
+        except OSError:
+            raise DisplayError(ERROR_OUTPUTS_FILE) from None
+    return {"ok": True, "warnings": warnings} if warnings else {"ok": True}
+
+
+def rescue(executor):
+    """Enciende las pantallas conectadas si ninguna está encendida.
+
+    Pasa al cargar la configuración con una pantalla guardada como apagada y sin las demás.
+    Las apagadas por inactividad siguen activas y no se tocan.
+    """
+    with output_lock():
+        if wait_for(executor, lambda outputs: not outputs or any(output["active"] for output in outputs)):
+            return {"ok": True}
+        for output in read_outputs(executor)[0]:
+            try:
+                command(executor, "output", output["name"], "enable")
+            except DisplayError:
+                pass  # La comprobación final decide si alguna ha vuelto.
+        if not wait_for(executor, lambda outputs: any(output["power"] for output in outputs)):
+            raise DisplayError(ERROR_NOT_APPLIED)
+    return {"ok": True}
+
+
 # Subcomandos de una sola pantalla y su número de argumentos.
 ARGUMENTS = {"mode": 2, "scale": 2, "position": 3, "transform": 2, "enable": 1, "disable": 1}
 
@@ -574,6 +762,10 @@ def run(argv, executor=default_executor):
     if action == "apply" and len(args) == 1:
         apply_layout(executor, parse_layout(args[0]))
         return {"ok": True}
+    if action == "save" and not args:
+        return save(executor)
+    if action == "rescue" and not args:
+        return rescue(executor)
     raise DisplayError(ERROR_USAGE)
 
 

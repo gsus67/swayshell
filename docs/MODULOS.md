@@ -918,11 +918,87 @@ modo de las que daban imagen, devuelve `display.error_restore`.
 El panel no ofrece cambiar de modo si la pantalla usa uno que no anuncia, porque
 no podría restaurarlo.
 
-Los cambios no se guardan: se pierden al recargar la configuración de Sway o al
-cerrar la sesión. Si `swaymsg` falta, falla o devuelve algo que no es JSON, el
-CLI imprime `{"ok": false, "error": "display.error_*"}` y sale con código
-distinto de cero; el panel muestra el texto traducido de esa clave. No usa red,
-no registra nada y no escribe archivos.
+Esos cambios son en vivo: se pierden al recargar la configuración de Sway o al
+cerrar la sesión si no se guardan con `save`. Si `swaymsg` falta, falla o
+devuelve algo que no es JSON, el CLI imprime
+`{"ok": false, "error": "display.error_*"}` y sale con código distinto de cero;
+el panel muestra el texto traducido de esa clave. No usa red ni registra nada, y
+solo `save` escribe un archivo.
+
+#### Guardar la disposición
+
+`display_cli.py save` (el panel todavía no lo ofrece) escribe el estado actual
+de las pantallas conectadas en
+`${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/outputs.conf`, dentro de su bloque
+`# BEGIN swayshell outputs` … `# END swayshell outputs`:
+
+```
+# BEGIN swayshell outputs
+output "Marca Modelo 1234" enable mode 1920x1080@60Hz scale 1 transform normal position 0 0
+output "HDMI-A-1" disable
+exec_always --no-startup-id ~/.local/bin/swayshellctl display-rescue
+# END swayshell outputs
+```
+
+Cada pantalla se identifica por «marca modelo serie», así que su ajuste la sigue
+a cualquier conector. Se usa el nombre del conector si falta la serie, si la
+comparten dos pantallas conectadas o si el texto no puede escribirse tal cual en
+la configuración (o pasa de los 127 bytes que Sway compara). Las líneas de
+pantallas que no están conectadas se conservan
+(hasta 32; si sobran, se descartan primero las guardadas por conector y después
+las más antiguas), igual que todo lo escrito fuera del bloque; dentro de él no
+añadas nada, porque se reescribe. Nunca se escriben líneas `bg`: el fondo sigue
+en la configuración de Sway.
+
+No se guarda nada si alguna pantalla encendida no da imagen o si no hay ninguna.
+`outputs.conf` no se comprueba suelto, porque puede usar variables definidas en
+la configuración que lo incluye. Antes de escribir, `sway --validate` comprueba
+una copia de esa configuración que incluye una copia del contenido nuevo: si no
+pasa o no se puede comprobar, `outputs.conf` no se toca. Esto requiere que el
+`include` con su ruta completa esté escrito en el archivo que lee la recarga; si
+llega a través de otro archivo o de un patrón, solo hay la comprobación
+posterior. El archivo se escribe de forma atómica, con el mismo cerrojo que los
+demás cambios de la configuración de Sway, y se comprueba la configuración ya con
+él en su sitio; si esta comprobación no pasa, vuelve el contenido anterior. Un
+corte de luz o un `SIGKILL` durante ella deja escrito un archivo que solo ha
+pasado la comprobación de las copias, si la hubo. No se recarga Sway: lo guardado
+es lo que ya se ve. Si Sway no puede arrancar para comprobarlo, se guarda y se
+avisa (`display.warn_unchecked`). Tampoco se guarda si con las líneas nuevas el
+archivo pasara de 64 KiB (`display.error_outputs_file`).
+
+Al arrancar, Sway da preferencia a una línea `output` con «marca modelo serie»
+sobre la del nombre del conector, pero al recargar con la pantalla conectada una
+línea posterior por conector sustituye a la anterior. Por eso el bloque lleva
+primero las líneas por conector. Si tu configuración tiene líneas `output`
+propias que sitúan, ajustan, encienden o apagan pantallas, `save` guarda
+igualmente y avisa
+(`display.warn_user_outputs`): revísalas, porque pueden cambiar el resultado al
+recargar. No cuentan las que no cambian posición, modo, escala, giro ni
+encendido (fondo, energía, `adaptive_sync`, `allow_tearing`, `hdr`,
+`max_render_time`…).
+
+Para buscarlas se siguen los `include` y las variables definidas con `set`, pero
+no se ejecuta ningún comando: lo que solo llega por un `include` dinámico
+(`$(…)`), o por un archivo que no se puede leer, queda sin revisar. De cada línea
+o variable, ya con las variables sustituidas, se revisan hasta 8 KiB; lo que
+pasa de ahí tampoco se revisa. Se revisa hasta 1 MiB de configuración y 64
+archivos, contando el principal: los incluidos que no caben quedan sin revisar
+y, si el archivo principal pasa de 1 MiB, no se guarda nada
+(`display.error_config_too_large`). Los avisos llegan juntos en la lista
+`warnings` de la respuesta.
+
+Con una pantalla guardada como apagada, el bloque lleva además
+`swayshellctl display-rescue`: al cargar la configuración, si todas las
+pantallas conectadas han quedado apagadas (por ejemplo, el portátil sin su
+monitor externo), las enciende. Solo actúa al cargar o recargar la
+configuración: si desconectas la única pantalla encendida con la sesión abierta,
+recarga Sway para recuperar la otra.
+
+El instalador incluye `outputs.conf` en el bloque gestionado, después de
+`keybindings.conf`, y lo crea vacío si falta; en una instalación anterior basta
+con volver a ejecutarlo (mientras tanto `save` responde
+`display.error_not_included`). Al desinstalar se retira la inclusión y se
+conserva el archivo.
 
 ### VPN WireGuard (opcional)
 
@@ -1135,8 +1211,9 @@ atiende al terminar la operación. `SIGKILL` o un corte de luz no se pueden
 atender: en ese intervalo puede quedar el archivo nuevo sin comprobar y algún
 temporal `.swayshell-*` junto a él, que se puede borrar. Si ocurre, ejecuta
 `sway --validate`. La configuración principal de Sway y la de bloqueo tienen
-copias (`*.swayshell.bak` y `*.swayshell-wallpaper.bak`); `keybindings.conf` no
-tiene copia, así que hay que corregir o borrar en él las líneas que se señalen.
+copias (`*.swayshell.bak` y `*.swayshell-wallpaper.bak`); `keybindings.conf` y
+`outputs.conf` no tienen copia, así que hay que corregir o borrar en ellos las
+líneas que se señalen.
 
 ### Audio y red (opcionales)
 
@@ -1262,9 +1339,13 @@ ausencia del plugin QML no impida arrancar la barra.
 `Process` de nmcli con lista de argumentos, entorno de salida `LC_ALL=C`,
 un tiempo límite de 15 segundos y un máximo conservador de 128 KiB sumando stdout
 y stderr. No muestra ni registra stderr ni respuestas de activación. Las
-consultas usan `nmcli --terse --escape yes`; el parser `NetworkModel.js`
-respeta los escapes de dos puntos y barras invertidas y descarta filas
-malformadas. Los nombres se muestran con `Theme.plainText` y texto plano.
+consultas usan `nmcli --terse --escape yes`. En la salida tabular, el parser
+`NetworkModel.js` respeta los escapes de dos puntos y barras invertidas y
+descarta filas malformadas; `device show` y `connection show` de un perfil usan
+el modo multilínea, sin escapes, y cada línea se separa por el primer `:`. Si un
+perfil guarda algún servidor DNS que no sea una dirección IPv4 simple, el panel
+no marca ninguna opción de DNS ni muestra una lista parcial. Los nombres se
+muestran con `Theme.plainText` y texto plano.
 
 El widget distingue Ethernet, Wi-Fi por intensidad y desconexión. La cabecera
 del panel muestra el SSID cuando está disponible, el estado de la conexión y
@@ -1272,8 +1353,9 @@ los controles para abrir el QR, medir la conexión, buscar redes y conmutar la
 radio Wi-Fi. En equipos solo con Ethernet, la primera vista es Cableado.
 NetworkManager se consulta cada 60 segundos sin forzar escaneos.
 
-La rejilla usa IPv4 y puerta de enlace de la interfaz activa de la pestaña,
-con la otra conexión activa como respaldo. Toma los contadores de la interfaz
+La rejilla muestra la dirección y la puerta de enlace de la interfaz activa de
+la pestaña, con la otra conexión activa como respaldo: las IPv4 o, si faltan,
+las IPv6. El `ping` local usa solo la puerta de enlace IPv4. Toma los contadores de la interfaz
 de `/proc/net/dev` y calcula las tasas a partir de dos muestras. Mientras el
 panel está abierto y hay puerta de enlace, lanza un `ping` periódico de un
 paquete cada dos segundos contra la puerta de enlace sin solapar sondas y
