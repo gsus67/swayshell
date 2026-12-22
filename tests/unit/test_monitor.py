@@ -281,8 +281,11 @@ ShellRoot {
             if valid:
                 self.assertIs(runtime["modules"]["gpu"]["settings"]["nvidia"], declared is True)
 
-    def run_gpu_with_recorded_commands(self, qml):
-        """Load GpuService with every command it names replaced by one that logs its launch."""
+    def run_gpu_with_recorded_commands(self, qml, installed=True, with_output=False):
+        """Load GpuService with every command it names replaced by one that logs its launch.
+
+        With installed=False the path that stands for nvidia-smi does not exist.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             log = root / "launched"
@@ -294,11 +297,13 @@ ShellRoot {
                 script = root / name
                 script.write_text(f"#!/bin/sh\necho {name} >> {shlex.quote(str(log))}\n{body}\n")
                 script.chmod(0o700)
+                if name == "nvidia-smi" and not installed:
+                    script.unlink()
                 source = source.replace(f'"/usr/bin/{name}"', json.dumps(str(script)))
             self.assertNotIn('"/usr/', source)
             service.write_text(source, encoding="utf-8")
             payload = self.run_monitor_qml(qml.replace("DIRECTORY", json.dumps(str(root / "drm"))),
-                                           core=root / "core")
+                                           core=root / "core", with_output=with_output)
             return payload, log.read_text().split() if log.exists() else []
 
     @unittest.skipUnless(QS, "quickshell requerido")
@@ -322,7 +327,7 @@ ShellRoot {
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_gpu_follows_the_nvidia_setting_while_running(self):
-        snapshots, launched = self.run_gpu_with_recorded_commands('''
+        result, launched = self.run_gpu_with_recorded_commands('''
 import QtQuick
 import Quickshell
 import qs.core
@@ -333,19 +338,58 @@ ShellRoot {
     Timer {
         interval: 700; repeat: true; running: true
         property var snapshots: []
+        readonly property double started: Date.now()
         onTriggered: {
             snapshots.push(gpu.cards.map(card => card.percent));
             if (snapshots.length === 1) root.settings = {interval: 1, nvidia: false};
             else if (snapshots.length === 2) root.settings = {interval: 1, nvidia: true};
-            else { console.log("RESULT " + JSON.stringify(snapshots)); Qt.quit(); }
+            else if (gpu.cards.length || snapshots.length === 12) {
+                console.log("RESULT " + JSON.stringify({first: snapshots.slice(0, 3),
+                    last: snapshots[snapshots.length - 1], elapsed: Date.now() - started}));
+                Qt.quit();
+            }
         }
     }
 }
 ''')
-        self.assertEqual(snapshots, [[43], [], [43]])
+        # Declaring again does not skip the 5 s minimum since the previous launch.
+        self.assertEqual(result["first"], [[43], [], []])
+        self.assertEqual(result["last"], [43])
+        self.assertGreaterEqual(result["elapsed"], 4900)
         self.assertEqual(launched, ["nvidia-smi", "nvidia-smi"])
 
-    def run_monitor_qml(self, qml, core=ROOT / "shell/core"):
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_gpu_warns_once_per_declaration_when_nvidia_smi_is_missing(self):
+        (cards, output), launched = self.run_gpu_with_recorded_commands('''
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    id: root
+    property var settings: ({interval: 1, nvidia: true})
+    GpuService { id: gpu; settings: root.settings; drmDirectory: DIRECTORY }
+    Timer {
+        interval: 300; repeat: true; running: true
+        property int ticks: 0
+        onTriggered: {
+            ticks++;
+            // Stand in for the launch minimum and the failure backoff having elapsed.
+            gpu.lastLaunch = 0;
+            gpu.nextAttempt = 0;
+            if (ticks === 6) root.settings = {interval: 1, nvidia: false};
+            else if (ticks === 7) root.settings = {interval: 1, nvidia: true};
+            else if (ticks === 12) { console.log("RESULT " + JSON.stringify(gpu.cards)); Qt.quit(); }
+            else gpu.refresh();
+        }
+    }
+}
+''', installed=False, with_output=True)
+        # One for the initial declaration and one for declaring it again.
+        self.assertEqual(output.count("Process failed to start"), 2, output)
+        self.assertEqual(cards, [])
+        self.assertEqual(launched, [])
+
+    def run_monitor_qml(self, qml, core=ROOT / "shell/core", with_output=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "core").symlink_to(core, target_is_directory=True)
@@ -362,4 +406,4 @@ ShellRoot {
             for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Failed to load"):
                 self.assertNotIn(error, output)
             payload = next(line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line)
-            return json.loads(payload)
+            return (json.loads(payload), output) if with_output else json.loads(payload)

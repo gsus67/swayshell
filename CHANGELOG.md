@@ -13,7 +13,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ya no ejecuta `test -x` ni `nvidia-smi` para averiguar qué hay instalado, algo que podía
   despertar la GPU dedicada. **Si usas las lecturas de NVIDIA, actívalas** con
   `bin/swayshellctl apply --setting gpu nvidia true`; el ajuste `nvidia` viene desactivado.
-  Las lecturas de `gpu_busy_percent` de `/sys/class/drm` no cambian.
+  Las lecturas de `gpu_busy_percent` de `/sys/class/drm` no cambian. Volver a declarar
+  `nvidia` respeta el mínimo de 5 segundos entre consultas y, si `nvidia-smi` no puede
+  arrancar, no se reintenta en bucle: queda un solo aviso en el registro.
 - **Seguridad: accesibilidad y pulido de las ventanas de SELinux y cortafuegos (refs #150).**
   Las opciones elegidas, los botones repetidos, los campos no válidos (que ahora explican el
   motivo) y los grupos de opciones tienen nombre o estado accesible, y los títulos son

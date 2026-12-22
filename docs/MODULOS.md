@@ -666,20 +666,24 @@ ejecuta `bin/swayshellctl apply`.
   `/usr/bin/nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits`.
   Limita stdout y stderr a un presupuesto conservador de 16 KiB, descarta
   stderr, cierra stdin y cancela a los 1,5 segundos. No solapa consultas.
-  No comprueba antes que el ejecutable exista. Un fallo (también que falte
-  `nvidia-smi`), un tiempo de espera agotado o una salida
-  inválida retrasa el siguiente intento 30, 60, 120, 240 y como máximo 300
-  segundos; un éxito, o volver a declarar `nvidia`, reinicia ese backoff. No
-  registra un WARN por muestra.
+  No comprueba antes que el ejecutable exista. Si `nvidia-smi` no puede
+  arrancar (no está o no es ejecutable), Quickshell escribe un solo WARN
+  (`Process failed to start`) y no hay más intentos hasta volver a declarar
+  `nvidia` o reiniciar el shell. Un código de salida distinto de cero, un tiempo
+  de espera agotado o una salida inválida retrasa el siguiente intento 30, 60,
+  120, 240 y como máximo 300 segundos; un éxito, o volver a declarar `nvidia`,
+  reinicia ese backoff. No registra un WARN por muestra.
   Sin `nvidia: true` nunca se ejecuta `nvidia-smi`, tampoco al arrancar, y un
   equipo cuya única GPU sea NVIDIA oculta el módulo si el controlador no expone
   `gpu_busy_percent`.
   Consultar NVIDIA puede despertar una dGPU, y muestrearla puede impedir que se
   suspenda. Se aplica un mínimo global de
   5 segundos entre lanzamientos, incluso con sysfs disponible y ajustes de
-  1–4 segundos; sysfs conserva el intervalo configurado. Esta es la política
-  mínima de consumo, independiente de la visibilidad del widget o panel.
-  El servicio solo existe mientras el módulo GPU está habilitado.
+  1–4 segundos; sysfs conserva el intervalo configurado. Volver a declarar
+  `nvidia` no salta ese mínimo. Esta es la política mínima de consumo,
+  independiente de la visibilidad del widget o panel.
+  El servicio solo existe mientras el módulo GPU está habilitado; al
+  deshabilitarlo y habilitarlo de nuevo se crea otro, que empieza de cero.
   Si NVIDIA no está declarada o no da lecturas válidas, busca `gpu_busy_percent` bajo
   `/sys/class/drm/cardN/device` (AMD/Intel cuando el controlador lo expone).
   Solo crea lectores para nombres `^card[0-9]+$` con directorio `device/`;

@@ -9,12 +9,16 @@ Item {
     required property var settings
     property string drmDirectory: "/sys/class/drm"
     property int generation: 0
+    property double lastLaunch: 0
+    // Failure backoff only; the minimum between launches is measured from lastLaunch.
     property double nextAttempt: 0
     property int retryDelay: 30000
     property var nvidiaCards: []
     // Declared in the module settings: nothing is executed to find out what is installed.
     readonly property bool nvidiaEnabled: settings.nvidia === true
     property bool pending: false
+    property bool starting: false
+    property bool startFailed: false
     property bool failed: false
     property string output: ""
     property int remaining: 0
@@ -35,10 +39,12 @@ Item {
 
     function refresh(): void {
         generation++;
-        if (!nvidiaEnabled || pending || process.running || Date.now() < nextAttempt) return;
+        if (!nvidiaEnabled || startFailed || pending || process.running || Date.now() < nextAttempt) return;
         // NVIDIA queries can wake a suspended dGPU, even when sysfs is available.
-        nextAttempt = Date.now() + Math.max(5, Model.interval(settings.interval)) * 1000;
+        if (Date.now() - lastLaunch < Math.max(5, Model.interval(settings.interval)) * 1000) return;
+        lastLaunch = Date.now();
         pending = true;
+        starting = true;
         failed = false;
         output = "";
         remaining = 16384;
@@ -52,6 +58,7 @@ Item {
         }
         nextAttempt = 0;
         retryDelay = 30000;
+        startFailed = false;
         refresh();
     }
     function collect(data: string, stdout: bool): void {
@@ -81,6 +88,12 @@ Item {
         if (process.running && Number(process.processId) > 0) process.signal(9);
         else { process.running = false; complete(-1); }
     }
+    function launchFailed(): void {
+        // Missing or not executable: retrying would only repeat Quickshell's warning.
+        starting = false;
+        startFailed = true;
+        complete(-1);
+    }
     onNvidiaEnabledChanged: configure()
     Component.onCompleted: refresh()
     Component.onDestruction: {
@@ -101,6 +114,9 @@ Item {
         stdinEnabled: false
         stdout: SplitParser { splitMarker: ""; onRead: data => service.collect(data, true) }
         stderr: SplitParser { splitMarker: ""; onRead: data => service.collect(data, false) }
+        onStarted: service.starting = false
+        // A launch failure stops Process without emitting exited.
+        onRunningChanged: if (!running && service.starting) service.launchFailed()
         onExited: (code, status) => service.complete(status === 0 ? code : -1)
     }
     FolderListModel {

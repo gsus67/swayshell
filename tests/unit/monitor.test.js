@@ -90,10 +90,11 @@ function gpuRunner() {
     // lifecycle and discovery are covered separately in test_monitor.py.
     const matches = [...source.matchAll(/^    function (\w+)\((.*?)\): \w+ \{([\s\S]*?)^    \}/gm)];
     assert.deepEqual(matches.map(match => match[1]),
-        ['refresh', 'configure', 'collect', 'complete', 'abort']);
+        ['refresh', 'configure', 'collect', 'complete', 'abort', 'launchFailed']);
     const methods = matches.map(match => 'function ' + match[1] + '(' + match[2].replace(/:\s*\w+/g, '') + ') {' + match[3] + '}').join('\n');
     const state = {Model: model, generation: 0, nvidiaEnabled: false, pending: false, failed: false, output: '', remaining: 0,
-        settings: {interval: 1}, nextAttempt: 0, retryDelay: 30000, now: 1000000,
+        settings: {interval: 1}, lastLaunch: 0, nextAttempt: 0, retryDelay: 30000, now: 1000000,
+        starting: false, startFailed: false,
         nvidiaCards: [], signals: [], process: {running: false, processId: 123},
         deadline: {running: false, restart() {this.running = true;}, stop() {this.running = false;}}};
     state.Date = {now: () => state.now};
@@ -130,17 +131,49 @@ test('withdrawing NVIDIA drops its readings and an in-flight reply without backo
     assert.equal(state.pending, false);
     assert.equal(state.retryDelay, 30000);
     state.declare(true);
+    state.advance(5000); state.refresh();
     assert.equal(state.process.running, true);
 });
 
-test('declaring NVIDIA again retries at once instead of waiting out the backoff', () => {
+test('toggling the NVIDIA declaration never launches queries less than 5 s apart', () => {
+    const state = gpuRunner();
+    const launches = [];
+    for (let i = 0; i < 20; i++) {
+        state.declare(false); state.declare(true);
+        if (state.process.running) {
+            launches.push(state.now);
+            state.reply(0, '10, 1, 2, 50');
+        }
+        state.advance(800);
+    }
+    assert.deepEqual(launches.map(time => time - launches[0]), [0, 5600, 11200]);
+});
+
+test('declaring NVIDIA again resets the failure backoff but keeps the launch minimum', () => {
     const state = gpuRunner();
     state.declare(true); state.reply(1, '');
     state.advance(30000); state.refresh(); state.reply(1, '');
     state.declare(false);
     state.declare(true);
-    assert.equal(state.process.running, true);
     assert.equal(state.retryDelay, 30000);
+    state.advance(4999); state.refresh();
+    assert.equal(state.process.running, false);
+    state.advance(1); state.refresh();
+    assert.equal(state.process.running, true);
+});
+
+test('an executable that cannot start is not retried until NVIDIA is declared again', () => {
+    const state = gpuRunner();
+    state.declare(true);
+    state.process.running = false; state.launchFailed();
+    assert.equal(state.pending, false);
+    assert.equal(state.deadline.running, false);
+    for (let i = 0; i < 5; i++) { state.advance(300000); state.refresh(); }
+    assert.equal(state.process.running, false);
+    assert.equal(state.generation, 6); // sysfs sampling continues
+    state.declare(false);
+    state.declare(true);
+    assert.equal(state.process.running, true);
 });
 
 test('shared NVIDIA runner serializes, samples at >=5 seconds and retries failures with capped backoff', () => {
@@ -176,24 +209,19 @@ test('shared NVIDIA runner serializes, samples at >=5 seconds and retries failur
     assert.equal(state.process.running, true);
 });
 
-test('NVIDIA timeout, stderr budget, and start failure defer retries without overlapping processes', () => {
-    for (const failure of ['timeout', 'overflow', 'start']) {
+test('NVIDIA timeout and stderr budget defer retries without overlapping processes', () => {
+    for (const failure of ['timeout', 'overflow']) {
         const state = gpuRunner();
         state.declare(true);
         state.collect('43, 1024, 8192, ', true);
         if (failure === 'overflow') state.collect('x'.repeat(5000), false);
-        else {
-            if (failure === 'start') { state.process.running = false; state.process.processId = null; }
-            state.abort();
-        }
+        else state.abort();
         assert.equal(state.output, '');
         assert.deepEqual(plain(state.nvidiaCards), []);
-        if (failure !== 'start') {
-            assert.deepEqual(state.signals, [9]);
-            state.refresh();
-            assert.equal(state.failed, true); // cannot overlap the killed process before exit
-            state.reply(-1, 'stale data');
-        }
+        assert.deepEqual(state.signals, [9]);
+        state.refresh();
+        assert.equal(state.failed, true); // cannot overlap the killed process before exit
+        state.reply(-1, 'stale data');
         assert.equal(state.pending, false);
         for (let i = 0; i < 5; i++) state.refresh();
         assert.equal(state.nvidiaEnabled, true);
