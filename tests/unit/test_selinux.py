@@ -666,6 +666,17 @@ class BridgeTests(unittest.TestCase):
             for name in se.FILE_CONTEXT_TYPES:
                 with self.subTest(language=language, file_type=name):
                     self.assertTrue(catalog.get("selinux.ctx_access_" + name, "").strip())
+            with self.subTest(language=language, over="home"):
+                self.assertTrue(catalog.get("selinux.ctx_access_user_home_t_over_home", "").strip())
+
+    def test_the_document_names_every_error_the_bridge_may_answer(self):
+        text = (ROOT / "docs/SELINUX.md").read_text(encoding="utf-8")
+        start = text.index("Una respuesta de error solo puede traer")
+        paragraph = text[start:text.index("cualquier otra", start)]
+        preflight_keys = {key for key in se.ERROR_KEYS if key.startswith("selinux.preflight.")}
+        self.assertEqual(set(re.findall(r"`(selinux\.[a-z_]+)`", paragraph)), se.ERROR_KEYS - preflight_keys)
+        counts = re.findall(r"las\s+(?:mismas\s+)?(\d+)\s+(?:del|que)\s+`ERROR_KEYS`", text)
+        self.assertEqual(counts, [str(len(se.ERROR_KEYS))] * 2)
 
     def test_message_keys_exist_in_both_catalogs(self):
         keys = set(se.ERROR_KEYS) | set(se.APPLIED_KEYS)

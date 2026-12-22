@@ -17,6 +17,7 @@ const listKeys = ["", "selinux.alert.more_alerts", "selinux.alert.more_suggestio
 const normalizationRule = /^selinux\.alert\.norm_[a-z_]{1,64}$/;
 const reasonRule = /^selinux\.alert\.reason_[a-z_]{1,64}$/;
 const rejectedReason = "selinux.alert.reason_rejected";
+const homeReason = "selinux.alert.reason_home";
 const nameRule = /^[A-Za-z][A-Za-z0-9_]{0,127}$/;
 // The longest text of each field of an alert (twice what the helper keeps: characters outside the
 // basic plane count as two here).
@@ -63,6 +64,13 @@ function fieldsOf(fields) {
     return null;
 }
 
+// Why fields that did not pass are only shown: a type that would open a home has its own reason.
+function rejectionOf(fields) {
+    return isObject(fields) && fields.operation === "fcontext" && Contexts.validPattern(fields.pattern)
+            && Contexts.validFileType(fields.type) && Contexts.exposesHome(fields.pattern, fields.type)
+        ? homeReason : rejectedReason;
+}
+
 // One suggestion, or null. One marked safe whose fields do not pass is only shown, with the reason.
 function suggestionOf(entry) {
     if (!isObject(entry) || kinds.indexOf(entry.kind) < 0 || !isText(entry.original)
@@ -77,7 +85,7 @@ function suggestionOf(entry) {
         kind: rejected ? "advanced" : entry.kind,
         fields: fields,
         normalizations: entry.normalizations.slice(),
-        reason: rejected ? rejectedReason : entry.reason,
+        reason: rejected ? rejectionOf(entry.fields) : entry.reason,
         original: entry.original,
         copyable: entry.copyable === true
     };

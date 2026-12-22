@@ -1974,24 +1974,92 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             ["/usr/bin/sudo", "--", "/usr/bin/dnf", "install", "setroubleshoot-server"],
         ])
 
+    @staticmethod
+    def sudo_process(steps):
+        """A sudo whose wait gets the signals of `steps` and then returns its last item."""
+        *signals, status = steps
+
+        def wait():
+            for number in signals:
+                signal.raise_signal(number)
+            return status
+
+        return Mock(wait=Mock(side_effect=wait), kill=Mock(side_effect=PermissionError))
+
+    def test_terminal_prompt_signal_while_sudo_starts_still_waits_for_it(self):
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        suggestion = "sudo dnf install setroubleshoot-server"
+        numbers = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
+        previous = {number: signal.getsignal(number) for number in numbers}
+        # (the sudo that is starting when the window is closed, exit code)
+        for closed_at, code in (("-v", module["CANCELLED"]), ("--", module["INTERRUPTED"])):
+            processes = []
+
+            def start(argv):
+                if argv[1] == closed_at:
+                    signal.raise_signal(signal.SIGHUP)
+                processes.append(self.sudo_process([int(argv[1] == closed_at)]))
+                return processes[-1]
+
+            try:
+                module["interrupt_on_window_close"]()
+                with (
+                    self.subTest(closed_at=closed_at),
+                    patch("os.geteuid", return_value=1000),
+                    patch("os.path.samefile", return_value=True),
+                    patch("sys.stdin.isatty", return_value=True),
+                    patch("readline.insert_text"),
+                    patch("readline.set_startup_hook"),
+                    patch("subprocess.Popen", side_effect=start) as popen,
+                    patch("builtins.input", return_value=suggestion),
+                    patch("sys.stdout", new_callable=io.StringIO),
+                ):
+                    try:
+                        result = module["main"](["en", suggestion])
+                    except KeyboardInterrupt:
+                        result = "uncaught"  # unittest would stop the whole run on it
+                    self.assertEqual(result, code)
+                    self.assertEqual(popen.call_count, len(processes))  # no sudo was abandoned
+                    for process in processes:
+                        process.wait.assert_called_once_with()
+                    # The second signal of a closed window cannot cut the answer.
+                    self.assertEqual([signal.getsignal(number) for number in numbers[1:]],
+                                     [signal.SIG_IGN] * 2)
+            finally:
+                for number, handler in previous.items():
+                    signal.signal(number, handler)
+
+    def test_terminal_prompt_ignores_a_hang_up_while_it_ends(self):
+        numbers = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
+        previous = {number: signal.getsignal(number) for number in numbers}
+        try:
+            with patch("sys.argv", ["terminal_prompt.py"]), self.assertRaises(SystemExit) as ended:
+                runpy.run_path(ROOT / "shell/core/terminal_prompt.py", run_name="__main__")
+            self.assertEqual(ended.exception.code, 2)
+            self.assertEqual([signal.getsignal(number) for number in numbers], [signal.SIG_IGN] * 3)
+        finally:
+            for number, handler in previous.items():
+                signal.signal(number, handler)
+
     def test_terminal_prompt_interrupted_while_a_command_runs_waits_for_it_and_says_so(self):
         module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
         interrupted, cancelled = module["INTERRUPTED"], module["CANCELLED"]
         self.assertNotIn(interrupted, (0, 1, 2, cancelled))
         install = "sudo dnf install setroubleshoot-server"
         both = "sudo dnf install firewalld && sudo systemctl enable --now firewalld"
-        # (suggestion, what the waits of each started command do, exit code)
+        ctrl_c = signal.SIGINT
+        # (suggestion, the signals and the status of the wait of each started command, exit code)
         for suggestion, waits, code in (
             # Ctrl+C reaches Python while sudo goes on: it is waited for, never killed.
-            (install, [[KeyboardInterrupt, KeyboardInterrupt, 1]], interrupted),
+            (install, [[ctrl_c, ctrl_c, 1]], interrupted),
             # It ended well all the same: the package is installed.
-            (install, [[KeyboardInterrupt, 0]], 0),
+            (install, [[ctrl_c, 0]], 0),
             # With the pty of sudo only the status tells.
             (install, [[-signal.SIGINT]], interrupted),
             (install, [[interrupted]], interrupted),
             # The second command does not start after a Ctrl+C on the first one.
-            (both, [[KeyboardInterrupt, 0]], interrupted),
-            (both, [[0], [KeyboardInterrupt, 1]], interrupted),
+            (both, [[ctrl_c, 0]], interrupted),
+            (both, [[0], [ctrl_c, 1]], interrupted),
             # A command that ran never reads as "cancelled, nothing ran".
             (install, [[cancelled]], 1),
             # Nor as "killed by the terminal", which only a closed window means.
@@ -1999,8 +2067,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         ):
             # The password is asked for first, on its own.
             waits = [[0], *waits]
-            processes = [Mock(wait=Mock(side_effect=steps), kill=Mock(side_effect=PermissionError))
-                         for steps in waits]
+            processes = [self.sudo_process(steps) for steps in waits]
             with (
                 self.subTest(suggestion=suggestion, waits=waits),
                 patch("os.geteuid", return_value=1000),
@@ -2014,8 +2081,8 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             ):
                 self.assertEqual(module["main"](["en", suggestion]), code)
                 self.assertEqual(popen.call_count, len(waits))
-                for process, steps in zip(processes, waits):
-                    self.assertEqual(process.wait.call_count, len(steps))
+                for process in processes:
+                    process.wait.assert_called_once_with()
                     process.kill.assert_not_called()
                 self.assertEqual("Interrupted." in output.getvalue(), code == interrupted)
 
@@ -2025,9 +2092,9 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         suggestion = "sudo dnf install setroubleshoot-server"
         # (what `sudo -v` does while it asks for the password, exit code)
         for waits, code in (
-            ([KeyboardInterrupt, 1], cancelled),
+            ([signal.SIGINT, 1], cancelled),
             # The password was already accepted: the user still said stop, and nothing ran.
-            ([KeyboardInterrupt, 0], cancelled),
+            ([signal.SIGINT, 0], cancelled),
             ([-signal.SIGINT], cancelled),
             ([interrupted], cancelled),
             ([-signal.SIGHUP], cancelled),
@@ -2042,7 +2109,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 patch("sys.stdin.isatty", return_value=True),
                 patch("readline.insert_text"),
                 patch("readline.set_startup_hook"),
-                patch("subprocess.Popen", return_value=Mock(wait=Mock(side_effect=waits))) as popen,
+                patch("subprocess.Popen", return_value=self.sudo_process(waits)) as popen,
                 patch("builtins.input", return_value=suggestion),
                 patch("sys.stdout", new_callable=io.StringIO) as output,
             ):
@@ -2163,6 +2230,11 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                         read_until(b"ASLEEP")
                     if how == "term":
                         os.kill(child, signal.SIGTERM)
+                        status = wait_for_end(2)
+                        if status is None:
+                            # readline can miss a signal that lands just before it blocks: the
+                            # next one wakes it.
+                            os.kill(child, signal.SIGTERM)
                     else:
                         os.close(master)
                         master = None
@@ -2176,7 +2248,8 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                         status = wait_for_end(0.5)
                         self.assertIsNone(status)
                         os.killpg(child, signal.SIGKILL)
-                    status = wait_for_end(10)
+                    if status is None:
+                        status = wait_for_end(10)
                 finally:
                     if master is not None:
                         os.close(master)

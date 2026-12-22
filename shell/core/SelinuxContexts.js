@@ -105,17 +105,25 @@ function validFileType(type) {
     return fileTypes.indexOf(type) >= 0;
 }
 
-// A service type over a whole home of /home, or over something hidden in one (keys, sessions,
-// settings): the helper refuses it. user_home_t is the ordinary label of a home.
-function exposesHome(pattern, type) {
+// A whole home of /home, or something hidden in one (keys, sessions, settings).
+function coversHome(pattern) {
     const parts = components(splitPattern(pattern).base);
-    return parts !== null && type !== "user_home_t" && parts[0] === "home"
+    return parts !== null && parts[0] === "home"
         && (parts.length === 2 || parts.slice(1).some(name => name.startsWith(".")));
 }
 
-// The sentence that says who gets access with a rule of that type.
-function accessKey(type) {
-    return validFileType(type) ? "selinux.ctx_access_" + type : "";
+// A service type over one of those: the helper refuses it. user_home_t is the ordinary label of a home.
+function exposesHome(pattern, type) {
+    return type !== "user_home_t" && coversHome(pattern);
+}
+
+// The sentence that says who gets access with that rule. user_home_t over a whole home or over
+// something hidden in it can replace tighter labels, so it has its own warning.
+function accessKey(type, pattern) {
+    if (!validFileType(type))
+        return "";
+    const overHome = type === "user_home_t" && coversHome(pattern);
+    return "selinux.ctx_access_" + type + (overHome ? "_over_home" : "");
 }
 
 function validPortType(type) {

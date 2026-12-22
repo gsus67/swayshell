@@ -177,7 +177,8 @@ Item {
         switch (request.action) {
         case "set-context":
             return I18n.t(request.relabelPath ? "selinux.ctx_confirm_set_context_relabel"
-                : "selinux.ctx_confirm_set_context", safe) + "\n" + I18n.t(Contexts.accessKey(request.type));
+                : "selinux.ctx_confirm_set_context", safe)
+                + "\n" + I18n.t(Contexts.accessKey(request.type, request.pattern));
         case "remove-context":
             return I18n.t("selinux.ctx_confirm_remove_context", safe);
         case "relabel":

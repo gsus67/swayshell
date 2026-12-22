@@ -68,14 +68,23 @@ def say(key):
 
 def run_sudo(*arguments):
     """(status, interrupted) of sudo, which is always waited for and never killed: it gets the
-    Ctrl+C itself, and killing it could cut a package transaction (or is refused)."""
-    process = subprocess.Popen(["/usr/bin/sudo", *arguments])  # noqa: S603 - fixed argv confirmed on the terminal
-    interrupted = False
-    while True:
-        try:
-            return process.wait(), interrupted
-        except KeyboardInterrupt:
-            interrupted = True
+    Ctrl+C itself, and killing it could cut a package transaction (or is refused). While it runs
+    the signals are only noted: one that raised inside Popen, or once the wait had collected the
+    status, would abandon sudo or lose how it ended."""
+    received = set()
+
+    def note(number, _frame):
+        received.add(number)
+
+    previous = {number: signal.signal(number, note) for number in (signal.SIGINT, *WINDOW_CLOSED)}
+    try:
+        status = subprocess.Popen(["/usr/bin/sudo", *arguments]).wait()  # noqa: S603 - argv confirmed on the terminal
+    finally:
+        for number, handler in previous.items():
+            # After a closed window the next signal must not cut the answer either.
+            hung_up = not received.isdisjoint(WINDOW_CLOSED)
+            signal.signal(number, signal.SIG_IGN if hung_up and number in WINDOW_CLOSED else handler)
+    return status, bool(received)
 
 
 def run_confirmed(commands):
@@ -147,4 +156,9 @@ def main(arguments):
 
 if __name__ == "__main__":
     interrupt_on_window_close()
-    sys.exit(main(sys.argv[1:]))
+    exit_code = main(sys.argv[1:])
+    # The answer is decided. Python gives back the default action to the signals it handles while
+    # it shuts down, and a hang up arriving then would replace the exit code the interface reads.
+    for signal_number in (signal.SIGINT, *WINDOW_CLOSED):
+        signal.signal(signal_number, signal.SIG_IGN)
+    sys.exit(exit_code)

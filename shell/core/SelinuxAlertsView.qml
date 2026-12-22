@@ -182,8 +182,8 @@ Item {
     }
 
     // The line of a confirmation that says who gains access; nothing when it adds no label rule.
-    function accessText(type: string): string {
-        const key = Contexts.accessKey(type);
+    function accessText(rule: var): string {
+        const key = rule ? Contexts.accessKey(rule.type, rule.pattern) : "";
         return key === "" ? "" : "\n" + I18n.t(key);
     }
 
@@ -523,14 +523,14 @@ Item {
                     return I18n.t("selinux.alerts_read_confirm");
                 if (pending.kind === "follow")
                     return I18n.t("selinux.alerts_follow_confirm") + view.accessText(
-                        pending.request.action === "set-context" ? pending.request.type : "");
+                        pending.request.action === "set-context" ? pending.request : null);
                 const alert = view.alerts[pending.alertId];
                 if (!alert)
                     return "";
                 const entry = alert.suggestions[pending.index];
                 return I18n.t("selinux.alerts_fix_confirm", {source: alert.source})
                     + view.accessText(entry && entry.fields && entry.fields.operation === "fcontext"
-                        ? entry.fields.type : "");
+                        ? entry.fields : null);
             }
             steps: view.steps
             loading: view.previewLoading

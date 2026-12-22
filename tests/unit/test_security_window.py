@@ -1829,13 +1829,26 @@ ShellRoot {
         idleView.relabelPath = "";
         idleView.removePattern = "";
         // A service type never opens a whole home or a hidden folder of one, and the field says why.
-        for (const bad of ["/home/ana", "/home/ana/.ssh"]) {
+        for (const bad of ["/home/ana", "/home/ana/.ssh", "/home/ana/docs/.git"]) {
             idleView.filePath = bad;
             check("home_refused_" + bad, !idleView.fileValid && !named(idleView, "selinuxCtxFileReview").interactive
                 && named(idleView, "selinuxCtxFilePath").description === I18n.t("selinux.home_type_refused"));
         }
         idleView.filePath = "/home/ana/web";
         check("home_folder_valid", idleView.fileValid && named(idleView, "selinuxCtxFileReview").interactive);
+        // user_home_t is admitted there, and the confirmation warns that it can open protected files.
+        idleView.fileType = "user_home_t";
+        for (const home of ["/home/ana", "/home/ana/.ssh", "/home/ana/docs/.git"]) {
+            idleView.filePath = home;
+            check("home_label_" + home, idleView.fileValid && named(idleView, "selinuxCtxFileReview").interactive
+                && named(idleView, "selinuxCtxFilePath").description === ""
+                && idleView.summaryFor(idleView.fileRequest)
+                    .endsWith("\n" + I18n.t("selinux.ctx_access_user_home_t_over_home")));
+        }
+        idleView.filePath = "/home/ana/web";
+        check("home_label_plain", idleView.summaryFor(idleView.fileRequest)
+            .endsWith("\n" + I18n.t("selinux.ctx_access_user_home_t")));
+        idleView.fileType = "httpd_sys_content_t";
 
         // 4. Review opens the confirmation and asks for the preview: it runs nothing with privileges.
         idleView.filePath = "/srv/web";
@@ -3700,7 +3713,16 @@ ShellRoot {
         view.cancelConfirmation();
         labelled.alerts[0].suggestions[0].fields.pattern = "/home/ana/.ssh(/.*)?";
         sel.applyAlertsParsed(labelled);
-        check("home_not_offered", named(view, "selinuxSuggestionApply_0_0") === null);
+        check("home_not_offered", named(view, "selinuxSuggestionApply_0_0") === null
+            && sel.alerts[0].suggestions[0].reason === "selinux.alert.reason_home");
+        labelled.alerts[0].suggestions[0].fields = {operation: "fcontext", pattern: "/home/ana(/.*)?",
+            type: "user_home_t"};
+        sel.applyAlertsParsed(labelled);
+        named(view, "selinuxSuggestionApply_0_0").clicked();
+        check("fix_over_home", named(view, "selinuxAlertsConfirmationText").text
+            === I18n.t("selinux.alerts_fix_confirm", {source: view.alerts[0].source})
+                + "\n" + I18n.t("selinux.ctx_access_user_home_t_over_home"));
+        view.cancelConfirmation();
         sel.applyAlertsParsed(page);
     }
 
@@ -3755,7 +3777,21 @@ ShellRoot {
         check("undo_runs", !undoView.confirming && undo.applying && undo.lastRequest.value === "off");
     }
 
+    // The confirmation of an undo or a retry says who gains access too.
+    function followingAccess() {
+        for (const [pattern, type, key] of [
+                ["/srv/web(/.*)?", "httpd_sys_content_t", "selinux.ctx_access_httpd_sys_content_t"],
+                ["/home/ana(/.*)?", "user_home_t", "selinux.ctx_access_user_home_t_over_home"]]) {
+            againView.armFollow({action: "set-context", pattern: pattern, type: type, relabelPath: null}, false);
+            check("follow_access_" + type, againView.confirming
+                && named(againView, "selinuxAlertsConfirmationText").text
+                    === I18n.t("selinux.alerts_follow_confirm") + "\n" + I18n.t(key));
+            againView.cancelConfirmation();
+        }
+    }
+
     function retrying() {
+        followingAccess();
         outcome(again, context, removeContext, {ok: false, messageKey: "selinux.relabel_failed", partial: true,
                                                 retry: relabelBase});
         const card = named(againView, "selinuxAlertsConfirmation");
