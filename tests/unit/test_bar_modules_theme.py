@@ -3,9 +3,10 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import tempfile
 import unittest
+
+from tests.unit.probe_process import run_in_group
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,9 +55,9 @@ class BarModulesThemeTests(unittest.TestCase):
                    "XDG_CONFIG_HOME": directory}
             for key in ("WAYLAND_DISPLAY", "SWAYSOCK", "I3SOCK"):
                 env.pop(key, None)
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local QML probe
+            result = run_in_group(
                 [QS, "-p", str(shell / "shell.qml"), "--no-color"],
-                env=env, capture_output=True, text=True, timeout=15,
+                env=env, timeout=15,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)

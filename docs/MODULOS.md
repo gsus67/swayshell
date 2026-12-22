@@ -415,9 +415,23 @@ barra. Puedes ocultarlo con su propio interruptor y recuperarlo con
 - **Módulos** muestra el estado configurado de cada módulo, incluidos los
   desactivados. Si falta un paquete requerido o hay un error de configuración,
   la fila muestra el motivo aunque el interruptor esté activo.
+- **Pantalla** elige tras cuánto tiempo de inactividad se apaga la pantalla, o
+  que no se apague nunca.
 - **Zona horaria** permite buscar en la lista de `timedatectl list-timezones`.
   La confirmación y la autenticación se hacen en el mismo terminal flotante
   que usa Actualizar → Zona horaria en el menú de inicio.
+- **Sway** tiene el botón **Recargar configuración de Sway**. Antes de recargar
+  comprueba con `sway --validate` los archivos que leería la recarga, como se
+  explica en
+  [Acerca de y atajos](#acerca-de-y-atajos-opcional-about). Si hay errores no
+  recarga y muestra las líneas que Sway rechaza (como máximo 20). Si Sway no
+  puede arrancar para comprobarlos, recarga sin validar y lo avisa. La recarga
+  solo se hace al pulsar el botón: cambiar un archivo no recarga nada. Cerrar el
+  panel no interrumpe la recarga: si al terminar la pestaña no está a la vista,
+  el resultado queda en la pestaña hasta la siguiente recarga y se envía como
+  notificación del escritorio, que solo aparece si está instalado `notify-send`
+  y las notificaciones están activas. Reiniciar el shell sí corta una recarga en
+  curso, y puede no saberse si Sway llegó a recargar; también borra el resultado.
 
 **Aplicar** guarda los cambios pendientes de Módulos. **Inicio → Módulos**
 usa el mismo servicio. La lectura usa `swayshellctl list --settings` y el
@@ -890,8 +904,13 @@ Cuando `scale`, `mode` o un cuarto de vuelta de `rotate` cambian el tamaño lóg
 de una pantalla y hay otra encendida, se fija también la posición de todas: cada
 vecina se vuelve a pegar por el mismo lado a la que tocaba, las que se pisarían o
 quedarían sueltas van al hueco libre más cercano y las superpuestas a propósito
-siguen así. `scale` y `mode` usan para ello el tamaño que Sway informa tras el
-cambio; si no se cumple la recolocación, se restaura todo.
+(las espejadas, por ejemplo) siguen así. `scale` y `mode` usan para ello el
+tamaño que Sway informa tras el cambio; si no se cumple la recolocación, se
+restaura todo.
+
+Al recolocar, las pantallas que ya estaban superpuestas se mueven juntas y
+conservan su desfase, aunque para ello el grupo no quede pegado por el mismo lado
+que antes.
 
 `apply` recibe una lista JSON de objetos con `name` y al menos otro campo entre
 `active`, `mode`, `scale` (número), `transform`, `x` e `y` (estos dos, juntos);
@@ -932,13 +951,23 @@ Un cambio de escala, modo, posición o giro pide confirmación durante 15 s. Si 
 cancela, se agota el plazo o se cierra el panel antes, vuelve lo anterior: las
 posiciones y giros de todas las pantallas encendidas y la escala o el modo
 cambiados. Al confirmarlo, el panel guarda la disposición con `save` y muestra
-sus avisos. No guarda (`display.error_unreverted`) mientras un cambio anterior
-siga sin deshacerse; en ese caso no da por buenas las posiciones a la vista ni
-los tamaños nuevos, y cerrar el panel los deshace. Un cambio que falla y que la
-CLI ya ha repuesto no se vuelve a deshacer al cerrar. Al cerrarse la pregunta,
-el teclado vuelve al control que la abrió. Pedir el lado que la pantalla ya
-ocupa no pregunta nada. El panel tampoco ofrece cambiar la escala si la actual
-está fuera de 0,5 a 4.
+sus avisos.
+
+Mientras un cambio siga sin deshacerse porque la restauración ha fallado, el panel
+no ofrece cambios nuevos: avisa y solo ofrece «Reintentar deshacer el cambio».
+Cerrar el panel también lo reintenta. Un cambio que falla y que la CLI ya ha
+repuesto no se vuelve a deshacer.
+
+Si una pantalla se desconecta antes de deshacer su cambio, el panel recuerda lo
+que tenía y lo repone cuando vuelve. Si entretanto se confirma otro cambio, ya no
+repone su posición, porque manda la disposición nueva; lo demás lo repone antes de
+guardar, y si eso falla no guarda (`display.error_unreverted`). Lo pendiente se
+pierde si el panel se cierra con la pantalla todavía desconectada.
+
+Al cerrarse la pregunta, el teclado vuelve al control que la abrió, y si la
+pantalla que tenía el teclado se desconecta, pasa a la primera que quede. Pedir
+el lado que la pantalla ya ocupa no pregunta nada. El panel tampoco ofrece
+cambiar la escala si la actual está fuera de 0,5 a 4.
 
 Esos cambios son en vivo: se pierden al recargar la configuración de Sway o al
 cerrar la sesión si no se guardan con `save`. Si `swaymsg` falta, falla o
@@ -1219,12 +1248,13 @@ el archivo anterior. Si el archivo cambió desde que se leyó o durante la
 comprobación, no lo pisa y lo avisa.
 
 Un solo proceso escribe y recarga la configuración de Sway cada vez: el editor de
-atajos y el de fondos esperan hasta 10 segundos a que termine el anterior y, si
-no, no guardan nada. Se comprueban los archivos que leería la recarga: con
-`sway -c`, el archivo indicado; si no, el primero de las rutas habituales.
-Además, el editor de fondos, el apagado de pantalla y el instalador comprueban el
-archivo de Sway que escriben, aunque la recarga no lo lea: con `sway -c otro`, un
-error en ese archivo también la detiene.
+atajos, el de fondos y el botón de recarga de Ajustes esperan hasta 10 segundos a
+que termine el anterior y, si no, no guardan ni recargan nada. Se comprueban los
+archivos que leería la recarga: con `sway -c`, el archivo indicado; si no, el
+primero de las rutas habituales. Además, el editor de fondos, el apagado de
+pantalla y el instalador comprueban el archivo de Sway que escriben, aunque la
+recarga no lo lea: con `sway -c otro`, un error en ese archivo también la
+detiene.
 
 Ante `SIGTERM`, `SIGHUP` o `SIGINT` entre una escritura y su comprobación se
 restauran los archivos anteriores; si llega cuando ya están comprobados, se
@@ -1360,9 +1390,13 @@ ausencia del plugin QML no impida arrancar la barra.
 `Process` de nmcli con lista de argumentos, entorno de salida `LC_ALL=C`,
 un tiempo límite de 15 segundos y un máximo conservador de 128 KiB sumando stdout
 y stderr. No muestra ni registra stderr ni respuestas de activación. Las
-consultas usan `nmcli --terse --escape yes`; el parser `NetworkModel.js`
-respeta los escapes de dos puntos y barras invertidas y descarta filas
-malformadas. Los nombres se muestran con `Theme.plainText` y texto plano.
+consultas usan `nmcli --terse --escape yes`. En la salida tabular, el parser
+`NetworkModel.js` respeta los escapes de dos puntos y barras invertidas y
+descarta filas malformadas; `device show` y `connection show` de un perfil usan
+el modo multilínea, sin escapes, y cada línea se separa por el primer `:`. Si un
+perfil guarda algún servidor DNS que no sea una dirección IPv4 simple, el panel
+no marca ninguna opción de DNS ni muestra una lista parcial. Los nombres se
+muestran con `Theme.plainText` y texto plano.
 
 El widget distingue Ethernet, Wi-Fi por intensidad y desconexión. La cabecera
 del panel muestra el SSID cuando está disponible, el estado de la conexión y
@@ -1370,8 +1404,9 @@ los controles para abrir el QR, medir la conexión, buscar redes y conmutar la
 radio Wi-Fi. En equipos solo con Ethernet, la primera vista es Cableado.
 NetworkManager se consulta cada 60 segundos sin forzar escaneos.
 
-La rejilla usa IPv4 y puerta de enlace de la interfaz activa de la pestaña,
-con la otra conexión activa como respaldo. Toma los contadores de la interfaz
+La rejilla muestra la dirección y la puerta de enlace de la interfaz activa de
+la pestaña, con la otra conexión activa como respaldo: las IPv4 o, si faltan,
+las IPv6. El `ping` local usa solo la puerta de enlace IPv4. Toma los contadores de la interfaz
 de `/proc/net/dev` y calcula las tasas a partir de dos muestras. Mientras el
 panel está abierto y hay puerta de enlace, lanza un `ping` periódico de un
 paquete cada dos segundos contra la puerta de enlace sin solapar sondas y

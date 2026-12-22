@@ -643,43 +643,75 @@ def snug(rect, others):
                 yield spot
 
 
-def settle(rects, before, name, current, placed):
-    """Si `current` pisa a una ya colocada o queda suelta, la lleva al sitio libre más cercano.
+def stacks(rects, before):
+    """{nombre: las que se mueven con ella}: superpuestas que, con su desfase, siguen pisándose."""
+    def stacked(first, second):
+        kept = [[*before[name][:2], *rects[name][2:]] for name in (first, second)]
+        return overlapping(before[first], before[second]) and overlapping(*kept)
+
+    groups = {}
+    for name in rects:
+        if name in groups:
+            continue
+        group = [name]
+        for member in group:
+            group += [other for other in rects if other not in group and stacked(member, other)]
+        groups.update(dict.fromkeys(group, group))
+    return groups
+
+
+def settle(rects, before, name, current, group, placed):
+    """Si el grupo de `current` pisa a una ya colocada o queda suelto, lo lleva entero al sitio libre más cercano.
 
     Se prefiere dejar a `current` en el mismo lado de `name`, aquella de la que parte el recorrido.
     """
-    rect = rects[current]
+    def shifted(right, down):
+        return {member: [rects[member][0] + right, rects[member][1] + down, *rects[member][2:]]
+                for member in group}
 
-    def clashes(spot):
+    def clashes(spots):
         # Las superpuestas a propósito siguen así.
-        return any(overlapping(spot, rects[other]) and not overlapping(before[current], before[other])
-                   for other in placed)
+        return any(overlapping(spot, rects[other]) and not overlapping(before[member], before[other])
+                   for member, spot in spots.items() for other in placed)
 
-    if not clashes(rect) and any(touching(rect, rects[other]) or overlapping(rect, rects[other])
-                                 for other in placed):
+    if not clashes(shifted(0, 0)) and any(
+            touching(rects[member], rects[other]) or overlapping(rects[member], rects[other])
+            for member in group for other in placed):
         return
     kept = sides(before[current], before[name])
+    anchors = [rects[other] for other in placed]
+    candidates = (shifted(spot[0] - rects[member][0], spot[1] - rects[member][1])
+                  for member in group for spot in snug(rects[member], anchors))
     # Siempre hay sitio libre: a la derecha de la que más a la derecha llega.
-    rect[:] = min((spot for spot in snug(rect, [rects[other] for other in placed]) if not clashes(spot)),
-                  key=lambda spot: (not kept <= sides(spot, rects[name]),
-                                    abs(spot[0] - rect[0]) + abs(spot[1] - rect[1])))
+    best = min((spots for spots in candidates if not clashes(spots)),
+               key=lambda spots: (not kept <= sides(spots[current], rects[name]),
+                                  abs(spots[current][0] - rects[current][0])
+                                  + abs(spots[current][1] - rects[current][1])))
+    for member, spot in best.items():
+        rects[member][:] = spot
 
 
 def rejoin(rects, before, root):
     """Recoloca las demás a partir de `root`, sin solapes ni pantallas sueltas.
 
-    Cada vecina se vuelve a pegar por el mismo lado a la que tocaba en `before`.
+    Cada vecina se vuelve a pegar por el mismo lado a la que tocaba en `before`; las superpuestas
+    conservan su desfase, que manda sobre el simple contacto.
     """
-    placed = [root]
-    pending = sorted((other for other in rects if other != root), key=lambda other: rects[other][:2])
+    groups = stacks(rects, before)
+    placed = list(groups[root])
+    pending = sorted((other for other in rects if other not in placed), key=lambda other: rects[other][:2])
     while pending:
         current, parent = next(((other, anchor) for other in pending for anchor in placed
                                 if touching(before[other], before[anchor])), (pending[0], None))
         if parent is not None:
             attach(rects[current], rects[parent], before[current], before[parent])
-        settle(rects, before, root, current, placed)
-        placed.append(current)
-        pending.remove(current)
+        group = groups[current]
+        for member in group:
+            rects[member][:2] = [rects[current][axis] + before[member][axis] - before[current][axis]
+                                 for axis in (0, 1)]
+        settle(rects, before, root, current, group, placed)
+        placed += group
+        pending = [other for other in pending if other not in group]
 
 
 def resize(rects, name, width, height):

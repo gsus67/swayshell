@@ -113,7 +113,7 @@ class BundledIconQualityTests(unittest.TestCase):
                 ([name, icon]) => [name, [select(icon, false), select(icon, true)]]))));
         """
         result = subprocess.run(  # noqa: S603 - resolved node, fixed local evaluator
-            [shutil.which("node"), "-e", script], text=True, capture_output=True, check=True,
+            [shutil.which("node"), "-e", script], text=True, capture_output=True, check=True, timeout=60,
         )
         for name, (light, dark) in json.loads(result.stdout).items():
             with self.subTest(icon=name):

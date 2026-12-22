@@ -20,16 +20,20 @@ Item {
     property bool stale: false
     // Lectura pedida mientras otra seguía en curso (podría ser anterior a la escritura).
     property bool recheck: false
-    // Cambio a la espera de confirmación: {name, control, clean, before} y además `layout: true`
-    // en posición y giro, o {field: "mode"|"scale", value, previous, moved} en modo y escala.
-    // `control` es el objectName de quien lo pidió; `before`, lo confirmado hasta entonces; y
-    // `clean`, que entonces no quedaba nada sin reponer.
+    // Cambio a la espera de confirmación: {name, control} y además `layout: true` en posición y
+    // giro, o {field: "mode"|"scale", value, previous} en modo y escala. `control` es el
+    // objectName de quien lo pidió.
     property var pending: null
     // Lo último confirmado, mientras pueda no ser lo aplicado: [{name, width, height, x, y,
     // transform}] de las pantallas encendidas, más `mode` y `scale` en las que se han cambiado, o
     // null. Se vacía al conservar un cambio o cuando deja de haber algo que reponer. Siempre se
     // reasigna.
     property var confirmed: null
+    // Entradas de lo confirmado que se deben a pantallas ausentes: se reponen cuando vuelvan.
+    // Siempre se reasigna.
+    property var owed: []
+    // Reintento pedido y aún sin releer: su botón sigue a la vista, y con él el foco.
+    property bool retrying: false
     // Guardado en marcha: si el panel se cierra, hay que relanzarlo.
     property bool saving: false
     // Avisos del último guardado.
@@ -39,6 +43,8 @@ Item {
     property int revertLeft: 0
     readonly property bool confirming: pending !== null && revertCountdown.running
     readonly property bool busy: writer.running || stale || pending !== null
+    // Queda un cambio sin deshacer: solo se ofrece reintentarlo.
+    readonly property bool unsettled: !busy && unreverted()
 
     implicitWidth: Math.round(Theme.fieldWidth * 1.5) + 2 * Theme.spacing
     // Con varias pantallas no cabe: a partir de aquí se desplaza.
@@ -85,6 +91,22 @@ Item {
         }
     }
 
+    function focusInside(): bool {
+        for (let item = panel.Window.activeFocusItem; item; item = item.parent) {
+            if (item === contents)
+                return true;
+        }
+        return false;
+    }
+
+    // Lo enfocado ya no existe: el teclado pasa a la primera fila que quede.
+    function focusRows(reason: int): void {
+        let control = undefined;
+        for (let index = 0; control === undefined && index < rows.count; index++)
+            control = rows.controls(rows.itemAt(index))[0];
+        (control ?? rows.controls(contents)[0] ?? panel).forceActiveFocus(reason);
+    }
+
     function errorKey(key: string): string {
         return key.startsWith("display.error_") ? key : "display.error_swaymsg";
     }
@@ -126,12 +148,59 @@ Item {
         });
     }
 
-    // Lo confirmado antes de un cambio. Lo guardado solo vale si queda algo sin reponer; las
-    // pantallas encendidas después se suman con lo que tienen ahora.
-    function remember(): var {
-        if (confirmed === null || !unreverted())
-            return snapshot();
-        return confirmed.concat(snapshot().filter(entry => spot(entry.name) === undefined));
+    function present(entry: var): bool {
+        return outputs.some(output => output.active && output.name === entry.name);
+    }
+
+    // Lo confirmado de una pantalla que ya no está se le debe hasta que vuelva.
+    function defer(): void {
+        const gone = (confirmed ?? []).filter(entry => !present(entry));
+        if (gone.length === 0)
+            return;
+        owed = owed.filter(entry => !gone.some(other => other.name === entry.name)).concat(gone);
+        const left = confirmed.filter(present);
+        confirmed = left.length > 0 ? left : null;
+    }
+
+    // Lo que se debía a las pantallas que han vuelto pasa otra vez a lo confirmado.
+    function recall(): bool {
+        const back = owed.filter(present);
+        if (back.length === 0)
+            return false;
+        owed = owed.filter(entry => !present(entry));
+        confirmed = (confirmed ?? []).filter(entry => !back.some(other => other.name === entry.name)).concat(back);
+        return true;
+    }
+
+    // Tras leer sin ningún cambio en curso: se aparta lo de las ausentes y se repone lo de las
+    // que vuelven.
+    function settleDebts(): void {
+        if (pending !== null || writer.running)
+            return;
+        defer();
+        if (!recall())
+            return;
+        if (!unreverted()) {
+            confirmed = null;
+            return;
+        }
+        const args = restoreArgs();
+        if (args !== null)
+            apply(args);
+    }
+
+    function retry(): void {
+        retrying = true;
+        defer();
+        recall();
+        const args = restoreArgs();
+        if (args !== null) {
+            apply(args);
+            return;
+        }
+        // No queda nada que se pueda reponer.
+        confirmed = null;
+        refresh();
     }
 
     // Solo se cambia el modo si el anterior se puede reponer: el CLI no acepta uno no anunciado.
@@ -147,25 +216,17 @@ Item {
 
     // Modo o escala: se aplica y queda a la espera de confirmación.
     function change(output: var, field: string, value: var, args: var): void {
-        // Volver a lo confirmado reintenta la restauración: no hay nada que confirmar.
-        const kept = spot(output.name)?.[field];
-        if (kept !== undefined && (field === "scale" ? Math.abs(value - kept) < 0.001 : value === kept)) {
-            apply(restoreArgs());
+        if (unsettled)
             return;
-        }
-        const clean = !unreverted();
-        const before = confirmed;
-        const next = JSON.parse(JSON.stringify(remember()));
+        const next = snapshot();
         const entry = next.find(item => item.name === output.name);
         if (entry === undefined)
             return;
-        if (entry[field] === undefined)
-            entry[field] = field === "scale" ? output.exact_scale : output.mode;
+        entry[field] = field === "scale" ? output.exact_scale : output.mode;
         confirmed = next;
         const previous = field === "scale" ? Math.round(entry.scale * 100) / 100 : entry.mode;
         pending = {name: output.name, control: field === "scale" ? "displayScale" : "displayMode",
-            clean: clean, before: before, field: field, value: value, previous: previous,
-            moved: outputs.some(moved)};
+            field: field, value: value, previous: previous};
         apply(args);
     }
 
@@ -190,13 +251,11 @@ Item {
 
     // `action` es "place" o "rotate": el CLI calcula las posiciones de todas las pantallas.
     function arrange(action: string, output: var, value: string): void {
-        if (busy || (action === "rotate" && value === angle(output.transform)))
+        if (busy || unsettled || (action === "rotate" && value === angle(output.transform)))
             return;
-        const clean = !unreverted();
-        const before = confirmed;
-        confirmed = remember();
+        confirmed = snapshot();
         pending = {name: output.name, control: (action === "rotate" ? "displayAngle" : "displaySide") + value,
-            clean: clean, before: before, layout: true};
+            layout: true};
         apply([action, output.name, value]);
     }
 
@@ -227,18 +286,17 @@ Item {
                 || (saved.transform !== undefined && output.transform !== saved.transform));
     }
 
-    // La pantalla no tiene el modo o la escala de `saved`, sin mirar el campo `ignored`.
-    function otherSize(output: var, saved: var, ignored: string): bool {
-        return (ignored !== "mode" && saved.mode !== undefined && output.mode !== saved.mode)
-            || (ignored !== "scale" && saved.scale !== undefined
-                && Math.abs(output.exact_scale - saved.scale) > 0.001);
+    // La pantalla no tiene el modo o la escala de `saved`.
+    function otherSize(output: var, saved: var): bool {
+        return (saved.mode !== undefined && output.mode !== saved.mode)
+            || (saved.scale !== undefined && Math.abs(output.exact_scale - saved.scale) > 0.001);
     }
 
-    // Guardar escribe lo que haya a la vista: no puede quedar nada sin deshacer.
+    // Hay alguna pantalla encendida distinta de lo confirmado.
     function unreverted(): bool {
         return outputs.some(output => {
             const saved = spot(output.name);
-            return moved(output) || (output.active && saved !== undefined && otherSize(output, saved, ""));
+            return moved(output) || (output.active && saved !== undefined && otherSize(output, saved));
         });
     }
 
@@ -250,45 +308,18 @@ Item {
         pending = null;
         if (asked === null)
             return;
-        const next = JSON.parse(JSON.stringify(confirmed ?? []));
-        const shown = entry => outputs.find(item => item.active && item.name === entry.name);
-        const answered = entry => !asked.layout && entry.name === asked.name;
-        // Con un modo o escala sin confirmar, o algo ya fuera de su sitio, las posiciones a la
-        // vista no se confirman: se calcularon para tamaños que pueden no quedarse.
-        const held = (!asked.layout && asked.moved) || next.some(entry => {
-            const output = shown(entry);
-            return output !== undefined && otherSize(output, entry, answered(entry) ? asked.field : "");
-        });
-        for (const entry of next) {
-            const output = shown(entry);
-            const resized = output !== undefined
-                && (output.width !== entry.width || output.height !== entry.height);
-            // Sin confirmar las posiciones, un tamaño nuevo no casaría con ellas: ni el modo, la
-            // escala o el cuarto de vuelta que lo trae se dan por buenos.
-            if (answered(entry) && !(held && resized))
-                delete entry[asked.field];
-            if (output === undefined || (held && !asked.layout))
-                continue;
-            if (!held) {
-                entry.width = output.width;
-                entry.height = output.height;
-                if (output.x !== null) {
-                    entry.x = output.x;
-                    entry.y = output.y;
-                }
-            }
-            const quarter = (Number(angle(output.transform)) - Number(angle(entry.transform))) % 180 !== 0;
-            if (output.transform && !(held && resized && quarter))
-                entry.transform = output.transform;
-        }
-        confirmed = next;
-        if (unreverted()) {
-            writeError = "display.error_unreverted";
-            return;
-        }
+        // Lo que se ve queda confirmado: ningún cambio empieza con otro sin deshacer.
         confirmed = null;
+        // La disposición nueva manda sobre los sitios que se debían a pantallas ausentes.
+        const debts = JSON.parse(JSON.stringify(owed));
+        for (const entry of debts) {
+            delete entry.x;
+            delete entry.y;
+        }
+        owed = debts;
         saving = true;
-        apply(["save"]);
+        // Una pantalla que volvió durante la cuenta atrás se repone antes de guardar.
+        apply(recall() && unreverted() && restoreArgs() || ["save"]);
     }
 
     function revert(): void {
@@ -299,6 +330,8 @@ Item {
         pending = null;
         if (asked === null)
             return;
+        defer();
+        recall();
         const args = restoreArgs();
         if (args !== null)
             apply(args);
@@ -322,6 +355,7 @@ Item {
     // así que se lanza por separado.
     Component.onDestruction: {
         const commands = [];
+        recall();
         const restore = restoreArgs();
         if (restore !== null)
             commands.push(restore);
@@ -354,6 +388,7 @@ Item {
         script: "modules/display/display_cli.py"
         arguments: ["status"]
         onExited: code => {
+            const waiting = retryButton.activeFocus;
             try {
                 const result = JSON.parse(probe.text);
                 if (code !== 0 || result.ok !== true)
@@ -369,9 +404,13 @@ Item {
             if (panel.recheck) {
                 panel.recheck = false;
                 Qt.callLater(panel.refresh);
-                return;
+            } else {
+                panel.stale = false;
+                panel.settleDebts();
+                panel.retrying = false;
             }
-            panel.stale = false;
+            if (waiting && !retryButton.visible)
+                panel.focusRows(Qt.OtherFocusReason);
         }
     }
 
@@ -396,7 +435,11 @@ Item {
             } catch (failure) {
                 panel.writeError = panel.errorKey("");
             }
-            panel.saving = false;
+            // Una reposición previa a guardar: si sale bien, se guarda.
+            const first = panel.saving && writer.arguments[0] === "apply";
+            panel.saving = first && ok;
+            if (first && !ok)
+                panel.writeError = "display.error_unreverted";
             // Reversión o reintento logrado: la pantalla ya está en lo confirmado.
             if (ok && writer.arguments[0] === "apply")
                 panel.confirmed = null;
@@ -408,12 +451,15 @@ Item {
                     // Sin cambios, o con el fallo ya repuesto, no hay nada que confirmar y solo
                     // queda pendiente lo que ya lo estaba. Si no se sabe, sigue todo pendiente.
                     if (unchanged || restored)
-                        panel.confirmed = panel.pending.clean ? null : panel.pending.before;
+                        panel.confirmed = null;
                     panel.pending = null;
                 }
             }
             panel.stale = true;
-            panel.refresh();
+            if (panel.saving)
+                Qt.callLater(panel.apply, ["save"]);
+            else
+                panel.refresh();
         }
     }
 
@@ -481,6 +527,31 @@ Item {
                 Accessible.role: Accessible.StaticText
                 Accessible.name: text
             }
+        }
+
+        Text {
+            width: parent.width
+            visible: retryButton.visible
+            text: I18n.t("display.unreverted")
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: Theme.critical
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.bodyFontSize
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
+        }
+
+        IconButton {
+            id: retryButton
+            objectName: "displayRetry"
+            width: parent.width
+            visible: panel.unsettled || panel.retrying
+            elideLabel: true
+            ignoreAutoRepeat: true
+            label: I18n.t("display.revert_retry")
+            interactive: !panel.busy
+            onClicked: panel.retry()
         }
 
         Text {
@@ -561,6 +632,11 @@ Item {
         RefocusRepeater {
             id: rows
             model: panel.outputs
+            // La pantalla que tenía el foco, o su pregunta, se ha desconectado.
+            onRebuilt: (lost, reason) => {
+                if (lost && !panel.focusInside())
+                    panel.focusRows(reason);
+            }
 
             Column {
                 id: entry
@@ -627,7 +703,7 @@ Item {
                     ignoreAutoRepeat: true
                     label: I18n.t("display.scale_value", {scale: entry.modelData.scale})
                     description: I18n.t("display.scale_change", {scale: entry.modelData.scale})
-                    interactive: !panel.busy && panel.scaleRevertible(entry.modelData)
+                    interactive: !panel.busy && !panel.unsettled && panel.scaleRevertible(entry.modelData)
                     onClicked: panel.changeScale(entry.modelData)
                 }
 
@@ -639,8 +715,8 @@ Item {
                     ignoreAutoRepeat: true
                     label: I18n.t("display.mode_value", {mode: entry.modelData.mode})
                     description: I18n.t("display.mode_change", {mode: entry.modelData.mode})
-                    interactive: !panel.busy && entry.modelData.modes.length > 1 && entry.modelData.mode !== ""
-                        && panel.revertible(entry.modelData)
+                    interactive: !panel.busy && !panel.unsettled && entry.modelData.modes.length > 1
+                        && entry.modelData.mode !== "" && panel.revertible(entry.modelData)
                     onClicked: panel.changeMode(entry.modelData)
                 }
 
@@ -677,7 +753,7 @@ Item {
                             highlighted: panel.angle(entry.modelData.transform) === modelData
                             checkable: true
                             checked: highlighted
-                            interactive: !panel.busy
+                            interactive: !panel.busy && !panel.unsettled
                             onClicked: panel.arrange("rotate", entry.modelData, modelData)
                         }
                     }
@@ -719,7 +795,7 @@ Item {
                             elideLabel: true
                             label: modelData.text
                             description: I18n.t("display.place_of", {name: entry.modelData.name, place: modelData.text})
-                            interactive: !panel.busy
+                            interactive: !panel.busy && !panel.unsettled
                             onClicked: panel.arrange("place", entry.modelData, modelData.side)
                         }
                     }

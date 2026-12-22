@@ -18,6 +18,8 @@ Scope {
     }
     readonly property string gateway: (connection && connection.gateway ? connection.gateway : [])
         .find(value => value && Model.validGateway(value)) || ""
+    readonly property string shownAddress: Model.shownAddress(connection && connection.address ? connection.address : [])
+    readonly property string shownGateway: Model.shownGateway(connection && connection.gateway ? connection.gateway : [])
     readonly property string link: [ifname, address, gateway].join("/")
     property bool initialized: false
     readonly property bool measurable: Model.validIfname(ifname)

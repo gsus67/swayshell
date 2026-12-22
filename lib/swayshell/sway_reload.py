@@ -27,6 +27,10 @@ RELOAD_TIMEOUT = 12
 # Sway ignores the result of `include`, so the exit status alone misses errors in
 # included files; the lines it logs for them do not.
 CONFIG_ERRORS = (b"Error on line", b"Error(s) loading config!")
+# Bounds of what `error_lines` hands to the interface. Even with every character outside the
+# BMP, that stays within the output that LocalRunner accepts.
+ERROR_LINES = 20
+ERROR_WIDTH = 400
 # Sway starts a backend and a renderer even to validate: these need no seat and no GPU.
 VALIDATE_ENVIRONMENT = {"WLR_BACKENDS": "headless", "WLR_RENDERER": "pixman"}
 START_FAILED = "sway.validate_start_failed"
@@ -109,8 +113,22 @@ def run_validator(sway, config, deadline):
     )
 
 
-def validate_config(config, deadline=None):
-    """Run `sway --validate` on a configuration file without loading it."""
+def error_lines(output):
+    """What Sway logged about each wrong line: without the log prefix, bounded and printable."""
+    lines = []
+    for line in output.split(b"\n"):
+        start = line.find(CONFIG_ERRORS[0])
+        if start >= 0 and len(lines) < ERROR_LINES:
+            text = line[start:].decode(errors="replace")[:ERROR_WIDTH]
+            lines.append("".join(char if char.isprintable() else " " for char in text))
+    return lines
+
+
+def validate_config(config, deadline=None, errors=None):
+    """Run `sway --validate` on a configuration file without loading it.
+
+    The list `errors`, when given, receives the lines Sway reports as wrong.
+    """
     sway = shutil.which("sway")
     if not sway:
         return "sway.validate_unavailable"
@@ -119,6 +137,8 @@ def validate_config(config, deadline=None):
     try:
         result = run_validator(sway, config, deadline)
         if any(line in result.stderr for line in CONFIG_ERRORS):
+            if errors is not None:
+                errors.extend(error_lines(result.stderr))
             return "sway.config_invalid"
         if result.returncode == 0:
             return ""
@@ -227,7 +247,7 @@ def check_copies(path, content):
     return ""
 
 
-def check_reload(written=None, *, replaced=None, deadline=None):
+def check_reload(written=None, *, replaced=None, deadline=None, errors=None):
     """Validate the files a reload would read and the one just `written`.
 
     `replaced` is a file that `written` is about to take the place of. A `deadline` is
@@ -239,12 +259,12 @@ def check_reload(written=None, *, replaced=None, deadline=None):
         return "sway.validate_unavailable"
     if deadline is None:
         deadline = time.monotonic() + VALIDATE_TIMEOUT
-    return next(filter(None, (validate_config(config, deadline) for config in configs)), "")
+    return next(filter(None, (validate_config(config, deadline, errors) for config in configs)), "")
 
 
-def reload_config(written=None):
+def reload_config(written=None, *, errors=None):
     """Validate and then reload the running Sway session."""
-    result = check_reload(written)
+    result = check_reload(written, errors=errors)
     if blocks(result):
         return result
     return result if reload_session() else "sway.reload_failed"

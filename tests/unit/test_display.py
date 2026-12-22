@@ -1,6 +1,5 @@
 """Módulo display: manifiesto, parsers puros, validación de argumentos y CLI con ejecutor inyectado."""
 
-import fcntl
 from importlib.util import module_from_spec, spec_from_file_location
 from io import StringIO
 import itertools
@@ -17,15 +16,17 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE_DIR = ROOT / "shell/modules/display"
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
+sys.path.insert(0, str(ROOT))
 
 from swayshell.manifest import validate_manifest
+from tests.unit.probe_process import lock_within, run_in_group
 
 _SPEC = spec_from_file_location("display_cli", MODULE_DIR / "display_cli.py")
 CLI = module_from_spec(_SPEC)
@@ -330,8 +331,6 @@ with (fixture / "lock").open("w") as lock:
         elif args[0] == "apply":
             entries = [dict(entry, exact_scale=entry["scale"]) if "scale" in entry else entry
                        for entry in json.loads(args[1])]
-        # Lo que Sway cambia además con esa orden: tamaños y posiciones que recoloca.
-        entries += state["effects"].get(" ".join(args), [])
         # «unrestored»: queda aplicado y el CLI no puede reponerlo.
         if behaviour in ("ok", "warn", "unrestored"):
             for output in state["outputs"]:
@@ -450,6 +449,7 @@ ShellRoot {
             if (verb === "confirm" && (!panel.confirming || panel.stale)) return;
             if (verb === "writes" && driver.writes() < Number(value)) return;
             if (verb === "outputs" && panel.outputs.length < Number(value)) return;
+            if (verb === "gone" && panel.outputs.length > Number(value)) return;
             if (verb === "layout" && panel.keyboard?.active !== value) return;
             if (verb === "wait" && ++driver.waited < Number(value)) return;
             driver.waited = 0;
@@ -459,11 +459,12 @@ ShellRoot {
             }
             else if (verb === "report") console.info("DISPLAY_CHANGES " + driver.changes);
             else if (verb === "change") panel.changeMode(panel.outputs[Number(value)]);
-            else if (verb === "retry") {
-                // Se mira en el mismo turno: una escritura rápida no puede ocultar la pregunta.
-                panel.changeMode(panel.outputs[Number(value)]);
-                if (panel.pending !== null) console.info("DISPLAY_PROMPTED");
-            }
+            else if (verb === "retry") find(panel, "displayRetry").clicked();
+            else if (verb === "offered")
+                // «reintento cambios»: si se ofrece reintentar y si se ofrece algún cambio.
+                console.info("DISPLAY_OFFERED " + (find(panel, "displayRetry") !== null) + " "
+                    + ["displayScale", "displayMode", "displayAngle90", "displaySideright"]
+                        .some(name => findAll(panel, name).some(item => item.interactive)));
             else if (verb === "flip") panel.arrange("rotate", panel.outputs[Number(value)], "180");
             else if (verb === "expire") panel.revertLeft = 0;
             // «press» y «focus» llevan «objectName/índice de pantalla».
@@ -549,26 +550,49 @@ class FakeSwayIpc:
         self.react = react
         self._connections = itertools.count(1)
         self._subscribers = {}  # conexión -> socket que pidió «input»
+        self._clients = []  # todas las conexiones aceptadas, para cortarlas al cerrar
         self._reacted = False
+        self._closed = False
+        self._idle = threading.Event()  # apagado mientras el caso actúa
+        self._idle.set()
         self._lock = threading.Lock()  # protege el estado anterior y no mezcla envíos
         self.server = socket.socket(socket.AF_UNIX)
         self.server.bind(self.path)
         self.server.listen()
+        # Más que el límite del shell (20 s): ninguna espera del servidor queda sin fin.
+        self.server.settimeout(30)
         threading.Thread(target=self._accept, daemon=True).start()
 
     def close(self):
+        """Cierra el servidor y las conexiones y espera a que termine el caso, que puede estar escribiendo."""
+        with self._lock:
+            self._reacted = True  # ninguna actuación nueva
+            self._closed = True
+            for client in self._clients:
+                try:
+                    client.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass  # ya cerrada
         try:
             self.server.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
         self.server.close()
+        if not self._idle.wait(15):
+            raise AssertionError("El caso sigue actuando tras cerrar el servidor")
 
     def _accept(self):
         while True:
             try:
                 client = self.server.accept()[0]
             except OSError:
-                return
+                return  # cerrado, o sin conexiones en todo el límite
+            client.settimeout(30)  # limita cada lectura y cada envío
+            with self._lock:
+                if self._closed:  # aceptada mientras se cerraba: close() ya no la iba a cortar
+                    client.close()
+                    return
+                self._clients.append(client)
             threading.Thread(target=self._serve, args=(client,), daemon=True).start()
 
     @staticmethod
@@ -606,8 +630,13 @@ class FakeSwayIpc:
                         if "input" in topics:
                             self._subscribers[connection] = client
                             first, self._reacted = not self._reacted, True
+                            if first:
+                                self._idle.clear()
                     if first:
-                        self.react(self._broadcast)
+                        try:
+                            self.react(self._broadcast)
+                        finally:
+                            self._idle.set()
         except OSError:
             pass  # el shell ya terminó
         finally:
@@ -615,11 +644,42 @@ class FakeSwayIpc:
                 self._subscribers.pop(connection, None)
 
 
+class FakeSwayIpcTests(unittest.TestCase):
+    def test_close_cuts_the_connections_it_was_still_reading(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sway = FakeSwayIpc(Path(directory) / "sway.sock", None)
+            self.addCleanup(sway.close)
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(5)
+                client.connect(sway.path)
+                # La respuesta demuestra que el servidor ya aceptó la conexión y la está leyendo.
+                client.sendall(struct.pack("=6sII", b"i3-ipc", 0, 1))
+                self.assertTrue(client.recv(4096))
+                sway.close()
+                self.assertEqual(client.recv(4096), b"")
+
+    def test_a_connection_accepted_while_closing_is_cut_too(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sway = FakeSwayIpc(Path(directory) / "sway.sock", None)
+            sway.close()
+            late, peer = socket.socketpair()
+            with late, peer:
+                peer.settimeout(5)
+                # accept() que ya había devuelto la conexión cuando close() recorrió las demás.
+                sway.server = Mock(accept=Mock(side_effect=[(late, ""), OSError]))
+                sway._accept()
+                self.assertEqual(peer.recv(1), b"")
+
+
+def applied(*entries):
+    """La orden `apply` tal como la escribe el panel."""
+    return ["apply", json.dumps(list(entries), separators=(",", ":"))]
+
+
 def back(first, second):
     """La orden del panel que repone lo confirmado de sus dos pantallas."""
-    return ["apply", json.dumps(
-        [{"name": "eDP-1", "x": 0, "y": 0, "transform": "normal", **first},
-         {"name": "HDMI-A-1", "x": 1920, "y": 0, "transform": "normal", **second}], separators=(",", ":"))]
+    return applied({"name": "eDP-1", "x": 0, "y": 0, "transform": "normal", **first},
+                   {"name": "HDMI-A-1", "x": 1920, "y": 0, "transform": "normal", **second})
 
 
 @unittest.skipUnless(QS, "quickshell requerido para probar el comportamiento del panel")
@@ -633,6 +693,7 @@ class PanelRestoreTests(unittest.TestCase):
     SCALE_BACK = back({"scale": 1}, {})
     CHANGE = ["idle", "change:0", "confirm"]
     FAILED_REVERT = CHANGE + ["revert", "idle"]
+    RETRY = ["retry", "idle"]
     CHANGE_B = ["change:1", "confirm"]
     SAVE = ["save"]
     ROTATE = ["rotate", "eDP-1", "90"]
@@ -640,7 +701,28 @@ class PanelRestoreTests(unittest.TestCase):
     LAYOUT_BACK = back({}, {})
     TURN = ["idle", "rotate:0", "confirm"]
 
-    def run_panel(self, plan, steps, count, react=None, driver=DRIVER, view="Panel.qml", effects=None):
+    def settle(self, root, log, count, sway, failed):
+        """Espera las restauraciones separadas y cierra el servidor sin tapar por qué falló el sondeo."""
+        try:
+            try:
+                # La restauración se lanza separada: puede acabar después que el shell,
+                # también si la prueba falla.
+                deadline = time.monotonic() + 5
+                while len(log.read_text().splitlines()) < count and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                # Espera a que el último sustituto suelte el directorio antes de borrarlo.
+                with (root / "lock").open("a") as lock:
+                    lock_within(lock, timeout=15)
+            finally:
+                # El caso puede seguir escribiendo en el directorio desde el hilo del servidor.
+                sway.close()
+        except (AssertionError, TimeoutError) as error:
+            if not failed:
+                raise
+            # Queda primero el fallo del sondeo; este otro se informa aparte al acabar la prueba.
+            self.addCleanup(self.fail, f"Además: {error}")
+
+    def run_panel(self, plan, steps, count, react=None, driver=DRIVER, view="Panel.qml"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shell = root / "shell"
@@ -657,7 +739,7 @@ class PanelRestoreTests(unittest.TestCase):
                         "transform": "normal"}
                        for name, modes, x in (("eDP-1", ["a1", "a2", "a3"], 0),
                                               ("HDMI-A-1", ["b1", "b2"], 1920))]
-            state = {"plan": plan, "outputs": outputs, "effects": effects or {}}
+            state = {"plan": plan, "outputs": outputs}
             (root / "state.json").write_text(json.dumps(state), encoding="utf-8")
             log = root / "writes.log"
             log.touch()
@@ -665,29 +747,25 @@ class PanelRestoreTests(unittest.TestCase):
             reads.touch()
             # El socket siempre es el del caso: la prueba no puede hablar con un Sway real.
             sway = FakeSwayIpc(root / "sway.sock", lambda emit: react(root, emit) if react else None)
-            self.addCleanup(sway.close)
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "XDG_RUNTIME_DIR": str(root), "XDG_CONFIG_HOME": str(root), "XDG_CACHE_HOME": str(root),
                    "SWAYSOCK": sway.path, "I3SOCK": sway.path,
                    "DISPLAY_FIXTURE": str(root), "DISPLAY_STEPS": json.dumps(steps),
                    "QML_XHR_ALLOW_FILE_READ": "1"}
             env.pop("WAYLAND_DISPLAY", None)
+            failed = True
             try:
-                result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+                result = run_in_group(
                     [QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env,
-                    capture_output=True, text=True, timeout=20,
+                    timeout=20,
                 )
+                output = result.stdout + result.stderr
+                self.assertIn("DISPLAY_DONE", output)
+                failed = False
             except subprocess.TimeoutExpired as error:
-                self.fail(log.read_text() + (error.stdout or b"").decode(errors="replace")[-2500:])
-            output = result.stdout + result.stderr
-            self.assertIn("DISPLAY_DONE", output)
-            # La restauración se lanza separada: puede acabar después que el shell.
-            deadline = time.monotonic() + 5
-            while len(log.read_text().splitlines()) < count and time.monotonic() < deadline:
-                time.sleep(0.05)
-            # Espera a que el último sustituto suelte el directorio antes de borrarlo.
-            with (root / "lock").open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+                self.fail(log.read_text() + error.stdout[-2500:])
+            finally:
+                self.settle(root, log, count, sway, failed)
             self.reads = len(reads.read_text().splitlines())
             self.subscriptions = sway.subscriptions
             self.requests = sway.requests
@@ -712,7 +790,7 @@ class PanelRestoreTests(unittest.TestCase):
                 time.sleep(0.02)
             earlier.append(len((root / "reads.log").read_text().splitlines()))
             with (root / "lock").open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+                lock_within(lock, timeout=10)
                 state = json.loads((root / "state.json").read_text())
                 update(state)
                 (root / "state.json").write_text(json.dumps(state))
@@ -788,32 +866,13 @@ class PanelRestoreTests(unittest.TestCase):
             "change failed": (["fail"], ["idle", "change:0", "idle"], [self.A], []),
             "change failed without restore": (
                 ["unrestored"], ["idle", "change:0", "idle"], [self.A], [self.BACK_A]),
-            "failed change after failed revert": (
-                ["ok", "fail", "fail"], self.FAILED_REVERT + ["change:1", "idle"],
-                [self.A, self.BACK_A, self.B], [self.BACK_A]),
             "change killed": (["kill"], ["idle", "change:0", "idle"], [self.A], [self.BACK_A]),
-            "scale after failed revert": (
-                ["ok", "fail"], self.FAILED_REVERT + ["scale", "confirm"],
-                [self.A, self.BACK_A, self.SCALE], [back({"mode": "a1", "scale": 1}, {})]),
-            "failed revert twice": (
-                ["ok", "fail", "ok", "fail"], self.FAILED_REVERT + ["change:0", "confirm", "revert", "idle"],
-                [self.A, self.BACK_A, self.A_AGAIN, self.BACK_A], [self.BACK_A]),
-            "new mode kept after failed revert": (
-                ["ok", "fail"], self.FAILED_REVERT + ["change:0", "confirm", "keep", "idle"],
-                [self.A, self.BACK_A, self.A_AGAIN, self.SAVE], []),
-            "other output kept": (
-                ["ok", "fail"], self.FAILED_REVERT + self.CHANGE_B + ["keep"],
-                [self.A, self.BACK_A, self.B], [self.BACK_A]),
-            "other output reverted": (
-                ["ok", "fail"], self.FAILED_REVERT + self.CHANGE_B + ["revert", "idle"],
-                [self.A, self.BACK_A, self.B, back({"mode": "a1"}, {"mode": "b1"})], []),
-            "other output in countdown": (
-                ["ok", "fail"], self.FAILED_REVERT + self.CHANGE_B,
-                [self.A, self.BACK_A, self.B], [back({"mode": "a1"}, {"mode": "b1"})]),
-            "back to the first output": (
-                ["ok", "fail"],
-                self.FAILED_REVERT + self.CHANGE_B + ["keep", "idle", "change:0", "confirm", "revert", "idle"],
-                [self.A, self.BACK_A, self.B, self.A_AGAIN, self.BACK_A], []),
+            "retry failed": (
+                ["ok", "fail", "fail"], self.FAILED_REVERT + self.RETRY,
+                [self.A, self.BACK_A, self.BACK_A], [self.BACK_A]),
+            "change kept after a retry": (
+                ["ok", "fail"], self.FAILED_REVERT + self.RETRY + ["change:0", "confirm", "keep", "idle"],
+                [self.A, self.BACK_A, self.BACK_A, self.A, self.SAVE], []),
         }
         for name, (plan, steps, writes, restored) in cases.items():
             with self.subTest(case=name):
@@ -840,12 +899,69 @@ class PanelRestoreTests(unittest.TestCase):
             with self.subTest(case=name):
                 self.check_writes(plan, steps, writes, restored)
 
-    def test_nothing_is_saved_while_an_earlier_change_is_not_undone(self):
-        steps = self.FAILED_REVERT + ["rotate:1", "confirm", "keep", "idle", "state"]
-        writes = [self.A, self.BACK_A, ["rotate", "HDMI-A-1", "90"]]
-        # El giro conservado no se deshace: solo queda por reponer el modo.
-        output = self.check_writes(["ok", "fail"], steps, writes, [back({"mode": "a1"}, {"transform": "90"})])
-        self.assertIn("DISPLAY_STATE display.error_unreverted []", output)
+    def test_only_the_retry_is_offered_while_a_change_is_not_undone(self):
+        steps = self.FAILED_REVERT + ["offered", "change:1", "scale", "rotate:1", "place:0", "keep",
+                                      *self.RETRY, "offered"]
+        output = self.check_writes(["ok", "fail"], steps, [self.A, self.BACK_A, self.BACK_A], [])
+        self.assertEqual([line.split("DISPLAY_OFFERED ", 1)[1] for line in output.splitlines()
+                          if "DISPLAY_OFFERED " in line], ["true false", "false true"])
+
+    def unplug_and_plug_again(self, writes_before_plugging):
+        """Desconecta HDMI-A-1 tras «ready» y lo devuelve, como estaba, tras esas escrituras."""
+        def react(root, emit):
+            def wait(condition):
+                deadline = time.monotonic() + 10
+                while not condition() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+
+            def edit(change):
+                with (root / "lock").open("a") as lock:
+                    lock_within(lock, timeout=10)
+                    state = json.loads((root / "state.json").read_text())
+                    change(state["outputs"])
+                    (root / "state.json").write_text(json.dumps(state))
+                emit(IPC_EVENT_OUTPUT, {"change": "unspecified"})
+
+            removed = []
+            wait((root / "ready").exists)
+            edit(lambda outputs: removed.append(outputs.pop()))
+            if writes_before_plugging is not None:
+                wait(lambda: len((root / "writes.log").read_text().splitlines()) >= writes_before_plugging)
+                edit(lambda outputs: outputs.extend(removed))
+        return react
+
+    def test_a_change_on_a_disconnected_output_is_undone_when_it_returns(self):
+        turn = ["rotate", "HDMI-A-1", "90"]
+        edp = {"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"}
+        hdmi = {"name": "HDMI-A-1", "x": 1920, "y": 0, "transform": "normal"}
+        unplugged = ["idle", "rotate:1", "confirm", "ready", "gone:1", "expire"]
+        # nombre: (escrituras antes de reconectar, pasos tras expirar, escrituras)
+        cases = {
+            "returns when idle": (
+                2, ["writes:3", "idle", "scale", "confirm", "keep", "idle"],
+                [turn, applied(edp), applied(hdmi), self.SCALE, self.SAVE]),
+            # Se repone antes de guardar, sin el sitio que la disposición conservada ya no le debe.
+            "returns during another countdown": (
+                3, ["writes:2", "idle", "scale", "writes:3", "outputs:2", "confirm", "keep", "writes:5", "idle"],
+                [turn, applied(edp), self.SCALE, applied({"name": "HDMI-A-1", "transform": "normal"}), self.SAVE]),
+        }
+        for name, (before, steps, writes) in cases.items():
+            with self.subTest(case=name):
+                self.check_writes([], unplugged + steps, writes, [], react=self.unplug_and_plug_again(before))
+
+    def test_disconnecting_the_focused_output_keeps_the_keyboard_in_the_panel(self):
+        scale = ["scale", "HDMI-A-1", "1.2"]
+        edp = applied({"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"})
+        cases = {
+            "row": (["focus:displayScale/1"], [], []),
+            "question": (["press:displayScale/1", "confirm"], [scale], [edp]),
+        }
+        for name, (steps, writes, restored) in cases.items():
+            with self.subTest(case=name):
+                output = self.check_writes(
+                    [], ["idle", *steps, "wait:5", "ready", "gone:1", "wait:5", "focused"], writes, restored,
+                    self.window_driver(), react=self.unplug_and_plug_again(None))
+                self.assertIn("DISPLAY_FOCUS eDP-1 displayScale true", output)
 
     def test_a_failed_turn_that_changed_nothing_is_forgotten_at_the_next_change(self):
         # Sin esto, cerrar el panel repondría posiciones que Sway pudo recolocar después.
@@ -879,10 +995,6 @@ class PanelRestoreTests(unittest.TestCase):
         output = self.check_writes(["same"], steps, [self.PLACE], [])
         self.assertIn("DISPLAY_STATE  []", output)
 
-    def test_the_occupied_side_keeps_an_earlier_change_pending(self):
-        steps = self.FAILED_REVERT + ["place:0", "idle"]
-        self.check_writes(["ok", "fail", "same"], steps, [self.A, self.BACK_A, self.PLACE], [self.BACK_A])
-
     def test_a_tall_panel_scrolls_to_the_confirmation(self):
         driver = DRIVER.replace("height: 600", "height: 200")
         self.assertNotEqual(driver, DRIVER)
@@ -899,42 +1011,16 @@ class PanelRestoreTests(unittest.TestCase):
                                            [self.ROTATE, self.SAVE], [])
                 self.assertIn(f"DISPLAY_STATE {shown}", output)
 
-    def test_positions_computed_for_an_unconfirmed_size_are_not_confirmed(self):
-        # La reversión falla: eDP-1 sigue en 1280 y HDMI-A-1 pegada a ella, en x=1280.
-        smaller = {"mode eDP-1 a2": [{"name": "eDP-1", "width": 1280, "height": 720},
-                                     {"name": "HDMI-A-1", "x": 1280}]}
-        upright = {"rotate HDMI-A-1 90": [{"name": "HDMI-A-1", "width": 1080, "height": 1920}]}
-        narrower = {"mode HDMI-A-1 b2": [{"name": "HDMI-A-1", "width": 1280, "height": 720}]}
-        third = {"mode eDP-1 a3": [{"name": "eDP-1", "width": 1600, "height": 900},
-                                   {"name": "HDMI-A-1", "x": 1600}]}
-        a_back = back({"mode": "a1"}, {})
-        # nombre: (efectos, pasos tras la reversión fallida, escrituras, restauración al cerrar)
-        cases = {
-            "half turn": (
-                {}, ["flip:1", "confirm"], [["rotate", "HDMI-A-1", "180"]],
-                back({"mode": "a1"}, {"transform": "180"})),
-            # No cambia su tamaño: el giro conservado vale aunque el modo siga sin reponer.
-            "half turn of the output still resized": (
-                {}, ["flip:0", "confirm"], [["rotate", "eDP-1", "180"]],
-                back({"mode": "a1", "transform": "180"}, {})),
-            "quarter turn": (upright, ["rotate:1", "confirm"], [["rotate", "HDMI-A-1", "90"]], a_back),
-            "position": ({}, ["place:1", "confirm"], [["place", "HDMI-A-1", "right"]], a_back),
-            "size of the other output": (
-                narrower, self.CHANGE_B, [self.B], back({"mode": "a1"}, {"mode": "b1"})),
-            "another size of the same output": (third, ["change:0", "confirm"], [self.A_AGAIN], a_back),
-        }
-        for name, (effects, steps, writes, restored) in cases.items():
-            with self.subTest(case=name):
-                output = self.check_writes(
-                    ["ok", "fail"], self.FAILED_REVERT + steps + ["keep", "idle", "state"],
-                    [self.A, self.BACK_A, *writes], [restored], effects={**smaller, **effects})
-                self.assertIn("DISPLAY_STATE display.error_unreverted []", output)
-
-    def test_the_keyboard_returns_to_the_control_that_asked(self):
+    def window_driver(self):
+        # Para que haya foco, el panel tiene que estar en una ventana.
         driver = DRIVER.replace("    Loader {\n", "    FloatingWindow {\n    implicitWidth: 400\n"
                                 "    implicitHeight: 600\n    Loader {\n").replace(
                                 "    Timer {\n", "    }\n\n    Timer {\n")
         self.assertNotEqual(driver, DRIVER)
+        return driver
+
+    def test_the_keyboard_returns_to_the_control_that_asked(self):
+        driver = self.window_driver()
         answers = {
             "cancel": ["answer:cancel", "writes:2"],
             "confirm": ["answer:confirm", "writes:2"],
@@ -965,9 +1051,9 @@ class PanelRestoreTests(unittest.TestCase):
                 [["rotate", "HDMI-A-1", "90"], self.LAYOUT_BACK], [], driver)
             self.assertIn("DISPLAY_FOCUS eDP-1 displayScale true", output)
 
-    def check_writes(self, plan, steps, writes, restored, driver=DRIVER, effects=None):
+    def check_writes(self, plan, steps, writes, restored, driver=DRIVER, react=None):
         got, output = self.run_panel(plan, steps + ["close"], len(writes) + len(restored), driver=driver,
-                                     effects=effects)
+                                     react=react)
         self.assertEqual(got[:len(writes)], writes, got)
         # Las restauraciones van separadas y su orden no está garantizado.
         self.assertEqual(sorted(got[len(writes):]), sorted(restored), got)
@@ -975,7 +1061,7 @@ class PanelRestoreTests(unittest.TestCase):
 
     def test_returning_to_the_confirmed_mode_retries_without_asking(self):
         # HDMI-A-1 solo tiene dos modos: tras fallar la reversión, el siguiente es el confirmado.
-        steps = ["idle", *self.CHANGE_B, "revert", "idle", "retry:1", "idle"]
+        steps = ["idle", *self.CHANGE_B, "revert", "idle", *self.RETRY]
         writes = [self.B, self.BACK_B, self.BACK_B]
         cases = {
             "retry failed": (["ok", "fail", "fail"], [self.BACK_B]),
@@ -983,8 +1069,7 @@ class PanelRestoreTests(unittest.TestCase):
         }
         for name, (plan, restored) in cases.items():
             with self.subTest(case=name):
-                output = self.check_writes(plan, steps, writes, restored)
-                self.assertNotIn("DISPLAY_PROMPTED", output)
+                self.check_writes(plan, steps, writes, restored)
 
 
 class ParserTests(unittest.TestCase):
@@ -1376,6 +1461,17 @@ class ArrangeTests(unittest.TestCase):
         outputs = screen("DP-1"), screen("DP-2", 1920), screen("DP-3", 1920)
         self.assertEqual(self.arrange(["rotate", "DP-1", "90"], *outputs)[0],
                          {"DP-1": (0, 0), "DP-2": (1080, 0), "DP-3": (1080, 0)})
+
+    def test_placing_another_output_keeps_mirrored_outputs_together(self):
+        # Sin DP-2, las espejadas quedan sueltas: se acercan juntas.
+        outputs = screen("DP-1"), screen("DP-2", 1920), screen("DP-3", 3840), screen("DP-4", 3840)
+        self.assertEqual(self.arrange(["place", "DP-2", "above"], *outputs)[0],
+                         {"DP-2": (0, 0), "DP-1": (0, 1080), "DP-3": (1920, 1080), "DP-4": (1920, 1080)})
+
+    def test_an_overlapped_output_keeps_its_offset_when_its_group_moves(self):
+        outputs = screen("DP-1"), screen("DP-3", 1920), screen("DP-4", 2240, 180, 1280, 720)
+        self.assertEqual(self.arrange(["rotate", "DP-1", "90"], *outputs)[0],
+                         {"DP-1": (0, 0), "DP-3": (1080, 0), "DP-4": (1400, 180)})
 
     def test_rotation_keeps_the_flip(self):
         for current, angle, expected in (
