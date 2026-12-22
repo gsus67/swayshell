@@ -667,7 +667,8 @@ de rango dejan el módulo afectado con error. Después de editar, ejecuta
   (5 segundos, o el intervalo configurado si es mayor): con tics puntuales, con
   2 o 3 segundos se separan 6, y con 4 segundos, 8; si el tic llega algo antes,
   la consulta espera al siguiente. El tiempo se mide con un reloj monótono, así
-  que atrasar el reloj del sistema no alarga la espera. Esta es la política
+  que atrasar el reloj del sistema no alarga la espera; el tiempo suspendido no
+  cuenta. Esta es la política
   mínima de consumo, independiente de la visibilidad del widget o panel.
   El servicio solo existe mientras el módulo GPU está habilitado.
   Si NVIDIA no da lecturas válidas, busca `gpu_busy_percent` bajo
@@ -704,6 +705,9 @@ entre pantallas y los widgets se ocultan con `available=false` si falta su
 herramienta o hardware. Las configuraciones que habilitan explícitamente
 `power` conservan el widget. El [menú de inicio](STARTMENU.md) carga también
 el servicio de energía para la categoría Sistema.
+
+Las esperas de reintento de Bluetooth y luz nocturna no avanzan mientras el
+equipo está suspendido: al reanudar se cumple lo que quedaba.
 
 ```sh
 bin/swayshellctl enable battery brightness bluetooth nightlight power

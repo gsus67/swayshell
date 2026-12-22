@@ -90,7 +90,7 @@ Item {
         id: stopDeadline; interval: 1500
         onTriggered: if (child.running && Number(child.processId) > 0) child.signal(9)
     }
-    // Counts elapsed time, so a clock set back cannot stretch the wait after a failed start.
+    // Counts elapsed time, so a clock set back cannot stretch the wait after a failed start or an unexpected exit.
     Timer { id: retryWait }
     Process {
         id: child
