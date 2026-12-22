@@ -2130,6 +2130,47 @@ class WriteTests(unittest.TestCase):
         self.assertEqual(run_main(layout({"name": "HDMI-A-1", "transform": "normal"}), sway), (0, {"ok": True}))
         self.assertEqual(self.words(sway), [["output", "HDMI-A-1", "transform", "normal"]])
 
+    def restore_two(self, outputs, settings):
+        """Repone sin posición las pantallas de `settings`, en ambos órdenes; da las posiciones que quedan."""
+        results = []
+        for names in (list(settings), list(reversed(settings))):
+            sway = FakeSway(outputs=outputs)
+            argv = layout(*({"name": name, **settings[name]} for name in names))
+            self.assertEqual(run_main(argv, sway), (0, {"ok": True}))
+            results.append({name: (item["x"], item["y"]) for name, item in sway.state().items()})
+        self.assertEqual(results[0], results[1])
+        return results[0]
+
+    def test_restoring_two_screens_of_a_valid_row_moves_nothing(self):
+        outputs = [screen("eDP-1"), screen("DP-2", 1920), screen("DP-1", 3840)]
+        for settings in ({"mode": "1920x1080@60Hz"}, {"scale": 1}, {"transform": "normal"}):
+            with self.subTest(settings=settings):
+                self.assertEqual(self.restore_two(outputs, {"DP-1": settings, "DP-2": settings}),
+                                 {"eDP-1": (0, 0), "DP-2": (1920, 0), "DP-1": (3840, 0)})
+
+    def test_restoring_two_screens_never_takes_the_place_of_the_other(self):
+        # DP-1 pisa a eDP-1 y DP-2 ya está en su sitio: DP-1 no puede quitárselo ni duplicarla.
+        outputs = [screen("eDP-1"), screen("DP-1"), screen("DP-2", 1920)]
+        for settings in ({"mode": "1920x1080@60Hz"}, {"transform": "normal"}):
+            with self.subTest(settings=settings):
+                # Sin transform, DP-1 puede seguir duplicando a eDP-1.
+                expected = (0, 0) if "mode" in settings else (0, 1080)
+                self.assertEqual(self.restore_two(outputs, {"DP-1": settings, "DP-2": settings}),
+                                 {"eDP-1": (0, 0), "DP-1": expected, "DP-2": (1920, 0)})
+
+    def test_two_mirrored_screens_without_a_place_move_together(self):
+        outputs = [screen("eDP-1"), screen("DP-1", 5000), screen("DP-2", 5000)]
+        for settings in ({"mode": "1920x1080@60Hz"}, {"scale": 1}):
+            with self.subTest(settings=settings):
+                self.assertEqual(self.restore_two(outputs, {"DP-1": settings, "DP-2": settings}),
+                                 {"eDP-1": (0, 0), "DP-1": (1920, 0), "DP-2": (1920, 0)})
+
+    def test_a_turned_screen_does_not_stay_on_top_of_one_that_only_changes_mode(self):
+        outputs = [screen("eDP-1"), screen("DP-1", 1920), screen("DP-2", 1920)]
+        self.assertEqual(
+            self.restore_two(outputs, {"DP-1": {"transform": "normal"}, "DP-2": {"mode": "1920x1080@60Hz"}}),
+            {"eDP-1": (0, 0), "DP-1": (1920, 1080), "DP-2": (1920, 0)})
+
     def test_a_failed_reattach_restores_everything(self):
         sway = FakeSway(outputs=[screen("eDP-1"), screen("HDMI-A-1", 1600)], ignore={"1920"})
         before = sway.state()

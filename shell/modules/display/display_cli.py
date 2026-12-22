@@ -796,9 +796,10 @@ def find_places(tracked, executor, before, entries, wanted):
     """Busca sitio a las pantallas ajustadas sin posición.
 
     Una entrada sin posición es de una pantalla cuyo sitio se desconoce: se aparta de las que pisa
-    y se pega a alguna. Una sin giro puede seguir duplicando exactamente a otra. Si otras entradas
-    piden posición, solo se mueven las que no la piden. Si ninguna la pide, las vecinas lo siguen
-    siendo, como en `reflow`, y todas acaban unidas entre sí, sin huecos.
+    y se pega a alguna; si ya cumple las dos cosas, no se mueve. Una sin giro puede seguir
+    duplicando exactamente a otra, pero no empezar a hacerlo. Si otras entradas piden posición,
+    solo se mueven las que no la piden. Si ninguna la pide, las vecinas lo siguen siendo, como en
+    `reflow`, y todas acaban unidas entre sí, sin huecos.
     """
     loose = {entry["name"]: "transform" not in entry for entry in entries
              if "x" not in entry and entry.get("active") is not False}
@@ -816,21 +817,40 @@ def find_places(tracked, executor, before, entries, wanted):
         if resized:
             rects = {name: [*previous[name][:2], *current[name][2:]] for name in current}
             rejoin(rects, previous, resized[0])
-    placed = [rect for name, rect in rects.items() if name not in loose]
+    # Quién duplica a quién se decide antes de mover ninguna.
+    start = {name: list(rect) for name, rect in rects.items()}
+    placed = [name for name in rects if name not in loose]
+    # El orden no depende del de las entradas; en el mismo sitio, primero la que puede duplicar.
+    pending = sorted((name for name in loose if name in rects),
+                     key=lambda name: (rects[name][:2], not loose[name], name))
+
+    def twins(name, other):
+        """Indica si `name` puede seguir duplicando a `other`."""
+        return loose[name] and start[name] == start[other]
 
     def free(spot):
-        return not any(overlapping(spot, other) for other in placed)
+        return not any(overlapping(spot, rects[other]) for other in placed)
 
-    for name, mirrors in loose.items():
-        rect = rects.get(name)
-        if rect is None:
-            continue
-        settled = free(rect) and any(touching(rect, other) for other in placed)
-        if placed and not settled and not (mirrors and rect in placed):
+    def settled(name):
+        rect = rects[name]
+        if not placed or any(twins(name, other) and rects[other] == rect for other in placed):
+            return True
+        return free(rect) and any(touching(rect, rects[other]) for other in placed)
+
+    while pending:
+        # Primero las que no hace falta mover: ninguna otra puede ocupar su sitio.
+        name = next((other for other in pending if settled(other)), None)
+        if name is None:
+            name = pending[0]
+            rect = rects[name]
             # Lo más cerca posible; a igual distancia, debajo o a la derecha.
-            rect[:] = min(filter(free, snug(rect, placed)),
-                          key=lambda spot: (abs(spot[0] - rect[0]) + abs(spot[1] - rect[1]), -spot[1], -spot[0]))
-        placed.append(rect)
+            best = min(filter(free, snug(rect, [rects[other] for other in placed])),
+                       key=lambda spot: (abs(spot[0] - rect[0]) + abs(spot[1] - rect[1]), -spot[1], -spot[0]))
+            # Las que la duplicaban la siguen.
+            for member in [name, *(other for other in pending if twins(other, name))]:
+                rects[member][:] = best
+        placed.append(name)
+        pending.remove(name)
     if not pinned:
         # Tocar a una no basta: puede quedar otra suelta, o unida solo por una esquina.
         rejoin(rects, {name: list(rect) for name, rect in rects.items()},

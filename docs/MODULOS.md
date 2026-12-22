@@ -928,7 +928,9 @@ ejemplo:
 En `apply` y `apply-save`, una entrada sin `x` e `y` (y sin `"active": false`) es
 de una pantalla cuyo sitio se desconoce: si pisa a otra o no comparte borde con
 ninguna, se lleva al hueco libre más cercano. Una entrada sin `transform` puede
-seguir duplicando exactamente a otra. Si otras entradas piden posición, solo se
+seguir duplicando exactamente a otra, pero no empezar a hacerlo. Con varias
+entradas sin posición, primero se quedan las que ya están bien y ninguna de las
+demás ocupa su sitio. Si otras entradas piden posición, solo se
 mueven las pantallas sin ella, y las demás quedan como estén, aunque alguna esté
 suelta. Si ninguna la pide, las vecinas lo siguen siendo aunque cambie un tamaño y
 después se unen todas entre sí: la que quedara suelta, o unida solo por una
