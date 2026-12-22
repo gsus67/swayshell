@@ -14,8 +14,8 @@ otro monitor en el conector, no ordenan nada.
 Todo valor recibido se valida antes de llegar a swaymsg; nunca se usa una shell.
 Cada cambio de pantalla se verifica releyendo get_outputs; si falla, se restaura el
 estado anterior. Nunca se apaga la última pantalla con imagen. Los cambios son en vivo;
-solo `save` y `apply-save` (que aplica y, si se cumple, guarda) escriben un archivo: el
-bloque gestionado de outputs.conf.
+solo `save` y `apply-save` (que repone como `restore` y, si se cumple, guarda) escriben un
+archivo: el bloque gestionado de outputs.conf.
 `rescue` enciende las pantallas si la configuración ha dejado apagadas todas.
 Salida: un objeto JSON con "ok" y, si falla, una clave de error de I18n ("warnings" es
 la lista de claves de los avisos sobre algo que sí se ha hecho).
@@ -100,6 +100,7 @@ ERROR_CONFIG_INVALID = "display.error_config_invalid"
 ERROR_UNCHECKED = "display.error_unchecked"
 ERROR_RESTORE_FILE = "display.error_restore_file"
 ERROR_NO_NEIGHBOR = "display.error_no_neighbor"
+ERROR_UNREVERTED = "display.error_unreverted"
 WARN_USER_OUTPUTS = "display.warn_user_outputs"
 WARN_UNCHECKED = "display.warn_unchecked"
 
@@ -1101,12 +1102,13 @@ def save_layout(executor):
     return warnings
 
 
-def still_present(entries):
+def still_present(entries, unmet=None):
     """Lo que aún se puede reponer de `entries`, según las pantallas leídas bajo el cerrojo.
 
     El panel calcula la reposición al cerrarse, quizá sin haber releído que una pantalla ya no
     está: se omite la ausente, la apagada o aquella en cuyo conector hay ya otro monitor y, de
-    la que ya no anuncia su modo, solo el modo.
+    la que ya no anuncia su modo, solo el modo. En `unmet` se anotan las pantallas que, por eso,
+    se quedan con un modo que no es el pedido.
     """
     def kept(outputs):
         known = {output["name"]: output for output in outputs}
@@ -1117,6 +1119,8 @@ def still_present(entries):
                     or (not output["active"] and "active" not in entry)):
                 continue
             if "mode" in entry and entry["mode"] not in output["modes"]:
+                if unmet is not None and entry["mode"] != output["mode"]:
+                    unmet.append(output["name"])
                 entry = {key: value for key, value in entry.items() if key != "mode"}
             if SETTING_KEYS.intersection(entry):
                 result.append(entry)
@@ -1125,10 +1129,17 @@ def still_present(entries):
 
 
 def save(executor, entries=None):
-    """Guarda la disposición. Con `entries`, antes las aplica y solo guarda si se cumplen."""
+    """Guarda la disposición. Con `entries`, antes las repone y solo guarda si se cumplen.
+
+    Si una pantalla presente ya no anuncia el modo pedido, repone lo demás y no guarda: el
+    modo que tiene nadie lo ha confirmado.
+    """
     with output_lock():
         if entries is not None:
-            change_outputs(executor, entries, unplaced=True)
+            unmet = []
+            change_outputs(executor, still_present(entries, unmet), unplaced=True)
+            if unmet:
+                raise DisplayError(ERROR_UNREVERTED)
         try:
             with config_lock(sway_reload.LOCK_TIMEOUT):
                 warnings = save_layout(executor)
@@ -1198,7 +1209,7 @@ def run(argv, executor=default_executor):
     if action == "save" and not args:
         return save(executor)
     if action == "apply-save" and len(args) == 1:
-        return save(executor, still_present(parse_layout(args[0])))
+        return save(executor, parse_layout(args[0]))
     if action == "rescue" and not args:
         return rescue(executor)
     raise DisplayError(ERROR_USAGE)

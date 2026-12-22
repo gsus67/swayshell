@@ -892,7 +892,7 @@ entretanto, `restore` para deshacer o `apply-save` para deshacer y guardar):
 | `rotate NOMBRE GRADOS` | `0`, `90`, `180` o `270`, conservando el volteo que tenga. |
 | `apply JSON` | Aplica una disposición completa. |
 | `restore JSON` | Como `apply`, pero omite las pantallas ausentes o apagadas y aplica el resto. |
-| `apply-save JSON` | Aplica como `restore` y, solo si se cumple, guarda como `save`. |
+| `apply-save JSON` | Aplica como `restore` y, solo si se cumple, guarda como `save`. Si una pantalla presente ya no anuncia el modo pedido, aplica el resto, no guarda y responde `display.error_unreverted`. |
 
 `mode`, `scale`, `place` y `rotate` admiten un último argumento opcional con el
 monitor que se mostraba, tal como lo da `status`
@@ -953,7 +953,8 @@ desconocidos ni repetidos, y una sola entrada no válida impide todo el cambio.
 `restore` y `apply-save` validan igual la lista, pero no la rechazan porque las
 pantallas hayan cambiado desde que se calculó: con los cambios ya en cola, leen las
 que hay y omiten la que no está, la apagada cuya entrada no lleva `active` y, de la
-que ya no anuncia el modo pedido, solo el modo.
+que ya no anuncia el modo pedido, solo el modo. En ese último caso, si la pantalla no
+está ya en ese modo, `apply-save` no guarda.
 
 Nunca se apaga la última pantalla con imagen: se rechaza antes de tocar nada y,
 justo antes de cada apagado, se comprueba que dé imagen otra que no se vaya a
@@ -1001,8 +1002,9 @@ repone antes de guardar, aunque ya coincida, para que la CLI le busque sitio com
 se ha descrito arriba, y si eso falla no guarda (`display.error_unreverted`):
 el guardado queda esperando y se hace cuando la reposición sale bien o ya no
 queda nada sin deshacer. Si el panel se cierra entretanto, repone y guarda con
-`apply-save`, que no guarda si la reposición falla; una pantalla que ya no está no
-cuenta como fallo: se guarda el resto y `outputs.conf` conserva su línea anterior.
+`apply-save`, que no guarda si la reposición falla o si una pantalla presente ya no
+anuncia el modo que hay que reponer; una pantalla que ya no está no cuenta como
+fallo: se guarda el resto y `outputs.conf` conserva su línea anterior.
 Lo pendiente se pierde si el panel se cierra con la pantalla todavía desconectada.
 
 Lo pendiente es de un monitor (marca, modelo y número de serie) en un conector:
