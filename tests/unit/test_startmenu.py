@@ -375,6 +375,8 @@ ShellRoot {
         ["windows", () => {
             const row = host.panelItem.visibleEntries.find(e => e.id === "step-windows");
             console.log("WINDOWS_ROW " + (row !== undefined));
+            const tool = host.panelItem.pages.tools.find(e => e.id === "windows-vm");
+            console.log("WINDOWS_TOOL " + (tool ? host.panelItem.catalogState(tool) : "absent"));
             if (row !== undefined) host.panelItem.activate(row);
         }],
         ["leaveGuide", () => host.panelItem.setPage("root")],
@@ -438,12 +440,121 @@ ShellRoot {
 """
 
 
+# Leaving the guide while apps.py runs (held by the gate), after something was installed: without a taskbar the
+# list is still unread; with one, the list in hand predates the install.
+PENDING_LIST_PROBE = """
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.core
+ShellRoot {
+    id: root
+    QtObject {
+        id: power
+        property string armedAction: ""
+        property bool busy: false
+        property string message: ""
+        property string lockReason: ""
+        function refreshHibernate() {}
+        function can(action) { return true; }
+        function cancel() {}
+    }
+    readonly property bool shared: Quickshell.env("WITH_TASKBAR") === "1"
+    Loader {
+        id: taskbar
+        active: root.shared
+        sourceComponent: ApplicationService {}
+    }
+    ProbeHost {
+        id: host
+        services: root.shared ? {power: power, taskbar: {applications: taskbar.item}} : {power: power}
+    }
+    FileView { id: gate; path: Quickshell.env("SCAN_GATE"); blockWrites: true; printErrors: false }
+    // What apps.py finds from now on.
+    FileView { id: found; path: Quickshell.env("SCAN_FOUND"); blockWrites: true; printErrors: false }
+    property int settled: 0
+    Connections {
+        target: host.panelItem?.applications ?? null
+        function onLoadingChanged() { if (!host.panelItem.applications.loading) root.settled++; }
+    }
+    // What a row lets the user do.
+    function offer(entry) {
+        if (!entry)
+            return "absent";
+        if (entry.installedGame)
+            return "installed";
+        if (!host.panelItem.interactive(entry))
+            return "inert";
+        return entry.catalogAction === "open" ? "open" : "install";
+    }
+    function sample() {
+        const panel = host.panelItem;
+        const report = {};
+        const queries = {signal: "signal", telegram: "telegram", steam: "steam", battlenet: "battle.net"};
+        for (const id in queries) {
+            panel.searchField.text = queries[id];
+            report["search " + id] = offer(panel.visibleEntries.find(e => e.id === id));
+        }
+        panel.searchField.text = "";
+        panel.setPage("install-gaming");
+        for (const id of ["steam", "heroic", "battlenet"])
+            report["page " + id] = offer(panel.visibleEntries.find(e => e.id === id));
+        panel.setPage("install");
+        return report;
+    }
+    Timer {
+        running: true; interval: 100; repeat: true
+        property int phase: 0
+        property int ticks: 0
+        property var report: ({})
+        onTriggered: {
+            if (++ticks > 600) { console.error("PENDING_TIMEOUT", phase); Qt.exit(1); return; }
+            const panel = host.panelItem;
+            try {
+                if (phase === 0 && (!root.shared || taskbar.item?.loading === false)) {
+                    found.setText(Quickshell.env("SCAN_LATER"));
+                    gate.setText("hold");
+                    host.toggle({id: "startmenu", panel: PANEL_URL, settings: {}}, Quickshell.screens[0], 40, 60, "top");
+                    host.panelItem.setPage("first-steps");
+                    phase = 1;
+                } else if (phase === 1 && panel.maintenanceData.foot) {
+                    // Sampled in the turn that leaves the guide, and again while the scan runs.
+                    panel.setPage("install");
+                    report.leaving = root.sample();
+                    phase = 2;
+                } else if (phase === 2) {
+                    report.reading = root.sample();
+                    // Asked again during the run, as for a new window: one more run is queued.
+                    panel.applications.refresh();
+                    gate.setText("");
+                    phase = 3;
+                } else if (phase === 3 && !panel.applications.loading) {
+                    report.read = root.sample();
+                    report.settled = root.settled;
+                    stop();
+                    console.log("PENDING_REPORT " + JSON.stringify(report));
+                    Qt.quit();
+                }
+            } catch (error) {
+                console.error("PENDING_FAIL", phase, error);
+                Qt.exit(1);
+            }
+        }
+    }
+}
+"""
+
+
 @unittest.skipUnless(QS, "Quickshell requerido")
 class CatalogueScanTests(unittest.TestCase):
     """Runs of apps.py per opening of the Start menu, hosted by PanelHost (hidden until the panel loads)."""
 
-    def scans(self, with_taskbar, windows="complete"):
-        """windows: "complete" (installed), "kept" (removed, data kept) or "absent"."""
+    def session(self, probe, with_taskbar, windows="complete", listed=(), later=None):
+        """Runs probe over a private copy of the menu. windows: "complete" (installed), "kept" (removed, data
+        kept) or "absent". listed: applications that apps.py finds besides A, as (id, path). later: what the probe
+        makes it find from then on.
+
+        Returns the output, the path of the Windows shortcut and the paths handed to launch.py."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             session = root / "shell"
@@ -469,6 +580,13 @@ class CatalogueScanTests(unittest.TestCase):
             marker = root / "scans"
             gate = root / "gate"
             gate.write_text("", encoding="utf-8")
+            def catalogue(extra):
+                return json.dumps([{"id": identifier, "name": identifier, "path": path, "generic": "",
+                                    "keywords": [], "icon": ""}
+                                   for identifier, path in (("a.desktop", "/nonexistent"), *extra)])
+
+            found = root / "found"
+            found.write_text(catalogue(listed), encoding="utf-8")
             # Only a run of apps.py is a scan: other helpers import it as a library.
             (menu / "apps.py").write_text(
                 "def discover():\n"
@@ -478,8 +596,7 @@ class CatalogueScanTests(unittest.TestCase):
                 f"    open({str(marker)!r}, 'a').write('scan\\n')\n"
                 f"    while pathlib.Path({str(gate)!r}).read_text() == 'hold':\n"
                 "        time.sleep(0.01)\n"
-                "    print('[{\"id\": \"a.desktop\", \"name\": \"A\", \"path\": \"/nonexistent\","
-                " \"generic\": \"\", \"keywords\": [], \"icon\": \"\"}]')\n", encoding="utf-8")
+                f"    print(pathlib.Path({str(found)!r}).read_text())\n", encoding="utf-8")
             # The machine's state and shortcut are the real ones; the rest of the probe must not inspect the host.
             data = {"XDG_STATE_HOME": str(root / "state"), "XDG_DATA_HOME": str(root / "data")}
             with patch.dict(os.environ, data):
@@ -490,7 +607,7 @@ class CatalogueScanTests(unittest.TestCase):
                 shortcut = str(windows_vm.desktop_path())
             (menu / "maintenance.py").write_text(
                 "import json, windows_vm\n"
-                "print(json.dumps({'foot': True, 'terminal': True, 'windows_vm_reason': '',\n"
+                "print(json.dumps({'foot': True, 'terminal': True, 'lutris': True, 'windows_vm_reason': '',\n"
                 "                  'windows_vm_launcher': windows_vm.launcher_entry(),\n"
                 "                  'removals': {'windows_vm': windows_vm.read_state() is not None}}))\n",
                 encoding="utf-8")
@@ -502,26 +619,32 @@ class CatalogueScanTests(unittest.TestCase):
                 "sys.exit(1)\n", encoding="utf-8")
             (session / "ProbeHost.qml").write_text(probe_host(), encoding="utf-8")
             (session / "shell.qml").write_text(
-                CATALOGUE_PROBE.replace("PANEL_URL", json.dumps((menu / "Panel.qml").as_uri())), encoding="utf-8")
+                probe.replace("PANEL_URL", json.dumps((menu / "Panel.qml").as_uri())), encoding="utf-8")
             env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
                    "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
                    "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
                    "XDG_CONFIG_HOME": str(root / "config-home"), "XDG_STATE_HOME": str(root / "state"),
                    "XDG_DATA_HOME": str(root / "data"), "SCAN_MARKER": str(marker), "SCAN_GATE": str(gate),
-                   "WITH_TASKBAR": "1" if with_taskbar else ""}
+                   "WITH_TASKBAR": "1" if with_taskbar else "", "SCAN_FOUND": str(found),
+                   "SCAN_LATER": catalogue(listed if later is None else later)}
             env.pop("WAYLAND_DISPLAY", None)
             result = run_in_group([QS, "-p", str(session / "shell.qml"), "--no-color"], timeout=90, env=env)
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
             for error in ("TypeError", "ReferenceError", "Binding loop", "invalid context"):
                 self.assertNotIn(error, output)
-            report = json.loads(output.split("CATALOGUE_REPORT ", 1)[1].splitlines()[0])
-            commands = [line.split("MAINTENANCE ", 1)[1].strip() for line in output.splitlines()
-                        if "MAINTENANCE " in line]
             opened = launches.read_text(encoding="utf-8").splitlines() if launches.exists() else []
-            row = output.split("WINDOWS_ROW ", 1)[1].split()[0] == "true"
-            # What the Windows step did: whether it was offered, what it opened and what it ran.
-            return report, (row, [path == shortcut for path in opened], commands)
+            return output, shortcut, opened
+
+    def scans(self, with_taskbar, windows="complete", listed=()):
+        output, shortcut, opened = self.session(CATALOGUE_PROBE, with_taskbar, windows, listed)
+        report = json.loads(output.split("CATALOGUE_REPORT ", 1)[1].splitlines()[0])
+        commands = [line.split("MAINTENANCE ", 1)[1].strip() for line in output.splitlines()
+                    if "MAINTENANCE " in line]
+        row = output.split("WINDOWS_ROW ", 1)[1].split()[0] == "true"
+        self.tool_state = output.split("WINDOWS_TOOL ", 1)[1].split()[0]
+        # What the Windows step did: whether it was offered, what it opened and what it ran.
+        return report, (row, [path == shortcut for path in opened], commands)
 
     def check(self, report, expected):
         self.assertEqual({step: result["scans"] for step, result in report.items()}, expected)
@@ -544,6 +667,38 @@ class CatalogueScanTests(unittest.TestCase):
                             "first": 1, "reopen": 1, "guideSearch": 1, "discarded": 0})
         # Removed keeping its data: there is no shortcut, so the step creates the machine again.
         self.assertEqual(windows, (True, [], ["windows-vm"]))
+
+    def test_a_list_older_than_the_removal_does_not_open_the_deleted_shortcut(self):
+        stale = [("swayshell-windows-vm.desktop", "/nonexistent-shortcut")]
+        for with_taskbar in (True, False):
+            with self.subTest(with_taskbar=with_taskbar):
+                report, windows = self.scans(with_taskbar, windows="kept", listed=stale)
+                # The list still has the entry: the probe, which is newer, wins over it.
+                self.assertEqual(report["leaveGuide"]["entries"], 2)
+                self.assertEqual(windows, (True, [], ["windows-vm"]))
+                self.assertEqual(self.tool_state, "missing")
+
+    def test_an_installed_application_is_never_offered_while_the_list_is_being_read(self):
+        before = [("signal.desktop", "/nonexistent")]
+        later = before + [(name, "/nonexistent") for name in ("steam.desktop", "net.lutris.battlenet.desktop")]
+        keys = ["search signal", "search telegram", "search steam", "search battlenet",
+                "page steam", "page heroic", "page battlenet"]
+        for with_taskbar in (False, True):
+            with self.subTest(with_taskbar=with_taskbar):
+                output, _, _ = self.session(PENDING_LIST_PROBE, with_taskbar, "absent", before, later)
+                report = json.loads(output.split("PENDING_REPORT ", 1)[1].splitlines()[0])
+                waiting = dict.fromkeys(keys, "inert")
+                # The taskbar's older list already has Signal: its row stays as it was through the rescan.
+                if with_taskbar:
+                    waiting["search signal"] = "open"
+                for moment in ("leaving", "reading"):
+                    self.assertEqual(report[moment], waiting, moment)
+                self.assertEqual(report["read"], {
+                    "search signal": "open", "search telegram": "install", "search steam": "open",
+                    "search battlenet": "installed", "page steam": "installed", "page heroic": "install",
+                    "page battlenet": "installed"})
+                # The queued run keeps the list marked as being read: it settles once, after both.
+                self.assertEqual(report["settled"], 1)
 
     def test_the_guide_does_not_mention_an_absent_windows_machine(self):
         report, windows = self.scans(with_taskbar=False, windows="absent")
@@ -2851,7 +3006,7 @@ ShellRoot {
                     "EXE saves must open its own window on the active screen");
                 widget.widget.togglePanel();
                 phase = 80;
-            } else if (phase === 80 && host.isOpen && !panel.testMaintenance.loading) {
+            } else if (phase === 80 && host.isOpen && !panel.testMaintenance.loading && !panel.apps.loading) {
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {flatpak: true, flathub: true});
                 panel.setPage("install-gaming");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "heroic"));
@@ -2865,14 +3020,14 @@ ShellRoot {
                 catalog.visible = false;
                 widget.widget.togglePanel();
                 phase = 82;
-            } else if (phase === 82 && host.isOpen && !panel.testMaintenance.loading) {
+            } else if (phase === 82 && host.isOpen && !panel.testMaintenance.loading && !panel.apps.loading) {
                 panel.setPage("install-gaming");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "xbox-cloud-gaming"));
                 phase = 83;
             } else if (phase === 83 && !host.isOpen) {
                 widget.widget.togglePanel();
                 phase = 84;
-            } else if (phase === 84 && host.isOpen && !panel.testMaintenance.loading) {
+            } else if (phase === 84 && host.isOpen && !panel.testMaintenance.loading && !panel.apps.loading) {
                 panel.setPage("install-gaming");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "roblox"));
                 phase = 85;
@@ -3082,7 +3237,8 @@ ShellRoot {
             } else if (phase === 89 && !host.isOpen && Date.now() >= nextAt) {
                 widget.widget.togglePanel();
                 phase = 910;
-            } else if (phase === 910 && host.isOpen && !panel.testMaintenance.loading) {
+            // The reopened panel offers nothing to install until apps.py has answered.
+            } else if (phase === 910 && host.isOpen && !panel.testMaintenance.loading && !panel.apps.loading) {
                 panel.setPage("all-apps");
                 const search = root.findButton(panel, "menuSearch", "objectName");
                 search.text = "claude";

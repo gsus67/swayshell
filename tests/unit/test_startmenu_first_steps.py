@@ -286,11 +286,23 @@ ShellRoot {
                     panel.back();
                     root.check(panel.page === "root", "The normal way into Install still returns to Start");
 
-                    panel.applications.entries = [{id: "swayshell-windows-vm.desktop", name: "Windows",
-                        path: "/nonexistent", generic: "", keywords: [], icon: ""}];
+                    const shortcut = {id: "swayshell-windows-vm.desktop", name: "Windows",
+                        path: "/nonexistent", generic: "", keywords: [], icon: ""};
+                    // The probe is newer than the list: a shortcut it no longer sees adds no row.
+                    panel.applications.entries = [shortcut];
+                    panel.setPage("first-steps");
+                    root.check(root.ids() === base + ",step-dismiss", "Stale shortcut: " + root.ids());
+                    panel.setPage("root");
+                    let maintenance = null;
+                    for (let i = 0; i < panel.resources.length; i++)
+                        if (panel.resources[i].launching !== undefined && panel.resources[i].data !== undefined)
+                            maintenance = panel.resources[i];
+                    const probed = maintenance.data;
+                    maintenance.data = Object.assign({}, probed, {windows_vm_launcher: shortcut});
                     panel.setPage("first-steps");
                     root.check(root.ids() === base + ",step-windows,step-dismiss", "Windows row: " + root.ids());
                     root.check(panel.interactive(root.row("step-windows")), "Windows machine opens");
+                    maintenance.data = probed;
                     panel.applications.entries = [];
 
                     for (const theme of ["eleven", "crystalshell"]) {

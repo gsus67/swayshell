@@ -171,8 +171,11 @@ Scope {
             } catch (error) {
                 apps.failed = true;
             }
-            apps.loading = false;
-            if (apps.refreshPending) reloadQueued.restart();
+            // With another run queued the list is still being read: it may predate what asked for it.
+            if (apps.refreshPending)
+                reloadQueued.restart();
+            else
+                apps.loading = false;
         }
     }
 }

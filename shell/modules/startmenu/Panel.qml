@@ -118,7 +118,7 @@ FocusScope {
         ];
         // The Windows machine is only mentioned where there already is one.
         // The guide reads no application list: the maintenance probe says whether the shortcut exists.
-        const launcher = catalogLauncher(windowsVmEntry("windows-vm")) ?? maintenanceData.windows_vm_launcher ?? null;
+        const launcher = catalogLauncher(windowsVmEntry("windows-vm"));
         if (launcher || removals.windows_vm)
             rows.push(Object.assign(step("step-windows", "startmenu.first_steps_windows", "windows-vm",
                 "Open the Windows machine", I18n.t("startmenu.first_steps_windows_detail")),
@@ -620,7 +620,8 @@ FocusScope {
                 parentLabel: I18n.t("startmenu.search_root_path")
             })), catalogContext(removing, {
                 install: I18n.t("startmenu.install"), open: I18n.t("taskbar.open"),
-                remove: I18n.t("startmenu.remove"), loading: I18n.t("startmenu.maintenance_loading"),
+                remove: I18n.t("startmenu.remove"),
+                loading: I18n.t(maintenance.loading ? "startmenu.maintenance_loading" : "startmenu.loading"),
                 installed: I18n.t("startmenu.ai_installed")
             })).map(entry => installGameRow(entry))
     readonly property var visibleEntries: !filtering || wallpaperInput ? menuEntries
@@ -727,10 +728,11 @@ FocusScope {
         // Our own list may still be unread: the taskbar went away while the menu was open.
         if (catalogueRequested && !(apps === localApps && localApps.loading))
             return;
-        catalogueRequested = true;
         // A scan already under way is enough: asking again would queue a second one.
         if (!apps.busy())
             apps.refresh();
+        // Set afterwards: no moment in which the old list passes for the one of this opening.
+        catalogueRequested = true;
     }
     onVisibleChanged: {
         if (!visible)
@@ -1182,12 +1184,23 @@ FocusScope {
 
     // Installed apps are opened, never reinstalled; nothing is offered until the system probe has finished.
     function catalogState(entry: var): string {
+        // The probe answers for the Windows shortcut by itself, so that row does not wait for the list.
+        const probed = entry.app === "tools:windows_vm" && maintenanceData.windows_vm_launcher !== undefined;
         return Search.catalogState(entry, {
-            loading: maintenance.loading, ai: maintenanceData.ai, removals, launcher: catalogLauncher
+            loading: maintenance.loading, listing: unlisted && !probed,
+            ai: maintenanceData.ai, removals, launcher: catalogLauncher
         });
     }
 
+    // The list of this opening is not read yet: the one in hand, if any, may predate an install. Installed apps
+    // keep their row through a rescan; the others wait, as they already do for the system probe.
+    readonly property bool unlisted: !catalogueRequested || Boolean(apps.loading)
+
     function catalogLauncher(entry: var): var {
+        // The probe is newer than a list read before the Windows machine was removed: null means no shortcut.
+        const probed = maintenanceData.windows_vm_launcher;
+        if (entry.app === "tools:windows_vm" && probed !== undefined)
+            return probed;
         const ids = entry.launchIds ?? [];
         return apps.entries.find(candidate => ids.includes(candidate.id)
             || ids.includes(candidate.id + ".desktop")) ?? null;
@@ -1350,6 +1363,10 @@ FocusScope {
             return "settings.working";
         if (entry.id === "cleanup-clean-cache" && markedCaches.length === 0)
             return "cleanup.mark_first";
+        // While the application list is being read, an installed game would look missing.
+        if (level === "install-gaming" && (entry.id === "battlenet" ? unlisted && !catalogLauncher(entry)
+                : entry.app && catalogState(entry) === "loading"))
+            return maintenance.loading ? "startmenu.maintenance_loading" : "startmenu.loading";
         if (entry.id === "battlenet" && level === "install-gaming") {
             if (maintenance.loading) return "startmenu.maintenance_loading";
             if (!maintenanceData.lutris) return "startmenu.lutris_missing";

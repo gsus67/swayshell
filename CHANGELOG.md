@@ -10,12 +10,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 - **Primeros pasos ya no escanea las aplicaciones y el menú Inicio lo hace como mucho una vez
-  por apertura (#263).** La guía que se abre al iniciar sesión no ejecuta `apps.py`. Cada vez
-  que abres el menú con la lista de aplicaciones, o pasas a ella o buscas desde la guía, se
-  actualiza una sola vez para mostrar lo recién instalado; si ya hay un escaneo en marcha, no
-  se pide otro. Con barra de tareas se usa su lista, sin crear una segunda; sin ella, el menú
-  lee la suya. Si Windows ya está instalado, el paso de la guía lo abre; si se quitó
-  conservando los datos, lo vuelve a crear.
+  por apertura (#263).** La guía que se abre al iniciar sesión no ejecuta `apps.py`. La lista
+  se actualiza una sola vez en cada apertura, para mostrar lo recién instalado: al abrir el
+  menú o, si se abre en Primeros pasos, al salir de la guía hacia cualquier vista o al
+  buscar; si ya hay un escaneo en marcha, no se pide otro. Con barra de tareas se usa su
+  lista, sin crear una segunda; sin ella, el menú lee la suya. Mientras la lee, también al
+  volver a leerla, no ofrece instalar lo que no consta como instalado: quizá ya está.
+  El paso de la guía para Windows abre la máquina instalada o, si se quitó conservando los
+  datos, la vuelve a crear, aunque la lista de la barra aún sea la antigua.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

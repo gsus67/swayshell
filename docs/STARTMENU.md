@@ -103,7 +103,11 @@ También puedes cerrar el menú con un clic fuera.
 
 La lista se actualiza como mucho una vez por apertura del menú: al abrirlo o, si
 se abre en Primeros pasos (como al iniciar sesión), al pasar a otra vista o
-buscar. Busca archivos `.desktop` en `$XDG_DATA_HOME/applications` (por defecto,
+buscar. Mientras se lee, también al volver a leerla, las aplicaciones que no
+constan como instaladas muestran «Cargando aplicaciones…» (o la comprobación del
+sistema, si sigue en curso) en lugar de ofrecer instalarlas.
+
+Busca archivos `.desktop` en `$XDG_DATA_HOME/applications` (por defecto,
 `~/.local/share/applications`) y en los directorios `applications` de
 `$XDG_DATA_DIRS`. Resuelve los enlaces a estas raíces y omite los enlaces a
 subdirectorios dentro del catálogo. Admite
