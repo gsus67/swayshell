@@ -13,7 +13,7 @@ class NotificationGroupsTests(unittest.TestCase):
     def test_node_grouping_contract(self):
         subprocess.run(  # noqa: S603 - fixed local test, executable resolved on PATH
             [NODE, str(ROOT / "tests/unit/notification_groups.test.js")],
-            check=True, capture_output=True, text=True,
+            check=True, capture_output=True, text=True, timeout=60,
         )
 
 

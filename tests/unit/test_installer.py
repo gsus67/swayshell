@@ -19,6 +19,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
 HELPER = runpy.run_path(str(ROOT / "scripts/installer_ui.py"))
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import popen_in_group, run_in_group  # noqa: E402
 CATALOG = {
     "lang": "es", "theme": "eleven", "ttyLogin": True,
     "themes": [{"id": "eleven"}, {"id": "other"}],
@@ -112,8 +114,8 @@ class InstallerProtocolTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("action=install\n", result.stdout)
         self.assertIn("optional=\n", result.stdout)
-        finished = subprocess.Popen([sys.executable, "-c", ""])
-        finished.wait()
+        with popen_in_group([sys.executable, "-c", ""]) as finished:
+            finished.wait(timeout=30)
         self.assertEqual(self.helper("wait", str(self.directory), str(finished.pid)).returncode, 3)
 
     def test_relay_keeps_a_private_log_and_refuses_links(self):
@@ -266,35 +268,30 @@ class InstallScriptWindowTests(unittest.TestCase):
         """Run the installer in a terminal; each [S/n] prompt gets the next reply (the last one repeats)."""
         master, terminal = pty.openpty()
         self.addCleanup(os.close, master)
-        process = subprocess.Popen(  # noqa: S603 - local installer with fake tools
-            [str(ROOT / "scripts/install.sh")], stdin=terminal, stdout=terminal, stderr=terminal,
-            env=self.env, start_new_session=True,
-        )
-        os.close(terminal)
-        os.write(master, keys)
         output = bytearray()
-        deadline = time.monotonic() + 60
-        asked = 0
-        answered = 0
-        while time.monotonic() < deadline:
-            if select.select([master], [], [], 0.1)[0]:
-                try:
-                    chunk = os.read(master, 4096)
-                except OSError:
+        with popen_in_group([str(ROOT / "scripts/install.sh")], stdin=terminal, stdout=terminal,
+                            stderr=terminal, env=self.env) as process:
+            os.close(terminal)
+            os.write(master, keys)
+            deadline = time.monotonic() + 60
+            asked = 0
+            answered = 0
+            while time.monotonic() < deadline:
+                if select.select([master], [], [], 0.1)[0]:
+                    try:
+                        chunk = os.read(master, 4096)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    output += chunk
+                    if replies and len(output) > answered and bytes(output).rstrip().endswith(b"[S/n]"):
+                        answered = len(output)
+                        os.write(master, replies[min(asked, len(replies) - 1)])
+                        asked += 1
+                elif process.poll() is not None:
                     break
-                if not chunk:
-                    break
-                output += chunk
-                if replies and len(output) > answered and bytes(output).rstrip().endswith(b"[S/n]"):
-                    answered = len(output)
-                    os.write(master, replies[min(asked, len(replies) - 1)])
-                    asked += 1
-            elif process.poll() is not None:
-                break
-        try:
             process.wait(timeout=10)
-        finally:
-            process.kill()
         return process.returncode, output.decode("utf-8", "replace")
 
     def test_without_wayland_the_install_stays_in_text_mode(self):
@@ -503,9 +500,9 @@ class InstallerWindowProbe(unittest.TestCase):
             }
             for key in ("WAYLAND_DISPLAY", "SWAYSOCK"):
                 env.pop(key, None)
-            result = subprocess.run(  # noqa: S603 - bundled command under test
+            result = run_in_group(
                 [str(ROOT / "bin/swayshellctl"), "installer-preview"],
-                env=env, capture_output=True, text=True, check=False, timeout=30,
+                env=env, timeout=30,
             )
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)

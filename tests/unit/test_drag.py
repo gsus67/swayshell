@@ -4,11 +4,14 @@ from pathlib import Path
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
-import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import run_in_group
+
 QS = shutil.which("quickshell") or shutil.which("qs")
 NODE = shutil.which("node")
 QML_TEST = next((str(path) for path in (
@@ -276,6 +279,7 @@ class DragModelTests(unittest.TestCase):
     def test_node_drag_model_contract(self):
         subprocess.run(  # noqa: S603 - fixed local test, executable resolved on PATH
             [NODE, str(ROOT / "tests/unit/drag.test.js")], check=True, capture_output=True, text=True,
+            timeout=60,
         )
 
 
@@ -291,9 +295,7 @@ class BarDragTests(unittest.TestCase):
             fixture.write_text(POINTER_QML, encoding="utf-8")
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory}
-            result = subprocess.run(  # noqa: S603 - resolved Qt runner and local fixture
-                [QML_TEST, "-input", str(fixture)], env=env, text=True, capture_output=True, timeout=20,
-            )
+            result = run_in_group([QML_TEST, "-input", str(fixture)], env=env, timeout=20)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_press_drag_cancel_and_persist_through_argument_list(self):
@@ -317,9 +319,9 @@ class BarDragTests(unittest.TestCase):
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "MOVE_EXIT": "1"}
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML
+            result = run_in_group(
                 [QS, "-p", str(base / "shell/shell.qml"), "--no-color"], env=env,
-                text=True, capture_output=True, timeout=20,
+                timeout=20,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -354,11 +356,7 @@ class BarDragTests(unittest.TestCase):
             self.assertEqual(actual["afterPhase"], "idle")
             self.assertIn("SAVE_ERROR true", output)
             self.assertIn("swayshell: move terminó con código 1", output)
-            deadline = time.monotonic() + 3
-            recorded = base / "bin/arguments.txt"
-            while not recorded.exists() and time.monotonic() < deadline:
-                time.sleep(0.05)
-            self.assertEqual(recorded.read_text().splitlines(), expected)
+            self.assertEqual((base / "bin/arguments.txt").read_text().splitlines(), expected)
 
 
 if __name__ == "__main__":
