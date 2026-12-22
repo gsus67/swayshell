@@ -901,11 +901,11 @@ clic conecta un perfil guardado o (des)conecta el dispositivo, y la fila enfocad
 resalta). Cada lista aparece mientras el módulo suelto (`network` o `bluetooth`)
 está apagado, con cualquier tema incluido el clásico, y no se muestra con ese
 módulo visible en la barra para no duplicarlo. Con Eleven y CrystalShell, la barra
-oculta los botones sueltos de red, audio y batería que este ya muestra. Siempre
-que `network` no tenga botón en la barra de esa pantalla y este botón
-(`quicksettings`) esté en ella, la lista Wi-Fi aparece también con `network`
-activo y el panel enlaza el de `network`; con `battery` en esa situación, enlaza
-el de `battery`
+oculta los botones sueltos de red, audio y batería que este ya muestra. Con
+esos dos temas (Eleven y CrystalShell), siempre que `network` no tenga botón en
+la barra de esa pantalla y este botón (`quicksettings`) esté en ella, la lista
+Wi-Fi aparece también con `network` activo y el panel enlaza el de `network`; con
+esos mismos temas y `battery` en esa situación, enlaza el de `battery`
 ([Sin iconos repetidos](TEMAS.md#sin-iconos-repetidos)). El panel solo pide
 los dispositivos Bluetooth cuando esa lista puede mostrarse. Las acciones de sesión
 están en la categoría Sistema del menú de inicio. Con los temas Eleven y
