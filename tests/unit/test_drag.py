@@ -4,11 +4,14 @@ from pathlib import Path
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
-import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import run_in_group
+
 QS = shutil.which("quickshell") or shutil.which("qs")
 NODE = shutil.which("node")
 QML_TEST = next((str(path) for path in (
@@ -317,9 +320,9 @@ class BarDragTests(unittest.TestCase):
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "MOVE_EXIT": "1"}
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML
+            result = run_in_group(
                 [QS, "-p", str(base / "shell/shell.qml"), "--no-color"], env=env,
-                text=True, capture_output=True, timeout=20,
+                timeout=20,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -354,11 +357,7 @@ class BarDragTests(unittest.TestCase):
             self.assertEqual(actual["afterPhase"], "idle")
             self.assertIn("SAVE_ERROR true", output)
             self.assertIn("swayshell: move terminó con código 1", output)
-            deadline = time.monotonic() + 3
-            recorded = base / "bin/arguments.txt"
-            while not recorded.exists() and time.monotonic() < deadline:
-                time.sleep(0.05)
-            self.assertEqual(recorded.read_text().splitlines(), expected)
+            self.assertEqual((base / "bin/arguments.txt").read_text().splitlines(), expected)
 
 
 if __name__ == "__main__":

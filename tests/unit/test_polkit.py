@@ -1,4 +1,5 @@
 """Native polkit agent: registration, catalogs and secret-handling invariants."""
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -14,6 +16,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import popen_in_group, run_in_group
 CORE = ROOT / "shell" / "core"
 PROMPT = CORE / "PolkitPrompt.qml"
 WINDOW = CORE / "PolkitPromptWindow.qml"
@@ -235,7 +239,7 @@ ShellRoot {{
 
     @unittest.skipUnless(QS, "quickshell requerido para probar el canal con el agente")
     def test_controller_writes_state_on_change_and_repeats_it_as_the_heartbeat_over_the_socket(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as running:
             base = Path(directory)
             self.controller_shell(base, 'controller.blocked = true; controller.blocked = true; '
                                         'controller.focusedOutput = "$literal; output"; controller.dismiss();')
@@ -244,10 +248,9 @@ ShellRoot {{
             server.bind(str(base / "swayshell-polkit.sock"))
             server.listen(1)
             server.settimeout(10)
-            process = subprocess.Popen([QS, "-p", str(base / "shell.qml"), "--no-color"],  # noqa: S603 - resolved quickshell and local fixture
-                                       env=self.environment(directory), text=True,
-                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            self.addCleanup(process.kill)
+            process = running.enter_context(popen_in_group(
+                [QS, "-p", str(base / "shell.qml"), "--no-color"], env=self.environment(directory), text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT))
             connection, _ = server.accept()
             self.addCleanup(connection.close)
             connection.settimeout(10)
@@ -282,15 +285,15 @@ ShellRoot {{
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             self.controller_shell(base, "")
-            result = subprocess.run([QS, "-p", str(base / "shell.qml"), "--no-color"],  # noqa: S603 - resolved quickshell and local fixture
-                                    env=self.environment(directory), text=True, capture_output=True, timeout=20)
+            result = run_in_group([QS, "-p", str(base / "shell.qml"), "--no-color"],
+                                  env=self.environment(directory), timeout=20)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual((result.stdout + result.stderr).count("no se pudo contactar"), 1,
                              result.stdout + result.stderr)
 
     @unittest.skipUnless(QS, "quickshell requerido para probar el canal con el shell")
     def test_agent_accepts_only_valid_lines_on_an_owner_only_socket_and_blocks_when_they_stop(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as running:
             base = Path(directory)
             entry = source(ROOT / "shell" / "polkit.qml").replace("import qs.core\n", "")
             entry = entry.replace("PolkitAgentService {", "FakeService {")
@@ -302,10 +305,9 @@ QtObject {
     onBlockedChanged: console.log("AGENT blocked=" + blocked + " output=" + focusedOutput)
 }
 ''', encoding="utf-8")
-            process = subprocess.Popen([QS, "-p", str(base / "shell.qml"), "--no-color"],  # noqa: S603 - resolved quickshell and local fixture
-                                       env=self.environment(directory), text=True, umask=0o077,
-                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            self.addCleanup(process.kill)
+            process = running.enter_context(popen_in_group(
+                [QS, "-p", str(base / "shell.qml"), "--no-color"], env=self.environment(directory), text=True,
+                umask=0o077, stdout=subprocess.PIPE, stderr=subprocess.STDOUT))
             path = base / "swayshell-polkit.sock"
             client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             self.addCleanup(client.close)
@@ -336,7 +338,7 @@ QtObject {
 
     @unittest.skipUnless(QS, "quickshell requerido para probar el cierre del canal con el shell")
     def test_agent_blocks_at_once_when_the_shell_closes_the_socket(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as running:
             base = Path(directory)
             entry = source(ROOT / "shell" / "polkit.qml").replace("import qs.core\n", "")
             entry = entry.replace("PolkitAgentService {", "FakeService {")
@@ -348,10 +350,9 @@ QtObject {
     onBlockedChanged: console.log("AGENT blocked=" + blocked + " output=" + focusedOutput)
 }
 ''', encoding="utf-8")
-            process = subprocess.Popen([QS, "-p", str(base / "shell.qml"), "--no-color"],  # noqa: S603 - resolved quickshell and local fixture
-                                       env=self.environment(directory), text=True, umask=0o077,
-                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            self.addCleanup(process.kill)
+            process = running.enter_context(popen_in_group(
+                [QS, "-p", str(base / "shell.qml"), "--no-color"], env=self.environment(directory), text=True,
+                umask=0o077, stdout=subprocess.PIPE, stderr=subprocess.STDOUT))
             path = base / "swayshell-polkit.sock"
             client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             self.addCleanup(client.close)
@@ -376,7 +377,7 @@ QtObject {
 
     @unittest.skipUnless(QS, "quickshell requerido para probar la recuperación del agente")
     def test_agent_blocked_by_the_watchdog_recovers_on_the_next_heartbeat_of_the_real_shell(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as running:
             base = Path(directory)
             agent_dir = base / "agent"
             shell_dir = base / "shell"
@@ -401,20 +402,18 @@ ShellRoot {
 }
 ''', encoding="utf-8")
             environment = self.environment(directory)
-            agent = subprocess.Popen([QS, "-p", str(agent_dir / "shell.qml"), "--no-color"],  # noqa: S603 - resolved quickshell and local fixture
-                                     env=environment, text=True, umask=0o077,
-                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            self.addCleanup(agent.kill)
+            agent = running.enter_context(popen_in_group(
+                [QS, "-p", str(agent_dir / "shell.qml"), "--no-color"], env=environment, text=True,
+                umask=0o077, stdout=subprocess.PIPE, stderr=subprocess.STDOUT))
             for _ in range(100):
                 if (base / "swayshell-polkit.sock").exists():
                     break
                 time.sleep(0.1)
             else:
                 self.fail("el agente no abrió el socket")
-            controller = subprocess.Popen([QS, "-p", str(shell_dir / "shell.qml"), "--no-color"],  # noqa: S603 - resolved quickshell and local fixture
-                                          env=environment, text=True,
-                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            self.addCleanup(controller.kill)
+            controller = running.enter_context(popen_in_group(
+                [QS, "-p", str(shell_dir / "shell.qml"), "--no-color"], env=environment, text=True,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
             time.sleep(2.5)  # connected, unlocked state delivered, heartbeat running
             # A shell thread stuck for more than 3 s: the connection stays open but nothing is written.
             controller.send_signal(signal.SIGSTOP)
@@ -540,9 +539,9 @@ ShellRoot {
                 "XDG_STATE_HOME": directory,
             }
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved executable and local fixture
+            result = run_in_group(
                 [QS, "-p", str(base / "shell.qml"), "--no-color"],
-                env=env, text=True, capture_output=True, timeout=15,
+                env=env, timeout=15,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -771,9 +770,9 @@ ShellRoot {
                 "XDG_STATE_HOME": directory,
             }
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved quickshell and local QML test fixture
+            result = run_in_group(
                 [QS, "-p", str(shell / "shell.qml"), "--no-color"],
-                env=env, text=True, capture_output=True, timeout=15,
+                env=env, timeout=15,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)

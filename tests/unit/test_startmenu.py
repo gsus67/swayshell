@@ -6,7 +6,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from unittest.mock import patch
 
@@ -18,6 +17,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from swayshell.config import validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
+from tests.unit.probe_process import run_in_group
 
 
 class ManifestTests(unittest.TestCase):
@@ -129,8 +129,8 @@ ShellRoot {
             env = {**os.environ, "XDG_RUNTIME_DIR": directory, "QT_QPA_PLATFORM": "offscreen",
                    "QT_QPA_PLATFORMTHEME": "generic"}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell and local, fixed QML fixture
-                [QS, "-p", str(config), "--no-color"], capture_output=True, text=True, timeout=10,
+            result = run_in_group(
+                [QS, "-p", str(config), "--no-color"], timeout=10,
                 env=env,
             )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -478,7 +478,9 @@ class DesktopEntryTests(unittest.TestCase):
         self.desktop(user, "first.desktop", "Name=Editor\nGenericName=Texto\nExec=/usr/bin/true\n")
         probe = self.root / "probe.py"
         probe.write_text(
-            f"import json, sys\nfrom pathlib import Path\nPath({str(record)!r}).write_text(json.dumps(sys.argv[1:]))\n",
+            # Renamed into place: whoever sees the record sees all of it.
+            f"import json, sys\nfrom pathlib import Path\npartial = Path({str(record) + '.partial'!r})\n"
+            f"partial.write_text(json.dumps(sys.argv[1:]))\npartial.replace({str(record)!r})\n",
             encoding="utf-8",
         )
         literal = f"$(touch {marker}); dato literal"
@@ -491,14 +493,19 @@ class DesktopEntryTests(unittest.TestCase):
         launcher = self.root / "systemd-run"
         launcher.write_text(
             "#!/usr/bin/python3\n"
-            "import os, sys\n"
+            "import subprocess, sys, time\n"
             "from pathlib import Path\n"
             f"first_attempt = Path({str(self.root / 'attempted')!r})\n"
             "if not first_attempt.exists():\n"
             "    first_attempt.touch()\n"
             "    sys.exit(1)\n"
             "gio = sys.argv[sys.argv.index('--') + 1:]\n"
-            "os.execv(gio[0], gio)\n",
+            "status = subprocess.run(gio, check=False).returncode\n"
+            # GIO does not wait for the application: the menu must not move on before it has run.
+            "deadline = time.monotonic() + 5\n"
+            f"while not Path({str(record)!r}).exists() and time.monotonic() < deadline:\n"
+            "    time.sleep(0.02)\n"
+            "sys.exit(status)\n",
             encoding="utf-8",
         )
         launcher.chmod(0o700)
@@ -672,9 +679,9 @@ class DesktopEntryTests(unittest.TestCase):
         }
         environment.pop("WAYLAND_DISPLAY", None)
         try:
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell and local, fixed QML fixture
+            result = run_in_group(
                 [QS, "-p", str(session / "shell.qml"), "--no-color"],
-                env=environment, text=True, capture_output=True, timeout=45,
+                env=environment, timeout=45,
             )
         except subprocess.TimeoutExpired as error:
             self.fail(f"Start menu probe timed out\n{error.stdout!r}\n{error.stderr!r}")
@@ -697,9 +704,6 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertIn("No se pudo abrir la aplicación.", output)
         for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
             self.assertNotIn(error, output)
-        deadline = time.monotonic() + 3
-        while not record.exists() and time.monotonic() < deadline:
-            time.sleep(0.02)
         self.assertTrue(record.is_file(), output)
         self.assertEqual(json.loads(record.read_text(encoding="utf-8")), [literal])
         self.assertFalse(marker.exists())

@@ -1,13 +1,15 @@
 import os
 from pathlib import Path
 import shutil
-import subprocess
+import sys
 import tempfile
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import run_in_group
 
 
 class TaskViewTests(unittest.TestCase):
@@ -78,8 +80,7 @@ ShellRoot {
                                XDG_RUNTIME_DIR=directory, XDG_CONFIG_HOME=directory)
             environment.pop("WAYLAND_DISPLAY", None)
             environment.pop("SWAYSOCK", None)
-            result = subprocess.run([QS, "-p", str(shell / "shell.qml")], env=environment,  # noqa: S603
-                                    capture_output=True, text=True, timeout=30, check=False)
+            result = run_in_group([QS, "-p", str(shell / "shell.qml")], env=environment, timeout=30)
             output = result.stdout + result.stderr
             self.assertIn("TASKVIEW [[3,5,7],5,5,7,[7],1,0,0]", output)
             for error in ("TypeError", "WARN scene", "Unable to assign"):

@@ -8,6 +8,7 @@ from pathlib import Path
 import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -19,6 +20,8 @@ from swayshell.resolve import module_layout, resolve
 
 ROOT = CLI["ROOT"]
 GLOBALS = CLI["main"].__globals__
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import run_in_group
 
 
 class LayoutTests(unittest.TestCase):
@@ -576,9 +579,9 @@ ShellRoot {
                     path.write_text(qml.replace("%LOOK%", look).replace("%STYLE%", "flat" if flat else "islands")
                                     .replace("%WIDTH%", str(width)).replace("%SECTIONS%", sections)
                                     .replace("%ISLANDS%", shape).replace("%INNER%", three))
-                    result = subprocess.run(  # noqa: S603 - fixed local QML, executable resolved on PATH
+                    result = run_in_group(
                         [shutil.which("quickshell") or shutil.which("qs"), "-p", str(path), "--no-color"],
-                        env=env, text=True, capture_output=True, timeout=15,
+                        env=env, timeout=15,
                     )
                     output = result.stdout + result.stderr
                     self.assertEqual(result.returncode, 0, output)

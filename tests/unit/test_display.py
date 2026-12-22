@@ -24,8 +24,10 @@ ROOT = Path(__file__).resolve().parents[2]
 MODULE_DIR = ROOT / "shell/modules/display"
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
+sys.path.insert(0, str(ROOT))
 
 from swayshell.manifest import validate_manifest
+from tests.unit.probe_process import run_in_group
 
 _SPEC = spec_from_file_location("display_cli", MODULE_DIR / "display_cli.py")
 CLI = module_from_spec(_SPEC)
@@ -332,6 +334,8 @@ class FakeSwayIpc:
         self._connections = itertools.count(1)
         self._subscribers = {}  # conexión -> socket que pidió «input»
         self._reacted = False
+        self._idle = threading.Event()  # apagado mientras el caso actúa
+        self._idle.set()
         self._lock = threading.Lock()  # protege el estado anterior y no mezcla envíos
         self.server = socket.socket(socket.AF_UNIX)
         self.server.bind(self.path)
@@ -339,11 +343,16 @@ class FakeSwayIpc:
         threading.Thread(target=self._accept, daemon=True).start()
 
     def close(self):
+        """Cierra el servidor y espera a que termine el caso, que puede estar escribiendo."""
+        with self._lock:
+            self._reacted = True  # ninguna actuación nueva
         try:
             self.server.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
         self.server.close()
+        if not self._idle.wait(15):
+            raise AssertionError("El caso sigue actuando tras cerrar el servidor")
 
     def _accept(self):
         while True:
@@ -388,8 +397,13 @@ class FakeSwayIpc:
                         if "input" in topics:
                             self._subscribers[connection] = client
                             first, self._reacted = not self._reacted, True
+                            if first:
+                                self._idle.clear()
                     if first:
-                        self.react(self._broadcast)
+                        try:
+                            self.react(self._broadcast)
+                        finally:
+                            self._idle.set()
         except OSError:
             pass  # el shell ya terminó
         finally:
@@ -431,7 +445,6 @@ class PanelRestoreTests(unittest.TestCase):
             reads.touch()
             # El socket siempre es el del caso: la prueba no puede hablar con un Sway real.
             sway = FakeSwayIpc(root / "sway.sock", lambda emit: react(root, emit) if react else None)
-            self.addCleanup(sway.close)
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "XDG_RUNTIME_DIR": str(root), "XDG_CONFIG_HOME": str(root), "XDG_CACHE_HOME": str(root),
                    "SWAYSOCK": sway.path, "I3SOCK": sway.path,
@@ -439,21 +452,25 @@ class PanelRestoreTests(unittest.TestCase):
                    "QML_XHR_ALLOW_FILE_READ": "1"}
             env.pop("WAYLAND_DISPLAY", None)
             try:
-                result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+                result = run_in_group(
                     [QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env,
-                    capture_output=True, text=True, timeout=20,
+                    timeout=20,
                 )
+                output = result.stdout + result.stderr
+                self.assertIn("DISPLAY_DONE", output)
             except subprocess.TimeoutExpired as error:
-                self.fail(log.read_text() + (error.stdout or b"").decode(errors="replace")[-2500:])
-            output = result.stdout + result.stderr
-            self.assertIn("DISPLAY_DONE", output)
-            # La restauración se lanza separada: puede acabar después que el shell.
-            deadline = time.monotonic() + 5
-            while len(log.read_text().splitlines()) < count and time.monotonic() < deadline:
-                time.sleep(0.05)
-            # Espera a que el último sustituto suelte el directorio antes de borrarlo.
-            with (root / "lock").open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+                self.fail(log.read_text() + error.stdout[-2500:])
+            finally:
+                # La restauración se lanza separada: puede acabar después que el shell,
+                # también si la prueba falla.
+                deadline = time.monotonic() + 5
+                while len(log.read_text().splitlines()) < count and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                # Espera a que el último sustituto suelte el directorio antes de borrarlo.
+                with (root / "lock").open("a") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                # El caso puede seguir escribiendo en el directorio desde el hilo del servidor.
+                sway.close()
             self.reads = len(reads.read_text().splitlines())
             self.subscriptions = sway.subscriptions
             self.requests = sway.requests

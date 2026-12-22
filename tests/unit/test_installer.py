@@ -19,6 +19,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
 HELPER = runpy.run_path(str(ROOT / "scripts/installer_ui.py"))
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import run_in_group  # noqa: E402
 CATALOG = {
     "lang": "es", "theme": "eleven", "ttyLogin": True,
     "themes": [{"id": "eleven"}, {"id": "other"}],
@@ -503,9 +505,9 @@ class InstallerWindowProbe(unittest.TestCase):
             }
             for key in ("WAYLAND_DISPLAY", "SWAYSOCK"):
                 env.pop(key, None)
-            result = subprocess.run(  # noqa: S603 - bundled command under test
+            result = run_in_group(
                 [str(ROOT / "bin/swayshellctl"), "installer-preview"],
-                env=env, capture_output=True, text=True, check=False, timeout=30,
+                env=env, timeout=30,
             )
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)

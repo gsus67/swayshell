@@ -20,6 +20,8 @@ from swayshell import vpn
 from swayshell.config import load_json, validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import run_in_group
 
 
 UUID = "01234567-89ab-cdef-0123-456789abcdef"
@@ -693,9 +695,9 @@ class VpnQmlTests(unittest.TestCase):
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
-            process = subprocess.run(  # noqa: S603 - resolved quickshell, local test fixture
+            process = run_in_group(
                 [QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env,
-                text=True, capture_output=True, timeout=45,
+                timeout=45,
             )
             log = helper.with_name("calls")
             calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []

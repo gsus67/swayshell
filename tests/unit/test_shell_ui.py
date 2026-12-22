@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
+from tests.unit.probe_process import run_in_group
+
 
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
@@ -414,12 +416,12 @@ ShellRoot {
                    "XDG_RUNTIME_DIR": str(root), "XDG_CONFIG_HOME": str(root), "XDG_CACHE_HOME": str(root)}
             env.pop("WAYLAND_DISPLAY", None)
             try:
-                result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+                result = run_in_group(
                     [QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env,
-                    capture_output=True, text=True, timeout=10,
+                    timeout=10,
                 )
             except subprocess.TimeoutExpired as error:
-                self.fail((error.stderr or b"").decode(errors="replace")[-2500:])
+                self.fail(error.stderr[-2500:])
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
             match = re.search(r"SHORTCUT_ROWS (\[.*\])", output)
@@ -528,9 +530,9 @@ ShellRoot {
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, local fixed QML only
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
-                text=True, capture_output=True, timeout=15,
+                timeout=15,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -619,9 +621,9 @@ ShellRoot {
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
-                text=True, capture_output=True, timeout=15,
+                timeout=15,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -795,9 +797,9 @@ ShellRoot {
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved quickshell with simulated power commands
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
-                text=True, capture_output=True, timeout=12,
+                timeout=12,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -855,9 +857,9 @@ ShellRoot {
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
-                text=True, capture_output=True, timeout=15,
+                timeout=15,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -936,9 +938,9 @@ ShellRoot {
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML only
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
-                text=True, capture_output=True, timeout=15,
+                timeout=15,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -1047,9 +1049,9 @@ ShellRoot {
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, local fixed QML only
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
-                text=True, capture_output=True, timeout=15,
+                timeout=15,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -1143,9 +1145,9 @@ ShellRoot {
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "PIPEWIRE_RUNTIME_DIR": directory, "PIPEWIRE_REMOTE": "pipewire-test-no-device",
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, local fixed QML only
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
-                text=True, capture_output=True, timeout=15,
+                timeout=15,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -1327,9 +1329,9 @@ ShellRoot {
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, local fixed QML only
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
-                text=True, capture_output=True, timeout=15,
+                timeout=15,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)

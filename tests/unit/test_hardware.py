@@ -13,6 +13,8 @@ sys.path.insert(0, str(ROOT / "lib"))
 from swayshell.config import validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import run_in_group
 
 NODE = shutil.which("node")
 QS = shutil.which("quickshell") or shutil.which("qs")
@@ -74,9 +76,9 @@ class HardwareTests(unittest.TestCase):
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
-            result = subprocess.run(  # noqa: S603 - resolved QS and fixed local QML
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"],
-                env=env, text=True, capture_output=True, timeout=12,
+                env=env, timeout=12,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)

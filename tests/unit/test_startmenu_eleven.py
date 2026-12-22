@@ -14,6 +14,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "shell/modules/startmenu"
 sys.path.insert(0, str(MODULE))
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import popen_in_group, run_in_group
 PREFERENCES = runpy.run_path(str(MODULE / "preferences.py"))
 QS = shutil.which("quickshell")
 
@@ -109,9 +111,9 @@ class PreferenceTests(unittest.TestCase):
                 "for number in range(20): update('toggle', f'{sys.argv[2]}{number}.desktop')\n")
         with tempfile.TemporaryDirectory() as directory:
             env = {**os.environ, "XDG_CONFIG_HOME": directory}
-            writers = [subprocess.Popen([sys.executable, "-c", code, str(MODULE), prefix], env=env)
-                       for prefix in ("a", "b")]
-            self.assertEqual([writer.wait(timeout=60) for writer in writers], [0, 0])
+            first, second = ([sys.executable, "-c", code, str(MODULE), prefix] for prefix in ("a", "b"))
+            with popen_in_group(first, env=env) as one, popen_in_group(second, env=env) as other:
+                self.assertEqual([one.wait(timeout=60), other.wait(timeout=60)], [0, 0])
             pinned = PREFERENCES["update"]("list", environment={"XDG_CONFIG_HOME": directory})["pinned"]
             self.assertEqual(sorted(pinned), sorted(f"{prefix}{number}.desktop"
                                                     for prefix in "ab" for number in range(20)))
@@ -129,8 +131,7 @@ class PreferenceTests(unittest.TestCase):
             self.run_probe(command, {**env, "PROBE_REOPEN": "1"}, "MORE_OK")
 
     def run_probe(self, command, env, marker):
-        result = subprocess.run(  # noqa: S603 - resolved quickshell, local probe written here
-            command, capture_output=True, text=True, timeout=15, env=env)
+        result = run_in_group(command, timeout=15, env=env)
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
         self.assertIn(marker, output)
