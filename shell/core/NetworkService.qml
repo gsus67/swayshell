@@ -493,7 +493,11 @@ Scope {
             completeJoin(kind, !failed && code === 0, code, data);
             return;
         }
-        if (failed || code !== 0) {
+        // A status or radio reply that cannot be understood is a failed read as well.
+        const states = kind === "status" ? Model.rows(data, 1) : [];
+        const unreadable = kind === "status" ? states.length !== 1
+            : kind === "radio" && !["enabled", "disabled"].includes(data.trim());
+        if (failed || code !== 0 || unreadable) {
             if (kind === "ipv4Reapply" && !failed && code !== 8 && code !== 127) {
                 start("ipv4FallbackCheck", activeLinkQuery);
                 return;
@@ -512,15 +516,15 @@ Scope {
             const failedHotspot = startingHotspot;
             startingHotspot = null;
             // Only these mean there is nothing to talk to (see joinErrorKey). Anything else
-            // is a one-off failure: what is already known stays until the next refresh.
+            // is a one-off failure: what is already known stays until a refresh succeeds.
             const absent = code === 8 || code === 127;
             if (absent)
                 resetUnavailable();
             else if (kind === "status" && !available)
                 statusKey = "common.unknown";
-            if (["ipv4After", "ipv4Reapply","ipv4FallbackCheck", "ipv4Up"].includes(kind))
+            if (["ipv4After", "ipv4Reapply", "ipv4FallbackCheck", "ipv4Up"].includes(kind))
                 errorKey = "network.ipv4_reapply_failed";
-            else if (!errorKey && kind.startsWith("ipv4"))
+            else if (!errorKey && !absent && kind.startsWith("ipv4"))
                 errorKey = "network.ipv4_save_failed";
             if (!errorKey)
                 errorKey = absent ? "network.nmcli_unavailable"
@@ -536,13 +540,8 @@ Scope {
             return;
         }
         if (kind === "status") {
-            const parsed = Model.rows(data, 1);
-            if (parsed.length !== 1) {
-                resetUnavailable();
-                return;
-            }
             available = true;
-            reportedState = parsed[0][0];
+            reportedState = states[0][0];
             switch (reportedState) {
             case "unknown": statusKey = "common.unknown"; break;
             case "asleep": statusKey = "network.asleep"; break;

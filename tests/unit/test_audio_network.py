@@ -1698,6 +1698,8 @@ class NetworkRunnerTests(unittest.TestCase):
 
     def test_a_failed_status_read_keeps_what_was_already_known(self):
         for end, error_key in [("reply(1, '');", "network.read_failed"),
+                               ("reply(0, '');", "network.read_failed"),
+                               ("reply(0, 'two:fields\\n');", "network.read_failed"),
                                ("abort('network.timeout'); reply(-1, '');", "network.timeout"),
                                ("abort('network.output_limit'); reply(-1, '');", "network.output_limit")]:
             with self.subTest(error_key):
@@ -1712,11 +1714,25 @@ class NetworkRunnerTests(unittest.TestCase):
                        "networks": [{"ssid": "old"}], "busy": False})
 
     def test_a_failed_first_read_leaves_the_status_unknown_instead_of_checking(self):
-        self.assertEqual(self.scenario("""
-            statusKey = 'network.checking_manager';
-            refresh(false); reply(1, '');
-            result = {errorKey, available, statusKey};
-        """), {"errorKey": "network.read_failed", "available": False, "statusKey": "common.unknown"})
+        for end in ("reply(1, '');", "reply(0, '');"):
+            with self.subTest(end):
+                self.assertEqual(self.scenario("""
+                    statusKey = 'network.checking_manager';
+                    refresh(false);
+                """ + end + """
+                    result = {errorKey, available, statusKey};
+                """), {"errorKey": "network.read_failed", "available": False,
+                       "statusKey": "common.unknown"})
+
+    def test_an_unreadable_radio_reply_does_not_switch_wifi_off(self):
+        for data in ("", "\\n", "garbage\\n"):
+            with self.subTest(data=data):
+                self.assertEqual(self.scenario(f"""
+                    available = true; wifiEnabled = true; networks = [{{ssid: 'old'}}];
+                    refresh(false); reply(0, 'connected\\n'); reply(0, '{data}');
+                    result = {{errorKey, available, wifiEnabled, networks, busy}};
+                """), {"errorKey": "network.read_failed", "available": True, "wifiEnabled": True,
+                       "networks": [{"ssid": "old"}], "busy": False})
 
     def test_an_action_without_networkmanager_reports_it_as_unavailable(self):
         for code in (8, 127):
@@ -1753,8 +1769,7 @@ class NetworkRunnerTests(unittest.TestCase):
 
     def test_disable_and_unavailable_clear_radio_status_and_snapshots(self):
         for end, status_key in [("setEnabled(false);", "network.disabled"),
-                                ("refresh(false); reply(8, '');", "network.unavailable"),
-                                ("refresh(false); reply(0, '');", "network.unavailable")]:
+                                ("refresh(false); reply(8, '');", "network.unavailable")]:
             with self.subTest(end=end):
                 result = self.scenario("""
                     available = true; wifiEnabled = true; statusKey = 'common.connected';
@@ -1943,13 +1958,20 @@ class NetworkRunnerTests(unittest.TestCase):
                     self.assertEqual(fallback["task"], "status")
                     self.assertEqual(fallback["errorKey"], "network.ipv4_reapply_failed")
 
-        failed = self.scenario(setup + f"""
-            applyIpv4('{uuid}', {cfg});
-            reply(0, '{uuid}\\n');
-            reply(8, '');
-            result = {{task, errorKey, busy}};
-        """)
-        self.assertEqual(failed, {"task": "", "errorKey": "network.ipv4_save_failed", "busy": False})
+        # Nothing saved yet: while reading the active link, or while saving.
+        for before in ("", f"reply(0, '{uuid}\\n');"):
+            for code, error_key, available in [(8, "network.nmcli_unavailable", False),
+                                               (127, "network.nmcli_unavailable", False),
+                                               (1, "network.ipv4_save_failed", True)]:
+                with self.subTest(before=before, code=code):
+                    failed = self.scenario(setup + f"""
+                        applyIpv4('{uuid}', {cfg});
+                        {before}
+                        reply({code}, '');
+                        result = {{task, errorKey, busy, available}};
+                    """)
+                    self.assertEqual(failed, {"task": "", "errorKey": error_key, "busy": False,
+                                              "available": available})
 
         for failure, expected in [
             ("reply(8, '');", {"errorKey": "network.ipv4_reapply_failed", "busy": False, "task": "", "available": False}),
