@@ -626,7 +626,7 @@ for (const data of [{}, {thunar: false}, {thunar: true}]) {
         'startmenu.this_pc', 'startmenu.files_failed']);
 }
 """
-        subprocess.run([node, "-e", script], cwd=ROOT, check=True, timeout=10)  # noqa: S603
+        subprocess.run([node, "-e", script], cwd=ROOT, check=True, timeout=10)  # noqa: S603 - resolved node, script built by this test
 
     def test_unmount_uses_session_authorization(self):
         runner = unittest.mock.Mock(return_value=SimpleNamespace(returncode=0))

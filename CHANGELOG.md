@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Análisis de seguridad de las pruebas (#232).** Se atienden los avisos de
+  `ruff check --select S` en `tests/`: una comprobación con `assert` pasa a lanzar el error
+  de forma explícita y los falsos positivos se marcan línea a línea con su motivo. El CI y
+  la guía de contribución ya no excluyen `tests/` de ese análisis. No cambia lo que
+  comprueban las pruebas.
+
 - **Pantallas: posición, rotación, encendido y disposición completa (parte 2, refs #214).**
   `display_cli.py` añade `position`, `transform`, `enable`, `disable` y `apply`, y la escala
   admite dos decimales. Cada cambio de pantalla se comprueba releyendo las salidas y, si
@@ -73,6 +79,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   se puede escribir la línea del oyente de inactividad, o fallan la recarga o el propio
   oyente, Ajustes y `swayshellctl` lo avisan; si un archivo de fondos ya escrito no se puede
   restaurar, también se avisa.
+- **Bluetooth: buscar, emparejar y olvidar (#218).** El panel de Bluetooth, y «Gestionar
+  dispositivos Bluetooth» en ajustes rápidos cuando el módulo `bluetooth` está apagado,
+  buscan equipos solo cuando se pide (hasta 30 segundos; también termina al cerrar), los
+  emparejan y permiten olvidarlos tras confirmarlo, todo con el teclado. Un agente propio
+  (`shell/core/bluetooth_helper.py`, BlueZ por D-Bus) pide confirmar o escribir el código y
+  no confirma ninguna pregunta por su cuenta; un equipo sin pantalla ni teclado puede
+  emparejarse sin preguntar nada («Just Works»). Las direcciones se validan y los nombres se
+  tratan como texto plano. Con varios adaptadores se usa el mismo que lee `bluetoothctl`.
+  No se ejecuta nada al arrancar. Buscar y emparejar necesitan `python3-gobject-base`,
+  paquete opcional de los módulos `bluetooth` y `quicksettings`: sin él siguen cargando.
 - **Red: conectar a una red Wi-Fi nueva (refs #217).** El panel de red y los ajustes
   rápidos permiten conectar a redes abiertas y WPA/WPA2/WPA3 Personal solo con teclado. La
   contraseña va a `nmcli` por stdin, nunca en los argumentos, y la guarda NetworkManager; un
