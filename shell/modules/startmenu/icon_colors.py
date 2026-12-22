@@ -85,20 +85,23 @@ def _png_row_pixels(row, width, depth, kind, palette, transparent):
         yield tuple(value * 255 // scale for value in rgb)
 
 
-def _png_pixels(data):
+def _png_image(data):
+    """What a PNG needs to be drawn; raises unless it is whole, from IHDR to IEND, and undamaged."""
     width, height, depth, kind, compression, filtering, interlace = struct.unpack_from(">IIBBBBB", data, 16)
-    if (not 0 < width <= MAX_EDGE or not 0 < height <= MAX_EDGE
+    if (data[8:16] != b"\0\0\0\x0dIHDR" or not 0 < width <= MAX_EDGE or not 0 < height <= MAX_EDGE
             or depth not in PNG_DEPTHS.get(kind, ()) or compression or filtering or interlace not in (0, 1)):
         raise ValueError("unsupported PNG header")
     palette = ()
     transparent = ()
     compressed = bytearray()
-    offset = 33
-    while offset + 12 <= len(data):
+    offset = 8
+    while True:
+        if offset + 12 > len(data):
+            raise ValueError("PNG without IEND")
         length, tag = struct.unpack_from(">I4s", data, offset)
         end = offset + 8 + length
-        if end + 4 > len(data):
-            raise ValueError("incomplete PNG chunk")
+        if end + 4 > len(data) or zlib.crc32(data[offset + 4:end]) != struct.unpack_from(">I", data, end)[0]:
+            raise ValueError("damaged PNG chunk")
         chunk = data[offset + 8:end]
         if tag == b"PLTE":
             palette = tuple(struct.iter_unpack("BBB", chunk))
@@ -122,6 +125,27 @@ def _png_pixels(data):
     inflated = inflater.decompress(compressed, expected + 1)
     if len(inflated) != expected or not inflater.eof:
         raise ValueError("invalid PNG image data")
+    return depth, kind, step, palette, transparent, passes, inflated
+
+
+def whole_png(data):
+    try:
+        _png_image(data)
+    except (ValueError, struct.error, zlib.error):
+        return False
+    return True
+
+
+def whole_ico(data):
+    """Whether the ICO directory names at least one image and every one of them is inside the data."""
+    end = 6 + 16 * int.from_bytes(data[4:6], "little")
+    return (6 < end <= len(data)
+            and all(size and end <= offset and offset + size <= len(data)
+                    for size, offset in struct.iter_unpack("<8xII", data[6:end])))
+
+
+def _png_pixels(data):
+    depth, kind, step, palette, transparent, passes, inflated = _png_image(data)
     offset = 0
     for columns, rows, stride in passes:
         previous = bytes(stride)

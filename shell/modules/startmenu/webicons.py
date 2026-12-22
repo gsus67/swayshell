@@ -16,7 +16,7 @@ import tempfile
 from urllib.parse import urljoin, urlsplit, urlunsplit
 from xml.parsers import expat
 
-from icon_colors import MAX_EDGE, PNG_SIGNATURE, classify_icon
+from icon_colors import MAX_EDGE, PNG_SIGNATURE, classify_icon, whole_ico, whole_png
 
 
 CURL = "/usr/bin/curl"
@@ -383,11 +383,9 @@ def _valid_svg(data):
 
 
 def _detect_icon(data):
-    if data.startswith(PNG_SIGNATURE) and len(data) >= 33 and data[12:16] == b"IHDR":
-        width, height = struct.unpack_from(">II", data, 16)
-        if 0 < width <= MAX_EDGE and 0 < height <= MAX_EDGE:
-            return ".png", data
-    if data.startswith(b"\0\0\x01\0") and len(data) >= 22:
+    if data.startswith(PNG_SIGNATURE) and whole_png(data):
+        return ".png", data
+    if data.startswith(b"\0\0\x01\0") and whole_ico(data):
         return ".ico", data
     if _valid_svg(data):
         return ".svg", data

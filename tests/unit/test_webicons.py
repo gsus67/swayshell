@@ -21,13 +21,20 @@ ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "shell/modules/startmenu"
 
 
+def png_chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+
 def make_png(width=32, height=32, extra_bytes=0):
-    header = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR" + struct.pack(">II", width, height) + bytes(9)
-    return header + (b"\0" * extra_bytes)
+    """A complete greyscale PNG; the extra bytes follow IEND."""
+    image = (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
+             + png_chunk(b"IDAT", zlib.compress(bytes((width + 1) * height))) + png_chunk(b"IEND", b""))
+    return image + (b"\0" * extra_bytes)
 
 
 def make_ico(extra_bytes=0):
-    return b"\0\0\x01\0\x01\0" + bytes(16) + (b"\0" * extra_bytes)
+    """One 8-byte image after the directory, then the extra bytes."""
+    return b"\0\0\x01\0\x01\0" + struct.pack("<BBBBHHII", 16, 16, 0, 0, 1, 32, 8, 22) + bytes(8 + extra_bytes)
 
 
 def make_svg(body='<circle cx="16" cy="16" r="14"/>', prefix=""):
@@ -109,6 +116,29 @@ class WebIconsTests(unittest.TestCase):
         with patch.dict(discover.__globals__, {}):
             extension, data = discover(str(self.fake_curl), page, valid)
         self.assertEqual((extension, data), (".png", large))
+
+    def test_cut_or_damaged_raster_icons_are_not_icons(self):
+        valid = self.webicons["valid_icon"]
+        png, ico = make_png(), make_ico()
+        self.assertTrue(valid(".png", png))
+        self.assertTrue(valid(".ico", ico))
+
+        def with_data(compressed):
+            return png[:33] + png_chunk(b"IDAT", compressed) + png_chunk(b"IEND", b"")
+
+        cases = {
+            "header only": png[:33], "without IEND": png[:-12], "cut checksum": png[:-1],
+            "wrong checksum": png[:-13] + bytes((png[-13] ^ 1,)) + png[-12:],
+            "without IDAT": png[:33] + png_chunk(b"IEND", b""),
+            "not zlib": with_data(b"pixels"), "too little data": with_data(zlib.compress(b"\0")),
+        }
+        for name, data in cases.items():
+            with self.subTest(case=name):
+                self.assertFalse(valid(".png", data))
+        for name, data in {"cut image": ico[:-1], "no images": ico[:4] + bytes(18),
+                           "empty entry": ico[:6] + bytes(24)}.items():
+            with self.subTest(case=name):
+                self.assertFalse(valid(".ico", data))
 
     def test_classification_refuses_a_doctype_in_any_encoding(self):
         classify = self.webicons["classify_icon"]

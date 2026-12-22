@@ -58,7 +58,8 @@ class ModuleCliTests(unittest.TestCase):
             if input_side_effect is not None
             else patch("builtins.input", return_value=answer)
         )
-        fake_stdin = type("FakeStdin", (), {"isatty": lambda _self: isatty})()
+        # No descriptor behind it: confirm() has no typed input to discard.
+        fake_stdin = type("FakeStdin", (), {"isatty": lambda _self: isatty, "fileno": lambda _self: -1})()
         output = StringIO()
         with patch.dict(os.environ, self.env, clear=True), \
                 patch.dict(GLOBALS, revision=lambda *_: None, service_active=lambda: False), \

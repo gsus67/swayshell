@@ -166,12 +166,19 @@ def better(old, new):
 
 
 def existing(directory, entry_id):
-    """The stored icon as (path, extension, data); data is b"" when the shell would not load it."""
+    """The stored icon the shell loads as (path, extension, data), else the first one it does not.
+
+    data is b"" when that file is not an icon at all.
+    """
+    unused = None
     for extension in webicons.BUNDLED_EXTENSIONS:
         path = directory / f"{entry_id}{extension}"
         if path.is_file() and not path.is_symlink():
-            return path, extension, webicons.read_icon(path, extension)
-    return None, "", b""
+            found = path, extension, webicons.read_icon(path, extension)
+            if usable(*found[1:]):
+                return found
+            unused = unused or found
+    return unused or (None, "", b"")
 
 
 def store(directory, entry_id, extension, data):
@@ -181,6 +188,9 @@ def store(directory, entry_id, extension, data):
         stream.write(data)
     os.chmod(temp, 0o644)
     os.replace(temp, directory / f"{entry_id}{extension}")
+    for other in webicons.BUNDLED_EXTENSIONS:
+        if other != extension:
+            (directory / f"{entry_id}{other}").unlink(missing_ok=True)
 
 
 def main(arguments):
@@ -212,8 +222,6 @@ def main(arguments):
         if old_path and not force and not better((old_extension, old_data), (extension, data)):
             print(f"{entry_id}: kept {old_path.name}")
             continue
-        if old_path and old_extension != extension:
-            old_path.unlink()
         store(directory, entry_id, extension, data)
         size = webicons.raster_size(data)
         print(f"{entry_id}: wrote {entry_id}{extension}" + (f" ({size[0]}x{size[1]})" if size else ""))

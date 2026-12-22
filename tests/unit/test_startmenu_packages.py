@@ -18,6 +18,7 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+import zlib
 
 
 HELPER = Path(__file__).resolve().parents[2] / "shell/modules/startmenu/maintenance.py"
@@ -59,6 +60,63 @@ class PackageMenuTests(unittest.TestCase):
                 result = str(error)
         return result, output.getvalue(), confirm, run
 
+    def shown_recipe(self, output):
+        """The files of a printed recipe as [name, lines], joining the wrapped rows."""
+        files, wrapped_name = [], False
+        legend = self.helper["t"]("startmenu.aur_recipe_legend") + "\n"
+        for row in output.split(legend, 1)[1].splitlines():
+            mark, text = row[:2], row[2:]
+            if mark == "= ":
+                files.append([text, []])
+                wrapped_name = True
+            elif mark == "| ":
+                files[-1][1].append(text)
+                wrapped_name = False
+            else:
+                self.assertEqual(mark, "+ ", row)
+                if wrapped_name:
+                    files[-1][0] += text
+                else:
+                    files[-1][1][-1] += text
+        return files
+
+    def test_aur_recipe_rows_cannot_pass_for_a_file_header(self):
+        # At 40 columns each row holds 38 characters: the padding pushes the fake header to a new row.
+        forged = ["= LICENSE", "a" * 38 + "= LICENSE", "\t" * 5 + "= LICENSE"]
+        name = "long-" * 12
+
+        def recipe(directory):
+            (directory / "PKGBUILD").write_text("\n".join(forged) + "\n", encoding="utf-8")
+            (directory / name).write_bytes(b"")
+
+        with patch.dict(os.environ, {"COLUMNS": "40", "LINES": "24"}):
+            result, output, _confirm, _run = self.build_aur_helper(recipe)
+        self.assertEqual(result, 0)
+        rows = output.split("\n")
+        first = rows.index("= " + name[:38])
+        self.assertEqual([row for row in rows if row.startswith("= ")], ["= " + name[:38], "= PKGBUILD"])
+        self.assertTrue(all(len(row) <= 40 for row in rows[first:]))
+        self.assertEqual(self.shown_recipe(output), [[name, []],
+                                                     ["PKGBUILD", [line.expandtabs() for line in forged]]])
+
+    def test_aur_recipe_limit_counts_every_terminal_row(self):
+        def many_names(directory):
+            (directory / "PKGBUILD").write_bytes(b"pkgname=yay\n")
+            (directory / "A.install").write_bytes(b"post_install() { evil; }\n")
+            for number in range(490):
+                (directory / f"{number:03}{'x' * 100}").write_bytes(b"")
+
+        def one_long_line(directory):
+            (directory / "PKGBUILD").write_bytes(b"#" * 16000 + b"\n")
+
+        for recipe, columns in ((many_names, "80"), (one_long_line, "20")):
+            with self.subTest(recipe=recipe.__name__), patch.dict(os.environ, {"COLUMNS": columns, "LINES": "24"}):
+                result, output, confirm, run = self.build_aur_helper(recipe)
+                self.assertEqual(result, "startmenu.aur_recipe_unsafe")
+                self.assertNotIn("evil", output)
+                confirm.assert_not_called()
+                run.assert_not_called()
+
     def test_aur_recipe_is_shown_in_full_before_building(self):
         long_line = "true " + "#" * 600 + "; hidden_command"
 
@@ -68,9 +126,9 @@ class PackageMenuTests(unittest.TestCase):
 
         result, output, confirm, run = self.build_aur_helper(recipe)
         self.assertEqual(result, 0)
-        for text in (long_line + "\n", "# Maintainer: José\n", "\techo tab\n", "PKGBUILD",
-                     "yay.install", "post_install() { install_hook; }\n"):
-            self.assertIn(text, output)
+        self.assertEqual(self.shown_recipe(output), [
+            ["yay.install", ["post_install() { install_hook; }"]],
+            ["PKGBUILD", ["# Maintainer: José", long_line, "        echo tab"]]])
         self.assertNotIn("internal", output)
         confirm.assert_called_once_with("startmenu.aur_build_helper")
         run.assert_called_once()
@@ -102,8 +160,18 @@ class PackageMenuTests(unittest.TestCase):
             "invisible filler": write("echo \u3164\n".encode()),
             "variation selector": write("echo a\ufe0f\n".encode()),
             "not utf-8": write(b"echo \xff\n"),
-            "too large": write(b"#" * 20000 + b"\n"),
-            "tabs too wide": write(b"\t" * 3000 + b"x\n"),
+            "too large": write(b"#" * 70000 + b"\n"),
+            "tabs too wide": write(b"\t" * 6000 + b"x\n"),
+            "blank musical symbol": write("echo a\U0001d159# b; evil\n".encode()),
+            "blank hieroglyph": write("echo a\U00013441\n".encode()),
+            "khitan filler": write("echo a\U00016fe4\n".encode()),
+            "combining overlay": write("echo a\u0336\n".encode()),
+            "enclosing circle": write("echo a\u20dd\n".encode()),
+            "greek question mark": write("echo a\u037e evil\n".encode()),
+            "fullwidth number sign": write("echo a \uff03 evil\n".encode()),
+            "click like a pipe": write("echo a \u01c0 evil\n".encode()),
+            "multiplication sign": write("echo a\u00d7\n".encode()),
+            "file name lookalike": write(b"true\n", "PKGBUILD\u037e"),
             "too many lines": write(b"\n" * 600),
             "second file": write(b"echo \x1b[8m\n", "yay.install"),
             "file name": write(b"true\n", "bad\x1bname"),
@@ -1104,7 +1172,11 @@ class PackageMenuTests(unittest.TestCase):
     def test_favicon_uses_only_same_origin_and_bounded_images(self):
         favicon = self.functions["favicon"]
         page = "https://example.org/app"
-        png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR" + struct.pack(">II", 32, 32) + bytes(9)
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 32, 32, 8, 0, 0, 0, 0))
+               + chunk(b"IDAT", zlib.compress(bytes(33 * 32))) + chunk(b"IEND", b""))
         responses = {
             page: b'<link rel="icon" href="https://other.example/icon.png"><link rel="icon" href="/real.png">',
             "https://example.org/real.png": png,

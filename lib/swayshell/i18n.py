@@ -1,13 +1,14 @@
 """Load the catalogs shared with QML and format named placeholders."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from functools import cache
 import json
 from pathlib import Path
 import re
 import sys
+import termios
 
 
 CATALOG_DIR = Path(__file__).resolve().parents[2] / "i18n"
@@ -53,6 +54,11 @@ def t(key, /, *, default=None, **args):
 def confirm(key, **args):
     if sys.stdin is None or not sys.stdin.isatty():
         return False
+    # Enter accepts, so one typed before the question is on screen must not answer it. Flushing only
+    # fails when there is no terminal to hold typed input.
+    with suppress(OSError, ValueError, termios.error):
+        sys.stdout.flush()
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
     try:
         answer = input(t(key, **args) + " ").strip().casefold()
     except (EOFError, KeyboardInterrupt):

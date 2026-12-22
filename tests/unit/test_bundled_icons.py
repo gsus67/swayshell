@@ -180,6 +180,18 @@ class BundledIconsTests(unittest.TestCase):
                     # A vector scores by its extension: without bytes it must not be kept.
                     self.assertTrue(script["better"]((extension, b""), (".png", good)))
 
+    def test_bundle_script_keeps_the_icon_the_shell_loads(self):
+        script = self.bundle_script()
+        good = rgba_png(256, 256)
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            (directory / "mixed.svg").write_bytes(b"not an icon")
+            (directory / "mixed.png").write_bytes(good)
+            self.assertEqual(script["existing"](directory, "mixed"), (directory / "mixed.png", ".png", good))
+            # Storing leaves one file for the entry: no broken or outdated sibling stays behind.
+            script["store"](directory, "mixed", ".png", good)
+            self.assertEqual([path.name for path in directory.iterdir()], ["mixed.png"])
+
     def test_bundle_script_does_not_store_an_icon_over_the_size_limit(self):
         script = self.bundle_script()
         main = script["main"]

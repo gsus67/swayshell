@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import subprocess
 import sys
@@ -57,6 +58,20 @@ class I18nTests(unittest.TestCase):
         with patch("sys.stdin", None), patch("builtins.input") as prompt:
             self.assertFalse(confirm("startmenu.terminal_confirm"))
         prompt.assert_not_called()
+
+    def test_confirm_discards_what_was_typed_before_the_question(self):
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        with open(slave) as terminal:
+            def pending():
+                return bool(select.select([terminal], [], [], 0)[0])
+
+            os.write(master, b"\n")
+            self.assertTrue(select.select([terminal], [], [], 5)[0])
+            # An Enter left in the input would answer yes; after it is discarded the user says no.
+            with patch("sys.stdin", terminal), \
+                    patch("builtins.input", side_effect=lambda _prompt: "" if pending() else "n"):
+                self.assertFalse(confirm("startmenu.terminal_confirm"))
 
     def test_confirm_only_accepts_enter_and_explicit_yes(self):
         with patch("sys.stdin.isatty", return_value=True), patch("builtins.input") as prompt:

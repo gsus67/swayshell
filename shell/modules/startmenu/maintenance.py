@@ -23,7 +23,6 @@ import sys
 import tarfile
 import tempfile
 import time
-import unicodedata
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
@@ -73,13 +72,14 @@ MISE_COPR_REPO = "copr:copr.fedorainfracloud.org:jdxcode:mise"
 AUR_HELPERS = ("/usr/bin/paru", "/usr/bin/yay")
 GIT = "/usr/bin/git"
 MAKEPKG = "/usr/bin/makepkg"
-# Limits of a whole recipe on screen (characters with tabs expanded, and lines): more could leave the
-# terminal's scrollback before the user reads it.
-RECIPE_MAX_WIDTH = 16384
-RECIPE_MAX_LINES = 500
-# Characters that look blank or draw nothing although their category is not a control or a space one.
-RECIPE_INVISIBLE = frozenset(map(chr, (0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D, 0x180F,
-                                       0x2800, 0x3164, 0xFFA0, *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0))))
+# A recipe must stay whole in the terminal's scrollback (foot keeps 1000 rows by default), and its names
+# and files are not read past the size limit.
+RECIPE_MAX_ROWS = 500
+RECIPE_MAX_BYTES = 65536
+# All that a recipe and its file names may hold besides tabs and newlines: printable ASCII and accented
+# Latin letters. Anything else could look blank, cover its neighbours or pass for shell punctuation.
+RECIPE_CHARACTERS = frozenset(map(chr, (*range(0x20, 0x7F), *range(0xC0, 0xD7), *range(0xD8, 0xF7),
+                                        *range(0xF8, 0x149), *range(0x14A, 0x17F))))
 CHROMIUM_BROWSERS = ("/usr/bin/chromium", "/usr/bin/chromium-browser")
 WEB_BROWSERS = (*CHROMIUM_BROWSERS, "/usr/bin/google-chrome-stable",
                 "/usr/bin/google-chrome", "/usr/bin/google-chrome-beta", "/usr/bin/google-chrome-unstable",
@@ -1240,12 +1240,6 @@ def aur_helper():
     return None
 
 
-def shown_as_is(char):
-    """Whether a character is seen on the terminal as what the shell reads."""
-    return char == " " or (unicodedata.category(char) not in {"Cc", "Cf", "Cn", "Co", "Cs", "Zl", "Zp", "Zs"}
-                           and char not in RECIPE_INVISIBLE)
-
-
 def recipe_files(directory):
     """Every file of a cloned recipe as (name, text), PKGBUILD last, to show before it is built.
 
@@ -1253,7 +1247,7 @@ def recipe_files(directory):
     exactly and whole raises CatalogError.
     """
     refused = CatalogError("startmenu.aur_recipe_unsafe")
-    files, width, lines = [], 0, 0
+    files, size = [], 0
     try:
         for path in directory.rglob("*"):
             relative = path.relative_to(directory)
@@ -1261,15 +1255,15 @@ def recipe_files(directory):
             if relative.parts[0] == ".git" or stat.S_ISDIR(mode):
                 continue
             name = relative.as_posix()
-            if not stat.S_ISREG(mode) or not all(map(shown_as_is, name)):
+            if not stat.S_ISREG(mode) or not RECIPE_CHARACTERS.issuperset(name):
                 raise refused
             with path.open("rb") as stream:
-                # One byte over the longest UTF-8 text within the width: a cut file never fits.
-                text = stream.read(RECIPE_MAX_WIDTH * 4 + 1).decode("utf-8")
-            width += len(text.expandtabs())
-            lines += text.count("\n") + 1
-            if (width > RECIPE_MAX_WIDTH or lines > RECIPE_MAX_LINES
-                    or not all(char in "\t\n" or shown_as_is(char) for char in text)):
+                data = stream.read(RECIPE_MAX_BYTES + 1)
+            size += len(name) + len(data)
+            if size > RECIPE_MAX_BYTES:
+                raise refused
+            text = data.decode("utf-8")
+            if not RECIPE_CHARACTERS.issuperset(text.replace("\t", "").replace("\n", "")):
                 raise refused
             files.append((name, text))
     except (OSError, UnicodeDecodeError) as error:
@@ -1277,6 +1271,25 @@ def recipe_files(directory):
     if not any(name == "PKGBUILD" for name, _ in files):
         raise refused
     return sorted(files, key=lambda item: (item[0] == "PKGBUILD", item[0]))
+
+
+def recipe_rows(files, columns):
+    """The terminal rows that show those files, none wider than the columns.
+
+    Long lines are wrapped here so that every row starts with a mark the recipe cannot choose: "= " before
+    a file name, "| " before each of its lines and "+ " before the rest of either. More rows than the
+    terminal keeps raise CatalogError.
+    """
+    width = max(columns - 2, 1)
+    rows = []
+    for name, text in files:
+        for mark, line in (("= ", name), *(("| ", line) for line in text.splitlines())):
+            line = line.expandtabs()
+            rows.extend((mark if start == 0 else "+ ") + line[start:start + width]
+                        for start in range(0, len(line) or 1, width))
+    if len(rows) > RECIPE_MAX_ROWS:
+        raise CatalogError("startmenu.aur_recipe_unsafe")
+    return rows
 
 
 def ensure_aur_helper():
@@ -1304,9 +1317,10 @@ def ensure_aur_helper():
         if result != 0:
             return result
         # Give the user the recipe and a separate decision before Makepkg interprets it.
-        for name, text in recipe_files(directory):
-            print(f"--- {name} ---")
-            print(text, end="" if text.endswith("\n") else "\n")
+        # At most 80 columns, so that a window made narrower afterwards has less to wrap again.
+        rows = recipe_rows(recipe_files(directory), min(shutil.get_terminal_size().columns, 80))
+        print(t("startmenu.aur_recipe_legend"))
+        print("\n".join(rows))
         if not confirm("startmenu.aur_build_helper"):
             return None
         result = subprocess.run([MAKEPKG, "--syncdeps", "--install"], cwd=directory, check=False)  # noqa: S603
