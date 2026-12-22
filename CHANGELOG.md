@@ -9,6 +9,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La receta del asistente de AUR se muestra entera antes de compilar (#237).** Las líneas
+  largas ya no se cortan y se enseñan todos los archivos de la receta, con `PKGBUILD` al
+  final. Si no se puede mostrar tal como es (caracteres de control u ocultos, enlaces,
+  contenido que no es texto UTF-8 o más de 500 líneas o 16 384 caracteres), no se compila
+  nada.
+- **Iconos: `DOCTYPE` en cualquier codificación y validación al empaquetar (#237).** La
+  clasificación de color rechaza también un `DOCTYPE` escrito en UTF-16 y ya no falla con
+  una codificación desconocida. `scripts/bundle-icons.py` lee los iconos existentes con las
+  comprobaciones y el límite de tamaño del shell, sustituye los que este no cargaría y no
+  guarda ninguno convertido que incumpla esas comprobaciones.
+
 - **Análisis de seguridad de las pruebas (#232).** Se atienden los avisos de
   `ruff check --select S` en `tests/`: una comprobación con `assert` pasa a lanzar el error
   de forma explícita y los falsos positivos se marcan línea a línea con su motivo. El CI y

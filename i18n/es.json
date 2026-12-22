@@ -876,6 +876,7 @@
   "startmenu.messaging_whatsapp": "WhatsApp (web app no oficial)",
   "startmenu.aur_warning": "El helper de AUR compila un PKGBUILD de terceros e invoca sudo internamente para instalar paquetes. Revisa el PKGBUILD antes de continuar.",
   "startmenu.aur_build_helper": "¿Compilar e instalar el asistente de AUR con la receta que aparece arriba? [S/n]",
+  "startmenu.aur_recipe_unsafe": "La receta no se puede mostrar completa y tal como es: tiene caracteres de control u ocultos, algo que no es un archivo de texto o es demasiado grande. No se ha compilado nada.",
   "startmenu.flatpak_missing": "Instala Flatpak desde los repositorios de paquetes de tu sistema.",
   "startmenu.add_flathub": "Añadir Flathub",
   "startmenu.flathub_missing": "Flatpak no tiene un remoto de Flathub. Añade Flathub a la instalación de usuario o del sistema.",

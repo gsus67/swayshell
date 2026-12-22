@@ -3,6 +3,7 @@
 import re
 import struct
 from xml.etree import ElementTree
+from xml.parsers import expat
 import zlib
 
 
@@ -208,8 +209,16 @@ def _svg_rgb(paint):
     raise ValueError("unsupported SVG paint")
 
 
+def _refuse_doctype(*_declaration):
+    raise ValueError("SVG with a DOCTYPE")
+
+
 def _svg_pixels(data):
-    # The caller has already rejected DTDs and entities and bounded the input size.
+    # The caller has bounded the input size. Expat reads the encoding here as ElementTree does (UTF-16
+    # too), so a DOCTYPE cannot hide in it, and entities can only be declared inside one.
+    checker = expat.ParserCreate()
+    checker.StartDoctypeDeclHandler = _refuse_doctype
+    checker.Parse(data, True)
     root = ElementTree.fromstring(data)  # noqa: S314
     if any(element.tag.rsplit("}", 1)[-1].lower() in SVG_COMPLEX for element in root.iter()):
         raise ValueError("unsupported SVG element")
@@ -244,8 +253,10 @@ def classify_icon(extension, data):
             return _tone(_png_pixels(data))
         if extension == ".ico":
             return _ico_tone(data)
-        if extension == ".svg" and not re.search(br"<!\s*(?:doctype|entity)\b", data, re.I):
+        if extension == ".svg":
             return _tone(_svg_pixels(data))
-    except (ElementTree.ParseError, IndexError, RuntimeError, ValueError, struct.error, zlib.error):
+    # LookupError covers IndexError and an XML declaration naming an unknown encoding.
+    except (ElementTree.ParseError, expat.ExpatError, LookupError, RuntimeError, ValueError,
+            struct.error, zlib.error):
         pass
     return "color"

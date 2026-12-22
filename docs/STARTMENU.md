@@ -609,6 +609,10 @@ antes de ejecutarlo.
 - **AUR** aparece como opción adicional de Instalar en Arch. El terminal ofrece
   preparar `yay` si falta un asistente. Antes de confirmar, avisa de que el
   helper compila un PKGBUILD de terceros e invoca `sudo` internamente.
+  Antes de compilar `yay` muestra enteros todos los archivos de la receta; si
+  alguno no se puede mostrar tal como es (caracteres de control u ocultos,
+  enlaces, contenido que no es texto UTF-8 o más de 500 líneas o 16 384
+  caracteres en total), no compila nada.
   El terminal distingue una consulta no válida, un fallo del helper y una
   búsqueda sin resultados. **Eliminar → AUR** lista los paquetes instalados
   ajenos a los repositorios sincronizados, incluidos los de AUR, y aplica

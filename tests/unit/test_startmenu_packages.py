@@ -35,6 +35,91 @@ class PackageMenuTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {"XDG_DATA_HOME": str(data / "data"),
                                                   "XDG_DATA_DIRS": str(data / "system")}))
 
+    def build_aur_helper(self, recipe):
+        """Runs ensure_aur_helper over a clone filled by recipe(directory): result, text, confirm and makepkg."""
+        def clone(args, *_args, **_kwargs):
+            directory = Path(args[-1])
+            (directory / ".git").mkdir(parents=True)
+            (directory / ".git" / "config").write_bytes(b"\x00 internal")
+            recipe(directory)
+            return 0
+
+        helpers = iter((None,))
+        confirm = Mock(return_value=True)
+        output = io.StringIO()
+        with patch.dict(self.functions, {
+            "aur_helper": lambda: next(helpers, "yay"), "package_context": lambda _installing: ARCH,
+            "available": lambda _path: True, "package_names": lambda *_args: [], "probe": lambda *_args: "base-devel",
+            "confirm_command": clone, "confirm": confirm,
+        }), patch("sys.stdout", new=output), patch("subprocess.run") as run:
+            run.return_value.returncode = 0
+            try:
+                result = self.helper["ensure_aur_helper"]()
+            except self.helper["CatalogError"] as error:
+                result = str(error)
+        return result, output.getvalue(), confirm, run
+
+    def test_aur_recipe_is_shown_in_full_before_building(self):
+        long_line = "true " + "#" * 600 + "; hidden_command"
+
+        def recipe(directory):
+            (directory / "PKGBUILD").write_text(f"# Maintainer: José\n{long_line}\n\techo tab\n", encoding="utf-8")
+            (directory / "yay.install").write_text("post_install() { install_hook; }\n", encoding="utf-8")
+
+        result, output, confirm, run = self.build_aur_helper(recipe)
+        self.assertEqual(result, 0)
+        for text in (long_line + "\n", "# Maintainer: José\n", "\techo tab\n", "PKGBUILD",
+                     "yay.install", "post_install() { install_hook; }\n"):
+            self.assertIn(text, output)
+        self.assertNotIn("internal", output)
+        confirm.assert_called_once_with("startmenu.aur_build_helper")
+        run.assert_called_once()
+
+    def test_aur_recipe_that_cannot_be_shown_faithfully_is_refused(self):
+        def write(data, name="PKGBUILD"):
+            def recipe(directory):
+                (directory / "PKGBUILD").write_bytes(b"pkgname=yay\n")
+                (directory / name).write_bytes(data)
+            return recipe
+
+        def link(directory):
+            (directory / "PKGBUILD").symlink_to("/etc/hostname")
+
+        def linked_directory(directory):
+            (directory / "PKGBUILD").write_bytes(b"pkgname=yay\n")
+            (directory / "src").symlink_to("/etc")
+
+        def fifo(directory):
+            (directory / "PKGBUILD").write_bytes(b"pkgname=yay\n")
+            os.mkfifo(directory / "pipe")
+
+        cases = {
+            "escape": write(b"echo \x1b[2Khidden\n"),
+            "carriage return": write(b"evil\rgood\n"),
+            "null": write(b"a\0b\n"),
+            "bidi override": write("echo \u202eabc\n".encode()),
+            "no-break space": write("echo a\u00a0# b\n".encode()),
+            "invisible filler": write("echo \u3164\n".encode()),
+            "variation selector": write("echo a\ufe0f\n".encode()),
+            "not utf-8": write(b"echo \xff\n"),
+            "too large": write(b"#" * 20000 + b"\n"),
+            "tabs too wide": write(b"\t" * 3000 + b"x\n"),
+            "too many lines": write(b"\n" * 600),
+            "second file": write(b"echo \x1b[8m\n", "yay.install"),
+            "file name": write(b"true\n", "bad\x1bname"),
+            "symlink": link,
+            "linked directory": linked_directory,
+            "fifo": fifo,
+            "no recipe": lambda _directory: None,
+        }
+        for name, recipe in cases.items():
+            with self.subTest(case=name):
+                result, output, confirm, run = self.build_aur_helper(recipe)
+                self.assertEqual(result, "startmenu.aur_recipe_unsafe")
+                self.assertNotIn("\x1b", output)
+                confirm.assert_not_called()
+                run.assert_not_called()
+
     def test_component_install_has_a_fixed_package_list_and_requires_a_tty(self):
         expected = ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", "--repo=fedora,updates",
                     "--exclude=kernel,kernel-*", "--assumeyes", "install", "--",

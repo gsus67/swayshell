@@ -92,7 +92,9 @@ def score(extension, data):
 
 
 def usable(extension, data):
-    return extension in webicons.BUNDLED_EXTENSIONS and score(extension, data)[1] >= webicons.MIN_RASTER_EDGE
+    # A vector scores by its extension alone, so no bytes must be ruled out first.
+    return (bool(data) and extension in webicons.BUNDLED_EXTENSIONS
+            and score(extension, data)[1] >= webicons.MIN_RASTER_EDGE)
 
 
 def sources(entry_id, url):
@@ -164,10 +166,11 @@ def better(old, new):
 
 
 def existing(directory, entry_id):
+    """The stored icon as (path, extension, data); data is b"" when the shell would not load it."""
     for extension in webicons.BUNDLED_EXTENSIONS:
         path = directory / f"{entry_id}{extension}"
         if path.is_file() and not path.is_symlink():
-            return path, extension, path.read_bytes()
+            return path, extension, webicons.read_icon(path, extension)
     return None, "", b""
 
 
@@ -199,6 +202,10 @@ def main(arguments):
         extension, data = normalize(entry_id, extension, data)
         if not extension:
             print(f"{entry_id}: icon rejected, its conversion failed or took too long")
+            failed.append(entry_id)
+            continue
+        if not webicons.valid_icon(extension, data):
+            print(f"{entry_id}: icon rejected, the shell would not load it")
             failed.append(entry_id)
             continue
         old_path, old_extension, old_data = existing(directory, entry_id)

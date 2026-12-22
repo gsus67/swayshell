@@ -158,6 +158,43 @@ class BundledIconsTests(unittest.TestCase):
         with patch.object(sys, "path", [str(MODULE), *sys.path]), patch.dict(sys.modules):
             return runpy.run_path(str(ROOT / "scripts/bundle-icons.py"))
 
+    def test_bundle_script_reads_existing_icons_with_the_shell_checks(self):
+        script = self.bundle_script()
+        good = rgba_png(64, 64)
+        limit = script["webicons"].ICON_MAX_BYTES
+        invalid = {".png": (b"not an image", good + b"\0" * limit),
+                   ".svg": (b'<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>', good,
+                            SVG + b" " * limit)}
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            (directory / "fine.png").write_bytes(good)
+            self.assertEqual(script["existing"](directory, "fine"), (directory / "fine.png", ".png", good))
+            for extension, contents in invalid.items():
+                for data in contents:
+                    path = directory / f"bad{extension}"
+                    path.write_bytes(data)
+                    with self.subTest(extension=extension, data=data[:40], size=len(data)):
+                        # Still reported, so that it is replaced, but none of its bytes count as an icon.
+                        self.assertEqual(script["existing"](directory, "bad"), (path, extension, b""))
+                    path.unlink()
+                    # A vector scores by its extension: without bytes it must not be kept.
+                    self.assertTrue(script["better"]((extension, b""), (".png", good)))
+
+    def test_bundle_script_does_not_store_an_icon_over_the_size_limit(self):
+        script = self.bundle_script()
+        main = script["main"]
+        entry_id = sorted(script["maintenance"].ALL_WEB_ICON_URLS)[0]
+        limit = script["webicons"].ICON_MAX_BYTES
+        store = Mock()
+        with patch.dict(main.__globals__, {
+            "best_remote": lambda *_args: (".png", rgba_png(64, 64)),
+            "normalize": lambda *_args: (".png", rgba_png(64, 64) + b"\0" * limit),
+            "existing": lambda *_args: (None, "", b""),
+            "store": store,
+        }), patch("sys.stdout", new=io.StringIO()):
+            self.assertEqual(main([entry_id]), 1)
+        store.assert_not_called()
+
     def test_converting_a_tile_icon_is_bounded_in_time(self):
         script = self.bundle_script()
         limit = 30  # seconds for each conversion, as docs/STARTMENU.md states

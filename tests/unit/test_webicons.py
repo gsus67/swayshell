@@ -110,6 +110,19 @@ class WebIconsTests(unittest.TestCase):
             extension, data = discover(str(self.fake_curl), page, valid)
         self.assertEqual((extension, data), (".png", large))
 
+    def test_classification_refuses_a_doctype_in_any_encoding(self):
+        classify = self.webicons["classify_icon"]
+        document = ('<?xml version="1.0" encoding="{}"?>{}<svg xmlns="http://www.w3.org/2000/svg">'
+                    '<rect fill="#000"/></svg>')
+        doctypes = ("<!DOCTYPE svg>", '<!DOCTYPE svg [<!ENTITY a "b">]>')
+        for encoding, codec in (("UTF-8", "utf-8"), ("UTF-16", "utf-16"), ("UTF-16", "utf-16-le"),
+                                ("UTF-16", "utf-16-be")):
+            with self.subTest(codec=codec):
+                self.assertEqual(classify(".svg", document.format(encoding, "").encode(codec)), "dark")
+                for doctype in doctypes:
+                    self.assertEqual(classify(".svg", document.format(encoding, doctype).encode(codec)), "color")
+        self.assertEqual(classify(".svg", document.format("no-such-codec", "").encode()), "color")
+
     def test_classification_uses_visible_pixels_and_svg_paints(self):
         classify = self.webicons["classify_icon"]
         black = (12, 12, 12, 255)
