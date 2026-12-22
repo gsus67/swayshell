@@ -183,6 +183,21 @@ class SwayReloadTests(unittest.TestCase):
         self.assertTrue(all(line.isprintable() and len(line) <= sway_reload.ERROR_WIDTH for line in lines))
         self.assertTrue(lines[0].startswith("Error on line 0 ' [31m \ufffdxx"), lines[0][:40])
 
+    def test_the_longest_answer_fits_in_what_the_button_accepts(self):
+        runner = (ROOT / "shell/core/LocalRunner.qml").read_text(encoding="utf-8")
+        limit = int(re.search(r"property int outputLimit: (\d+)", runner)[1])
+        cost = int(re.search(r"remaining -= data\.length \* (\d+)", runner)[1])
+        service = (ROOT / "shell/core/SwayReload.qml").read_text(encoding="utf-8")
+        self.assertNotIn("outputLimit", service)
+        log = self.base / "sway.log"
+        # Outside the BMP, each character is two of the UTF-16 units that LocalRunner counts.
+        log.write_text(("00:00 [ERROR] Error on line 1 " + "\U0001F600" * 1000 + "\n") * 50, encoding="utf-8")
+        cat = shutil.which("cat", path=os.defpath)
+        status, lines = self.button(f"{cat} '{log}' >&2; exit 1")
+        self.assertEqual((status, len(lines)), (1, 1 + sway_reload.ERROR_LINES))
+        units = len("".join(line + "\n" for line in lines).encode("utf-16-le")) // 2
+        self.assertLessEqual(units * cost, limit)
+
     def test_the_button_is_told_when_the_reload_cannot_run(self):
         self.swaymsg(loaded=self.config, reload_status=1)
         self.assertEqual(self.button(), (1, ["sway.reload_failed"]))

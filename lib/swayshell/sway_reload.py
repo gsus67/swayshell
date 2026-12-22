@@ -27,9 +27,10 @@ RELOAD_TIMEOUT = 12
 # Sway ignores the result of `include`, so the exit status alone misses errors in
 # included files; the lines it logs for them do not.
 CONFIG_ERRORS = (b"Error on line", b"Error(s) loading config!")
-# Bounds of what `error_lines` hands to the interface.
+# Bounds of what `error_lines` hands to the interface. Even with every character outside the
+# BMP, that stays within the output that LocalRunner accepts.
 ERROR_LINES = 20
-ERROR_WIDTH = 500
+ERROR_WIDTH = 400
 # Sway starts a backend and a renderer even to validate: these need no seat and no GPU.
 VALIDATE_ENVIRONMENT = {"WLR_BACKENDS": "headless", "WLR_RENDERER": "pixman"}
 START_FAILED = "sway.validate_start_failed"

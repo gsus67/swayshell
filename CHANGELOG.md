@@ -13,7 +13,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   **Sway** tiene el botón «Recargar configuración de Sway»: la comprueba antes y, si hay
   errores, muestra las líneas rechazadas sin recargar. Nada se recarga solo al cambiar un
   archivo. Cerrar el panel no interrumpe la recarga pedida; si la pestaña ya no está a la
-  vista al terminar, el resultado se notifica en el escritorio.
+  vista al terminar, el resultado se notifica en el escritorio (si está instalado
+  `notify-send` y las notificaciones están activas). Reiniciar el shell sí la corta.
 - **Análisis de seguridad de las pruebas (#232).** Se atienden los avisos de
   `ruff check --select S` en `tests/`: una comprobación con `assert` pasa a lanzar el error
   de forma explícita y los falsos positivos se marcan línea a línea con su motivo. El CI y
