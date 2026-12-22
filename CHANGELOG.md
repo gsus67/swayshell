@@ -19,11 +19,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Actualización: las unidades de usuario ya instaladas se ponen al día (refs #221).**
   `swayshellctl restart`, y con él la actualización y la restauración, renueva las
   unidades propias de `~/.config/systemd/user`, recarga systemd y reinicia el agente polkit,
-  que ejecuta código del checkout; si el reinicio falla, recupera las unidades anteriores,
-  también si llega una segunda señal mientras tanto. Al restaurar una versión, el
-  actualizador reconoce las unidades que dejó la versión abandonada y conserva las de la
-  restaurada aunque falle systemd, informando del fallo; espera además lo que puede tardar el
-  reinicio más lento. Una unidad modificada se conserva y se avisa; una enlazada o
+  que ejecuta código del checkout; si el agente falla, la barra se reinicia igualmente.
+  Ante un fallo recupera las unidades anteriores y el agente que estaba activo, también
+  si llega una segunda señal mientras tanto. `restart` no se ejecuta como root. Al
+  restaurar una versión, el actualizador reconoce las unidades que dejó la versión
+  abandonada y conserva las de la restaurada aunque falle systemd, informando del fallo;
+  espera además lo que puede tardar el reinicio más lento. Una unidad modificada se conserva y se avisa; una enlazada o
   enmascarada, con su propio mensaje. El instalador reconoce las versiones publicadas
   antes y respalda en `.swayshell.bak` una unidad principal editada antes de
   sustituirla o retirarla; la migración desde `sway-bar` guarda una copia de la unidad

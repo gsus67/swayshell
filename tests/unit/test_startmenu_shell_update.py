@@ -1173,7 +1173,27 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), previous)
         self.assertEqual(installed.read_bytes(), self.OLD_UNIT)
         self.assertEqual([call.args for call in systemctl.call_args_list],
-                         [("daemon-reload",), ("reset-failed", self.UNIT), ("try-restart", self.UNIT)])
+                         [("daemon-reload",), ("reset-failed", self.UNIT), ("try-restart", self.UNIT),
+                          ("reset-failed", units.MAIN_UNIT)])
+
+    def test_a_signal_while_the_recovery_guard_goes_up_does_not_skip_the_restore(self):
+        source, installed, _systemctl = self.unit_checkout()
+        previous = self.git(self.clone, "rev-parse", "HEAD")
+        self.publish_unit(source, installed, code=4)
+        guard, entries = shell_update.recovery_guard, []
+
+        def interrupted():
+            entries.append(True)
+            if len(entries) == 1:
+                raise KeyboardInterrupt
+            return guard()
+
+        with patch.object(shell_update, "recovery_guard", side_effect=interrupted):
+            status, output, _ = self.run_update("y")
+        self.assertEqual(status, 1, output)
+        self.assertIn("restored", output)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), previous)
+        self.assertEqual(installed.read_bytes(), self.OLD_UNIT)
 
     def test_a_systemctl_failure_while_restoring_keeps_the_restored_unit(self):
         source, installed, systemctl = self.unit_checkout()

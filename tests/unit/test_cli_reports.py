@@ -161,6 +161,29 @@ class CliReportTests(unittest.TestCase):
         code, _ = self.run_cli("restart", which=lambda _name: "/usr/bin/systemctl")
         self.assertEqual(code, 0, self.err.getvalue())
 
+    def test_a_failed_agent_restart_still_restarts_the_bar_and_is_reported(self):
+        unit = self.root / "config/systemd/user/swayshell-polkit.service"
+        unit.parent.mkdir(parents=True)
+        unit.write_text("[Service]\n# mine\n")
+        (self.root / "config/swayshell").mkdir()
+        (self.root / "config/swayshell/app").symlink_to(Path(__file__).resolve().parents[2])
+
+        def systemctl(args, **options):
+            return subprocess.CompletedProcess(args, int("try-restart" in args), stdout="", stderr="")
+
+        code, _ = self.run_cli("restart", which=lambda _name: "/usr/bin/systemctl", run=systemctl)
+        self.assertEqual(code, 1)
+        self.assertIn("try-restart swayshell-polkit.service", self.err.getvalue())
+        self.assertEqual(self.calls[-1].args[0][1:], ["--user", "restart", "swayshell.service"])
+
+    def test_restart_as_root_is_refused_before_touching_anything(self):
+        with patch("os.geteuid", return_value=0):
+            code, _ = self.run_cli("restart", which=lambda _name: "/usr/bin/systemctl")
+        self.assertEqual(code, 1)
+        self.assertIn("como root", self.err.getvalue())
+        self.assertEqual(self.calls, [])
+        self.assertFalse((self.root / "config").exists())
+
     def test_a_second_signal_during_a_restart_does_not_cut_the_undo_short(self):
         steps = []
 

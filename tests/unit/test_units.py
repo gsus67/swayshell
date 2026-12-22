@@ -94,7 +94,7 @@ class UnitTests(unittest.TestCase):
     def test_outdated_units_are_replaced_reloaded_and_the_agent_restarted(self):
         self.run_refresh()
         self.assertEqual(self.installed(), NEW)
-        self.assertEqual(self.calls, ["daemon-reload", f"try-restart {AGENT}"])
+        self.assertEqual(self.calls, [f"is-active --quiet {AGENT}", "daemon-reload", f"try-restart {AGENT}"])
         for name in units.UNITS:
             self.assertEqual((self.unit_dir / name).stat().st_mode & 0o777, 0o644)
             self.assertIn(f"User unit updated: {name}", self.output)
@@ -129,10 +129,19 @@ class UnitTests(unittest.TestCase):
         self.assertIn(f"{self.unit_dir / AGENT} unchanged: it is a link or a masked unit", self.errors)
         self.assertEqual(self.calls, ["daemon-reload"])
 
-    def test_an_edited_agent_is_not_restarted(self):
-        (self.unit_dir / AGENT).write_bytes(OLD[AGENT] + b"Environment=MINE=1\n")
-        self.run_refresh()
-        self.assertEqual(self.calls, ["daemon-reload"])
+    def test_an_edited_or_linked_agent_is_kept_and_restarted(self):
+        edited = OLD[AGENT] + b"Environment=MINE=1\n"
+        (self.unit_dir / AGENT).write_bytes(edited)
+        for linked in (False, True):
+            with self.subTest(linked=linked):
+                if linked:
+                    (self.root / "mine.service").write_bytes(edited)
+                    (self.unit_dir / AGENT).unlink()
+                    (self.unit_dir / AGENT).symlink_to(self.root / "mine.service")
+                self.calls.clear()
+                self.run_refresh()
+                self.assertEqual((self.unit_dir / AGENT).read_bytes(), edited)
+                self.assertEqual(self.calls, ["daemon-reload", f"try-restart {AGENT}"])
 
     def test_missing_units_are_not_installed(self):
         (self.unit_dir / AGENT).unlink()
@@ -156,25 +165,107 @@ class UnitTests(unittest.TestCase):
                     self.app.symlink_to(self.checkout)
 
     def test_a_failure_puts_the_previous_units_back(self):
-        undo = ["daemon-reload", f"reset-failed {AGENT}", f"try-restart {AGENT}"]
+        do = [f"is-active --quiet {AGENT}", "daemon-reload", f"try-restart {AGENT}"]
+        undo = ["daemon-reload", f"reset-failed {AGENT}", f"restart {AGENT}"]
         for failure in (ConfigError("restart failed"), KeyboardInterrupt()):
             with self.subTest(failure=failure):
                 self.calls.clear()
                 with self.assertRaises(type(failure)):
                     self.run_refresh(failure)
                 self.assertEqual(self.installed(), OLD)
-                self.assertEqual(self.calls, ["daemon-reload", f"try-restart {AGENT}", *undo])
+                self.assertEqual(self.calls, do + undo)
                 self.assertNotIn("User unit updated", self.output)
 
     def test_systemctl_failure_is_reported_without_control_characters_and_undone(self):
         for self.failing in ("daemon-reload", f"try-restart {AGENT}"):
             with self.subTest(failing=self.failing):
-                with self.assertRaises(ConfigError) as caught:
-                    self.run_refresh()
+                ran = []
+                with self.assertRaises(ConfigError) as caught, redirect_stderr(io.StringIO()):
+                    with units.refreshed(self.checkout):
+                        ran.append(True)
+                # The caller still restarts the main unit; the failure is reported after that.
+                self.assertEqual(ran, [True])
                 self.assertEqual(str(caught.exception), f"systemctl --user {self.failing} failed. no bus")
                 self.assertEqual(self.installed(), OLD)
-                # The undo cannot run the failing step either; it says so and keeps the first error.
-                self.assertIn(self.failing, self.errors)
+
+    def test_a_failing_undo_is_reported_and_keeps_the_first_error(self):
+        self.failing = "daemon-reload"
+        with self.assertRaisesRegex(ConfigError, "restart failed"):
+            self.run_refresh(ConfigError("restart failed"))
+        # Both the step before the block and the undo say what failed.
+        self.assertEqual(self.errors.count("systemctl --user daemon-reload failed. no bus"), 2)
+        self.assertEqual(self.installed(), OLD)
+
+    def test_an_interrupted_systemctl_step_does_not_go_on_to_the_main_unit(self):
+        class Interrupted(ConfigError):
+            pass
+
+        for step in (f"is-active --quiet {AGENT}", "daemon-reload", f"try-restart {AGENT}"):
+            with self.subTest(step=step):
+                pending = [step]
+
+                def interrupt(call):
+                    if call in pending:
+                        pending.remove(call)
+                        raise Interrupted("signal")
+
+                self.on_call = interrupt
+                ran = []
+                with self.assertRaises(Interrupted), redirect_stderr(io.StringIO()):
+                    with units.refreshed(self.checkout):
+                        ran.append(True)
+                self.assertEqual((ran, self.installed()), ([], OLD))
+
+    def test_an_agent_that_was_running_runs_again_after_the_undo(self):
+        for before in ("active", "inactive"):
+            with self.subTest(before=before):
+                state = [before]
+
+                def systemd(args, **options):
+                    action = args[2]
+                    if action == "is-active":
+                        return subprocess.CompletedProcess(args, 0 if state[0] == "active" else 3, "", "")
+                    if action == "reset-failed":
+                        state[0] = "inactive"
+                    elif action == "restart" or (action == "try-restart" and state[0] == "active"):
+                        # The new agent hits the start limit; the previous one starts.
+                        new = (self.unit_dir / AGENT).read_bytes() == NEW[AGENT]
+                        state[0] = "failed" if new else "active"
+                    return subprocess.CompletedProcess(args, 0, "", "")
+
+                with patch("subprocess.run", side_effect=systemd), self.assertRaises(ConfigError):
+                    self.run_refresh(ConfigError("restart failed"))
+                self.assertEqual(state[0], before)
+
+    def test_a_signal_while_the_undo_guard_goes_up_does_not_skip_the_undo(self):
+        class Interrupted(ConfigError):
+            pass
+
+        for interruption in (Interrupted, KeyboardInterrupt):
+            with self.subTest(interruption=interruption):
+                def interrupted(signum, frame, interruption=interruption):
+                    # As the CLI does: the first signal stops any other.
+                    for each in SIGNALS:
+                        signal.signal(each, signal.SIG_IGN)
+                    raise interruption
+
+                previous = {signum: signal.signal(signum, interrupted) for signum in SIGNALS}
+                install, sent = signal.signal, []
+
+                def signalled(signum, handler):
+                    if handler is signal.SIG_IGN and not sent:
+                        sent.append(True)
+                        os.kill(os.getpid(), signal.SIGTERM)
+                    return install(signum, handler)
+
+                try:
+                    with patch.object(units.signal, "signal", side_effect=signalled), \
+                            self.assertRaisesRegex(ConfigError, "restart failed"):
+                        self.run_refresh(ConfigError("restart failed"))
+                    self.assertEqual((sent, self.installed()), ([True], OLD))
+                finally:
+                    for signum, handler in previous.items():
+                        signal.signal(signum, handler)
 
     def test_an_interruption_right_after_a_replacement_is_undone(self):
         replace = units.replace
@@ -208,7 +299,7 @@ class UnitTests(unittest.TestCase):
                 self.run_refresh(ConfigError("restart failed"))
             self.assertEqual(received, [])
             self.assertEqual(self.installed(), OLD)
-            self.assertEqual(self.calls[-1], f"try-restart {AGENT}")
+            self.assertEqual(self.calls[-1], f"restart {AGENT}")
             for signum in SIGNALS:
                 self.assertIs(signal.getsignal(signum), unexpected)
         finally:
@@ -222,9 +313,23 @@ class UnitTests(unittest.TestCase):
         self.calls.clear()
         self.run_restore(abandoned)
         self.assertEqual(self.installed(), NEW)
-        self.assertEqual(self.calls, ["daemon-reload", f"reset-failed {AGENT}", f"try-restart {AGENT}"])
+        # The main unit too: its start limit could refuse the restart that follows.
+        self.assertEqual(self.calls, ["daemon-reload", f"reset-failed {AGENT}", f"try-restart {AGENT}",
+                                      f"reset-failed {MAIN}"])
         for name in units.UNITS:
             self.assertIn(f"User unit updated: {name}", self.output)
+
+    def test_restore_leaves_the_kept_warning_to_a_checkout_that_repeats_it(self):
+        edited = OLD[MAIN] + b"Environment=MINE=1\n"
+        (self.unit_dir / MAIN).write_bytes(edited)
+        self.run_restore({})
+        self.assertIn(f"Left {self.unit_dir / MAIN} unchanged", self.errors)
+        (self.checkout / "lib/swayshell").mkdir(parents=True)
+        (self.checkout / "lib/swayshell/units.py").touch()
+        self.run_restore({})
+        self.assertEqual(self.errors, "")
+        self.run_refresh()
+        self.assertEqual(self.errors.count(f"Left {self.unit_dir / MAIN} unchanged"), 1)
 
     def test_a_systemctl_failure_while_restoring_keeps_the_restored_units(self):
         for self.failing in ("daemon-reload", f"try-restart {AGENT}",
@@ -236,7 +341,8 @@ class UnitTests(unittest.TestCase):
                     self.run_restore(abandoned)
                 self.assertEqual(self.installed(), NEW)
                 # Every step is still tried and each failure reaches the message.
-                self.assertEqual(self.calls, ["daemon-reload", f"reset-failed {AGENT}", f"try-restart {AGENT}"])
+                self.assertEqual(self.calls, ["daemon-reload", f"reset-failed {AGENT}", f"try-restart {AGENT}",
+                                              f"reset-failed {MAIN}"])
                 for call in self.failing if isinstance(self.failing, tuple) else (self.failing,):
                     self.assertIn(f"systemctl --user {call} failed.", str(caught.exception))
 

@@ -71,16 +71,20 @@ que debe revisarse el checkout y el archivo de estado.
 equivalente bajo `XDG_CONFIG_HOME`) con las del checkout. Solo sustituye las que ya
 están instaladas y coinciden con una versión publicada por el proyecto; después
 ejecuta `systemctl --user daemon-reload`, reinicia el agente polkit si estaba activo
-(aunque su unidad no cambie, porque ejecuta código del checkout) y después la barra.
-No usa root ni instala unidades que falten. Si la unidad está modificada, no la toca
-y muestra un aviso con la ruta del archivo nuevo; si es un enlace o está enmascarada,
-el aviso lo dice. Si la recarga o el reinicio fallan, devuelve las unidades
-anteriores sin que una segunda señal lo interrumpa.
+(aunque su unidad no cambie, esté modificada o sea un enlace, porque ejecuta código
+del checkout; una enmascarada no se toca) y después la barra.
+No se puede ejecutar como root ni instala unidades que falten. Si la unidad está
+modificada, no la toca y muestra un aviso con la ruta del archivo nuevo; si es un
+enlace o está enmascarada, el aviso lo dice. Si falla la recarga o el agente, la barra
+se reinicia igualmente y el fallo se informa al final. Ante cualquier fallo se
+devuelven las unidades anteriores, y el agente que estaba activo vuelve a arrancar,
+sin que una segunda señal lo interrumpa.
 
 Al restaurar una versión, automáticamente o con `update --rollback`, las unidades
 vuelven con ella, también cuando el actualizador en ejecución es anterior a las que
-dejó la versión abandonada. Si entonces falla `systemctl`, se conservan las unidades
-de la versión restaurada, se intenta el reinicio y se informa del fallo.
+dejó la versión abandonada, y se borra el estado de fallo del agente y de la barra
+para que systemd acepte reiniciarlos. Si entonces falla `systemctl`, se conservan las
+unidades de la versión restaurada, se intenta el reinicio y se informa del fallo.
 
 Para volver manualmente a la última versión funcional, sin acceso a red:
 

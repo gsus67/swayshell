@@ -719,6 +719,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(agent.read_bytes(), (ROOT / "systemd" / agent.name).read_bytes())
         self.assertEqual(self.log.read_text().splitlines(), [
+            "--user is-active --quiet swayshell-polkit.service",
             "--user daemon-reload",
             "--user try-restart swayshell-polkit.service",
             "--user restart swayshell.service",

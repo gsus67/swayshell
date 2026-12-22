@@ -1579,6 +1579,9 @@ def execute(args, config_dir):
         appearance = args.appearance
         toggles = [(value, True) for value in args.enable] + [(value, False) for value in args.disable]
         module_settings = args.setting
+    if args.action == "restart" and os.geteuid() == 0:
+        # It rewrites the units of the user: as root they would end up owned by root.
+        raise ConfigError(t("cli.module_as_root"))
     migrated = migrate_config(config_dir)
     if migrated:
         print(t("cli.config_migrated"), file=sys.stderr)

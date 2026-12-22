@@ -538,8 +538,13 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
             run_cli(cli, restart, "startmenu.shell_update_restart_failed")
     except (UpdateError, OSError, ConfigError, KeyboardInterrupt):
         try:
-            with recovery_guard():
-                restore_version(repo, checkpoint, directory, restart)
+            try:
+                with recovery_guard():
+                    restore_version(repo, checkpoint, directory, restart)
+            except KeyboardInterrupt:
+                # A signal cut in before the guard was up: under it none can interrupt.
+                with recovery_guard():
+                    restore_version(repo, checkpoint, directory, restart)
         except (UpdateError, OSError, ConfigError) as exc:
             raise UpdateError("startmenu.shell_update_recovery_failed") from exc
         print(t("startmenu.shell_update_restored"))
