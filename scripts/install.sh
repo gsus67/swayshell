@@ -974,6 +974,28 @@ matches_previous_unit() {
             "$candidate"
 }
 
+known_unit() {
+    # True when the file holds an unedited version of the unit $1 that the project shipped.
+    "$translator" -I -B -c '
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1] + "/lib")
+from swayshell.units import shipped
+
+sys.exit(not shipped(sys.argv[2], Path(sys.argv[3])))
+' "$root" "$1" "$2"
+}
+
+backup_edited_unit() {
+    # The unit $1 at $2 is about to be replaced or removed: keep a copy of the user's edits.
+    local backup=$2.swayshell.bak
+    if ! exists "$2" || cmp -s -- "$root/systemd/$1" "$2" || known_unit "$1" "$2"; then return 0; fi
+    if exists "$backup"; then backup=$(mktemp -- "$backup.XXXXXXXX"); fi
+    cp -p -- "$2" "$backup"
+    message install.unit_backup "unit=$2" "path=$backup" >&2
+}
+
 ensure_directory() {
     check_destinations
     if [[ ! -d $1 ]]; then
@@ -1049,7 +1071,8 @@ if $uninstall; then
         exit 0
     fi
     if [[ -f $polkit_unit_path && ! -L $polkit_unit_path ]] &&
-        cmp -s -- "$root/systemd/$polkit_unit" "$polkit_unit_path"; then
+        { cmp -s -- "$root/systemd/$polkit_unit" "$polkit_unit_path" ||
+            known_unit "$polkit_unit" "$polkit_unit_path"; }; then
         systemctl --user disable --now "$polkit_unit"
         rm -- "$polkit_unit_path"
         systemctl --user daemon-reload
@@ -1064,6 +1087,7 @@ if $uninstall; then
         if exists "$path"; then edit_login "$path" --uninstall; fi
     done
     if owns_unit; then
+        backup_edited_unit "$unit" "$unit_path"
         rm -- "$unit_path"
         systemctl --user daemon-reload
     fi
@@ -1112,7 +1136,8 @@ if exists "$unit_path" && ! owns_unit; then
     fail install.unmanaged_unit "unit=$unit_path"
 fi
 if exists "$polkit_unit_path" && { [[ -L $polkit_unit_path ]] ||
-    ! cmp -s -- "$root/systemd/$polkit_unit" "$polkit_unit_path"; }; then
+    { ! cmp -s -- "$root/systemd/$polkit_unit" "$polkit_unit_path" &&
+        ! known_unit "$polkit_unit" "$polkit_unit_path"; }; }; then
     fail install.unmanaged_unit "unit=$polkit_unit_path"
 fi
 preview=--check
@@ -1220,6 +1245,8 @@ if owns_unit "$old_path" || [[ -L $old_path && ! -e $old_path ]]; then
         fi
         if (( ${#legacy_links[@]} )); then rm -f -- "${legacy_links[@]}"; fi
     fi
+    # An older installer wrote it and the user may have edited it since: keep a copy.
+    if [[ -f $old_path && ! -L $old_path ]]; then backup_edited_unit "$unit" "$old_path"; fi
     rm -f -- "$old_path"
     message install.legacy_removed "unit=$legacy_unit" >&2
 elif exists "$old_path"; then
@@ -1230,6 +1257,7 @@ for link in "${legacy_links[@]}"; do
 done
 
 if ! cmp -s -- "$root/systemd/$unit" "$unit_path"; then
+    backup_edited_unit "$unit" "$unit_path"
     temporary=$(mktemp -- "$unit_dir/.swayshell.service.XXXXXXXX")
     install -m 644 -- "$root/systemd/$unit" "$temporary"
     mv -fT -- "$temporary" "$unit_path"

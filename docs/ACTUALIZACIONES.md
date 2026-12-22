@@ -39,6 +39,8 @@ sin pregunta para automatizaciones.
 
 ## Estado, salud y recuperación
 
+`update` y `update --rollback` se rechazan como root antes de tocar nada.
+
 Un `flock` exclusivo en `$XDG_STATE_HOME/swayshell/update.lock` impide ejecutar
 simultáneamente actualizaciones y restauraciones del mismo usuario. Sin esa
 variable se usa `~/.local/state/swayshell`. El bloqueo se libera al terminar,
@@ -53,7 +55,8 @@ directorio tiene permisos `0700`. No se reemplaza la copia por cancelar,
 consultar una instalación actualizada o ejecutar rollback.
 
 Tras avanzar se ejecutan `swayshellctl apply`, una comprobación de salud con límite
-de tiempo y `swayshellctl restart`. La comprobación importa los módulos Python de
+de tiempo y `swayshellctl restart`, que antes pone al día las
+[unidades de usuario](#unidades-de-usuario). La comprobación importa los módulos Python de
 `lib/swayshell` en un intérprete nuevo y aislado, valida la configuración
 predeterminada y los manifests de `shell/modules` (incluidos sus archivos QML).
 No escribe bytecode ni modifica el sistema. Un fallo
@@ -62,6 +65,29 @@ generado anterior. Se repite la comprobación de salud, se comprueba la CLI
 recuperada con `--help` y se intenta reiniciarla. Se informa de la restauración y
 la actualización devuelve error. Si la recuperación falla, se indica claramente
 que debe revisarse el checkout y el archivo de estado.
+
+### Unidades de usuario
+
+`swayshellctl restart`, ejecutado desde el checkout instalado, compara
+`swayshell.service` y `swayshell-polkit.service` de `~/.config/systemd/user` (o su
+equivalente bajo `XDG_CONFIG_HOME`) con las del checkout. Solo sustituye las que ya
+están instaladas y coinciden con una versión publicada por el proyecto; después
+ejecuta `systemctl --user daemon-reload`, reinicia el agente polkit si estaba activo
+(aunque su unidad no cambie, esté modificada o sea un enlace, porque ejecuta código
+del checkout; una enmascarada no se toca) y después la barra.
+No se puede ejecutar como root ni instala unidades que falten. Si la unidad está
+modificada, no la toca y muestra un aviso con la ruta del archivo nuevo; si es un
+enlace o está enmascarada, el aviso lo dice. Si no se puede escribir una unidad o falla
+la recarga o el agente, la barra se reinicia igualmente y el fallo se informa al final.
+Ante cualquier fallo se devuelven las unidades anteriores, y el agente que estaba activo
+vuelve a arrancar, sin que una segunda señal lo interrumpa; al deshacer se intentan todos
+los pasos aunque alguno falle.
+
+Al restaurar una versión, automáticamente o con `update --rollback`, las unidades
+vuelven con ella, también cuando el actualizador en ejecución es anterior a las que
+dejó la versión abandonada, y se borra el estado de fallo del agente y de la barra
+para que systemd acepte reiniciarlos. Si entonces falla `systemctl`, se conservan las
+unidades de la versión restaurada, se intenta el reinicio y se informa del fallo.
 
 Para volver manualmente a la última versión funcional, sin acceso a red:
 

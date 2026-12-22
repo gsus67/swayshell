@@ -1,0 +1,301 @@
+"""Keep the installed systemd user units in step with the installed checkout."""
+
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+
+from swayshell.config import ConfigError, xdg_dir
+from swayshell.i18n import t
+from swayshell.manifest import plain_text
+
+
+MAIN_UNIT = "swayshell.service"
+# The agent goes first: the main unit starts after it.
+UNITS = ("swayshell-polkit.service", MAIN_UNIT)
+SYSTEMCTL_TIMEOUT = 30
+RESTART_TIMEOUT = 60
+# The slowest restart: ask whether the agent runs, reload and try-restart it, restart the main unit
+# and, when that fails, reload, reset-failed and restart the agent again. The updater waits longer.
+RESTART_BUDGET = RESTART_TIMEOUT + 6 * SYSTEMCTL_TIMEOUT
+# SHA-256 of every version of each unit the project has shipped. An installed file with one of these
+# contents was not edited by the user and can be replaced. Add the new one when a unit changes.
+SHIPPED = {
+    "swayshell-polkit.service": frozenset({
+        "8d6ea15754ef0f6488f18e2bda9d2903334e26842a6c74ec722806da97aafcdd",
+        "b0f3f1d310edc4833019558882e442a39c1fc2cfacbf4cbc54f9585b37c46ad8",
+    }),
+    MAIN_UNIT: frozenset({
+        "ba7eb4aaf3e8745c3b7a5723cbcf1d8523345c72177ea3f4fdb9d20b6dac8376",
+        "de27811a4a11505b51f64d3f013ca3b27898ca9acedcf16b5f044f7390dc6ed6",
+        "250f4af515a352c8e491d9db51553b4a8dca314818ffd306faff4af01ae9294e",
+        "9475ea8e72e0e2c9b261a4e5957ab054e1ddbca4d6a5d73c4be953e9b9b82f51",
+        "af072f18f61f39a470fb95b50267fefdf13fb560e355f046f56d0432151e99ea",
+        "5aba269c2eee749bf0c395189e77a48a9d47482886612eff57b5cdccf83463a2",
+    }),
+}
+
+
+class SystemctlError(ConfigError):
+    """A systemctl step failed. An interruption by a signal is never one of these."""
+
+
+@dataclass
+class Refresh:
+    installed: bool = False
+    # Previous content of each replaced unit, to undo the change.
+    changed: dict = field(default_factory=dict)
+    # Units left as they are, each with the message that says why.
+    kept: list = field(default_factory=list)
+    # Installed agents, masked ones apart: they run code of the checkout and restart with it.
+    agents: list = field(default_factory=list)
+    # Agents with a replaced unit that were running, which have to run again if that is undone.
+    running: list = field(default_factory=list)
+
+
+def shipped(name, path, abandoned=None):
+    """True when path is a regular file holding an unedited project version of the unit.
+
+    abandoned adds the hashes of a version this process may not know about.
+    """
+    try:
+        if path.is_symlink() or not path.is_file():
+            return False
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return False
+    return digest in SHIPPED.get(name, ()) or digest == (abandoned or {}).get(name)
+
+
+def source_hashes(root):
+    """SHA-256 of the units a checkout ships. To be read before leaving that version."""
+    hashes = {}
+    for name in UNITS:
+        path = root / "systemd" / name
+        with suppress(OSError):
+            if not path.is_symlink() and path.is_file():
+                hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return hashes
+
+
+def unit_dir():
+    return xdg_dir("XDG_CONFIG_HOME", ".config").parent / "systemd/user"
+
+
+def installed_from(root):
+    """True when the units of this session run the code of this checkout."""
+    try:
+        return (xdg_dir("XDG_CONFIG_HOME", ".config") / "app").resolve(strict=True) == root.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return False
+
+
+def replace(path, data, mode):
+    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(data)
+            os.fchmod(stream.fileno(), mode)
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def refresh_unit(root, name, state, abandoned=None):
+    """Replace one outdated installed unit, recording in state what was done."""
+    path, source = unit_dir() / name, root / "systemd" / name
+    # Only units that are already installed; an older checkout may not ship all of them.
+    if not (path.exists() or path.is_symlink()) or not source.is_file():
+        return
+    state.installed = True
+    # Also with an edited or linked unit, but not a masked one (/dev/null or an empty file).
+    if name != MAIN_UNIT and path.is_file() and path.stat().st_size:
+        state.agents.append(name)
+    # A link, a link to /dev/null or an empty file: the last two are masked units for systemd.
+    previous = b"" if path.is_symlink() or not path.is_file() else path.read_bytes()
+    if not previous:
+        state.kept.append(("cli.unit_linked", path, source))
+        return
+    current = source.read_bytes()
+    if previous != current and not shipped(name, path, abandoned):
+        state.kept.append(("cli.unit_kept", path, source))
+        return
+    if previous == current:
+        return
+    mode = stat.S_IMODE(path.stat().st_mode)
+    # Recorded first: an interruption right after the replacement must still be undone.
+    state.changed[name] = previous
+    try:
+        replace(path, current, mode)
+    except OSError:
+        del state.changed[name]
+        raise
+
+
+def refresh(root, state):
+    """Replace the outdated installed units."""
+    if installed_from(root):
+        for name in UNITS:
+            refresh_unit(root, name, state)
+
+
+def report_kept(state):
+    for message, path, source in state.kept:
+        print(t(message, unit=path, source=source), file=sys.stderr)
+
+
+def systemctl(*args):
+    executable = shutil.which("systemctl")
+    if executable is None:
+        raise SystemctlError(t("cli.systemctl_unavailable"))
+    try:
+        result = subprocess.run(  # noqa: S603 - executable resolved on PATH, fixed actions and unit names
+            [executable, "--user", *args], check=False, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=SYSTEMCTL_TIMEOUT,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise SystemctlError(t("cli.units_systemctl_failed", command=" ".join(args))) from error
+    if result.returncode:
+        detail = plain_text(" ".join((result.stderr or "").split()), 300)
+        message = t("cli.units_systemctl_failed", command=" ".join(args))
+        raise SystemctlError(f"{message} {detail}".rstrip())
+
+
+def active(name):
+    try:
+        systemctl("is-active", "--quiet", name)
+    except SystemctlError:
+        return False
+    return True
+
+
+@contextmanager
+def recovery_guard():
+    """Ignore termination requests until what is being put back is complete."""
+    previous = {}
+    try:
+        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            # SIG_IGN survives exec, protecting Git, systemctl and the restarted CLI too.
+            previous[signum] = signal.signal(signum, signal.SIG_IGN)
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
+def revert(state):
+    """Best effort: the failure that leads here is the one to report."""
+    directory = unit_dir()
+    with recovery_guard():
+        for name, previous in state.changed.items():
+            try:
+                path = directory / name
+                replace(path, previous, stat.S_IMODE(path.stat().st_mode))
+            except OSError:
+                print(t("cli.units_revert_failed", unit=directory / name), file=sys.stderr)
+        # Each step on its own: a failed reload must not leave the agent stopped.
+        try:
+            systemctl("daemon-reload")
+        except ConfigError as error:
+            print(error, file=sys.stderr)
+        for name in state.changed:
+            if name != MAIN_UNIT:
+                # A version that failed to start may have hit the start limit. systemd refuses
+                # this for a unit it has not loaded, which has nothing to reset.
+                with suppress(ConfigError):
+                    systemctl("reset-failed", name)
+                # After that try-restart would leave stopped a unit that had been running.
+                try:
+                    systemctl("restart" if name in state.running else "try-restart", name)
+                except ConfigError as error:
+                    print(error, file=sys.stderr)
+
+
+@contextmanager
+def refreshed(root):
+    """Refresh the installed units, reload systemd and restart the agent.
+
+    The main unit is left for the caller to restart inside the block, which runs even when a unit
+    cannot be written or systemctl fails before it: that failure is raised afterwards. If anything
+    fails, the previous units come back.
+    """
+    state, failures = Refresh(), []
+    try:
+        try:
+            refresh(root, state)
+        except OSError:
+            failures.append(t("cli.units_refresh_failed", path=unit_dir()))
+        report_kept(state)
+        if state.installed:
+            state.running = [name for name in state.agents if name in state.changed and active(name)]
+            # The reload also with nothing to replace: an earlier run may have stopped before it.
+            # The restart also with the agent's unit unchanged: it runs code of the checkout.
+            for args in (("daemon-reload",), *(("try-restart", name) for name in state.agents)):
+                try:
+                    systemctl(*args)
+                except SystemctlError as error:
+                    failures.append(str(error))
+        try:
+            yield state
+        except BaseException:
+            for failure in failures:
+                print(failure, file=sys.stderr)
+            raise
+        if failures:
+            raise ConfigError(" ".join(failures))
+    except BaseException:
+        if state.changed:
+            try:
+                revert(state)
+            except (KeyboardInterrupt, ConfigError):
+                # A signal cut in before the guard of the undo was up; revert() raises neither.
+                revert(state)
+        raise
+    for name in state.changed:
+        print(t("cli.unit_updated", unit=name))
+
+
+def restore(root, abandoned):
+    """Bring the installed units back to a restored checkout and restart the agent.
+
+    abandoned maps each unit to its hash in the version being left, which this process may not know.
+    Unlike refreshed(), a failure undoes nothing: the previous units belong to that version. Every
+    step is tried and the failures are raised together. The caller restarts the main unit next.
+    """
+    state, failures = Refresh(), []
+    if installed_from(root):
+        for name in UNITS:
+            try:
+                refresh_unit(root, name, state, abandoned)
+            except OSError:
+                failures.append(t("cli.units_refresh_failed", path=unit_dir() / name))
+    # A checkout with this module reports them itself in the restart that follows.
+    if not (root / "lib/swayshell/units.py").is_file():
+        report_kept(state)
+    if state.installed:
+        try:
+            systemctl("daemon-reload")
+        except ConfigError as error:
+            failures.append(str(error))
+        # Any of them may have hit the start limit in the abandoned version.
+        for name in state.agents:
+            with suppress(ConfigError):
+                systemctl("reset-failed", name)
+            try:
+                systemctl("try-restart", name)
+            except ConfigError as error:
+                failures.append(str(error))
+        with suppress(ConfigError):
+            systemctl("reset-failed", MAIN_UNIT)
+    for name in state.changed:
+        print(t("cli.unit_updated", unit=name))
+    if failures:
+        raise ConfigError(" ".join(failures))

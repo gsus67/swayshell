@@ -476,7 +476,9 @@ que activan `power` explícitamente conservan el widget. El antiguo ajuste
   la lista de cambios de `git log --oneline` y los comandos completos.
   Con tu confirmación, descarga el commit mostrado, lo aplica con
   `git merge --ff-only` y ejecuta `swayshellctl apply` y
-  `swayshellctl restart`. Si ya está al día, hay cambios locales, el historial
+  `swayshellctl restart`, que renueva además las
+  [unidades de usuario](ACTUALIZACIONES.md#unidades-de-usuario) instaladas que no
+  hayas modificado. Si ya está al día, hay cambios locales, el historial
   se ha desviado o el origen no coincide, el terminal explica el motivo.
   Rechazar la confirmación deja intacta la copia instalada.
 - **Actualizar sistema** ejecuta `dnf --no-plugins upgrade` en Fedora si

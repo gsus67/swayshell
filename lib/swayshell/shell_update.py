@@ -19,8 +19,10 @@ import sys
 import tempfile
 import threading
 
+from swayshell import units
 from swayshell.config import ConfigError, atomic_bytes, atomic_json, xdg_dir
 from swayshell.i18n import confirm, t
+from swayshell.units import recovery_guard
 
 
 GIT = "/usr/bin/git"
@@ -386,20 +388,6 @@ def update_signal_guard():
             signal.signal(signum, handler)
 
 
-@contextmanager
-def recovery_guard():
-    """Ignore termination requests until checkout, runtime and restart agree."""
-    previous = {}
-    try:
-        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-            # SIG_IGN survives exec, protecting Git and the restarted CLI too.
-            previous[signum] = signal.signal(signum, signal.SIG_IGN)
-        yield
-    finally:
-        for signum, handler in previous.items():
-            signal.signal(signum, handler)
-
-
 def restore_checkpoint(repo, data, directory):
     with recovery_guard():
         _restore_checkpoint(repo, data, directory)
@@ -447,11 +435,7 @@ def rollback_checkout(path, directory, *, assume_yes=False):
     if checkout_state(repo) != state:
         raise UpdateError("startmenu.shell_update_changed")
     with recovery_guard():
-        restore_checkpoint(repo, data, directory)
-        cli = repo.worktree / "bin/swayshellctl"
-        health_check(repo)
-        run_cli(cli, [str(cli), "--help"], "startmenu.shell_update_health_failed")
-        run_cli(cli, [str(cli), "restart"], "startmenu.shell_update_restart_failed")
+        restore_version(repo, data, directory, [str(repo.worktree / "bin/swayshellctl"), "restart"])
     print(t("startmenu.shell_update_restored"))
     return 0
 
@@ -540,8 +524,9 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
     if locate(path) != repo or checkout_state(repo) != state:
         raise UpdateError("startmenu.shell_update_changed")
     checkpoint = save_checkpoint(repo, current, directory)
-    try:
-        with update_signal_guard():
+    # The recovery stays inside: outside, termination would end the process before it restores.
+    with update_signal_guard():
+        try:
             run_git(merge, error="startmenu.shell_update_merge_failed")
             run_cli(cli, apply, "startmenu.shell_update_apply_failed")
             health_check(repo)
@@ -552,19 +537,42 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
             except (UpdateError, OSError, ConfigError):
                 print(t("install.default_app_failed", name="Proton"), file=sys.stderr)
             run_cli(cli, restart, "startmenu.shell_update_restart_failed")
-    except (UpdateError, OSError, ConfigError, KeyboardInterrupt):
-        try:
-            with recovery_guard():
-                restore_checkpoint(repo, checkpoint, directory)
-                health_check(repo)
-                run_cli(cli, [str(cli), "--help"], "startmenu.shell_update_health_failed")
-                run_cli(cli, restart, "startmenu.shell_update_restart_failed")
-        except (UpdateError, OSError, ConfigError) as exc:
-            raise UpdateError("startmenu.shell_update_recovery_failed") from exc
-        print(t("startmenu.shell_update_restored"))
-        raise
+        except (UpdateError, OSError, ConfigError, KeyboardInterrupt):
+            try:
+                try:
+                    with recovery_guard():
+                        restore_version(repo, checkpoint, directory, restart)
+                except KeyboardInterrupt:
+                    # A signal cut in before the guard was up: under it none can interrupt.
+                    with recovery_guard():
+                        restore_version(repo, checkpoint, directory, restart)
+            except (UpdateError, OSError, ConfigError) as exc:
+                raise UpdateError("startmenu.shell_update_recovery_failed") from exc
+            print(t("startmenu.shell_update_restored"))
+            raise
     print(t("startmenu.shell_update_done"))
     return 0
+
+
+def restore_version(repo, checkpoint, directory, command):
+    """Return to the checkpoint, its installed user units included, and restart it."""
+    # This process may predate the version being left: learn its units while they are still there.
+    abandoned = units.source_hashes(repo.worktree)
+    restore_checkpoint(repo, checkpoint, directory)
+    cli = repo.worktree / "bin/swayshellctl"
+    health_check(repo)
+    run_cli(cli, [str(cli), "--help"], "startmenu.shell_update_health_failed")
+    failure = None
+    # The restored checkout may predate the unit refresh of `restart`: do it from here.
+    try:
+        units.restore(repo.worktree, abandoned)
+    except ConfigError as error:
+        print(error)
+        failure = error
+    # Restart even then: the running processes may still hold the abandoned version.
+    run_cli(cli, command, "startmenu.shell_update_restart_failed")
+    if failure:
+        raise UpdateError("startmenu.shell_update_restart_failed") from failure
 
 
 def health_check(repo):
@@ -579,7 +587,9 @@ def run_cli(cli, command, error):
     try:
         if cli.resolve(strict=True) != cli or not cli.is_file() or not os.access(cli, os.X_OK):
             raise UpdateError(error)
-        result = subprocess.run(command, check=False, timeout=120)  # noqa: S603 - validated absolute checkout CLI, fixed action
+        # A restart also reloads and restarts units, and may undo it: give it time for all of that.
+        timeout = units.RESTART_BUDGET + 60 if command[-1] == "restart" else 120
+        result = subprocess.run(command, check=False, timeout=timeout)  # noqa: S603 - validated absolute checkout CLI, fixed action
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         raise UpdateError(error) from exc
     if result.returncode:
@@ -588,6 +598,9 @@ def run_cli(cli, command, error):
 
 def update(path, *, on_success=None, assume_yes=False, channel=None, rollback=False):
     try:
+        if os.geteuid() == 0:
+            # As root the checkout, its state and the user units would end up owned by root.
+            raise UpdateError("cli.module_as_root")
         with update_lock() as directory:
             if rollback:
                 result = rollback_checkout(path, directory, assume_yes=assume_yes)

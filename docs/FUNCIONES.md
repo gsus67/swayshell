@@ -115,7 +115,9 @@ interfaz y de la CLI. Puedes cambiar a inglés (`en`) con
 - `swayshellctl module install <url-https|dir> [--enable] [--yes]` instala
   un módulo externo. `swayshellctl module update [id] [--yes]` actualiza
   módulos instalados desde Git. `swayshellctl module remove <id>` los elimina.
-- `swayshellctl restart` reinicia el servicio de usuario.
+- `swayshellctl restart` pone al día las
+  [unidades de usuario instaladas](ACTUALIZACIONES.md#unidades-de-usuario) y
+  reinicia el servicio.
 
 ## Módulos externos
 
