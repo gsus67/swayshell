@@ -86,6 +86,20 @@ function connectionDetails(text, devices) {
     return details.filter(item => item.address.length || item.gateway.length || item.dns.length);
 }
 
+// Values for the details grid: IPv4 first, otherwise IPv6 (a routable address before a
+// link-local one). Ping and link tracking stay IPv4-only.
+function shownAddress(addresses) {
+    const found = addresses.find(validAddress)
+        || addresses.find(value => value.includes(":") && !/^fe[89ab]/i.test(value))
+        || addresses.find(value => value.includes(":"));
+    return found ? found.split("/")[0] : "";
+}
+
+function shownGateway(gateways) {
+    return gateways.find(value => value && validGateway(value))
+        || gateways.find(value => value.includes(":")) || "";
+}
+
 function connectionArgs(uuid) {
     return validUuid(uuid) ? ["connection", "up", "uuid", uuid] : [];
 }
@@ -206,7 +220,11 @@ function profileIpv4(text) {
     const fields = Object.create(null);
     for (const [name, value] of properties(text))
         fields[name] = value;
-    const dns = (fields["ipv4.dns"] || "").split(/[\s,;]+/).filter(validIpv4);
+    const saved = (fields["ipv4.dns"] || "").split(/[\s,;]+/).filter(item => item !== "" && item !== "--");
+    // With any server this panel cannot edit (a "dns+tls://" URI, "address#name"), showing
+    // only the IPv4 part would mark a preset or drop servers on apply: represent none.
+    const editable = saved.every(validIpv4);
+    const dns = editable ? saved : [];
     const address = (fields["ipv4.addresses"] || "").split(",")[0].trim();
     const ignoreAutoDns = fields["ipv4.ignore-auto-dns"];
     // Saved profiles contain server addresses. Derive the preset when reading them.
@@ -217,7 +235,7 @@ function profileIpv4(text) {
         address: validAddress(address) ? address : "",
         gateway: validGateway(fields["ipv4.gateway"]) ? fields["ipv4.gateway"] : "",
         dns: dns.join(", "),
-        dnsMode: dns.length ? preset || "custom" : ignoreAutoDns === "no" ? "dhcp" : ""
+        dnsMode: !editable ? "" : dns.length ? preset || "custom" : ignoreAutoDns === "no" ? "dhcp" : ""
     };
 }
 
