@@ -5,6 +5,7 @@ Read operations avoid root privileges whenever possible. Firewalld runtime, zone
 service state writes use D-Bus/Polkit; other writes use validated pkexec arguments.
 """
 
+import contextlib
 from dataclasses import dataclass
 import ipaddress
 import os
@@ -39,6 +40,7 @@ SYSTEMCTL_PATHS = ("/usr/bin/systemctl", "/bin/systemctl")
 SYSTEMD_RUN_PATHS = ("/usr/bin/systemd-run",)
 FOOT_PATHS = ("/usr/bin/foot",)
 WRITE_TIMEOUT_SECONDS = 60
+KILL_WAIT_SECONDS = 2  # reaping a killed child; one that refused the signal is left behind
 
 BACKENDS = ("firewalld", "ufw")
 PROTOCOLS = ("tcp", "udp")
@@ -145,6 +147,7 @@ class CommandResult:
     stdout: str = ""
     stderr: str = ""
     os_error: bool = False
+    interrupted: bool = False  # a signal ended it before it finished: what it did is unknown
 
 
 def available(path):
@@ -481,7 +484,15 @@ def _run_privileged(runner, argv, binaries, *, no_new_privs, timeout=WRITE_TIMEO
     # Only the client is dead: the unit, and pkexec in it, would still be able to apply the change.
     stop = privileged_unit.stop_argv(wrapped)
     if stop and result.returncode == -1 and not result.os_error:
-        runner(stop, timeout=privileged_unit.STOP_CLIENT_SECONDS)
+        stopped = runner(stop, timeout=privileged_unit.STOP_CLIENT_SECONDS)
+        if stopped.os_error:
+            privileged_unit.report_stop_failure(stop[-1], "could not run")
+        elif stopped.interrupted:
+            privileged_unit.report_stop_failure(stop[-1], "interrupted")
+        elif stopped.returncode == -1:
+            privileged_unit.report_stop_failure(stop[-1], "timed out")
+        elif stopped.returncode != 0:
+            privileged_unit.report_stop_failure(stop[-1], "exit status " + str(stopped.returncode))
     return result
 
 
@@ -843,28 +854,41 @@ def _set_ufw_rules(payload, parsed):
 
 
 def run_argv(argv, *, timeout=15):
+    """Run a fixed argv without a shell. It returns at the deadline even if the child cannot be killed."""
     env = {**os.environ, "LC_ALL": "C", "LANG": "C"}
     try:
-        completed = subprocess.run(  # noqa: S603 - validated absolute executables and list argv, no shell
+        process = subprocess.Popen(  # noqa: S603 - validated absolute executables and list argv, no shell
             list(argv),
-            check=False,
-            timeout=timeout,
-            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             errors="replace",
-            stdin=subprocess.DEVNULL,
             env=env,
             # Killed with the helper; a privileged one (pkexec) is setuid and keeps running.
             preexec_fn=die_with_parent(),
         )
-        return CommandResult(completed.returncode, completed.stdout, completed.stderr)
-    except subprocess.TimeoutExpired:
-        return CommandResult(-1, "", "timeout")
     except OSError as error:
-        # A root (setuid) child refuses the kill after the deadline; a failed exec names the program.
-        if isinstance(error, PermissionError) and error.filename is None:
-            return CommandResult(-1, "", "timeout")
         return CommandResult(-2, "", str(error), os_error=True)
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        # It did start: what it did, or will still do, is unknown.
+        return CommandResult(-1, "", "timeout")
+    finally:
+        if process.poll() is None:
+            # A root (setuid) child refuses the signal: `subprocess.run` would then wait for it to end.
+            with contextlib.suppress(OSError):
+                process.kill()
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                process.wait(timeout=KILL_WAIT_SECONDS)
+        for pipe in (process.stdout, process.stderr):
+            with contextlib.suppress(OSError):
+                pipe.close()
+    if process.returncode < 0:
+        # A negative status is the signal number: it must not be read as one of the codes above.
+        return CommandResult(-1, stdout, stderr, interrupted=True)
+    return CommandResult(process.returncode, stdout, stderr)
 
 
 ACTIVITY_LIMIT = 100
@@ -954,7 +978,9 @@ def read_activity(kind, *, runner=run_argv, which=None):
     if denied:
         payload[kind + "MessageKey"] = "firewall." + kind + "_denied"
     elif result.returncode != 0:
-        payload[kind + "MessageKey"] = "firewall.timeout" if result.returncode == -1 else "firewall." + kind + "_failed"
+        payload[kind + "MessageKey"] = (
+            "firewall.timeout" if result.returncode == -1 and not result.interrupted
+            else "firewall." + kind + "_failed")
     if result.returncode == 0:
         if kind == "connections":
             payload.update(parser(result.stdout))
@@ -1047,13 +1073,17 @@ def _base_payload(backend, binaries, exists=available):
 
 
 def _classify_write_failure(result):
-    """Like `_classify_privileged_failure`, for a change: after the deadline it may still apply."""
+    """Like `_classify_privileged_failure`, for a change: cut off, it may have applied or still apply."""
+    if result.interrupted:
+        return "firewall.change_uncertain"
     key = _classify_privileged_failure(result)
     return "firewall.timeout_uncertain" if key == "firewall.timeout" else key
 
 
 def _classify_privileged_failure(result):
     if result.os_error or result.returncode == -2:
+        return "firewall.action_failed"
+    if result.interrupted:
         return "firewall.action_failed"
     if result.returncode == -1:
         return "firewall.timeout"
@@ -1591,7 +1621,8 @@ def _perform_firewalld_interface(args, client, read, permanent_write):
     elif permanent_error:
         # The missing-agent key is what offers the terminal retry; an uncertain write is not "partial".
         state.update(ok=False, detail=detail, messageKey=(
-            permanent_error if permanent_error in {"firewall.polkit_agent_missing", "firewall.timeout_uncertain"}
+            permanent_error if permanent_error in {
+                "firewall.polkit_agent_missing", "firewall.timeout_uncertain", "firewall.change_uncertain"}
             else "firewall.interface_partial"))
     else:
         state["messageKey"] = "firewall.interface_saved"

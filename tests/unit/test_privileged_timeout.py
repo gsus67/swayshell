@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -19,6 +20,7 @@ sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
 
 import security  # noqa: E402
 from swayshell import firewall as fw  # noqa: E402
+from swayshell import firewalld_dbus  # noqa: E402
 from swayshell import privileged_unit  # noqa: E402
 from swayshell import selinux as se  # noqa: E402
 
@@ -51,7 +53,9 @@ class UnitAssertions(unittest.TestCase):
 
 
 class FirewallTimeoutTests(UnitAssertions):
-    def run_action(self, action, args, outcome):
+    EMPTY = "public\n  interfaces: \n  services: \n  ports: \n"
+
+    def run_action(self, action, args, outcome, running=EMPTY, permanent=EMPTY):
         calls = []
 
         def runner(argv, timeout=15):
@@ -62,7 +66,7 @@ class FirewallTimeoutTests(UnitAssertions):
                 return fw.CommandResult(0, "running\n")
             if argv[-1] in ("--get-default-zone", "--get-zones"):
                 return fw.CommandResult(0, "public\n")
-            return fw.CommandResult(0, "public\n  interfaces: \n  services: \n  ports: \n")
+            return fw.CommandResult(0, permanent if "--permanent" in argv else running)
 
         client = Mock()
         client.get_default_zone.return_value = "public"
@@ -112,14 +116,93 @@ class FirewallTimeoutTests(UnitAssertions):
         names = {unit_of(fw.wrap_privileged_argv(argv, BINS, env={})) for _ in range(5)}
         self.assertEqual(len(names), 5)
 
-    def test_a_root_child_that_refuses_the_kill_is_a_timeout_not_a_failure(self):
-        # Without systemd-run, subprocess.run's own kill of a setuid process raises EPERM (no filename).
-        with patch.object(fw.subprocess, "run", side_effect=PermissionError(1, "Operation not permitted")):
-            result = fw.run_argv([PKEXEC, "/usr/bin/ufw", "enable"], timeout=1)
+    def test_a_timed_out_permanent_rule_that_the_reread_confirms_is_reported_as_done(self):
+        # The documented exception: both copies show the change, so nothing uncertain is left.
+        listed = "public\n  interfaces: \n  services: \n  ports: 80/tcp\n"
+        timeout = fw.CommandResult(-1, "", "timeout")
+        for action, args, copy, key in (
+                ("add-port", ["80", "tcp", "public", "--permanent"], listed, "firewall.rule_added"),
+                ("remove-port", ["80/tcp", "public", "--permanent"], self.EMPTY, "firewall.rule_removed")):
+            with self.subTest(action=action):
+                state, calls = self.run_action(action, args, timeout, running=copy, permanent=copy)
+                self.assert_stopped(calls, next(call for call in calls if call[0] == SYSTEMD_RUN))
+                self.assertEqual((state["ok"], state["messageKey"]), (True, key))
+        # Confirmed in the running configuration only: still uncertain.
+        state, _ = self.run_action("add-port", ["80", "tcp", "public", "--permanent"], timeout, running=listed)
+        self.assertEqual((state["ok"], state["messageKey"]), (False, "firewall.timeout_uncertain"))
+        for name in ("docs/FIREWALL.md", "CHANGELOG.md"):
+            with self.subTest(document=name):
+                self.assertIn("salvo que la relectura confirme la regla",
+                              " ".join((ROOT / name).read_text(encoding="utf-8").split()))
+
+    def test_a_command_ended_by_a_signal_is_uncertain_never_a_plain_failure(self):
+        # The signal numbers 1 and 2 must not pass for the codes of "time-out" and "could not run".
+        for name in ("SIGHUP", "SIGINT", "SIGKILL"):
+            with self.subTest(signal=name):
+                result = fw.run_argv([sys.executable, "-I", "-c",
+                                      "import os, signal; signal.signal(signal.SIGINT, signal.SIG_DFL); "
+                                      f"os.kill(os.getpid(), signal.{name})"])
+                self.assertEqual((result.returncode, result.interrupted, result.os_error), (-1, True, False))
+        cut = fw.CommandResult(-1, interrupted=True)
+        self.assertEqual(fw._classify_write_failure(cut), "firewall.change_uncertain")
+        # A read changed nothing and did not time out: a plain failure.
+        self.assertEqual(fw._classify_privileged_failure(cut), "firewall.action_failed")
+        for action, args in (("save-permanent", []),
+                             ("add-port", ["80", "tcp", "public", "--permanent"]),
+                             ("set-interface", ["eth0", "public", "--permanent"])):
+            with self.subTest(action=action):
+                state, calls = self.run_action(action, args, cut)
+                self.assert_stopped(calls, next(call for call in calls if call[0] == SYSTEMD_RUN))
+                self.assertEqual((state["ok"], state["messageKey"]), (False, "firewall.change_uncertain"))
+
+    def test_a_bus_client_ended_by_a_signal_fails_a_read_and_leaves_a_write_unknown(self):
+        def runner(argv, timeout=15):
+            if any("NameHasOwner" in part for part in argv):
+                return fw.CommandResult(0, "(true,)\n")
+            return fw.CommandResult(-1, interrupted=True)
+
+        client = firewalld_dbus.FirewalldClient(runner=runner, use_gio=False)
+        with patch.object(firewalld_dbus, "gdbus_executable", return_value="/usr/bin/gdbus"):
+            for call, kind in ((client.get_default_zone, "failed"),
+                               (lambda: client.set_default_zone("public"), "timeout")):
+                with self.subTest(kind=kind), self.assertRaises(firewalld_dbus.FirewalldDBusError) as raised:
+                    call()
+                self.assertEqual(raised.exception.kind, kind)
+
+    def test_a_root_child_that_refuses_the_kill_is_not_waited_for(self):
+        # Without systemd-run the kill of a setuid process is refused: the deadline must still hold.
+        started = []
+
+        class Refuses(subprocess.Popen):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                started.append(self)
+
+            def kill(self):
+                raise PermissionError(1, "Operation not permitted")
+
+        child = [sys.executable, "-I", "-c", "import time; time.sleep(20)"]
+        try:
+            with patch.object(fw.subprocess, "Popen", Refuses):
+                began = time.monotonic()
+                result = fw.run_argv(child, timeout=0.5)
+                elapsed = time.monotonic() - began
+        finally:
+            for process in started:
+                subprocess.Popen.kill(process)
+                process.wait(timeout=10)
         self.assertEqual((result.returncode, result.os_error), (-1, False))
-        # A program that cannot be executed is still a failure.
+        self.assertLess(elapsed, 10)
+
+    def test_run_argv_returns_what_the_command_did_and_reaps_it_on_a_deadline(self):
+        done = fw.run_argv([sys.executable, "-I", "-c",
+                            "import os, sys; print(os.environ['LC_ALL']); print('bad', file=sys.stderr); sys.exit(3)"])
+        self.assertEqual((done.returncode, done.stdout, done.stderr, done.os_error), (3, "C\n", "bad\n", False))
+        slow = fw.run_argv([sys.executable, "-I", "-c", "import time; time.sleep(20)"], timeout=0.2)
+        self.assertEqual((slow.returncode, slow.stderr, slow.os_error), (-1, "timeout", False))
+        # A program that cannot be executed is a failure, not a deadline.
         refused = PermissionError(13, "Permission denied", PKEXEC)
-        with patch.object(fw.subprocess, "run", side_effect=refused):
+        with patch.object(fw.subprocess, "Popen", side_effect=refused):
             result = fw.run_argv([PKEXEC], timeout=1)
         self.assertEqual((result.returncode, result.os_error), (-2, True))
 
@@ -141,8 +224,9 @@ class SelinuxTimeoutTests(UnitAssertions):
         return calls, options
 
     def test_a_launch_that_times_out_or_overflows_stops_its_unit(self):
-        for outcome in (se.CommandResult(-1, timed_out=True), se.CommandResult(-1, truncated=True)):
-            with self.subTest(timed_out=outcome.timed_out):
+        for flag in ("timed_out", "truncated", "interrupted"):
+            outcome = se.CommandResult(-1, **{flag: True})
+            with self.subTest(flag=flag):
                 calls, options = self.run_launch(outcome)
                 self.assertEqual(len(calls), 2)
                 self.assert_bounded_unit(calls[0], 75)
@@ -161,7 +245,8 @@ class SelinuxTimeoutTests(UnitAssertions):
         for language, words in (("es", "Resultado incierto"), ("en", "Uncertain result")):
             catalog = json.loads((ROOT / "i18n" / (language + ".json")).read_text(encoding="utf-8"))
             with self.subTest(language=language):
-                for key in ("selinux.timeout", "firewall.timeout_uncertain", "security.uncertain"):
+                for key in ("selinux.timeout", "selinux.interrupted", "firewall.timeout_uncertain",
+                            "security.uncertain"):
                     self.assertIn(words, catalog[key])
 
 
@@ -182,6 +267,17 @@ class AutologinTimeoutTests(UnitAssertions):
         self.assert_bounded_unit(calls[0], 120)
         self.assert_stopped(calls, calls[0])
 
+    def test_a_client_ended_by_a_signal_stops_the_unit_and_is_uncertain(self):
+        calls = []
+
+        def runner(args, **kwargs):
+            calls.append(list(args))
+            return SimpleNamespace(returncode=-9 if args[0] == SYSTEMD_RUN else 0)
+
+        answer = security.change("disable", "", "", runner=runner, state=self.STATE)
+        self.assertEqual(answer, "security.uncertain")
+        self.assert_stopped(calls, calls[0])
+
     def test_a_stop_that_fails_does_not_hide_the_uncertain_result(self):
         for error in (OSError("missing"), subprocess.TimeoutExpired("systemctl", 10)):
             def runner(args, **kwargs):
@@ -189,11 +285,78 @@ class AutologinTimeoutTests(UnitAssertions):
                     raise subprocess.TimeoutExpired(args, kwargs["timeout"])
                 raise error
 
-            with self.subTest(error=type(error).__name__), patch("sys.stderr", new_callable=io.StringIO) as log:
+            with self.subTest(error=type(error).__name__), patch("sys.stderr", new_callable=io.StringIO) as log, \
+                    patch.object(privileged_unit.syslog, "syslog"):
                 self.assertEqual(security.change("disable", "", "", runner=runner, state=self.STATE),
                                  "security.uncertain")
                 # The failed stop is not swallowed: it names the unit.
                 self.assertRegex(log.getvalue(), r"swayshell-priv-[0-9a-f]{16}\.service: " + type(error).__name__)
+
+
+class StopFailureTests(unittest.TestCase):
+    """A unit that could not be stopped may still be running: that must leave a trace (#288)."""
+
+    UNIT = r"swayshell-priv-[0-9a-f]{16}\.service"
+
+    def traced(self, launch):
+        """Run ``launch`` and return the lines it left on stderr, checking the journal got the same."""
+        with patch("sys.stderr", new_callable=io.StringIO) as stderr, \
+                patch.object(privileged_unit.syslog, "syslog") as journal:
+            launch()
+        lines = stderr.getvalue().splitlines()
+        self.assertEqual([call.args for call in journal.call_args_list],
+                         [(privileged_unit.syslog.LOG_WARNING, line) for line in lines])
+        return lines
+
+    def assert_trace(self, lines, reason):
+        if reason is None:
+            self.assertEqual(lines, [])
+            return
+        self.assertEqual(len(lines), 1, lines)
+        self.assertRegex(lines[0], r"\ACould not stop " + self.UNIT + ": " + reason + r"\Z")
+
+    def test_the_firewall_names_the_unit_and_the_reason(self):
+        for stopped, reason in (
+                (fw.CommandResult(0), None),
+                (fw.CommandResult(5), "exit status 5"),
+                (fw.CommandResult(-1, "", "timeout"), "timed out"),
+                (fw.CommandResult(-1, interrupted=True), "interrupted"),
+                (fw.CommandResult(-2, "", "missing", os_error=True), "could not run")):
+            def runner(argv, timeout=15):
+                return fw.CommandResult(-1, "", "timeout") if argv[0] == SYSTEMD_RUN else stopped
+
+            with self.subTest(reason=reason):
+                lines = self.traced(lambda: fw._run_privileged(
+                    runner, [PKEXEC, "/usr/bin/ufw", "enable"], BINS, no_new_privs=False))
+                self.assert_trace(lines, reason)
+
+    def test_selinux_names_the_unit_and_the_reason(self):
+        binaries, bus = SelinuxTimeoutTests.BINARIES, SelinuxTimeoutTests.BUS
+        for stopped, reason in (
+                (se.CommandResult(0), None),
+                (se.CommandResult(5), "exit status 5"),
+                (se.CommandResult(-1, timed_out=True), "timed out"),
+                (se.CommandResult(-1, interrupted=True), "interrupted"),
+                (se.CommandResult(-2, os_error=True), "could not run")):
+            def run(argv, **kwargs):
+                return se.CommandResult(-1, timed_out=True) if argv[0] == SYSTEMD_RUN else stopped
+
+            with self.subTest(reason=reason):
+                lines = self.traced(lambda: se._launch(
+                    [PKEXEC, "/usr/sbin/setenforce", "1"], 75, binaries, bus, run))
+                self.assert_trace(lines, reason)
+
+    def test_autologin_names_the_unit_and_the_reason(self):
+        for returncode, reason in ((0, None), (5, "exit status 5")):
+            def runner(args, **kwargs):
+                if args[0] == SYSTEMD_RUN:
+                    raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+                return SimpleNamespace(returncode=returncode)
+
+            with self.subTest(reason=reason):
+                lines = self.traced(lambda: security.change(
+                    "disable", "", "", runner=runner, state=AutologinTimeoutTests.STATE))
+                self.assert_trace(lines, reason)
 
 
 class UiDeadlineTests(unittest.TestCase):

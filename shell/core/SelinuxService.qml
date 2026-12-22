@@ -37,7 +37,10 @@ Scope {
         "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
         "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
         "selinux.preflight.read_failed", "selinux.alerts_missing", "selinux.alerts_unreadable",
-        "selinux.alert_not_applicable", "selinux.enforcing_unchanged", "selinux.mode_failed"]
+        "selinux.alert_not_applicable", "selinux.enforcing_unchanged", "selinux.mode_failed",
+        "selinux.interrupted"]
+    // A change that ends with one of these may have been made (UNCERTAIN_KEYS in the helper).
+    readonly property var uncertainKeys: ["selinux.timeout", "selinux.interrupted"]
     // The only message key of a boolean change that worked.
     readonly property string appliedKey: "selinux.boolean_applied"
 
@@ -896,10 +899,10 @@ Scope {
                         actionRevert = lastAction.revert;
                     } else {
                         failAction(errorKey(parsed.messageKey));
-                        // The helper's own limit on a single command does not say whether it finished.
+                        // A single command that was cut off does not say whether it finished.
                         if (parsed.partial === true)
                             markActionPartial(parsed);
-                        else if (actionMessageKey === "selinux.timeout")
+                        else if (uncertainKeys.includes(actionMessageKey))
                             markActionPartial(null);
                     }
                 }

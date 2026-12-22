@@ -202,11 +202,20 @@ el `pkexec` (#288). Cada unidad tiene un nombre único
 y `TimeoutStopSec=5`, y al vencer el plazo se ejecuta
 `/usr/bin/systemctl --user stop <unidad>`. La parada la pide el gestor de usuario,
 sin privilegios: alcanza lo que corre como el usuario, pero no está comprobado que
-detenga una orden que ya corre como `root` (ni que no la deje a medias). Por eso un
-cambio que agota el plazo nunca se da por fallido: se muestra «resultado incierto»,
-se relee el estado y el aviso se mantiene tras la relectura. Si el plazo que vence
-es el de la interfaz, se mata el proceso auxiliar, `RuntimeMaxSec` queda como tope
-de la unidad y el estado se relee cuando el auxiliar ha salido.
+detenga una orden que ya corre como `root` (ni que no la deje a medias). Si la parada
+falla, la unidad y el motivo quedan en el diario del sistema. Sin `systemd-run`, si el
+proceso privilegiado rechaza la señal, el auxiliar deja de esperarlo pasados 2 segundos.
+Una orden terminada por una señal tampoco se da por fallida: un cambio se anuncia como no
+confirmado y, si era la escritura permanente de una regla, vale la misma excepción que sigue.
+
+Por eso un cambio que agota el plazo nunca se da por fallido: se muestra «resultado
+incierto», se relee el estado y el aviso se mantiene tras la relectura, salvo que la
+relectura confirme la regla en ejecución y permanente. Esa excepción es solo para añadir
+o quitar una regla con persistencia: si ambas lecturas muestran el cambio pedido, se
+anuncia como hecho aunque la escritura permanente agotara su plazo. Si el plazo que
+vence es el de la interfaz, no hay excepción: se mata el proceso auxiliar,
+`RuntimeMaxSec` queda como tope de la unidad, el estado se relee cuando el auxiliar ha
+salido y el aviso se mantiene.
 
 «Guardar permanente» continúa como acción avanzada con su confirmación global
 existente: copia toda la configuración runtime, incluidas otras reglas. No se

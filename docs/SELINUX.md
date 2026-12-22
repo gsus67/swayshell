@@ -125,11 +125,19 @@ Tres detalles de ejecución:
   tope). El resultado es `selinux.timeout` con `command` y `previousValue`, y su mensaje
   dice **resultado incierto**: el cambio pudo aplicarse o aplicarse todavía, y hay que
   comprobar el valor actual antes de repetirlo.
+- **Orden cortada.** Si la orden se detiene antes de terminar por otra causa (su salida
+  supera el límite, una señal termina el cliente o falla la lectura de un proceso ya
+  arrancado), tampoco se sabe qué
+  llegó a hacer: el resultado es `selinux.interrupted`, igual de **incierto** que el
+  tiempo agotado y tratado igual por la interfaz. Nunca se informa como fallo seguro. En
+  una lectura no hay cambio en duda y se mantienen `selinux.output_too_large` y
+  `selinux.read_failed`.
 - **Parada de la unidad (#288).** Matar al cliente `systemd-run` no termina la unidad: el
   `pkexec` seguiría vivo y podría aplicar el cambio después. Por eso cada unidad tiene un
   nombre único (`swayshell-priv-<16 hex>.service`), `RuntimeMaxSec` igual al plazo más 5 s
-  y `TimeoutStopSec=5`, y al vencer el plazo (o superar la salida su límite) se ejecuta
-  `/usr/bin/systemctl --user stop <unidad>`. El gestor de usuario no tiene privilegios:
+  y `TimeoutStopSec=5`, y al vencer el plazo (o cortarse la orden) se ejecuta
+  `/usr/bin/systemctl --user stop <unidad>`. Si la parada falla, la unidad y el motivo
+  quedan en el diario del sistema. El gestor de usuario no tiene privilegios:
   la parada alcanza lo que corre como el usuario (la unidad que espera la autorización),
   pero **no está comprobado que detenga una orden que ya corre como `root`**, y no se
   relaja Polkit ni se ejecuta nada como `root` para conseguirlo. Tampoco está comprobado
@@ -218,8 +226,11 @@ prueba por separado.
   `selinux.apply_failed`, `selinux.boolean_unchanged`, las de contextos y puertos
   (`selinux.path_invalid`, `selinux.type_invalid`, `selinux.port_invalid`,
   `selinux.context_failed`, `selinux.relabel_failed`, `selinux.port_failed`,
-  `selinux.path_symlink`) y las siete
-  `selinux.preflight.*` (las 25 del `ERROR_KEYS` del backend; una prueba compara ambas
+  `selinux.path_symlink`), las siete
+  `selinux.preflight.*`, las de las alertas y la vuelta a enforcing
+  (`selinux.alerts_missing`, `selinux.alerts_unreadable`,
+  `selinux.alert_not_applicable`, `selinux.enforcing_unchanged`, `selinux.mode_failed`)
+  y `selinux.interrupted` (las 31 del `ERROR_KEYS` del backend; una prueba compara ambas
   listas); cualquier otra (desconocida, de un texto que
   no es un error, o que no es una cadena) se muestra como `selinux.read_failed`. La
   misma lista la aplica el puente (`error_key()` en `lib/swayshell/selinux.py`, usada por `selinux_cli.py`) antes de imprimir el JSON.
@@ -267,7 +278,7 @@ filas.
 - El resultado usa las claves `selinux.*` del puente: éxito (`selinux.boolean_applied`,
   con «Revertir {nombre} a {valor}», que arma el cambio contrario con la misma duración) o
   el error propio (por ejemplo `selinux.boolean_unchanged`, `selinux.privilege_unavailable`
-  o `selinux.timeout`, que avisa de que el cambio pudo aplicarse). Solo tras
+  o `selinux.timeout` y `selinux.interrupted`, que avisan de que el cambio pudo aplicarse). Solo tras
   `selinux.apply_failed` (el puente no distingue una autorización denegada de una orden que
   falla) aparece «Reintentar en una terminal»; no aparece con los demás errores. Ese botón
   no lanza nada: vuelve a armar la confirmación con una vista previa nueva
@@ -403,7 +414,8 @@ para una regla y 300 s para un
 reetiquetado; el servicio de la interfaz (PR 5b) debe esperar algo más que su plazo.
 Un tiempo agotado es `selinux.timeout` («resultado incierto»): el proceso hijo se mata y, si
 no se puede matar, no se espera sin límite; además se pide parar la unidad transitoria
-(véase «Parada de la unidad»).
+(véase «Parada de la unidad»). Una orden cortada antes de terminar es
+`selinux.interrupted` y se trata igual.
 
 La salida de los pasos de `restorecon` se vacía y se descarta (no se acumula, no tiene
 límite y nunca mata el proceso); la salida de `semanage` sí tiene límite de 256 KiB.

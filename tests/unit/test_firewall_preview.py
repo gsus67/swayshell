@@ -206,7 +206,7 @@ class FirewalldPreviewMatchesExecutionTests(unittest.TestCase):
                 patch.object(fw, "read_status", side_effect=AssertionError("probe")), \
                 patch.object(fw, "FirewalldClient", side_effect=AssertionError("client")), \
                 patch.object(dbus.subprocess, "run", side_effect=AssertionError("run")), \
-                patch.object(fw.subprocess, "run", side_effect=AssertionError("run")):
+                patch.object(fw.subprocess, "Popen", side_effect=AssertionError("run")):
             fw.preview_action("add-port", ["80", "tcp", "work", "--permanent"], backend="firewalld",
                               binaries=BINS, default_zone="public")
             fw.preview_action("set-enabled", ["on"], backend="firewalld", binaries=BINS)

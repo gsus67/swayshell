@@ -10,6 +10,8 @@ change is uncertain and the state has to be read again.
 """
 
 import secrets
+import sys
+import syslog
 
 SYSTEMCTL = "/usr/bin/systemctl"
 UNIT_PREFIX = "swayshell-priv-"
@@ -34,3 +36,13 @@ def stop_argv(wrapped):
         if item.startswith("--unit=" + UNIT_PREFIX):
             return [SYSTEMCTL, "--user", "stop", item[len("--unit="):]]
     return []
+
+
+def report_stop_failure(unit, reason):
+    """Leave a trace of a unit that could not be stopped: its command may still be running.
+
+    Nothing reads the stderr of the helpers the interface launches, so it goes to the journal too.
+    """
+    message = "Could not stop " + unit + ": " + reason
+    print(message, file=sys.stderr)
+    syslog.syslog(syslog.LOG_WARNING, message)

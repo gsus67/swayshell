@@ -36,7 +36,10 @@ Scope {
         "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
         "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
         "selinux.preflight.read_failed", "selinux.alerts_missing", "selinux.alerts_unreadable",
-        "selinux.alert_not_applicable", "selinux.enforcing_unchanged", "selinux.mode_failed"]
+        "selinux.alert_not_applicable", "selinux.enforcing_unchanged", "selinux.mode_failed",
+        "selinux.interrupted"]
+    // A change that ends with one of these may have been made (UNCERTAIN_KEYS in the helper).
+    readonly property var uncertainKeys: ["selinux.timeout", "selinux.interrupted"]
     // What a finished action answers with, per action. The read of the local rules has no key of its
     // own: the interface says that they were loaded.
     readonly property var appliedKeys: ({
@@ -559,13 +562,13 @@ Scope {
             applyPartial = true;
             applyRetry = Contexts.retryMatches(parsed.retry, request) ? parsed.retry ?? null : null;
             applyRelabelRetry = relabelOf(parsed.relabelRetry, request);
-            // A rule that timed out may have changed the rules of the ports.
-            if (applyMessageKey === "selinux.timeout" && (request.action === "set-port"
+            // A rule that was cut off may have changed the rules of the ports.
+            if (uncertainKeys.includes(applyMessageKey) && (request.action === "set-port"
                     || request.action === "remove-port"))
                 localPorts = null;
-        } else if (applyMessageKey === "selinux.timeout") {
-            // The helper's own limit ran out on a single command (a port, a relabel): it does not say
-            // whether it finished, so this is as uncertain as the interface's own time-out.
+        } else if (uncertainKeys.includes(applyMessageKey)) {
+            // A single command (a port, a relabel) was cut off: it does not say whether it
+            // finished, so this is as uncertain as the interface's own time-out.
             markUncertain(request);
         } else {
             applyRevert = null;

@@ -48,7 +48,7 @@ ERROR_KEYS = ("selinux.read_failed", "selinux.timeout", "selinux.output_too_larg
               "selinux.preflight.nested_mount", "selinux.preflight.rule_missing",
               "selinux.preflight.disabled", "selinux.preflight.read_failed", "selinux.alerts_missing",
               "selinux.alerts_unreadable", "selinux.alert_not_applicable", "selinux.enforcing_unchanged",
-              "selinux.mode_failed")
+              "selinux.mode_failed", "selinux.interrupted")
 # What a finished change answers with (APPLIED_KEYS of the backend).
 APPLIED_KEYS = ("selinux.boolean_applied", "selinux.context_applied", "selinux.context_relabeled",
                 "selinux.context_removed", "selinux.context_removed_relabeled", "selinux.relabel_applied",
@@ -218,9 +218,9 @@ ShellRoot {
         const reloadOk = buttons.length === 1 && booleansAsked === 1 && !enforcing.booleansLoading
             && !enforcing.running && enforcing.booleansStatus === "";
 
-        // 10. The 30 keys of the white list are the only ones shown, each with its own text.
+        // 10. The 31 keys of the white list are the only ones shown, each with its own text.
         const keys = failed.errorKeys;
-        let keysOk = keys.length === 30;
+        let keysOk = keys.length === 31;
         for (const key of keys) {
             failed.applyOutput(0, 0, JSON.stringify({ok: false, messageKey: key}));
             keysOk = keysOk && failed.status === "error" && failed.messageKey === key
@@ -2397,6 +2397,17 @@ ShellRoot {
             && same(sm.applyRevert, backPort) && sm.applyRelabelRetry === null && !sm.canRetryInTerminal
             && shown(vm, "selinuxCtxRetry") && named(vm, "selinuxCtxRetry").interactive && !vm.retryNeedsPorts
             && shown(vm, "selinuxCtxPartialNote"));
+        // Cut off before it finished (too much output): the same uncertainty.
+        for (const partial of [false, true]) {
+            sm.localPorts = sshRules;
+            sm.lastRequest = portRule;
+            sm.lastSteps = 1;
+            sm.resetResult();
+            sm.completeApply(0, 0, JSON.stringify(Object.assign({ok: false, messageKey: "selinux.interrupted"},
+                partial ? {partial: true, retry: portRule} : {})));
+            check("m_port_interrupted_" + partial, sm.applyMessageKey === "selinux.interrupted" && sm.applyPartial
+                && same(sm.applyRetry, portRule) && sm.localPorts === null);
+        }
         outcomeOf(sm, relabelRequest, 1, {ok: false, messageKey: "selinux.timeout"});
         check("m_relabel_timeout_uncertain", sm.applyPartial && same(sm.applyRetry, relabelRequest)
             && sm.applyRelabelRetry === null);
@@ -3367,6 +3378,13 @@ ShellRoot {
                 null, null);
         outcome("mode_timeout", {operation: "enforcing"}, null, failure("selinux.timeout"), "selinux.timeout",
                 true, null, null, null);
+        // A command cut off before it finished (too much output) is as unknown as a time-out.
+        outcome("context_interrupted", context, back, failure("selinux.interrupted"),
+                "selinux.interrupted", true, back, setContext, relabelBase);
+        outcome("boolean_interrupted", booleanFix, off, failure("selinux.interrupted"), "selinux.interrupted",
+                true, off, null, null);
+        outcome("mode_interrupted", {operation: "enforcing"}, null, failure("selinux.interrupted"),
+                "selinux.interrupted", true, null, null, null);
         // A refusal changed nothing: no way back and nothing to repeat.
         outcome("refused", context, back, failure("selinux.apply_failed", {partial: false}),
                 "selinux.apply_failed", false, null, null, null);
@@ -5731,6 +5749,110 @@ ShellRoot {
      "confirmed=firewallInterfaceZone_home,set-interface wlp2s0 home --permanent | "
      "refreshed=firewallInterfaceZone_home,true | again=true | kept=firewallInterfaceZone_home | "
      "rebuilt=firewallReload | unknown=true")
+
+
+class FirewallUncertainChangeTests(QuickshellCase):
+    """The real FirewallService against a fake helper that never answers a change (#288)."""
+
+    HELPER = """
+import json
+from pathlib import Path
+import sys
+import time
+
+here = Path(__file__).parent
+with (here / "calls.log").open("a") as log:
+    log.write(" ".join(sys.argv[1:]) + "\\n")
+if sys.argv[1] != "status":
+    if "81" in sys.argv:
+        (here / "unreadable").touch()
+    time.sleep(60)
+if (here / "unreadable").exists():
+    sys.exit(1)
+print(json.dumps({"ok": True, "messageKey": "", "backend": "firewalld", "zone": "public", "rulesLoaded": True,
+                  "rules": [{"zone": "public", "kind": "port", "target": "80/tcp"}]}))
+"""
+    QML = """
+//@ pragma UseQApplication
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    FirewallService { id: firewall; helper: %s }
+
+    property var failed: []
+    property int phase: 0
+    property int reads: 0
+    property int quiet: 0
+    property int ticks: 0
+    function check(name, ok) { if (!ok) failed.push(name + ":" + firewall.messageKey); }
+    function uncertain() {
+        return firewall.messageKey === "firewall.timeout_uncertain" && firewall.messageIsError;
+    }
+
+    Connections {
+        target: firewall
+        function onLoadingChanged() { if (firewall.loading) root.reads++; }
+    }
+
+    Timer {
+        interval: 50
+        running: true
+        repeat: true
+        onTriggered: {
+            if (++root.ticks > 300) {
+                root.check("stuck_in_phase_" + root.phase, false);
+                root.phase = 5;
+            }
+            if (root.phase === 0) {
+                root.check("started", firewall.run(["add-port", "80", "tcp", "public", "--runtime"], true));
+                root.phase = 1;
+            } else if (root.phase === 1 && root.reads === 1 && !firewall.busy) {
+                // The state was read again, and the good answer does not erase the warning.
+                root.check("reread_data", firewall.zone === "public" && firewall.rules.length === 1);
+                root.check("kept_after_reread", uncertain());
+                firewall.refresh();
+                root.phase = 2;
+            } else if (root.phase === 2 && root.reads === 2 && !firewall.busy) {
+                root.check("cleared_by_a_new_request", firewall.messageKey === "" && !firewall.messageIsError);
+                firewall.run(["add-port", "81", "tcp", "public", "--runtime"], true);
+                root.phase = 3;
+            } else if (root.phase === 3 && root.reads === 3 && !firewall.busy) {
+                root.check("kept_after_a_failed_reread", uncertain());
+                firewall.refreshPrivileged();
+                root.phase = 4;
+            } else if (root.phase === 4 && !firewall.busy && ++root.quiet > 20) {
+                // A read that times out changed nothing: plain time-out and nothing to read again.
+                root.check("read_timeout", firewall.messageKey === "firewall.timeout" && root.reads === 4);
+                root.phase = 5;
+            }
+            if (root.phase === 5) {
+                console.log("REREAD " + JSON.stringify(root.failed));
+                Qt.quit();
+            }
+        }
+    }
+}
+"""
+
+    def test_a_change_that_times_out_is_read_again_and_stays_uncertain(self):
+        def qml(base):
+            helper = base / "fake_firewall.py"
+            helper.write_text(self.HELPER, encoding="utf-8")
+            return self.QML % json.dumps(str(helper))
+
+        def after(base):
+            calls = (base / "calls.log").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(calls, ["add-port 80 tcp public --runtime", "status", "status",
+                                     "add-port 81 tcp public --runtime", "status", "status-auth"])
+
+        self.run_qml(qml, "REREAD []", after=after, patches={"FirewallService.qml": [
+            ("readonly property string helper:", "property string helper:"),
+            ('deadline.interval = args.includes("--permanent") ? 170000 : privileged ? 85000 : 30000;',
+             "deadline.interval = 2000;"),
+        ]})
 
 
 class SecurityWindowSourceTests(unittest.TestCase):

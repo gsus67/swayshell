@@ -282,7 +282,9 @@ class FirewalldClient:
             else:
                 result = self.runner(argv, timeout=min(call_timeout + 1, budget))
             if result.returncode == -1:
-                raise FirewalldDBusError("timeout")
+                # A read ended by a signal simply failed; a write stays as unknown as a time-out.
+                raise FirewalldDBusError(
+                    "failed" if getattr(result, "interrupted", False) and not writing else "timeout")
             if result.returncode:
                 raise _error(result.stderr, writing=writing)
             return parse_reply(result.stdout)

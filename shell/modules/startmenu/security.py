@@ -151,20 +151,26 @@ def change(action, user, session, *, runner=None, state=None):
     try:
         result = runner(args, check=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                         stderr=subprocess.PIPE, text=True, timeout=CHANGE_TIMEOUT_SECONDS)
-        return "" if result.returncode == 0 else "security.failed"
+        # A negative status is a signal that ended the client: what it did is unknown.
+        if result.returncode >= 0:
+            return "" if result.returncode == 0 else "security.failed"
     except subprocess.TimeoutExpired:
-        # Only the client was killed: stop the unit too. The page reads the state again.
-        stop = privileged_unit.stop_argv(args)
-        try:
-            runner(stop, check=False, stdin=subprocess.DEVNULL,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                   timeout=privileged_unit.STOP_CLIENT_SECONDS)
-        except (OSError, subprocess.SubprocessError) as error:
-            # The answer stays "uncertain"; the journal keeps which unit was left and why.
-            print("Could not stop " + stop[-1] + ": " + type(error).__name__, file=sys.stderr)
-        return "security.uncertain"
+        pass
     except (OSError, subprocess.SubprocessError):
         return "security.failed"
+    # Only the client is dead: stop the unit too. The page reads the state again.
+    stop = privileged_unit.stop_argv(args)
+    # The answer stays "uncertain"; the journal keeps which unit was left and why.
+    try:
+        stopped = runner(stop, check=False, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         timeout=privileged_unit.STOP_CLIENT_SECONDS)
+    except (OSError, subprocess.SubprocessError) as error:
+        privileged_unit.report_stop_failure(stop[-1], type(error).__name__)
+    else:
+        if stopped.returncode != 0:
+            privileged_unit.report_stop_failure(stop[-1], "exit status " + str(stopped.returncode))
+    return "security.uncertain"
 
 
 def main(argv):

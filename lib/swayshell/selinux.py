@@ -154,7 +154,11 @@ ERROR_KEYS = frozenset({
     # The alerts, the fix of a suggestion and the return to enforcing.
     "selinux.alerts_missing", "selinux.alerts_unreadable", "selinux.alert_not_applicable",
     "selinux.enforcing_unchanged", "selinux.mode_failed",
+    # A command cut off before it finished: like a time-out, what it did is unknown.
+    "selinux.interrupted",
 })
+# A change that ends with one of these may have been made, or still be made.
+UNCERTAIN_KEYS = ("selinux.timeout", "selinux.interrupted")
 # What a finished change answers with (they are not errors, so error_key() never lets them through).
 APPLIED_KEYS = frozenset({
     "selinux.boolean_applied", "selinux.context_applied", "selinux.context_relabeled",
@@ -175,6 +179,7 @@ class CommandResult:
     truncated: bool = False
     timed_out: bool = False
     os_error: bool = False
+    interrupted: bool = False  # it started, but a signal or a read error cut it off
 
 
 def available(path):
@@ -245,7 +250,7 @@ def run_argv(argv, *, timeout=TIMEOUT_SECONDS, limit=OUTPUT_LIMIT, env=None, dis
             except subprocess.TimeoutExpired:
                 timed_out = True
     except OSError:
-        return CommandResult(-2, os_error=True)
+        return CommandResult(-1, interrupted=True)
     finally:
         if process.poll() is None:
             # A privileged child may refuse the signal (PermissionError) or be gone already.
@@ -257,6 +262,8 @@ def run_argv(argv, *, timeout=TIMEOUT_SECONDS, limit=OUTPUT_LIMIT, env=None, dis
             process.wait(timeout=KILL_WAIT_SECONDS)
     if timed_out or truncated:
         return CommandResult(-1, truncated=truncated, timed_out=timed_out)
+    if process.returncode < 0:  # ended by a signal: not a refusal, what it did is unknown
+        return CommandResult(-1, interrupted=True)
     return CommandResult(process.returncode, b"".join(chunks).decode("utf-8", errors="replace"))
 
 
@@ -273,7 +280,7 @@ def _output(result):
         raise SelinuxError("selinux.timeout")
     if result.truncated:
         raise SelinuxError("selinux.output_too_large")
-    if result.os_error or result.returncode != 0:
+    if result.os_error or result.interrupted or result.returncode != 0:
         raise SelinuxError("selinux.read_failed")
     return result.stdout
 
@@ -736,7 +743,8 @@ def _launch(argv, timeout, binaries, env, run, discard=False):
 
     The deadline applies to an injected `run` too; `wrapped_environment` lets `systemd-run --user`
     reach the user bus. `discard` (a relabel) drains the output without keeping or limiting it.
-    When the client had to be killed (deadline or too much output) its transient unit is stopped too.
+    When the client had to be killed (deadline, too much output or a failed read) its transient unit
+    is stopped too.
     """
     bus_env = wrapped_environment(binaries, env)
     options = {} if bus_env is None else {"env": bus_env}
@@ -745,16 +753,26 @@ def _launch(argv, timeout, binaries, env, run, discard=False):
     wrapped = wrap_privileged(argv, binaries, env, timeout=timeout)
     result = (run or run_argv)(wrapped, timeout=timeout, **options)
     stop = privileged_unit.stop_argv(wrapped)
-    if stop and (result.timed_out or result.truncated):
+    if stop and (result.timed_out or result.truncated or result.interrupted):
         stop_options = {} if bus_env is None else {"env": bus_env}
-        (run or run_argv)(stop, timeout=privileged_unit.STOP_CLIENT_SECONDS, **stop_options)
+        stopped = (run or run_argv)(stop, timeout=privileged_unit.STOP_CLIENT_SECONDS, **stop_options)
+        if stopped.timed_out:
+            privileged_unit.report_stop_failure(stop[-1], "timed out")
+        elif stopped.interrupted:
+            privileged_unit.report_stop_failure(stop[-1], "interrupted")
+        elif stopped.os_error or stopped.truncated:
+            privileged_unit.report_stop_failure(stop[-1], "could not run")
+        elif stopped.returncode != 0:
+            privileged_unit.report_stop_failure(stop[-1], "exit status " + str(stopped.returncode))
     return result
 
 
 def _step_failure(result, failed_key):
-    """"" when the command worked; `selinux.timeout` after a deadline; else `failed_key`."""
+    """"" when the command worked; one of UNCERTAIN_KEYS when it was cut off; else `failed_key`."""
     if result.timed_out:
         return "selinux.timeout"
+    if result.truncated or result.interrupted:
+        return "selinux.interrupted"
     if result.os_error or result.returncode != 0:
         return failed_key
     return ""
@@ -796,8 +814,8 @@ def set_boolean(name, value, scope, *, binaries=None, run=None, euid=None, env=N
     runs, because the running value does not tell the persistent one. `command` is the validated
     argv; what executes is that same argv wrapped by `wrap_privileged` (transport only), launched
     with `wrapped_environment` so `systemd-run --user` reaches the user bus. The deadline applies
-    to an injected `run` too. After a timeout the change may still have been applied (`selinux.timeout` carries
-    `command` and `previousValue` so the interface can say so).
+    to an injected `run` too. A command that was cut off may still have been applied: its answer
+    (one of UNCERTAIN_KEYS) carries `command` and `previousValue` so the interface can say so.
     """
     argv, previous, binaries = _boolean_plan(name, value, scope, binaries, run, euid)
     if scope == "session" and previous == value:
@@ -836,7 +854,7 @@ def _outcome(argvs, revert=None, revert_argvs=(), **extra):
 
 
 def _run_one(argv, timeout, failed_key, applied_key, outcome, binaries, run, env, discard=False):
-    """Launch one validated step and answer with its outcome (after a timeout it may have applied)."""
+    """Launch one validated step and answer with its outcome (if it was cut off it may have applied)."""
     failure = _step_failure(_launch(argv, timeout, binaries, env, run, discard), failed_key)
     if failure:
         return {"ok": False, "messageKey": failure, **outcome}
@@ -912,7 +930,7 @@ def _run_rule_steps(steps, outcome, binaries, run, env, readers, relabel_path, a
     """
     relabel = {"action": "relabel", "path": relabel_path, "scope": "recursive"}
     failure = _step_failure(_launch(steps[0], CONTEXT_TIMEOUT_SECONDS, binaries, env, run), "selinux.context_failed")
-    if failure == "selinux.timeout":
+    if failure in UNCERTAIN_KEYS:
         later = {"relabelRetry": relabel} if len(steps) > 1 else {}
         return {"ok": False, "messageKey": failure, "partial": True, "retry": again, **later, **outcome}
     if failure:

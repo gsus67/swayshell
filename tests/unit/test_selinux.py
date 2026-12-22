@@ -434,6 +434,23 @@ class RunArgvTests(unittest.TestCase):
             self.assertTrue(child.stdout.closed)
             self.assertEqual(events[1][0], "wait")
 
+    def test_a_command_ended_by_a_signal_is_cut_off_never_a_refusal(self):
+        result = se.run_argv([sys.executable, "-I", "-c", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"])
+        self.assertEqual((result.interrupted, result.os_error, result.returncode), (True, False, -1))
+        self.assertEqual(se._step_failure(result, "selinux.apply_failed"), "selinux.interrupted")
+
+    def test_an_error_while_reading_a_started_command_is_not_a_failure_to_start_it(self):
+        class Broken(se.selectors.DefaultSelector):
+            def select(self, timeout=None):
+                raise OSError(5, "I/O error")
+
+        with patch.object(se.selectors, "DefaultSelector", Broken):
+            result = se.run_argv([sys.executable, "-I", "-c", "import time; time.sleep(30)"])
+        self.assertEqual((result.interrupted, result.os_error, result.returncode), (True, False, -1))
+        # For a read it is still a failed read.
+        with self.assertRaisesRegex(se.SelinuxError, "selinux.read_failed"):
+            se._output(result)
+
     def test_output_over_the_limit_is_cut_off_and_flagged(self):
         code = "import sys; sys.stdout.write('x' * 2000000)"
         result = se.run_argv([sys.executable, "-I", "-c", code], limit=1000)
@@ -632,7 +649,8 @@ class BridgeTests(unittest.TestCase):
                 "selinux.preflight.conflict", "selinux.preflight.nested_mount",
                 "selinux.preflight.rule_missing", "selinux.preflight.disabled",
                 "selinux.preflight.read_failed", "selinux.alerts_missing", "selinux.alerts_unreadable",
-                "selinux.alert_not_applicable", "selinux.enforcing_unchanged", "selinux.mode_failed"}
+                "selinux.alert_not_applicable", "selinux.enforcing_unchanged", "selinux.mode_failed",
+                "selinux.interrupted"}
         self.assertEqual(set(se.ERROR_KEYS), keys)
         self.assertEqual({key for key in keys if key.startswith("selinux.preflight.")},
                          set(preflight.PREFLIGHT_KEYS))
@@ -957,6 +975,23 @@ class BooleanBackendTests(unittest.TestCase):
                  for language in ("es", "en")}
         self.assertIn("pudo aplicarse", texts["es"])
         self.assertIn("may have been applied", texts["en"])
+
+    def test_a_change_whose_output_was_cut_off_is_uncertain_never_a_plain_failure(self):
+        # The client is killed and the unit stopped: the change may already have been made.
+        for flag in ("truncated", "interrupted"):
+            cut = done(returncode=-1, **{flag: True})
+            for scope in ("session", "permanent"):
+                run = counted({BINARIES["getsebool"]: done(GETSEBOOL_NORMAL), PKEXEC: cut})
+                with self.subTest(flag=flag, scope=scope):
+                    result = se.set_boolean("virt_use_usb", "off", scope, binaries=WRITE_BINARIES, run=run, **USER)
+                    self.assertEqual((result["ok"], result["messageKey"], result["previousValue"]),
+                                     (False, "selinux.interrupted", "on"))
+        self.assertEqual(se.error_key("selinux.interrupted"), "selinux.interrupted")
+        for language, words in (("es", ("Resultado incierto", "pudo aplicarse")),
+                                ("en", ("Uncertain result", "may have been applied"))):
+            text = json.loads((ROOT / f"i18n/{language}.json").read_text())["selinux.interrupted"]
+            for word in words:
+                self.assertIn(word, text)
 
     def test_a_session_boolean_that_already_has_the_value_is_not_changed(self):
         for name, value, current in (("virt_use_usb", "on", "on"), ("abrt_anon_write", "off", "off")):
@@ -1823,6 +1858,15 @@ class ContextBackendTests(unittest.TestCase):
         self.assertEqual((result["ok"], result["messageKey"], result["partial"]), (False, "selinux.timeout", True))
         self.assertEqual(result["retry"]["relabelPath"], None)
         self.assertNotIn("relabelRetry", result)
+
+    def test_a_rule_whose_output_was_cut_off_is_partial_like_a_timeout(self):
+        run = ScriptedRun(writes=[done("", returncode=-1, truncated=True), done("")])
+        result, run = self.plan(se.set_context, PATTERN, HTTPD, BASE, run=run)
+        self.assertEqual((result["ok"], result["messageKey"], result["partial"]),
+                         (False, "selinux.interrupted", True))
+        self.assertEqual(result["retry"]["action"], "set-context")
+        self.assertEqual(result["relabelRetry"], {"action": "relabel", "path": BASE, "scope": "recursive"})
+        self.assertEqual(len(run.privileged()), 1)
 
     def test_a_timed_out_rule_is_refused_when_repeated_if_it_did_apply(self):
         # The retry goes through the whole preflight again: once the rule exists it is a conflict.
