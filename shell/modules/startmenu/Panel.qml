@@ -44,7 +44,13 @@ FocusScope {
         .filter(entry => entry && !apps.pinnedIds.includes(entry.id)).concat(applicationRows.filter(entry =>
             !apps.recentIds.includes(entry.id) && !apps.pinnedIds.includes(entry.id))).slice(0, 6)
     // The palette only exists in Crystal, so another theme falls back to the normal menu; the search field keeps focus.
-    onHomeStyleChanged: { if (homeStyle !== "crystal") searchPalette = false; Qt.callLater(() => search.forceActiveFocus()); }
+    onHomeStyleChanged: { if (homeStyle !== "crystal") searchPalette = false; searchFocusLater.start(); }
+    // A Timer child instead of a deferred call: it is dropped with the menu.
+    Timer {
+        id: searchFocusLater
+        interval: 0
+        onTriggered: search.forceActiveFocus()
+    }
 
     readonly property var power: services?.power
     readonly property var appearance: services?.appearance
@@ -1840,6 +1846,13 @@ FocusScope {
         }
     }
 
+    // Reads the page now open once the previous read is over.
+    Timer {
+        id: defaultsLater
+        interval: 0
+        onTriggered: if (panel.page in panel.defaultPages) panel.loadDefaults(panel.page, "")
+    }
+
     ScriptProcess {
         id: defaultsRunner
         property string target: ""
@@ -1847,7 +1860,7 @@ FocusScope {
         onExited: code => {
             if (panel.page !== target) {
                 if (panel.page in panel.defaultPages)
-                    Qt.callLater(() => { if (panel.page in panel.defaultPages) panel.loadDefaults(panel.page, ""); });
+                    defaultsLater.start();
                 return;
             }
             if (code === 0) {

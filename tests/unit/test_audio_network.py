@@ -353,7 +353,7 @@ class AudioBindingTests(unittest.TestCase):
                 const service = {Pipewire: pipewire, PwNodeType: nodeTypes, Levels: levels,
                                  Icons: {glyph: name => name}, PackagedIcons,
                                  Quickshell: iconQuickshell, deferred,
-                                 Qt: {callLater: call => deferred.push(call)},
+                                 portsLater: {start: () => deferred.push(service.nextPorts)},
                                  portReader: {running: false, arguments: [], text: ''},
                                  awaitTimer: {running: false, restart() { this.running = true; },
                                               stop() { this.running = false; }}};

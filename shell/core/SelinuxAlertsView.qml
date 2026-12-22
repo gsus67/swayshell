@@ -92,9 +92,16 @@ Item {
     implicitWidth: 720
     implicitHeight: content.implicitHeight + 2 * Theme.spacing
 
+    // A Timer child instead of a deferred call: it is dropped with the view.
+    Timer {
+        id: restoreFocusLater
+        interval: 0
+        onTriggered: view.restoreLostFocus()
+    }
+
     onVisibleChanged: if (!visible) cancelConfirmation()
-    onLoadingChanged: Qt.callLater(view.restoreLostFocus)
-    onStatusChanged: Qt.callLater(view.restoreLostFocus)
+    onLoadingChanged: restoreFocusLater.start()
+    onStatusChanged: restoreFocusLater.start()
 
     Keys.forwardTo: confirming ? [confirmationCard.focusedButton] : []
     Keys.onEscapePressed: event => {
@@ -121,7 +128,7 @@ Item {
         ignoreUnknownSignals: true
 
         function onRunningChanged(): void {
-            Qt.callLater(view.restoreLostFocus);
+            restoreFocusLater.start();
         }
     }
 

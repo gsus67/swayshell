@@ -10,6 +10,7 @@ Scope {
     property bool preferencesEnabled: false
     property var preferences: ({pinned: [], recent: []})
     property var preferenceQueue: []
+    property var duePreferences: []
     property var launchingEntry: null
     property var launchingOrigin: null
     readonly property var pinnedIds: preferences.pinned ?? []
@@ -38,6 +39,17 @@ Scope {
         if (preferencesEnabled) preference(open ? "expand" : "collapse", "");
     }
 
+    // Deferred until the runner has finished. A Timer child is dropped with the service.
+    Timer {
+        id: preferenceLater
+        interval: 0
+        onTriggered: {
+            const due = apps.duePreferences;
+            apps.duePreferences = [];
+            for (const item of due) apps.preference(item.action, item.id);
+        }
+    }
+
     ScriptProcess {
         id: preferenceRunner
         script: "modules/startmenu/preferences.py"
@@ -60,7 +72,8 @@ Scope {
             if (apps.preferenceQueue.length) {
                 const next = apps.preferenceQueue[0];
                 apps.preferenceQueue = apps.preferenceQueue.slice(1);
-                Qt.callLater(() => apps.preference(next.action, next.id));
+                apps.duePreferences = apps.duePreferences.concat([next]);
+                preferenceLater.start();
             }
         }
     }

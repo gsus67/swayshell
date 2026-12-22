@@ -83,10 +83,11 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
                 backlight.write_text(script)
                 backlight.chmod(0o700)
             # A Timer added to the panel, whatever its interval, would fire during the waits of the probes
-            # below: every interval outside Backlight.qml (shortened separately) becomes 100 ms.
+            # below: every interval outside Backlight.qml (shortened separately) becomes 100 ms. A zero
+            # one is a deferred call started by a signal, not a schedule.
             for name in ("QuickSettings.qml", "Panel.qml", "Widget.qml", "GammaProbe.qml"):
                 source = mod / name
-                source.write_text(re.sub(r"interval:\s*\d+", "interval: 100", source.read_text()))
+                source.write_text(re.sub(r"interval:\s*[1-9]\d*", "interval: 100", source.read_text()))
             component = mod / "Backlight.qml"
             component.write_text(component.read_text()
                                  .replace('"/usr/bin/brightnessctl"', json.dumps(str(backlight)))
@@ -126,9 +127,11 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
     def test_the_panel_declares_no_timer_that_could_start_the_gamma_check(self):
         # Only the brightness reader polls; a Timer elsewhere would reach refresh() on a schedule.
         timer = re.compile(r"\b(?:Timer|SystemClock)\s*\{")
+        # A deferred call (no delay, started by a signal) is not a schedule.
+        deferred = re.compile(r"\bTimer\s*\{\s*(?:id: \w+\s+)?interval: 0\s+onTriggered:")
         for path in sorted(MODULE.glob("*.qml")):
             with self.subTest(file=path.name):
-                found = bool(timer.search(path.read_text(encoding="utf-8")))
+                found = bool(timer.search(deferred.sub("", path.read_text(encoding="utf-8"))))
                 self.assertEqual(found, path.name == "Backlight.qml")
 
     def test_a_late_close_of_the_outgoing_panel_and_a_missing_guard_are_fixed_in_the_source(self):
@@ -1759,6 +1762,8 @@ ShellRoot {
                     }
                 } else if (root.minimal ? root.verifyMinimal() : root.verifyFull()) {
                     unloading = bar.item.quickSettings;
+                    if (!root.minimal)
+                        root.rebuildFocusedRows();
                     panel.active = false;
                     bar.active = false;
                 }
@@ -1768,6 +1773,20 @@ ShellRoot {
                 return;
             }
             running = true;
+        }
+    }
+
+    // Both lists rebuild while one of their rows has the focus, and the panel closes in the same turn:
+    // what was deferred until the new rows exist must go away with it (issue #267; a TypeError or a
+    // ReferenceError in the output fails the run).
+    function rebuildFocusedRows() {
+        for (const [list, name, model, key] of [["wifiList", "wifiNetwork", network, "networks"],
+                ["bluetoothList", "bluetoothDevice", bluetooth, "devices"]]) {
+            const rows = findAll(find(panel.item, list), name);
+            const last = rows[rows.length - 1];
+            last.forceActiveFocus();
+            require(last.activeFocus, "la fila no toma el foco antes de cerrar: " + list);
+            model[key] = model[key].slice(0, -1);
         }
     }
 

@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Cerrar un panel con una acción pendiente ya no da errores (#267).** Lo que un panel, una
+  ventana o un servicio dejaba para justo después (devolver el foco a una fila, releer un
+  dato o aplicar un cambio) se descarta si el objeto se cierra antes, en vez de fallar con
+  un `TypeError`.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

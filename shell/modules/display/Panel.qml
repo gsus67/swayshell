@@ -122,6 +122,13 @@ Item {
         }
     }
 
+    // Un disparo que relee al terminar la lectura en curso; muere con el panel.
+    Timer {
+        id: recheckLater
+        interval: 0
+        onTriggered: panel.refresh()
+    }
+
     ScriptProcess {
         id: probe
         script: "modules/display/display_cli.py"
@@ -141,7 +148,7 @@ Item {
             }
             if (panel.recheck) {
                 panel.recheck = false;
-                Qt.callLater(panel.refresh);
+                recheckLater.start();
                 return;
             }
             panel.stale = false;

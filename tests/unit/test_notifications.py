@@ -32,7 +32,7 @@ class NotificationTests(unittest.TestCase):
     def test_notifications_are_tracked_and_bounded(self):
         for fragment in ("NotificationServer {", "notification.tracked = true",
                          "server.trackedNotifications.values", "maximumVisible: 5",
-                         "Qt.callLater(service.enforceLimit)", "notification.dismiss()",
+                         "limitLater.start()", "onTriggered: service.enforceLimit()", "notification.dismiss()",
                          "function isCritical(notification)",
                          "Math.max(0, maximumVisible - (notifications.length - normal.length))",
                          "normal.slice(Math.max(0, normal.length - room))",
@@ -174,7 +174,8 @@ class NotificationTests(unittest.TestCase):
         self.assertIn(".filter(notification => !service.silenced || service.isCritical(notification))",
                       self.service)
         self.assertIn("service.remember(notification);", self.service)
-        self.assertNotRegex(self.service, r"callLater\([^)]*remember")
+        # A deferred or timed remember() would merge a burst into one history entry.
+        self.assertNotRegex(self.service, r"callLater\([^)]*remember|onTriggered:\s*service\.remember")
 
     def test_history_view_is_plain_text_and_translated(self):
         view = (ROOT / "shell/modules/clock/ElevenNotifications.qml").read_text()

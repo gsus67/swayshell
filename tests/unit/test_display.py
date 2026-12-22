@@ -272,9 +272,11 @@ class ManifestTests(unittest.TestCase):
         self.assertRegex(panel, r'panel\.keyboard = result\.keyboard;\s*panel\.readError = "";')
         self.assertIn("Component.onCompleted: refresh()", panel)
         self.assertRegex(panel, r"DisplayEvents \{\s*onChanged: panel\.refresh\(\)")
-        # El único temporizador del panel es la cuenta atrás de la reversión.
-        self.assertEqual(re.findall(r"Timer \{\s*id: (\w+)", panel), ["revertCountdown"])
-        self.assertEqual(panel.count("Timer {"), 1)
+        # El único temporizador que espera es la cuenta atrás de la reversión; el otro es un disparo
+        # sin demora, para releer al acabar la lectura en curso.
+        self.assertEqual(re.findall(r"Timer \{\s*id: (\w+)", panel), ["revertCountdown", "recheckLater"])
+        self.assertEqual(panel.count("Timer {"), 2)
+        self.assertRegex(panel, r"id: recheckLater\s+interval: 0\s+onTriggered: panel\.refresh\(\)\s+\}")
         for forbidden in ("Timer", "ScriptProcess"):
             self.assertNotIn(forbidden, widget)
         self.assertNotIn("Timer", events)

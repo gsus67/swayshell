@@ -160,8 +160,8 @@ class PolkitSecurityTests(unittest.TestCase):
         self.assertIn("agent.blocked = message.blocked", entry)
         self.assertIn("agent.blocked = true", entry)
         self.assertIn("ExecStartPre=/usr/bin/rm -f -- %t/swayshell-polkit.sock", agent_unit)
-        self.assertIn("onVisibleChanged: if (visible) Qt.callLater", source(WINDOW))
-        self.assertIn("onVisibleChanged: if (visible) Qt.callLater", source(PROMPT))
+        for path in (WINDOW, PROMPT):
+            self.assertIn("onVisibleChanged: if (visible) focusLater.start()", source(path))
 
 
 class PolkitChannelTests(unittest.TestCase):

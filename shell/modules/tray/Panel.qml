@@ -30,8 +30,12 @@ Item {
     implicitHeight: Math.min(Theme.quickSettingsMaxHeight, contents.implicitHeight + 2 * Theme.spacing)
 
     // Switching views and rebuilding the grid destroy or hide the focused control.
-    onDepthChanged: Qt.callLater(panel.restoreFocus)
-    onItemsChanged: Qt.callLater(panel.restoreFocus)
+    property Timer restoreFocusLater: Timer {
+        interval: 0
+        onTriggered: panel.restoreFocus()
+    }
+    onDepthChanged: restoreFocusLater.start()
+    onItemsChanged: restoreFocusLater.start()
     Component.onDestruction: {
         panel.closing = true;
         panel.tray?.closeMenu();
@@ -47,7 +51,7 @@ Item {
             if (ancestor === panel)
                 return;
         }
-        Qt.callLater(panel.restoreFocus);
+        restoreFocusLater.start();
     }
 
     Keys.onPressed: event => {
@@ -282,7 +286,12 @@ Item {
                     spacing: Theme.barControlSpacing
 
                     Repeater {
+                        id: overflowModules
                         model: panel.overflow
+                        property Timer focusLater: Timer {
+                            interval: 0
+                            onTriggered: panel.focusFirstModule()
+                        }
 
                         ModuleHost {
                             id: host
@@ -292,7 +301,7 @@ Item {
                             screen: panel.screen
                             services: panel.services
                             width: Math.min(implicitWidth, moduleFlow.width)
-                            onWantedChanged: Qt.callLater(panel.focusFirstModule)
+                            onWantedChanged: overflowModules.focusLater.start()
                             onPanelRequested: panel.openOverflow(host.entry.id)
                         }
                     }

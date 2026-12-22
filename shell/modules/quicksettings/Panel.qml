@@ -372,17 +372,23 @@ Item {
                             // A scan that changes some signal assigns the whole list again and the rows are
                             // rebuilt: the row with the focus is put back on the same network.
                             property string focusedSsid: ""
+                            // Deferred until the new rows exist. The Repeater owns the Timer, so
+                            // closing the panel drops the call.
+                            property Timer settleLater: Timer {
+                                interval: 0
+                                onTriggered: {
+                                    const lost = wifiRepeater.focusedSsid !== "";
+                                    wifiRepeater.focusedSsid = "";
+                                    panel.settleListFocus(wifiRepeater, wifiRows, lost, Qt.OtherFocusReason);
+                                }
+                            }
 
                             model: wifiList.visibleNetworks
                             onItemRemoved: (index, item) => {
                                 if (item.activeFocus) {
                                     focusedSsid = item.modelData.ssid;
                                     // Still set once the new rows exist: that network is not in the list any more.
-                                    Qt.callLater(() => {
-                                        const lost = wifiRepeater.focusedSsid !== "";
-                                        wifiRepeater.focusedSsid = "";
-                                        panel.settleListFocus(wifiRepeater, wifiRows, lost, Qt.OtherFocusReason);
-                                    });
+                                    settleLater.start();
                                 }
                             }
                             onItemAdded: (index, item) => {
@@ -501,17 +507,21 @@ Item {
 
                             // Same as the Wi-Fi rows: a refresh that changes a device rebuilds them.
                             property string focusedAddress: ""
+                            property Timer settleLater: Timer {
+                                interval: 0
+                                onTriggered: {
+                                    const lost = bluetoothRepeater.focusedAddress !== "";
+                                    bluetoothRepeater.focusedAddress = "";
+                                    panel.settleListFocus(bluetoothRepeater, bluetoothRows, lost, Qt.OtherFocusReason);
+                                }
+                            }
 
                             model: bluetoothList.shown ? (panel.bluetooth?.devices ?? []) : []
                             onItemRemoved: (index, item) => {
                                 if (item.activeFocus) {
                                     focusedAddress = item.modelData.address;
                                     // Still set once the new rows exist: that device is not in the list any more.
-                                    Qt.callLater(() => {
-                                        const lost = bluetoothRepeater.focusedAddress !== "";
-                                        bluetoothRepeater.focusedAddress = "";
-                                        panel.settleListFocus(bluetoothRepeater, bluetoothRows, lost, Qt.OtherFocusReason);
-                                    });
+                                    settleLater.start();
                                 }
                             }
                             onItemAdded: (index, item) => {
