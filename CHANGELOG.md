@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El bootstrap ya no ignora `--release` ni las opciones de firma sobre una copia Git
+  (#250).** Si `~/.local/share/swayshell-src` contiene `.git`, `--release` (o la variable
+  `SWAYSHELL_RELEASE`), `--require-signature` y `--allow-unsigned` se rechazan con un
+  mensaje en español o inglés, sin ejecutar Git ni el instalador; antes se ignoraban y
+  `main` avanzaba. La [guía de instalación](docs/INSTALACION.md) explica cómo pasar de una
+  copia Git a un release anterior.
 - **Seguridad: accesibilidad y pulido de las ventanas de SELinux y cortafuegos (refs #150).**
   Las opciones elegidas, los botones repetidos, los campos no válidos (que ahora explican el
   motivo) y los grupos de opciones tienen nombre o estado accesible, y los títulos son
