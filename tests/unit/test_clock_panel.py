@@ -2,7 +2,7 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -10,6 +10,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "shell/modules/clock"
 QS = shutil.which("quickshell") or shutil.which("qs")
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import run_in_group
 
 
 class ClockPanelTests(unittest.TestCase):
@@ -43,9 +45,9 @@ class ClockPanelTests(unittest.TestCase):
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell, fixed local test fixture
+            result = run_in_group(
                 [QS, "-p", str(shell), "--no-color"], env=env,
-                capture_output=True, text=True, timeout=30,
+                timeout=30,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)

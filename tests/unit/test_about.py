@@ -6,6 +6,7 @@ import re
 import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -15,6 +16,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 ABOUT = ROOT / "shell" / "modules" / "about"
 QS = shutil.which("quickshell") or shutil.which("qs")
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import run_in_group
 
 
 def _keys(path: Path) -> set[str]:
@@ -121,9 +124,9 @@ class AboutUiTests(unittest.TestCase):
         environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                        "XDG_RUNTIME_DIR": str(root), "XDG_CONFIG_HOME": str(config), "XDG_CACHE_HOME": str(root)}
         environment.pop("WAYLAND_DISPLAY", None)
-        result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+        result = run_in_group(
             [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
-            capture_output=True, text=True, timeout=10,
+            timeout=10,
         )
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)

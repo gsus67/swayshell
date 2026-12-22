@@ -4,12 +4,15 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import run_in_group
 
 
 def probe_host():
@@ -152,9 +155,9 @@ ShellRoot {
                    "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
                    "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+            result = run_in_group(
                 [QS, "-p", str(shell / "shell.qml"), "--no-color"],
-                env=env, capture_output=True, text=True, timeout=15,
+                env=env, timeout=15,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -308,9 +311,9 @@ ShellRoot {
                    "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
                    "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+            result = run_in_group(
                 [QS, "-p", str(shell / "shell.qml"), "--no-color"],
-                env=env, capture_output=True, text=True, timeout=15,
+                env=env, timeout=15,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -497,9 +500,9 @@ ShellRoot {
                    "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
                    "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+            result = run_in_group(
                 [QS, "-p", str(shell / "shell.qml"), "--no-color"],
-                env=env, capture_output=True, text=True, timeout=25,
+                env=env, timeout=25,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -661,9 +664,9 @@ ShellRoot {
                    "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
             try:
-                result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+                result = run_in_group(
                     [QS, "-p", str(shell / "shell.qml"), "--no-color"],
-                    env=env, capture_output=True, text=True, timeout=20,
+                    env=env, timeout=20,
                 )
             except subprocess.TimeoutExpired as error:
                 self.fail(f"Panel probe timed out\n{error.stdout!r}\n{error.stderr!r}")
@@ -886,9 +889,9 @@ ShellRoot {{
                    "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
                    "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+            result = run_in_group(
                 [QS, "-p", str(shell / "shell.qml"), "--no-color", "--verbose"],
-                env=env, capture_output=True, text=True, timeout=12,
+                env=env, timeout=12,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)

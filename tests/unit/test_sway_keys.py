@@ -39,7 +39,7 @@ class SwayKeysTests(unittest.TestCase):
         # on the marker the tests watch.
         return subprocess.run(  # noqa: S603 - repository helper with a test action
             [str(HELPER), action], env=self.env, cwd=str(self.home),
-            capture_output=True, text=True, check=False)
+            capture_output=True, text=True, check=False, timeout=60)
 
     def captures(self):
         return list((self.home / "Pictures/Screenshots").glob("swayshell-*.png"))

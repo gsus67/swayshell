@@ -2,7 +2,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -15,6 +14,8 @@ sys.path.insert(0, str(ROOT / "lib"))
 from swayshell.config import validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import run_in_group
 
 
 class TrayTests(unittest.TestCase):
@@ -69,8 +70,8 @@ class TrayTests(unittest.TestCase):
                    "DBUS_SESSION_BUS_ADDRESS": "unix:path=" + str(root / "no-bus")}
             for name in ("WAYLAND_DISPLAY", "SWAYSOCK", "I3SOCK"):
                 env.pop(name, None)
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell, fixed local test fixture
-                [QS, "-p", str(shell), "--no-color"], env=env, capture_output=True, text=True, timeout=20,
+            result = run_in_group(
+                [QS, "-p", str(shell), "--no-color"], env=env, timeout=20,
             )
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)

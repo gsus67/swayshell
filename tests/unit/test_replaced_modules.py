@@ -3,11 +3,14 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import run_in_group  # noqa: E402
+
 QS = shutil.which("quickshell") or shutil.which("qs")
 
 # A stand-in for the quick settings button: it declares what it replaces, as the real widget does.
@@ -186,10 +189,7 @@ ShellRoot {
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, local fixed QML only
-                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
-                text=True, capture_output=True, timeout=20,
-            )
+            result = run_in_group([QS, "-p", str(root / "shell.qml"), "--no-color"], env=env, timeout=20)
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
         for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign"):

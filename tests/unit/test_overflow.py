@@ -7,6 +7,7 @@ from pathlib import Path
 import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -21,6 +22,8 @@ validate_config = CLI["validate_config"]
 from swayshell.config import remove_module_references  # noqa: E402 - the CLI run puts lib on sys.path
 from swayshell.manifest import discover  # noqa: E402
 from swayshell.resolve import resolve  # noqa: E402
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import run_in_group  # noqa: E402
 
 
 def defaults():
@@ -143,8 +146,8 @@ class OverflowShellTests(unittest.TestCase):
                    "DBUS_SESSION_BUS_ADDRESS": "unix:path=" + str(root / "no-bus")}
             for name in ("WAYLAND_DISPLAY", "SWAYSOCK", "I3SOCK"):
                 env.pop(name, None)
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell, fixed local test fixture
-                [QS, "-p", str(shell), "--no-color"], env=env, capture_output=True, text=True, timeout=20,
+            result = run_in_group(
+                [QS, "-p", str(shell), "--no-color"], env=env, timeout=20,
             )
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)

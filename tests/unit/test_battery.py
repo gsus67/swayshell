@@ -20,10 +20,12 @@ BATTERY_DIR = ROOT / "shell/modules/battery"
 NODE = shutil.which("node")
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
+sys.path.insert(0, str(ROOT))
 
 from swayshell.config import ConfigError, validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
+from tests.unit.probe_process import run_in_group
 
 
 CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
@@ -271,9 +273,9 @@ class BatteryModuleTests(unittest.TestCase):
                 "XDG_CONFIG_HOME": directory,
             }
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local test QML
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"],
-                env=env, text=True, capture_output=True, timeout=15,
+                env=env, timeout=15,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)

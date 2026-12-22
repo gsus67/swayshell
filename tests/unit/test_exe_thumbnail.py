@@ -547,10 +547,10 @@ class ExeThumbnailTests(unittest.TestCase):
         for lang, message in (("es", "No se encontraron archivos .exe."), ("en", "No .exe files were found.")):
             (settings / "config.json").write_text(f'{{"lang": "{lang}"}}')
             result = subprocess.run([*command, "exe-icons"], cwd=empty, env=environment,  # noqa: S603 - current interpreter and repository CLI
-                                    capture_output=True, text=True, check=False)
+                                    capture_output=True, text=True, check=False, timeout=60)
             self.assertEqual((result.returncode, result.stdout.strip()), (0, message), result.stderr)
         missing = subprocess.run([*command, "exe-icons", str(empty / "no")], env=environment,  # noqa: S603 - repository CLI, test-owned path
-                                 capture_output=True, text=True, check=False)
+                                 capture_output=True, text=True, check=False, timeout=60)
         self.assertEqual(missing.returncode, 1)
         self.assertIn("folder", missing.stderr)
         self.assertFalse((self.root / "cache/thumbnails").exists())

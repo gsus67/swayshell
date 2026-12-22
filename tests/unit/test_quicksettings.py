@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,6 +19,8 @@ sys.path.insert(0, str(ROOT / "lib"))
 from swayshell.config import validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import run_in_group
 
 
 class QuickSettingsTests(unittest.TestCase):
@@ -100,9 +101,9 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell, fixed local test fixture
+            result = run_in_group(
                 [QS, "-p", str(shell), "--no-color"], env=env,
-                capture_output=True, text=True, timeout=20,
+                timeout=20,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -185,9 +186,9 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell, fixed local test fixture
+            result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
-                capture_output=True, text=True, timeout=12,
+                timeout=12,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)

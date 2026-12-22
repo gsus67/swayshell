@@ -40,6 +40,8 @@ class CliReportTests(unittest.TestCase):
         with ExitStack() as stack:
             stack.enter_context(patch.dict(os.environ, {**self.env, **(env or {})}, clear=True))
             stack.enter_context(patch("sys.argv", ["swayshellctl", *args]))
+            # A closed stdin: a command that starts asking must fail here, not wait at the terminal.
+            stack.enter_context(patch("sys.stdin", StringIO()))
             stack.enter_context(patch.dict(GLOBALS, patched))
             runner = stack.enter_context(patch("subprocess.run", **extra))
             if which:

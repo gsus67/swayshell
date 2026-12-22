@@ -3,12 +3,14 @@
 import os
 from pathlib import Path
 import shutil
-import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell")
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import run_in_group
 
 
 class CrystalLayoutTests(unittest.TestCase):
@@ -33,9 +35,9 @@ class CrystalLayoutTests(unittest.TestCase):
                    "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": str(root / "config"),
                    "XDG_STATE_HOME": str(root / "state"), "XDG_DATA_HOME": str(root / "data")}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, local probe written here
+            result = run_in_group(
                 [QS, "-p", str(session / "shell.qml"), "--no-color"],
-                capture_output=True, text=True, timeout=15, env=env)
+                timeout=15, env=env)
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
             self.assertIn("CRYSTAL_OK", output)

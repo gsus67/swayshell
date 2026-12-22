@@ -443,7 +443,7 @@ class ShippedUnitTests(unittest.TestCase):
 
         def git(*args):
             return subprocess.run(  # noqa: S603 - absolute Git, fixed arguments on this checkout
-                ["/usr/bin/git", "-C", str(ROOT), *args], capture_output=True, check=False)
+                ["/usr/bin/git", "-C", str(ROOT), *args], capture_output=True, check=False, timeout=60)
 
         for name in units.UNITS:
             # A shallow clone only sees part of the history; what it sees must still be listed.

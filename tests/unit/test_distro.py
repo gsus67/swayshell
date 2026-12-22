@@ -45,7 +45,7 @@ class DistributionTests(unittest.TestCase):
                 "sys.exit(1 if 'maintenance' in sys.modules else 0)\n")
         result = subprocess.run(  # noqa: S603 - fixed interpreter running a fixed script
             [sys.executable, "-I", "-B", "-c", code, str(ROOT / "shell/modules/about/system_details.py")],
-            capture_output=True, check=False, text=True)
+            capture_output=True, check=False, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
 
 
