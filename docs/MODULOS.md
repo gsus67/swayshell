@@ -660,16 +660,16 @@ de rango dejan el módulo afectado con error. Después de editar, ejecuta
   Comprueba una vez que el ejecutable existe. Un fallo, un tiempo de espera agotado o una salida
   inválida retrasa el siguiente intento 30, 60, 120, 240 y como máximo 300
   segundos; un éxito reinicia ese backoff. No registra un WARN por muestra.
-  Consultar NVIDIA puede despertar una dGPU. Se aplica un mínimo global de
-  5 segundos entre lanzamientos, incluso con sysfs disponible y ajustes de
-  1–4 segundos; sysfs conserva el intervalo configurado. Las consultas salen
-  con el muestreo, en el primer tic en que ya ha pasado entero el mínimo
-  (5 segundos, o el intervalo configurado si es mayor): con tics puntuales, con
-  2 o 3 segundos se separan 6, y con 4 segundos, 8; si el tic llega algo antes,
-  la consulta espera al siguiente. El tiempo se mide con un reloj monótono, así
-  que atrasar el reloj del sistema no alarga la espera; el tiempo suspendido no
-  cuenta. Esta es la política
-  mínima de consumo, independiente de la visibilidad del widget o panel.
+  Consultar NVIDIA puede despertar una dGPU. Se aplica un mínimo global de 5
+  segundos entre lanzamientos, incluso con sysfs disponible y ajustes de 1–4
+  segundos; sysfs conserva el intervalo configurado. Las consultas salen con
+  el muestreo, en el primer tic en que ya ha pasado entero el mínimo (5
+  segundos, o el intervalo configurado si es mayor): con tics puntuales, con 2
+  o 3 segundos se separan 6, y con 4 segundos, 8; si el tic llega algo antes,
+  la consulta espera al siguiente. El tiempo se mide con un reloj monótono,
+  así que atrasar el reloj del sistema no alarga la espera; el tiempo
+  suspendido no cuenta. Esta es la política mínima de consumo, independiente
+  de la visibilidad del widget o panel.
   El servicio solo existe mientras el módulo GPU está habilitado.
   Si NVIDIA no da lecturas válidas, busca `gpu_busy_percent` bajo
   `/sys/class/drm/cardN/device` (AMD/Intel cuando el controlador lo expone).
@@ -706,8 +706,9 @@ herramienta o hardware. Las configuraciones que habilitan explícitamente
 `power` conservan el widget. El [menú de inicio](STARTMENU.md) carga también
 el servicio de energía para la categoría Sistema.
 
-Las esperas de reintento de Bluetooth y luz nocturna no avanzan mientras el
-equipo está suspendido: al reanudar se cumple lo que quedaba.
+Las esperas de reintento de Bluetooth, luz nocturna, brillo y perfiles de
+energía no avanzan mientras el equipo está suspendido: al reanudar se cumple lo
+que quedaba.
 
 ```sh
 bin/swayshellctl enable battery brightness bluetooth nightlight power
