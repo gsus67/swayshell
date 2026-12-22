@@ -914,9 +914,13 @@ SVG; los PNG admiten hasta 512 × 512 píxeles. Un ICO admite hasta 32 imágenes
 misma imagen. Un PNG o un ICO cortado o dañado se rechaza, y también, estrictamente
 según la especificación aunque Qt tolere algunos de estos casos, un PNG con un
 nombre de bloque no válido, con un bloque obligatorio desconocido o una segunda
-cabecera, con una paleta vacía o de más de 256 colores, o con la paleta o los datos
-repetidos, partidos o fuera de orden. Tampoco es un icono un PNG RGB de 16 bits con
-transparencia (`tRNS`) utilizable, porque Qt 6.12 lo dibuja corrupto.
+cabecera, con una paleta vacía, de más de 256 colores o con más colores de los que
+permite su profundidad de bits, con índices fuera de la paleta, con datos de imagen
+sobrantes, o con la paleta o los datos repetidos, partidos o fuera de orden.
+Tampoco es un icono un PNG RGB de 16 bits con transparencia (`tRNS`) utilizable,
+porque Qt 6.12 lo dibuja corrupto. Para saber el tono de un PNG de 16 bits, el
+color y el alfa se redondean a 8 bits como los reduce Qt: un alfa de 128 o menos
+no se ve.
 
 Los SVG, también los empaquetados, se validan con una lista blanca: lo que no
 figura en ella se rechaza. Además deben ser XML bien formado para un lector con

@@ -31,9 +31,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ICO con más de 32 imágenes o cuyas entradas sumen más de 524 288 píxeles, para que un
   archivo pequeño no multiplique el trabajo repitiendo una imagen. Además se rechaza,
   estrictamente según la especificación aunque Qt tolere algunos de estos casos, un PNG con
-  la paleta repetida, vacía, de más de 256 colores o detrás de los datos, con los datos
+  la paleta repetida, vacía, de más de 256 colores, con más colores de los que permite su
+  profundidad de bits o detrás de los datos, con datos de imagen sobrantes, con los datos
   partidos por otro bloque, con un bloque obligatorio desconocido o repetido o con un nombre
-  de bloque no válido. Una transparencia (`tRNS`) que Qt ignora tampoco cambia el tono. Al
+  de bloque no válido. También se rechaza, aunque es válido, un PNG RGB de 16 bits con
+  transparencia (`tRNS`) utilizable, porque Qt 6.12 lo dibuja corrupto. Una transparencia
+  que Qt ignora tampoco cambia el tono, y en un PNG de 16 bits el color y el alfa se
+  clasifican redondeados a 8 bits como los reduce Qt: un alfa de 128 o menos no se ve. Al
   clasificar el color no se vuelven a comprobar los índices de la paleta.
 
 - **Pruebas: ya no esperan Enter ni leen del terminal (refs #211, #234).** La ejecución de

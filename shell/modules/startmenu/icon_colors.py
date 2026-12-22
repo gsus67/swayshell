@@ -73,6 +73,8 @@ def _samples(row, depth):
 def _png_row_pixels(row, width, depth, kind, palette, transparent):
     values = _samples(row, depth)
     scale = (1 << depth) - 1
+    # Color and alpha are seen in 8 bits, rounded as Qt does: a 16-bit alpha of 128 or less is nothing.
+    half = scale // 2
     for _ in range(width):
         sample = tuple(next(values) for _ in range(PNG_CHANNELS[kind]))
         if kind == 3:
@@ -80,13 +82,10 @@ def _png_row_pixels(row, width, depth, kind, palette, transparent):
             if index >= len(transparent) or transparent[index]:
                 yield palette[index]
             continue
-        if (kind in (4, 6) and sample[-1] == 0) or sample == transparent:
+        if (kind in (4, 6) and (sample[-1] * 255 + half) // scale == 0) or sample == transparent:
             continue
         rgb = sample[:1] * 3 if kind in (0, 4) else sample[:3]
-        if rgb[0] != rgb[1] or rgb[0] != rgb[2]:
-            yield rgb
-            continue
-        yield tuple(value * 255 // scale for value in rgb)
+        yield tuple((value * 255 + half) // scale for value in rgb)
 
 
 def _png_image(data, check_indices=True):
@@ -110,7 +109,8 @@ def _png_image(data, check_indices=True):
         if end + 4 > len(data) or zlib.crc32(data[offset + 4:end]) != struct.unpack_from(">I", data, end)[0]:
             raise ValueError("damaged PNG chunk")
         chunk = data[offset + 8:end]
-        # What is refused below breaks the PNG specification, so it is not an icon, although Qt draws some of it.
+        # What is refused below is not an icon: it breaks the PNG specification, although Qt draws some of it,
+        # or, only for a 16-bit color image with transparency, it is valid but Qt draws it corrupted.
         if tag == b"PLTE":
             if palette is not None or has_data or not 0 < len(chunk) <= 3 * 256:
                 raise ValueError("invalid PNG palette")

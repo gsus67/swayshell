@@ -275,6 +275,31 @@ class WebIconsTests(unittest.TestCase):
         self.assertTrue(valid(".png", png(idat, trns)))
         self.assertTrue(valid(".png", png(png_chunk(b"tRNS", bytes(2)), idat)))
 
+    def test_16_bit_png_samples_are_reduced_to_8_bits_as_qt_does(self):
+        valid, classify = self.webicons["valid_icon"], self.webicons["classify_icon"]
+
+        def png(kind, *pixels):
+            header = struct.pack(">IIBBBBB", len(pixels), 1, 16, kind, 0, 0, 0)
+            row = b"\0" + b"".join(struct.pack(f">{len(pixel)}H", *pixel) for pixel in pixels)
+            return (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header) + png_chunk(b"IDAT", zlib.compress(row))
+                    + png_chunk(b"IEND", b""))
+
+        # Qt rounds v / 257: up to 128 is 0 and from 129 on is 1; 32767 is 127 and 32768 is 128.
+        cases = {
+            "grey, alpha that rounds to nothing": (png(4, (0, 0xffff), (0xffff, 128)), "dark"),
+            "grey, faintest visible alpha": (png(4, (0, 0xffff), (0xffff, 129)), "color"),
+            "color, alpha that rounds to nothing": (png(6, (0, 0, 0, 0xffff), (0xffff, 0, 0, 128)), "dark"),
+            "color, faintest visible alpha": (png(6, (0, 0, 0, 0xffff), (0xffff, 0, 0, 129)), "color"),
+            "darkest half": (png(0, (32767,)), "dark"),
+            "lightest half": (png(0, (32768,)), "light"),
+            "color lost in the rounding": (png(2, (0, 128, 0)), "dark"),
+            "color kept by the rounding": (png(2, (0, 129, 0)), "color"),
+        }
+        for name, (image, tone) in cases.items():
+            with self.subTest(case=name):
+                self.assertTrue(valid(".png", image))
+                self.assertEqual(classify(".png", image), tone)
+
     def test_an_ico_cannot_multiply_the_cost_of_its_images(self):
         valid = self.webicons["valid_icon"]
 
