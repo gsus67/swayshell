@@ -172,9 +172,18 @@ Rectangle {
     }
 
     function pressKey(event: var): void {
-        if (interactive && !(ignoreAutoRepeat && event.isAutoRepeat)) clicked();
+        if (interactive && !(ignoreAutoRepeat && event.isAutoRepeat))
+            clicked();
     }
 
-    Keys.onSpacePressed: event => pressKey(event)
-    Keys.onReturnPressed: event => pressKey(event)
+    // Space, Return and the keypad Enter activate. They are handled in `pressed`, which runs only for a
+    // key that no specific handler has taken: an instance that declares a handler for one of those
+    // keys (onSpacePressed, onReturnPressed, onEnterPressed) replaces this one for that key, and one
+    // that declares its own Keys.onPressed adds to it.
+    Keys.onPressed: event => {
+        if (event.key !== Qt.Key_Space && event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter)
+            return;
+        event.accepted = true;
+        pressKey(event);
+    }
 }

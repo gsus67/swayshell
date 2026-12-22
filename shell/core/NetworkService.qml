@@ -13,12 +13,22 @@ Scope {
     property string reportedState: ""
     property string errorKey: ""
     readonly property string status: statusKey ? I18n.t(statusKey) : reportedState
-    readonly property string error: I18n.t(errorKey)
+    readonly property string error: I18n.t(errorKey, {name: joinLeftover})
+    // Temporary profile that could not be deleted, named in network.join_cleanup_failed.
+    property string joinLeftover: ""
+    // The error, when a join reported it: a panel shows it even if Wi-Fi went away meanwhile.
+    property string joinFailureKey: ""
+    onErrorKeyChanged: joinFailureKey = ""
     property var devices: []
     property var networks: []
     property var profiles: []
     property var activeWifiProfiles: []
-    readonly property var wifiProfiles: activeWifiProfiles.concat(profiles.filter(profile => !wifiProfileActive(profile.uuid)))
+    // uuid -> SSID of the saved Wi-Fi profiles; a profile whose SSID is unknown is taken by its name.
+    property var profileSsids: ({})
+    // A temporary join profile that is not connected is a leftover, not a saved network.
+    readonly property var wifiProfiles: activeWifiProfiles.concat(profiles.filter(profile => !wifiProfileActive(profile.uuid)
+            && !Model.validJoinName(profile.name)))
+        .map(profile => Object.assign({ssid: profileSsids[profile.uuid] || profile.name}, profile))
     property var wiredProfiles: []
     property var connectionDetails: []
     readonly property var activeQuery: ["--fields", "NAME,UUID,TYPE,STATE,ACTIVE-PATH",
@@ -43,6 +53,12 @@ Scope {
     property string qrSvg: ""
     property bool qrMissing: false
     property string copyStatusKey: ""
+    // The network being joined: {ssid, name, kind, password, uuid}; `name` is the temporary profile
+    // name. The password is dropped once handed to nmcli.
+    property var joining: null
+    readonly property string joiningSsid: joining ? joining.ssid : ""
+    // Emitted when an attempt ends; `key` is the i18n key of what went wrong, or "".
+    signal joinFinished(string ssid, bool ok, string key)
     readonly property string connectionIcon: Model.icon(devices, networks)
     // Until the first device snapshot arrives nothing is known about Wi-Fi.
     readonly property bool devicesKnown: devices.length > 0
@@ -70,6 +86,7 @@ Scope {
         updateSnapshot("devices", []);
         updateSnapshot("networks", []);
         updateSnapshot("profiles", []);
+        updateSnapshot("profileSsids", {});
         updateSnapshot("activeWifiProfiles", []);
         updateSnapshot("wiredProfiles", []);
         updateSnapshot("connectionDetails", []);
@@ -81,17 +98,27 @@ Scope {
     function start(kind: string, args: var, input = ""): bool {
         if (!moduleEnabled || busy)
             return false;
+        launch(kind, args, input);
+        return true;
+    }
+
+    // Runs nmcli on the shared process, which the caller knows to be idle.
+    function launch(kind: string, args: var, input: string): void {
         task = kind;
         output = "";
-        remaining = 131072;
+        // The SSIDs of every saved profile take about twice as much as the list of profiles.
+        remaining = kind === "ssids" ? 524288 : 131072;
         failed = false;
+        // Authentication and DHCP on a new network can take longer than any other call.
+        const slow = kind === "joinActivate";
+        deadline.interval = slow ? 35000 : 15000;
         deadline.restart();
         process.command = ["/usr/bin/nmcli", "--terse", "--escape", "yes", "--colors", "no",
-                           "--wait", "10"].concat(args);
+                           "--wait", slow ? "30" : "10"].concat(args);
         process.input = input;
         process.stdinEnabled = input !== "";
+        process.didStart = false;
         process.running = true;
-        return true;
     }
 
     function refresh(scan: bool): void {
@@ -121,6 +148,126 @@ Scope {
         const args = Model.connectionArgs(uuid);
         if (available && args.length && profiles.some(profile => profile.uuid === uuid))
             start("action", args);
+    }
+
+    function joinSupported(ssid: string, security: string): bool {
+        return Model.canJoin(ssid, security);
+    }
+
+    function joinReady(ssid: string, security: string, password: string): bool {
+        return Model.joinPlan(ssid, security, password, Model.joinName()).length > 0;
+    }
+
+    // Creates a profile for a network that has none, activates it and only then names it after the
+    // network and enables autoconnect.
+    function joinNetwork(ssid: string, security: string, password: string): bool {
+        const name = Model.joinName();
+        const plan = Model.joinPlan(ssid, security, password, name);
+        if (!available || !wifiEnabled || !plan.length || wifiProfiles.some(profile => profile.ssid === ssid)
+                || !start("joinAdd", plan))
+            return false;
+        errorKey = "";
+        joining = {ssid, name, kind: Model.joinKind(security), password, uuid: ""};
+        return true;
+    }
+
+    // Only fixed messages: nmcli's stderr is never shown. Exit status 3 is a timeout, 4 a failed activation.
+    function joinErrorKey(kind: string, code: int): string {
+        // 8: NetworkManager is not running. 127: there is no nmcli. Neither is about this network.
+        if (code === 8 || code === 127)
+            return "network.nmcli_unavailable";
+        if (errorKey === "network.output_limit")
+            return errorKey;
+        if (kind === "joinAdd")
+            return code === 3 || errorKey === "network.timeout" ? "network.join_save_timeout"
+                : "network.join_save_failed";
+        if (code === 3 || errorKey === "network.timeout")
+            return "network.join_timeout";
+        return code === 4 && joining.kind !== "open" ? "network.join_wrong_password" : "network.join_failed";
+    }
+
+    // Connected, but the profile could not be saved.
+    function autoconnectErrorKey(code: int): string {
+        if (code === 8 || code === 127)
+            return "network.nmcli_unavailable";
+        return errorKey === "network.output_limit" ? errorKey : "network.join_autoconnect_failed";
+    }
+
+    function setJoinError(key: string): void {
+        errorKey = key;
+        joinFailureKey = key;
+    }
+
+    function completeJoin(kind: string, ok: bool, code: int, data: string): void {
+        if (!ok && (code === 8 || code === 127))
+            resetUnavailable();
+        if (kind === "joinAdd") {
+            const uuid = ok ? Model.addedUuid(data) : "";
+            if (!uuid) {
+                setJoinError(joinErrorKey(kind, code));
+                joining.password = "";
+                // Without NetworkManager there is nothing to delete with. Otherwise the profile may
+                // exist although nmcli failed or was killed: delete it by its temporary name.
+                if (code === 8 || code === 127)
+                    finishJoin(false, errorKey);
+                else
+                    start("joinCleanup", Model.deleteJoinArgs(joining.name));
+                return;
+            }
+            joining.uuid = uuid;
+            const secret = Model.joinStdin(joining.kind, joining.password);
+            joining.password = "";
+            start("joinActivate", Model.joinActivateArgs(uuid, joining.kind), secret);
+        } else if (kind === "joinActivate") {
+            if (ok) {
+                start("joinAutoconnect", Model.joinAutoconnectArgs(joining.uuid, joining.ssid));
+                return;
+            }
+            // A wrong password must not leave a broken profile behind.
+            setJoinError(joinErrorKey(kind, code));
+            start("joinCleanup", Model.deleteArgs(joining.uuid));
+        } else if (kind === "joinAutoconnect") {
+            finishJoin(true, ok ? "" : autoconnectErrorKey(code));
+        } else {
+            // Exit status 10 means there was no such profile: nothing was left behind.
+            if (ok || code === 10) {
+                finishJoin(false, errorKey);
+            } else if (code === 8 || code === 127) {
+                // The profile only lived in memory; if it survives, a later read sweeps it.
+                finishJoin(false, "network.nmcli_unavailable");
+            } else {
+                joinLeftover = joining.name;
+                finishJoin(false, "network.join_cleanup_failed");
+            }
+        }
+    }
+
+    function finishJoin(ok: bool, key: string): void {
+        const ssid = joining.ssid;
+        joining = null;
+        refresh(false);
+        setJoinError(key);
+        joinFinished(ssid, ok, key);
+    }
+
+    // nmcli run that nobody follows up: the service is going away, was disabled or is tidying up.
+    function detachNmcli(args: var): void {
+        if (args.length)
+            Quickshell.execDetached(["/usr/bin/nmcli"].concat(args));
+    }
+
+    // For a failure with no panel left to show it.
+    function warnDetached(key: string): void {
+        Quickshell.execDetached(["/usr/bin/notify-send", "--", I18n.t("network.title"), I18n.t(key)]);
+    }
+
+    // On destruction: finish a profile that already connected, delete one that did not. A delete that
+    // overtakes a pending add leaves an in-memory profile, which a later refresh removes.
+    function abandonJoin(): void {
+        if (!joining)
+            return;
+        detachNmcli(task === "joinAutoconnect" ? Model.joinAutoconnectArgs(joining.uuid, joining.ssid)
+                                               : Model.deleteJoinArgs(joining.name));
     }
 
     function wifiProfileActive(uuid: string): bool {
@@ -170,7 +317,12 @@ Scope {
 
     function clientProfiles(): var {
         const hotspotUuid = activeHotspot ? activeHotspot.uuid : "";
-        return profiles.concat(wiredProfiles).filter(profile => profile.uuid !== hotspotUuid);
+        // Modifying a leftover of a join would write it to disk.
+        const wanted = profile => profile.uuid !== hotspotUuid
+            && (!Model.validJoinName(profile.name) || wifiProfileActive(profile.uuid));
+        // The global DNS plan is bounded; the connected profiles are never the ones left out.
+        return Model.boundedProfiles(profiles.filter(wanted), profile => wifiProfileActive(profile.uuid))
+            .concat(Model.boundedProfiles(wiredProfiles.filter(wanted), profile => profile.uuid === wiredUuid));
     }
 
     function dnsValid(mode: string, custom: string): bool {
@@ -287,6 +439,28 @@ Scope {
             readingIpv4 = "";
             pendingGlobalDns = null;
             discarding = false;
+            const join = joining;
+            joining = null;
+            if (join && kind === "joinAdd")
+                detachNmcli(Model.deleteJoinArgs(join.name));
+            else if (join && kind === "joinActivate")
+                detachNmcli(code === 0 ? Model.joinAutoconnectArgs(join.uuid, join.ssid)
+                                       : Model.deleteArgs(join.uuid));
+            else if (join && kind === "joinCleanup" && (failed || (code !== 0 && code !== 10)))
+                detachNmcli(Model.deleteJoinArgs(join.name));
+            else if (join && kind === "joinAutoconnect" && (failed || code !== 0)) {
+                if (!join.retried) {
+                    // Connected, but still temporary: try once again before telling the user.
+                    join.retried = true;
+                    joining = join;
+                    discarding = true;
+                    // The warning is about how the second attempt ends.
+                    errorKey = "";
+                    launch(kind, Model.joinAutoconnectArgs(join.uuid, join.ssid), "");
+                    return;
+                }
+                warnDetached(autoconnectErrorKey(code));
+            }
             if (moduleEnabled)
                 refresh(false);
             return;
@@ -315,9 +489,18 @@ Scope {
             }
             return;
         }
+        if (kind.startsWith("join")) {
+            completeJoin(kind, !failed && code === 0, code, data);
+            return;
+        }
         if (failed || code !== 0) {
             if (kind === "ipv4Reapply" && !failed && code !== 8 && code !== 127) {
                 start("ipv4FallbackCheck", activeLinkQuery);
+                return;
+            }
+            // A profile that vanished meanwhile: keep the SSIDs already known.
+            if (kind === "ssids" && code !== 8 && code !== 127) {
+                start("active", activeQuery);
                 return;
             }
             if (kind === "details" && code !== 8 && code !== 127) {
@@ -375,8 +558,22 @@ Scope {
         } else if (kind === "profiles") {
             updateSnapshot("profiles", Model.profiles(data));
             updateSnapshot("wiredProfiles", Model.profiles(data, "802-3-ethernet"));
+            const ssidQuery = Model.profileSsidArgs(profiles.map(profile => profile.uuid));
+            if (ssidQuery.length) {
+                start("ssids", ssidQuery);
+            } else {
+                updateSnapshot("profileSsids", {});
+                start("active", activeQuery);
+            }
+        } else if (kind === "ssids") {
+            updateSnapshot("profileSsids", Model.profileSsids(data));
             start("active", activeQuery);
         } else if (kind === "active") {
+            const stale = Model.staleJoinUuids(profiles, data, Date.now());
+            if (stale.length) {
+                detachNmcli(Model.deleteProfilesArgs(stale));
+                updateSnapshot("profiles", profiles.filter(profile => !stale.includes(profile.uuid)));
+            }
             updateSnapshot("activeWifiProfiles", Model.activeWifiProfiles(data));
             updateActiveHotspot(Model.activeHotspot(data));
             const knownIpv4 = {};
@@ -484,10 +681,14 @@ Scope {
             errorKey = "";
             if (busy) {
                 discarding = true;
-                abort("");
+                // These join steps finish on their own, so that no half-made profile is left behind.
+                if (!["joinAdd", "joinAutoconnect", "joinCleanup"].includes(task))
+                    abort("");
             }
         }
     }
+
+    Component.onDestruction: abandonJoin()
 
     Component.onCompleted: {
         initialized = true;
@@ -562,13 +763,21 @@ Scope {
     // One shared process in the root service, never one per widget, panel or screen.
     Process {
         id: process
-        environment: ({LC_ALL: "C", LANG: "C"})
+        // Untranslated messages, but UTF-8: the plain C locale mangles non-ASCII network names.
+        environment: ({LC_ALL: "C.UTF-8", LANG: "C.UTF-8", LANGUAGE: "C"})
         property string input: ""
-        onStarted: if (stdinEnabled) {
-            write(input);
-            input = "";
-            stdinEnabled = false;
+        property bool didStart: false
+        onStarted: {
+            didStart = true;
+            if (stdinEnabled) {
+                write(input);
+                input = "";
+                stdinEnabled = false;
+            }
         }
+        // As above: without nmcli there is no onExited. 127 is what a shell reports for it.
+        onRunningChanged: if (!running && !didStart)
+            network.complete(127)
         stdout: SplitParser {
             splitMarker: ""
             onRead: data => network.collect(data, true)
