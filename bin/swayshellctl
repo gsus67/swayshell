@@ -24,7 +24,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
-from swayshell import shell_update, system_information
+from swayshell import shell_update, system_information, units
 from swayshell.config import (
     APPEARANCE_KEYS, ConfigError, DEFAULT_THEME, MAX_ORDER, SECTIONS, atomic_bytes, atomic_json,
     canonical_theme_name, change_appearance, change_first_steps, change_screen_off, configured_language,
@@ -317,13 +317,16 @@ def valid_runtime(path, modules_dir):
 
 
 @contextmanager
-def termination_guard():
+def termination_guard(*, keep_ignored=False):
     def interrupted(signum, frame):
         raise TransactionInterrupted(t("cli.interrupted", signum=signum))
 
     previous = {}
     try:
         for signum in TRANSACTION_SIGNALS:
+            # The updater restarts with these ignored so that its recovery cannot be cut short.
+            if keep_ignored and signal.getsignal(signum) is signal.SIG_IGN:
+                continue
             previous[signum] = signal.signal(signum, interrupted)
         yield
     finally:
@@ -1580,20 +1583,23 @@ def execute(args, config_dir):
         systemctl = shutil.which("systemctl")
         if systemctl is None:
             raise ConfigError(t("cli.systemctl_unavailable"))
-        # The error of systemctl comes in the language of the system: keep the translated message
-        # first and add that text, stripped of control characters, as the detail.
-        try:
-            result = subprocess.run(  # noqa: S603 - executable resolved on PATH, fixed service
-                [systemctl, "--user", "restart", "swayshell.service"], check=False,
-                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
-            )
-        except subprocess.TimeoutExpired as error:
-            raise ConfigError(t("cli.restart_timeout")) from error
-        if result.returncode != 0:
-            detail = plain_text(" ".join((result.stderr or "").split()), 300)
-            if detail:
-                raise ConfigError(t("cli.restart_failed_detail", detail=detail))
-            raise ConfigError(t("cli.restart_failed"))
+        # An update only replaces the checkout: bring the installed units up to date before
+        # restarting. A failed restart puts the previous ones back.
+        with termination_guard(keep_ignored=True), units.refreshed(ROOT):
+            # The error of systemctl comes in the language of the system: keep the translated message
+            # first and add that text, stripped of control characters, as the detail.
+            try:
+                result = subprocess.run(  # noqa: S603 - executable resolved on PATH, fixed service
+                    [systemctl, "--user", "restart", "swayshell.service"], check=False,
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+                )
+            except subprocess.TimeoutExpired as error:
+                raise ConfigError(t("cli.restart_timeout")) from error
+            if result.returncode != 0:
+                detail = plain_text(" ".join((result.stderr or "").split()), 300)
+                if detail:
+                    raise ConfigError(t("cli.restart_failed_detail", detail=detail))
+                raise ConfigError(t("cli.restart_failed"))
         return 0
     if args.action == "module":
         state_dir = xdg_dir("XDG_STATE_HOME", ".local/state")

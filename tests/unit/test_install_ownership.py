@@ -93,8 +93,11 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
         enabled = wants / old.name
         enabled.symlink_to(old)
         generated = (ROOT / "systemd/swayshell.service").read_bytes()
-        for content in (b"[Service]\nExecStart=/usr/bin/sleep infinity\n", None, generated):
+        edited = generated + b"Environment=MINE=1\n"
+        backup = self.unit_dir / "sway-bar.service.swayshell.bak"
+        for content in (b"[Service]\nExecStart=/usr/bin/sleep infinity\n", None, generated, edited):
             with self.subTest(content=content):
+                backup.unlink(missing_ok=True)
                 old.unlink(missing_ok=True)
                 self.log.unlink(missing_ok=True)
                 enabled.unlink(missing_ok=True)
@@ -105,7 +108,10 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
                     old.write_bytes(content)
                 result = self.run_shell(functions + "\n" + branch)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                if content == generated or content is None:
+                self.assertEqual(backup.exists(), content == edited)
+                if content == edited:
+                    self.assertEqual(backup.read_bytes(), edited)
+                if content in (generated, edited) or content is None:
                     self.assertFalse(old.is_symlink())
                     self.assertFalse(old.exists())
                     self.assertFalse(enabled.is_symlink())

@@ -16,6 +16,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   porcentaje de batería, si está activado, se escribe en ese botón en una barra horizontal,
   salvo que la batería esté guardada en la flecha de la bandeja.
 
+- **Actualización: las unidades de usuario ya instaladas se ponen al día (refs #221).**
+  `swayshellctl restart`, y con él la actualización y la restauración, renueva las
+  unidades propias de `~/.config/systemd/user`, recarga systemd y reinicia los servicios
+  que cambiaron; si algo falla, recupera las anteriores. Una unidad modificada, enlazada
+  o enmascarada se conserva y se avisa. El instalador reconoce las versiones publicadas
+  antes y respalda en `.swayshell.bak` una unidad principal editada antes de
+  sustituirla o retirarla; la migración desde `sway-bar` también guarda una copia de la
+  unidad antigua.
 - **SELinux: backend de los avisos de denegaciones (PR 6b, refs #209).** El puente y el
   servicio leen los avisos con `sealert` (solo cuando se pide), aplican únicamente las
   sugerencias seguras, reconstruidas con los validadores propios, y permiten volver del

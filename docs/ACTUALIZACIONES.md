@@ -53,7 +53,8 @@ directorio tiene permisos `0700`. No se reemplaza la copia por cancelar,
 consultar una instalación actualizada o ejecutar rollback.
 
 Tras avanzar se ejecutan `swayshellctl apply`, una comprobación de salud con límite
-de tiempo y `swayshellctl restart`. La comprobación importa los módulos Python de
+de tiempo y `swayshellctl restart`, que antes pone al día las
+[unidades de usuario](#unidades-de-usuario). La comprobación importa los módulos Python de
 `lib/swayshell` en un intérprete nuevo y aislado, valida la configuración
 predeterminada y los manifests de `shell/modules` (incluidos sus archivos QML).
 No escribe bytecode ni modifica el sistema. Un fallo
@@ -62,6 +63,18 @@ generado anterior. Se repite la comprobación de salud, se comprueba la CLI
 recuperada con `--help` y se intenta reiniciarla. Se informa de la restauración y
 la actualización devuelve error. Si la recuperación falla, se indica claramente
 que debe revisarse el checkout y el archivo de estado.
+
+### Unidades de usuario
+
+`swayshellctl restart`, ejecutado desde el checkout instalado, compara
+`swayshell.service` y `swayshell-polkit.service` de `~/.config/systemd/user` (o su
+equivalente bajo `XDG_CONFIG_HOME`) con las del checkout. Solo sustituye las que ya
+están instaladas y coinciden con una versión publicada por el proyecto; después
+ejecuta `systemctl --user daemon-reload` y reinicia los servicios cambiados que
+estuvieran activos. No usa root ni instala unidades que falten. Si la unidad está
+modificada, es un enlace o está enmascarada, no la toca y muestra un aviso con la
+ruta del archivo nuevo. Si la recarga o el reinicio fallan, devuelve las unidades
+anteriores. Al restaurar una versión, las unidades vuelven con ella.
 
 Para volver manualmente a la última versión funcional, sin acceso a red:
 

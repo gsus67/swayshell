@@ -656,6 +656,74 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(unit.read_text(encoding="utf-8"), current)
 
+    def previous_agent_unit(self):
+        """The agent unit shipped before it removed the orphaned socket."""
+        current = (ROOT / "systemd/swayshell-polkit.service").read_text(encoding="utf-8")
+        added = ("# A killed agent leaves its control socket behind; remove it so the next start can listen again.\n"
+                 "ExecStartPre=/usr/bin/rm -f -- %t/swayshell-polkit.sock\n")
+        self.assertIn(added, current)
+        return current.replace(added, "").encode()
+
+    def test_reinstall_and_uninstall_recognise_a_previously_shipped_agent_unit(self):
+        self.write_sway_config(b"# Sway config\n")
+        self.unit_dir.mkdir(parents=True)
+        agent = self.unit_dir / "swayshell-polkit.service"
+        agent.write_bytes(self.previous_agent_unit())
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(agent.read_bytes(), (ROOT / "systemd" / agent.name).read_bytes())
+        agent.write_bytes(self.previous_agent_unit())
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(agent.exists())
+        self.assertEqual(list(self.unit_dir.glob("*.bak*")), [])
+
+    def test_edited_units_are_never_lost(self):
+        self.write_sway_config(b"# Sway config\n")
+        self.unit_dir.mkdir(parents=True)
+        agent = self.unit_dir / "swayshell-polkit.service"
+        edited_agent = self.previous_agent_unit() + b"Environment=MINE=1\n"
+        agent.write_bytes(edited_agent)
+        result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(agent.read_bytes(), edited_agent)
+
+        agent.unlink()
+        unit = self.unit_dir / "swayshell.service"
+        current = (ROOT / "systemd" / unit.name).read_bytes()
+        backup = unit.with_name(unit.name + ".swayshell.bak")
+        first = current.replace(b"RestartSec=2", b"RestartSec=3")
+        unit.write_bytes(first)
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((unit.read_bytes(), backup.read_bytes()), (current, first))
+        self.assertIn(str(backup), result.stderr)
+
+        # A second edit gets its own copy, and uninstalling keeps one as well.
+        second = current.replace(b"RestartSec=2", b"RestartSec=4")
+        unit.write_bytes(second)
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(unit.exists())
+        copies = sorted(path.read_bytes() for path in self.unit_dir.glob("*.bak*"))
+        self.assertEqual(copies, sorted((first, second)))
+
+    def test_cli_restart_refreshes_the_installed_units(self):
+        self.write_sway_config(b"# Sway config\n")
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        agent = self.unit_dir / "swayshell-polkit.service"
+        agent.write_bytes(self.previous_agent_unit())
+        self.log.unlink()
+        result = self.cli("restart")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(agent.read_bytes(), (ROOT / "systemd" / agent.name).read_bytes())
+        self.assertEqual(self.log.read_text().splitlines(), [
+            "--user daemon-reload",
+            "--user try-restart swayshell-polkit.service",
+            "--user restart swayshell.service",
+        ])
+
     def test_managed_keybindings_follow_user_bindings_and_survive_reinstall(self):
         # Exercise the default configuration directory and an XDG path with spaces.
         for config_home in (self.home / ".config", self.home / "custom config"):

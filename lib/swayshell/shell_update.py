@@ -19,6 +19,7 @@ import sys
 import tempfile
 import threading
 
+from swayshell import units
 from swayshell.config import ConfigError, atomic_bytes, atomic_json, xdg_dir
 from swayshell.i18n import confirm, t
 
@@ -451,7 +452,7 @@ def rollback_checkout(path, directory, *, assume_yes=False):
         cli = repo.worktree / "bin/swayshellctl"
         health_check(repo)
         run_cli(cli, [str(cli), "--help"], "startmenu.shell_update_health_failed")
-        run_cli(cli, [str(cli), "restart"], "startmenu.shell_update_restart_failed")
+        restart_restored(repo, [str(cli), "restart"])
     print(t("startmenu.shell_update_restored"))
     return 0
 
@@ -558,13 +559,29 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
                 restore_checkpoint(repo, checkpoint, directory)
                 health_check(repo)
                 run_cli(cli, [str(cli), "--help"], "startmenu.shell_update_health_failed")
-                run_cli(cli, restart, "startmenu.shell_update_restart_failed")
+                restart_restored(repo, restart)
         except (UpdateError, OSError, ConfigError) as exc:
             raise UpdateError("startmenu.shell_update_recovery_failed") from exc
         print(t("startmenu.shell_update_restored"))
         raise
     print(t("startmenu.shell_update_done"))
     return 0
+
+
+def restart_restored(repo, command):
+    """Bring the units back to the restored checkout and restart it."""
+    failure = None
+    # The restored checkout may predate the unit refresh of `restart`: do it from here.
+    try:
+        with units.refreshed(repo.worktree):
+            pass
+    except ConfigError as error:
+        print(error)
+        failure = error
+    # Restart even then: the running processes may still hold the abandoned version.
+    run_cli(repo.worktree / "bin/swayshellctl", command, "startmenu.shell_update_restart_failed")
+    if failure:
+        raise UpdateError("startmenu.shell_update_restart_failed") from failure
 
 
 def health_check(repo):
