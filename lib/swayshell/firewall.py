@@ -993,6 +993,21 @@ def detect_backend(binaries=None, *, runner=run_argv, ufw_conf_path=UFW_CONF_PAT
     return "firewalld"
 
 
+def read_boot_state(backend, binaries, runner):
+    """Whether the engine's unit starts at boot: enabled, disabled, masked or unknown.
+
+    Activating only starts the running service, so this says what a restart will do.
+    Read-only and unprivileged: nothing is ever enabled from here.
+    """
+    if not binaries.get("systemctl"):
+        return "unknown"
+    state = runner([binaries["systemctl"], "is-enabled", backend + ".service"], timeout=3).stdout.strip()
+    if state in {"enabled", "masked"}:
+        return state
+    # "enabled-runtime" and "linked" units are not started by the next boot.
+    return "disabled" if state in {"disabled", "enabled-runtime", "linked", "linked-runtime"} else "unknown"
+
+
 def public_common_services():
     return [
         {"id": item["id"], "label": item["label"], "port": item["port"]}
@@ -1006,6 +1021,7 @@ def _base_payload(backend, binaries, exists=available):
         "backend": backend,
         "available": backend in BACKENDS,
         "active": False,
+        "bootState": "",
         "zone": "",
         "zones": [],
         "ruleZones": [],
@@ -1359,6 +1375,7 @@ def read_status(
     payload = _base_payload(backend, bins, exists=exists)
     if backend == "none":
         return payload
+    payload["bootState"] = read_boot_state(backend, bins, runner)
 
     if backend == "firewalld":
         if firewalld_cli:

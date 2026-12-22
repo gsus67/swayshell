@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Cortafuegos: se avisa si puede quedar apagado tras reiniciar (#293).** «Activar
+  cortafuegos» solo pone en marcha el servicio. La tarjeta de estado muestra ahora si
+  `firewalld` o `ufw` se inicia al arrancar; si no está habilitado, está enmascarado o no se
+  puede comprobar, lo advierte también en la confirmación y en la activación desde la
+  terminal, con la orden para habilitarlo cuando corresponde. SwayShell no cambia la
+  habilitación.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

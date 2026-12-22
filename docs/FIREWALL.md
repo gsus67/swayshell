@@ -79,6 +79,16 @@ cortafuegos» solo aparece cuando está detenido. UFW usa
 Las capacidades `canSetZone` y `canSetEnabled` de firewalld no dependen de pkexec;
 la escritura permanente de reglas mantiene su capacidad independiente.
 
+Como el encendido no habilita el servicio, cada lectura de estado consulta sin
+privilegios `systemctl is-enabled firewalld.service` (o `ufw.service`), solo al
+usar la ventana, nunca al arrancar el escritorio, y la devuelve en `bootState`:
+`enabled`; `disabled` (incluye `enabled-runtime`, `linked` y `linked-runtime`,
+que el siguiente arranque no inicia); `masked`; o `unknown` si no hay
+`systemctl` o la respuesta es otra. La tarjeta de estado lo muestra y, salvo con
+`enabled`, la confirmación de activar y la salida de la terminal advierten de que
+el cortafuegos puede quedar apagado tras reiniciar. Con `disabled` y `masked` se
+indica la orden que puede ejecutar el usuario; SwayShell no la ejecuta.
+
 Después de cada intento de cambio de zona o encendido se relee el estado básico
 sin privilegios, sin cargar reglas ni exigirlas para verificar el cambio. Para el
 encendido se conserva la consulta mediante la CLI de estado. Una respuesta de

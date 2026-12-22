@@ -65,6 +65,12 @@ def terminal_main(arguments):
     with using_language(language):
         if result.get("messageKey"):
             print(t(result["messageKey"]))
+        if action[:1] == ["set-enabled"] and result.get("bootState") not in (None, "", "enabled"):
+            # Literal keys: the catalog coverage test reads them.
+            unit = result["backend"]
+            print({"disabled": t("firewall.boot_disabled", unit=unit),
+                   "masked": t("firewall.boot_masked", unit=unit)}.get(
+                       result["bootState"], t("firewall.boot_unknown")))
         if action == ["status-auth"] and result.get("rulesLoaded"):
             for rule in result.get("rules", []):
                 print(" · ".join(value for value in (

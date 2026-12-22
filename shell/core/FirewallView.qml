@@ -65,13 +65,22 @@ Item {
     // Confirming is allowed only once the exact preview of this very action has loaded.
     readonly property bool previewReady: Boolean(confirming && firewall && !firewall.previewLoading
         && !firewall.previewFailed && firewall.previewSteps && firewall.previewSteps.length > 0)
+    // Why the firewall may be off after a restart; empty when it starts at boot or was not read.
+    readonly property string bootWarning: {
+        const state = firewall ? firewall.bootState : "";
+        if (state === "disabled")
+            return I18n.t("firewall.boot_disabled", {unit: firewall.backend});
+        if (state === "masked")
+            return I18n.t("firewall.boot_masked", {unit: firewall.backend});
+        return state === "unknown" ? I18n.t("firewall.boot_unknown") : "";
+    }
     readonly property string confirmationText: {
         if (!pendingConfirmation)
             return "";
         if (pendingConfirmation.kind === "save-permanent")
             return I18n.t("firewall.confirm_save_permanent");
         if (pendingConfirmation.kind === "activate")
-            return I18n.t("firewall.confirm_activate");
+            return I18n.t("firewall.confirm_activate") + (bootWarning ? " " + bootWarning : "");
         if (pendingConfirmation.kind === "zone")
             return I18n.t("firewall.confirm_zone", {zone: pendingConfirmation.zone});
         if (pendingConfirmation.kind === "interface") {
@@ -541,6 +550,18 @@ Item {
                         detail: view.firewall && view.firewall.active ? I18n.t("firewall.badge_active") : I18n.t("firewall.badge_inactive")
                         accessibleDescription: detail
                     }
+                }
+
+                Text {
+                    objectName: "firewallBootState"
+                    width: parent.width
+                    visible: Boolean(view.firewall && view.firewall.bootState)
+                    text: view.bootWarning || I18n.t("firewall.boot_enabled")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: view.bootWarning ? Theme.warning : Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
                 }
 
                 Text {

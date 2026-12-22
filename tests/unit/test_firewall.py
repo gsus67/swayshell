@@ -825,6 +825,94 @@ class FirewallParsingTests(unittest.TestCase):
         self.assertEqual(conf_off, {"active": False, "incoming": "reject", "outgoing": ""})
 
 
+class FirewallBootStateTests(unittest.TestCase):
+    """Activating only starts the service: the status must say whether it starts at boot."""
+
+    SYSTEMCTL = "/usr/bin/systemctl"
+
+    def runner(self, answer, returncode=0, calls=None):
+        def run(argv, timeout=15):
+            if calls is not None:
+                calls.append(argv)
+            if argv[:2] == [self.SYSTEMCTL, "is-enabled"]:
+                return fw.CommandResult(returncode, answer)
+            return fw.CommandResult(1, "", "unexpected")
+        return run
+
+    def status(self, backend, answer, returncode=0, calls=None):
+        binary = "firewall_cmd" if backend == "firewalld" else "ufw"
+        return fw.read_status(binaries={binary: "/usr/bin/x", "systemctl": self.SYSTEMCTL},
+                              runner=self.runner(answer, returncode, calls))
+
+    def test_status_reports_whether_the_engine_starts_at_boot(self):
+        cases = (("enabled\n", 0, "enabled"), ("disabled\n", 1, "disabled"),
+                 ("enabled-runtime\n", 0, "disabled"), ("linked\n", 1, "disabled"),
+                 ("linked-runtime\n", 1, "disabled"), ("masked\n", 1, "masked"),
+                 ("masked-runtime\n", 1, "unknown"), ("not-found\n", 4, "unknown"),
+                 ("static\n", 0, "unknown"), ("", 1, "unknown"))
+        for backend in ("firewalld", "ufw"):
+            for answer, code, expected in cases:
+                with self.subTest(backend=backend, answer=answer):
+                    calls = []
+                    self.assertEqual(self.status(backend, answer, code, calls)["bootState"], expected)
+                    self.assertIn([self.SYSTEMCTL, "is-enabled", backend + ".service"], calls)
+
+    def test_without_systemctl_the_boot_state_is_unknown(self):
+        result = fw.read_status(binaries={"ufw": "/usr/bin/ufw"}, runner=self.runner("enabled"))
+        self.assertEqual(result["bootState"], "unknown")
+
+    def test_without_an_engine_nothing_is_queried(self):
+        calls = []
+        result = fw.read_status(binaries={"systemctl": self.SYSTEMCTL}, exists=lambda path: False,
+                                runner=self.runner("enabled", calls=calls))
+        self.assertEqual(result["bootState"], "")
+        self.assertEqual(calls, [])
+
+    def test_activation_reports_the_boot_state_without_enabling_the_unit(self):
+        calls = []
+
+        def runner(argv, timeout=15):
+            calls.append(argv)
+            if argv[:2] == [self.SYSTEMCTL, "is-enabled"]:
+                return fw.CommandResult(1, "disabled\n")
+            if argv[-1] == "--state":
+                return fw.CommandResult(0, "running\n")
+            return fw.CommandResult(1, "", "unexpected")
+
+        result = fw.perform_action(
+            "set-enabled", ["on"], runner=runner, dbus_client=Mock(),
+            binaries={"firewall_cmd": "/usr/bin/firewall-cmd", "systemctl": self.SYSTEMCTL},
+        )
+        self.assertEqual((result["ok"], result["messageKey"], result["bootState"]),
+                         (True, "firewall.enabled_saved", "disabled"))
+        self.assertFalse([argv for argv in calls if "enable" in argv])
+
+    def test_terminal_activation_prints_the_boot_warning(self):
+        spec = importlib.util.spec_from_file_location("firewall_cli", ROOT / "shell/core/firewall_cli.py")
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        for state, unit in (("disabled", "firewalld"), ("masked", "ufw"), ("unknown", "firewalld"),
+                            ("enabled", "firewalld")):
+            with self.subTest(state=state):
+                answer = {"ok": True, "messageKey": "firewall.enabled_saved",
+                          "bootState": state, "backend": unit}
+                with patch.object(cli.sys.stdin, "isatty", return_value=True), \
+                        patch.object(cli.os, "geteuid", return_value=1000), \
+                        patch.object(cli, "detect_binaries", return_value={}), \
+                        patch.object(cli, "main", return_value=answer), \
+                        patch("builtins.print") as printed:
+                    self.assertEqual(cli.terminal_main(["es", "set-enabled", "on"]), 0)
+                lines = [call.args[0] for call in printed.call_args_list]
+                if state == "enabled":
+                    self.assertEqual(len(lines), 1)
+                    continue
+                self.assertEqual(len(lines), 2)
+                self.assertIn("reiniciar", lines[1])
+                self.assertNotIn("{unit}", lines[1])
+                if state != "unknown":
+                    self.assertIn("systemctl enable " + unit, lines[1])
+
+
 class FirewallWorkflowTests(unittest.TestCase):
     def test_authorized_firewalld_lists_active_and_default_zone_rules(self):
         cmd = "/usr/bin/firewall-cmd"
@@ -1125,8 +1213,14 @@ class FirewallWorkflowTests(unittest.TestCase):
         res = fw.perform_action("save-permanent", [], binaries=bins, runner=no_agent_runner)
         self.assertFalse(res["ok"])
         self.assertEqual(res["messageKey"], "firewall.polkit_agent_missing")
-        privileged_calls = [c for c in calls if c[0] == "/usr/bin/systemd-run"]
+        # Selected by pkexec, not by the wrapper, so an unwrapped privileged command is caught too.
+        privileged_calls = [c for c in calls if "/usr/bin/pkexec" in c]
         self.assertEqual(len(privileged_calls), 1)
+        # The boot query only reads: no systemd-run, no pkexec.
+        self.assertEqual(
+            [c for c in calls if "is-enabled" in c],
+            [["/usr/bin/systemctl", "is-enabled", "firewalld.service"]],
+        )
         self.assertEqual(
             privileged_calls[0][:6],
             ["/usr/bin/systemd-run", "--user", "--pipe", "--quiet", "--collect", "--wait"],
@@ -1156,6 +1250,11 @@ class FirewallWorkflowTests(unittest.TestCase):
         status = fw.read_status(privileged=True, binaries=ufw_bins, runner=ufw_no_agent)
         self.assertFalse(status["ok"])
         self.assertEqual(status["messageKey"], "firewall.polkit_agent_missing")
+        boot_query = ["/usr/bin/systemctl", "is-enabled", "ufw.service"]
+        self.assertEqual(status_calls.count(boot_query), 1)
+        # Everything besides the unprivileged boot query is the single wrapped command.
+        status_calls = [argv for argv in status_calls if argv != boot_query]
+        self.assertEqual(len(status_calls), 1)
         self.assertEqual(
             status_calls[0][:6],
             ["/usr/bin/systemd-run", "--user", "--pipe", "--quiet", "--collect", "--wait"],

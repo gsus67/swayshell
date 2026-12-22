@@ -35,6 +35,8 @@ Scope {
     property bool needsAuth: false
     property bool canMutate: false
     property bool canSetEnabled: false
+    // Whether the engine starts at boot: enabled, disabled, masked, unknown or "" (not read yet).
+    property string bootState: ""
     property bool canSetZone: false
     property bool canSavePermanent: false
     property var commonServices: []
@@ -409,6 +411,8 @@ Scope {
             available = data.available;
         if (typeof data.active === "boolean")
             active = data.active;
+        if (typeof data.bootState === "string")
+            bootState = data.bootState;
         if (typeof data.zone === "string")
             zone = data.zone;
         if (Array.isArray(data.zones))

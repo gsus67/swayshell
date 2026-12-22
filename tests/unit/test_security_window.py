@@ -5732,6 +5732,62 @@ ShellRoot {
      "refreshed=firewallInterfaceZone_home,true | again=true | kept=firewallInterfaceZone_home | "
      "rebuilt=firewallReload | unknown=true")
 
+    @unittest.skipUnless(QS, "quickshell requerido para probar el aviso de arranque")
+    def test_activating_warns_when_the_firewall_does_not_start_at_boot(self):
+        self.run_qml("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    FirewallService { id: svc }
+
+    Window {
+        visible: true
+        width: 760
+        height: 900
+        FirewallView {
+            id: view
+            width: 720
+            firewall: svc
+        }
+    }
+
+    function find(item, predicate) {
+        if (!item) return null;
+        if (predicate(item)) return item;
+        for (const child of item.children || []) {
+            const found = find(child, predicate);
+            if (found) return found;
+        }
+        return null;
+    }
+    function read(state) {
+        svc.applyResponse({ok: true, backend: "firewalld", available: true, active: false,
+            canMutate: true, canSetEnabled: true, rules: [], bootState: state});
+        const line = find(view, item => item.objectName === "firewallBootState");
+        const expected = I18n.t("firewall.boot_" + state, {unit: "firewalld"});
+        view.pendingConfirmation = {kind: "activate"};
+        const asked = view.confirmationText;
+        view.pendingConfirmation = null;
+        return state + "=" + (line.visible && line.text === expected) + ","
+            + (asked === I18n.t("firewall.confirm_activate") + (state === "enabled" ? "" : " " + expected));
+    }
+
+    Timer {
+        interval: 60
+        running: true
+        onTriggered: {
+            const seen = ["enabled", "disabled", "masked", "unknown"].map(state => root.read(state));
+            console.log("BOOT " + seen.join(" | "));
+            Qt.quit();
+        }
+    }
+}
+""", "BOOT enabled=true,true | disabled=true,true | masked=true,true | unknown=true,true")
+
 
 class SecurityWindowSourceTests(unittest.TestCase):
     def read(self, relative):
