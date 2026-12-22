@@ -13,6 +13,17 @@ from swayshell import firewall as fw
 from swayshell import firewalld_dbus as dbus
 
 
+# getZoneSettings2 always carries these; firewalld leaves the empty lists out of the reply.
+BASE_SETTINGS = {"target": "default", "masquerade": False, "forward": False,
+                 "icmp_block_inversion": False}
+BASE_REPLY = ("{'target': <'default'>, 'masquerade': <false>, 'forward': <false>, "
+              "'icmp_block_inversion': <false>}")
+
+
+def zone_settings(**values):
+    return {**BASE_SETTINGS, **values}
+
+
 class ReplyTests(unittest.TestCase):
     def test_real_gvariant_shapes(self):
         samples = {
@@ -22,9 +33,9 @@ class ReplyTests(unittest.TestCase):
             "({'home': {'interfaces': ['eth0'], 'sources': @as []}},)":
                 {"home": {"interfaces": ["eth0"], "sources": []}},
             "({'services': <['ssh']>, 'ports': <[('80', 'tcp')]>, 'forward': <true>, "
-            "'rich_rules': <@as []>, 'ingress-priority': <int32 -1>},)":
+            "'rules_str': <@as []>, 'ingress_priority': <int32 -1>},)":
                 {"services": ["ssh"], "ports": [["80", "tcp"]], "forward": True,
-                 "rich_rules": [], "ingress-priority": -1},
+                 "rules_str": [], "ingress_priority": -1},
             r'''(['rule family="ipv4" source address="10.0.0.0/8" accept', "a'b"],)''':
                 ['rule family="ipv4" source address="10.0.0.0/8" accept', "a'b"],
         }
@@ -50,7 +61,7 @@ class OwnershipTests(unittest.TestCase):
             if method == "NameHasOwner":
                 return owner() if callable(owner) else owner
             return {"getDefaultZone": "public", "getActiveZones": {},
-                    "getZones": ["public"], "getZoneSettings2": {}}.get(method)
+                    "getZones": ["public"], "getZoneSettings2": BASE_SETTINGS}.get(method)
 
         if transport == "gio":
             client.gio, client.glib = Mock(), Mock()
@@ -66,6 +77,8 @@ class OwnershipTests(unittest.TestCase):
                 if value is None:
                     return fw.CommandResult(0, "()")
                 text = "true" if value is True else "false" if value is False else repr(value)
+                if method == "getZoneSettings2":
+                    text = BASE_REPLY
                 return fw.CommandResult(0, "(" + text + ",)")
             client.runner = run
         return client, calls
@@ -464,7 +477,7 @@ class ControlActionTests(unittest.TestCase):
         client.get_default_zone.side_effect = lambda: zone[0]
         client.get_zones.return_value = ["public", "home"]
         client.get_active_zones.return_value = {}
-        client.get_zone_settings.return_value = {"ports": [], "services": []}
+        client.get_zone_settings.return_value = zone_settings()
         runner = Mock(side_effect=permanent_read_unavailable)
         result = fw.perform_action("set-zone", ["home"],
                                    binaries={"firewall_cmd": "/usr/bin/firewall-cmd", "pkexec": ""},
@@ -483,11 +496,11 @@ class StatusTests(unittest.TestCase):
         self.client.get_zones.return_value = ["home", "public", "unused"]
         self.settings = {
             "target": "default", "services": ["ssh", "https"], "ports": [["8080", "tcp"]],
-            "source-ports": [["53", "udp"]], "protocols": ["gre"], "interfaces": ["eth0"],
+            "source_ports": [["53", "udp"]], "protocols": ["gre"], "interfaces": ["eth0"],
             "sources": ["10.0.0.0/8"], "forward": True, "masquerade": True,
-            "icmp-block-inversion": True, "icmp-blocks": ["echo-request"],
-            "forward-ports": [["80", "tcp", "8080", "192.0.2.1"]],
-            "rich_rules": ['rule family="ipv4" source address="10.0.0.0/8" accept'],
+            "icmp_block_inversion": True, "icmp_blocks": ["echo-request"],
+            "forward_ports": [["80", "tcp", "8080", "192.0.2.1"]],
+            "rules_str": ['rule family="ipv4" source address="10.0.0.0/8" accept'],
         }
         self.client.get_zone_settings.return_value = self.settings
         self.runner = Mock(side_effect=permanent_read_unavailable)
@@ -628,7 +641,7 @@ class StatusTests(unittest.TestCase):
         replies = {"getDefaultZone": "('public',)",
                    "getActiveZones": "({'home': {}},)",
                    "getZones": "(['public', 'home'],)",
-                   "getZoneSettings2": "({},)"}
+                   "getZoneSettings2": "(" + BASE_REPLY + ",)"}
 
         def slow_bus(argv, timeout):
             nonlocal now
@@ -657,11 +670,32 @@ class StatusTests(unittest.TestCase):
         self.client.get_active_zones.return_value = {}
         self.assertEqual(self.status()["ruleZones"], ["public"])
 
+    def test_every_kind_is_read_from_the_keys_firewalld_sends(self):
+        rules = {(rule["kind"], rule["target"]) for rule in self.status(privileged=True)["rules"]}
+        self.assertLessEqual({
+            ("icmp-block", "echo-request"), ("source-port", "53/udp"), ("icmp-block-inversion", ""),
+            ("forward-port", "port=80:proto=tcp:toport=8080:toaddr=192.0.2.1"),
+            ("rich", 'rule family="ipv4" source address="10.0.0.0/8" accept'),
+        }, rules)
+
+    def test_a_missing_mandatory_key_is_an_error_instead_of_a_default(self):
+        for key in BASE_SETTINGS:
+            settings = {name: value for name, value in self.settings.items() if name != key}
+            with self.subTest(key=key), self.assertRaises(dbus.FirewalldDBusError):
+                fw._dbus_zone_lines("public", settings)
+
+    def test_empty_lists_left_out_by_firewalld_are_valid(self):
+        self.client.get_zone_settings.return_value = zone_settings()
+        result = self.status(privileged=True)
+        self.assertTrue(result["rulesLoaded"])
+        self.assertEqual({rule["kind"] for rule in result["rules"]}, {"target"})
+
     def test_malformed_dbus_settings_and_zone_names_fall_back(self):
         self.runner.side_effect = lambda argv, **_: fw.CommandResult(252, "not running")
-        for settings in (None, {"services": "ssh"}, {"ports": [["80"]]},
-                         {"services": ["ssh\nhome"]}, {"forward": "false"},
-                         {"forward-ports": ["bad"]}):
+        for settings in (None, zone_settings(services="ssh"), zone_settings(ports=[["80"]]),
+                         zone_settings(services=["ssh\nhome"]), zone_settings(forward="false"),
+                         zone_settings(forward_ports=["bad"]), zone_settings(source_ports=[["53"]]),
+                         zone_settings(icmp_blocks="echo-request"), zone_settings(rules_str="rule")):
             self.client.get_zone_settings.return_value = settings
             self.assertFalse(self.status(privileged=True)["active"])
         self.client.get_default_zone.return_value = "../bad"
@@ -755,8 +789,8 @@ class RuntimeActionTests(unittest.TestCase):
         self.client.get_default_zone.return_value = "public"
         self.client.get_active_zones.return_value = {}
         self.client.get_zones.return_value = ["public", "home"]
-        self.settings = {"public": {"services": [], "ports": []},
-                         "home": {"services": [], "ports": []}}
+        self.settings = {"public": zone_settings(services=[], ports=[]),
+                         "home": zone_settings(services=[], ports=[])}
         self.client.get_zone_settings.side_effect = lambda zone: self.settings[zone]
         self.runner = Mock(side_effect=permanent_read_unavailable)
         self.bins = {"firewall_cmd": "/usr/bin/firewall-cmd", "pkexec": ""}
@@ -775,7 +809,7 @@ class RuntimeActionTests(unittest.TestCase):
         for action, args, method, expected in cases:
             with self.subTest(action=action):
                 self.client.reset_mock()
-                self.settings["home"] = {"ports": [["8080", "tcp"]], "services": ["ssh"]}
+                self.settings["home"] = zone_settings(ports=[["8080", "tcp"]], services=["ssh"])
 
                 def write(*unused):
                     if action == "add-port":
@@ -820,9 +854,9 @@ class RuntimeActionTests(unittest.TestCase):
             ("remove-service", ["ssh", "home"]),
         ):
             with self.subTest(action=action):
-                self.settings["home"] = {"ports": [["8080", "tcp"]], "services": ["ssh"]}
+                self.settings["home"] = zone_settings(ports=[["8080", "tcp"]], services=["ssh"])
                 # Matching rules in another zone cannot confirm the selected zone.
-                self.settings["public"] = {"ports": [["443", "tcp"]], "services": ["https"]}
+                self.settings["public"] = zone_settings(ports=[["443", "tcp"]], services=["https"])
                 result = self.action(action, args)
                 self.assertFalse(result["ok"])
                 self.assertEqual(result["messageKey"], "firewall.runtime_uncertain")
@@ -913,10 +947,10 @@ class PermanentActionTests(unittest.TestCase):
         self.client.get_default_zone.return_value = "public"
         self.client.get_active_zones.return_value = {}
         self.client.get_zones.return_value = ["public", "home"]
-        self.runtime = {"public": {"services": [], "ports": []},
-                        "home": {"services": [], "ports": []}}
-        self.permanent = {"public": {"services": [], "ports": []},
-                          "home": {"services": [], "ports": []}}
+        self.runtime = {"public": zone_settings(services=[], ports=[]),
+                        "home": zone_settings(services=[], ports=[])}
+        self.permanent = {"public": zone_settings(services=[], ports=[]),
+                          "home": zone_settings(services=[], ports=[])}
         self.client.get_zone_settings.side_effect = lambda zone: self.runtime[zone]
         self.bins = {"firewall_cmd": "/usr/bin/firewall-cmd", "pkexec": "/usr/bin/pkexec"}
         self.calls = []
@@ -979,7 +1013,7 @@ class PermanentActionTests(unittest.TestCase):
                 for state in (self.runtime, self.permanent):
                     state["public"]["services"] = ["ssh"]
                     if action.startswith("remove"):
-                        state["home"] = {"services": ["https"], "ports": [["8080", "tcp"]]}
+                        state["home"] = zone_settings(services=["https"], ports=[["8080", "tcp"]])
                 result = self.action(action, args)
                 self.assertTrue(result["ok"], result)
                 self.assertTrue(result["permanentLoaded"])
@@ -1041,7 +1075,7 @@ class PermanentActionTests(unittest.TestCase):
             with self.subTest(action=action):
                 self.setUp()
                 if action.startswith("add"):
-                    self.permanent["home"] = {"services": ["https"], "ports": [["8080", "tcp"]]}
+                    self.permanent["home"] = zone_settings(services=["https"], ports=[["8080", "tcp"]])
                 self.denied = True
                 result = self.action(action, args)
                 self.assertTrue(result["ok"], result)

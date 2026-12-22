@@ -69,6 +69,12 @@ UFW_RULE_LINE_RE = re.compile(
     r"(?P<source>.+)$",
     re.ASCII,
 )
+# The other lines `ufw status` prints above its table (the status and default lines are parsed).
+UFW_PREAMBLE_RE = re.compile(
+    r"(?:logging|registro|new profiles|perfiles nuevos|nuevos perfiles)\s*:"
+    r"|(?:to\s+action\s+from|hasta\s+acci[oó]n\s+desde)$",
+    re.IGNORECASE,
+)
 UFW_DEFAULT_IN_RE = re.compile(r"\b(allow|deny|reject)\s*\((?:incoming|entrante)\)", re.IGNORECASE)
 UFW_DEFAULT_OUT_RE = re.compile(r"\b(allow|deny|reject)\s*\((?:outgoing|saliente)\)", re.IGNORECASE)
 UFW_DEFAULT_ROUTED_RE = re.compile(r"\b(allow|deny|reject|disabled)\s*\((?:routed|enrutado)\)", re.IGNORECASE)
@@ -520,19 +526,11 @@ def parse_firewalld_list_all(text):
         elif key == "sources":
             sources = list(map(sanitize_text, value.split()))
             settings.extend(("source", source) for source in sources)
+        # Reading keeps every entry: the write validators only decide what can be removed.
         elif key == "services":
-            for token in value.split():
-                if SERVICE_NAME_RE.fullmatch(token) and token not in services:
-                    services.append(token)
+            services = list(dict.fromkeys([*services, *value.split()]))
         elif key == "ports":
-            for token in value.split():
-                if FIREWALLD_PORT_RE.fullmatch(token):
-                    try:
-                        validate_firewalld_port_spec(token)
-                    except FirewallError:
-                        continue
-                    if token not in ports:
-                        ports.append(token)
+            ports = list(dict.fromkeys([*ports, *value.split()]))
         elif key == "rich rules":
             if value:
                 rich_rules.append(value)
@@ -543,29 +541,34 @@ def parse_firewalld_list_all(text):
 
     rules = []
     for svc in services:
+        writable = _accepted(validate_firewalld_service, svc)
+        name = sanitize_text(svc, 2048)
         rules.append({
-            "id": "".join(("service:", svc)),
+            "id": "".join(("service:", name)),
             "kind": "service",
-            "target": svc,
+            "target": name,
             "protocol": "",
             "action": "allow",
             "direction": "in",
             "from": "",
             "families": "",
-            "removable": True,
+            "removable": writable,
+            **({} if writable else {"unrecognized": True}),
         })
     for port_spec in ports:
-        proto = port_spec.rsplit("/", 1)[1]
+        writable = _accepted(validate_firewalld_port_spec, port_spec)
+        spec = sanitize_text(port_spec, 2048)
         rules.append({
-            "id": "".join(("port:", port_spec)),
+            "id": "".join(("port:", spec)),
             "kind": "port",
-            "target": port_spec,
-            "protocol": proto,
+            "target": spec,
+            "protocol": port_spec.rsplit("/", 1)[1] if writable else "",
             "action": "allow",
             "direction": "in",
             "from": "",
             "families": "",
-            "removable": True,
+            "removable": writable,
+            **({} if writable else {"unrecognized": True}),
         })
     for index, rich in enumerate(rich_rules):
         rules.append({
@@ -672,12 +675,28 @@ def _strip_v6_suffix(text):
     return cleaned, False
 
 
-def _is_valid_ufw_target(target):
+def _accepted(validator, value):
+    """Whether a write validator accepts a value that was read. Reading never discards it."""
     try:
-        validate_ufw_target(target)
-        return True
+        validator(value)
     except FirewallError:
         return False
+    return True
+
+
+def _unrecognized_ufw_line(line, index):
+    return {
+        "id": "".join(("ufw:unrecognized:", str(index))),
+        "kind": "rule",
+        "target": sanitize_text(line, 2048),
+        "protocol": "",
+        "action": "",
+        "direction": "",
+        "from": "",
+        "families": "",
+        "removable": False,
+        "unrecognized": True,
+    }
 
 
 def parse_ufw_status(text):
@@ -713,10 +732,14 @@ def parse_ufw_status(text):
             in_table = True
             continue
         if not in_table:
+            # Without the table separator every rule would end up here.
+            if not UFW_PREAMBLE_RE.match(line):
+                rules.append(_unrecognized_ufw_line(line, len(rules)))
             continue
 
         match = UFW_RULE_LINE_RE.match(line)
         if not match:
+            rules.append(_unrecognized_ufw_line(line, len(rules)))
             continue
         raw_to = match.group("to").strip()
         action = match.group("action").lower()
@@ -731,6 +754,7 @@ def parse_ufw_status(text):
         clean_target = sanitize_text(target, 80)
         clean_source = sanitize_text(source, 80)
         if not clean_target:
+            rules.append(_unrecognized_ufw_line(line, len(rules)))
             continue
 
         proto = ""
@@ -746,7 +770,7 @@ def parse_ufw_status(text):
             and target == clean_target
             and source == clean_source
             and not comment
-            and _is_valid_ufw_target(clean_target)
+            and _accepted(validate_ufw_target, clean_target)
         )
         dedup_key = (action, raw_dir, target, source, comment)
         if dedup_key in by_key:
@@ -759,7 +783,7 @@ def parse_ufw_status(text):
 
         rule = {
             "id": "ufw:" + ":".join(dedup_key if comment else dedup_key[:-1]),
-            "kind": "port" if _is_valid_ufw_target(clean_target) else "rule",
+            "kind": "port" if _accepted(validate_ufw_target, clean_target) else "rule",
             "target": clean_target,
             "protocol": proto,
             "action": action,
@@ -1060,29 +1084,34 @@ def _dbus_zone_lines(zone, settings):
             raise FirewalldDBusError("failed")
         return value
 
-    lines = [zone, "  target: " + text(settings.get("target", "default"))]
-    for key in ("interfaces", "sources", "services", "protocols", "icmp-blocks"):
-        lines.append("  " + key + ": " + " ".join(text(item) for item in sequence(settings.get(key, []))))
-    for key in ("ports", "source-ports"):
+    # The dictionary keys use underscores; the generated lines use the names firewall-cmd prints.
+    # firewalld always sends the target and the booleans, and leaves empty lists out.
+    if not {"target", "masquerade", "forward", "icmp_block_inversion"} <= settings.keys():
+        raise FirewalldDBusError("failed")
+    lines = [zone, "  target: " + text(settings["target"])]
+    for name in ("interfaces", "sources", "services", "protocols", "icmp-blocks"):
+        items = sequence(settings.get(name.replace("-", "_"), []))
+        lines.append("  " + name + ": " + " ".join(text(item) for item in items))
+    for name in ("ports", "source-ports"):
         ports = []
-        for pair in sequence(settings.get(key, [])):
+        for pair in sequence(settings.get(name.replace("-", "_"), [])):
             if len(sequence(pair)) != 2:
                 raise FirewalldDBusError("failed")
             ports.append("/".join(text(item) for item in pair))
-        lines.append("  " + key + ": " + " ".join(ports))
-    for key in FIREWALLD_FLAG_KINDS:
-        enabled = settings.get(key, False)
+        lines.append("  " + name + ": " + " ".join(ports))
+    for name in FIREWALLD_FLAG_KINDS:
+        enabled = settings[name.replace("-", "_")]
         if not isinstance(enabled, bool):
             raise FirewalldDBusError("failed")
-        lines.append("  " + key + ": " + ("yes" if enabled else "no"))
+        lines.append("  " + name + ": " + ("yes" if enabled else "no"))
     lines.append("  forward-ports:")
-    for forward in sequence(settings.get("forward-ports", [])):
+    for forward in sequence(settings.get("forward_ports", [])):
         if len(sequence(forward)) != 4:
             raise FirewalldDBusError("failed")
         lines.append("    " + ":".join(key + "=" + text(item) for key, item in
                                       zip(("port", "proto", "toport", "toaddr"), forward)))
     lines.append("  rich rules:")
-    lines.extend("    " + text(rule) for rule in sequence(settings.get("rich_rules", [])))
+    lines.extend("    " + text(rule) for rule in sequence(settings.get("rules_str", [])))
     # firewall-cmd's list-all order determines the order of setting rules in JSON.
     order = ("target", "icmp-block-inversion", "interfaces", "sources", "services",
              "ports", "protocols", "forward", "masquerade", "forward-ports",

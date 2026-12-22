@@ -1663,6 +1663,8 @@
   "firewall.kind_icmp-block-inversion": "Inversión del bloqueo ICMP",
   "firewall.system_rule": "Sistema/Por defecto",
   "firewall.read_only": "Solo lectura",
+  "firewall.unrecognized": "No reconocida",
+  "firewall.rules_incomplete": "Lista incompleta: hay entradas del cortafuegos que no se reconocen. Aparecen tal como se han leído en «Todas las reglas y detalles», en solo lectura.",
   "firewall.dir_in": "Entrante",
   "firewall.dir_out": "Saliente",
   "firewall.dir_fwd": "Enrutado",

@@ -1,4 +1,6 @@
 import ast
+import contextlib
+import io
 import json
 import importlib.util
 import os
@@ -174,6 +176,22 @@ class FirewallBridgeTests(unittest.TestCase):
             self.assertFalse(cli.main(["status"])["ok"])
             action.assert_not_called()
             status.assert_not_called()
+
+    def test_the_terminal_listing_says_that_the_list_is_incomplete(self):
+        spec = importlib.util.spec_from_file_location("firewall_cli", ROOT / "shell/core/firewall_cli.py")
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        texts = json.loads((ROOT / "i18n/en.json").read_text())
+        result = {"ok": True, "rulesLoaded": True, "rules": [
+            {"kind": "rule", "target": "something else", "removable": False, "unrecognized": True},
+        ]}
+        output = io.StringIO()
+        with patch.object(cli.os, "geteuid", return_value=1000), patch.object(cli.sys, "stdin"), \
+                patch.object(cli, "detect_binaries", return_value={}), \
+                patch.object(cli, "main", return_value=result), contextlib.redirect_stdout(output):
+            self.assertEqual(cli.terminal_main(["en", "status-auth"]), 0)
+        self.assertIn("something else · " + texts["firewall.unrecognized"], output.getvalue())
+        self.assertIn(texts["firewall.rules_incomplete"], output.getvalue())
 
     def test_firewall_view_translations_exist_in_both_languages(self):
         import re
@@ -752,14 +770,66 @@ class FirewallParsingTests(unittest.TestCase):
         self.assertEqual(parsed["zone"], "FedoraWorkstation")
         self.assertEqual(parsed["target"], "default")
         self.assertEqual(parsed["interfaces"], ["wlp0s20f3", "enp1s0"])
-        self.assertEqual(parsed["services"], ["cockpit", "dhcpv6-client", "mdns", "ssh"])
-        self.assertEqual(parsed["ports"], ["8080/tcp", "6000-6010/udp"])
+        self.assertEqual(parsed["services"], ["cockpit", "dhcpv6-client", "mdns", "ssh", "--evil;id"])
+        self.assertEqual(parsed["ports"], ["8080/tcp", "6000-6010/udp", "99999/tcp", "bad;port/tcp"])
         kinds = [(r["kind"], r["target"], r["removable"]) for r in parsed["rules"]]
         self.assertIn(("service", "ssh", True), kinds)
         self.assertIn(("port", "8080/tcp", True), kinds)
         self.assertIn(("port", "6000-6010/udp", True), kinds)
         self.assertIn(("rich", 'rule family="ipv4" source address="10.0.0.0/8" accept', False), kinds)
-        self.assertFalse(any("--evil" in r["target"] or "99999" in r["target"] for r in parsed["rules"]))
+        # What the write validators refuse is still shown, and can never be removed.
+        unrecognized = [(r["kind"], r["target"], r["removable"]) for r in parsed["rules"]
+                        if r.get("unrecognized")]
+        self.assertEqual(unrecognized, [("service", "--evil;id", False), ("port", "99999/tcp", False),
+                                        ("port", "bad;port/tcp", False)])
+
+    def test_services_outside_the_write_validator_are_read_but_never_written(self):
+        parsed = fw.parse_firewalld_list_all(
+            "public\n  services: RH-Satellite-6 custom.app ssh RH-Satellite-6\n  ports: 9-9/tcp\n")
+        rules = {r["target"]: r for r in parsed["rules"]}
+        self.assertEqual(sorted(rules), ["9-9/tcp", "RH-Satellite-6", "custom.app", "ssh"])
+        for name in ("RH-Satellite-6", "custom.app", "9-9/tcp"):
+            self.assertFalse(rules[name]["removable"], name)
+            self.assertTrue(rules[name]["unrecognized"], name)
+        self.assertTrue(rules["ssh"]["removable"])
+        self.assertNotIn("unrecognized", rules["ssh"])
+        for name in ("RH-Satellite-6", "custom.app"):
+            with self.assertRaises(fw.FirewallError):
+                fw.validate_firewalld_service(name)
+
+    def test_long_unrecognized_entries_are_not_cut_into_each_other(self):
+        names = ["a" * 200 + suffix for suffix in ("-one", "-two")]
+        parsed = fw.parse_firewalld_list_all("public\n  services: " + " ".join(names) + "\n")
+        self.assertEqual([(r["target"], r["removable"]) for r in parsed["rules"]],
+                         [(name, False) for name in names])
+
+    def test_unrecognized_ufw_lines_are_shown_and_never_removable(self):
+        status = fw.parse_ufw_status(UFW_VERBOSE_SAMPLE + (
+            "22/tcp                     PERMIT IN   Anywhere\n"
+            "(v6)                       ALLOW IN    Anywhere\n"
+            "something\x1b[31m else\n"
+        ))
+        unknown = [r for r in status["rules"] if r.get("unrecognized")]
+        self.assertEqual([r["target"] for r in unknown], [
+            "22/tcp                     PERMIT IN   Anywhere",
+            "(v6)                       ALLOW IN    Anywhere",
+            "something[31m else",
+        ])
+        self.assertEqual(len({r["id"] for r in status["rules"]}), len(status["rules"]))
+        for rule in unknown:
+            self.assertEqual((rule["kind"], rule["removable"], rule["action"]), ("rule", False, ""))
+
+    def test_an_unknown_line_before_the_ufw_table_is_not_lost(self):
+        status = fw.parse_ufw_status("Status: active\n22/tcp  ALLOW IN  Anywhere\n")
+        self.assertEqual([(r["target"], r["removable"], r.get("unrecognized")) for r in status["rules"]],
+                         [("22/tcp  ALLOW IN  Anywhere", False, True)])
+
+    def test_known_ufw_output_has_nothing_unrecognized(self):
+        for sample in (UFW_VERBOSE_SAMPLE, UFW_NUMBERED_SAMPLE, UFW_SPANISH_SAMPLE,
+                       "Status: inactive\n", "Status: active\nLogging: off\nNew profiles: skip\n"):
+            with self.subTest(sample=sample[:40]):
+                rules = fw.parse_ufw_status(sample)["rules"]
+                self.assertFalse([r for r in rules if r.get("unrecognized")])
 
     def test_parse_firewalld_zones(self):
         zones = fw.parse_firewalld_zones("FedoraWorkstation public --evil ../bad nm-shared public\n")

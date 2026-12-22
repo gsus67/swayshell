@@ -20,6 +20,21 @@ Por eso solo se leen detalles con `privileged=True`, tras «Cargar reglas» /
 conserva sus métodos de consulta; no se utilizan en la apertura del panel.
 Las pruebas simulan las respuestas y no necesitan ese sistema.
 
+El diccionario de `getZoneSettings2` usa claves con guion bajo (`icmp_blocks`,
+`source_ports`, `forward_ports`, `icmp_block_inversion`, `rules_str`), no los
+nombres que imprime `firewall-cmd`. firewalld envía siempre `target`,
+`masquerade`, `forward` e `icmp_block_inversion`: si falta alguna, la respuesta
+no se da por buena y la lectura pasa a `firewall-cmd`. Las listas vacías no
+vienen en el diccionario, así que su ausencia significa que no hay entradas.
+
+### Entradas no reconocidas
+
+Leer y escribir se validan por separado. Un servicio o un puerto que la
+validación de escritura no acepta, y una línea de `ufw status` que no se
+entiende, se muestran tal como se han leído (sin caracteres de control), en solo
+lectura y con la marca «No reconocida». La lista se señala como incompleta en el
+panel y en el listado de la terminal.
+
 Antes de cada lectura o escritura dirigida a firewalld se consulta
 `org.freedesktop.DBus.NameHasOwner`, mediante Gio o gdbus. Esta consulta no
 activa servicios. Si el nombre no tiene dueño, se devuelve el estado inactivo

@@ -1164,6 +1164,16 @@ Item {
                 }
 
                 Text {
+                    objectName: "firewallRulesIncomplete"
+                    width: parent.width
+                    visible: Boolean(view.firewall && view.firewall.rulesIncomplete)
+                    text: I18n.t("firewall.rules_incomplete")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.warning
+                    font { family: Theme.fontFamily; pixelSize: Theme.labelFontSize }
+                }
+                Text {
                     width: parent.width
                     text: I18n.t("firewall.runtime_hint")
                     textFormat: Text.PlainText
@@ -1403,6 +1413,8 @@ Item {
                                             parts.push(I18n.t("firewall.system_rule"));
                                         else if (!ruleCard.modelData.removable)
                                             parts.push(I18n.t("firewall.read_only"));
+                                        if (ruleCard.modelData.unrecognized)
+                                            parts.push(I18n.t("firewall.unrecognized"));
                                         if (ruleCard.modelData.zone)
                                             parts.push(Theme.plainText(ruleCard.modelData.zone, 64));
                                         const actionText = view.ruleActionLabel(ruleCard.modelData.action || "", ruleCard.modelData.direction || "");

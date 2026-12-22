@@ -66,11 +66,15 @@ def terminal_main(arguments):
         if result.get("messageKey"):
             print(t(result["messageKey"]))
         if action == ["status-auth"] and result.get("rulesLoaded"):
-            for rule in result.get("rules", []):
+            rules = result.get("rules", [])
+            for rule in rules:
                 print(" · ".join(value for value in (
                     rule.get("zone"), t("firewall.kind_" + rule["kind"]),
                     rule.get("target"), rule.get("action"), rule.get("direction"), rule.get("from"),
+                    t("firewall.unrecognized") if rule.get("unrecognized") else "",
                 ) if value))
+            if any(rule.get("unrecognized") for rule in rules):
+                print(t("firewall.rules_incomplete"))
     return 0 if result.get("ok") else 1
 
 
