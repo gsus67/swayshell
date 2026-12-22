@@ -17,7 +17,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   lista, sin crear una segunda; sin ella, el menú lee la suya. Mientras la lee, también al
   volver a leerla, no ofrece instalar lo que no consta como instalado: quizá ya está.
   El paso de la guía para Windows abre la máquina instalada o, si se quitó conservando los
-  datos, la vuelve a crear, aunque la lista de la barra aún sea la antigua.
+  datos, la vuelve a crear, aunque la lista de la barra aún sea la antigua. Ni ese paso ni la
+  fila de Windows del menú ofrecen abrirla hasta que responde la comprobación del sistema. Un
+  archivo ajeno con el nombre de su acceso directo sigue siendo una aplicación más.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

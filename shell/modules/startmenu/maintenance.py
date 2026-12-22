@@ -654,6 +654,7 @@ def capabilities(*, include_removals=False):
         "windows_vm": component_available("windows-vm"),
         "windows_vm_reason": windows_vm.reason(),
         "windows_vm_launcher": windows_vm.launcher_entry(),
+        "windows_vm_launcher_gone": windows_vm.launcher_gone(),
         "tools_installed": installed_tools(),
         "exe_handler": exe_handler.registered(),
         "lutris": available(LUTRIS),

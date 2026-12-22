@@ -117,8 +117,9 @@ FocusScope {
                 I18n.t("startmenu.first_steps_quick_detail"))
         ];
         // The Windows machine is only mentioned where there already is one.
-        // The guide reads no application list: the maintenance probe says whether the shortcut exists.
-        const launcher = catalogLauncher(windowsVmEntry("windows-vm"));
+        // The guide reads no application list and only means our machine: the maintenance probe says whether
+        // its shortcut exists, and until it answers there is nothing to open.
+        const launcher = maintenance.loading ? null : maintenanceData.windows_vm_launcher;
         if (launcher || removals.windows_vm)
             rows.push(Object.assign(step("step-windows", "startmenu.first_steps_windows", "windows-vm",
                 "Open the Windows machine", I18n.t("startmenu.first_steps_windows_detail")),
@@ -1184,8 +1185,8 @@ FocusScope {
 
     // Installed apps are opened, never reinstalled; nothing is offered until the system probe has finished.
     function catalogState(entry: var): string {
-        // The probe answers for the Windows shortcut by itself, so that row does not wait for the list.
-        const probed = entry.app === "tools:windows_vm" && maintenanceData.windows_vm_launcher !== undefined;
+        // Where the probe saw nothing in place of the Windows shortcut, that row does not wait for the list.
+        const probed = entry.app === "tools:windows_vm" && Boolean(maintenanceData.windows_vm_launcher_gone);
         return Search.catalogState(entry, {
             loading: maintenance.loading, listing: unlisted && !probed,
             ai: maintenanceData.ai, removals, launcher: catalogLauncher
@@ -1197,13 +1198,20 @@ FocusScope {
     readonly property bool unlisted: !catalogueRequested || Boolean(apps.loading)
 
     function catalogLauncher(entry: var): var {
-        // The probe is newer than a list read before the Windows machine was removed: null means no shortcut.
-        const probed = maintenanceData.windows_vm_launcher;
-        if (entry.app === "tools:windows_vm" && probed !== undefined)
-            return probed;
+        const windows = entry.app === "tools:windows_vm";
+        if (windows) {
+            // Until the probe answers, neither the list nor its previous answer says the shortcut is still there.
+            if (maintenance.loading)
+                return null;
+            if (maintenanceData.windows_vm_launcher)
+                return maintenanceData.windows_vm_launcher;
+        }
+        // A list read before the machine was removed still has our shortcut, at the place the probe found
+        // empty. Any other file under that name is somebody else's and counts as for every application.
+        const gone = windows ? maintenanceData.windows_vm_launcher_gone : "";
         const ids = entry.launchIds ?? [];
-        return apps.entries.find(candidate => ids.includes(candidate.id)
-            || ids.includes(candidate.id + ".desktop")) ?? null;
+        return apps.entries.find(candidate => !(gone && candidate.path === gone)
+            && (ids.includes(candidate.id) || ids.includes(candidate.id + ".desktop"))) ?? null;
     }
 
     // The application row of a catalog app (matched by its launcher) is the same app: the catalog row replaces it.
@@ -1363,9 +1371,11 @@ FocusScope {
             return "settings.working";
         if (entry.id === "cleanup-clean-cache" && markedCaches.length === 0)
             return "cleanup.mark_first";
-        // While the application list is being read, an installed game would look missing.
-        if (level === "install-gaming" && (entry.id === "battlenet" ? unlisted && !catalogLauncher(entry)
-                : entry.app && catalogState(entry) === "loading"))
+        // While the application list is being read, an installed app would look missing. The rows of these pages
+        // carry no catalog action, so they wait here; search rows already wait through their catalog state.
+        if (["install-gaming", "install-messaging", "creation", "tools"].includes(level)
+                && (entry.id === "battlenet" ? unlisted && !catalogLauncher(entry)
+                    : entry.app && catalogState(entry) === "loading"))
             return maintenance.loading ? "startmenu.maintenance_loading" : "startmenu.loading";
         if (entry.id === "battlenet" && level === "install-gaming") {
             if (maintenance.loading) return "startmenu.maintenance_loading";

@@ -626,6 +626,25 @@ class RemoveTests(FlowCase):
         self.desktop.write_bytes(b"[Desktop Entry]\nName=Other\n")
         self.assertIsNone(windows_vm.launcher_entry())
 
+    def test_only_an_empty_place_counts_as_a_deleted_shortcut(self):
+        gone = str(self.desktop.parent.resolve() / self.desktop.name)
+        self.assertEqual(windows_vm.launcher_gone(), "")
+        self.desktop.unlink()
+        self.assertEqual(windows_vm.launcher_gone(), gone)
+        # Somebody else's file or link under that name is theirs, not a deleted shortcut.
+        self.desktop.write_bytes(b"[Desktop Entry]\nName=Other\n")
+        self.assertEqual(windows_vm.launcher_gone(), "")
+        self.desktop.unlink()
+        self.desktop.symlink_to(self.desktop.parent / "nothing")
+        self.assertEqual(windows_vm.launcher_gone(), "")
+        self.desktop.unlink()
+        # apps.py reports resolved paths, so a linked data folder must not hide the match.
+        data = self.desktop.parent.parent
+        linked = data.with_name(data.name + "-linked")
+        linked.symlink_to(data)
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(linked)}):
+            self.assertEqual(windows_vm.launcher_gone(), gone)
+
     def test_cancelling_removes_nothing(self):
         self.assertIsNone(self.remove("n")[0])
         self.assertEqual(self.podman.changes, [])

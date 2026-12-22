@@ -258,6 +258,22 @@ def launcher_entry():
     return {"id": DESKTOP_ID, "path": str(path)} if path else None
 
 
+def launcher_gone():
+    """Ruta del acceso directo cuando ahí no hay nada, o "".
+
+    Una lista de aplicaciones leída antes aún puede incluirlo. Un archivo ajeno con ese
+    nombre no es un acceso directo borrado: el menú lo trata como cualquier aplicación.
+    """
+    try:
+        path = desktop_path()
+        if os.path.lexists(path):
+            return ""
+        # La ruta que da apps.py, que resuelve los enlaces de sus carpetas.
+        return str(path.parent.resolve() / path.name)
+    except (OSError, RuntimeError, ValueError):
+        return ""
+
+
 def podman_installed():
     return os.access(PODMAN, os.X_OK)
 

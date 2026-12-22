@@ -107,6 +107,11 @@ buscar. Mientras se lee, también al volver a leerla, las aplicaciones que no
 constan como instaladas muestran «Cargando aplicaciones…» (o la comprobación del
 sistema, si sigue en curso) en lugar de ofrecer instalarlas.
 
+La fila de la máquina virtual de Windows y su paso de Primeros pasos no ofrecen
+abrirla hasta que responde la comprobación del sistema, que sabe si su acceso
+directo sigue ahí. Si hay un archivo ajeno con ese nombre, la lista lo muestra
+como cualquier otra aplicación.
+
 Busca archivos `.desktop` en `$XDG_DATA_HOME/applications` (por defecto,
 `~/.local/share/applications`) y en los directorios `applications` de
 `$XDG_DATA_DIRS`. Resuelve los enlaces a estas raíces y omite los enlaces a
