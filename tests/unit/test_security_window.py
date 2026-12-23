@@ -6490,6 +6490,12 @@ ShellRoot {
             seen.push("pressed=" + ack().checked);
             ack().pressKey({isAutoRepeat: false});
             seen.push("again=" + ack().checked + "," + view.canConfirmPending);
+            events.keyClick(Qt.Key_Enter, Qt.NoModifier, 0); },
+        // The Enter of the keypad ticks and unticks it like Return and Space do.
+        () => { seen.push("padOff=" + ack().checked + "," + view.canConfirmPending); events.keyClick(Qt.Key_Enter, Qt.NoModifier, 0); },
+        () => { seen.push("padOn=" + ack().checked + "," + view.canConfirmPending); events.keyClick(Qt.Key_Return, Qt.NoModifier, 0); },
+        () => { seen.push("retOff=" + ack().checked + "," + view.canConfirmPending); events.keyClick(Qt.Key_Return, Qt.NoModifier, 0); },
+        () => { seen.push("retOn=" + ack().checked + "," + view.canConfirmPending + "," + svc.calls.length);
             backtab(); },
         () => { seen.push("back2=" + (at() === button("common.confirm").label)); events.keyClick(Qt.Key_Return, Qt.NoModifier, 0); },
         () => {},
@@ -6534,7 +6540,7 @@ ShellRoot {
     }
 }
 """, "ACKKEYS start=true,true | tab1=true | tab2=firewallRiskAcknowledge | space=true,true,0 | "
-     "tab3=true | back1=firewallRiskAcknowledge | untick=false,false | retick=true,true | held=true,true | pressed=false | again=true,true | back2=true | "
+     "tab3=true | back1=firewallRiskAcknowledge | untick=false,false | retick=true,true | held=true,true | pressed=false | again=true,true | padOff=false,false | padOn=true,true | retOff=false,false | retOn=true,true,0 | back2=true | "
      "confirmed=false,[[\"set-policy\",\"incoming\",\"allow\"]] | up=firewallRiskAcknowledge | down=true | "
      "escape=false | "
      "reject=false,,true,confirm>cancel>confirm>cancel | "
