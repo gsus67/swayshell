@@ -20,10 +20,13 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit.profile_env import isolate_profile
+
+# isort: split
 from tests.unit.probe_process import end_group, group_running, reap
 
-
-ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "shell/modules/startmenu"
 ARCH_SIGNATURES = (
     "SigLevel = PackageRequired\nSigLevel = PackageTrustedOnly\n"
@@ -3239,6 +3242,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
 
 class ExeHandlerTests(unittest.TestCase):
     def setUp(self):
+        isolate_profile(self)
         self.handler = runpy.run_path(str(MODULE / "maintenance.py"))["exe_handler"]
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(Path, "home", return_value=self.home))

@@ -20,10 +20,12 @@ import unittest
 from unittest.mock import Mock, patch
 import zlib
 
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import popen_in_group
 
-
-HELPER = Path(__file__).resolve().parents[2] / "shell/modules/startmenu/maintenance.py"
+HELPER = ROOT / "shell/modules/startmenu/maintenance.py"
 FEDORA = ("/usr/bin/dnf5", ("fedora", "updates"))
 ARCH = ("/usr/bin/pacman", ("core", "extra"))
 
