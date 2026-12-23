@@ -24,6 +24,9 @@ Scope {
     property bool helperChecked: false
     property string helperPath: ""
     property string probedUsername: ""
+    // Marca propia de «`id -un` aún cuenta»: la apaga su plazo aunque el proceso
+    // tarde en morir, para que un `id -un` que no muere no bloquee la verificación.
+    property bool usernamePending: false
     property bool authStarting: false
     property bool authTimedOut: false
     property bool lockPending: false
@@ -145,8 +148,26 @@ Scope {
 
     // Solo lo lanza lock(), nunca el arranque (#323).
     function probeUsername(): void {
-        if (!probedUsername && !userProbe.running)
-            userProbe.running = true;
+        // Un `id -un` abandonado que sigue vivo no se relanza: su salida se ignora y
+        // mientras tanto se recurre a $USER/$LOGNAME.
+        if (probedUsername || userProbe.running)
+            return;
+        userProbe.abandoned = false;
+        usernamePending = true;
+        userProbe.running = true;
+    }
+
+    // Vencido el plazo, `id -un` deja de contar y se mata (SIGKILL si ya tiene pid):
+    // su salida tardía no cambia el nombre.
+    function abandonUsernameProbe(): void {
+        usernamePending = false;
+        if (!userProbe.running)
+            return;
+        userProbe.abandoned = true;
+        if (Number(userProbe.processId) > 0)
+            userProbe.signal(9);
+        else
+            userProbe.running = false;
     }
 
     function checkLockRecovery(): void {
@@ -351,7 +372,7 @@ Scope {
         // TOOLS_TIMEOUT_MS, luego se detiene y se recurre a ellos) no se verifica contra
         // un nombre no confirmado. La contraseña no se conserva: se descarta y se avisa
         // para que se escriba de nuevo.
-        if (!probedUsername && userProbe.running) {
+        if (!probedUsername && usernamePending) {
             errorKey = "lock.username_pending";
             clearInputsRequested();
             refocusRequested();
@@ -424,8 +445,8 @@ Scope {
     // vencido el plazo se detiene y la verificación recurre a $USER/$LOGNAME.
     Timer {
         interval: LockAuth.TOOLS_TIMEOUT_MS
-        running: userProbe.running
-        onTriggered: userProbe.running = false
+        running: lockScreen.usernamePending
+        onTriggered: lockScreen.abandonUsernameProbe()
     }
 
     // Un respaldo que no termina no deja la sesión abierta.
@@ -508,7 +529,13 @@ Scope {
         command: ["/usr/bin/id", "-un"]
         stdinEnabled: false
         stdout: StdioCollector { id: userOutput }
+        property bool abandoned: false
         onExited: (code, status) => {
+            lockScreen.usernamePending = false;
+            if (abandoned) {
+                abandoned = false;
+                return;
+            }
             if (code !== 0 || status !== 0)
                 return;
             const candidate = userOutput.text.trim();

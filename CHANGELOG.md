@@ -11,17 +11,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 - **Bloqueo: `id -un` ya no se ejecuta al arrancar (#323).** El nombre de usuario solo se
   necesita para verificar una contraseña, y eso exige antes un bloqueo: ahora lo lanza
-  `lock()` la primera vez que se bloquea (también el bloqueo de recuperación), antes de las
-  comprobaciones de herramientas. Mientras esa consulta sigue en curso no se verifica
-  ninguna contraseña, para no recurrir a `$USER` ni `$LOGNAME`, que `id -un` prima: se
-  avisa («Comprobando el usuario; vuelve a escribir la contraseña») y se descarta lo
-  escrito, sin guardarlo. La consulta tiene plazo (2 s): si se cuelga (NSS/sssd) se
-  detiene y se recurre a `$USER`/`$LOGNAME`, así que la pantalla bloqueada siempre se
-  puede desbloquear. La comprobación de recuperación del bloqueo
+  `lock()` (también el bloqueo de recuperación), antes de las comprobaciones de
+  herramientas, y se relanza en cada `lock()` mientras no haya obtenido el nombre. Mientras
+  esa consulta cuenta como pendiente no se verifica ninguna contraseña, para no recurrir a
+  `$USER` ni `$LOGNAME`, que `id -un` prima: se avisa («Comprobando el usuario; vuelve a
+  escribir la contraseña») y se descarta lo escrito, sin guardarlo. La consulta tiene plazo
+  (2 s): vencido, deja de contar como pendiente y se le envía SIGKILL, y la verificación
+  recurre a `$USER`/`$LOGNAME` aunque el proceso tarde en morir o no muera (su salida
+  tardía se ignora y, mientras siga vivo, no se relanza). Así un `id -un` colgado
+  (NSS/sssd) no impide verificar la contraseña; que el desbloqueo prospere sigue
+  dependiendo de que respondan las comprobaciones de autenticación. La comprobación de
+  recuperación del bloqueo
   (`lock-state check`) se mantiene al arrancar a propósito: es de seguridad, y si el shell
   cayó con la sesión bloqueada debe volver a bloquearla sin esperar a que alguien lo pida.
   Pruebas del arranque sin `id -un`, de la recuperación al arrancar, de la verificación
-  pendiente con aviso y de `id -un` colgado.
+  pendiente con aviso, de `id -un` colgado y de uno que sigue vivo tras el plazo.
 - **Cortafuegos: se avisa si puede quedar apagado tras reiniciar (#293).** «Activar
   cortafuegos» no habilita el servicio al arrancar. La tarjeta de estado muestra ahora si
   `firewalld` o `ufw` se inicia al arrancar; si no está habilitado, está enmascarado o no se

@@ -455,8 +455,9 @@ class LockIntegrationTests(unittest.TestCase):
         self.assertLess(lock_body.index("probeUsername();"), lock_body.index("probeAuthTools();"))
         # authenticate() no verifica contra $USER mientras `id -un` sigue en curso.
         authenticate = self._qml_function(source, "authenticate(secret: string): void")
-        self.assertIn("!probedUsername && userProbe.running", authenticate)
-        self.assertLess(authenticate.index("userProbe.running"), authenticate.index("currentUsername"))
+        self.assertIn("!probedUsername && usernamePending", authenticate)
+        self.assertNotIn("userProbe.running", authenticate)
+        self.assertLess(authenticate.index("usernamePending"), authenticate.index("currentUsername"))
         # Lo escrito no se descarta en silencio: se avisa con una clave i18n es/en.
         self.assertIn('errorKey = "lock.username_pending"', authenticate)
         for lang in ("es", "en"):
@@ -464,11 +465,18 @@ class LockIntegrationTests(unittest.TestCase):
             self.assertTrue(catalog["lock.username_pending"].strip())
         # `id -un` tiene plazo: colgado (NSS/sssd) se detiene y se recurre a $USER/$LOGNAME.
         deadline = re.search(
-            r"Timer\s*\{[^{}]*?interval: LockAuth\.TOOLS_TIMEOUT_MS\s*running: userProbe\.running\s*"
-            r"onTriggered: userProbe\.running = false\s*\}",
+            r"Timer\s*\{[^{}]*?interval: LockAuth\.TOOLS_TIMEOUT_MS\s*running: lockScreen\.usernamePending\s*"
+            r"onTriggered: lockScreen\.abandonUsernameProbe\(\)\s*\}",
             source,
         )
         self.assertIsNotNone(deadline)
+        # El plazo apaga una marca propia (no depende de que el proceso muera) y mata con
+        # SIGKILL; la salida tardía del proceso abandonado se ignora.
+        abandon = self._qml_function(source, "abandonUsernameProbe(): void")
+        self.assertLess(abandon.index("usernamePending = false"), abandon.index("userProbe.abandoned = true"))
+        self.assertIn("userProbe.signal(9)", abandon)
+        probe_def = re.search(r"id: userProbe\b.*?\n    \}", source, re.DOTALL).group(0)
+        self.assertRegex(probe_def, r"if \(abandoned\) \{\s*abandoned = false;\s*return;")
 
     def test_lock_screen_first_lock_waits_but_is_bounded_and_never_left_unlocked(self):
         # #320/#247: esperar a la comprobación no puede dejar la sesión sin bloquear. Cada
@@ -569,7 +577,7 @@ class LockIntegrationTests(unittest.TestCase):
             lock_screen,
             r"LockAuth\.resolveUsername\(\s*probedUsername,\s*Quickshell\.env\(\"USER\"\)",
         )
-        self.assertIn("if (!probedUsername && !userProbe.running)", lock_screen)
+        self.assertIn("if (probedUsername || userProbe.running)", lock_screen)
         # La decisión sobre las herramientas vive en LockAuth.lockStep (que usa authToolsMissing)
         # y continueLock() la consulta antes de tomar el bloqueo nativo.
         self.assertRegex(lock_auth, r"function lockStep\([^)]*\)\s*\{\s*if \(authToolsMissing\(")
@@ -1164,7 +1172,7 @@ ShellRoot {
             () => check(screen.isLocked(), "hung probe left the session unlocked")
                 && check(screen.errorKey === "", "tools not known to be missing reported as such"),
             // Un `id -un` colgado (NSS/sssd) se detiene al vencer su plazo y la verificación
-            // recurre a $USER: la sesión bloqueada siempre se puede desbloquear.
+            // recurre a $USER: `id -un` ya no impide verificar la contraseña.
             () => check(last("/usr/bin/id").running === false, "hung id -un not stopped at the deadline"),
             () => { screen.authenticate("secret"); },
             () => check(matching("--pipe").length === 1, "cannot unlock after the deadline")
@@ -1190,6 +1198,29 @@ ShellRoot {
                     "hung id -un: verifier must use the confirmed helper and fall back to $USER"),
             () => { matching("--pipe")[0].process.finish(0); },
             () => check(!screen.isLocked(), "verified password did not unlock"),
+            // Un `id -un` que NO muere tras el plazo (sigue running, con pid): se le manda
+            // SIGKILL, deja de contar como pendiente y la contraseña se verifica contra
+            // $USER; ni se relanza ni su salida tardía cambia el nombre.
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(0); last("unix_chkpwd").finish(0); },
+            () => { last("/usr/bin/id").processId = 4242; screen.authenticate("secret"); },
+            () => check(screen.usernamePending && screen.errorKey === "lock.username_pending"
+                    && matching("--pipe").length === 0, "id -un not pending before the deadline")
+                && check(Spawned.signals.length === 0, "id -un killed before the deadline"),
+            () => { pause(1100); },
+            () => { pause(20);
+                return check(stopped(), "lingering id -un not sent SIGKILL at the deadline")
+                    && check(last("/usr/bin/id").running === true, "test must keep id -un alive")
+                    && check(!screen.usernamePending, "lingering id -un still blocks verification"); },
+            () => { screen.authenticate("secret"); screen.probeUsername(); },
+            () => check(matching("--pipe").length === 1 && screen.errorKey === "",
+                    "cannot unlock while the abandoned id -un lingers")
+                && check(matching("/usr/bin/id").length === 1, "abandoned id -un relaunched while alive"),
+            () => { matching("--pipe")[0].process.finish(0); },
+            () => check(!screen.isLocked(), "verified password did not unlock"),
+            () => { const probe = last("/usr/bin/id"); probe.stdout.text = "otro\\n"; probe.finish(0); },
+            () => check(screen.probedUsername === "" && !screen.usernamePending,
+                    "late output of the abandoned id -un was used"),
             // Un respaldo que no termina no deja la sesión abierta: al vencer su plazo se
             // detiene y se bloquea de forma nativa. Repetir lock() no alarga el plazo.
             () => { fresh(); },
