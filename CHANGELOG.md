@@ -10,12 +10,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 - **La terminal de instalación distingue siempre «cancelado» de «interrumpido» al cerrar la
-  ventana (#310).** Al cerrar la ventana, `sudo` y la señal de cierre competían: si `sudo`
-  terminaba primero (con la máquina cargada), el programa devolvía un fallo corriente en vez de
-  «cancelado» o «interrumpido», y la prueba `test_terminal_prompt_closed_window_says_whether_anything_ran`
-  fallaba de forma intermitente. Ahora, si `sudo` termina con error, el programa comprueba también
-  si la terminal ya se ha colgado y, en ese caso, cuenta el cierre aunque la señal no haya llegado.
-  Una prueba nueva retiene las señales para forzar ese orden.
+  ventana (#310).** Al cerrar la ventana competían tres cosas con la señal de cierre, y la
+  prueba `test_terminal_prompt_closed_window_says_whether_anything_ran` fallaba de forma
+  intermitente: (1) si `sudo` terminaba antes de que llegara la señal, el programa devolvía un
+  fallo corriente; ahora, si `sudo` termina con error, comprueba también si la terminal ya se
+  ha colgado y, en ese caso, cuenta el cierre; (2) una señal que llegaba justo antes de que
+  `readline` (o la espera de `sudo`) se bloqueara no la interrumpía y el programa seguía
+  esperando; ahora un hilo auxiliar lo despierta mientras la señal no haya llegado; (3) una señal
+  de cierre que llegaba mientras Python terminaba (cuando ya restituye la acción por defecto) mataba
+  el programa con `SIGHUP` en vez de salir con su código; ahora las ignora en cuanto el código está
+  decidido. Tres pruebas nuevas fuerzan cada orden: señales retenidas, señales que van a otro
+  hilo y señales sin pausa durante la salida.
 - **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si
   faltaba la primera vez, abría por su cuenta una terminal para instalarlo (en Fedora, desde
   un repositorio de terceros). Ahora solo se ofrece cuando lo pides: desde el instalador

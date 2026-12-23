@@ -2090,15 +2090,15 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
 
     def test_terminal_prompt_closed_window_says_whether_anything_ran(self):
         module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
-        # (where the window is closed, how, how sudo ends, exit code, signals held back)
+        # (where the window is closed, how, how sudo ends, exit code, what happens to the signals)
         self.close_the_window_on_the_prompt((
-            ("prompt", "close", "eof", module["CANCELLED"], False),
-            ("prompt", "term", "eof", module["CANCELLED"], False),
+            ("prompt", "close", "eof", module["CANCELLED"], "free"),
+            ("prompt", "term", "eof", module["CANCELLED"], "free"),
             # sudo reads the end of the terminal where it asks for the password.
-            ("password", "close", "eof", module["CANCELLED"], False),
-            ("command", "close", "eof", module["INTERRUPTED"], False),
+            ("password", "close", "eof", module["CANCELLED"], "free"),
+            ("command", "close", "eof", module["INTERRUPTED"], "free"),
             # A package transaction outlasts the hang up: the terminal ends by killing the program.
-            ("command", "close", "transaction", -module["KILLED"], False),
+            ("command", "close", "transaction", -module["KILLED"], "free"),
         ))
 
     def test_terminal_prompt_closed_window_is_known_when_sudo_ends_before_the_signal(self):
@@ -2107,8 +2107,32 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         terminal alone has to say the window was closed."""
         module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
         self.close_the_window_on_the_prompt((
-            ("password", "close", "eof", module["CANCELLED"], True),
-            ("command", "close", "eof", module["INTERRUPTED"], True),
+            ("password", "close", "eof", module["CANCELLED"], "held"),
+            ("command", "close", "eof", module["INTERRUPTED"], "held"),
+        ))
+
+    def test_terminal_prompt_closed_window_is_known_when_the_signal_is_missed(self):
+        """A signal that arrives just before readline (or the wait for sudo) blocks sets the flag
+        Python reads but interrupts nothing, and the program would sleep through it (#310). Here
+        the signals always go to another thread, which is that order made certain: the program
+        has to wake itself up. Without a hang up of the terminal (`term`), nothing else tells."""
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        self.close_the_window_on_the_prompt((
+            ("prompt", "term", "eof", module["CANCELLED"], "lost"),
+            ("prompt", "close", "eof", module["CANCELLED"], "lost"),
+            ("password", "close", "eof", module["CANCELLED"], "lost"),
+            ("command", "close", "eof", module["INTERRUPTED"], "lost"),
+        ))
+
+    def test_terminal_prompt_closed_window_cannot_kill_it_while_python_ends(self):
+        """Python puts the default action back on the signals it handled while it finishes, and
+        the hang ups of a closed window keep coming (foot sends them to the whole group): one
+        that arrived then killed the program with SIGHUP (-1) instead of its code. Here they come
+        without pause from the moment the code is known."""
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        self.close_the_window_on_the_prompt((
+            ("prompt", "close", "eof", module["CANCELLED"], "flood"),
+            ("command", "close", "eof", module["INTERRUPTED"], "flood"),
         ))
 
     def test_terminal_prompt_window_gone_is_only_a_hung_up_terminal(self):
@@ -2151,11 +2175,25 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             sys.exit(1)
         """)
         program = textwrap.dedent("""
-            import os, runpy, signal, subprocess, sys
+            import os, runpy, signal, subprocess, sys, threading
             os.path.samefile = lambda first, second: True
-            popen, helper, sleeping, ending, asleep, suggestion, held = subprocess.Popen, *sys.argv[1:]
-            if held == "held":  # the signals of the closed window stay pending: they never arrive
+            popen, helper, sleeping, ending, asleep, suggestion, mode = subprocess.Popen, *sys.argv[1:]
+            if mode == "lost":  # the signals of the closed window go to this thread, not the main one
+                threading.Thread(target=threading.Event().wait, daemon=True).start()
+            if mode in ("held", "lost"):
+                # held: the signals stay pending and never arrive; lost: they arrive, but elsewhere
                 signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGHUP, signal.SIGTERM})
+            if mode == "flood":
+                # Hang ups without pause, from the moment the program leaves with its code.
+                gate, release = os.pipe()
+                popen(["/bin/sh", "-c", 'read go; while kill -HUP "$1" 2>/dev/null; do :; done',
+                       "sh", str(os.getpid())], stdin=gate, stdout=subprocess.DEVNULL,
+                      stderr=subprocess.DEVNULL)
+                leave = sys.exit
+                def exit_flooded(code=None):
+                    os.write(release, b"\\n")
+                    leave(code)
+                sys.exit = exit_flooded
             def stand_in(argv):
                 here = (argv[1] == "-v") == (sleeping == "password")
                 return popen([sys.executable, "-c", asleep if here else "", ending])
@@ -2164,13 +2202,13 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             runpy.run_path(helper, run_name="__main__")
         """)
         helper = str(ROOT / "shell/core/terminal_prompt.py")
-        for where, how, ending, code, held in cases:
-            with self.subTest(where=where, how=how, ending=ending, held=held):
+        for where, how, ending, code, mode in cases:
+            with self.subTest(where=where, how=how, ending=ending, mode=mode):
                 child, master = pty.fork()
                 if child == 0:
                     os.execv(sys.executable,  # noqa: S606 - this interpreter and a local fixture
                              [sys.executable, "-B", "-c", program, helper, where, ending, asleep,
-                              suggestion, "held" if held else "free"])
+                              suggestion, mode])
                 status = None
                 try:
                     def read_until(marker):

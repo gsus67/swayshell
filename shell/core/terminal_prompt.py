@@ -8,6 +8,7 @@ import signal
 import stat
 import subprocess
 import sys
+import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
 from swayshell.i18n import t, using_language
@@ -43,19 +44,52 @@ def has_foot_parent():
         return False
 
 
+# Set once the closed window has been answered with a Ctrl+C, or once the exit code is settled:
+# from then on a signal of the window must not cut that answer, nor be poked for any longer.
+answered = threading.Event()
+# Only to interrupt a wait that has missed a signal of the window (see wake_up_on_window_close).
+WAKE = signal.SIGUSR1
+
+
+def wake_up_on_window_close(wake, main_thread):
+    """Wakes the main thread up for as long as a signal of the closed window has not reached it.
+    A signal that arrives just before the main thread blocks (in the wait of readline, in that of
+    sudo) sets the flag Python reads, but interrupts nothing: it would sleep through it. `wake`
+    is the pipe Python writes the number of each signal to, which is what tells this thread."""
+    try:
+        while not any(number in WINDOW_CLOSED for number in os.read(wake, 64)):
+            pass
+        while not answered.wait(0.05):
+            signal.pthread_kill(main_thread, WAKE)
+    except OSError:
+        pass  # the pipe or the main thread is gone: the program is ending
+
+
 def interrupt_on_window_close():
     """Makes a closed window reach the program as a Ctrl+C does, so that the exit code still says
     whether anything ran. Only the first signal raises: the next one must not cut that answer."""
-    closed = False
 
     def close(_number, _frame):
-        nonlocal closed
-        if not closed:
-            closed = True
+        if not answered.is_set():
+            answered.set()
             raise KeyboardInterrupt
 
+    wake, notify = os.pipe()
+    os.set_blocking(notify, False)
+    signal.set_wakeup_fd(notify, warn_on_full_buffer=False)
+    signal.signal(WAKE, lambda _number, _frame: None)
     for number in WINDOW_CLOSED:
         signal.signal(number, close)
+    threading.Thread(target=wake_up_on_window_close, args=(wake, threading.main_thread().ident),
+                     daemon=True).start()
+
+
+def ignore_window_close():
+    """Once the exit code is known: while it ends, Python puts the default action back on the
+    signals it handled, and a hang up that arrives then would end the program with the signal
+    (-1) instead of with its code."""
+    for number in (*WINDOW_CLOSED, WAKE):
+        signal.signal(number, signal.SIG_IGN)
 
 
 def say(key):
@@ -139,31 +173,36 @@ def confirm(suggestion):
 
 
 def main(arguments):
-    if len(arguments) != 2 or os.geteuid() == 0 or not sys.stdin.isatty() or not has_foot_parent():
-        return 2
-    language, suggestion = arguments
-    with using_language(language):
-        commands = INSTALL_COMMANDS.get(suggestion)
-        if commands is None:
-            print(t("startmenu.maintenance_unavailable"))
-            return 1
-        try:
+    try:
+        if len(arguments) != 2 or os.geteuid() == 0 or not sys.stdin.isatty() or not has_foot_parent():
+            return 2
+        language, suggestion = arguments
+        with using_language(language):
+            commands = INSTALL_COMMANDS.get(suggestion)
+            if commands is None:
+                print(t("startmenu.maintenance_unavailable"))
+                return 1
             try:
-                code = confirm(suggestion)
-                if code is not None:
-                    return code
-            except KeyboardInterrupt:
-                return cancel()  # wherever it lands up to here, nothing has run
-            try:
-                return run_confirmed(commands)
-            except KeyboardInterrupt:
-                say("startmenu.terminal_interrupted")
-                return INTERRUPTED
-        except OSError:
-            say("startmenu.maintenance_exec_failed")
-            return 1
+                try:
+                    code = confirm(suggestion)
+                    if code is not None:
+                        return code
+                except KeyboardInterrupt:
+                    return cancel()  # wherever it lands up to here, nothing has run
+                try:
+                    return run_confirmed(commands)
+                except KeyboardInterrupt:
+                    say("startmenu.terminal_interrupted")
+                    return INTERRUPTED
+            except OSError:
+                say("startmenu.maintenance_exec_failed")
+                return 1
+    finally:
+        answered.set()  # the code is decided: no signal of the window may change it now
 
 
 if __name__ == "__main__":
     interrupt_on_window_close()
-    sys.exit(main(sys.argv[1:]))
+    code = main(sys.argv[1:])
+    ignore_window_close()
+    sys.exit(code)
