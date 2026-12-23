@@ -140,12 +140,22 @@ Cada fila abre algo que ya existe:
 Alt+Tab y Alt+Shift+Tab recorren las ventanas del layout actual; consulta
 [Teclas](TECLAS.md).
 
-La fila de Windows solo aparece si la máquina ya está instalada. Si el módulo
-de red o de ajustes rápidos está apagado, la fila lleva a **Módulos** para
-activarlo. Volver desde un destino de Inicio regresa a la guía.
+La fila de Windows solo aparece si la máquina ya está instalada o si quedó una
+instalación a medias. Si el módulo de red o de ajustes rápidos está apagado, la
+fila lleva a **Módulos** para activarlo. Volver desde un destino de Inicio
+regresa a la guía.
 
 La guía no instala nada ni pide contraseñas. Si una acción necesita un paquete,
 sigue las reglas de siempre: terminal flotante y confirmación.
+
+Abrir la guía solo lee lo que Inicio necesita para mostrarse: la configuración de
+swayshell, las aplicaciones instaladas (con las fijadas y recientes) y si quedó
+a medias una instalación de la máquina de Windows. Las comprobaciones de
+hibernación y mantenimiento se hacen al pasar a otra sección, al buscar, al
+elegir **Ver tus archivos** o al elegir la fila de Windows de esa instalación.
+Esas dos filas preguntan primero y abren con la respuesta; si falta lo que
+necesitan, quedan atenuadas con el motivo. Si empiezas a buscar o eliges otro
+paso antes de que llegue la respuesta, no se abren: vuelve a elegir la fila.
 
 En cada inicio de sesión, `swayshellctl first-steps` espera al shell y abre
 Inicio en esta página. **No mostrar al iniciar sesión** lo desactiva; la elección
@@ -425,7 +435,10 @@ barra: se eliminan de la lista de módulos y de las configuraciones existentes.
 ## Energía
 
 Energía ofrece Bloquear, Suspender, Hibernar, Cerrar sesión, Reiniciar y
-Apagar. El menú consulta `CanHibernate` de logind cada vez que se abre.
+Apagar. El menú consulta `CanHibernate` de logind cada vez que se abre, salvo en
+[Primeros pasos](#primeros-pasos): allí espera a que pases a otra sección,
+busques o elijas **Ver tus archivos** o la fila de Windows de una instalación que
+quedó a medias.
 Hibernar permanece visible. Si logind no lo permite, selecciona la fila
 atenuada para ver qué revisar. Cada control queda deshabilitado si falta su herramienta.
 **Bloquear** usa `swaylock -f` como backend primario y predeterminado, en una
@@ -444,18 +457,27 @@ transitoria del gestor de usuario (`systemd-run` + `unix_chkpwd`, solo cuentas
 locales `pam_unix`), enviando la contraseña únicamente por `stdin` y aplicando
 una pausa de 2 segundos tras cada intento fallido. `swayshellctl lock` respeta
 `lock.backend`; con el nativo verifica `isLocked` tras un breve retardo y, si el
-shell no está disponible o Sway rechaza `WlSessionLock`, recurre a swaylock si
+shell no está disponible o no ha llegado a pedir el bloqueo, recurre a swaylock si
 están disponibles sus requisitos. La llamada directa
 `quickshell ipc -p …/shell/shell.qml call swayshell lock` activa el nativo.
-Si el shell
-cae o se reinicia mientras la sesión está bloqueada, Sway mantiene el bloqueo y el
-nuevo shell detecta el marcador de sesión en `$XDG_RUNTIME_DIR` para volver a
-mostrarlo automáticamente (y, si el servicio está detenido, puedes ejecutar
-`swayshellctl lock` desde una TTY con `WAYLAND_DISPLAY` y `SWAYSOCK`). Si falta
-tanto el shell como la alternativa, selecciona la fila atenuada para ver el
+
+En su primer bloqueo, el nativo comprueba `systemd-run` y `unix_chkpwd`. Si falta
+alguno o la comprobación no responde en 2 segundos, intenta el respaldo con
+swaylock (necesita `swaylock`, `pgrep`, `systemd-run` y el entorno de sesión) y, si
+ese respaldo falla o no termina en 3 segundos, bloquea de forma nativa igualmente.
+La sesión solo queda sin bloquear si Sway rechaza también ese bloqueo y swaylock
+vuelve a fallar. Cuando de verdad falta `systemd-run` o
+`unix_chkpwd`, esa pantalla muestra un aviso y no puede verificar la contraseña:
+desde una TTY, instala lo que falte y ejecuta `systemctl --user restart swayshell`.
+
+Si el shell cae o se reinicia mientras la sesión está bloqueada, Sway mantiene el
+bloqueo y el nuevo shell detecta el marcador de sesión en `$XDG_RUNTIME_DIR` para
+volver a mostrarlo automáticamente (y, si el servicio está detenido, puedes
+ejecutar `swayshellctl lock` desde una TTY con `WAYLAND_DISPLAY` y `SWAYSOCK`). Si
+falta tanto el shell como la alternativa, selecciona la fila atenuada para ver el
 motivo. Fondos y el instalador gestionan el listener de `swayidle` que arranca con
-Sway e invoca `swayshellctl lock` ante las solicitudes de bloqueo de logind. Las demás acciones muestran Confirmar y Cancelar
-dentro del menú. Cancelar recibe el foco
+Sway e invoca `swayshellctl lock` ante las solicitudes de bloqueo de logind. Las
+demás acciones muestran Confirmar y Cancelar dentro del menú. Cancelar recibe el foco
 inicial. Con Tab o las flechas puedes seleccionar Confirmar y pulsar Intro.
 También puedes hacer clic en Confirmar. La confirmación se acepta desde los
 400 ms hasta antes de los 5 s. Esc cancela y vuelve a Energía. Cerrar el menú
@@ -771,9 +793,10 @@ Cada elemento de **Desarrollo** y de **Creación y streaming** lleva su propio
 icono.
 
 **mise** es una dependencia. Si falta, `scripts/install.sh` ofrece instalarla
-en una terminal flotante cuando hay una sesión de Sway. Si ejecutaste el
-instalador fuera de Sway, el primer inicio que lo necesite presenta la oferta.
-Puedes repetirla desde **Instalar → Desarrollo → mise**.
+en una terminal flotante cuando se ejecuta de forma interactiva (sin `--yes` ni
+ventana) en una sesión de Sway. En los demás casos, o si la rechazaste,
+instálala desde **Instalar → Desarrollo → mise**. swayshell no la busca ni la
+propone al arrancar.
 
 En Arch, el gestor instala el paquete firmado del repositorio Extra.
 [Paquete oficial de Arch](https://archlinux.org/packages/extra/x86_64/mise/).
@@ -1096,7 +1119,26 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   `~/.config/swayshell/exe-handler-opt-out`): las instalaciones y actualizaciones
   posteriores la respetan hasta que se active explícitamente la asociación.
   El manejador está disponible para archivos compatibles, pero no aparece como
-  entrada independiente en el menú de aplicaciones.
+  entrada independiente en el menú de aplicaciones. Solo instala su archivo
+  `.desktop`, que abre los archivos con `exe_handler.py`, del repositorio. Las
+  versiones anteriores copiaban además `run-exe.sh` como
+  `swayshell-run-exe.sh`: desde v0.1.0-beta.1 hasta v0.1.26, siempre en
+  `~/.local/share/swayshell/`, desde donde lo ejecutaba el `.desktop`; desde
+  v0.1.27, en `$XDG_DATA_HOME/swayshell/`, ya sin usarlo.
+  La copia propia se borra de ambas rutas como último paso al instalar, registrar
+  o quitar la asociación; si la operación falla, no se borra nada antiguo y la
+  limpieza queda para la siguiente que termine bien. La excepción es quitarla
+  cuando el `.desktop` ya se ha borrado y falla la actualización de la base de
+  aplicaciones: la operación termina con error, pero la copia se limpia
+  igualmente. Con un `XDG_DATA_HOME` distinto de `~/.local/share`, se borra a la
+  vez el `.desktop` antiguo propio que aún ejecutaba la copia y se actualiza la
+  base de aplicaciones de su carpeta. Los archivos ajenos y los enlaces se
+  conservan. También se conserva la copia de `~/.local/share` si ese `.desktop`
+  antiguo es un enlace, o si es ajeno y aún la ejecuta. Si el borrado de los
+  archivos antiguos o la actualización de su carpeta fallan, ese fallo no
+  interrumpe la operación. Si la asociación está excluida, instalar o actualizar
+  no borra nada: la limpieza se hace al volver a registrarla (el menú solo ofrece
+  quitarla mientras sigue registrada).
 - El doble clic en un `.exe` o `.msi` es la autorización para ejecutarlo: pasa
   directamente la ruta al lanzador, sin selector, pregunta ni terminal. Los
   errores se notifican. Se exige un archivo real con ruta absoluta y extensión

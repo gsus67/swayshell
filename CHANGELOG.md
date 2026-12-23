@@ -20,6 +20,64 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   que volver a cargar antes de añadir un puerto (también para deshacer esa baja). Una regla
   local quitada puede no poderse volver a añadir desde aquí (tampoco deshaciendo la baja) si
   choca con la política o con otra regla local; la confirmación de la baja lo avisa antes.
+- **«Ejecutar con Proton» ya no instala una copia sin uso del lanzador (#266).** El registro
+  copiaba `run-exe.sh` como `swayshell-run-exe.sh`: desde v0.1.0-beta.1 hasta v0.1.26,
+  siempre en `~/.local/share/swayshell/`, desde donde la ejecutaba el `.desktop`; desde
+  v0.1.27, en `$XDG_DATA_HOME/swayshell/`, ya sin usarla. Ahora solo se instala el
+  `.desktop`, y la copia propia que quedó en cualquiera de las dos rutas se borra como
+  último paso al instalar, registrar o quitar la asociación; si la operación falla, no se
+  borra nada antiguo y la limpieza queda para la siguiente que termine bien, salvo al
+  quitarla si el `.desktop` ya se borró y falla la actualización de la base de
+  aplicaciones: la operación termina con error, pero la copia se limpia igualmente. Con un
+  `XDG_DATA_HOME` distinto de `~/.local/share`, se borra a la vez el `.desktop` antiguo
+  propio que aún ejecutaba la copia y se actualiza la base de aplicaciones de su carpeta.
+  Los archivos ajenos y los enlaces se conservan, y la copia de `~/.local/share` también si
+  ese `.desktop` antiguo es un enlace, o si es ajeno y aún la ejecuta. Si el borrado de los
+  archivos antiguos o la actualización de su carpeta fallan, ese fallo no interrumpe la
+  operación. Si la asociación está excluida, instalar o actualizar no borra nada: la
+  limpieza se hace al volver a registrarla (el menú solo ofrece quitarla mientras sigue
+  registrada). Además, una salida no UTF-8 de las herramientas XDG (por ejemplo, el nombre
+  de un archivo) ya no interrumpe la operación.
+- **La prueba de redes guardadas ya no falla al azar en CI (#264).** El `nmcli` falso de las
+  pruebas reescribía sus perfiles en el sitio mientras un borrado desacoplado y una lectura
+  corrían a la vez; la lectura podía fallar y el servicio quedaba en «nmcli o NetworkManager
+  no disponible». Ahora sustituye cada archivo de una vez y la prueba espera a que termine
+  el borrado. No cambia el panel.
+- **Actualizar funciona con la instalación rápida (#245).** Con un clon `--depth 1` por
+  delante del último release, el canal estable decía que el historial se había desviado.
+  Ahora consulta también la historia completa de `main` en el repositorio temporal y avisa
+  de que ya vas por delante, sin modificar el checkout. La lista de cambios deja además de
+  contar como nuevos commits anteriores a lo instalado cuando entra una rama fusionada.
+- **GPU: NVIDIA se declara en los ajustes, sin sondear al arrancar (#248).** El módulo `gpu`
+  ya no ejecuta `test -x` ni `nvidia-smi` para averiguar qué hay instalado, algo que podía
+  despertar la GPU dedicada. **Si usas las lecturas de NVIDIA, actívalas** con
+  `bin/swayshellctl apply --setting gpu nvidia true`; el ajuste `nvidia` viene desactivado.
+  Las lecturas de `gpu_busy_percent` de `/sys/class/drm` no cambian. Si `nvidia-smi` no
+  puede arrancar, no se reintenta en bucle: queda un solo aviso en el registro. Para
+  reintentar, o para reiniciar la espera tras un fallo, hay que desactivar y volver a
+  activar `nvidia`: `bin/swayshellctl apply --setting gpu nvidia false` y después
+  `bin/swayshellctl apply --setting gpu nvidia true`; se respeta el mínimo de 5 segundos
+  entre consultas. Las esperas se miden con un reloj monótono: cambiar la hora del sistema
+  ya no detiene las consultas ni adelanta ninguna.
+- **El bloqueo de pantalla ya no sondea al arrancar (#247).** El shell ejecutaba al iniciarse
+  una comprobación de `systemd-run` y `unix_chkpwd`; ahora la hace en el primer bloqueo (la
+  única excepción es un arranque que recupera un bloqueo pendiente, porque bloquea
+  enseguida). Ese bloqueo espera la respuesta antes de tomar la sesión: si falta alguna
+  herramienta o no responde en 2 segundos, intenta `swaylock` (que también necesita `pgrep`
+  y `systemd-run`) y, si ese respaldo falla o no termina en 3 segundos, toma el bloqueo
+  nativo, aunque sin `systemd-run` o `unix_chkpwd` esa pantalla no puede verificar la
+  contraseña. La sesión solo queda sin bloquear si Sway rechaza también ese bloqueo nativo
+  y el respaldo vuelve a fallar. Un respaldo detenido no puede lanzar `swaylock` más tarde.
+- **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si
+  faltaba la primera vez, abría por su cuenta una terminal para instalarlo (en Fedora, desde
+  un repositorio de terceros). Ahora solo se ofrece cuando lo pides: desde el instalador
+  interactivo en una sesión de Sway o desde **Instalar → Desarrollo → mise**. El aviso del
+  instalador indica esa entrada del menú. **Primeros pasos**, que se abre al iniciar sesión,
+  tampoco comprueba ya la hibernación ni el mantenimiento hasta que pasas a otra sección,
+  buscas o eliges una fila que lo necesita (**Ver tus archivos** o la de una instalación de
+  Windows a medias); al abrirse sigue leyendo la configuración y las aplicaciones instaladas,
+  y mira `~/.local/state/swayshell/windows-vm.json` para saber si esa instalación quedó a
+  medias. Si existe `~/.local/state/swayshell/mise-offered`, ya no se usa y puedes borrarlo.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con
