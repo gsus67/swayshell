@@ -1282,7 +1282,7 @@ class DesktopEntryTests(unittest.TestCase):
         service.write_text(service.read_text().replace('"/usr/bin/systemd-run"', json.dumps(str(test_terminal)))
             .replace("readonly property bool launching: terminal.running",
                 "property bool testLaunching: false\n    readonly property bool launching: terminal.running || testLaunching"))
-        settings_unit =self.root / "settings-unit"
+        settings_unit = self.root / "settings-unit"
         settings_unit.write_text(
             "#!/usr/bin/python3\n"
             "import os, sys\n"
@@ -1814,6 +1814,28 @@ ShellRoot {
         panel.testMaintenance.testLaunching = false;
         require(panel.unavailableReason(busyRow) === "startmenu.apps_unknown",
             "Without a running action the unknown state must be said again");
+        // The probe saw the shortcut of the machine gone: that row does not wait for the list, so a list that
+        // failed does not make it Unknown, in Tools and in the guide; the other apps stay Unknown.
+        panel.testMaintenance.data = Object.assign({}, withMachine, {windows_vm_launcher_gone: "/tmp/gone.desktop"});
+        for (const id of ["windows-vm", "repair-windows-vm"]) {
+            const goneRow = panel.menuEntries.find(entry => entry.id === id);
+            require(goneRow && !goneRow.unknownState && goneRow.detail !== I18n.t("startmenu.state_unknown")
+                && panel.applicationsReason(goneRow) === "",
+                "A machine whose shortcut is gone must not be Unknown when the list failed: " + id);
+        }
+        panel.setPage("first-steps");
+        const goneStep = panel.menuEntries.find(entry => entry.id === "step-windows");
+        require(goneStep && !goneStep.unknownState && goneStep.detail !== I18n.t("startmenu.state_unknown")
+            && panel.applicationsReason(goneStep) === ""
+            && panel.statusMessage !== I18n.t("startmenu.apps_unknown"),
+            "The guide step of a machine whose shortcut is gone must not be Unknown when the list failed: "
+            + (goneStep && goneStep.detail));
+        panel.setPage("install-messaging");
+        const stillUnknown = panel.menuEntries.find(entry => entry.id === "element");
+        require(stillUnknown && stillUnknown.unknownState
+            && panel.applicationsReason(stillUnknown) === "startmenu.apps_unknown",
+            "The other apps must stay Unknown when the list failed, whatever the probe saw of the machine");
+        panel.testMaintenance.data = withMachine;
         panel.setPage("first-steps");
         // Without /dev/kvm that is what the machine says, before the unknown state of the list.
         // The machine is still there: only /dev/kvm is missing, so the guide still lists its step.

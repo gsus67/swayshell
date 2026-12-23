@@ -1227,7 +1227,7 @@ FocusScope {
             loading: maintenance.loading
                 || !!entry.launchIds?.length && !apps.loaded && apps.loading && !probed && !windowsVmBlocked(entry),
             listing: unlisted && !probed && !windowsVmBlocked(entry),
-            appsFailed: listFailed && !windowsVmBlocked(entry), ai: maintenanceData.ai, removals, launcher: catalogLauncher
+            appsFailed: listFailed && !probed && !windowsVmBlocked(entry), ai: maintenanceData.ai, removals, launcher: catalogLauncher
         });
     }
 

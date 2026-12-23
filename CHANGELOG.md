@@ -12,7 +12,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Si no se puede leer la lista de aplicaciones, Inicio ya no ofrece instalarlas (#313).**
   Las aplicaciones que se reconocen por su acceso directo y no constan como instaladas aparecen
   como «Desconocido», sin acción, y el pie avisa del fallo; las que no tienen acceso directo que
-  comprobar (como las herramientas de IA de terminal) conservan su estado. Inicio vuelve a
+  comprobar (como las herramientas de IA de terminal) conservan su estado, y la máquina Windows
+  cuyo acceso directo la comprobación vio retirado tampoco queda «Desconocida». Inicio vuelve a
   leer la lista cada vez que se abre: un fallo se mantiene hasta que una lectura termina bien.
   Mientras ninguna lo haya hecho, cada apertura deja esas filas inactivas y el pie dice
   «Cargando aplicaciones…» al seleccionarlas, hasta que responde o vence su plazo de 5 s.
@@ -30,6 +31,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   queda como «Desconocido» o «Cargando aplicaciones…» (o «Comprobando herramientas del
   sistema…» si aún se comprueba el sistema), sin ejecutar nada. Si falta /dev/kvm se muestra
   ese motivo en vez de «Desconocido» y del aviso de lista no leída.
+- **SELinux: con el sufijo de subcarpetas escrito, el formulario ya lo explica (#314).** Si en
+  «Añadir una regla de contexto de archivos» la ruta ya termina en `(/.*)?`, la opción «Incluir
+  todo lo que hay dentro» aparece marcada y bloqueada, y una nota dice que el sufijo no se añade
+  otra vez. Si la ruta no es válida solo se muestra el error del campo: la opción queda libre y
+  sin nota. Si es una carpeta personal entera o algo oculto en ella, con un tipo que no es
+  `user_home_t`, el campo sigue explicando el rechazo.
 - **Las esperas ya no se alargan si el reloj retrocede (#268).** Los reintentos de Bluetooth,
   luz nocturna, perfiles de energía y brillo y la protección de 400 ms contra el doble clic
   al confirmar apagar, reiniciar y demás acciones de energía ya no comparan horas del
