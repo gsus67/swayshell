@@ -638,7 +638,8 @@ class BridgeTests(unittest.TestCase):
                 "selinux.preflight.path_missing",
                 "selinux.preflight.conflict", "selinux.preflight.nested_mount",
                 "selinux.preflight.rule_missing", "selinux.preflight.disabled",
-                "selinux.preflight.read_failed", "selinux.alerts_missing", "selinux.alerts_unreadable",
+                "selinux.preflight.read_failed", "selinux.preflight.ports_not_loaded",
+                "selinux.alerts_missing", "selinux.alerts_unreadable",
                 "selinux.alert_not_applicable", "selinux.enforcing_unchanged", "selinux.mode_failed"}
         self.assertEqual(set(se.ERROR_KEYS), keys)
         self.assertEqual({key for key in keys if key.startswith("selinux.preflight.")},
@@ -1481,6 +1482,13 @@ PORT_LOCAL = (
     "vnc_port_t                           udp      5900-5910\n")
 LOCAL_PORTS = [("http_port_t", "tcp", "8888"), ("ssh_port_t", "tcp", "2222"), ("ssh_port_t", "tcp", "22"),
                ("vnc_port_t", "udp", "5900-5910")]
+# A short `semanage port -l`: a generic range over every free port and two ports of services.
+POLICY_PORTS = [("unreserved_port_t", "tcp", "1024-32767"), ("unreserved_port_t", "udp", "1024-32767"),
+                ("http_port_t", "tcp", "80"), ("http_cache_port_t", "tcp", "8080-8081")]
+# Both lists of a new port that nothing uses, for the tests about something else.
+NO_PORTS = {"local_ports": [], "policy_ports": []}
+# The lists each port change needs, by its function.
+PORT_OPTIONS = {se.set_port: NO_PORTS, se.remove_port: {"local_ports": LOCAL_PORTS}}
 
 
 def file_reader(files=None):
@@ -2201,7 +2209,8 @@ class ContextBackendTests(unittest.TestCase):
 
     def test_ports_are_added_with_one_validated_command(self):
         add = [PKEXEC, SEMANAGE, "port", "-a", "-t", "http_port_t", "-p", "tcp", "8080"]
-        preview, run = self.plan(se.preview_port, "tcp", "8080", "http_port_t", local_ports=LOCAL_PORTS)
+        lists = {"local_ports": LOCAL_PORTS, "policy_ports": POLICY_PORTS[:2]}
+        preview, run = self.plan(se.preview_port, "tcp", "8080", "http_port_t", **lists)
         self.assertEqual(preview, {
             "ok": True, "messageKey": "", "command": shlex.join(add), "commands": [shlex.join(add)],
             "revert": {"action": "remove-port", "protocol": "tcp", "port": "8080"},
@@ -2209,12 +2218,8 @@ class ContextBackendTests(unittest.TestCase):
         self.assertEqual(run.privileged(), [])
         # semanage is never run as the user: only getenforce is (the rules come as a parameter).
         self.assertEqual(run.calls, [[GETENFORCE]])
-        result, run = self.plan(se.set_port, "tcp", "8080", "http_port_t", local_ports=LOCAL_PORTS)
-        self.assertEqual(run.privileged(), [add])
         # Applying never lists the rules again (no second Polkit): exactly one privileged command.
-        self.assertEqual(len(run.privileged()), 1)
-        # Without the rules the port still works: semanage itself refuses a duplicate (port_failed below).
-        result, run = self.plan(se.set_port, "tcp", "8080", "http_port_t")
+        result, run = self.plan(se.set_port, "tcp", "8080", "http_port_t", **lists)
         self.assertEqual(run.privileged(), [add])
         self.assertEqual(run.privileged_options(), [{"timeout": 160}])
         self.assertEqual((result["ok"], result["messageKey"]), (True, "selinux.port_applied"))
@@ -2222,21 +2227,35 @@ class ContextBackendTests(unittest.TestCase):
         for outcome, key in ((done("", returncode=1), "selinux.port_failed"),
                              (done("", returncode=-2, os_error=True), "selinux.port_failed"),
                              (done("", returncode=-1, timed_out=True), "selinux.timeout")):
-            result, _ = self.plan(se.set_port, "tcp", "8080", "http_port_t", run=ScriptedRun(writes=[outcome]))
+            result, _ = self.plan(se.set_port, "tcp", "8080", "http_port_t", run=ScriptedRun(writes=[outcome]),
+                                  **lists)
             with self.subTest(key=key):
                 self.assertEqual((result["ok"], result["messageKey"], result["command"]), (False, key, shlex.join(add)))
 
-    def test_a_local_rule_for_exactly_the_same_protocol_and_port_is_a_conflict(self):
-        for protocol, port in (("tcp", "8888"), ("tcp", "2222"), ("tcp", "22"), ("udp", "5900-5910")):
+    def test_a_port_is_not_added_without_both_lists(self):
+        for function in (se.preview_port, se.set_port):
+            for lists in ({}, {"local_ports": LOCAL_PORTS}, {"policy_ports": POLICY_PORTS}):
+                run = ScriptedRun()
+                with self.subTest(function=function.__name__, lists=sorted(lists)), \
+                        self.assertRaises(se.SelinuxError) as raised:
+                    self.plan(function, "tcp", "9999", "http_port_t", run=run, **lists)
+                self.assertEqual(str(raised.exception), "selinux.preflight.ports_not_loaded")
+                self.assertEqual(run.privileged(), [])
+
+    def test_a_port_that_an_existing_rule_already_uses_is_a_conflict(self):
+        lists = {"local_ports": LOCAL_PORTS, "policy_ports": POLICY_PORTS}
+        for protocol, port in (("tcp", "8888"), ("tcp", "2222"), ("tcp", "22"), ("udp", "5900-5910"),
+                               ("udp", "5900-5911"), ("tcp", "8880-8890"), ("tcp", "80"), ("tcp", "8081"),
+                               ("tcp", "70-90"), ("tcp", "1024-32767")):
             run = ScriptedRun()
             with self.subTest(protocol=protocol, port=port), self.assertRaises(se.SelinuxError) as raised:
-                self.plan(se.set_port, protocol, port, "http_port_t", run=run, local_ports=LOCAL_PORTS)
+                self.plan(se.set_port, protocol, port, "http_port_t", run=run, **lists)
             self.assertEqual(str(raised.exception), "selinux.preflight.conflict")
             self.assertEqual(run.privileged(), [])
-        for protocol, port in (("udp", "8888"), ("tcp", "8889"), ("tcp", "5900-5910"), ("udp", "5900-5911"),
-                               ("tcp", "88"), ("tcp", "222")):
+        for protocol, port in (("udp", "8888"), ("tcp", "8889"), ("tcp", "5900-5910"), ("udp", "5911"),
+                               ("tcp", "88"), ("tcp", "222"), ("udp", "80")):
             with self.subTest(protocol=protocol, port=port):
-                result, _ = self.plan(se.preview_port, protocol, port, "http_port_t", local_ports=LOCAL_PORTS)
+                result, _ = self.plan(se.preview_port, protocol, port, "http_port_t", **lists)
                 self.assertTrue(result["ok"])
 
     def test_the_rules_handed_back_by_the_interface_are_validated_again(self):
@@ -2251,6 +2270,11 @@ class ContextBackendTests(unittest.TestCase):
                     self.plan(function, *args, run=run, local_ports=bad)
                 self.assertEqual(str(raised.exception), "selinux.action_invalid")
                 self.assertEqual(run.privileged(), [])
+            run = ScriptedRun()
+            with self.subTest(bad=str(bad)[:40], list="policy"), self.assertRaises(se.SelinuxError) as raised:
+                self.plan(se.set_port, "tcp", "8080", "http_port_t", run=run, local_ports=[], policy_ports=bad)
+            self.assertEqual(str(raised.exception), "selinux.action_invalid")
+            self.assertEqual(run.privileged(), [])
 
     def test_a_local_port_rule_is_removed_with_the_type_it_has(self):
         for protocol, port, port_type in (("tcp", "8888", "http_port_t"), ("tcp", "22", "ssh_port_t"),
@@ -2270,13 +2294,16 @@ class ContextBackendTests(unittest.TestCase):
             self.assertEqual(str(raised.exception), "selinux.preflight.rule_missing")
             self.assertEqual(run.privileged(), [])
 
-    def test_removing_a_port_without_the_rules_leaves_the_check_to_semanage(self):
-        # No `local_ports`: nothing can be compared, so there is no revert to offer and semanage decides.
-        result, run = self.plan(se.remove_port, "tcp", "8888")
-        self.assertEqual(run.privileged(), [[PKEXEC, SEMANAGE, "port", "-d", "-p", "tcp", "8888"]])
-        self.assertEqual((result["ok"], result["revert"], result["revertCommands"]), (True, None, []))
+    def test_a_port_is_not_removed_without_the_local_list(self):
+        for function in (se.preview_remove_port, se.remove_port):
+            run = ScriptedRun()
+            with self.subTest(function=function.__name__), self.assertRaises(se.SelinuxError) as raised:
+                self.plan(function, "tcp", "8888", run=run)
+            self.assertEqual(str(raised.exception), "selinux.preflight.ports_not_loaded")
+            self.assertEqual(run.privileged(), [])
         for outcome in (done("", returncode=1), done("", returncode=-2, os_error=True)):
-            result, _ = self.plan(se.remove_port, "tcp", "8888", run=ScriptedRun(writes=[outcome]))
+            result, _ = self.plan(se.remove_port, "tcp", "8888", run=ScriptedRun(writes=[outcome]),
+                                  local_ports=LOCAL_PORTS)
             self.assertEqual((result["ok"], result["messageKey"]), (False, "selinux.port_failed"))
 
     def test_a_removed_port_whose_type_left_the_list_is_not_offered_back(self):
@@ -2466,7 +2493,8 @@ class ContextBackendTests(unittest.TestCase):
             self.addCleanup(os.close, child.writer)
             with self.subTest(function=function.__name__), patch("subprocess.Popen", return_value=child), \
                     patch.object(se, "CONTEXT_TIMEOUT_SECONDS", 0.1), patch.object(se, "RELABEL_TIMEOUT_SECONDS", 0.1):
-                result = function(*args, binaries=CONTEXT_BINARIES, run=run, **extra, **USER)
+                result = function(*args, binaries=CONTEXT_BINARIES, run=run, **extra, **PORT_OPTIONS.get(function, {}),
+                                  **USER)
                 self.assertEqual((result["ok"], result["messageKey"]), (False, "selinux.timeout"))
                 self.assertIn("command", result)
                 self.assertTrue(child.stdout.closed)
@@ -2477,7 +2505,7 @@ class ContextBackendTests(unittest.TestCase):
                                (se.relabel, (BASE, "recursive"))):
             extra = {"readers": readers()} if function in READER_FUNCTIONS else {}
             run = ScriptedRun()
-            function(*args, binaries=CONTEXT_BINARIES, run=run, **extra, **USER)
+            function(*args, binaries=CONTEXT_BINARIES, run=run, **extra, **PORT_OPTIONS.get(function, {}), **USER)
             for call in run.calls:
                 with self.subTest(function=function.__name__, call=call):
                     # semanage is only ever run through pkexec: never as the user (it needs the store).
@@ -2905,14 +2933,17 @@ class ContextBridgeTests(unittest.TestCase):
 
     def test_the_actions_and_their_argument_counts_are_exactly_these(self):
         self.assertEqual({name: entry[1:] for name, entry in self.cli.CONTEXT_ACTIONS.items()}, {
-            "preview-context": (2, 3), "set-context": (2, 3), "preview-port": (3, 4), "set-port": (3, 4),
+            "preview-context": (2, 3), "set-context": (2, 3), "preview-port": (3, 5), "set-port": (3, 5),
             "preview-relabel": (2, 2), "relabel": (2, 2), "preview-remove-context": (1, 1),
             "remove-context": (1, 1), "preview-remove-port": (2, 3), "remove-port": (2, 3),
             "preview-list-local-ports": (0, 0), "list-local-ports": (0, 0),
             "preview-list-policy-ports": (0, 0), "list-policy-ports": (0, 0),
             "list-file-rules": (0, 0), "check-label": (1, 1)})
-        self.assertEqual(self.cli.LOCAL_PORTS_ACTIONS,
-                         {"preview-port": 3, "set-port": 3, "preview-remove-port": 2, "remove-port": 2})
+        both = ("local_ports", "policy_ports")
+        self.assertEqual(self.cli.PORT_LISTS_ACTIONS, {
+            "preview-port": (3, both), "set-port": (3, both), "preview-remove-port": (2, ("local_ports",)),
+            "remove-port": (2, ("local_ports",)), "preview-apply-alert-fix": (2, both),
+            "apply-alert-fix": (2, both)})
         # Listing is a read through Polkit, not a change: the terminal helper never runs it.
         self.assertEqual(self.cli.TERMINAL_ACTIONS,
                          ("set-boolean", "set-context", "set-port", "relabel", "remove-context", "remove-port"))
@@ -2920,9 +2951,9 @@ class ContextBridgeTests(unittest.TestCase):
     def test_previews_show_the_commands_and_run_nothing_privileged(self):
         for arguments, lines in (
                 (["preview-context", PATTERN, HTTPD, BASE], 2), (["preview-context", PATTERN, HTTPD], 1),
-                (["preview-port", "tcp", "8080", "http_port_t"], 1), (["preview-relabel", BASE, "recursive"], 1),
-                (["preview-port", "tcp", "8080", "http_port_t", self.RULES_JSON], 1),
-                (["preview-remove-context", "/srv/other(/.*)?"], 2), (["preview-remove-port", "tcp", "8888"], 1),
+                (["preview-relabel", BASE, "recursive"], 1),
+                (["preview-port", "tcp", "8080", "http_port_t", self.RULES_JSON, "[]"], 1),
+                (["preview-remove-context", "/srv/other(/.*)?"], 2),
                 (["preview-remove-port", "tcp", "8888", self.RULES_JSON], 1),
                 (["preview-list-local-ports"], 1), (["preview-list-policy-ports"], 1)):
             with self.subTest(arguments=arguments):
@@ -2936,11 +2967,9 @@ class ContextBridgeTests(unittest.TestCase):
         for arguments, key, privileged in (
                 (["set-context", PATTERN, HTTPD, BASE], "selinux.context_relabeled", 2),
                 (["set-context", PATTERN, HTTPD], "selinux.context_applied", 1),
-                (["set-port", "udp", "5353", "dns_port_t"], "selinux.port_applied", 1),
-                (["set-port", "udp", "5353", "dns_port_t", self.RULES_JSON], "selinux.port_applied", 1),
+                (["set-port", "udp", "5353", "dns_port_t", self.RULES_JSON, "[]"], "selinux.port_applied", 1),
                 (["relabel", BASE, "single"], "selinux.relabel_applied", 1),
                 (["remove-context", "/srv/other(/.*)?"], "selinux.context_removed_relabeled", 2),
-                (["remove-port", "tcp", "22"], "selinux.port_removed", 1),
                 (["remove-port", "tcp", "22", self.RULES_JSON], "selinux.port_removed", 1)):
             with self.subTest(arguments=arguments):
                 result, run = self.call(arguments)
@@ -3027,18 +3056,22 @@ class ContextBridgeTests(unittest.TestCase):
                          "check-label"}.isdisjoint(self.cli.TERMINAL_ACTIONS))
 
     def test_the_rules_of_the_json_argument_reach_the_preflight(self):
-        for arguments, key in ((["set-port", "tcp", "8888", "http_port_t", self.RULES_JSON], "selinux.preflight.conflict"),
-                               (["preview-port", "udp", "5900-5910", "vnc_port_t", self.RULES_JSON],
+        for arguments, key in ((["set-port", "tcp", "8888", "http_port_t", self.RULES_JSON, "[]"],
                                 "selinux.preflight.conflict"),
+                               (["preview-port", "udp", "5900-5910", "vnc_port_t", self.RULES_JSON, "[]"],
+                                "selinux.preflight.conflict"),
+                               (["set-port", "tcp", "80", "ssh_port_t", "[]",
+                                 '[{"type":"http_port_t","protocol":"tcp","port":"80"}]'], "selinux.preflight.conflict"),
+                               (["set-port", "tcp", "9999", "ssh_port_t"], "selinux.preflight.ports_not_loaded"),
+                               (["set-port", "tcp", "9999", "ssh_port_t", self.RULES_JSON],
+                                "selinux.preflight.ports_not_loaded"),
+                               (["remove-port", "tcp", "22"], "selinux.preflight.ports_not_loaded"),
                                (["remove-port", "tcp", "9", self.RULES_JSON], "selinux.preflight.rule_missing"),
                                (["preview-remove-port", "tcp", "9", self.RULES_JSON], "selinux.preflight.rule_missing")):
             with self.subTest(arguments=arguments):
                 result, run = self.call(arguments)
                 self.assertEqual(result, {"ok": False, "messageKey": key})
                 self.assertEqual(run.privileged(), [])
-        # Without them nothing is compared and semanage decides.
-        result, run = self.call(["set-port", "tcp", "8888", "http_port_t"])
-        self.assertEqual((result["ok"], len(run.privileged())), (True, 1))
 
     def test_a_bad_json_argument_is_refused_before_anything_runs(self):
         for bad in ("", "x", "[", "{}", "[1]", "null", '"text"', "[[]]", '[{"type":"http_port_t"}]',
@@ -3051,7 +3084,9 @@ class ContextBridgeTests(unittest.TestCase):
                     "[" + " " * se.LOCAL_PORTS_ARGUMENT_LIMIT + "]"):
             for arguments in (["set-port", "tcp", "80", "http_port_t", bad], ["remove-port", "tcp", "80", bad],
                               ["preview-port", "tcp", "80", "http_port_t", bad],
-                              ["preview-remove-port", "tcp", "80", bad]):
+                              ["preview-remove-port", "tcp", "80", bad],
+                              ["set-port", "tcp", "80", "http_port_t", "[]", bad],
+                              ["apply-alert-fix", "false", PORT_FIX, "[]", bad]):
                 with self.subTest(arguments=arguments[:1], bad=bad[:30]):
                     result, run = self.call(arguments, run=no_run)
                     self.assertEqual(result, {"ok": False, "messageKey": "selinux.action_invalid"})
@@ -3064,7 +3099,7 @@ class ContextBridgeTests(unittest.TestCase):
                                (["set-port", "tcp", "80", "bin_t"], "selinux.type_invalid"),
                                (["remove-port", "TCP", "80"], "selinux.port_invalid"),
                                (["relabel", BASE, "all"], "selinux.action_invalid"),
-                               (["set-port", "tcp", "8888", "http_port_t", self.RULES_JSON],
+                               (["set-port", "tcp", "8888", "http_port_t", self.RULES_JSON, "[]"],
                                 "selinux.preflight.conflict"),
                                (["remove-port", "tcp", "9", self.RULES_JSON], "selinux.preflight.rule_missing"),
                                (["remove-context", "/srv/web(/.*)?"], "selinux.preflight.rule_missing"),
@@ -3130,6 +3165,7 @@ class ContextBridgeTests(unittest.TestCase):
                        ["set-port", "tcp", "8080", "http_port_t"], ["relabel", BASE, "recursive"],
                        ["remove-context", PATTERN], ["remove-port", "tcp", "8080"],
                        ["set-port", "tcp", "8080", "http_port_t", self.RULES_JSON],
+                       ["set-port", "tcp", "8080", "http_port_t", self.RULES_JSON, "[]"],
                        ["remove-port", "tcp", "8080", self.RULES_JSON],
                        ["set-boolean", "virt_use_usb", "on", "session"]):
             with self.subTest(action=action):
@@ -3147,7 +3183,7 @@ class ContextBridgeTests(unittest.TestCase):
                     ["en", "list-local-ports"], ["en", "preview-list-local-ports"],
                     ["en", "list-policy-ports"], ["en", "preview-list-policy-ports"],
                     ["en", "list-file-rules"], ["en", "check-label", BASE],
-                    ["en", "set-port", "tcp", "80", "http_port_t", self.RULES_JSON, "x"],
+                    ["en", "set-port", "tcp", "80", "http_port_t", self.RULES_JSON, "[]", "x"],
                     ["en", "summary"], ["en", "booleans"], ["en", "setenforce", "0"],
                     ["xx", "set-port", "tcp", "80", "http_port_t"], ["EN", "relabel", BASE, "single"],
                     ["", "remove-port", "tcp", "80"], ["../en", "remove-port", "tcp", "80"],
@@ -3309,8 +3345,23 @@ class AlertListTests(unittest.TestCase):
 class AlertFixTests(unittest.TestCase):
     def fix(self, function, suggestion, label_rule="false", run=None, **options):
         run = run or ScriptedRun()
+        # Only a port suggestion takes the lists of the ports: any other one refuses them.
+        lists = NO_PORTS if isinstance(suggestion, str) and "semanage port" in suggestion else {}
         return function(label_rule, suggestion, binaries=ALERT_BINARIES, run=run, readers=readers(),
-                        **USER, **options), run
+                        **USER, **{**lists, **options}), run
+
+    def test_a_port_fix_is_refused_without_the_lists_or_over_an_existing_rule(self):
+        for function in (se.preview_alert_fix, se.apply_alert_fix):
+            for options, key in (({"local_ports": None, "policy_ports": None}, "selinux.preflight.ports_not_loaded"),
+                                 ({"policy_ports": None}, "selinux.preflight.ports_not_loaded"),
+                                 ({"policy_ports": [("http_cache_port_t", "tcp", "8080")]},
+                                  "selinux.preflight.conflict")):
+                run = ScriptedRun()
+                with self.subTest(function=function.__name__, key=key), \
+                        self.assertRaises(se.SelinuxError) as raised:
+                    self.fix(function, PORT_FIX, run=run, **options)
+                self.assertEqual(str(raised.exception), key)
+                self.assertEqual(run.privileged(), [])
 
     def boolean_run(self):
         return runner({GETSEBOOL: done(GETSEBOOL_NORMAL), PKEXEC: done("")})
@@ -3476,9 +3527,10 @@ class AlertFixTests(unittest.TestCase):
                 (PORT_FIX, [[PKEXEC, SEMANAGE, "port", "-a", "-t", "http_port_t", "-p", "tcp", "8080"]])):
             run = (runner({GETSEBOOL: done(GETSEBOOL_NORMAL), SYSTEMD_RUN: done("")})
                    if suggestion == BOOLEAN_FIX else ScriptedRun())
+            lists = NO_PORTS if suggestion == PORT_FIX else {}
             with self.subTest(suggestion=suggestion):
                 result = se.apply_alert_fix("false", suggestion, binaries=binaries, run=run, readers=readers(),
-                                            env=session, **USER)
+                                            env=session, **lists, **USER)
                 self.assertTrue(result["ok"])
                 wrapped = [(call, options) for call, options in zip(run.calls, run.options)
                            if call[0] == SYSTEMD_RUN]
@@ -3703,14 +3755,26 @@ class AlertBridgeTests(unittest.TestCase):
     def test_the_fix_and_the_return_to_enforcing(self):
         for action, privileged in (("preview-apply-alert-fix", 0), ("apply-alert-fix", 1)):
             run = ScriptedRun()
-            result = self.call([action, "false", PORT_FIX], run, readers=readers())
+            result = self.call([action, "false", PORT_FIX, "[]", "[]"], run, readers=readers())
             self.assertEqual((result["ok"], result["operation"], len(run.privileged())), (True, "port", privileged))
+            run = ScriptedRun()
+            self.assertEqual(self.call([action, "false", PORT_FIX], run, readers=readers()),
+                             {"ok": False, "messageKey": "selinux.preflight.ports_not_loaded"})
+            self.assertEqual(run.privileged(), [])
         for action, privileged in (("preview-set-enforcing", []), ("set-enforcing", [ENFORCE])):
             run = ScriptedRun("Permissive\n")
             self.assertTrue(self.call([action], run)["ok"])
             self.assertEqual(run.privileged(), privileged)
         self.assertEqual(self.call(["set-enforcing"], ScriptedRun()),
                          {"ok": False, "messageKey": "selinux.enforcing_unchanged"})
+
+    def test_the_port_lists_are_refused_for_a_fix_that_is_not_a_port(self):
+        for action in ("preview-apply-alert-fix", "apply-alert-fix"):
+            for suggestion in (BOOLEAN_FIX, RESTORECON_FIX, FCONTEXT_FIX):
+                for lists in (["[]", "[]"], ['[{"type":"http_port_t","protocol":"tcp","port":"80"}]', "[]"]):
+                    with self.subTest(action=action, suggestion=suggestion[:20], lists=len(lists[0])):
+                        self.assertEqual(self.call([action, "false", suggestion, *lists], no_run),
+                                         {"ok": False, "messageKey": "selinux.action_invalid"})
 
     def test_no_other_argument_shape_runs_anything(self):
         for arguments in (["alerts", "-a"], ["set-enforcing", "0"], ["set-enforcing", "1"],

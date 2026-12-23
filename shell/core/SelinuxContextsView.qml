@@ -144,12 +144,10 @@ Item {
         && contexts.previewMatches(pendingConfirmation)
     readonly property string confirmationText: pendingConfirmation ? summaryFor(pendingConfirmation) : ""
     readonly property var revertRequest: contexts ? contexts.revertRequest : null
-    readonly property bool revertNeedsPorts: revertRequest !== null && revertRequest.action === "remove-port"
-        && !portsLoaded
-    // Removing a port rule asks for the local rules again (the preflight looks for it there): after an
-    // answer that was lost they were dropped, so the retry waits until they are loaded.
-    readonly property bool retryNeedsPorts: Boolean(contexts) && contexts.applyRetry !== null
-        && contexts.applyRetry.action === "remove-port" && !portsLoaded
+    readonly property bool revertNeedsPorts: Boolean(contexts) && contexts.needsPorts(revertRequest)
+    // A change of ports asks for its rules again (the preflight compares it with them): after an answer
+    // that was lost they were dropped, so the retry waits until they are loaded.
+    readonly property bool retryNeedsPorts: Boolean(contexts) && contexts.needsPorts(contexts.applyRetry)
     readonly property bool showResult: resultVisible && !confirming && Boolean(contexts) && !contexts.applying
         && contexts.applyMessageKey !== ""
 
@@ -485,6 +483,14 @@ Item {
             SectionNote {
                 objectName: "selinuxCtxPolkitNote"
                 text: I18n.t("selinux.ctx_polkit_note")
+            }
+
+            // Told before the removal: the check of the new port may refuse the way back. It cannot be
+            // worked out here, since a local rule can hide the one of the policy for the same port.
+            SectionNote {
+                objectName: "selinuxCtxRemovePortNote"
+                visible: view.pendingConfirmation !== null && view.pendingConfirmation.action === "remove-port"
+                text: I18n.t("selinux.ctx_remove_port_note")
             }
 
             // The change runs in a terminal: the password is typed there, not in this window.
@@ -1160,8 +1166,9 @@ Item {
             }
         }
 
-        // The ports of the whole policy, only shown. Reading them needs authorization like the local
-        // rules: the same explicit confirmation (the exact command on screen), never at startup.
+        // The ports of the whole policy: shown here and compared with every port that is added.
+        // Reading them needs authorization like the local rules: the same explicit confirmation (the
+        // exact command on screen), never at startup.
         SecurityCard {
             objectName: "selinuxCtxPolicyPortsCard"
             width: parent.width

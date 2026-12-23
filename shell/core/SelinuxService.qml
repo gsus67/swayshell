@@ -5,6 +5,7 @@ import Quickshell.Io
 import qs.core
 import "ThemedTerminal.js" as ThemedTerminal
 import "SelinuxAlerts.js" as Alerts
+import "SelinuxContexts.js" as Contexts
 
 // SELinux state, booleans and denial alerts. Nothing runs until a function asks for it (the
 // Security window reads state and booleans when it opens on the page; the alerts only after an
@@ -36,7 +37,8 @@ Scope {
         "selinux.port_invalid", "selinux.home_type_refused", "selinux.context_failed", "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
         "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
         "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
-        "selinux.preflight.read_failed", "selinux.alerts_missing", "selinux.alerts_unreadable",
+        "selinux.preflight.read_failed", "selinux.preflight.ports_not_loaded", "selinux.alerts_missing",
+        "selinux.alerts_unreadable",
         "selinux.alert_not_applicable", "selinux.enforcing_unchanged", "selinux.mode_failed"]
     // The warning each delicate boolean carries when turned on (the same table as DELICATE_BOOLEANS in
     // lib/swayshell/selinux.py); a preview may carry that warning and no other.
@@ -721,8 +723,14 @@ Scope {
             && JSON.stringify(first.fields) === JSON.stringify(second.fields);
     }
 
-    function requestFixPreview(alertId: int, index: int): void {
-        requestActionPreview(fixRequest(alertId, index), "selinux.alert_not_applicable");
+    // A fix of a port is compared with `rules` (the port lists of the contexts page, or null when not
+    // loaded: the helper then refuses). They stay out of `arguments`, so applying still recognizes the
+    // request, and sends the same lists that were previewed.
+    function requestFixPreview(alertId: int, index: int, rules: var): void {
+        const request = fixRequest(alertId, index);
+        if (request !== null)
+            request.rules = rules ?? null;
+        requestActionPreview(request, "selinux.alert_not_applicable");
     }
 
     function requestEnforcingPreview(): void {
@@ -769,7 +777,7 @@ Scope {
         actionPreviewDeadline.restart();
         actionPreviewProcess.command = [interpreter, "-B", helper,
             actionRequest.action === "set-enforcing" ? "preview-set-enforcing" : "preview-apply-alert-fix",
-            ...actionRequest.arguments];
+            ...actionRequest.arguments, ...Contexts.ruleArguments(actionRequest.rules)];
         actionPreviewProcess.running = true;
     }
 
@@ -860,7 +868,8 @@ Scope {
         lastAction = {action: request.action, fields: request.fields, revert: actionPreview.revert};
         actionDeadline.interval = Alerts.deadlineSeconds(request.fields) * 1000 + actionMarginMs;
         actionDeadline.restart();
-        actionProcess.command = [interpreter, "-B", helper, request.action, ...request.arguments];
+        actionProcess.command = [interpreter, "-B", helper, request.action, ...request.arguments,
+            ...Contexts.ruleArguments(actionRequest.rules)];
         actionProcess.running = true;
         if (request.fields.operation === "port")
             portRulesTouched();

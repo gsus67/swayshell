@@ -35,10 +35,11 @@ Scope {
         "selinux.port_invalid", "selinux.home_type_refused", "selinux.context_failed", "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
         "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
         "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
-        "selinux.preflight.read_failed", "selinux.alerts_missing", "selinux.alerts_unreadable",
+        "selinux.preflight.read_failed", "selinux.preflight.ports_not_loaded",
+        "selinux.alerts_missing", "selinux.alerts_unreadable",
         "selinux.alert_not_applicable", "selinux.enforcing_unchanged", "selinux.mode_failed"]
-    // What a finished action answers with, per action. The read of the local rules has no key of its
-    // own: the interface says that they were loaded.
+    // What a finished action answers with, per action. The reads of the port rules have no key of
+    // their own: the interface says that they were loaded.
     readonly property var appliedKeys: ({
         "set-context": ["selinux.context_applied", "selinux.context_relabeled"],
         "remove-context": ["selinux.context_removed", "selinux.context_removed_relabeled"],
@@ -54,8 +55,8 @@ Scope {
     // The local port rules, once the user asked for them (one Polkit confirmation): null before.
     property var localPorts: null
     readonly property bool portsLoaded: localPorts !== null
-    // The ports of the whole policy: the same explicit read, kept apart. It is only shown; a change
-    // never takes its rules from here.
+    // The ports of the whole policy: the same explicit read, kept apart. Besides showing them, adding
+    // a port hands back the ones that share a port with it.
     property var policyPorts: null
     readonly property bool policyPortsLoaded: policyPorts !== null
 
@@ -173,11 +174,29 @@ Scope {
         return action === "set-port" || action === "remove-port" ? "selinux.port_invalid" : "selinux.path_invalid";
     }
 
-    // The rules handed back to the helper: only a port action carries them.
+    // The rules handed back to the helper: only a port action carries them. Null while a list it
+    // needs was not loaded: removing needs the local one, adding also the one of the policy.
     function rulesFor(request: var): var {
-        if (request && (request.action === "set-port" || request.action === "remove-port") && portsLoaded)
-            return localPorts;
+        if (!request || !portsLoaded)
+            return null;
+        if (request.action === "remove-port")
+            return {local: localPorts};
+        if (request.action === "set-port" && policyPortsLoaded)
+            return {local: localPorts,
+                policy: Contexts.overlappingRules(policyPorts, request.protocol, request.port)};
         return null;
+    }
+
+    // Whether `request` changes a port and the rules it has to be compared with are not loaded.
+    function needsPorts(request: var): bool {
+        return Boolean(request) && (request.action === "remove-port" || request.action === "set-port")
+            && !rulesFor(request);
+    }
+
+    // The cached rules of the ports may no longer be those of the system: both lists go.
+    function forgetPorts(): void {
+        localPorts = null;
+        policyPorts = null;
     }
 
     // The limit of the request in milliseconds: one deadline per step (160 s a rule, 300 s a relabel).
@@ -202,11 +221,11 @@ Scope {
             previewMessageKey = invalidKey(request);
             return;
         }
-        // Removing a rule of the ports needs the full list: the preflight looks for it there.
-        if (request.action === "remove-port" && !portsLoaded) {
+        // A change of ports needs its lists: the preflight compares the request with them.
+        if ((request.action === "set-port" || request.action === "remove-port") && rulesFor(request) === null) {
             previewLoading = false;
             previewFailed = true;
-            previewMessageKey = "selinux.preflight.read_failed";
+            previewMessageKey = "selinux.preflight.ports_not_loaded";
             return;
         }
         previewLoading = true;
@@ -259,8 +278,8 @@ Scope {
                         previewMessageKey = errorKey(parsed.messageKey, "selinux.read_failed");
                         return;
                     }
-                    // The read of the local rules has one command and nothing to undo: its answer is
-                    // only `command`.
+                    // A read of port rules has one command and nothing to undo: its answer is only
+                    // `command`.
                     const reading = Contexts.isListing(previewRequest);
                     const commands = reading ? [parsed.command] : parsed.commands;
                     if (Contexts.commandsMatch(commands, previewRequest)
@@ -450,7 +469,7 @@ Scope {
         applyRetry = request;
         applyRelabelRetry = relabelOf(Contexts.relabelAfter(request, lastSteps), request);
         if (request.action === "set-port" || request.action === "remove-port")
-            localPorts = null;
+            forgetPorts();
     }
 
     function failUnknown(): void {
@@ -458,23 +477,24 @@ Scope {
         markUncertain(lastRequest);
     }
 
-    // Someone else changes the local port rules: the cached list goes, and so does a list still being
+    // Someone else changes the local port rules: the cached lists go, and so does a list still being
     // read (it may be older than the change) or the message that says the rules are loaded. A preview
-    // of a port, ready or not, was built with the old rules: it is asked for again without them.
+    // of a port, ready or not, was built with the old rules: it is asked for again, and refused until
+    // they are loaded again.
     function dropPorts(): void {
-        localPorts = null;
+        forgetPorts();
         const pending = previewRequest;
         if (pending && (pending.action === "set-port" || pending.action === "remove-port")) {
             clearPreview();
             requestPreview(pending);
         }
-        if (lastRequest === null || lastRequest.action !== "list-local-ports")
+        if (!Contexts.isListing(lastRequest))
             return;
         if (applying) {
             applyTimedOut = true;
             stopApply();
             failApply(failureKey(lastRequest));
-        } else if (applyMessageKey === loadedKey) {
+        } else if (applyMessageKey === loadedKey || applyMessageKey === policyLoadedKey) {
             applyOk = false;
             applyMessageKey = "";
         }
@@ -547,11 +567,15 @@ Scope {
             }
             applyOk = true;
             applyMessageKey = parsed.messageKey;
-            if (request.action === "set-port")
-                localPorts = portsLoaded ? Contexts.withRule(localPorts,
-                    {type: request.type, protocol: request.protocol, port: request.port}) : null;
-            else if (request.action === "remove-port")
+            if (request.action === "set-port") {
+                const added = {type: request.type, protocol: request.protocol, port: request.port};
+                localPorts = portsLoaded ? Contexts.withRule(localPorts, added) : null;
+                policyPorts = policyPortsLoaded ? Contexts.withRule(policyPorts, added) : null;
+            } else if (request.action === "remove-port") {
                 localPorts = portsLoaded ? Contexts.withoutRule(localPorts, request.protocol, request.port) : null;
+                // What the policy says for that port once the local rule is gone is not known here.
+                policyPorts = null;
+            }
             return true;
         }
         failApply(errorKey(parsed.messageKey, failureKey(request)));
@@ -562,7 +586,7 @@ Scope {
             // A rule that timed out may have changed the rules of the ports.
             if (applyMessageKey === "selinux.timeout" && (request.action === "set-port"
                     || request.action === "remove-port"))
-                localPorts = null;
+                forgetPorts();
         } else if (applyMessageKey === "selinux.timeout") {
             // The helper's own limit ran out on a single command (a port, a relabel): it does not say
             // whether it finished, so this is as uncertain as the interface's own time-out.
@@ -610,15 +634,17 @@ Scope {
     function terminalFinished(): void {
         if (terminalNeverStarted)
             return;
-        if (lastRequest && (lastRequest.action === "set-port" || lastRequest.action === "remove-port"))
-            localPorts = null;
+        const ports = Boolean(lastRequest)
+            && (lastRequest.action === "set-port" || lastRequest.action === "remove-port");
+        if (ports)
+            forgetPorts();
         terminalDone = true;
         applyOk = false;
         applyPartial = false;
         applyRetry = null;
         applyRelabelRetry = null;
         applyRevert = null;
-        applyMessageKey = "selinux.ctx_terminal_done";
+        applyMessageKey = ports ? "selinux.ctx_terminal_done_ports" : "selinux.ctx_terminal_done";
     }
 
     Timer {

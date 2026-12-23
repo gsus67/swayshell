@@ -428,27 +428,53 @@ def ipc_lock_command():
     return [qs, "ipc", "-p", str(shell_path()), "call", "swayshell", "lock"]
 
 
-def ipc_is_locked():
+IPC_QUERY_TIMEOUT = 5
+
+
+def ipc_is_locked(timeout=IPC_QUERY_TIMEOUT):
     qs = quickshell_executable()
     if not qs:
         return False
     try:
         result = subprocess.run(  # noqa: S603 - resolved executable and fixed IPC query
             [qs, "ipc", "-p", str(shell_path()), "call", "swayshell", "isLocked"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=5, check=False,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=timeout, check=False,
         )
     except (OSError, subprocess.SubprocessError):
         return False
     return result.returncode == 0 and result.stdout.strip().lower() == "true"
 
 
-def confirm_shell_locked(*, delay=0.15, attempts=4):
-    for _ in range(attempts):
-        if delay > 0:
-            time.sleep(delay)
-        if ipc_is_locked():
+# Plazo total, en segundos, para que el shell confirme el bloqueo: el de la comprobación de
+# herramientas del primer bloqueo (TOOLS_TIMEOUT_MS en shell/core/LockAuth.js, 2 s) más un
+# margen. Pasado ese plazo el propio shell lanza el respaldo con swaylock y `isLocked` sigue
+# siendo falso; el margen deja tiempo a que ese swaylock exista cuando `lock_session_fallback`
+# lo busca con pgrep. Reduce la carrera, no la elimina: si el shell tarda más en lanzarlo,
+# ambos pueden lanzar swaylock a la vez. El plazo se mide con un reloj monótono (no es un
+# número de intentos) y cada consulta se acota a lo que queda, con un mínimo de
+# LOCK_CONFIRM_MIN_QUERY: el total no supera LOCK_CONFIRM_WINDOW más ese mínimo, sin
+# contar lo que cuesta lanzar y terminar cada consulta de `quickshell ipc`. La pausa y el
+# plazo deben ser positivos: sin pausa se lanzarían consultas sin descanso y sin plazo no
+# se consultaría ninguna vez, así que se rechazan con ValueError.
+LOCK_CONFIRM_TOOLS_S = 2.0
+LOCK_CONFIRM_MARGIN_S = 1.0
+LOCK_CONFIRM_WINDOW = LOCK_CONFIRM_TOOLS_S + LOCK_CONFIRM_MARGIN_S
+LOCK_CONFIRM_DELAY = 0.15
+LOCK_CONFIRM_MIN_QUERY = 0.1
+
+
+def confirm_shell_locked(*, delay=LOCK_CONFIRM_DELAY, window=LOCK_CONFIRM_WINDOW):
+    if not delay > 0 or not window > 0:
+        raise ValueError("confirm_shell_locked needs a positive delay and window")
+    deadline = time.monotonic() + window
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(delay, remaining))
+        remaining = deadline - time.monotonic()
+        if ipc_is_locked(timeout=min(IPC_QUERY_TIMEOUT, max(remaining, LOCK_CONFIRM_MIN_QUERY))):
             return True
-    return False
 
 
 def lock_state_path():

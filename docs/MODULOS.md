@@ -722,7 +722,7 @@ Sin fuente válida, por ejemplo una VM sin GPU ni sensores CPU, el módulo
 queda `available=false` y se oculta sin afectar a los demás. Las cadenas
 externas se muestran como texto plano con `Theme.plainText`.
 Los parsers puros están en `shell/core/MonitorModel.js`; sus fixtures y
-pruebas Node se ejecutan también desde `python3 -m unittest discover -s tests/unit`.
+pruebas Node se ejecutan también desde `python3 -m unittest discover -s tests/unit -t .`.
 
 ### Batería, brillo, Bluetooth, luz nocturna y energía (opcionales)
 
@@ -852,8 +852,8 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   Un fallo retrasa el próximo arranque entre 30 y 300 segundos.
 - `power` ofrece Bloquear, que activa la pantalla de bloqueo nativa de swayshell
   (`LockScreen.qml` mediante `WlSessionLock` / `ext-session-lock`). El shell
-  conserva `NoNewPrivileges=yes`; la contraseña se verifica en un ayudante aparte
-  (`unix_chkpwd` en `/usr/bin` o `/usr/sbin`) lanzado en una unidad transitoria
+  conserva `NoNewPrivileges=yes`; la contraseña se verifica en un ayudante aparte,
+  `unix_chkpwd` (en `/usr/bin` o `/usr/sbin`), lanzado en una unidad transitoria
   del gestor de usuario con `systemd-run --user --pipe --quiet --collect --wait`,
   enviando la clave por `stdin` terminada en NUL (`\0`) y cerrando `stdin`
   (solo cuentas locales gestionadas por `pam_unix`), con pausa de 2 segundos tras

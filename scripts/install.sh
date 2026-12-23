@@ -993,13 +993,103 @@ sys.exit(not shipped(sys.argv[2], Path(sys.argv[3])))
 ' "$root" "$1" "$2"
 }
 
+edited_unit() {
+    # True when what is at $2 is the user's doing: a link (even to the shipped content) or a
+    # file that is not a version of the unit $1 that the project shipped.
+    [[ -L $2 ]] ||
+        { [[ -f $2 ]] && ! cmp -s -- "$root/systemd/$1" "$2" && ! known_unit "$1" "$2"; }
+}
+
+same_copy() {
+    # True when $1 already holds what is at $2: the same link target or the same bytes.
+    if [[ -L $2 ]]; then
+        [[ -L $1 && $(readlink -- "$1") == "$(readlink -- "$2")" ]]
+    else
+        [[ -f $1 && ! -L $1 ]] && cmp -s -- "$1" "$2"
+    fi
+}
+
+existing_copy() {
+    # Print the copy of the unit at $1 that already holds what is there now; fail if none does.
+    local copy
+    for copy in "$1.swayshell.bak" "$1.swayshell.bak".*; do
+        if same_copy "$copy" "$1"; then
+            printf '%s\n' "$copy"
+            return 0
+        fi
+    done
+    return 1
+}
+
 backup_edited_unit() {
     # The unit $1 at $2 is about to be replaced or removed: keep a copy of the user's edits.
-    local backup=$2.swayshell.bak
-    if ! exists "$2" || cmp -s -- "$root/systemd/$1" "$2" || known_unit "$1" "$2"; then return 0; fi
+    # A link is copied as a link, so its target is neither read nor touched.
+    local backup=$2.swayshell.bak copy
+    edited_unit "$1" "$2" || return 0
+    # A retry after a failed disable finds the copy it made before.
+    if copy=$(existing_copy "$2"); then
+        message install.unit_backup "unit=$2" "path=$copy" >&2
+        return 0
+    fi
     if exists "$backup"; then backup=$(mktemp -- "$backup.XXXXXXXX"); fi
-    cp -p -- "$2" "$backup"
+    cp --remove-destination -pP -- "$2" "$backup"
     message install.unit_backup "unit=$2" "path=$backup" >&2
+}
+
+installed_unit() {
+    [[ -f $1 || -L $1 ]]
+}
+
+removable_unit() {
+    # Uninstalling always takes an unedited shipped unit. An edited or linked one only when the
+    # app link it depends on is ours: otherwise it belongs to another checkout or to the user.
+    { [[ -f $2 ]] && ! edited_unit "$1" "$2"; } || owns_link "$app" "$root"
+}
+
+warn_dropins() {
+    # Settings added with `systemctl --user edit` stay after the unit at $1 goes away.
+    if [[ -d $1.d ]]; then message install.unit_dropins "path=$1.d"; fi
+}
+
+preview_unit() {
+    # What uninstalling would do with the unit $1 at $2.
+    local copy
+    installed_unit "$2" || return 0
+    if ! removable_unit "$1" "$2"; then
+        message install.dry_unit_kept "unit=$2" "app=$app"
+        return
+    fi
+    message install.dry_uninstall_unit "unit=$2"
+    warn_dropins "$2"
+    edited_unit "$1" "$2" || return 0
+    if copy=$(existing_copy "$2"); then
+        message install.dry_unit_backup_found "unit=$2" "path=$copy"
+    else
+        message install.dry_unit_backup "unit=$2"
+    fi
+}
+
+disable_unit() {
+    # Uninstalling the unit $1 at $2: the copy goes first, because disabling a linked unit
+    # also removes its link.
+    local broken=false
+    if [[ -L $2 && ! -f $2 ]]; then broken=true; fi # dangling or masked
+    backup_edited_unit "$1" "$2"
+    if ! systemctl --user disable --now "$1"; then
+        if ! $broken; then fail install.disable_failed "unit=$1"; fi
+        if systemctl --user is-active --quiet "$1"; then systemctl --user stop "$1"; fi
+    fi
+}
+
+remove_unit() {
+    local link
+    rm -f -- "$2"
+    # What a failed disable leaves behind.
+    for link in "$unit_dir"/*.wants/"$1" "$unit_dir"/*.requires/"$1"; do
+        if [[ -L $link && ! -e $link ]]; then rm -f -- "$link"; fi
+    done
+    systemctl --user daemon-reload
+    warn_dropins "$2" >&2
 }
 
 ensure_directory() {
@@ -1070,21 +1160,32 @@ if $uninstall; then
         for path in "${sway_configs[@]}"; do
             message install.dry_uninstall_sway "path=$path"
         done
-        message install.dry_uninstall_files "unit=$unit_path" "app=$app" "cli=$cli"
+        preview_unit "$polkit_unit" "$polkit_unit_path"
+        preview_unit "$unit" "$unit_path"
+        message install.dry_uninstall_links "app=$app" "cli=$cli"
         if owns_foot_theme || owns_foot_stub || foot_include_present; then
             message install.dry_uninstall_foot "path=$config_home/foot"
         fi
         exit 0
     fi
-    if [[ -f $polkit_unit_path && ! -L $polkit_unit_path ]] &&
-        { cmp -s -- "$root/systemd/$polkit_unit" "$polkit_unit_path" ||
-            known_unit "$polkit_unit" "$polkit_unit_path"; }; then
-        systemctl --user disable --now "$polkit_unit"
-        rm -- "$polkit_unit_path"
-        systemctl --user daemon-reload
+    # Both units depend on the app link removed below: when it is ours, edited or linked ones are
+    # retired too.
+    if installed_unit "$polkit_unit_path"; then
+        if removable_unit "$polkit_unit" "$polkit_unit_path"; then
+            disable_unit "$polkit_unit" "$polkit_unit_path"
+            remove_unit "$polkit_unit" "$polkit_unit_path"
+        else
+            message install.unit_kept "unit=$polkit_unit_path" "app=$app" >&2
+        fi
     fi
-    if owns_unit; then
-        systemctl --user disable --now "$unit"
+    main_retired=false
+    if installed_unit "$unit_path"; then
+        if removable_unit "$unit" "$unit_path"; then
+            main_retired=true
+            disable_unit "$unit" "$unit_path"
+        else
+            message install.unit_kept "unit=$unit_path" "app=$app" >&2
+        fi
     fi
     for path in "${sway_configs[@]}"; do
         edit_sway "$path" --uninstall
@@ -1092,11 +1193,7 @@ if $uninstall; then
     for path in "${login_profiles[@]}"; do
         if exists "$path"; then edit_login "$path" --uninstall; fi
     done
-    if owns_unit; then
-        backup_edited_unit "$unit" "$unit_path"
-        rm -- "$unit_path"
-        systemctl --user daemon-reload
-    fi
+    if $main_retired; then remove_unit "$unit" "$unit_path"; fi
     if owns_link "$cli" "$root/bin/swayshellctl"; then rm -- "$cli"; fi
     if owns_link "$keys" "$root/scripts/sway-keys.sh"; then rm -- "$keys"; fi
     if owns_link "$app" "$root"; then rm -- "$app"; fi
@@ -1244,6 +1341,9 @@ if owns_unit "$old_path" || [[ -L $old_path && ! -e $old_path ]]; then
     for link in "$old_path" "${legacy_links[@]}"; do
         if [[ -L $link && ! -e $link ]]; then broken=true; fi
     done
+    # An older installer wrote it and the user may have edited or linked it since: keep a copy.
+    # It goes first, because disabling a linked unit also removes its link.
+    backup_edited_unit "$unit" "$old_path"
     if ! systemctl --user disable --now "$legacy_unit"; then
         if ! $broken; then fail install.disable_failed "unit=$legacy_unit"; fi
         if systemctl --user is-active --quiet "$legacy_unit"; then
@@ -1251,8 +1351,6 @@ if owns_unit "$old_path" || [[ -L $old_path && ! -e $old_path ]]; then
         fi
         if (( ${#legacy_links[@]} )); then rm -f -- "${legacy_links[@]}"; fi
     fi
-    # An older installer wrote it and the user may have edited it since: keep a copy.
-    if [[ -f $old_path && ! -L $old_path ]]; then backup_edited_unit "$unit" "$old_path"; fi
     rm -f -- "$old_path"
     message install.legacy_removed "unit=$legacy_unit" >&2
 elif exists "$old_path"; then
