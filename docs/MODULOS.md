@@ -1002,7 +1002,8 @@ repone antes de guardar, aunque ya coincida, para que la CLI le busque sitio com
 se ha descrito arriba, y si eso falla no guarda (`display.error_unreverted`):
 el guardado queda esperando y se hace cuando la reposición sale bien o ya no
 queda nada sin deshacer; otra orden entretanto, como cambiar la distribución del
-teclado, no lo olvida. Si vuelve una pantalla mientras otra retiene el guardado
+teclado, no lo olvida. Si mientras se repone una pantalla vuelve otra con algo
+debido, esa también se repone antes de guardar. Si vuelve una pantalla mientras otra retiene el guardado
 porque ya no anuncia su modo, se repone enseguida, sin esperar a que la otra lo
 suelte. Si el panel se cierra entretanto, repone y guarda con
 `apply-save`, que no guarda si la reposición falla o si una pantalla presente ya no

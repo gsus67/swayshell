@@ -283,6 +283,19 @@ Item {
         return true;
     }
 
+    // La orden que repone lo debido a las pantallas que han vuelto desde la última lectura, o null
+    // si no ha vuelto ninguna. Con un guardado en marcha, lo que vuelve se recoloca aunque en lo
+    // demás ya coincida, como al conservar un cambio.
+    function restoreOwedBack(): var {
+        defer();
+        if (!recall())
+            return null;
+        const args = restoreArgs();
+        if (args === null)
+            confirmed = null;
+        return args;
+    }
+
     function saveNow(): void {
         // Un modo sin reponer no lo ha confirmado nadie: el guardado espera.
         unsaved = held !== null;
@@ -303,7 +316,8 @@ Item {
             // también si otra pantalla lo retiene todavía: al soltarlo ya no se sabría de esta.
             const args = unreverted() || unsaved ? restoreArgs() : null;
             if (args !== null) {
-                saving = unsaved;
+                // Un `save` ya aplazado no se pierde: la reposición lo sigue haciendo.
+                saving = saving || unsaved;
                 apply(args);
                 return;
             }
@@ -643,8 +657,13 @@ Item {
                 panel.saving = false;
                 panel.unsaved = true;
             }
+            // Una pantalla con algo debido que ha vuelto mientras tanto se repone antes de guardar:
+            // el guardado sigue en espera y lo hace la reposición que sale bien.
+            const owedBack = panel.saving ? panel.restoreOwedBack() : null;
             panel.stale = true;
-            if (panel.saving)
+            if (owedBack !== null)
+                Qt.callLater(panel.apply, owedBack);
+            else if (panel.saving)
                 Qt.callLater(panel.apply, ["save"]);
             else
                 panel.refresh();

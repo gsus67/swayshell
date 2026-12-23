@@ -1128,6 +1128,55 @@ class PanelRestoreTests(unittest.TestCase):
         output = self.check_writes([], steps, writes, [], react=react)
         self.assertIn("DISPLAY_STATE  []", output)
 
+    def test_an_output_returning_during_the_restore_before_a_save_is_restored_before_saving(self):
+        # DP-1 se desconecta girada sin confirmar, igual que HDMI-A-1. Al conservar un cambio de
+        # eDP-1 vuelve HDMI-A-1 y se repone antes de guardar; DP-1 vuelve mientras tanto, con la
+        # orden en marcha y la lectura sin repasar. El guardado espera a que también ella se reponga.
+        third = {"name": "DP-1", "make": "", "model": "", "serial": "", "active": True, "scale": 1,
+                 "exact_scale": 1, "mode": "c1", "modes": ["c1", "c2"], "x": 3840, "y": 0, "width": 1920,
+                 "height": 1080, "transform": "normal"}
+
+        def react(root, emit):
+            def wait(condition):
+                deadline = time.monotonic() + 10
+                while not condition() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+
+            def edit(change):
+                with (root / "lock").open("a") as lock:
+                    lock_within(lock, timeout=10)
+                    state = json.loads((root / "state.json").read_text())
+                    change(state["outputs"])
+                    (root / "state.json").write_text(json.dumps(state))
+                emit(IPC_EVENT_OUTPUT, {"change": "unspecified"})
+
+            removed = []
+
+            def written(count):
+                return lambda: len((root / "writes.log").read_text().splitlines()) >= count
+
+            def next_ready():
+                wait((root / "ready").exists)
+                (root / "ready").unlink(missing_ok=True)
+
+            next_ready()
+            edit(lambda outputs: outputs.append(third))
+            next_ready()
+            edit(lambda outputs: removed.extend([outputs.pop(), outputs.pop()]))
+            # Vuelve HDMI-A-1 durante la cuenta atrás de otro cambio; DP-1, con su giro, al reponerla.
+            next_ready()
+            edit(lambda outputs: outputs.append(removed[1]))
+            wait(written(4))
+            edit(lambda outputs: outputs.append(removed[0]))
+
+        steps = ["idle", "ready", "outputs:3", "idle", "rotate:2", "confirm", "ready", "gone:1", "expire",
+                 "writes:2", "idle", "scale", "writes:3", "confirm", "ready", "outputs:2", "keep",
+                 "writes:4", "outputs:3", "go", "writes:6", "idle"]
+        edp = {"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"}
+        writes = [["rotate", "DP-1", "90"], applied(edp), self.SCALE, self.TURN_HDMI_BACK,
+                  applied({"name": "DP-1", "transform": "normal"}), self.SAVE]
+        self.check_writes(["ok", "ok", "ok", "gate:ok"], steps, writes, [], react=react)
+
     def test_a_change_on_a_disconnected_output_is_undone_when_it_returns(self):
         turn = ["rotate", "HDMI-A-1", "90"]
         edp = {"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"}
