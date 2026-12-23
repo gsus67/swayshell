@@ -12,6 +12,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Los cambios de anclados, recientes y «Más» se guardan en el orden en que se hacen
   (#304).** Un cambio pedido justo al terminar de guardarse otro podía adelantarse al que ya
   esperaba: por ejemplo, al abrir y cerrar «Más» seguido, podía quedar abierto.
+- **La guía del menú de inicio describe lo que muestra «Actualizar swayshell» (#261).**
+  Antes de confirmar se ven el canal, el `git fetch` de la consulta previa (se ejecuta hacia
+  una copia temporal) y, si hay una actualización aplicable, los asuntos de los cambios,
+  sin identificadores de commit, y las versiones cuando las etiquetas permiten nombrarlas.
+  Los comandos principales que actúan sobre la copia instalada aparecen después de
+  confirmar.
 - **El bootstrap ya no ignora `--release` ni las opciones de firma sobre una copia Git
   (#250).** Si `~/.local/share/swayshell-src` contiene `.git`, `--release` (o la variable
   `SWAYSHELL_RELEASE`), `--require-signature` y `--allow-unsigned` se rechazan con un
