@@ -3,9 +3,13 @@
 `python -m unittest` imports it before any test module. Programs started by the tests inherit it: their
 standard input is /dev/null and they have no /dev/tty to ask at.
 
-It also gives the run its own XDG_DATA_HOME and XDG_STATE_HOME (#318): a test that reaches a real
-program, such as flatpak, which creates `flatpak/repo` there, writes in a throwaway directory and not in the
-profile of whoever runs the tests.
+It also gives the run its own XDG_DATA_HOME, XDG_STATE_HOME, XDG_CACHE_HOME and XDG_CONFIG_HOME (#318): a
+program a test starts, such as flatpak (`flatpak/repo`) or the QML test runner (`qmlcache`, input method
+settings), writes in a throwaway directory and not in the profile of whoever runs the tests.
+
+The package must be imported: run the suite from the repository root with `discover -s tests/unit -t .`
+(a bare `-s tests/unit` never imports it). The tests themselves must not rely on this to run a real
+flatpak: they fake the program.
 """
 
 import atexit
@@ -46,11 +50,17 @@ def detach_terminal():
             signal.signal(signal.SIGHUP, previous)
 
 
+XDG_DIRECTORIES = (
+    ("XDG_DATA_HOME", "data"), ("XDG_STATE_HOME", "state"), ("XDG_CACHE_HOME", "cache"),
+    ("XDG_CONFIG_HOME", "config"),
+)
+
+
 def isolate_profile():
-    """Point XDG_DATA_HOME and XDG_STATE_HOME at a directory that is removed when the run ends."""
+    """Point the four XDG base directories at a directory that is removed when the run ends."""
     root = Path(tempfile.mkdtemp(prefix="swayshell-tests-"))
     atexit.register(shutil.rmtree, root, True)
-    for variable, name in (("XDG_DATA_HOME", "data"), ("XDG_STATE_HOME", "state")):
+    for variable, name in XDG_DIRECTORIES:
         (root / name).mkdir()
         os.environ[variable] = str(root / name)
     return root

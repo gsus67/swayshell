@@ -802,11 +802,15 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                         self.assertEqual(argv[4], f"{update} · {'Herramientas' if lang == 'es' else 'Tools'}")
 
     def test_probe_cli_outputs_json_even_when_optional_tools_fail(self):
-        result = subprocess.run(  # noqa: S603 - local Python and fixed probe
-            [sys.executable, "-B", str(MODULE / "maintenance.py"), "probe"],
-            capture_output=True, text=True, timeout=25, check=True,
-        )
-        capabilities = json.loads(result.stdout)
+        dispatch = self.helper["dispatch"]
+        # The probe asks every program of the machine (flatpak, rpm, lspci...) and none of them answers:
+        # the real ones would make the result depend on, and write in, the profile of whoever runs the tests.
+        process = FakeRun()
+        with patch.dict(dispatch.__globals__, {"subprocess": process.module()}), \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
+            self.assertEqual(dispatch(["probe"]), 0)
+        self.assertTrue(process.calls)  # the questions went to the fake
+        capabilities = json.loads(output.getvalue())
         self.assertIsInstance(capabilities["zones"], list)
         self.assertIsInstance(capabilities["gpus"], list)
         self.assertIsInstance(capabilities["terminal"], bool)

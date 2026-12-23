@@ -1,67 +1,111 @@
 """The test run does not write in the profile of whoever runs it (#318).
 
-Some tests of the start menu reach a real program (flatpak) that creates `flatpak/repo` in XDG_DATA_HOME.
-Importing the `tests` package gives the run its own XDG_DATA_HOME and XDG_STATE_HOME.
+A program a test starts (flatpak creates `flatpak/repo`, the QML test runner `qmlcache`, the input method
+settings) writes in the XDG directories. Importing the `tests` package gives the run its own XDG_DATA_HOME,
+XDG_STATE_HOME, XDG_CACHE_HOME and XDG_CONFIG_HOME, and the commands that document how to run the suite
+import it.
 """
 
+import json
 import os
+import re
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-import tests
 from tests.unit.probe_process import run_in_group
 
 ROOT = Path(__file__).resolve().parents[2]
+MODULE = ROOT / "shell/modules/startmenu"
+# The base directories a program writes in, each in its own subdirectory of the throwaway root.
+XDG_DIRECTORIES = (
+    ("XDG_DATA_HOME", "data"), ("XDG_STATE_HOME", "state"), ("XDG_CACHE_HOME", "cache"),
+    ("XDG_CONFIG_HOME", "config"),
+)
 
-# What a user's own profile looks like to the child: it must be left exactly as it was.
+# A flatpak that writes where the real one does, whatever it is asked.
+FAKE_FLATPAK = """#!/bin/sh
+mkdir -p "$XDG_DATA_HOME/flatpak/repo" "$XDG_STATE_HOME/flatpak" \\
+    "$XDG_CACHE_HOME/flatpak/system-cache" "$XDG_CONFIG_HOME/fcitx"
+"""
+
+# What the start menu does on every probe, run by a child that was started from someone else's profile.
 CHILD = """
+import json
 import os
+import runpy
 import sys
 from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
 import tests
 
-for variable in ("XDG_DATA_HOME", "XDG_STATE_HOME"):
-    directory = Path(os.environ[variable])
-    (directory / "flatpak" / "repo").mkdir(parents=True)
-    print(variable, directory)
-print("root", tests.ISOLATED_PROFILE)
+sys.path.insert(0, sys.argv[2])
+helper = runpy.run_path(str(Path(sys.argv[2]) / "maintenance.py"))
+helper["flathub_scope"].__globals__["FLATPAK"] = sys.argv[3]  # run_path returns a copy of the globals
+helper["flathub_scope"]()
+helper["flatpak_catalog"](False)
+helper["tool_removal"]("localsend", "--user")
+variables = ("XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME")
+print("isolation:" + json.dumps({
+    "directories": {name: os.environ[name] for name in variables},
+    "written": {name: any(Path(os.environ[name]).iterdir()) for name in variables},
+}))
 """
 
 
 class ProfileIsolationTests(unittest.TestCase):
     def test_this_run_does_not_use_the_profile_it_was_started_from(self):
-        root = tests.ISOLATED_PROFILE
-        for variable, name in (("XDG_DATA_HOME", "data"), ("XDG_STATE_HOME", "state")):
-            with self.subTest(variable):
-                directory = Path(os.environ[variable])
-                self.assertEqual(directory, root / name)
+        root = Path(os.environ.get("XDG_DATA_HOME", "")).parent
+        self.assertTrue(root.name.startswith("swayshell-tests-"), root)
+        self.assertTrue(root.is_relative_to(Path(tempfile.gettempdir())), root)
+        for name, subdirectory in XDG_DIRECTORIES:
+            with self.subTest(variable=name):
+                directory = Path(os.environ.get(name, ""))
+                self.assertEqual(directory, root / subdirectory)
                 self.assertTrue(directory.is_dir())
-                self.assertTrue(root.is_relative_to(Path(tempfile.gettempdir())))
-                for default in (Path.home() / ".local/share", Path.home() / ".local/state"):
-                    self.assertNotEqual(directory, default)
-                    self.assertFalse(directory.is_relative_to(default))
 
     def test_importing_the_tests_replaces_the_profile_of_the_caller(self):
         with tempfile.TemporaryDirectory() as directory:
-            profile = Path(directory)
-            environment = {**os.environ, "XDG_DATA_HOME": str(profile / "data"),
-                           "XDG_STATE_HOME": str(profile / "state")}
-            for name in ("data", "state"):
-                (profile / name).mkdir()
-            result = run_in_group([sys.executable, "-c", CHILD, str(ROOT)], timeout=60, env=environment,
-                                  cwd=directory)
+            profile = Path(directory) / "profile"
+            tools = Path(directory) / "tools"
+            tools.mkdir()
+            flatpak = tools / "flatpak"
+            flatpak.write_text(FAKE_FLATPAK, encoding="utf-8")
+            flatpak.chmod(0o700)
+            environment = {**os.environ}
+            for name, subdirectory in XDG_DIRECTORIES:
+                (profile / subdirectory).mkdir(parents=True)
+                environment[name] = str(profile / subdirectory)
+            result = run_in_group([sys.executable, "-c", CHILD, str(ROOT), str(MODULE), str(flatpak)],
+                                  timeout=60, env=environment, cwd=directory)
             self.assertEqual(result.returncode, 0, result.stderr)
-            printed = dict(line.split(" ", 1) for line in result.stdout.splitlines())
-            root = Path(printed["root"])
-            self.assertEqual(Path(printed["XDG_DATA_HOME"]), root / "data")
-            self.assertEqual(Path(printed["XDG_STATE_HOME"]), root / "state")
+            line, = (line for line in result.stdout.splitlines() if line.startswith("isolation:"))
+            printed = json.loads(line.removeprefix("isolation:"))
+            root = Path(printed["directories"]["XDG_DATA_HOME"]).parent
+            for name, subdirectory in XDG_DIRECTORIES:
+                with self.subTest(variable=name):
+                    self.assertEqual(Path(printed["directories"][name]), root / subdirectory)
+                    self.assertNotEqual(root / subdirectory, profile / subdirectory)
+                    # The program ran and wrote, in the throwaway directory.
+                    self.assertTrue(printed["written"][name])
             # Nothing was written in the profile the child was started with, and the throwaway one is gone.
-            self.assertEqual(sorted(profile.rglob("*")), [profile / "data", profile / "state"])
+            self.assertEqual(sorted(profile.rglob("*")), sorted(profile / name for _, name in XDG_DIRECTORIES))
             self.assertFalse(root.exists())
+
+    def test_the_documented_commands_import_the_tests_package(self):
+        # Without `-t .` the discovery never imports `tests`, and the run would use the profile of the caller.
+        command = re.compile(r"unittest discover\b[^`\n]*")
+        found = []
+        guides = [ROOT / "CONTRIBUTING.md", ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md"))]
+        for guide in guides:
+            for line in guide.read_text(encoding="utf-8").splitlines():
+                found.extend((guide.name, match.group()) for match in command.finditer(line))
+        self.assertTrue(found)
+        for path, text in found:
+            with self.subTest(path=path, command=text):
+                self.assertRegex(text, r"-t \.(\s|$)")
 
 
 if __name__ == "__main__":
