@@ -352,6 +352,12 @@ El instalador crea `swayshell/` y `swayshell/modules/` en
 a este repositorio. Mantenlo en su ubicación y añade `~/.local/bin`
 a tu `PATH` si aún falta para ejecutar `swayshellctl` por su nombre.
 
+Antes de escribir, el instalador comprueba que la configuración, el estado, la
+caché y los datos (`${XDG_DATA_HOME:-$HOME/.local/share}`, donde el controlador
+de programas de Windows registra su lanzador y su generador de miniaturas) no
+resuelvan fuera de `HOME`; si alguno lo hace, se detiene sin escribir nada. Los
+enlaces que apuntan dentro de `HOME` se admiten.
+
 El autoarranque usa un bloque marcado en `~/.config/sway/config` (o en
 `$XDG_CONFIG_HOME/sway/config`). Si existe el archivo prioritario
 `~/.sway/config`, el instalador usa ese archivo. Si falta la configuración
