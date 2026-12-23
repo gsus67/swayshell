@@ -123,7 +123,7 @@ LOCAL_PORTS_ARGUMENT_LIMIT = 96 * 1024
 MAX_LOCAL_PORTS = 1024
 # The read-only lists: the rules of `file_contexts.local` (never handed back to an action), the ports
 # of the whole policy (the ones that share a port with a new one are handed back to add it) and the
-# label of one path. Every count and length is bounded; what does not fit of an answer is
+# label of one path. Every count and length is bounded; what does not fit in an answer is
 # `selinux.output_too_large`, never a cut list.
 MAX_FILE_RULES = 512
 FILE_RULE_PATTERN_MAX = 512
