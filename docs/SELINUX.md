@@ -463,21 +463,25 @@ interfaz muestra antes de ejecutarla (diseño: `docs/DISENO-SELINUX-FIREWALL.md`
   `single`. Nunca lleva `-v`: con `-v` `restorecon` escribe una línea por archivo y, en
   una carpeta grande, la salida superaría el límite de 256 KiB y el proceso se mataría a
   medias. Si va unido a una regla, la ruta debe estar dentro de la base de la regla.
-  La forma recursiva es siempre `restorecon -R -x RUTA`: `-x` impide que `restorecon`
-  cruce a otro sistema de archivos, de modo que un montaje que aparezca dentro de la
-  carpeta después de la comprobación previa tampoco se recorre. Sin `-R` no hay árbol y
-  no lleva `-x`. Es el único otro indicador admitido y no cambia lo que se reetiqueta
-  (la comprobación previa ya rechaza un montaje dentro de la carpeta).
-- **Ventana entre la comprobación y `restorecon`:** la comprobación y la orden no son
-  atómicas. Se estrecha (el modo se lee primero; el recorrido de la ruta y la lectura de
-  los montajes van los últimos, justo antes de lanzar la orden, y otra vez antes del
-  reetiquetado de una regla recién aplicada) pero no se cierra. **Riesgo residual:** en el
-  tiempo que `pkexec` tarda en autenticar y arrancar `restorecon`, quien pueda escribir en
-  una carpeta superior de la ruta podría sustituir un componente por un enlace
-  simbólico. `restorecon` no tiene opción para rechazar enlaces en la ruta que recibe;
-  aplica la etiqueta que la política da al archivo real al que llega, nunca una elegida
-  por el usuario, así que lo peor es que archivos fuera de la carpeta pedida recuperen su
-  etiqueta por defecto. Los montajes nuevos ya no se recorren gracias a `-x`.
+  El único indicador es `-R`; no se usa `-x` (no cruzar a otro sistema de archivos) a
+  propósito: en btrfs, el sistema de archivos por defecto de Fedora, cada subvolumen
+  anidado tiene su propio `st_dev` y no aparece en `/proc/self/mounts`, así que `-x` haría
+  que `restorecon` se saltara esos subvolúmenes sin avisar (por ejemplo, uno creado por
+  el usuario en `/srv` o `/home`, o el almacenamiento btrfs de `podman` sin privilegios en
+  `~/.local/share/containers`) y devolviera éxito mientras la confirmación promete
+  reetiquetar todo lo que hay dentro. La comprobación previa no detecta esos subvolúmenes.
+- **Ventana entre la comprobación y `restorecon`:** la comprobación (enlaces y montajes
+  bajo la ruta) y la orden no son atómicas. El orden ya era este y una prueba lo fija: el
+  modo se lee primero; el recorrido de la ruta y la lectura de los montajes van los
+  últimos, justo antes de lanzar la orden, y otra vez antes del reetiquetado de una regla
+  recién aplicada o quitada y del de una sugerencia de Avisos que añade una regla. La
+  ventana se estrecha, no se cierra. **Riesgo residual:** en el tiempo que `pkexec` tarda
+  en autenticar y arrancar `restorecon`, quien pueda escribir en una carpeta superior de
+  la ruta podría sustituir un componente por un enlace simbólico, o montar algo dentro
+  de la carpeta, y `restorecon` lo recorrería. `restorecon` no tiene opción para rechazar
+  enlaces en la ruta que recibe; aplica la etiqueta que la política da al archivo real al
+  que llega, nunca una elegida por el usuario, así que lo peor es que archivos fuera de la
+  carpeta pedida recuperen su etiqueta por defecto.
 
 ### Órdenes
 
@@ -488,11 +492,11 @@ elude a Polkit.
 
 | Acción | Orden |
 |---|---|
-| `set-context` | `semanage fcontext -a -t TIPO REGEX` y, si se pide, `restorecon -R -x RUTA` |
-| `remove-context` | `semanage fcontext -d REGEX` y `restorecon -R -x BASE` (dos pasos) |
+| `set-context` | `semanage fcontext -a -t TIPO REGEX` y, si se pide, `restorecon -R RUTA` |
+| `remove-context` | `semanage fcontext -d REGEX` y `restorecon -R BASE` (dos pasos) |
 | `set-port` | `semanage port -a -t TIPO -p PROTO PUERTO` |
 | `remove-port` | `semanage port -d -p PROTO PUERTO` |
-| `relabel` | `restorecon [-R -x] RUTA` |
+| `relabel` | `restorecon [-R] RUTA` |
 | `list-local-ports` | `semanage port -l -C` (lectura privilegiada explícita) |
 | `list-policy-ports` | `semanage port -l` (lectura privilegiada explícita) |
 
@@ -518,7 +522,7 @@ aplica y el segundo falla, el resultado trae `partial: true`, la clave del fallo
 `retry` (`{"action": "relabel", "path", "scope": "recursive"}`) y `revert` (en el alta
 `{"action": "remove-context", "pattern"}` y nada más, porque esa acción recibe solo el
 patrón y decide ella si la carpeta existe; `revertCommands` del alta trae el
-`restorecon -R -x` solo si existe, pero la interfaz debe pedir de nuevo
+`restorecon -R` solo si existe, pero la interfaz debe pedir de nuevo
 `preview-remove-context` antes de revertir y mostrar esa vista previa; en la baja
 `set-context` con el tipo que tenía, si sigue en la lista cerrada, y con `relabelPath` =
 la base si la carpeta existe): la regla ya está puesta (o ya quitada) y no se oculta. Si
@@ -526,7 +530,7 @@ el **primer** paso agota su plazo, no se sabe si se aplicó: el resultado es
 `partial: true` con `command` y `retry` con la misma acción, que es segura porque la
 comprobación previa rechaza el duplicado (alta) o la regla ya ausente (baja). Si había
 segundo paso, trae además `relabelRetry` (el mismo reetiquetado recursivo): si el primero
-sí se aplicó, repetir la acción se rechaza y el `restorecon -R -x` que no llegó a correr
+sí se aplicó, repetir la acción se rechaza y el `restorecon -R` que no llegó a correr
 solo se reintenta con él. Los plazos son 160 s para una regla y 300 s para un
 reetiquetado; el servicio de la interfaz (PR 5b) debe esperar algo más que su plazo.
 Un tiempo agotado es `selinux.timeout` («resultado incierto»): el proceso hijo se mata y, si

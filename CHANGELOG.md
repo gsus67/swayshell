@@ -9,20 +9,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **SELinux: el reetiquetado recursivo ya no entra en montajes que aparezcan tras la
-  comprobación previa (#292).** Entre la comprobación de la ruta (enlaces y montajes) y el
-  arranque de `restorecon` siempre queda un hueco: el de `pkexec` al autenticar y lanzar la
-  orden. Se estrecha (el modo se lee primero y el recorrido de la ruta y la lectura de
-  montajes van lo último, justo antes de lanzar, y otra vez antes del reetiquetado de una
-  regla recién aplicada; una prueba fija ese orden) y la orden recursiva pasa a ser
-  `restorecon -R -x RUTA`: `-x` impide cruzar a otro sistema de archivos, así que un montaje
-  nuevo dentro de la carpeta no se recorre. La vista previa, la reversión y la interfaz
-  muestran la misma orden. Riesgo residual documentado en `docs/SELINUX.md` y
-  `docs/DISENO-SELINUX-FIREWALL.md`: en ese hueco, quien pueda escribir en una carpeta
-  superior podría cambiar un componente por un enlace simbólico, porque `restorecon` no
-  tiene opción para rechazarlo; aplica la etiqueta que la política da al archivo real, nunca
-  una elegida por el usuario, así que lo peor es que archivos fuera de la carpeta pedida
-  recuperen su etiqueta por defecto.
+- **SELinux: la ventana entre la comprobación previa y `restorecon` queda fijada por una
+  prueba y su riesgo residual, documentado (#292).** Entre la comprobación de la ruta
+  (enlaces y montajes) y el arranque de `restorecon` siempre queda un hueco: el de `pkexec`
+  al autenticar y lanzar la orden. El código ya lo estrechaba (el modo se lee primero y el
+  recorrido de la ruta y la lectura de montajes van lo último, justo antes de lanzar, y otra
+  vez antes del reetiquetado de una regla recién aplicada o quitada); este cambio añade la
+  prueba que fija ese orden (reetiquetado recursivo y simple, alta y baja de una regla y
+  solución de un aviso) y documenta en `docs/SELINUX.md` y `docs/DISENO-SELINUX-FIREWALL.md`
+  lo que queda: en ese hueco, quien pueda escribir en una carpeta superior podría cambiar un
+  componente por un enlace simbólico o montar algo dentro de la carpeta, porque `restorecon`
+  no tiene opción para rechazarlo; aplica la etiqueta que la política da al archivo real,
+  nunca una elegida por el usuario, así que lo peor es que archivos fuera de la carpeta
+  pedida recuperen su etiqueta por defecto. Se descarta `restorecon -x`: en btrfs cada
+  subvolumen anidado tiene su propio `st_dev` y no aparece en `/proc/self/mounts`, así que
+  `-x` se saltaría esos subvolúmenes sin avisar. La orden no cambia.
 - **SELinux: la vista previa de una solución de puerto se anula si Contextos cambia sus listas
   (#330).** La vista previa de una solución de Avisos que cambia un puerto se calcula con las
   listas de puertos de Contextos, y aplicarla reutiliza esas mismas listas. Hasta ahora solo lo

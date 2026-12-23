@@ -54,8 +54,6 @@ const loadSeconds = 75;
 // the service (SelinuxContextsService.qml) includes the first; the plans that read it more often add
 // the others (see `seconds`).
 const readSeconds = 10;
-// The flags of `restorecon` on a tree: `-x` keeps it on the folder's file system (see build_restorecon).
-const treeFlags = ["-R", "-x"];
 
 function isText(value) {
     return typeof value === "string";
@@ -446,17 +444,17 @@ function stepsFor(request, withRelabel) {
     case "set-context": {
         const steps = [["semanage", ["fcontext", "-a", "-t", request.type, fcontextRegex(request.pattern)]]];
         if (request.relabelPath)
-            steps.push(["restorecon", treeFlags.concat([request.relabelPath])]);
+            steps.push(["restorecon", ["-R", request.relabelPath]]);
         return steps;
     }
     case "remove-context": {
         const steps = [["semanage", ["fcontext", "-d", fcontextRegex(request.pattern)]]];
         if (withRelabel)
-            steps.push(["restorecon", treeFlags.concat([patternBase(request.pattern)])]);
+            steps.push(["restorecon", ["-R", patternBase(request.pattern)]]);
         return steps;
     }
     case "relabel":
-        return [["restorecon", (request.scope === "recursive" ? treeFlags : []).concat([request.path])]];
+        return [["restorecon", (request.scope === "recursive" ? ["-R"] : []).concat([request.path])]];
     case "set-port":
         return [["semanage", ["port", "-a", "-t", request.type, "-p", request.protocol, request.port]]];
     case "remove-port":

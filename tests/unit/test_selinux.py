@@ -1689,7 +1689,7 @@ class PureContextTests(NoIOTestCase):
                 self.assertEqual(se.validate_path(path), path)
                 self.assertEqual(se.validate_relabel(path, True), (path, True))
                 self.assertEqual(se.build_restorecon(path, True, CONTEXT_BINARIES),
-                                 [PKEXEC, RESTORECON, "-R", "-x", path])
+                                 [PKEXEC, RESTORECON, "-R", path])
                 self.reject("selinux.path_invalid", se.validate_file_pattern, path)
                 self.reject("selinux.path_invalid", se.validate_remove_file_context, path + "(/.*)?")
                 self.reject("selinux.path_invalid", se.pattern_base, path)
@@ -1716,7 +1716,7 @@ class PureContextTests(NoIOTestCase):
                 self.assertEqual(se.validate_file_pattern(pattern), pattern)
                 self.assertEqual(se.pattern_base(pattern), pattern.removesuffix("(/.*)?"))
                 self.assertEqual(se.build_restorecon(se.pattern_base(pattern), True, CONTEXT_BINARIES),
-                                 [PKEXEC, RESTORECON, "-R", "-x", pattern.removesuffix("(/.*)?")])
+                                 [PKEXEC, RESTORECON, "-R", pattern.removesuffix("(/.*)?")])
         for pattern in ("/srv/web\\.x", "/srv/a\\.b", "/srv/..", "/srv/a/./b", "/srv/web(/.*)?(/.*)?", None, 5):
             with self.subTest(pattern=pattern):
                 self.reject("selinux.path_invalid", se.fcontext_regex, pattern)
@@ -1799,7 +1799,7 @@ class PureContextTests(NoIOTestCase):
                          [PKEXEC, SEMANAGE, "fcontext", "-a", "-t", HTTPD, PATTERN])
         self.assertEqual(se.build_remove_file_context(PATTERN, CONTEXT_BINARIES),
                          [PKEXEC, SEMANAGE, "fcontext", "-d", PATTERN])
-        self.assertEqual(se.build_restorecon(BASE, True, CONTEXT_BINARIES), [PKEXEC, RESTORECON, "-R", "-x", BASE])
+        self.assertEqual(se.build_restorecon(BASE, True, CONTEXT_BINARIES), [PKEXEC, RESTORECON, "-R", BASE])
         self.assertEqual(se.build_restorecon(BASE, False, CONTEXT_BINARIES), [PKEXEC, RESTORECON, BASE])
         self.assertEqual(se.build_list_local_ports(CONTEXT_BINARIES), [PKEXEC, SEMANAGE, "port", "-l", "-C"])
         self.assertEqual(se.build_set_port("tcp", "8080", "http_port_t", CONTEXT_BINARIES),
@@ -1905,8 +1905,8 @@ class ContextBackendTests(unittest.TestCase):
     def test_preview_shows_both_commands_and_runs_nothing_privileged(self):
         result, run = self.plan(se.preview_context, PATTERN, HTTPD, BASE)
         first = [PKEXEC, SEMANAGE, "fcontext", "-a", "-t", HTTPD, PATTERN]
-        second = [PKEXEC, RESTORECON, "-R", "-x", BASE]
-        revert = [[PKEXEC, SEMANAGE, "fcontext", "-d", PATTERN], [PKEXEC, RESTORECON, "-R", "-x", BASE]]
+        second = [PKEXEC, RESTORECON, "-R", BASE]
+        revert = [[PKEXEC, SEMANAGE, "fcontext", "-d", PATTERN], [PKEXEC, RESTORECON, "-R", BASE]]
         self.assertEqual(result, {
             "ok": True, "messageKey": "", "command": shlex.join(first) + "\n" + shlex.join(second),
             "commands": [shlex.join(first), shlex.join(second)],
@@ -1927,7 +1927,7 @@ class ContextBackendTests(unittest.TestCase):
         # The same pattern with the folder there: both steps, and the same typed revert.
         with_folder, _ = self.plan(se.preview_context, PATTERN, HTTPD)
         self.assertEqual(with_folder["revert"], result["revert"])
-        self.assertEqual(with_folder["revertCommands"][1], shlex.join([PKEXEC, RESTORECON, "-R", "-x", BASE]))
+        self.assertEqual(with_folder["revertCommands"][1], shlex.join([PKEXEC, RESTORECON, "-R", BASE]))
         self.assertEqual(run.privileged(), [])
         # The reversion the interface offers is the one the preview of `remove-context` shows.
         files = {**FILE_RULES, POLICY_FILES + "file_contexts.local":
@@ -1946,7 +1946,7 @@ class ContextBackendTests(unittest.TestCase):
 
     def test_a_pattern_with_dots_keeps_the_literal_path_everywhere_but_in_the_semanage_expression(self):
         pattern, base, regex = "/srv/site.d(/.*)?", "/srv/site.d", "/srv/site\\.d(/.*)?"
-        add, relabel = [PKEXEC, SEMANAGE, "fcontext", "-a", "-t", HTTPD, regex], [PKEXEC, RESTORECON, "-R", "-x", base]
+        add, relabel = [PKEXEC, SEMANAGE, "fcontext", "-a", "-t", HTTPD, regex], [PKEXEC, RESTORECON, "-R", base]
         remove = [PKEXEC, SEMANAGE, "fcontext", "-d", regex]
         preview, run = self.plan(se.preview_context, pattern, HTTPD, base)
         self.assertEqual(preview["commands"], [shlex.join(add), shlex.join(relabel)])
@@ -1993,7 +1993,7 @@ class ContextBackendTests(unittest.TestCase):
     def test_set_runs_the_rule_and_then_the_relabel_each_with_its_own_deadline(self):
         result, run = self.plan(se.set_context, PATTERN, HTTPD, BASE)
         self.assertEqual(run.privileged(), [[PKEXEC, SEMANAGE, "fcontext", "-a", "-t", HTTPD, PATTERN],
-                                            [PKEXEC, RESTORECON, "-R", "-x", BASE]])
+                                            [PKEXEC, RESTORECON, "-R", BASE]])
         # The relabel output is drained and dropped, never limited (it would kill restorecon half way).
         self.assertEqual(run.privileged_options(), [{"timeout": 160}, {"timeout": 300, "discard": True}])
         self.assertEqual((se.CONTEXT_TIMEOUT_SECONDS, se.RELABEL_TIMEOUT_SECONDS), (160, 300))
@@ -2007,7 +2007,7 @@ class ContextBackendTests(unittest.TestCase):
 
     def test_a_relabel_may_be_a_folder_inside_the_pattern_never_wider(self):
         result, run = self.plan(se.set_context, PATTERN, HTTPD, "/srv/web/sub")
-        self.assertEqual(run.privileged()[1], [PKEXEC, RESTORECON, "-R", "-x", "/srv/web/sub"])
+        self.assertEqual(run.privileged()[1], [PKEXEC, RESTORECON, "-R", "/srv/web/sub"])
         for path in ("/srv", "/srv/other", "/srv/webx", "/srv/we", "/mnt/web", "/srv/web(/.*)?", "/srv/web/", "/",
                      "/etc", "", "/srv/web/..", "/srv/web/../x", b"/srv/web", ["/srv/web"], 5):
             with self.subTest(path=path):
@@ -2132,7 +2132,7 @@ class ContextBackendTests(unittest.TestCase):
 
     OTHER = "/srv/other(/.*)?"
     OTHER_REMOVAL = [PKEXEC, SEMANAGE, "fcontext", "-d", OTHER]
-    OTHER_RELABEL = [PKEXEC, RESTORECON, "-R", "-x", "/srv/other"]
+    OTHER_RELABEL = [PKEXEC, RESTORECON, "-R", "/srv/other"]
 
     def test_removing_a_rule_relabels_in_the_same_card_and_offers_to_put_it_back(self):
         # `-d` does not relabel: the restorecon is the second step of the same action, not a follow-up.
@@ -2171,7 +2171,7 @@ class ContextBackendTests(unittest.TestCase):
         result, run = self.plan(se.remove_context, pattern, readers=readers(files=files))
         self.assertEqual((result["ok"], result["revert"]), (True, None))
         self.assertEqual(run.privileged(), [[PKEXEC, SEMANAGE, "fcontext", "-d", regex],
-                                            [PKEXEC, RESTORECON, "-R", "-x", "/home/ana/.ssh"]])
+                                            [PKEXEC, RESTORECON, "-R", "/home/ana/.ssh"]])
 
     def test_if_the_removal_fails_the_relabel_never_runs(self):
         for outcome, key, partial in ((done("", returncode=1), "selinux.context_failed", False),
@@ -2361,7 +2361,7 @@ class ContextBackendTests(unittest.TestCase):
         self.assertEqual((result["revert"], result["revertCommands"]), (None, []))
 
     def test_relabel_runs_one_restorecon_with_the_deadline_of_five_minutes(self):
-        for scope, flags in (("recursive", ["-R", "-x"]), ("single", [])):
+        for scope, flags in (("recursive", ["-R"]), ("single", [])):
             with self.subTest(scope=scope):
                 result, run = self.plan(se.relabel, BASE, scope)
                 argv = [PKEXEC, RESTORECON, *flags, BASE]
@@ -2452,7 +2452,7 @@ class ContextBackendTests(unittest.TestCase):
         preview, _ = self.plan(se.preview_relabel, BASE, "recursive")
         result, run = self.plan(se.relabel, BASE, "recursive")
         self.assertEqual(result["command"], preview["command"])
-        self.assertEqual(run.privileged(), [[PKEXEC, RESTORECON, "-R", "-x", BASE]])
+        self.assertEqual(run.privileged(), [[PKEXEC, RESTORECON, "-R", BASE]])
         self.assertEqual(run.privileged_options(), [{"timeout": 300, "discard": True}])
         # With the real runner a child that prints far more than the limit finishes with its own status.
         flood = f"import sys; sys.stdout.write('x' * {se.OUTPUT_LIMIT * 4}); sys.exit(0)"
@@ -2475,10 +2475,17 @@ class ContextBackendTests(unittest.TestCase):
         # Between the check of the paths and `restorecon` only the start of the privileged command
         # (pkexec) is left: the mode is read first, the walk of the path and the read of the mounts
         # come after it, and nothing else runs in between. A rule + relabel looks again before its
-        # second step, which has its own walk after its own read of the mode.
+        # second step, which has its own walk after its own read of the mode. The removal of a rule
+        # and the fix of an alert that adds one go through the same two steps.
+        def alert_fix(*args, **options):
+            return se.apply_alert_fix("false", FCONTEXT_FIX, *args, **options)
+
+        alert_fix.__name__ = "apply_alert_fix"
         for function, args, recursive in ((se.relabel, (BASE, "recursive"), True),
                                           (se.relabel, (BASE, "single"), False),
-                                          (se.set_context, (PATTERN, HTTPD, BASE), True)):
+                                          (se.set_context, (PATTERN, HTTPD, BASE), True),
+                                          (se.remove_context, (self.OTHER,), True),
+                                          (alert_fix, (), True)):
             with self.subTest(function=function.__name__, args=args):
                 events, script, base = [], ScriptedRun(), readers()
 
@@ -2519,7 +2526,7 @@ class ContextBackendTests(unittest.TestCase):
         run = ScriptedRun()
         result = se.set_context(PATTERN, HTTPD, BASE, binaries=CONTEXT_WRAPPED, run=run, env=session_env,
                                 readers=readers(), **USER)
-        validated = [[PKEXEC, SEMANAGE, "fcontext", "-a", "-t", HTTPD, PATTERN], [PKEXEC, RESTORECON, "-R", "-x", BASE]]
+        validated = [[PKEXEC, SEMANAGE, "fcontext", "-a", "-t", HTTPD, PATTERN], [PKEXEC, RESTORECON, "-R", BASE]]
         wrapped = run.privileged()
         self.assertEqual(len(wrapped), 2)
         for call, argv in zip(wrapped, validated):
@@ -3479,11 +3486,11 @@ class AlertFixTests(unittest.TestCase):
         regex = se.fcontext_regex(PATTERN)
         for suggestion, operation, argvs, key in (
                 (RESTORECON_FIX, "restorecon", [[PKEXEC, RESTORECON, BASE]], "selinux.relabel_applied"),
-                (f"restorecon -R {BASE}", "restorecon", [[PKEXEC, RESTORECON, "-R", "-x", BASE]],
+                (f"restorecon -R {BASE}", "restorecon", [[PKEXEC, RESTORECON, "-R", BASE]],
                  "selinux.relabel_applied"),
                 # The relabel that goes with a label rule is our own, derived from the pattern.
                 (FCONTEXT_FIX, "fcontext", [[PKEXEC, SEMANAGE, "fcontext", "-a", "-t", HTTPD, regex],
-                                            [PKEXEC, RESTORECON, "-R", "-x", BASE]], "selinux.context_relabeled"),
+                                            [PKEXEC, RESTORECON, "-R", BASE]], "selinux.context_relabeled"),
                 (PORT_FIX, "port", [[PKEXEC, SEMANAGE, "port", "-a", "-t", "http_port_t", "-p", "tcp", "8080"]],
                  "selinux.port_applied")):
             with self.subTest(suggestion=suggestion):
@@ -3562,7 +3569,7 @@ class AlertFixTests(unittest.TestCase):
         for suggestion, revert, revert_argvs in (
                 (RESTORECON_FIX, None, []),
                 (FCONTEXT_FIX, {"action": "remove-context", "pattern": PATTERN},
-                 [[PKEXEC, SEMANAGE, "fcontext", "-d", regex], [PKEXEC, RESTORECON, "-R", "-x", BASE]]),
+                 [[PKEXEC, SEMANAGE, "fcontext", "-d", regex], [PKEXEC, RESTORECON, "-R", BASE]]),
                 (PORT_FIX, {"action": "remove-port", "protocol": "tcp", "port": "8080"},
                  [[PKEXEC, SEMANAGE, "port", "-d", "-p", "tcp", "8080"]])):
             for function in (se.preview_alert_fix, se.apply_alert_fix):
@@ -3605,7 +3612,7 @@ class AlertFixTests(unittest.TestCase):
                 (BOOLEAN_FIX, [[PKEXEC, SETSEBOOL, "-P", "virt_use_usb", "off"]]),
                 (RESTORECON_FIX, [[PKEXEC, RESTORECON, BASE]]),
                 (FCONTEXT_FIX, [[PKEXEC, SEMANAGE, "fcontext", "-a", "-t", HTTPD, regex],
-                                [PKEXEC, RESTORECON, "-R", "-x", BASE]]),
+                                [PKEXEC, RESTORECON, "-R", BASE]]),
                 (PORT_FIX, [[PKEXEC, SEMANAGE, "port", "-a", "-t", "http_port_t", "-p", "tcp", "8080"]])):
             run = (runner({GETSEBOOL: done(GETSEBOOL_NORMAL), SYSTEMD_RUN: done("")})
                    if suggestion == BOOLEAN_FIX else ScriptedRun())

@@ -1835,7 +1835,7 @@ ShellRoot {
         const bin = "/usr/bin/pkexec /usr/sbin/";
         const pattern = "/srv/web(/.*)?";
         const rule = bin + "semanage fcontext -a -t httpd_sys_content_t '/srv/web(/.*)?'";
-        const restore = bin + "restorecon -R -x /srv/web";
+        const restore = bin + "restorecon -R /srv/web";
         const removeRule = bin + "semanage fcontext -d '/srv/web(/.*)?'";
         const removeBack = {action: "remove-context", pattern: pattern};
         const setBack = {action: "set-context", pattern: pattern, type: "httpd_sys_content_t", relabelPath: null};
@@ -2093,13 +2093,13 @@ ShellRoot {
         check("remove_with_relabel", idle.previewReady && idle.previewSteps.length === 2);
         idleView.cancelConfirmation();
         idleView.review(idleView.removeRequest);
-        pv(idle, [removeRule, bin + "restorecon -R -x /srv/other"], setBack);
+        pv(idle, [removeRule, bin + "restorecon -R /srv/other"], setBack);
         check("remove_refuse_other_folder", idle.previewFailed && !idleView.canConfirmPending);
         idleView.cancelConfirmation();
         idleView.relabelPath = "/srv/web";
         idleView.relabelScope = "single";
         idleView.review(idleView.relabelRequest);
-        pv(idle, [bin + "restorecon -R -x /srv/web"], null);
+        pv(idle, [bin + "restorecon -R /srv/web"], null);
         check("relabel_single_refuses_recursive", idle.previewFailed && !idleView.canConfirmPending);
         idleView.cancelConfirmation();
         idleView.review(idleView.relabelRequest);
@@ -2113,7 +2113,7 @@ ShellRoot {
         check("relabel_recursive_refuses_single", idle.previewFailed && !idleView.canConfirmPending);
         idleView.cancelConfirmation();
         idleView.review(idleView.relabelRequest);
-        pv(idle, [bin + "restorecon -R -x /srv/web"], null);
+        pv(idle, [bin + "restorecon -R /srv/web"], null);
         check("relabel_recursive_ok", idle.previewReady && named(idleView, "selinuxCtxConfirmationText").text
             === I18n.t("selinux.ctx_confirm_relabel", {path: "/srv/web"}));
         idleView.cancelConfirmation();
@@ -2196,9 +2196,9 @@ ShellRoot {
         check("b_armed_text", named(vb, "selinuxCtxConfirmationText").text
             === I18n.t("selinux.ctx_confirm_set_context_relabel", {pattern: pattern, type: "httpd_sys_content_t",
                 path: "/srv/web/sub"}) + "\n" + I18n.t("selinux.ctx_access_httpd_sys_content_t"));
-        pv(sb, [rule, bin + "restorecon -R -x /srv/web/sub"], removeBack);
+        pv(sb, [rule, bin + "restorecon -R /srv/web/sub"], removeBack);
         check("b_preview", sb.previewReady && sb.previewSteps.length === 2
-            && sb.previewResult.command === rule + String.fromCharCode(10) + bin + "restorecon -R -x /srv/web/sub");
+            && sb.previewResult.command === rule + String.fromCharCode(10) + bin + "restorecon -R /srv/web/sub");
         vb.confirmPending();
         const ranB = argv(sb.applyCommand);
         check("b_started", sb.applying && sb.applyIntervalMs === 500000 && sb.lastSteps === 2 && ranB.length === 7
@@ -3232,7 +3232,7 @@ ShellRoot {
     function startAll() {
         const bin = "/usr/bin/pkexec /usr/sbin/";
         preview(lateRule, ruleRequest, [bin + "semanage fcontext -a -t httpd_sys_content_t '/srv/web(/.*)?'",
-            bin + "restorecon -R -x /srv/web"], backRule);
+            bin + "restorecon -R /srv/web"], backRule);
         check("rule_started", lateRule.applyRequest(ruleRequest) && lateRule.applying
             && lateRule.applyIntervalMs === 300);
         latePort.localPorts = sshRules;
@@ -4082,7 +4082,7 @@ ShellRoot {
         named(againView, "selinuxAlertsRetry").clicked();
         check("retry_armed", againView.confirming && same(ctx.previewRequest, relabelBase) && !card.canConfirm
             && !ctx.applying);
-        const command = "/usr/bin/pkexec /usr/sbin/restorecon -R -x /srv/web";
+        const command = "/usr/bin/pkexec /usr/sbin/restorecon -R /srv/web";
         ctx.previewRestart = false;
         ctx.completePreview(0, 0, JSON.stringify({ok: true, messageKey: "", command: command, commands: [command],
                                                   revert: null, revertCommands: []}));
@@ -5235,11 +5235,11 @@ ShellRoot {
             single: {fields: restorecon, key: "selinux.relabel_applied", seconds: 300,
                 steps: [["restorecon", ["/srv/web"]]], revert: null, wrong: []},
             recursive: {fields: {operation: "restorecon", path: "/srv/web", recursive: true},
-                key: "selinux.relabel_applied", seconds: 300, steps: [["restorecon", ["-R", "-x", "/srv/web"]]],
+                key: "selinux.relabel_applied", seconds: 300, steps: [["restorecon", ["-R", "/srv/web"]]],
                 revert: null, wrong: []},
             context: {fields: context, key: "selinux.context_relabeled", seconds: 470,
                 steps: [["semanage", ["fcontext", "-a", "-t", "httpd_sys_content_t", "/srv/web(/.*)?"]],
-                        ["restorecon", ["-R", "-x", "/srv/web"]]],
+                        ["restorecon", ["-R", "/srv/web"]]],
                 revert: {action: "remove-context", pattern: "/srv/web(/.*)?"},
                 wrong: [{pattern: "/srv/other(/.*)?"}, {action: "set-context"}]},
             port: {fields: port, key: "selinux.port_applied", seconds: 160,
