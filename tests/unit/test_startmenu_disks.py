@@ -1388,6 +1388,47 @@ class IconRepairTests(DisksLayout):
             self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[self.row()], **self.paths()),
                              (disks.MNT_LINK, None))
 
+    def test_a_missing_linked_folder_is_only_named_when_creating_it_would_make_the_link_valid(self):
+        real = self.link_mount_root()
+        shutil.rmtree(real)
+        self.fstab.write_text("")
+        parent = real.parent
+        original = parent.stat().st_mode & 0o7777
+        self.addCleanup(parent.chmod, original)
+        parent.chmod(0o755)
+        self.assertEqual(disks.missing_target(self.mount_root), str(real))
+        # Si /var (aquí, la carpeta que la contendría) la puede cambiar otro, crearla no vale.
+        for mode in (0o775, 0o757):
+            with self.subTest(mode=oct(mode)):
+                parent.chmod(mode)
+                self.assertIsNone(disks.missing_target(self.mount_root))
+                self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[self.row()], **self.paths()),
+                                 (disks.MNT_LINK, None))
+                entry, = disks.entries(rows=[self.row()], fstab=self.fstab, mount_root=self.mount_root)
+                self.assertEqual((entry["status"], entry["mnt_missing"], entry["mnt_link"]),
+                                 ("startmenu.disks_mnt_link", False, False))
+        # Con «sticky», como /tmp, nadie puede renombrar lo ajeno: sigue valiendo.
+        parent.chmod(0o1777)
+        self.assertEqual(disks.missing_target(self.mount_root), str(real))
+        # Una carpeta de otro dueño tampoco sirve, y que no se pueda ver cómo es no es motivo para avisar.
+        parent.chmod(0o755)
+        real_lstat = os.lstat
+
+        def foreign(path, *args, **kwargs):
+            info = real_lstat(path, *args, **kwargs)
+            if str(path) == str(parent):
+                return SimpleNamespace(st_mode=info.st_mode, st_uid=info.st_uid + 1)
+            return info
+
+        def unreadable(path, *args, **kwargs):
+            if str(path) == str(parent):
+                raise PermissionError(path)
+            return real_lstat(path, *args, **kwargs)
+
+        for fake in (foreign, unreadable):
+            with self.subTest(fake=fake.__name__), patch.object(disks.os, "lstat", fake):
+                self.assertIsNone(disks.missing_target(self.mount_root))
+
     def test_the_menu_says_the_linked_folder_is_missing_instead_of_blaming_the_link(self):
         real = self.link_mount_root()
         shutil.rmtree(real)

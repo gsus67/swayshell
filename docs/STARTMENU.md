@@ -402,7 +402,7 @@ Esos comandos son los de un `/mnt` normal. Si `/mnt` es un enlace de root a
 `/var/mnt`, absoluto o relativo (`var/mnt`), se opera sobre la ruta real
 (`/var/mnt/<nombre>`), que es la que aparece en `restorecon` y en las
 comprobaciones; la regla de `semanage` se escribe con `/mnt/<nombre>` cuando la política de SELinux
-declara ambas carpetas equivalentes y, si no, con `/var/mnt/<nombre>`. Se
+declara `/var/mnt` equivalente a `/mnt` (no al revés) y, si no, con `/var/mnt/<nombre>`. Se
 revisan las reglas y equivalencias locales escritas con cualquiera de las dos
 rutas. Una equivalencia local entre `/var/mnt` y `/mnt` detiene siempre la
 reparación.

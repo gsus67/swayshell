@@ -17,7 +17,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (`/mnt/<nombre>`, que con el enlace es la real `/var/mnt/<nombre>`) no debe existir o debe
   estar vacía: un disco ya montado justo en ella y con contenido hay que desmontarlo antes.
   La reparación opera sobre la ruta real `/var/mnt/<nombre>` y escribe la regla de SELinux
-  con `/mnt/<nombre>` solo si la política declara ambas carpetas equivalentes y, si no, con
+  con `/mnt/<nombre>` solo si la política declara `/var/mnt` equivalente a `/mnt` (no al revés) y, si no, con
   `/var/mnt/<nombre>`. Con
   cualquier otro destino, una cadena de enlaces o carpetas que otros puedan modificar, «montar
   al iniciar» y la reparación no cambian nada; tampoco se admiten enlaces dentro de `/mnt`.

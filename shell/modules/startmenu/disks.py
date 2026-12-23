@@ -204,18 +204,28 @@ def linked_root(mount_root=MOUNT_ROOT, *, display=False):
         chain = [os.lstat(folder) for folder in (real, *real.parents)]
     except OSError:
         return None
+    return real if trusted_folders(chain, owners, first=1) else None
+
+
+def trusted_folders(chain, owners, *, first=0):
+    """Si todas las carpetas (lstat) son de un dueño de owners y nadie más puede cambiarlas.
+
+    Solo las de índice menor que first (la carpeta final, no una que la contiene) no admiten «sticky».
+    """
     for depth, folder in enumerate(chain):
         # En una carpeta superior con «sticky», como /tmp, nadie puede renombrar lo ajeno.
-        sticky = depth and folder.st_mode & stat.S_ISVTX
+        sticky = depth >= first and folder.st_mode & stat.S_ISVTX
         if (not stat.S_ISDIR(folder.st_mode) or folder.st_uid not in owners
                 or (folder.st_mode & 0o022 and not sticky)):
-            return None
-    return real
+            return False
+    return True
 
 
 def missing_target(mount_root, *, display=False):
     """Carpeta admitida a la que apunta el enlace de root mount_root y que no existe; None si no es el caso.
 
+    Solo si las carpetas que la contendrían (/var y las de arriba) son de root y nadie más puede
+    cambiarlas, como exige linked_root: si no, crearla no haría admisible el enlace.
     Con display vale también el UID con el que se ve a root dentro del servicio (solo para mostrar).
     """
     owners = ROOT_UIDS | (ownership.hidden_root_uids() if display else frozenset())
@@ -223,9 +233,13 @@ def missing_target(mount_root, *, display=False):
         if os.lstat(mount_root).st_uid not in owners:
             return None
         target = os.path.normpath(mount_root.parent / os.readlink(mount_root))
+        if target not in LINKED_ROOTS or os.path.lexists(target):
+            return None
+        parent = Path(target).parent
+        chain = [os.lstat(folder) for folder in (parent, *parent.parents)]
     except OSError:
         return None
-    return target if target in LINKED_ROOTS and not os.path.lexists(target) else None
+    return target if trusted_folders(chain, owners) else None
 
 
 def rejected_bases(mount_root, real_root):
