@@ -572,7 +572,7 @@ FocusScope {
             label: Theme.plainText(disk.label || disk.name, Theme.menuTextLimit),
             icon: disk.rm ? "usb-drive" : "drive",
             aliases: [disk.name, disk.uuid],
-            description: I18n.t(disk.status),
+            description: I18n.t(disk.status, disk.status_args ?? {}),
             detail: [disk.size, disk.fstype, disk.mountpoint].filter(part => part).join(" · ") + "  >",
             submenu: true,
             disk
@@ -1287,7 +1287,7 @@ FocusScope {
         })[reason];
         return entry.reason || (name ? I18n.t(!((entry.page ?? page) in removalParents) && installableComponent(reason)
             ? "startmenu.missing_install"
-            : "startmenu.missing", {name}) : reason ? I18n.t(reason) : "");
+            : "startmenu.missing", {name}) : reason ? I18n.t(reason, entry.disk && reason === entry.disk.status ? entry.disk.status_args ?? {} : {}) : "");
     }
 
     function unavailableReason(entry: var): string {

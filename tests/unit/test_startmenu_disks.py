@@ -1400,8 +1400,14 @@ class IconRepairTests(DisksLayout):
                 entry, = disks.entries(rows=[self.row()], fstab=self.fstab, mount_root=self.mount_root)
                 self.assertEqual((entry["status"], entry["actionable"], entry["mnt_missing"], entry["mnt_link"]),
                                  (absent, False, True, False))
-        self.assertNotEqual(disks.t(absent), absent)
-        self.assertNotIn("{", disks.t(absent))
+        # La ruta sale del enlace (LINKED_ROOTS) y se pasa como parámetro, no está escrita en el texto.
+        self.assertEqual(entry["status_args"], {"name": str(real)})
+        for language in ("en", "es"):
+            with self.subTest(language=language), using_language(language):
+                self.assertNotIn("/var/mnt", disks.t(absent))
+                self.assertEqual(disks.t(absent).count("{name}"), 2)
+                shown = disks.t(absent, **entry["status_args"])
+                self.assertEqual((shown.count(str(real)), "{" in shown), (2, False))
         # Una línea propia ya escrita se sigue pudiendo quitar; un enlace no admitido sigue avisando del enlace.
         self.fstab.write_text(f"UUID=1234-ABCD {self.mount_root}/DATOS exfat nofail 0 0 # swayshell:1234-ABCD\n")
         entry, = disks.entries(rows=[self.row()], fstab=self.fstab, mount_root=self.mount_root)
@@ -1411,6 +1417,7 @@ class IconRepairTests(DisksLayout):
         real.symlink_to("ausente")
         entry, = disks.entries(rows=[self.row()], fstab=self.fstab, mount_root=self.mount_root)
         self.assertEqual((entry["status"], entry["mnt_missing"]), ("startmenu.disks_mnt_link", False))
+        self.assertNotIn("status_args", entry)
 
     def test_the_menu_works_out_the_link_once_per_listing(self):
         self.link_mount_root()

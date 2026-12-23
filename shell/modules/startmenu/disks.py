@@ -306,7 +306,7 @@ def entries(*, rows=None, fstab=FSTAB, runner=None, mount_root=MOUNT_ROOT):
     real_root = linked_root(mount_root, display=True)
     behind = rejected_bases(mount_root, real_root)
     # Enlace admitido a una carpeta que no existe: nada puede estar montado detrás y el motivo es esa carpeta.
-    absent = behind is not None and missing_target(mount_root, display=True) is not None
+    absent = missing_target(mount_root, display=True) if behind is not None else None
     # Una sola vez por lista: is_system no vuelve a mirar /mnt por cada fila.
     bases = behind if behind is not None else ((str(real_root),) if real_root else ())
     menu = []
@@ -321,12 +321,15 @@ def entries(*, rows=None, fstab=FSTAB, runner=None, mount_root=MOUNT_ROOT):
         # montado o no; solo la línea propia ya escrita se puede seguir quitando o corrigiendo.
         boot_link = behind is not None and not system and not enabled
         entry = {**row, "system": system, "mnt_link": mnt_link, "boot_link": boot_link,
-                 "mnt_missing": boot_link and absent,
+                 "mnt_missing": boot_link and absent is not None,
                  "enabled": enabled, "repair": enabled and uuid in repair,
                  "actionable": bool(
             enabled or (valid_uuid(uuid) and not system and not boot_link
                         and valid_fstype(row.get("fstype")) and uuid not in referenced))}
         entry["status"] = status_key(entry)
+        if entry["status"] == "startmenu.disks_mnt_absent":
+            # La carpeta que falta sale del enlace (LINKED_ROOTS), no está escrita en el texto traducido.
+            entry["status_args"] = {"name": absent}
         icons = icons_state(row.get("mountpoint"), mount_root=mount_root, display=True, root=real_root)
         if icons is not None:
             entry["icons"] = icons
