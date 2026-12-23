@@ -12,9 +12,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Docs: referencias de línea actualizadas en `docs/DISENO-SELINUX-FIREWALL.md` (#349).**
   Los rangos citados de `firewall.py`, `firewalld_dbus.py`, `FirewallView.qml` y
   `FirewallService.qml` (activación, envoltorio privilegiado, órdenes `argv`, llamadas D-Bus y
-  lecturas de `systemctl`) habían derivado del código; ahora apuntan a las líneas actuales. Una
-  prueba (`test_design_line_references_point_at_the_code_they_name`) comprueba que cada rango
-  citado contiene la función o el objeto que nombra.
+  lecturas de `systemctl`) habían derivado del código; ahora apuntan a las líneas actuales y cada
+  rango empieza y acaba en el límite del bloque que cita, sin líneas en blanco ni cortes a mitad
+  de bloque. La prueba `test_design_line_references_point_at_the_code_they_name` lee todas las
+  citas `archivo:N`, `archivo:N-M` y `archivo:N,M-K` del documento, también la forma abreviada
+  `:N-M` (sin nombre de archivo, que continúa el archivo de la cita anterior, a lo sumo una línea
+  más arriba), y para cada una comprueba que el rango existe en el archivo, que su primera y su
+  última línea son las esperadas y que contiene el texto que nombra. Una cita sin entrada en la
+  prueba, o una entrada que el documento ya no cita, hace fallar la prueba; el analizador de citas
+  tiene su propia prueba (`test_design_line_citations_include_the_short_form`).
 - **CI: las pruebas unitarias se reparten en 3 shards en paralelo (#338, #339).** La suite
   tardaba 26-30 minutos en un solo job. Ahora `.github/workflows/unit.yml` ejecuta una matriz
   de 3 shards (`unit-shard`) con la misma imagen de Fedora, los mismos repositorios oficiales,

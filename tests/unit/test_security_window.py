@@ -7769,36 +7769,127 @@ class SecurityWindowSourceTests(unittest.TestCase):
 
     def test_design_line_references_point_at_the_code_they_name(self):
         # #349: the cited ranges of the design document drifted from the code they name.
+        # Every `file:N`, `file:N-M` and `file:N,M-K` citation of the design document is
+        # checked against the code, and so is the short form (`:N-M`, with no file name)
+        # that continues the file of the previous full citation. Each citation must have
+        # an entry below, so none can be added without checking where it points; each
+        # entry gives the first and the last line of the cited range (so a range that
+        # ends in the middle of a block, or keeps a blank line, is found) and the text
+        # the range must hold.
         design = self.read("docs/DISENO-SELINUX-FIREWALL.md")
-        anchors = (
-            ("lib/swayshell/firewall.py", "395-403", ("def argv_set_enabled",)),
-            ("lib/swayshell/firewalld_dbus.py", "319-324", ("def set_enabled", '"StartUnit"')),
-            ("lib/swayshell/firewalld_dbus.py", "24-42", ("METHODS = {", "WRITE_METHODS = ")),
-            ("shell/core/FirewallView.qml", "1143-1150", ('objectName: "firewallActivate"',)),
-            ("shell/core/FirewallService.qml", "198-202", ("function activate()", '"set-enabled", "on"')),
-            ("lib/swayshell/firewall.py", "533-563", ("def wrap_privileged_argv",)),
-            ("lib/swayshell/firewall.py", "566-584", ("def _run_privileged", "stop_argv")),
-            ("lib/swayshell/firewall.py", "406-411", ("def argv_set_policy",)),
-            ("lib/swayshell/firewall.py", "472-479", ("def argv_remove_ufw_rule",)),
-            ("lib/swayshell/firewall.py", "481-491", ("def argv_firewalld_permanent",)),
-            ("lib/swayshell/firewall.py", "493-500", ("def argv_firewalld_interface_permanent",)),
-            ("lib/swayshell/firewall.py", "502-506", ("def argv_firewalld_runtime_to_permanent",)),
-            ("lib/swayshell/privileged_unit.py", "36-45", ("def stop_argv",)),
-            ("lib/swayshell/privileged_unit.py", "29-33", ("def unit_flags",)),
-            ("lib/swayshell/firewalld_dbus.py", "241-310", ("def _call",)),
-        )
-        for path, span, needles in anchors:
-            first, last = (int(number) for number in span.split("-"))
+        fw = "lib/swayshell/firewall.py"
+        db = "lib/swayshell/firewalld_dbus.py"
+        pu = "lib/swayshell/privileged_unit.py"
+        view = "shell/core/FirewallView.qml"
+        service = "shell/core/FirewallService.qml"
+        backend_unsupported = 'raise FirewallError("firewall.backend_unsupported")'
+        # (file, citation) -> (first line starts with, last line starts with, text held by the range)
+        expected = {
+            (fw, "48"): ('BACKENDS = ("firewalld", "ufw")', None, ()),
+            (fw, "395-403"): ("def argv_set_enabled", backend_unsupported, ('"--force", "enable"',)),
+            (fw, "406-410"): ("def argv_set_policy", 'return [pkexec, ufw, "default"', ()),
+            (fw, "420-459"): ("def argv_add_port", backend_unsupported,
+                              ("def argv_remove_port", "def argv_add_service", '"delete", "allow"', '"allow", spec')),
+            (fw, "472-478"): ("def argv_remove_ufw_rule", 'return [pkexec, ufw, "--force", "delete", valid_action, valid_t',
+                              ()),
+            (fw, "481-490"): ("def argv_firewalld_permanent", '"--" + action + "=" + target]', ('"--permanent"',)),
+            (fw, "493-499"): ("def argv_firewalld_interface_permanent", '"--change-interface=" + interface]',
+                              ('"--permanent"',)),
+            (fw, "502-505"): ("def argv_firewalld_runtime_to_permanent", 'return [pkexec, firewall_cmd, "--runtime-to',
+                              ()),
+            (fw, "533-563"): ("def wrap_privileged_argv", "]", ("*argv,",)),
+            (fw, "566-582"): ("def _run_privileged", "return result", ("stop_argv",)),
+            (fw, "1401-1406"): ("fw_unit = runner(", 'return "ufw"', ('"is-active", "firewalld.service"',
+                                                                      '"is-active", "ufw.service"')),
+            (fw, "1415-1448"): ("def read_boot_state", 'return ("disabled" if disabled else "unknown"), conf_off',
+                                ()),
+            (fw, "1750"): ("unit = runner(", None, ('"is-active", "firewalld.service"',)),
+            (fw, "1963"): ("unit = runner(", None, ('"is-active", "ufw.service"',)),
+            (fw, "1995-1999"): ("target, zone = _firewalld_runtime_target", "zone = validate_zone(client.get_default_zone",
+                                ()),
+            (fw, "2179"): ('if action == "set-enabled"', None, ()),
+            (fw, "2247"): ('if action == "set-enabled"', None, ()),
+            (fw, "2306"): ('elif action == "set-enabled"', None, ()),
+            (db, "18"): ("GDBUS_PATHS = (", None, ()),
+            (db, "24-42"): ("METHODS = {", '"setDefaultZone", "StartUnit", "changeZoneOfInterface"})',
+                            ("WRITE_METHODS = ",)),
+            (db, "27"): ('"setDefaultZone": (BUS_NAME, "(s)")', None, ()),
+            (db, "28"): ('"StartUnit": (SYSTEMD_INTERFACE, "(ss)")', None, ()),
+            (db, "30"): ('"changeZoneOfInterface": (ZONE_INTERFACE, "(ss)")', None, ()),
+            (db, "35"): ('"addPort": (ZONE_INTERFACE, "(sssi)")', None, ()),
+            (db, "36"): ('"removePort": (ZONE_INTERFACE, "(sss)")', None, ()),
+            (db, "37"): ('"addService": (ZONE_INTERFACE, "(ssi)")', None, ()),
+            (db, "38"): ('"removeService": (ZONE_INTERFACE, "(ss)")', None, ()),
+            (db, "241-310"): ("def _call", "raise _error(error, writing=writing) from error", ()),
+            (db, "278-299"): ("executable = gdbus_executable()", "return parse_reply(result.stdout)",
+                              ("gdbus_argv(",)),
+            (db, "315-317"): ("def set_default_zone", 'return self._call("setDefaultZone"', ()),
+            (db, "319-324"): ("def set_enabled", 'return self._call("StartUnit", "firewalld.service", "replace")',
+                              ()),
+            (db, "329-331"): ("def change_zone_of_interface", 'return self._call("changeZoneOfInterface"', ()),
+            (db, "356-357"): ("def add_port", 'return self._call("addPort"', ()),
+            (db, "359-360"): ("def remove_port", 'return self._call("removePort"', ()),
+            (db, "367-368"): ("def add_service", 'return self._call("addService"', ()),
+            (db, "370-371"): ("def remove_service", 'return self._call("removeService"', ()),
+            (pu, "29-33"): ("def unit_flags", '"-p", "".join(("TimeoutStopSec="', ()),
+            (pu, "36-45"): ("def stop_argv", "return []", ('"stop"',)),
+            (view, "1143-1150"): ("IconButton {", "}", ('objectName: "firewallActivate"',)),
+            (service, "198-202"): ("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
+            ("shell/core/Theme.qml", "71"): ("readonly property color barForeground", None, ("< 4.5",)),
+            ("shell/core/Icons.qml", "51"): ('"windows-vm": "', None, ('"terminal": ">_"',)),
+            ("shell/core/Icons.qml", "89"): ('"windows-vm": "', None, ('"terminal": "\\uDB80\\uDD8D"',)),
+        }
+        cited = self.design_line_citations(design, {Path(path).name: path for path, _ in expected})
+        self.assertTrue(cited)
+        # Every citation of the document has an entry, and every entry is cited.
+        self.assertEqual(sorted({key for _, key in cited}), sorted(expected))
+        for line_number, (path, item) in cited:
+            first, _, last = item.partition("-")
+            first, last = int(first), int(last or first)
             lines = self.read(path).splitlines()
-            self.assertLessEqual(last, len(lines), path)
-            cited = "\n".join(lines[first - 1:last])
+            where = f"{path}:{item} (docs/DISENO-SELINUX-FIREWALL.md:{line_number})"
+            self.assertLessEqual(last, len(lines), where)
+            self.assertLessEqual(first, last, where)
+            starts, ends, needles = expected[(path, item)]
+            self.assertTrue(lines[first - 1].strip().startswith(starts), f"{where}: starts at {lines[first - 1]!r}")
+            if ends is not None:
+                self.assertTrue(lines[last - 1].strip().startswith(ends), f"{where}: ends at {lines[last - 1]!r}")
+            text = "\n".join(lines[first - 1:last])
             for needle in needles:
-                self.assertIn(needle, cited, f"{path}:{span}")
-            self.assertRegex(design, re.escape(Path(path).name + ":" + span) + r"|" + re.escape(path + ":" + span),
-                             f"{path}:{span} is no longer cited")
+                self.assertIn(needle, text, where)
         # The ranges that used to be cited for the same code must not come back.
         for stale in ("firewall.py:343-351", "firewalld_dbus.py:312-317", "FirewallView.qml:1053-1060"):
             self.assertNotIn(stale, design)
+
+    @staticmethod
+    def design_line_citations(design, paths):
+        """(document line, (file, one line or `N-M` range)) for each citation, with `:N-M` read as the
+        file of the nearest full citation before it, which must be on the same or the two lines above."""
+        pattern = re.compile(r"(?<![\w/.-])(?P<file>(?:[\w.-]+/)*[\w.-]+\.(?:py|qml))?:(?P<spec>\d+(?:-\d+)?"
+                             r"(?:,\d+(?:-\d+)?)*)(?!\d)")
+        found, previous = [], None
+        for number, line in enumerate(design.splitlines(), 1):
+            for match in pattern.finditer(line):
+                if match["file"]:
+                    path = paths[Path(match["file"]).name]
+                elif previous is None or number - previous[0] > 1:
+                    raise AssertionError(f"docs/DISENO-SELINUX-FIREWALL.md:{number}: no file for {match[0]!r}")
+                else:
+                    path = previous[1]
+                previous = (number, path)
+                found.extend((number, (path, item)) for item in match["spec"].split(","))
+        return found
+
+    def test_design_line_citations_include_the_short_form(self):
+        paths = {"a.py": "lib/a.py", "b.qml": "shell/b.qml"}
+        text = "x (`a.py:1,2-3`), `:4` and (`b.qml:5`)\n   | (`:6-7`) | y `lib/a.py:8-9`\n"
+        self.assertEqual(self.design_line_citations(text, paths),
+                         [(1, ("lib/a.py", "1")), (1, ("lib/a.py", "2-3")), (1, ("lib/a.py", "4")),
+                          (1, ("shell/b.qml", "5")), (2, ("shell/b.qml", "6-7")), (2, ("lib/a.py", "8-9"))])
+        with self.assertRaises(AssertionError):
+            self.design_line_citations("one\n\n\ntwo `a.py:1` and\n\n\n`:4`\n", paths)
+        with self.assertRaises(AssertionError):
+            self.design_line_citations("`:4`\n", paths)
 
     def test_documentation_tables_are_not_split(self):
         # A paragraph in the middle of a table leaves the rows after it as plain text.
