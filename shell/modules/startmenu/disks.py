@@ -380,7 +380,10 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
                  mount_root=MOUNT_ROOT, runner=None):
     """Prepara los pasos de activación. Devuelve (código, plan); código None si es ejecutable.
 
-    Con POINT_BUSY o POINT_UNREADABLE el plan solo lleva «name», la carpeta que no se puede usar.
+    Con POINT_BUSY, POINT_UNREADABLE o MNT_MISSING el plan solo lleva «name», la carpeta que no se
+    puede usar (en MNT_MISSING, la carpeta real a la que apunta el enlace y que no existe).
+    Si mount_root es el enlace admitido, fstab, mkdir y mount usan la ruta real (/var/mnt/<nombre>):
+    «findmnt --verify» avisa de que una ruta que pasa por un enlace no es canónica.
     """
     if not (valid_uuid(uuid) and valid_id(uid) and valid_id(gid)):
         return 2, None
@@ -409,10 +412,10 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
     name = mount_name(row.get("label", ""), uuid)
     if not valid_name(name):
         return 2, None
-    point = mount_root / name
-    # fstab puede nombrar el mismo punto por la ruta real de una base enlazada.
-    taken = {str(point), str((real_root or mount_root) / name)}
-    if point.parent != mount_root or taken & used_mountpoints(text):
+    # Con un enlace admitido se usa la ruta real; fstab puede nombrar el mismo punto por cualquiera.
+    point = (real_root or mount_root) / name
+    taken = {str(point), str(mount_root / name)}
+    if point.parent != (real_root or mount_root) or taken & used_mountpoints(text):
         return 2, None
     # Solo «no existe» autoriza crearla: cualquier otro fallo del stat no dice nada de la carpeta.
     try:

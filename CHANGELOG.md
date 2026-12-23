@@ -31,7 +31,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   para mostrar el menú (incluida la disponibilidad de `btop`) y para abrir y desmontar; lo que
   escribe como `root` sigue exigiendo que el dueño sea `root`. Si `/mnt` es el enlace admitido
   pero falta la carpeta `/var/mnt`, tanto el menú como «montar al iniciar» lo dicen, con el
-  comando para crearla, en vez de culpar al enlace. Comprobado con pruebas unitarias; todavía
+  comando para crearla, en vez de culpar al enlace. Con ese enlace, «montar al iniciar» escribe
+  en `/etc/fstab`, crea y monta la ruta real `/var/mnt/<nombre>` (no `/mnt/<nombre>`), para que
+  `findmnt --verify` no avise de una ruta no canónica. Comprobado con pruebas unitarias; todavía
   no en una Fedora con `/mnt` enlazado.
 
 - **El bloqueo de pantalla ya no sondea al arrancar (#247).** El shell ejecutaba al iniciarse

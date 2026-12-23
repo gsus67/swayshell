@@ -1166,7 +1166,7 @@ class IconRepairTests(DisksLayout):
         with patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)):
             code, plan = disks.build_enable("1234-ABCD", 1000, 1000, rows=[row], **self.paths())
         self.assertIsNone(code)
-        self.assertEqual(plan["name"], str(self.mount_root / "DATOS"))
+        self.assertEqual(plan["name"], str(real / "DATOS"))
 
     def test_mount_at_boot_needs_the_folder_with_the_disk_name_to_be_empty(self):
         real = self.link_mount_root()
@@ -1177,7 +1177,7 @@ class IconRepairTests(DisksLayout):
         row = self.row(mountpoint=str(point))
         with patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)):
             self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[row], **self.paths()),
-                             (disks.POINT_BUSY, {"name": str(self.mount_root / "DATOS")}))
+                             (disks.POINT_BUSY, {"name": str(real / "DATOS")}))
             # Desmontado, la carpeta queda vacía.
             (point / "foto").unlink()
             self.assertIsNone(disks.build_enable("1234-ABCD", 1000, 1000, rows=[row], **self.paths())[0])
@@ -1323,6 +1323,26 @@ class IconRepairTests(DisksLayout):
                          (disks.MNT_LINK, None))
         self.assertEqual(self.linked_repair(self.real_point)[0], 2)
         self.assertEqual(self.calls, [])
+
+    def test_mount_at_boot_writes_the_real_path_of_a_linked_base(self):
+        # «findmnt --verify» avisa de «non-canonical target path» si fstab nombra /mnt/<nombre> con /mnt enlazado.
+        real = self.link_mount_root()
+        self.fstab.write_text("")
+        with patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)):
+            code, plan = disks.build_enable("1234-ABCD", 1000, 1000, rows=[self.row()], **self.paths())
+        self.assertIsNone(code)
+        point = str(real / "DATOS")
+        self.assertEqual(plan["name"], point)
+        self.assertEqual(plan["mount"], [disks.SUDO, "--", disks.MOUNT, "--", point])
+        self.assertEqual(plan["unmountpoint"], [disks.SUDO, "--", disks.RMDIR, "--", point])
+        staged = next(data for args, data in plan["commands"] if args[-1] == str(self.staged))
+        self.assertIn(disks.fstab_line("1234-ABCD", point, "exfat", 1000, 1000), staged.decode())
+        self.assertNotIn(str(self.mount_root), staged.decode())
+        self.assertIn(([disks.SUDO, "--", disks.MKDIR, "-m", "0755", "--", point], None), plan["commands"])
+        self.assertNotIn(str(self.mount_root / "DATOS"), [part for args, _ in plan["commands"] for part in args])
+        # Escrito por el enlace o por la ruta real, el mismo punto sigue contando como ocupado.
+        self.fstab.write_text(f"UUID=FFFF-0000 {self.mount_root}/DATOS ext4 defaults 0 0\n")
+        self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[self.row()], **self.paths()), (2, None))
 
     def test_a_missing_linked_folder_is_named(self):
         real = self.link_mount_root()

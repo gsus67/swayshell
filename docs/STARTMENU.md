@@ -397,7 +397,10 @@ carpeta `/mnt/<nombre>` (la etiqueta del disco sin caracteres especiales o, sin
 etiqueta, un nombre derivado del UUID), que no debe existir o debe estar vacía:
 si el disco ya está montado justo en ella y tiene contenido, desmóntalo antes.
 Si no se puede leer su contenido, tampoco se usa: el aviso dice que no se sabe
-si está vacía.
+si está vacía. Con `/mnt` enlazado a `/var/mnt`, la línea de `/etc/fstab`, la
+creación de la carpeta y el montaje usan la ruta real `/var/mnt/<nombre>`:
+`findmnt --verify` avisa de «non-canonical target path» si una línea nombra un
+punto a través de un enlace.
 Solo se admite ese enlace con ese destino. Si `/mnt` es un enlace a otro
 destino, pasa por otro enlace o lleva a una carpeta que otros usuarios puedan
 modificar, **Montar al iniciar** y la reparación no cambian nada; el aviso de
