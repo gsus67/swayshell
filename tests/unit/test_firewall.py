@@ -2054,17 +2054,51 @@ class FirewallBootStateTests(unittest.TestCase):
                 self.assertEqual(sorted(reads), sorted([conf, default]))
 
     def terminal_lines(self, answer):
-        """What the terminal activation prints, in Spanish, for a backend answer."""
+        """What the terminal activation prints, in Spanish, for a backend answer.
+
+        The backend is the one the answer names, detected once here as in the real run.
+        """
         spec = importlib.util.spec_from_file_location("firewall_cli", ROOT / "shell/core/firewall_cli.py")
         cli = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cli)
+        detected = answer.get("backend", "none")
         with patch.object(cli.sys.stdin, "isatty", return_value=True), \
                 patch.object(cli.os, "geteuid", return_value=1000), \
                 patch.object(cli, "detect_binaries", return_value={}), \
-                patch.object(cli, "main", return_value=answer), \
+                patch.object(cli, "detect_backend", return_value=detected), \
+                patch.object(cli, "main", return_value=answer) as run, \
                 patch("builtins.print") as printed:
-            self.assertEqual(cli.terminal_main(["es", "set-enabled", "on"]), 0)
+            # A failed change exits with 1, a successful one with 0.
+            self.assertEqual(cli.terminal_main(["es", "set-enabled", "on"]), 0 if answer.get("ok") else 1)
+        self.assertEqual(run.call_args.kwargs["backend"], detected)
         return [call.args[0] for call in printed.call_args_list]
+
+    def test_terminal_refuses_what_the_detected_backend_does_not_take(self):
+        # The check uses the detected backend: ufw has no zones, so a zone action is refused.
+        spec = importlib.util.spec_from_file_location("firewall_cli", ROOT / "shell/core/firewall_cli.py")
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        for backend, action, code in (("ufw", ["set-zone", "public"], 2), ("firewalld", ["set-enabled", "on"], 0)):
+            with self.subTest(backend=backend, action=action), \
+                    patch.object(cli.sys.stdin, "isatty", return_value=True), \
+                    patch.object(cli.os, "geteuid", return_value=1000), \
+                    patch.object(cli, "detect_binaries", return_value={}), \
+                    patch.object(cli, "detect_backend", return_value=backend), \
+                    patch.object(cli, "main", return_value={"ok": True, "backend": backend}) as run, \
+                    patch("builtins.print") as printed:
+                self.assertEqual(cli.terminal_main(["es", *action]), code)
+                self.assertEqual(run.called, code == 0)
+                if code:
+                    self.assertEqual(printed.call_args.args[0], "La acción solicitada no es válida.")
+
+    def test_terminal_failed_activation_prints_the_errors_and_the_boot_warning(self):
+        lines = self.terminal_lines({"ok": False, "messageKey": "firewall.change_uncertain", "backend": "ufw",
+                                     "detail": "ufw: not enabled", "bootState": "disabled", "bootConfOff": True})
+        self.assertEqual(len(lines), 4)
+        self.assertIn("No se pudo confirmar el cambio", lines[0])
+        self.assertEqual(lines[1], "ufw: not enabled")
+        self.assertIn("sudo systemctl enable ufw", lines[2])
+        self.assertIn("ENABLED=yes", lines[3])
 
     def test_terminal_activation_prints_both_ufw_problems(self):
         lines = self.terminal_lines({"ok": True, "messageKey": "firewall.enabled_saved", "backend": "ufw",
