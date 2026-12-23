@@ -1796,15 +1796,30 @@ ShellRoot {
         idleView.filePath = "/srv/web(/.*)?";
         check("form_typed_suffix", idleView.fileTypedSuffix && idleView.fileValid && !idleView.filePathInvalid
             && idleView.fileRequest.pattern === "/srv/web(/.*)?" && shown(idleView, "selinuxCtxFileSuffixNote"));
+        // The option shows as checked but is locked: a click changes nothing, hidden or visible.
+        const subfolders = named(idleView, "selinuxCtxFileSubfolders_yes");
+        check("form_typed_suffix_locked", subfolders.checked && subfolders.highlighted && !subfolders.interactive);
+        subfolders.clicked();
+        check("form_typed_suffix_click_ignored", idleView.fileSubfolders && subfolders.checked
+            && idleView.fileRequest.pattern === "/srv/web(/.*)?");
         idleView.fileSubfolders = false;
-        check("form_typed_suffix_option_off", idleView.fileRequest.pattern === "/srv/web(/.*)?" && idleView.fileValid);
+        check("form_typed_suffix_option_off", idleView.fileRequest.pattern === "/srv/web(/.*)?" && idleView.fileValid
+            && subfolders.checked && !subfolders.interactive);
         idleView.fileSubfolders = true;
         idleView.fileRelabel = true;
         check("form_typed_suffix_relabel", idleView.fileValid && idleView.fileRequest.relabelPath === "/srv/web");
         idleView.fileRelabel = false;
+        // An invalid path with the suffix gets the error, not the note, and no valid request.
+        idleView.filePath = "/etc(/.*)?";
+        check("form_typed_suffix_invalid", idleView.fileTypedSuffix && idleView.filePathInvalid && !idleView.fileValid
+            && !shown(idleView, "selinuxCtxFileSuffixNote"));
         idleView.filePath = "/srv/web";
         check("form_suffix_note_gone", !idleView.fileTypedSuffix && !shown(idleView, "selinuxCtxFileSuffixNote")
-            && idleView.fileRequest.pattern === "/srv/web(/.*)?");
+            && idleView.fileRequest.pattern === "/srv/web(/.*)?" && subfolders.interactive && subfolders.checked);
+        subfolders.clicked();
+        check("form_suffix_unlocked_click", !idleView.fileSubfolders && !subfolders.checked
+            && idleView.fileRequest.pattern === "/srv/web");
+        idleView.fileSubfolders = true;
         for (const bad of ["/etc/passwd", "/srv/web; reboot", "/srv/../etc", "srv/web", "/usr/share", "/srv/a+b"]) {
             idleView.filePath = bad;
             check("form_invalid_" + bad, !idleView.fileValid && !named(idleView, "selinuxCtxFileReview").interactive);

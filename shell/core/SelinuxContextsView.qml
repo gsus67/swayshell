@@ -383,6 +383,8 @@ Item {
         property var entries: []
         property string current: ""
         property string prefix: ""
+        // A locked group keeps showing its choice but cannot be changed now.
+        property bool locked: false
         signal chosen(string value)
 
         width: parent.width
@@ -399,7 +401,7 @@ Item {
                 highlighted: choices.current === modelData.value
                 checkable: true
                 checked: highlighted
-                interactive: view.idle
+                interactive: view.idle && !choices.locked
                 color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                 opacity: interactive ? 1 : Theme.disabledControlOpacity
                 onClicked: if (interactive) choices.chosen(modelData.value)
@@ -653,12 +655,13 @@ Item {
                     entries: [{value: "yes", label: I18n.t("selinux.ctx_file_subfolders")}]
                     current: view.fileSubfolders || view.fileTypedSuffix ? "yes" : ""
                     prefix: "selinuxCtxFileSubfolders_"
+                    locked: view.fileTypedSuffix
                     onChosen: view.fileSubfolders = !view.fileSubfolders
                 }
 
                 SectionNote {
                     objectName: "selinuxCtxFileSuffixNote"
-                    visible: view.fileTypedSuffix
+                    visible: view.fileTypedSuffix && !view.filePathInvalid
                     text: I18n.t("selinux.ctx_file_suffix_typed")
                 }
 
