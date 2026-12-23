@@ -9,17 +9,35 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Los booleanos delicados de SELinux avisan antes de activarse (#291).** La
-  confirmación dice qué puede dejar de funcionar. `secure_mode_policyload` y
-  `secure_mode_insmod` solo se pueden activar hasta reiniciar: no se guardan ni se
-  ofrecen como reversión permanente, y una sugerencia de un aviso que lo pida ni se
-  aplica ni se puede copiar. También avisan `deny_ptrace`, `mmap_low_allowed`,
-  `ssh_sysadm_login` y `xdm_sysadm_login`; el criterio de la lista está en
-  `docs/SELINUX.md`. La ventana solo admite la vista previa si lleva el aviso que
-  corresponde a ese booleano y a ese valor (ni otro, ni ninguno si debe llevarlo).
-  `ssh_sysadm_login` y `xdm_sysadm_login` tienen cada uno su aviso, que describe solo lo
-  que abre ese booleano.
-
+- **Cortafuegos: se avisa si puede quedar apagado tras reiniciar (#293).** «Activar
+  cortafuegos» no habilita el servicio al arrancar. La tarjeta de estado muestra ahora si
+  `firewalld` o `ufw` se inicia al arrancar; si no está habilitado, está enmascarado o no se
+  puede comprobar, lo advierte también en la confirmación y en la activación desde la
+  terminal, con la orden para habilitarlo cuando corresponde. Con `ufw` se comprueba además
+  que quede `ENABLED=yes` tras leer `/etc/default/ufw` y `/etc/ufw/ufw.conf`, sin el cual no
+  carga reglas (también si el servicio no está habilitado), y se pide editar la línea, salvo
+  en la confirmación cuando `ufw enable` ya escribe `ENABLED=yes` (según la lectura que hace
+  UFW de los dos archivos, y no si `ufw.conf` carece de línea `ENABLED=` y su última línea no
+  acaba en salto de línea, porque UFW pegaría ahí la suya). Solo se interpretan líneas vacías,
+  comentarios y `NOMBRE=valor` con los nombres que define UFW (lista cerrada), sin nada que la
+  shell pueda expandir o ejecutar; con cualquier otra cosa (también finales
+  de línea CRLF o bytes nulos) el arranque queda sin comprobar, pero no el estado actual ni
+  la elección del motor, que siguen la lectura propia de UFW. Con `firewalld` enmascarado y
+  detenido se avisa de que no se puede activar.
+  SwayShell no cambia la habilitación.
+- **SELinux: con el sufijo de subcarpetas escrito, el formulario ya lo explica (#314).** Si en
+  «Añadir una regla de contexto de archivos» la ruta ya termina en `(/.*)?`, la opción «Incluir
+  todo lo que hay dentro» aparece marcada y bloqueada, y una nota dice que el sufijo no se añade
+  otra vez. Si la ruta no es válida solo se muestra el error del campo: la opción queda libre y
+  sin nota. Si es una carpeta personal entera o algo oculto en ella, con un tipo que no es
+  `user_home_t`, el campo sigue explicando el rechazo.
+- **Las esperas ya no se alargan si el reloj retrocede (#268).** Los reintentos de Bluetooth,
+  luz nocturna, perfiles de energía y brillo y la protección de 400 ms contra el doble clic
+  al confirmar apagar, reiniciar y demás acciones de energía ya no comparan horas del
+  sistema: los miden temporizadores monótonos, así que atrasar el reloj, poco o mucho, no
+  los alarga. Ninguno avanza con el equipo suspendido: al reanudar queda por cumplir lo que
+  faltaba de la espera. La confirmación de energía, además, no ejecuta nada si según el
+  reloj ya pasaron sus 5 segundos.
 - **Red: una lectura fallida ya no dice que falta nmcli o NetworkManager (#272, #301).**
   Si falla una consulta del estado de la red, o la respuesta de estado o de radio no se
   entiende, el panel avisa, conserva lo que ya sabía y lo vuelve a intentar en el
@@ -98,6 +116,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (#312).** En la terminal de instalación, un Ctrl+C o un cierre de ventana justo cuando el
   programa se niega a empezar (llamada no admitida, código 2, u orden desconocida, código 1)
   conserva ese código en vez de salir con 125.
+- **Los booleanos delicados de SELinux avisan antes de activarse (#291).** La
+  confirmación dice qué puede dejar de funcionar. `secure_mode_policyload` y
+  `secure_mode_insmod` solo se pueden activar hasta reiniciar: no se guardan ni se
+  ofrecen como reversión permanente, y una sugerencia de un aviso que lo pida ni se
+  aplica ni se puede copiar. También avisan `deny_ptrace`, `mmap_low_allowed`,
+  `ssh_sysadm_login` y `xdm_sysadm_login`; el criterio de la lista está en
+  `docs/SELINUX.md`. La ventana solo admite la vista previa si lleva el aviso que
+  corresponde a ese booleano y a ese valor (ni otro, ni ninguno si debe llevarlo).
+  `ssh_sysadm_login` y `xdm_sysadm_login` tienen cada uno su aviso, que describe solo lo
+  que abre ese booleano.
 - **Ctrl+C o cerrar la ventana ya no falsean el resultado de la instalación (#312).** En la
   terminal que abren SELinux y el cortafuegos, un Ctrl+C o un cierre de la ventana que el
   programa recibe antes de su comprobación previa a una orden impiden que esa orden empiece.
