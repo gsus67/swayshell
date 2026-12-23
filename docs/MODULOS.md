@@ -990,7 +990,7 @@ entretanto, `restore` para deshacer o `apply-save` para deshacer y guardar):
 | `mode NOMBRE WxH@Hz` | Modo, entre los que anuncia la pantalla. |
 | `scale NOMBRE N` | Escala de 0,5 a 4 con dos decimales como máximo. |
 | `position NOMBRE X Y` | Posición absoluta de esa sola pantalla en el escritorio, con números enteros, sin tocar las demás. |
-| `move NOMBRE X Y` | Lleva la pantalla a `X Y` y deja todas las encendidas sin huecos y empezando en `0 0`, con la misma relación entre ellas: la usa el lienzo del panel. |
+| `move NOMBRE X Y` | Lleva la pantalla a `X Y` y deja todas las encendidas sin huecos y empezando en `0 0`: la relación entre ellas solo se conserva si la posición pedida no deja huecos; si los deja, se cierran. La usa el lienzo del panel. |
 | `transform NOMBRE VALOR` | `normal`, `90`, `180`, `270`, `flipped`, `flipped-90`, `flipped-180` o `flipped-270`. |
 | `enable NOMBRE` / `disable NOMBRE` | Enciende o apaga la pantalla. |
 | `rotate NOMBRE GRADOS` | `0`, `90`, `180` o `270`, conservando el volteo que tenga. |
@@ -1008,8 +1008,10 @@ Sway solo admite posiciones `X Y` absolutas, así que `move` y `rotate` las
 calculan con el tamaño lógico de las pantallas encendidas y fijan la posición de
 todas: sin huecos y empezando en `0 0` (Xwayland puede fallar con coordenadas
 negativas, y un monitor llevado a la izquierda o encima de los demás las
-produciría). `move` no cambia la relación entre las pantallas: solo desplaza
-el conjunto. Si ya está todo donde se pide, no ordena nada y responde
+produciría). `move` conserva la relación entre las pantallas, y solo desplaza
+el conjunto, cuando la posición pedida no deja huecos; si los deja (por ejemplo,
+`move DP-2 3000 0` con DP-1 en `0 0` y 1920 de ancho), los cierra y DP-2 queda en
+`1920 0`. Si ya está todo donde se pide, no ordena nada y responde
 `{"ok": true, "unchanged": true}`. Toda la disposición se aplica y se
 comprueba como un solo cambio: si algo falla, vuelven todas las pantallas.
 

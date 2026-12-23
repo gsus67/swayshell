@@ -2411,6 +2411,11 @@ class ArrangeTests(unittest.TestCase):
                 self.assertEqual((min(x for x, _ in positions.values()), min(y for _, y in positions.values())),
                                  (0, 0))
 
+    def test_move_to_a_place_that_leaves_a_gap_closes_the_gap(self):
+        # La relación solo se conserva si no quedan huecos: aquí DP-2 queda pegada a DP-1.
+        positions, _ = self.arrange(["move", "DP-2", "3000", "0"], screen("DP-1"), screen("DP-2", 1920))
+        self.assertEqual(positions, {"DP-1": (0, 0), "DP-2": (1920, 0)})
+
     def test_move_brings_a_layout_that_does_not_start_at_zero_to_zero(self):
         outputs = screen("DP-1", 100, 50), screen("DP-2", 2020, 50)
         positions, _ = self.arrange(["move", "DP-2", "2020", "50"], *outputs)
