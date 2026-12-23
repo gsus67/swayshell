@@ -1440,6 +1440,19 @@ ShellRoot {
                     "A disk behind a rejected /mnt link must name the link: " + reasons());
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {disks: [{
                     name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "/var/mnt/DATA",
+                    status: "startmenu.disks_mnt_absent", status_args: {name: "/var/mnt"},
+                    enabled: false, actionable: false, system: false, mnt_link: true
+                }]});
+                const absentRow = panel.diskRows[0].description;
+                const absentReasons = actions()
+                    .map(entry => panel.reasonText(Object.assign({page: diskId}, entry)));
+                root.require(absentRow.includes("/var/mnt") && !absentRow.includes("{")
+                    && absentReasons.length === 4
+                    && absentReasons.every(text => text.includes("/var/mnt") && !text.includes("{")),
+                    "The missing /mnt folder must be named in the menu row and in every reason: "
+                    + absentRow + " | " + absentReasons.join(" | "));
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {disks: [{
+                    name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "/var/mnt/DATA",
                     status: "startmenu.disks_at_boot", enabled: true, actionable: true, system: false,
                     mnt_link: true
                 }]}, {foot: true, terminal: true});
