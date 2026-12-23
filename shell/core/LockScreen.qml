@@ -24,6 +24,9 @@ Scope {
     property bool helperChecked: false
     property string helperPath: ""
     property string probedUsername: ""
+    // Marca propia de «`id -un` aún cuenta»: la apaga su plazo aunque el proceso
+    // tarde en morir, para que un `id -un` que no muere no bloquee la verificación.
+    property bool usernamePending: false
     property bool authStarting: false
     property bool authTimedOut: false
     property bool lockPending: false
@@ -89,9 +92,16 @@ Scope {
     signal clearInputsRequested()
     signal refocusRequested()
 
+    // Regla 2 (#323): al arrancar solo se lanza lo imprescindible. Recuperar un
+    // bloqueo pendiente tras un fallo es de seguridad y no puede esperar al primer
+    // bloqueo: si el shell cayó con la sesión bloqueada, ha de volver a bloquearla
+    // sin que nadie lo pida, así que `lock-state check` sigue lanzándose aquí. El
+    // nombre de usuario (`id -un`) solo hace falta para verificar una contraseña,
+    // y eso exige antes un bloqueo: lo lanza lock() (también el de la recuperación),
+    // antes de las comprobaciones de herramientas, y authenticate() no verifica
+    // mientras siga en curso.
     Component.onCompleted: {
         refreshWallpaper();
-        probeUsername();
         checkLockRecovery();
     }
 
@@ -136,9 +146,28 @@ Scope {
         helperProbe.running = true;
     }
 
+    // Solo lo lanza lock(), nunca el arranque (#323).
     function probeUsername(): void {
-        if (!probedUsername && !userProbe.running)
-            userProbe.running = true;
+        // Un `id -un` abandonado que sigue vivo no se relanza: su salida se ignora y
+        // mientras tanto se recurre a $USER/$LOGNAME.
+        if (probedUsername || userProbe.running)
+            return;
+        userProbe.abandoned = false;
+        usernamePending = true;
+        userProbe.running = true;
+    }
+
+    // Vencido el plazo, `id -un` deja de contar y se mata (SIGKILL si ya tiene pid):
+    // su salida tardía no cambia el nombre.
+    function abandonUsernameProbe(): void {
+        usernamePending = false;
+        if (!userProbe.running)
+            return;
+        userProbe.abandoned = true;
+        if (Number(userProbe.processId) > 0)
+            userProbe.signal(9);
+        else
+            userProbe.running = false;
     }
 
     function checkLockRecovery(): void {
@@ -339,6 +368,16 @@ Scope {
             clearInputsRequested();
             return;
         }
+        // `id -un` manda sobre $USER y $LOGNAME: mientras responde (como mucho
+        // TOOLS_TIMEOUT_MS, luego se detiene y se recurre a ellos) no se verifica contra
+        // un nombre no confirmado. La contraseña no se conserva: se descarta y se avisa
+        // para que se escriba de nuevo.
+        if (!probedUsername && usernamePending) {
+            errorKey = "lock.username_pending";
+            clearInputsRequested();
+            refocusRequested();
+            return;
+        }
         // Tras el último recurso puede seguir sin responder una comprobación: se prueba
         // la ruta pendiente, para que la sesión se pueda desbloquear.
         const effectiveHelper = helperPath || (!helperChecked ? LockAuth.UNIX_CHKPWD_PATHS[helperProbeIndex] : "");
@@ -400,6 +439,14 @@ Scope {
             lockScreen.errorKey = "lock.auth_unavailable";
             lockScreen.triggerFallbackLock(true);
         }
+    }
+
+    // `id -un` colgado (NSS/sssd) no puede dejar la sesión sin poder desbloquearse:
+    // vencido el plazo se detiene y la verificación recurre a $USER/$LOGNAME.
+    Timer {
+        interval: LockAuth.TOOLS_TIMEOUT_MS
+        running: lockScreen.usernamePending
+        onTriggered: lockScreen.abandonUsernameProbe()
     }
 
     // Un respaldo que no termina no deja la sesión abierta.
@@ -482,7 +529,13 @@ Scope {
         command: ["/usr/bin/id", "-un"]
         stdinEnabled: false
         stdout: StdioCollector { id: userOutput }
+        property bool abandoned: false
         onExited: (code, status) => {
+            lockScreen.usernamePending = false;
+            if (abandoned) {
+                abandoned = false;
+                return;
+            }
             if (code !== 0 || status !== 0)
                 return;
             const candidate = userOutput.text.trim();

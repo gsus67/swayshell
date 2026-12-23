@@ -222,23 +222,33 @@ locales (`pam_unix`). Al arrancar el shell no se comprueba (con `/usr/bin/test -
 ninguna de las dos herramientas: se hace en el primer bloqueo, que espera la
 respuesta antes de tomar `WlSessionLock`. La única excepción es un arranque con un
 bloqueo pendiente de recuperar (el marcador descrito más abajo): ese bloqueo se pide
-enseguida y comprueba las herramientas entonces. Si ya consta que falta una, no
-espera a la otra (`lockStep` en `LockAuth.js`).
+enseguida y comprueba las herramientas entonces. Si ya consta que falta una, no espera
+a la otra (`lockStep` en `LockAuth.js`). Tampoco se ejecuta `id -un` al arrancar: lo
+lanza `lock()` (también el bloqueo de recuperación), antes de esas comprobaciones, y
+se relanza en cada `lock()` mientras no haya dado el nombre. Como prima sobre `$USER`
+y `$LOGNAME`, mientras esa consulta cuenta como pendiente no se verifica ninguna
+contraseña: se descarta lo escrito, sin guardarlo, y se avisa con
+`lock.username_pending` («Comprobando el usuario; vuelve a escribir la contraseña»).
+La consulta tiene el mismo plazo de 2 segundos (`TOOLS_TIMEOUT_MS`): vencido, se envía
+SIGKILL a `id -un` si ya tiene pid (si no, se cancela su arranque), su salida tardía
+se ignora (y no se relanza mientras siga vivo) y la verificación recurre a
+`$USER`/`$LOGNAME`, de modo que un `id -un` colgado (NSS/sssd) no impide verificar la
+contraseña.
 
-Si falta alguna de las dos o no responde en 2 segundos (`TOOLS_TIMEOUT_MS`), el shell
-intenta el respaldo con `swaylock`, que necesita `swaylock`, `pgrep`, `systemd-run` y el
-entorno de sesión (`WAYLAND_DISPLAY` y `SWAYSOCK`). Si el respaldo falla, sea por
-el motivo que sea, o no termina en 3 segundos, se detiene y el shell toma el
-bloqueo nativo. La única forma de que la sesión quede sin bloquear es que Sway
-rechace también ese bloqueo nativo y el respaldo, que se reintenta una vez, vuelva
-a fallar; el shell avisa entonces del fallo. Detener el respaldo es matar su
-proceso: la unidad transitoria que lanza `swaylock`, que le sobreviviría, comprueba
-antes con `lib/swayshell/lock_exec.py` que ese proceso siga vivo, así que no
-arranca `swaylock` tarde. Cuando de verdad falta `systemd-run` o
-`unix_chkpwd`, esa pantalla no puede verificar la contraseña y muestra un aviso;
-para salir, desde una TTY instala lo que falte y reinicia el servicio
-(`systemctl --user restart swayshell`), que recupera el bloqueo y vuelve a
-comprobar las herramientas.
+Si falta `systemd-run` o `unix_chkpwd`, o no responden en 2 segundos
+(`TOOLS_TIMEOUT_MS`), el shell intenta el respaldo con `swaylock`, que necesita
+`swaylock`, `pgrep`, `systemd-run` y el entorno de sesión (`WAYLAND_DISPLAY` y
+`SWAYSOCK`). Si el respaldo falla, sea por el motivo que sea, o no termina en 3
+segundos, se detiene y el shell toma el bloqueo nativo. La única forma de que la
+sesión quede sin bloquear es que Sway rechace también ese bloqueo nativo y el
+respaldo, que se reintenta una vez, vuelva a fallar; el shell avisa entonces del
+fallo. Detener el respaldo es matar su proceso: la unidad transitoria que lanza
+`swaylock`, que le sobreviviría, comprueba antes con `lib/swayshell/lock_exec.py` que
+ese proceso siga vivo, así que no arranca `swaylock` tarde. Cuando de verdad falta
+`systemd-run` o `unix_chkpwd`, esa pantalla no puede verificar la contraseña y muestra
+un aviso; para salir, desde una TTY instala lo que falte y reinicia el servicio
+(`systemctl --user restart swayshell`), que recupera el bloqueo y vuelve a comprobar
+las herramientas.
 
 `IpcHandler` expone `lock()` e `isLocked()` en el destino `swayshell`.
 `isLocked()` devuelve la propiedad `locked` de `WlSessionLock`, que el shell
