@@ -1649,13 +1649,14 @@ class FirewallParsingTests(unittest.TestCase):
         self.assertEqual(len(set(ids)), 2)
 
     def test_a_port_range_target_is_digested_in_the_id_and_does_not_collide(self):
-        # A range ("1000:2000/tcp") holds a ":" too, so it is digested like an IPv6 address; the same text as
-        # target + source can no longer read as another rule ("1000" + "2000/tcp" joined with ":").
+        # A range ("1000:2000/tcp") holds a ":" too, so it is digested like an IPv6 address. Before, the range
+        # rule joined to "ufw:allow:in:1000:2000/tcp:Anywhere", the very id of the rule "1000" from "2000/tcp"
+        # with the comment "Anywhere" (target ":" source ":" comment); now they are two distinct ids.
         status = fw.parse_ufw_status(
             "Status: active\n\nTo                         Action      From\n"
             "--                         ------      ----\n"
             "1000:2000/tcp              ALLOW IN    Anywhere\n"
-            "1000                       ALLOW IN    2000/tcp\n"
+            "1000                       ALLOW IN    2000/tcp                   # Anywhere\n"
             "22/tcp                     ALLOW IN    Anywhere\n")
         ids = {r["target"]: r["id"] for r in status["rules"]}
         self.assertEqual(len(status["rules"]), 3)
