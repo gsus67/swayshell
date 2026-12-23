@@ -208,10 +208,22 @@ def _failure_detail(result):
     """
     if result.timed_out or result.os_error:
         return ""
-    said = result.stderr if (result.stderr or "").strip() else result.stdout
+    # What a stream says is what is left once its escapes and controls are gone: a stderr with only an escape
+    # sequence or a control character says nothing, so stdout then gives the cause.
+    for stream in (result.stderr, result.stdout):
+        said = _clean_output(stream)
+        if said:
+            return said
+    return ""
+
+
+def _clean_output(value):
+    """One stream of a command on one line, without escapes, controls or invisible characters."""
+    if not isinstance(value, str):
+        return ""
     # Escapes go before the whitespace is collapsed: joining first would turn "ESC, newline, x" into the escape
     # "ESC space x" and eat real text. Removing format characters can leave runs of spaces: collapse again.
-    stripped = _strip_terminal_sequences(said) if isinstance(said, str) else ""
+    stripped = _strip_terminal_sequences(value)
     return " ".join(_drop_controls(" ".join(stripped.split())).split())[:140].strip()
 
 
@@ -1051,8 +1063,9 @@ ACTIVITY_OUTPUT_LIMIT = 1024 * 1024
 _STRING_SEQUENCE_RE = re.compile(
     r"(?:\x1b[\]PX^_]|[\x90\x98\x9d\x9e\x9f])[^\x07\x18\x1a\x1b\x80-\x9f]*"
     r"(?:\x07|\x9c|[\x18\x1a]|\x1b(?:\[[0-?]*[ -/]*[@-~]|[ -/]*[0-~])?|(?=[\x80-\x9b\x9d-\x9f])|\Z)")
-# CSI is ESC [ or the 8-bit control U+009B.
-_CSI_RE = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]")
+# CSI is ESC [ or the 8-bit control U+009B. Without a final byte (the text ends, or an ESC or another control
+# comes first) it is cut short and its parameters go with it instead of staying visible.
+_CSI_RE = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]?")
 # Any other escape: charset selection such as ESC ( B (tput sgr0) and two-character ones.
 _SHORT_ESCAPE_RE = re.compile(r"\x1b[ -/]*[0-~]")
 
@@ -2000,9 +2013,12 @@ def perform_action(
     ufw_default_path=UFW_DEFAULT_PATH,
     no_new_privs=None,
     dbus_client=None,
+    backend=None,
 ):
+    """Run one change. `backend` is the one the caller already detected and validated the change for."""
     bins = detect_binaries(exists) if binaries is None else binaries
-    backend = detect_backend(bins, runner=runner, ufw_conf_path=ufw_conf_path)
+    if backend is None:
+        backend = detect_backend(bins, runner=runner, ufw_conf_path=ufw_conf_path)
     if backend == "none":
         payload = _base_payload("none", bins, exists=exists)
         payload["ok"] = False

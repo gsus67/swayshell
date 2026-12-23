@@ -50,6 +50,8 @@ HIDDEN_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u00ad\u061c\u200b-\u200f\u202
 
 
 def _main(arguments, **options):
+    # Only a change takes the backend the caller already detected; reading ignores it.
+    backend = options.pop("backend", None)
     try:
         if os.geteuid() == 0:
             return {"ok": False, "messageKey": "firewall.root_unsupported"}
@@ -69,7 +71,7 @@ def _main(arguments, **options):
             return read_status(privileged=False, **options)
         if arguments[0] == "status-auth":
             return read_status(privileged=True, **options)
-        return perform_action(arguments[0], arguments[1:], **options)
+        return perform_action(arguments[0], arguments[1:], backend=backend, **options)
     except FirewallError as error:
         return {"ok": False, "messageKey": str(error)}
     except Exception:
@@ -161,13 +163,16 @@ def terminal_main(arguments):
     binaries["systemd_run"] = ""
     # A change must also be one that the window sends to this backend. Without a backend the
     # change itself says so; the reading of the rules needs no check.
+    options = {"binaries": binaries}
     if action != ["status-auth"]:
+        # Detected once: the one that checks the change is the one that runs it.
         backend = detect_backend(binaries)
         if backend in BACKENDS and not _arguments_fit(action, backend):
             with using_language(language):
                 print(t("firewall.action_invalid"))
             return 2
-    result = main(action, binaries=binaries)
+        options["backend"] = backend
+    result = main(action, **options)
     # Rules that were asked for and could not be read are a failure, not an empty success.
     if action == ["status-auth"] and result.get("ok") and not result.get("rulesLoaded"):
         key = "backend_unsupported" if result.get("backend") == "none" else "rules_unavailable"

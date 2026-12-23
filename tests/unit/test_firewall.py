@@ -293,7 +293,10 @@ class FirewallTerminalCliTests(unittest.TestCase):
                 code, printed, main = self.run_terminal(
                     ["en", *action], {"ok": True, "messageKey": "firewall.rule_added", "rulesLoaded": True})
                 self.assertEqual(code, 0)
-                main.assert_called_once_with(action, binaries={"systemd_run": ""})
+                if action == ["status-auth"]:
+                    main.assert_called_once_with(action, binaries={"systemd_run": ""})
+                else:
+                    main.assert_called_once_with(action, binaries={"systemd_run": ""}, backend="none")
                 with using_language("en"):
                     self.assertEqual(printed, [t("firewall.rule_added")])
 
@@ -343,7 +346,9 @@ class FirewallTerminalCliTests(unittest.TestCase):
                     code, printed, main = self.run_terminal(["en", *action], backend=backend)
                     if action in accepted:
                         self.assertEqual(code, 0)
-                        main.assert_called_once_with(action, binaries={"systemd_run": ""})
+                        # The backend that validated the change is handed on: it is not detected again.
+                        main.assert_called_once_with(action, binaries={"systemd_run": ""}, backend=backend)
+                        self.detect.assert_called_once()
                     else:
                         self.assertEqual(code, 2)
                         main.assert_not_called()
@@ -358,6 +363,20 @@ class FirewallTerminalCliTests(unittest.TestCase):
         code, _printed, main = self.run_terminal(["en", "add-port", "80", "tcp", "home", "--permanent"], backend="none")
         self.assertEqual(code, 0)
         main.assert_called_once()
+
+    def test_the_detected_backend_reaches_the_change_and_never_the_reading(self):
+        with patch.object(self.cli.os, "geteuid", return_value=1000), \
+                patch.object(self.cli, "perform_action", return_value={"ok": True}) as perform, \
+                patch.object(self.cli, "read_status", return_value={"ok": True}) as read:
+            self.cli._main(["add-port", "80", "tcp"], binaries={}, backend="ufw")
+            perform.assert_called_once_with("add-port", ["80", "tcp"], backend="ufw", binaries={})
+            self.cli._main(["status-auth"], binaries={}, backend="ufw")
+            read.assert_called_once_with(privileged=True, binaries={})
+
+    def test_a_change_given_its_backend_does_not_detect_it_again(self):
+        with patch.object(fw, "detect_backend", side_effect=AssertionError("detected twice")):
+            result = fw.perform_action("add-port", ["80", "tcp"], binaries={}, backend="none")
+        self.assertEqual(result["messageKey"], "firewall.backend_unsupported")
 
     def test_unknown_language_is_rejected(self):
         code, printed, main = self.run_terminal(["fr", "set-zone", "home"])
@@ -536,6 +555,19 @@ class FirewallTerminalCliTests(unittest.TestCase):
             fw._failure_detail(fw.CommandResult(1, "ERROR: real cause", "\n")), "ERROR: real cause")
         self.assertEqual(
             fw._failure_detail(fw.CommandResult(1, "ignored", "stderr cause\n")), "stderr cause")
+        # A stderr with only escapes, controls or invisible characters says nothing either: stdout gives the cause.
+        for empty in ("\x1b[0m", "\x1b[31m\x1b[0m\n", "\x1b]0;title\x07", "\x1b[31", "\x07\x08",
+                      "\u200b\u202e", "\x9b31m"):
+            with self.subTest(stderr=empty):
+                self.assertEqual(
+                    fw._failure_detail(fw.CommandResult(1, "ERROR: real cause", empty)), "ERROR: real cause")
+                self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", empty)), "")
+        # A colour sequence that never gets its final byte leaves no digits visible.
+        for cut, expected in (("a\x1b[31", "a"), ("a\x1b[", "a"), ("a\x1b[31\x1b[0mb", "ab"), ("a\x9b31", "a"),
+                              ("a\x1b[1;3", "a"), ("a\x1b[31\x07b", "ab")):
+            with self.subTest(cut=cut):
+                self.assertEqual(fw.sanitize_activity_text(cut), expected)
+                self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", cut)), expected)
 
     def test_run_argv_marks_an_expired_timeout_and_only_that(self):
         expired = subprocess.TimeoutExpired("cmd", 1)
