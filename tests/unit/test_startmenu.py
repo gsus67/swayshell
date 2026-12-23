@@ -14,10 +14,13 @@ ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "shell/modules/startmenu"
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
+sys.path.insert(0, str(MODULE))
+import windows_vm
 from swayshell.config import validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
 from tests.unit.probe_process import run_in_group
+from tests.unit.test_panelhost import probe_host
 
 
 class ManifestTests(unittest.TestCase):
@@ -313,6 +316,721 @@ class LaunchTests(unittest.TestCase):
                     out.write.assert_any_call("fallback")
                 else:
                     out.write.assert_not_called()
+
+
+CATALOGUE_PROBE = """
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.core
+ShellRoot {
+    id: root
+    readonly property bool shared: Quickshell.env("WITH_TASKBAR") === "1"
+    property bool dropped: false
+    property var report: ({})
+    // The taskbar's catalogue: the real service, and only when there is a taskbar.
+    Loader {
+        id: taskbar
+        active: root.shared
+        sourceComponent: ApplicationService {}
+    }
+    QtObject {
+        id: power
+        property string armedAction: ""
+        property bool busy: false
+        property string message: ""
+        property string lockReason: ""
+        function refreshHibernate() {}
+        function can(action) { return true; }
+        function cancel() {}
+    }
+    ProbeHost {
+        id: host
+        services: root.shared && !root.dropped ? {power: power, taskbar: {applications: taskbar.item}} : {power: power}
+    }
+    FileView { id: marker; path: Quickshell.env("SCAN_MARKER"); blockAllReads: true; printErrors: false }
+    function scans() {
+        marker.reload();
+        return marker.text().split("\\n").filter(line => line !== "").length;
+    }
+    // While it says "hold", a run of apps.py does not end.
+    FileView { id: gate; path: Quickshell.env("SCAN_GATE"); blockWrites: true; printErrors: false }
+    function releaseScan() { gate.setText(""); }
+    Timer { id: release; interval: 0; onTriggered: root.releaseScan() }
+    function openMenu() {
+        host.toggle({id: "startmenu", panel: PANEL_URL, settings: {}}, Quickshell.screens[0], 40, 60, "top");
+    }
+    // As shell.qml does at session start: open the menu and turn to the guide at once.
+    function openFirstSteps() {
+        openMenu();
+        host.panelItem.setPage("first-steps");
+    }
+    function reopen(open) {
+        host.unload();
+        open();
+    }
+    readonly property var steps: [
+        ["start", () => {}],
+        ["firstSteps", () => openFirstSteps()],
+        ["windows", () => {
+            const row = host.panelItem.visibleEntries.find(e => e.id === "step-windows");
+            console.log("WINDOWS_ROW " + (row !== undefined));
+            // The guide asks the system first, and opens the machine with the answer.
+            if (row !== undefined) host.panelItem.activate(row);
+        }],
+        ["leaveGuide", () => {
+            // Read once the system has answered: the guide does not ask for it by itself.
+            const tool = host.panelItem.pages.tools.find(e => e.id === "windows-vm");
+            console.log("WINDOWS_TOOL " + (tool ? host.panelItem.catalogState(tool) : "absent"));
+            host.panelItem.setPage("root");
+        }],
+        ["samePanel", () => { host.panelItem.setPage("first-steps"); host.panelItem.setPage("apps"); }],
+        // As behind a file picker, should the window take the panel's visibility with it.
+        ["hiddenAndShown", () => { host.panelItem.visible = false; host.panelItem.visible = true; }],
+        ["first", () => reopen(openMenu)],
+        ["reopen", () => { host.close(); openMenu(); }],
+        ["guideSearch", () => { reopen(openFirstSteps); host.panelItem.searchField.text = "a"; }],
+        // Unloaded in the turn that created it: nothing it left pending may run afterwards.
+        ["discarded", () => { reopen(openMenu); host.unload(); }]
+    ].concat(shared ? [
+        // The scan lasts until the opened menu has decided whether to ask for one: timers of the same
+        // interval fire in the order they start, so the release runs after the panel's own request.
+        ["scanUnderWay", () => {
+            host.unload();
+            gate.setText("hold");
+            taskbar.item.refresh();
+            openMenu();
+            release.restart();
+        }],
+        ["taskbarGone", () => root.dropped = true]
+    ] : [])
+    Timer {
+        running: true; interval: 100; repeat: true
+        property int step: -1
+        property int ticks: 0
+        property int quiet: 0
+        property int before: 0
+        property int seen: -1
+        onTriggered: {
+            if (++ticks > 600) { console.error("CATALOGUE_TIMEOUT", step); Qt.exit(1); return; }
+            const count = root.scans();
+            const panel = host.panelItem;
+            const busy = taskbar.item?.busy() === true || panel?.applications.busy() === true
+                || (panel !== null && !panel.probePending && panel.maintenanceData.terminal === undefined);
+            // Long enough for a queued second scan to start.
+            quiet = !busy && count === seen ? quiet + 1 : 0;
+            seen = count;
+            if (quiet < 15) return;
+            // The first step counts from zero: it is what ran while the shell was starting.
+            if (step >= 0) {
+                root.report[root.steps[step][0]] = {scans: count - before,
+                    entries: panel ? panel.applications.entries.length : -1};
+                before = count;
+            }
+            quiet = 0;
+            if (++step === root.steps.length) {
+                stop();
+                console.log("CATALOGUE_REPORT " + JSON.stringify(root.report));
+                Qt.quit();
+                return;
+            }
+            try {
+                root.steps[step][1]();
+            } catch (error) {
+                console.error("CATALOGUE_FAIL", root.steps[step][0], error);
+                Qt.exit(1);
+            }
+        }
+    }
+}
+"""
+
+
+# The deadline gives up on a held run of apps.py, and the list is asked for before its killed process has gone:
+# both happen in one turn, so the exit cannot have been handled in between.
+ABANDONED_SCAN_PROBE = """
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.core
+ShellRoot {
+    id: root
+    ApplicationService { id: service; autoScan: false }
+    FileView { id: marker; path: Quickshell.env("SCAN_MARKER"); blockAllReads: true; printErrors: false }
+    FileView { id: gate; path: Quickshell.env("SCAN_GATE"); blockWrites: true; printErrors: false }
+    function scans() {
+        marker.reload();
+        return marker.text().split("\\n").filter(line => line !== "").length;
+    }
+    function sample() {
+        return {busy: service.busy(), loading: service.loading, failed: service.failed};
+    }
+    Timer {
+        running: true; interval: 100; repeat: true
+        property int phase: 0
+        property int ticks: 0
+        property var report: ({})
+        onTriggered: {
+            if (++ticks > 300) { console.error("ABANDONED_TIMEOUT", phase); Qt.exit(1); return; }
+            try {
+                if (phase === 0) {
+                    gate.setText("hold");
+                    service.refresh();
+                    phase = 1;
+                } else if (phase === 1 && root.scans() === 1) {
+                    service.expire();
+                    report.expired = root.sample();
+                    service.refresh();
+                    report.asked = root.sample();
+                    gate.setText("");
+                    phase = 2;
+                } else if (phase === 2 && !service.loading && !service.busy()) {
+                    report.done = root.sample();
+                    report.scans = root.scans();
+                    report.entries = service.entries.length;
+                    stop();
+                    console.log("ABANDONED_REPORT " + JSON.stringify(report));
+                    Qt.quit();
+                }
+            } catch (error) {
+                console.error("ABANDONED_FAIL", phase, error);
+                Qt.exit(1);
+            }
+        }
+    }
+}
+"""
+
+
+# The guide opens and nothing reads the application list; choosing the step of the Windows machine, when the
+# probe finds somebody else's file under the name of its shortcut, makes the list the only thing that can say
+# what that file is: it is read then, and the step goes on when it ends.
+GUIDE_STEP_PROBE = """
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.core
+ShellRoot {
+    id: root
+    QtObject {
+        id: power
+        property string armedAction: ""
+        property bool busy: false
+        property string message: ""
+        property string lockReason: ""
+        function refreshHibernate() {}
+        function can(action) { return true; }
+        function cancel() {}
+    }
+    readonly property bool shared: Quickshell.env("WITH_TASKBAR") === "1"
+    Loader {
+        id: taskbar
+        active: root.shared
+        sourceComponent: ApplicationService {}
+    }
+    ProbeHost {
+        id: host
+        services: root.shared ? {power: power, taskbar: {applications: taskbar.item}} : {power: power}
+    }
+    FileView { id: marker; path: Quickshell.env("SCAN_MARKER"); blockAllReads: true; printErrors: false }
+    function scans() {
+        marker.reload();
+        return marker.text().split("\\n").filter(line => line !== "").length;
+    }
+    Timer {
+        running: true; interval: 100; repeat: true
+        property int phase: 0
+        property int ticks: 0
+        property int quiet: 0
+        property int seen: -1
+        property var report: ({})
+        onTriggered: {
+            if (++ticks > 300) { console.error("GUIDE_TIMEOUT", phase); Qt.exit(1); return; }
+            try {
+                if (phase === 0) {
+                    if (root.shared && taskbar.item?.loading !== false)
+                        return;
+                    host.toggle({id: "startmenu", panel: PANEL_URL, settings: {}}, Quickshell.screens[0], 40, 60, "top");
+                    host.panelItem.setPage("first-steps");
+                    phase = 1;
+                    return;
+                }
+                const panel = host.panelItem;
+                const count = root.scans();
+                // Idle: no scan under way, and the probe, once asked, has answered.
+                const busy = taskbar.item?.busy() === true || panel.applications.busy() === true
+                    || (!panel.probePending && panel.maintenanceData.terminal === undefined);
+                quiet = !busy && count === seen ? quiet + 1 : 0;
+                seen = count;
+                if (quiet < 15)
+                    return;
+                quiet = 0;
+                const row = panel.visibleEntries.find(entry => entry.id === "step-windows");
+                if (phase === 1) {
+                    report.opened = {scans: count, row: row !== undefined, pending: panel.pendingStep,
+                        probePending: panel.probePending};
+                    panel.activate(row);
+                    phase = 2;
+                } else {
+                    report.chosen = {scans: count, pending: panel.pendingStep, loading: panel.applications.loading,
+                        reason: panel.unavailableReason(row), interactive: panel.interactive(row)};
+                    stop();
+                    console.log("GUIDE_REPORT " + JSON.stringify(report));
+                    Qt.quit();
+                }
+            } catch (error) {
+                console.error("GUIDE_FAIL", phase, error);
+                Qt.exit(1);
+            }
+        }
+    }
+}
+"""
+
+
+# Leaving the guide while apps.py runs (held by the gate), after something was installed: without a taskbar the
+# list is still unread; with one, the list in hand predates the install.
+PENDING_LIST_PROBE = """
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.core
+ShellRoot {
+    id: root
+    QtObject {
+        id: power
+        property string armedAction: ""
+        property bool busy: false
+        property string message: ""
+        property string lockReason: ""
+        function refreshHibernate() {}
+        function can(action) { return true; }
+        function cancel() {}
+    }
+    readonly property bool shared: Quickshell.env("WITH_TASKBAR") === "1"
+    Loader {
+        id: taskbar
+        active: root.shared
+        sourceComponent: ApplicationService {}
+    }
+    ProbeHost {
+        id: host
+        services: root.shared ? {power: power, taskbar: {applications: taskbar.item}} : {power: power}
+    }
+    FileView { id: gate; path: Quickshell.env("SCAN_GATE"); blockWrites: true; printErrors: false }
+    // What apps.py finds from now on.
+    FileView { id: found; path: Quickshell.env("SCAN_FOUND"); blockWrites: true; printErrors: false }
+    property int settled: 0
+    Connections {
+        target: host.panelItem?.applications ?? null
+        function onLoadingChanged() { if (!host.panelItem.applications.loading) root.settled++; }
+    }
+    // What a row lets the user do.
+    function offer(entry) {
+        if (!entry)
+            return "absent";
+        if (entry.installedGame)
+            return "installed";
+        if (!host.panelItem.interactive(entry))
+            return "inert";
+        return entry.catalogAction === "open" ? "open" : "install";
+    }
+    function sample() {
+        const panel = host.panelItem;
+        const report = {};
+        const queries = {signal: "signal", telegram: "telegram", steam: "steam", battlenet: "battle.net"};
+        for (const id in queries) {
+            panel.searchField.text = queries[id];
+            report["search " + id] = offer(panel.visibleEntries.find(e => e.id === id));
+        }
+        panel.searchField.text = "";
+        panel.setPage("install-gaming");
+        for (const id of ["steam", "heroic", "battlenet"])
+            report["page " + id] = offer(panel.visibleEntries.find(e => e.id === id));
+        // Pages whose rows carry no catalog action of their own. FFmpeg has no launcher to look for.
+        const pages = {"install-messaging": ["signal", "telegram"], creation: ["tool-obs-studio", "tool-ffmpeg"],
+            tools: ["localsend", "bitwarden", "rustdesk"]};
+        for (const page in pages) {
+            panel.setPage(page);
+            for (const id of pages[page])
+                report["page " + id] = offer(panel.visibleEntries.find(e => e.id === id));
+        }
+        panel.setPage("install");
+        return report;
+    }
+    Timer {
+        running: true; interval: 100; repeat: true
+        property int phase: 0
+        property int ticks: 0
+        property var report: ({})
+        onTriggered: {
+            if (++ticks > 600) { console.error("PENDING_TIMEOUT", phase); Qt.exit(1); return; }
+            const panel = host.panelItem;
+            try {
+                if (phase === 0 && (!root.shared || taskbar.item?.loading === false)) {
+                    found.setText(Quickshell.env("SCAN_LATER"));
+                    gate.setText("hold");
+                    host.toggle({id: "startmenu", panel: PANEL_URL, settings: {}}, Quickshell.screens[0], 40, 60, "top");
+                    // Sampled in the turn that opens the menu: the system probe has not answered yet.
+                    report.probing = root.sample();
+                    host.panelItem.setPage("first-steps");
+                    phase = 1;
+                } else if (phase === 1 && panel.maintenanceData.foot) {
+                    // Sampled in the turn that leaves the guide, and again while the scan runs.
+                    panel.setPage("install");
+                    report.leaving = root.sample();
+                    phase = 2;
+                } else if (phase === 2) {
+                    report.reading = root.sample();
+                    // Asked again during the run, as for a new window: one more run is queued.
+                    panel.applications.refresh();
+                    gate.setText("");
+                    phase = 3;
+                } else if (phase === 3 && !panel.applications.loading) {
+                    report.read = root.sample();
+                    report.settled = root.settled;
+                    stop();
+                    console.log("PENDING_REPORT " + JSON.stringify(report));
+                    Qt.quit();
+                }
+            } catch (error) {
+                console.error("PENDING_FAIL", phase, error);
+                Qt.exit(1);
+            }
+        }
+    }
+}
+"""
+
+
+# What the Windows rows offer before the first answer of the probe, once it answers and while it runs again.
+WINDOWS_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    id: root
+    QtObject {
+        id: power
+        property string armedAction: ""
+        property bool busy: false
+        property string message: ""
+        property string lockReason: ""
+        function refreshHibernate() {}
+        function can(action) { return true; }
+        function cancel() {}
+    }
+    readonly property bool shared: Quickshell.env("WITH_TASKBAR") === "1"
+    Loader {
+        id: taskbar
+        active: root.shared
+        sourceComponent: ApplicationService {}
+    }
+    ProbeHost {
+        id: host
+        services: root.shared ? {power: power, taskbar: {applications: taskbar.item}} : {power: power}
+    }
+    function openMenu() {
+        host.toggle({id: "startmenu", panel: PANEL_URL, settings: {}}, Quickshell.screens[0], 40, 60, "top");
+    }
+    function offer(entry) {
+        if (!entry)
+            return "absent";
+        if (!host.panelItem.interactive(entry))
+            return "inert";
+        return entry.catalogAction === "open" ? "open" : "install";
+    }
+    function sample() {
+        const panel = host.panelItem;
+        const report = {};
+        panel.setPage("first-steps");
+        report.step = offer(panel.visibleEntries.find(e => e.id === "step-windows"));
+        panel.setPage("tools");
+        report.tools = offer(panel.visibleEntries.find(e => e.id === "windows-vm"));
+        panel.searchField.text = "windows";
+        report.search = offer(panel.visibleEntries.find(e => e.id === "windows-vm"));
+        panel.searchField.text = "";
+        panel.setPage("all-apps");
+        report.listed = panel.visibleEntries.some(e => e.id === "windows-vm");
+        panel.setPage("root");
+        return report;
+    }
+    Timer {
+        running: true; interval: 100; repeat: true
+        property int phase: 0
+        property int ticks: 0
+        property var report: ({})
+        onTriggered: {
+            if (++ticks > 600) { console.error("WINDOWS_TIMEOUT", phase); Qt.exit(1); return; }
+            const panel = host.panelItem;
+            try {
+                if (phase === 0 && (!root.shared || taskbar.item?.loading === false)) {
+                    root.openMenu();
+                    report.probing = root.sample();
+                    phase = 1;
+                } else if (phase === 1 && !panel.maintenanceData.terminal) {
+                    // The state file is read before the probe answers: sampled then, the step is already listed.
+                    const early = root.sample();
+                    if (early.step !== "absent" && !report.loaded)
+                        report.loaded = early;
+                } else if (phase === 1 && !panel.applications.loading && !panel.applications.busy()) {
+                    report.read = root.sample();
+                    // Probed again, as after an action: the previous answer is still in hand.
+                    for (let i = 0; i < panel.resources.length; i++)
+                        if (panel.resources[i].launching !== undefined && panel.resources[i].data !== undefined)
+                            panel.resources[i].refresh();
+                    report.reprobing = root.sample();
+                    stop();
+                    console.log("WINDOWS_REPORT " + JSON.stringify(report));
+                    Qt.quit();
+                }
+            } catch (error) {
+                console.error("WINDOWS_FAIL", phase, error);
+                Qt.exit(1);
+            }
+        }
+    }
+}
+"""
+
+
+@unittest.skipUnless(QS, "Quickshell requerido")
+class CatalogueScanTests(unittest.TestCase):
+    """Runs of apps.py per opening of the Start menu, hosted by PanelHost (hidden until the panel loads)."""
+
+    def session(self, probe, with_taskbar, windows="complete", listed=(), later=None):
+        """Runs probe over a private copy of the menu. windows: "complete" (installed), "kept" (removed, data
+        kept), "foreign" (kept, with somebody else's file in place of the shortcut) or "absent". listed: applications
+        that apps.py finds besides A, as (id, path); a path of None is the shortcut's. later: what the probe makes it
+        find from then on.
+
+        Returns the output, the path of the Windows shortcut and the paths handed to launch.py."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = root / "shell"
+            (session / "modules").mkdir(parents=True)
+            for name in ("ui", "icons"):
+                (session / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            # A copy, so that the Windows step reports what it would run instead of running it.
+            shutil.copytree(ROOT / "shell/core", session / "core", ignore=shutil.ignore_patterns("__pycache__"))
+            service = session / "core/MaintenanceService.qml"
+            source = service.read_text(encoding="utf-8")
+            signature = "function run(action: string, value: string): void {"
+            self.assertIn(signature, source)
+            service.write_text(source.replace(
+                signature, signature + '\n        console.log("MAINTENANCE " + action);\n        return;'),
+                encoding="utf-8")
+            # Lets a probe run out the deadline of a scan without waiting for it.
+            catalogue_service = session / "core/ApplicationService.qml"
+            source = catalogue_service.read_text(encoding="utf-8")
+            signature = "function busy(): bool {"
+            self.assertIn(signature, source)
+            catalogue_service.write_text(source.replace(
+                signature, "function expire(): void { catalogDeadline.triggered(); }\n    " + signature),
+                encoding="utf-8")
+            for module in (ROOT / "shell/modules").iterdir():
+                if module != MODULE:
+                    (session / "modules" / module.name).symlink_to(module)
+            menu = session / "modules/startmenu"
+            shutil.copytree(MODULE, menu, ignore=shutil.ignore_patterns("__pycache__"))
+            for name in ("i18n", "themes", "bin", "lib", "config"):
+                (root / name).symlink_to(ROOT / name, target_is_directory=True)
+            marker = root / "scans"
+            gate = root / "gate"
+            gate.write_text("", encoding="utf-8")
+            found = root / "found"
+            # Only a run of apps.py is a scan: other helpers import it as a library.
+            (menu / "apps.py").write_text(
+                "def discover():\n"
+                "    return []\n"
+                "if __name__ == '__main__':\n"
+                "    import pathlib, time\n"
+                f"    open({str(marker)!r}, 'a').write('scan\\n')\n"
+                f"    while pathlib.Path({str(gate)!r}).read_text() == 'hold':\n"
+                "        time.sleep(0.01)\n"
+                f"    print(pathlib.Path({str(found)!r}).read_text())\n", encoding="utf-8")
+            # The machine's state and shortcut are the real ones; the rest of the probe must not inspect the host.
+            data = {"XDG_STATE_HOME": str(root / "state"), "XDG_DATA_HOME": str(root / "data")}
+            with patch.dict(os.environ, data):
+                if windows != "absent":
+                    windows_vm.write_state(complete=True)
+                if windows == "complete":
+                    windows_vm.write_launcher()
+                shortcut = str(windows_vm.desktop_path())
+            if windows == "foreign":
+                Path(shortcut).parent.mkdir(parents=True)
+                Path(shortcut).write_text("[Desktop Entry]\nType=Application\nName=Other\n", encoding="utf-8")
+
+            def catalogue(extra):
+                return json.dumps([{"id": identifier, "name": identifier, "path": path or shortcut, "generic": "",
+                                    "keywords": [], "icon": ""}
+                                   for identifier, path in (("a.desktop", "/nonexistent"), *extra)])
+
+            found.write_text(catalogue(listed), encoding="utf-8")
+            (menu / "maintenance.py").write_text(
+                "import json, windows_vm\n"
+                "print(json.dumps({'foot': True, 'terminal': True, 'lutris': True, 'windows_vm_reason': '',\n"
+                "                  'windows_vm_launcher': windows_vm.launcher_entry(),\n"
+                "                  'windows_vm_launcher_gone': windows_vm.launcher_gone(),\n"
+                "                  'removals': {'windows_vm': windows_vm.read_state() is not None}}))\n",
+                encoding="utf-8")
+            # Opening the shortcut is only recorded; failing keeps the menu open for the next steps.
+            launches = root / "launches"
+            (menu / "launch.py").write_text(
+                "import sys\n"
+                f"open({str(launches)!r}, 'a').write(sys.argv[1] + '\\n')\n"
+                "sys.exit(1)\n", encoding="utf-8")
+            (session / "ProbeHost.qml").write_text(probe_host(), encoding="utf-8")
+            (session / "shell.qml").write_text(
+                probe.replace("PANEL_URL", json.dumps((menu / "Panel.qml").as_uri())), encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
+                   "XDG_CONFIG_HOME": str(root / "config-home"), "XDG_STATE_HOME": str(root / "state"),
+                   "XDG_DATA_HOME": str(root / "data"), "SCAN_MARKER": str(marker), "SCAN_GATE": str(gate),
+                   "WITH_TASKBAR": "1" if with_taskbar else "", "SCAN_FOUND": str(found),
+                   "SCAN_LATER": catalogue(listed if later is None else later)}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = run_in_group([QS, "-p", str(session / "shell.qml"), "--no-color"], timeout=90, env=env)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("TypeError", "ReferenceError", "Binding loop", "invalid context"):
+                self.assertNotIn(error, output)
+            opened = launches.read_text(encoding="utf-8").splitlines() if launches.exists() else []
+            return output, shortcut, opened
+
+    def scans(self, with_taskbar, windows="complete", listed=()):
+        output, shortcut, opened = self.session(CATALOGUE_PROBE, with_taskbar, windows, listed)
+        report = json.loads(output.split("CATALOGUE_REPORT ", 1)[1].splitlines()[0])
+        commands = [line.split("MAINTENANCE ", 1)[1].strip() for line in output.splitlines()
+                    if "MAINTENANCE " in line]
+        row = output.split("WINDOWS_ROW ", 1)[1].split()[0] == "true"
+        self.tool_state = output.split("WINDOWS_TOOL ", 1)[1].split()[0]
+        # What the Windows step did: whether it was offered, what it opened and what it ran.
+        return report, (row, [path == shortcut for path in opened], commands)
+
+    def check(self, report, expected):
+        self.assertEqual({step: result["scans"] for step, result in report.items()}, expected)
+        for step in ("leaveGuide", "first", "reopen"):
+            self.assertEqual(report[step]["entries"], 1, step)
+
+    def test_with_the_taskbar_the_menu_refreshes_its_catalogue_once_per_opening(self):
+        report, windows = self.scans(with_taskbar=True)
+        # "start" is the taskbar's own scan; a second list of the menu would add to it.
+        self.check(report, {"start": 1, "firstSteps": 0, "windows": 0, "leaveGuide": 1, "samePanel": 0,
+                            "hiddenAndShown": 0, "first": 1, "reopen": 1, "guideSearch": 1, "discarded": 0,
+                            "scanUnderWay": 1, "taskbarGone": 1})
+        self.assertEqual(report["taskbarGone"]["entries"], 1)
+        # An installed machine is opened through its shortcut.
+        self.assertEqual(windows, (True, [True], []))
+
+    def test_without_the_taskbar_the_menu_reads_its_list_once_per_opening(self):
+        report, windows = self.scans(with_taskbar=False, windows="kept")
+        self.check(report, {"start": 0, "firstSteps": 0, "windows": 0, "leaveGuide": 1, "samePanel": 0,
+                            "hiddenAndShown": 0, "first": 1, "reopen": 1, "guideSearch": 1, "discarded": 0})
+        # Removed keeping its data: there is no shortcut, so the step creates the machine again.
+        self.assertEqual(windows, (True, [], ["windows-vm"]))
+
+    def test_a_list_older_than_the_removal_does_not_open_the_deleted_shortcut(self):
+        stale = [("swayshell-windows-vm.desktop", None)]
+        for with_taskbar in (True, False):
+            with self.subTest(with_taskbar=with_taskbar):
+                report, windows = self.scans(with_taskbar, windows="kept", listed=stale)
+                # The list still has the entry: the probe, which is newer, wins over it.
+                self.assertEqual(report["leaveGuide"]["entries"], 2)
+                self.assertEqual(windows, (True, [], ["windows-vm"]))
+                self.assertEqual(self.tool_state, "missing")
+
+    def windows_rows(self, with_taskbar, windows):
+        listed = [("swayshell-windows-vm.desktop", None)]
+        output, _, _ = self.session(WINDOWS_PROBE, with_taskbar, windows, listed)
+        return json.loads(output.split("WINDOWS_REPORT ", 1)[1].splitlines()[0])
+
+    def test_nothing_offers_to_open_the_windows_machine_until_the_probe_answers(self):
+        rows = ("step", "tools", "search", "listed")
+        read = {"complete": ("open", "open", "open", True), "kept": ("install", "install", "install", False)}
+        for windows, expected in read.items():
+            for with_taskbar in (True, False):
+                with self.subTest(windows=windows, with_taskbar=with_taskbar):
+                    report = self.windows_rows(with_taskbar, windows)
+                    # Nothing is known yet: the list may still hold a shortcut deleted since it was read.
+                    for sampled in ("probing", "loaded"):
+                        self.assertIn(sampled, report)
+                        self.assertNotEqual(report[sampled]["step"], "open", sampled)
+                        self.assertNotEqual(report[sampled]["tools"], "open", sampled)
+                        self.assertNotEqual(report[sampled]["search"], "open", sampled)
+                    # The state file only says there is a machine: the step is listed, but cannot be opened yet.
+                    self.assertEqual(report["loaded"]["step"], "inert")
+                    self.assertEqual(report["read"], dict(zip(rows, expected)))
+                    self.assertEqual(report["reprobing"], dict(zip(rows, ("inert", "inert", "inert", False))))
+
+    def test_a_foreign_file_in_place_of_the_shortcut_stays_an_application(self):
+        for with_taskbar in (True, False):
+            with self.subTest(with_taskbar=with_taskbar):
+                report = self.windows_rows(with_taskbar, "foreign")
+                # It opens as any application; the guide is about our machine, so it creates it again.
+                self.assertEqual(report["read"],
+                                 {"step": "install", "tools": "open", "search": "open", "listed": True})
+
+    def test_an_installed_application_is_never_offered_while_the_list_is_being_read(self):
+        before = [("signal.desktop", "/nonexistent")]
+        later = before + [(name, "/nonexistent") for name in ("steam.desktop", "net.lutris.battlenet.desktop")]
+        keys = ["search signal", "search telegram", "search steam", "search battlenet",
+                "page steam", "page heroic", "page battlenet", "page signal", "page telegram",
+                "page tool-obs-studio", "page localsend", "page bitwarden", "page rustdesk"]
+        for with_taskbar in (False, True):
+            with self.subTest(with_taskbar=with_taskbar):
+                output, _, _ = self.session(PENDING_LIST_PROBE, with_taskbar, "absent", before, later)
+                report = json.loads(output.split("PENDING_REPORT ", 1)[1].splitlines()[0])
+                waiting = dict.fromkeys(keys, "inert")
+                # The taskbar's older list already has Signal: its row stays as it was through the rescan.
+                if with_taskbar:
+                    waiting.update({"search signal": "open", "page signal": "install"})
+                # The same rows wait for the system probe.
+                self.assertEqual({key: report["probing"][key] for key in keys}, waiting, "probing")
+                for moment in ("leaving", "reading"):
+                    self.assertEqual(report[moment], {**waiting, "page tool-ffmpeg": "install"}, moment)
+                self.assertEqual(report["read"], {
+                    "search signal": "open", "search telegram": "install", "search steam": "open",
+                    "search battlenet": "installed", "page steam": "installed", "page heroic": "install",
+                    "page battlenet": "installed",
+                    **dict.fromkeys(("page signal", "page telegram", "page tool-obs-studio", "page tool-ffmpeg",
+                                     "page localsend", "page bitwarden", "page rustdesk"), "install")})
+                # The queued run keeps the list marked as being read: it settles once, after both.
+                self.assertEqual(report["settled"], 1)
+
+    def test_a_list_asked_for_while_a_hung_scan_is_being_killed_is_still_read(self):
+        output, _, _ = self.session(ABANDONED_SCAN_PROBE, False, "absent")
+        report = json.loads(output.split("ABANDONED_REPORT ", 1)[1].splitlines()[0])
+        # The abandoned run is not one to wait for, and what is asked after it counts as being read.
+        self.assertEqual(report["expired"], {"busy": False, "loading": False, "failed": True})
+        # The failure stays, as after any other: only a list that was read ends it.
+        self.assertEqual(report["asked"], {"busy": True, "loading": True, "failed": True})
+        self.assertEqual(report["done"], {"busy": False, "loading": False, "failed": False})
+        self.assertEqual((report["scans"], report["entries"]), (2, 1))
+
+    def test_the_windows_step_reads_the_list_when_a_foreign_file_has_the_name_of_its_shortcut(self):
+        foreign = [("swayshell-windows-vm.desktop", None)]
+        for with_taskbar in (False, True):
+            with self.subTest(with_taskbar=with_taskbar):
+                output, _, _ = self.session(GUIDE_STEP_PROBE, with_taskbar, "foreign", foreign)
+                report = json.loads(output.split("GUIDE_REPORT ", 1)[1].splitlines()[0])
+                commands = [line.split("MAINTENANCE ", 1)[1].strip() for line in output.splitlines()
+                            if "MAINTENANCE " in line]
+                # Opening the guide reads nothing: the taskbar's own scan is the only one there is.
+                self.assertEqual(report["opened"], {"scans": 1 if with_taskbar else 0, "row": True,
+                                                    "pending": "", "probePending": True})
+                # Choosing the step asks the probe, which cannot tell: the list is read, once, and not waited
+                # for forever. Somebody else's file is an application, and the guide creates its own machine.
+                self.assertEqual(report["chosen"], {"scans": 2 if with_taskbar else 1, "pending": "",
+                                                    "loading": False, "reason": "", "interactive": True})
+                self.assertEqual(commands, ["windows-vm"])
+
+    def test_the_guide_does_not_mention_an_absent_windows_machine(self):
+        report, windows = self.scans(with_taskbar=False, windows="absent")
+        self.check(report, {"start": 0, "firstSteps": 0, "windows": 0, "leaveGuide": 1, "samePanel": 0,
+                            "hiddenAndShown": 0, "first": 1, "reopen": 1, "guideSearch": 1, "discarded": 0})
+        self.assertEqual(windows, (False, [], []))
 
 
 class DesktopEntryTests(unittest.TestCase):
@@ -2318,7 +3036,8 @@ ShellRoot {
             } else if (phase === 13 && !host.isOpen) {
                 widget.widget.togglePanel();
                 phase = 14;
-            } else if (phase === 14 && host.isOpen && panel.maintenanceData.terminal) {
+            } else if (phase === 14 && host.isOpen && panel.maintenanceData.terminal && !panel.testMaintenance.loading
+                    && !panel.apps.loading) {
                 root.require(root.findButton(panel, "menuList", "objectName").currentIndex === 0,
                     "a stationary pointer stole the selection on reopen");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "install"));
@@ -2786,7 +3505,7 @@ ShellRoot {
                     "EXE saves must open its own window on the active screen");
                 widget.widget.togglePanel();
                 phase = 80;
-            } else if (phase === 80 && host.isOpen && !panel.testMaintenance.loading) {
+            } else if (phase === 80 && host.isOpen && !panel.testMaintenance.loading && !panel.apps.loading) {
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {flatpak: true, flathub: true});
                 panel.setPage("install-gaming");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "heroic"));
@@ -2800,21 +3519,21 @@ ShellRoot {
                 catalog.visible = false;
                 widget.widget.togglePanel();
                 phase = 82;
-            } else if (phase === 82 && host.isOpen && !panel.testMaintenance.loading) {
+            } else if (phase === 82 && host.isOpen && !panel.testMaintenance.loading && !panel.apps.loading) {
                 panel.setPage("install-gaming");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "xbox-cloud-gaming"));
                 phase = 83;
             } else if (phase === 83 && !host.isOpen) {
                 widget.widget.togglePanel();
                 phase = 84;
-            } else if (phase === 84 && host.isOpen && !panel.testMaintenance.loading) {
+            } else if (phase === 84 && host.isOpen && !panel.testMaintenance.loading && !panel.apps.loading) {
                 panel.setPage("install-gaming");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "roblox"));
                 phase = 85;
             } else if (phase === 85 && !host.isOpen) {
                 widget.widget.togglePanel();
                 phase = 86;
-            } else if (phase === 86 && host.isOpen && !panel.testMaintenance.loading) {
+            } else if (phase === 86 && host.isOpen && !panel.testMaintenance.loading && !panel.apps.loading) {
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {flatpak: true, flathub: true});
                 panel.setPage("install");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "tools"));
@@ -2907,7 +3626,7 @@ ShellRoot {
                     "LocalSend Firewall link must close the catalog and open Firewall");
                 widget.widget.togglePanel();
                 phase = 880;
-            } else if (phase === 880 && host.isOpen && !panel.testMaintenance.loading) {
+            } else if (phase === 880 && host.isOpen && !panel.testMaintenance.loading && !panel.apps.loading) {
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {flatpak: true, flathub: true});
                 panel.setPage("tools");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "bitwarden"));
@@ -2921,7 +3640,7 @@ ShellRoot {
                 catalog.visible = false;
                 widget.widget.togglePanel();
                 phase = 882;
-            } else if (phase === 882 && host.isOpen && !panel.testMaintenance.loading) {
+            } else if (phase === 882 && host.isOpen && !panel.testMaintenance.loading && !panel.apps.loading) {
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {flatpak: true, flathub: true});
                 panel.setPage("tools");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "rustdesk"));
@@ -3017,7 +3736,8 @@ ShellRoot {
             } else if (phase === 89 && !host.isOpen && Date.now() >= nextAt) {
                 widget.widget.togglePanel();
                 phase = 910;
-            } else if (phase === 910 && host.isOpen && !panel.testMaintenance.loading) {
+            // The reopened panel offers nothing to install until apps.py has answered.
+            } else if (phase === 910 && host.isOpen && !panel.testMaintenance.loading && !panel.apps.loading) {
                 panel.setPage("all-apps");
                 const search = root.findButton(panel, "menuSearch", "objectName");
                 search.text = "claude";

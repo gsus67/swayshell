@@ -119,8 +119,11 @@ FocusScope {
                 I18n.t("startmenu.first_steps_quick_detail"))
         ];
         // The Windows machine is only mentioned where there already is one.
-        const launcher = catalogLauncher(windowsVmEntry("windows-vm"));
-        // An install that never finished only leaves its state file, which stands in until the probe answers.
+        // The guide reads no application list and only means our machine: the maintenance probe says whether
+        // its shortcut exists, and until it answers there is nothing to open.
+        const launcher = maintenance.loading ? null : maintenanceData.windows_vm_launcher;
+        // Until the probe answers, the state file is the only sign of any machine: installed, half-installed or
+        // removed with its data kept.
         if (launcher || removals.windows_vm || maintenance.loading && windowsState.present)
             rows.push(Object.assign(step("step-windows", "startmenu.first_steps_windows", "windows-vm",
                 "Open the Windows machine", I18n.t("startmenu.first_steps_windows_detail")),
@@ -626,7 +629,8 @@ FocusScope {
                 parentLabel: I18n.t("startmenu.search_root_path")
             })), catalogContext(removing, {
                 install: I18n.t("startmenu.install"), open: I18n.t("taskbar.open"),
-                remove: I18n.t("startmenu.remove"), loading: I18n.t("startmenu.maintenance_loading"),
+                remove: I18n.t("startmenu.remove"),
+                loading: I18n.t(maintenance.loading ? "startmenu.maintenance_loading" : "startmenu.loading"),
                 installed: I18n.t("startmenu.ai_installed"), unknown: I18n.t("startmenu.state_unknown")
             })).map(entry => catalogPageRow(entry))
     readonly property var visibleEntries: !filtering || wallpaperInput ? menuEntries
@@ -680,7 +684,7 @@ FocusScope {
                     : I18n.t("startmenu.gpus_unavailable");
         }
         // Search rows of unknown state are inert: the footer is what says the list could not be read.
-        if (apps.failed && visibleEntries.some(entry => applicationsReason(entry) === "startmenu.apps_unknown"))
+        if (listFailed && visibleEntries.some(entry => applicationsReason(entry) === "startmenu.apps_unknown"))
             return I18n.t("startmenu.apps_unknown");
         if (page === "autologin") return "";
         if (page === "disks") {
@@ -715,8 +719,35 @@ FocusScope {
     Component.onCompleted: {
         configuration.reload();
         search.forceActiveFocus();
+        catalogueTimer.restart();
     }
-    // Deferred so that whoever opened the menu can name its page first. The timer
+    // apps.py runs when the menu shows applications, at most once per opening. The First steps guide shows
+    // none, so opening it reads nothing; leaving it or searching from it does. Asked later, so that a caller
+    // that opens the menu and turns to the guide at once has already done so. Through a Timer of the panel
+    // and not Qt.callLater: a panel unloaded in the same turn takes the request with it.
+    property bool catalogueRequested: false
+    Timer {
+        id: catalogueTimer
+        interval: 0
+        onTriggered: panel.requestCatalogue()
+    }
+    // An opening is an instance of this panel, which PanelHost loads anew each time. Visibility plays no part:
+    // the panel hidden behind a file picker and shown again is still the same opening.
+    // wanted: a step of the guide that cannot be decided without the list.
+    function requestCatalogue(wanted = false): void {
+        if (page === "first-steps" && !filtering && !wanted)
+            return;
+        // Our own list may still be unread: the taskbar went away while the menu was open.
+        if (catalogueRequested && !(apps === localApps && localApps.loading))
+            return;
+        // A scan already under way is enough: asking again would queue a second one.
+        if (!apps.busy())
+            apps.refresh();
+        // Set afterwards: no moment in which the old list passes for the one of this opening.
+        catalogueRequested = true;
+    }
+    onAppsChanged: catalogueTimer.restart()
+    // The system probe is deferred the same way: whoever opened the menu can name its page first. The timer
     // goes away with the panel: a call queued with Qt.callLater would outlive a
     // menu closed at once and run without its functions.
     Timer {
@@ -724,13 +755,16 @@ FocusScope {
         running: true
         onTriggered: panel.probeForPage()
     }
-    onPageChanged: probeForPage()
+    onPageChanged: {
+        catalogueTimer.restart();
+        probeForPage();
+    }
     // Searching leaves behind the step that was waiting for the probe.
     onFilteringChanged: {
         pendingStep = "";
+        catalogueTimer.restart();
         probeForPage();
     }
-    onVisibleChanged: if (visible) panel.apps.refresh()
     onConfirmingChanged: if (!confirming) search.forceActiveFocus()
     onShowingShortcutsChanged: if (showingShortcuts) shortcutPanel.item?.forceActiveFocus()
     Component.onDestruction: if (confirming && power?.armedAction) power.cancel()
@@ -1187,12 +1221,22 @@ FocusScope {
     // Installed apps are opened, never reinstalled; nothing is offered until the system probe has finished, nor
     // what only the application list can tell while that list has not been read or could not be.
     function catalogState(entry: var): string {
+        // Where the probe saw nothing in place of the Windows shortcut, that row does not wait for the list.
+        const probed = entry.app === "tools:windows_vm" && Boolean(maintenanceData.windows_vm_launcher_gone);
         return Search.catalogState(entry, {
             loading: maintenance.loading
-                || !!entry.launchIds?.length && !apps.loaded && apps.loading && !windowsVmBlocked(entry),
-            appsFailed: apps.failed && !windowsVmBlocked(entry), ai: maintenanceData.ai, removals, launcher: catalogLauncher
+                || !!entry.launchIds?.length && !apps.loaded && apps.loading && !probed && !windowsVmBlocked(entry),
+            listing: unlisted && !probed && !windowsVmBlocked(entry),
+            appsFailed: listFailed && !windowsVmBlocked(entry), ai: maintenanceData.ai, removals, launcher: catalogLauncher
         });
     }
+
+    // The application list could not be read the last time and has not been read well since.
+    readonly property bool listFailed: Boolean(apps.failed)
+
+    // The list of this opening is not read yet: the one in hand, if any, may predate an install. Installed apps
+    // keep their row through a rescan; the others wait, as they already do for the system probe.
+    readonly property bool unlisted: !catalogueRequested || Boolean(apps.loading)
 
     // A missing /dev/kvm explains the Windows machine by itself: it is said before an unknown application list,
     // and nothing installs the machine anyway.
@@ -1226,9 +1270,20 @@ FocusScope {
     }
 
     function catalogLauncher(entry: var): var {
+        const windows = entry.app === "tools:windows_vm";
+        if (windows) {
+            // Until the probe answers, neither the list nor its previous answer says the shortcut is still there.
+            if (maintenance.loading)
+                return null;
+            if (maintenanceData.windows_vm_launcher)
+                return maintenanceData.windows_vm_launcher;
+        }
+        // A list read before the machine was removed still has our shortcut, at the place the probe found
+        // empty. Any other file under that name is somebody else's and counts as for every application.
+        const gone = windows ? maintenanceData.windows_vm_launcher_gone : "";
         const ids = entry.launchIds ?? [];
-        return apps.entries.find(candidate => ids.includes(candidate.id)
-            || ids.includes(candidate.id + ".desktop")) ?? null;
+        return apps.entries.find(candidate => !(gone && candidate.path === gone)
+            && (ids.includes(candidate.id) || ids.includes(candidate.id + ".desktop"))) ?? null;
     }
 
     // The application row of a catalog app (matched by its launcher) is the same app: the catalog row replaces it.
@@ -1555,6 +1610,31 @@ FocusScope {
         }
     }
 
+    // The probe has answered, or the list a step waited for has been read: the step runs. One answer ends the
+    // wait, even if the row went away with it.
+    function resumeStep(): void {
+        const step = firstStepList().find(entry => entry.id === pendingStep);
+        if (!step) {
+            pendingStep = "";
+            return;
+        }
+        // The guide reads no application list. The Windows machine needs it only when the probe found a file under
+        // the name of its shortcut that is not ours: that is an application like any other, so it is read now and
+        // the step waits for it. A list of the taskbar read earlier may predate that file: it is read once per
+        // opening too, even though it already names the file.
+        const probeSilent = !maintenanceData.windows_vm_launcher && !maintenanceData.windows_vm_launcher_gone;
+        if (step.id === "step-windows" && !step.launcher
+                && (catalogState(windowsVmEntry("windows-vm")) === "loading" || probeSilent && !catalogueRequested)) {
+            requestCatalogue(true);
+            if (apps.busy())
+                return;
+        }
+        pendingStep = "";
+        // Composing a search has not changed its text yet, but it has moved on too.
+        if (!search.preeditText)
+            activate(Object.assign({page: "first-steps"}, step));
+    }
+
     function activate(entry: var): void {
         if (!entry || closing || confirming || !interactive(entry))
             return;
@@ -1817,11 +1897,18 @@ FocusScope {
 
     ApplicationService {
         id: localApps
+        // Read by requestCatalogue, and never while the taskbar has the list.
+        autoScan: false
         preferencesEnabled: panel.homeLayout && !panel.services?.taskbar
     }
 
     Connections {
         target: panel.apps
+        // The list read for a step of the guide ends: the step goes on, if the probe has answered.
+        function onLoadingChanged(): void {
+            if (!panel.apps.loading && panel.pendingStep && !maintenance.loading)
+                panel.resumeStep();
+        }
         function onLaunchFinished(success: bool, origin: var): void {
             if (origin !== panel)
                 return;
@@ -1872,12 +1959,7 @@ FocusScope {
         onLoadingChanged: {
             if (loading)
                 return;
-            // One answer ends the wait, even if the row went away with it.
-            const step = panel.firstStepList().find(entry => entry.id === panel.pendingStep);
-            panel.pendingStep = "";
-            // Composing a search has not changed its text yet, but it has moved on too.
-            if (step && !search.preeditText)
-                panel.activate(Object.assign({page: "first-steps"}, step));
+            panel.resumeStep();
         }
         onLaunchFinished: (success, files) => {
             if (success)
