@@ -512,7 +512,7 @@ Scope {
             pendingRequest = [];
             // The killed helper is gone: now the state can be read again.
             if (rereadPending)
-                Qt.callLater(rereadAfterUncertain);
+                rereadLater.start();
             return;
         }
         const change = isChange(pendingRequest);
@@ -556,7 +556,7 @@ Scope {
         uncertainKey = "firewall.change_uncertain";
         rereadPending = true;
         failRequest(uncertainKey);
-        Qt.callLater(rereadAfterUncertain);
+        rereadLater.start();
     }
 
     // An unconfirmed change outranks whatever the re-read says about itself.
@@ -576,6 +576,13 @@ Scope {
             uncertainKey = key;
             keepUncertain();
         }
+    }
+
+    // A deferred call is a Timer child, so it is dropped with the service.
+    Timer {
+        id: rereadLater
+        interval: 0
+        onTriggered: service.rereadAfterUncertain()
     }
 
     Timer {
@@ -601,7 +608,7 @@ Scope {
             service.keepUncertain();
             // A helper that never ran sends no exit, so there is nothing to wait for.
             if (!process.running)
-                Qt.callLater(service.rereadAfterUncertain);
+                rereadLater.start();
         }
     }
 

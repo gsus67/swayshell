@@ -271,10 +271,17 @@ de Quickshell con `WlSessionLock` y, para autenticar, `systemd-run` y `unix_chkp
 termina en 3 segundos, bloquea igualmente sin poder verificar la contraseña. Solo
 queda sin bloquear si Sway rechaza además ese bloqueo y swaylock vuelve a fallar.
 Cuando `swayshellctl lock` pide el bloqueo al shell, solo espera su confirmación
-unos 0,6 segundos (más lo que tarden las consultas), pero el primer bloqueo del
-shell puede tardar 5 (2 de comprobación y 3 de respaldo). Si entretanto swaylock
+hasta unos 3 segundos (el plazo de la comprobación de herramientas del primer bloqueo,
+2, más 1 de margen; termina en cuanto el shell lo confirma y solo agota el plazo si no
+llega a confirmarlo). Si la comprobación y el respaldo
+agotan sus plazos, ese primer bloqueo puede tardar 5 segundos (2 de comprobación y
+3 de respaldo). Si entretanto swaylock
 tampoco puede actuar, la orden devuelve un error aunque el shell bloquee la sesión
-después. Consulta [Energía](STARTMENU.md#energía).
+después. Si el shell tarda más de ese margen en lanzar su respaldo, la orden y el
+shell pueden lanzar `swaylock` a la vez: el segundo en lanzarse no puede bloquear
+porque la sesión ya lo está. Solo si ese segundo es el de la orden, esta puede
+devolver un error aunque la sesión esté bloqueada; si es el del shell, la orden
+bloquea y termina bien. Consulta [Energía](STARTMENU.md#energía).
 
 El instalador no activa ni inicia servicios del sistema (NetworkManager,
 firewalld, fwupd, power-profiles-daemon): solo instala los paquetes. Si un
@@ -437,7 +444,8 @@ para actualizar los enlaces, recargar las unidades y reiniciar el servicio.
   y los módulos de `sway-bar`. La CLI enumera en stderr las rutas omitidas,
   incluidos los enlaces de módulos. Si el `config.json` antiguo apunta a un
   destino inexistente, corrige el enlace y vuelve a ejecutar el instalador.
-- El instalador retira `sway-bar.service`. Si detecta
+- El instalador retira `sway-bar.service`. Si la habías editado, o es un enlace
+  roto, guarda antes una copia en `sway-bar.service.swayshell.bak`. Si detecta
   `sway-bar.service.d/`, avisa y conserva los archivos. Revisa qué ajustes
   necesitas trasladar con `systemctl --user edit swayshell.service`.
 - El cambio de destino IPC de `swaybar` a `swayshell` es incompatible.
@@ -470,17 +478,30 @@ scripts/install.sh --uninstall
 ```
 
 La desinstalación retira los bloques de autoarranque y de login en `tty1`,
-restaura las directivas comentadas y deshabilita, detiene y elimina la unidad.
+restaura las directivas comentadas y deshabilita, detiene y elimina las unidades
+`swayshell.service` y `swayshell-polkit.service` que reconoce como publicadas
+por el proyecto. Si las modificaste o las sustituiste por un enlace, también las
+quita cuando el enlace `~/.config/swayshell/app` apunta a este repositorio,
+porque dependen de él; antes guarda una copia y avisa de su ruta (de un enlace
+se copia el enlace y su destino no se toca). Si ese enlace no existe o apunta a
+otro sitio, las conserva sin deshabilitarlas ni detenerlas y lo avisa. Si no
+puede deshabilitar una unidad, se detiene con un error, salvo que sea un enlace
+roto o una unidad enmascarada con un enlace; al reintentarlo no repite una copia
+idéntica. La previsualización indica las unidades que quitaría, las que
+conservaría, las copias que guardaría y, si ya existe una idéntica, su ruta.
+Los ajustes adicionales de `swayshell.service.d/` o
+`swayshell-polkit.service.d/` (los que crea `systemctl --user edit`) no se
+borran: si quitas la unidad, la desinstalación avisa de su ruta.
 Las directivas se restauran incluso si ya retiraste el bloque de autoarranque.
 Si el archivo de Sway sigue tal como quedó tras instalar,
 recupera los bytes originales. Para aplicar la restauración en una sesión
 abierta, ejecuta `swaymsg reload`. La desinstalación también quita los enlaces
 a este repositorio y conserva `config.json`, los módulos del usuario, el
 estado y las copias de seguridad. Entre ellas pueden quedar
-`swayshell.service.swayshell.bak` y, si migraste desde `sway-bar`,
-`sway-bar.service.swayshell.bak` (con un sufijo añadido si ya existía una) en
-`~/.config/systemd/user`, con los cambios que hubieras hecho a cada unidad;
-bórralas si no las necesitas.
+`swayshell.service.swayshell.bak`, `swayshell-polkit.service.swayshell.bak` y,
+si migraste desde `sway-bar`, `sway-bar.service.swayshell.bak` (con un sufijo
+añadido si ya existía una distinta) en `~/.config/systemd/user`, con los cambios que
+hubieras hecho a cada unidad; bórralas si no las necesitas.
 
 La máquina virtual de Windows no se toca: el instalador no ejecuta Podman, así
 que su contenedor, sus datos y su contraseña siguen ahí. Si hay algo que quitar,

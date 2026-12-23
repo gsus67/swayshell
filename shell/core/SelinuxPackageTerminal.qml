@@ -54,11 +54,16 @@ Scope {
         }
         onExited: (exitCode, exitStatus) => {
             // The codes of terminal_prompt.py. 125 (CANCELLED): no at the prompt or at the password, or
-            // the window closed there; nothing ran.
+            // the window closed there (even before the program checked its terminal, or with the
+            // terminal already hung up before the first command), or a stop that arrived as a sudo was
+            // being started before any command had run (even if that launch failed); nothing ran.
             if (exitCode === 125 && exitStatus === 0)
                 return;
-            // 130 (INTERRUPTED): stopped while the command ran. 9 (KILLED): the window was closed and the
-            // program was still waiting a minute later, so foot killed it; the command may still be running.
+            // 130 (INTERRUPTED): stopped while the command ran, or between two commands with none
+            // running. Once the last command has ended well, a later signal of the window does not
+            // change it (a finished installation stays 0).
+            // 9 (KILLED): the window was closed and the program was still waiting a minute later,
+            // so foot killed it; the command may still be running.
             if ((exitCode === 130 || exitCode === 9) && exitStatus === 0)
                 root.interrupted = true;
             else if (exitCode !== 0 || exitStatus !== 0)

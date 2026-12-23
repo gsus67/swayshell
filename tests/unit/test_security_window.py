@@ -46,7 +46,8 @@ ERROR_KEYS = ("selinux.read_failed", "selinux.timeout", "selinux.output_too_larg
               "selinux.context_failed", "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
               "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
               "selinux.preflight.nested_mount", "selinux.preflight.rule_missing",
-              "selinux.preflight.disabled", "selinux.preflight.read_failed", "selinux.alerts_missing",
+              "selinux.preflight.disabled", "selinux.preflight.read_failed",
+              "selinux.preflight.ports_not_loaded", "selinux.alerts_missing",
               "selinux.alerts_unreadable", "selinux.alert_not_applicable", "selinux.enforcing_unchanged",
               "selinux.mode_failed", "selinux.interrupted")
 # What a finished change answers with (APPLIED_KEYS of the backend).
@@ -218,9 +219,9 @@ ShellRoot {
         const reloadOk = buttons.length === 1 && booleansAsked === 1 && !enforcing.booleansLoading
             && !enforcing.running && enforcing.booleansStatus === "";
 
-        // 10. The 32 keys of the white list are the only ones shown, each with its own text.
+        // 10. The 33 keys of the white list are the only ones shown, each with its own text.
         const keys = failed.errorKeys;
-        let keysOk = keys.length === 32;
+        let keysOk = keys.length === 33;
         for (const key of keys) {
             failed.applyOutput(0, 0, JSON.stringify({ok: false, messageKey: key}));
             keysOk = keysOk && failed.status === "error" && failed.messageKey === key
@@ -1760,6 +1761,11 @@ ShellRoot {
         const removeBack = {action: "remove-context", pattern: pattern};
         const setBack = {action: "set-context", pattern: pattern, type: "httpd_sys_content_t", relabelPath: null};
         const sshRules = [{type: "ssh_port_t", protocol: "tcp", port: "22"}];
+        // Ports of the policy: only the second one shares a port with tcp 2222.
+        const portPolicy = [{type: "reserved_port_t", protocol: "tcp", port: "1-511"},
+            {type: "unreserved_port_t", protocol: "tcp", port: "1024-32767"},
+            {type: "http_port_t", protocol: "udp", port: "2222"}];
+        const overlapping = [portPolicy[1]];
 
         // 1. Nothing is read or started until the owner asks.
         check("idle", idle.previewCommand.length === 0 && idle.applyCommand.length === 0 && !idle.applying
@@ -2033,6 +2039,17 @@ ShellRoot {
             === I18n.t("selinux.ctx_confirm_relabel", {path: "/srv/web"}));
         idleView.cancelConfirmation();
         idleView.portSpec = "2222";
+        // Adding a port is not previewed until both lists are loaded: the check needs them.
+        for (const [name, local, policy] of [["none", null, null], ["local_only", [], null], ["policy_only", null, []]]) {
+            idle.localPorts = local;
+            idle.policyPorts = policy;
+            idleView.review(idleView.portRequest);
+            check("add_port_needs_lists_" + name, idle.previewFailed && !idle.previewLoading
+                && idle.previewMessageKey === "selinux.preflight.ports_not_loaded" && !idleView.canConfirmPending);
+            idleView.cancelConfirmation();
+        }
+        idle.localPorts = [];
+        idle.policyPorts = [];
         idleView.review(idleView.portRequest);
         pv(idle, [bin + "semanage port -a -t ssh_port_t -p tcp 2222"], {action: "remove-port", protocol: "tcp", port: "2222"});
         check("port_preview_ok", idle.previewReady && named(idleView, "selinuxCtxConfirmationText").text
@@ -2047,11 +2064,13 @@ ShellRoot {
         check("port_refuses_other_protocol", idle.previewFailed && !idleView.canConfirmPending);
         idleView.cancelConfirmation();
         idleView.portSpec = "";
+        idle.localPorts = null;
+        idle.policyPorts = null;
         // Removing a rule of the ports needs the full list: without it nothing is previewed.
         idleView.removePort({protocol: "tcp", port: "2222"});
         check("remove_port_needs_list", idleView.confirming && idle.previewFailed && !idle.previewLoading
-            && idle.previewMessageKey === "selinux.preflight.read_failed" && !idleView.canConfirmPending
-            && named(idleView, "selinuxCtxPreviewMessage").text === I18n.t("selinux.preflight.read_failed"));
+            && idle.previewMessageKey === "selinux.preflight.ports_not_loaded" && !idleView.canConfirmPending
+            && named(idleView, "selinuxCtxPreviewMessage").text === I18n.t("selinux.preflight.ports_not_loaded"));
         idleView.cancelConfirmation();
         check("rules_only_when_loaded", idle.rulesFor({action: "set-port", protocol: "tcp", port: "1", type: "ssh_port_t"}) === null
             && idle.rulesFor(idleView.fileRequest) === null && idle.rulesFor(null) === null);
@@ -2211,24 +2230,55 @@ ShellRoot {
 
         // 12. A rule of the ports travels with the list; what it says is the new state.
         sf.localPorts = sshRules;
+        sf.policyPorts = portPolicy;
         vf.tab = "ports";
         vf.portProtocol = "tcp";
         vf.portSpec = "2222";
         vf.portType = "ssh_port_t";
-        check("f_rules_for", same(sf.rulesFor(vf.portRequest), sshRules) && sf.rulesFor(vf.fileRequest) === null);
+        check("f_rules_for", same(sf.rulesFor(vf.portRequest), {local: sshRules, policy: overlapping})
+            && sf.rulesFor(vf.fileRequest) === null);
+        // A range that only ends on the port shares it. The helper takes no huge argument: what is
+        // sent of the policy is cut at 256 rules, which still hold a conflict.
+        const touching = {type: "http_port_t", protocol: "tcp", port: "2000-2222"};
+        const longList = [];
+        for (let n = 0; n < 300; n++)
+            longList.push({type: "http_port_t", protocol: "tcp", port: String(3000 + n)});
+        sf.policyPorts = [touching, {type: "http_port_t", protocol: "tcp", port: "2223-2300"}].concat(longList);
+        check("f_rules_ends_and_limit", same(sf.rulesFor(vf.portRequest).policy, [touching])
+            && sf.rulesFor({action: "set-port", protocol: "tcp", port: "3000-3299",
+                type: "ssh_port_t"}).policy.length === 256);
+        // More than 256 rules overlap a wide range: the cut keeps exactly 256, in whatever order the
+        // policy lists them, and at most the few generic ranges are of a generic type, so what is
+        // sent still holds rules that are a conflict (the helper answers it, see PortTests).
+        const genericTypes = ["reserved_port_t", "hi_reserved_port_t", "unreserved_port_t", "ephemeral_port_t"];
+        const genericRanges = [{type: "reserved_port_t", protocol: "tcp", port: "1-511"},
+            {type: "hi_reserved_port_t", protocol: "tcp", port: "512-1023"},
+            {type: "unreserved_port_t", protocol: "tcp", port: "1024-32767"},
+            {type: "ephemeral_port_t", protocol: "tcp", port: "32768-60999"},
+            {type: "unreserved_port_t", protocol: "tcp", port: "61001-65535"}];
+        const wide = {action: "set-port", protocol: "tcp", port: "1-65535", type: "ssh_port_t"};
+        const notGeneric = rules => rules.filter(rule => genericTypes.indexOf(rule.type) < 0).length;
+        sf.policyPorts = genericRanges.concat(longList);
+        const cutFirst = sf.rulesFor(wide).policy;
+        sf.policyPorts = longList.concat(genericRanges);
+        const cutLast = sf.rulesFor(wide).policy;
+        check("f_rules_cut_keeps_conflicts", cutFirst.length === 256 && cutLast.length === 256
+            && notGeneric(cutFirst) >= 256 - genericRanges.length && notGeneric(cutLast) === 256);
+        sf.policyPorts = portPolicy;
         named(vf, "selinuxCtxPortReview").clicked();
         const askedF = argv(sf.previewCommand);
-        check("f_asked_with_rules", vf.confirming && askedF.length === 8 && askedF[3] === "preview-set-port"
+        check("f_asked_with_rules", vf.confirming && askedF.length === 9 && askedF[3] === "preview-set-port"
             && askedF[4] === "tcp" && askedF[5] === "2222" && askedF[6] === "ssh_port_t"
-            && askedF[7] === JSON.stringify(sshRules));
+            && askedF[7] === JSON.stringify(sshRules) && askedF[8] === JSON.stringify(overlapping));
         const backPort = {action: "remove-port", protocol: "tcp", port: "2222"};
         pv(sf, [bin + "semanage port -a -t ssh_port_t -p tcp 2222"], backPort);
-        check("f_preview", sf.previewReady && vf.canConfirmPending && same(sf.previewResult.rules, sshRules));
+        check("f_preview", sf.previewReady && vf.canConfirmPending
+            && same(sf.previewResult.rules, {local: sshRules, policy: overlapping}));
         vf.confirmPending();
         const ranF = argv(sf.applyCommand);
-        check("f_started", sf.applying && sf.applyIntervalMs === 190000 && sf.lastSteps === 1 && ranF.length === 8
+        check("f_started", sf.applying && sf.applyIntervalMs === 190000 && sf.lastSteps === 1 && ranF.length === 9
             && ranF[3] === "set-port" && ranF[4] === "tcp" && ranF[5] === "2222" && ranF[6] === "ssh_port_t"
-            && ranF[7] === JSON.stringify(sshRules));
+            && ranF[7] === JSON.stringify(sshRules) && ranF[8] === JSON.stringify(overlapping));
         done(sf, {ok: true, messageKey: "selinux.port_applied", command: "x"});
         check("f_done", sf.applyOk && sf.applyMessageKey === "selinux.port_applied" && sf.localPorts.length === 2
             && sf.localPorts.some(item => item.port === "2222" && item.protocol === "tcp" && item.type === "ssh_port_t")
@@ -2237,7 +2287,8 @@ ShellRoot {
         named(vf, "selinuxCtxRevert").clicked();
         check("f_revert_asks_again", vf.confirming && !sf.applying && same(sf.previewRequest, backPort));
         pv(sf, [bin + "semanage port -d -p tcp 2222"], {action: "set-port", protocol: "tcp", port: "2222", type: "ssh_port_t"});
-        check("f_revert_preview", sf.previewReady && vf.canConfirmPending && same(sf.previewResult.rules, sf.localPorts)
+        check("f_revert_preview", sf.previewReady && vf.canConfirmPending
+            && same(sf.previewResult.rules, {local: sf.localPorts})
             && named(vf, "selinuxCtxConfirmationText").text
             === I18n.t("selinux.ctx_confirm_remove_port", {port: "2222", protocol: "tcp"}));
         vf.cancelConfirmation();
@@ -2252,6 +2303,10 @@ ShellRoot {
             && askedG[6] === JSON.stringify(sg.localPorts)
             && named(vg, "selinuxCtxConfirmationText").text
             === I18n.t("selinux.ctx_confirm_remove_port", {port: "2222", protocol: "udp"}));
+        // Before removing it: adding it back may be refused, and the card says so.
+        check("g_readd_warned", shown(vg, "selinuxCtxRemovePortNote")
+            && named(vg, "selinuxCtxRemovePortNote").text === I18n.t("selinux.ctx_remove_port_note")
+            && I18n.t("selinux.ctx_remove_port_note") !== "selinux.ctx_remove_port_note");
         const setPort = {action: "set-port", protocol: "udp", port: "2222", type: "ssh_port_t"};
         pv(sg, [bin + "semanage port -d -p udp 2222"], setPort);
         vg.confirmPending();
@@ -2263,6 +2318,10 @@ ShellRoot {
         check("g_done", sg.applyOk && sg.localPorts.length === 1 && sg.localPorts[0].protocol === "tcp"
             && !shown(vg, "selinuxCtxPortRule_udp_2222") && shown(vg, "selinuxCtxPortRule_tcp_2222")
             && same(sg.revertRequest, setPort) && shown(vg, "selinuxCtxRevert"));
+        // Adding the rule back needs the lists of the policy too.
+        check("g_revert_needs_policy", vg.revertNeedsPorts && !named(vg, "selinuxCtxRevert").interactive);
+        sg.policyPorts = portPolicy;
+        check("g_revert_after_loading", !vg.revertNeedsPorts && named(vg, "selinuxCtxRevert").interactive);
 
         // 14. What the helper answers is read, never trusted: wrong keys, odd shapes, a lost answer.
         const answer = (request, steps, value, code) => {
@@ -2357,7 +2416,7 @@ ShellRoot {
         check("h_revert_button_does_nothing", !vh.confirming && sh.previewRequest === null && !sh.applying);
         vh.armAgain(sh.revertRequest);
         check("h_revert_refused_by_service", vh.confirming && sh.previewFailed && !sh.previewLoading
-            && sh.previewMessageKey === "selinux.preflight.read_failed" && !vh.canConfirmPending
+            && sh.previewMessageKey === "selinux.preflight.ports_not_loaded" && !vh.canConfirmPending
             && !sh.applyRequest(vh.pendingConfirmation));
 
         // 15. Trying again in a terminal: offered after a failure of the command itself, it asks for a
@@ -2382,7 +2441,7 @@ ShellRoot {
             && !sj.terminalStarting && !sj.terminalRunning && !vj.canConfirmPending
             && shown(vj, "selinuxCtxTerminalNote")
             && named(vj, "selinuxCtxTerminalNote").text === I18n.t("selinux.terminal_note")
-            && !shown(vj, "selinuxCtxResult"));
+            && !shown(vj, "selinuxCtxRemovePortNote") && !shown(vj, "selinuxCtxResult"));
         check("j_retry_needs_preview", sj.retryInTerminal(setContext) === false && !sj.terminalStarting);
         vj.confirmPending();
         check("j_confirm_without_preview", vj.confirming && !sj.terminalStarting && !sj.terminalRunning);
@@ -2454,22 +2513,28 @@ ShellRoot {
 
         // A port rule: the rules that were loaded travel with it, and closing the terminal drops them.
         sl.localPorts = sshRules;
+        sl.policyPorts = portPolicy;
         outcomeOf(sl, portRule, 1, {ok: false, messageKey: "selinux.port_failed"});
         vl.resultVisible = true;
         check("l_retry_offered", sl.canRetryInTerminal && shown(vl, "selinuxCtxRetryTerminal"));
         named(vl, "selinuxCtxRetryTerminal").clicked();
         const askedL = argv(sl.previewCommand);
         check("l_asked_with_rules", vl.confirming && askedL[3] === "preview-set-port"
-            && askedL[askedL.length - 1] === JSON.stringify(sshRules));
+            && askedL[askedL.length - 2] === JSON.stringify(sshRules)
+            && askedL[askedL.length - 1] === JSON.stringify(overlapping));
         pv(sl, [bin + "semanage port -a -t ssh_port_t -p tcp 2222"], {action: "remove-port", protocol: "tcp", port: "2222"});
         vl.confirmPending();
         const cmdL = argv(sl.terminalCommand);
         const afterL = cmdL.indexOf("--terminal");
         check("l_command", afterL > 0 && same(cmdL.slice(afterL + 2),
-            ["set-port", "tcp", "2222", "ssh_port_t", JSON.stringify(sshRules)]));
+            ["set-port", "tcp", "2222", "ssh_port_t", JSON.stringify(sshRules), JSON.stringify(overlapping)]));
         sl.terminalStarting = false;
         sl.terminalFinished();
-        check("l_done_drops_rules", sl.terminalDone && sl.localPorts === null && !sl.portsLoaded);
+        check("l_done_drops_rules", sl.terminalDone && sl.localPorts === null && !sl.portsLoaded
+            && sl.policyPorts === null);
+        // Both lists went, so the message asks for both: adding another rule needs the policy one too.
+        check("l_done_says_which_rules", sl.applyMessageKey === "selinux.ctx_terminal_done_ports" && vl.showResult
+            && named(vl, "selinuxCtxResultText").text === I18n.t("selinux.ctx_terminal_done_ports"));
 
         // 16. An answer that never came (or a single command of the helper that ran out of time) is not a
         // plain failure: the port may have changed, so the cached rules go and the same change can be
@@ -2484,18 +2549,23 @@ ShellRoot {
         check("m_port_timeout_uncertain", sm.applyMessageKey === "selinux.timeout" && sm.applyPartial
             && same(sm.applyRetry, portRule) && sm.localPorts === null && !sm.portsLoaded
             && same(sm.applyRevert, backPort) && sm.applyRelabelRetry === null && !sm.canRetryInTerminal
-            && shown(vm, "selinuxCtxRetry") && named(vm, "selinuxCtxRetry").interactive && !vm.retryNeedsPorts
+            && shown(vm, "selinuxCtxRetry") && !named(vm, "selinuxCtxRetry").interactive && vm.retryNeedsPorts
             && shown(vm, "selinuxCtxPartialNote"));
-        // Cut off before it finished (too much output): the same uncertainty.
+        sm.localPorts = sshRules;
+        check("m_set_retry_needs_policy", vm.retryNeedsPorts && !named(vm, "selinuxCtxRetry").interactive);
+        sm.policyPorts = portPolicy;
+        check("m_set_retry_after_loading", !vm.retryNeedsPorts && named(vm, "selinuxCtxRetry").interactive);
+        // Cut off before it finished (too much output): the same uncertainty, and both lists of rules go.
         for (const partial of [false, true]) {
             sm.localPorts = sshRules;
+            sm.policyPorts = portPolicy;
             sm.lastRequest = portRule;
             sm.lastSteps = 1;
             sm.resetResult();
             sm.completeApply(0, 0, JSON.stringify(Object.assign({ok: false, messageKey: "selinux.interrupted"},
                 partial ? {partial: true, retry: portRule} : {})));
             check("m_port_interrupted_" + partial, sm.applyMessageKey === "selinux.interrupted" && sm.applyPartial
-                && same(sm.applyRetry, portRule) && sm.localPorts === null);
+                && same(sm.applyRetry, portRule) && sm.localPorts === null && sm.policyPorts === null);
         }
         outcomeOf(sm, relabelRequest, 1, {ok: false, messageKey: "selinux.timeout"});
         check("m_relabel_timeout_uncertain", sm.applyPartial && same(sm.applyRetry, relabelRequest)
@@ -3044,6 +3114,7 @@ ShellRoot {
     property int ticks: 0
     property int stage: 0
     readonly property var sshRules: [{type: "ssh_port_t", protocol: "tcp", port: "22"}]
+    readonly property var portPolicy: [{type: "unreserved_port_t", protocol: "tcp", port: "1024-32767"}]
     readonly property var ruleRequest: ({action: "set-context", pattern: "/srv/web(/.*)?",
         type: "httpd_sys_content_t", relabelPath: "/srv/web"})
     readonly property var relabelRequest: ({action: "relabel", path: "/srv/web", scope: "recursive"})
@@ -3086,9 +3157,11 @@ ShellRoot {
         check("rule_started", lateRule.applyRequest(ruleRequest) && lateRule.applying
             && lateRule.applyIntervalMs === 300);
         latePort.localPorts = sshRules;
+        latePort.policyPorts = portPolicy;
         preview(latePort, portRequest, [bin + "semanage port -a -t ssh_port_t -p tcp 2222"], backPort);
         check("port_started", latePort.applyRequest(portRequest) && latePort.applying
-            && latePort.applyIntervalMs === 300);
+            && latePort.applyIntervalMs === 300 && latePort.applyCommand.indexOf(JSON.stringify(sshRules)) >= 0
+            && latePort.applyCommand.indexOf(JSON.stringify(portPolicy)) >= 0);
         // A read as the user has its own deadline (the time-out key), and only one runs at a time.
         check("read_started", lateRead.requestLabel("/srv/web") && lateRead.reading && !lateRead.requestFileRules()
             && !lateRead.requestLabel("/srv/other") && lateRead.readRequest.path === "/srv/web");
@@ -3108,7 +3181,7 @@ ShellRoot {
             check("port_uncertain", !latePort.applying && !latePort.applyOk && latePort.applyPartial
                 && same(latePort.applyRetry, portRequest) && latePort.applyRelabelRetry === null
                 && same(latePort.applyRevert, backPort) && latePort.applyTimedOut
-                && latePort.localPorts === null && !latePort.portsLoaded);
+                && latePort.localPorts === null && !latePort.portsLoaded && latePort.policyPorts === null);
             stage = 2;
         }
         // The killed helper has exited (its exit went through the real handler) and a late answer
@@ -3125,7 +3198,8 @@ ShellRoot {
                 && same(lateRule.applyRelabelRetry, relabelRequest) && same(lateRule.applyRevert, backRule));
             check("port_late_ignored", latePort.applyMessageKey === "selinux.timeout" && !latePort.applyOk
                 && latePort.applyPartial && same(latePort.applyRetry, portRequest)
-                && latePort.localPorts === null && same(latePort.applyRevert, backPort));
+                && latePort.localPorts === null && latePort.policyPorts === null
+                && same(latePort.applyRevert, backPort));
             finish();
             return;
         }
@@ -3896,12 +3970,23 @@ ShellRoot {
     }
 
     function portsAndMode() {
-        // Undoing a port needs the list of local port rules, which only the contexts page loads.
+        // Undoing or repeating a port change needs the port lists, which only the contexts page loads.
         outcome(ports, {operation: "port", protocol: "tcp", port: "8080", type: "http_port_t"},
                 {action: "remove-port", protocol: "tcp", port: "8080"}, {ok: false, messageKey: "selinux.timeout"});
         check("ports_note", shown(portsView, "selinuxAlertsPortsNote") && shown(portsView, "selinuxAlertsRevert")
             && !named(portsView, "selinuxAlertsRevert").interactive
-            && named(portsView, "selinuxAlertsRetry").interactive);
+            && !named(portsView, "selinuxAlertsRetry").interactive);
+        ctx.localPorts = [];
+        check("ports_revert_ready", named(portsView, "selinuxAlertsRevert").interactive
+            && !named(portsView, "selinuxAlertsRetry").interactive);
+        ctx.policyPorts = [{type: "unreserved_port_t", protocol: "tcp", port: "1024-32767"}];
+        check("ports_retry_ready", named(portsView, "selinuxAlertsRetry").interactive
+            && !shown(portsView, "selinuxAlertsPortsNote"));
+        // The fix of a port hands the loaded lists to the preview, and only it: a boolean has none.
+        check("ports_fix_rules", JSON.stringify(ctx.rulesFor({action: "set-port", protocol: "tcp", port: "8080"}))
+            === JSON.stringify({local: [], policy: ctx.policyPorts}));
+        ctx.localPorts = null;
+        ctx.policyPorts = null;
         // The return to enforcing belongs to the summary: this page does not report it.
         mode.lastAction = {action: "set-enforcing", fields: {operation: "enforcing"}, revert: null};
         mode.completeAction(0, 0, JSON.stringify({ok: true, messageKey: "selinux.enforcing_applied"}));
@@ -4282,6 +4367,7 @@ PORT_CACHE_QML = """
 import QtQuick
 import Quickshell
 import qs.core
+import "core/SelinuxContexts.js" as Contexts
 
 ShellRoot {
     id: root
@@ -4290,9 +4376,33 @@ ShellRoot {
     SelinuxContextsService { id: ctx; interpreter: %(python)s; helper: %(helper)s }
     // The window stays closed: only its wiring of the two services is under test.
     SecurityWindow { id: win; selinux: sel; contexts: ctx }
+    // Apart from the window: the page of the alerts, to preview and apply a fix of a port.
+    SelinuxService { id: fixing; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxAlertsView { id: fixingView; width: 720; selinux: fixing; contexts: ctx }
+    readonly property var portAlerts: (%(alerts)s)
 
     property var results: ({})
     function check(name, ok) { results[name] = Boolean(ok); }
+
+    // A fix of a port is previewed and applied with the loaded lists, the one of the policy cut to
+    // the rules that share a port with it.
+    function previewing() {
+        const near = {type: "unreserved_port_t", protocol: "tcp", port: "1024-32767"};
+        const far = {type: "reserved_port_t", protocol: "tcp", port: "1-511"};
+        const sent = action => JSON.stringify([action, "false", "semanage port -a -t http_port_t -p tcp 8080",
+            JSON.stringify(rules), JSON.stringify([near])]);
+        fixing.applyAlertsParsed(portAlerts);
+        ctx.localPorts = rules;
+        ctx.policyPorts = [far, near];
+        fixingView.armFix(0, 0);
+        check("fix_previewed_with_lists", fixing.testPreviewArguments() === sent("preview-apply-alert-fix"));
+        fixing.actionPreview = {commands: ["semanage"], revert: removeBack};
+        fixing.actionPreviewLoading = false;
+        check("fix_applied_with_those_lists", fixing.applyFix(0, 0)
+            && fixing.testActionArguments() === sent("apply-alert-fix"));
+        fixing.stopAction();
+        fixingView.cancelConfirmation();
+    }
 
     readonly property var rules: [{type: "ssh_port_t", protocol: "tcp", port: "2222"}]
     readonly property var portFix: ({operation: "port", protocol: "tcp", port: "8080", type: "http_port_t"})
@@ -4300,13 +4410,14 @@ ShellRoot {
 
     function finished(fields, code, answer) {
         ctx.localPorts = rules;
+        ctx.policyPorts = rules;
         sel.lastAction = {action: "apply-alert-fix", fields: fields, revert: null};
         sel.completeAction(code, 0, answer);
     }
 
     function outcomes() {
         finished(portFix, 0, JSON.stringify({ok: true, messageKey: "selinux.port_applied"}));
-        check("applied", sel.actionOk && ctx.localPorts === null && !ctx.portsLoaded);
+        check("applied", sel.actionOk && ctx.localPorts === null && !ctx.portsLoaded && ctx.policyPorts === null);
         finished(portFix, 0, JSON.stringify({ok: false, messageKey: "selinux.timeout"}));
         check("timeout", ctx.localPorts === null);
         finished(portFix, 1, "");
@@ -4335,8 +4446,22 @@ ShellRoot {
         finished(portFix, 0, JSON.stringify({ok: true, messageKey: "selinux.port_applied"}));
         check("list_dropped", !ctx.applying && !ctx.applyOk
             && ctx.applyMessageKey === "selinux.preflight.read_failed");
-        ctx.completeApply(0, 0, JSON.stringify({ok: true, messageKey: "selinux.ports_loaded", rules: rules}));
+        // The answer a list really gives: only the drop keeps it from being stored.
+        ctx.completeApply(0, 0, JSON.stringify({ok: true, messageKey: "", rules: rules}));
         check("late_list_ignored", ctx.localPorts === null);
+    }
+
+    function listingPolicy() {
+        ctx.lastRequest = {action: "list-policy-ports"};
+        ctx.applyOk = false;
+        ctx.applyMessageKey = "";
+        ctx.applyTimedOut = false;
+        ctx.applying = true;
+        finished(portFix, 0, JSON.stringify({ok: true, messageKey: "selinux.port_applied"}));
+        check("policy_list_dropped", !ctx.applying && !ctx.applyOk
+            && ctx.applyMessageKey === "selinux.preflight.read_failed");
+        ctx.completeApply(0, 0, JSON.stringify({ok: true, messageKey: "", rules: rules}));
+        check("late_policy_list_ignored", ctx.policyPorts === null && !ctx.policyPortsLoaded);
     }
 
     function loadedMessage() {
@@ -4347,32 +4472,55 @@ ShellRoot {
         check("loaded_message_gone", !ctx.applyOk && ctx.applyMessageKey === "");
     }
 
+    function loadedPolicyMessage() {
+        ctx.lastRequest = {action: "list-policy-ports"};
+        ctx.applyOk = true;
+        ctx.applyMessageKey = "selinux.policy_ports_loaded";
+        finished(portFix, 0, JSON.stringify({ok: true, messageKey: "selinux.port_applied"}));
+        check("loaded_policy_dropped", ctx.policyPorts === null && !ctx.policyPortsLoaded);
+        check("loaded_policy_message_gone", !ctx.applyOk && ctx.applyMessageKey === "");
+    }
+
     // A preview already answered holds the old rules: it goes, and is asked for again without them.
     function readyPreview() {
         const add = {action: "set-port", protocol: "tcp", port: "9090", type: "http_port_t"};
         const remove = {action: "remove-port", protocol: "tcp", port: "2222"};
         const other = {action: "remove-context", pattern: "/srv/web(/.*)?"};
-        const ready = request => {
+        // `previewed` has the shape of `rulesFor`; `sent` is what applying that preview passes.
+        const ready = (request, previewed, sent) => {
             ctx.clearPreview();
             ctx.localPorts = rules;
+            ctx.policyPorts = rules;
             ctx.previewRequest = request;
             ctx.previewResult = {request: request, commands: ["semanage"], command: "semanage", revert: null,
-                                 rules: rules};
+                                 rules: previewed};
+            check("previewed_lists_" + request.action,
+                JSON.stringify(Contexts.cliArguments(request, ctx.previewResult.rules)) === JSON.stringify(sent));
             finished(portFix, 0, JSON.stringify({ok: true, messageKey: "selinux.port_applied"}));
         };
-        ready(add);
-        check("add_asked_again", ctx.previewResult === null && ctx.previewLoading && !ctx.previewReady
-            && ctx.previewRequest === add);
-        ready(remove);
+        ready(add, {local: rules, policy: []}, ["tcp", "9090", "http_port_t", JSON.stringify(rules), "[]"]);
+        check("add_needs_rules", ctx.previewResult === null && !ctx.previewLoading && ctx.previewFailed
+            && ctx.previewMessageKey === "selinux.preflight.ports_not_loaded" && ctx.previewRequest === add);
+        ready(remove, {local: rules}, ["tcp", "2222", JSON.stringify(rules)]);
         check("remove_needs_rules", ctx.previewResult === null && !ctx.previewLoading && ctx.previewFailed
-            && ctx.previewMessageKey === "selinux.preflight.read_failed");
-        ready(other);
+            && ctx.previewMessageKey === "selinux.preflight.ports_not_loaded");
+        ready(other, null, ["/srv/web(/.*)?"]);
         check("other_preview_kept", ctx.previewResult !== null);
+        // The lists go by position: the policy alone never takes the place of the local one.
+        const both = {local: rules, policy: []};
+        check("arguments_by_position",
+            JSON.stringify(Contexts.ruleArguments(both)) === JSON.stringify([JSON.stringify(rules), "[]"])
+            && JSON.stringify(Contexts.ruleArguments({local: rules})) === JSON.stringify([JSON.stringify(rules)])
+            && Contexts.ruleArguments({policy: rules}).length === 0
+            && Contexts.ruleArguments({local: null, policy: rules}).length === 0
+            && Contexts.ruleArguments(null).length === 0
+            && JSON.stringify(Contexts.cliArguments(add, {policy: rules})) === JSON.stringify(["tcp", "9090", "http_port_t"]));
         ctx.clearPreview();
     }
 
     function run() {
-        for (const step of [outcomes, starting, listing, loadedMessage, readyPreview]) {
+        for (const step of [previewing, outcomes, starting, listing, listingPolicy, loadedMessage,
+                loadedPolicyMessage, readyPreview]) {
             try {
                 step();
             } catch (error) {
@@ -5443,9 +5591,19 @@ class SelinuxQmlTests(QuickshellCase):
         def build(base):
             script = base / "sleeping_helper.py"
             script.write_text("import time\ntime.sleep(20)\n", encoding="utf-8")
-            return PORT_CACHE_QML % {"python": json.dumps(sys.executable), "helper": json.dumps(str(script))}
+            fix = alert_suggestion("safe", "semanage port -a -t http_port_t -p tcp 8080",
+                                   {"operation": "port", "protocol": "tcp", "port": "8080", "type": "http_port_t"})
+            alerts = {**ALERTS_ANSWER, "alerts": [{**ALERTS_ANSWER["alerts"][0], "suggestions": [fix]}]}
+            return PORT_CACHE_QML % {"python": json.dumps(sys.executable), "helper": json.dumps(str(script)),
+                                     "alerts": json.dumps(alerts)}
 
-        self.run_qml(build, "PORT_CACHE_QML_OK")
+        sent = ("    function stopAction(): void {", """    function testPreviewArguments(): string {
+        return JSON.stringify(actionPreviewProcess.command.slice(3));
+    }
+    function testActionArguments(): string { return JSON.stringify(actionProcess.command.slice(3)); }
+
+    function stopAction(): void {""")
+        self.run_qml(build, "PORT_CACHE_QML_OK", patches={"SelinuxService.qml": [sent]})
 
     def test_alerts_service_keeps_what_is_left_to_do_after_an_uncertain_fix(self):
         def build(base):
@@ -6458,7 +6616,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
             ("terminal.running = true", "function retryInTerminal(", '"--terminal"'),
             ("alertsProcess.running = true", "function loadAlerts()", '[interpreter, "-B", helper, "alerts"]'),
             ("actionPreviewProcess.running = true", "function actionPreviewStart()", '"preview-apply-alert-fix"'),
-            ("actionProcess.running = true", "function applyActionRequest(", "request.action, ...request.arguments]"),
+            ("actionProcess.running = true", "function applyActionRequest(", "request.action, ...request.arguments,"),
         ):
             self.assertEqual(source.count(needle), 1, needle)
             start = source.index(function)
@@ -6823,8 +6981,11 @@ class SecurityWindowSourceTests(unittest.TestCase):
                          {"shown", "total"})
         self.assertEqual(set(re.findall(r"\{(\w+)\}", tables["en"]["selinux.ctx_open_firewall"])),
                          {"port", "protocol"})
-        for key in ("ctx_retry_ports_note", "ctx_terminal_done", "ctx_open_firewall"):
+        for key in ("ctx_retry_ports_note", "ctx_terminal_done", "ctx_terminal_done_ports", "ctx_open_firewall"):
             self.assertIn("selinux." + key, context_keys)
+        # After a change of ports in a terminal both lists are dropped: the message names the policy one too.
+        for lang, word in (("es", "política"), ("en", "policy")):
+            self.assertIn(word, tables[lang]["selinux.ctx_terminal_done_ports"], lang)
         for key in ("selinux.retry_terminal", "selinux.terminal_note"):
             for lang, table in tables.items():
                 self.assertTrue(table.get(key, "").strip(), (lang, key))
@@ -6976,6 +7137,34 @@ class SecurityWindowSourceTests(unittest.TestCase):
         section = docs[docs.index("## Interfaz de contextos y puertos (PR 5b)"):]
         section = section.split("\n## ", 2)[0] if section.count("\n## ") else section
         self.assertLessEqual(max(len(line) for line in section.splitlines()), 90)
+
+    def test_documentation_lists_the_port_reads_and_arguments(self):
+        docs = self.read("docs/SELINUX.md")
+        start = docs.index("## Contextos de archivos y etiquetas de puertos (backend, PR 5a)")
+        backend = docs[start:docs.index("## Interfaz de contextos y puertos (PR 5b)")]
+        for text in ("| `list-policy-ports` |", "`preview-list-policy-ports`", "`check-label`"):
+            self.assertIn(text, backend)
+        for action in ("preview-apply-alert-fix", "apply-alert-fix"):
+            self.assertIn(f"| `{action} <true\\|false> <sugerencia> [<locales> <política>]` |", docs)
+        # The limit of undoing a removal is told where the way back is described and in the changelog.
+        interface = docs[docs.index("## Interfaz de contextos y puertos (PR 5b)"):]
+        interface = interface[:interface.index("### Reintento en una terminal")]
+        self.assertIn("volver a añadir", " ".join(interface.split()))
+        self.assertIn("volver a añadir", " ".join(self.read("CHANGELOG.md").split()))
+        design = self.read("docs/DISENO-SELINUX-FIREWALL.md")
+        bridge = design[design.index("- **Nuevo `shell/core/selinux_cli.py`**"):]
+        bridge = bridge[:bridge.index("- **Modificación")]
+        for action in ("preview-list-local-ports", "list-local-ports", "preview-list-policy-ports",
+                       "list-policy-ports", "list-file-rules", "check-label"):
+            self.assertIn(f"`{action}`", bridge)
+
+    def test_documentation_tables_are_not_split(self):
+        # A paragraph in the middle of a table leaves the rows after it as plain text.
+        blocks = re.findall(r"(?:^\|.*\n)+", self.read("docs/SELINUX.md"), re.MULTILINE)
+        self.assertTrue(blocks)
+        for block in blocks:
+            rows = block.splitlines()
+            self.assertRegex(rows[1] if len(rows) > 1 else "", r"^\|(?: *:?-+:? *\|)+$", rows[0])
 
     def repeated_unreleased_titles(self, changelog):
         section = re.search(r"^## Sin publicar\n(.*?)(?=^## |\Z)", changelog, re.MULTILINE | re.DOTALL)

@@ -44,7 +44,13 @@ FocusScope {
         .filter(entry => entry && !apps.pinnedIds.includes(entry.id)).concat(applicationRows.filter(entry =>
             !apps.recentIds.includes(entry.id) && !apps.pinnedIds.includes(entry.id))).slice(0, 6)
     // The palette only exists in Crystal, so another theme falls back to the normal menu; the search field keeps focus.
-    onHomeStyleChanged: { if (homeStyle !== "crystal") searchPalette = false; Qt.callLater(() => search.forceActiveFocus()); }
+    onHomeStyleChanged: { if (homeStyle !== "crystal") searchPalette = false; searchFocusLater.start(); }
+    // A Timer child instead of a deferred call: it is dropped with the menu.
+    Timer {
+        id: searchFocusLater
+        interval: 0
+        onTriggered: search.forceActiveFocus()
+    }
 
     readonly property var power: services?.power
     readonly property var appearance: services?.appearance
@@ -575,7 +581,7 @@ FocusScope {
             label: Theme.plainText(disk.label || disk.name, Theme.menuTextLimit),
             icon: disk.rm ? "usb-drive" : "drive",
             aliases: [disk.name, disk.uuid],
-            description: I18n.t(disk.status),
+            description: I18n.t(disk.status, disk.status_args ?? {}),
             detail: [disk.size, disk.fstype, disk.mountpoint].filter(part => part).join(" · ") + "  >",
             submenu: true,
             disk
@@ -1338,7 +1344,7 @@ FocusScope {
         })[reason];
         return entry.reason || (name ? I18n.t(!((entry.page ?? page) in removalParents) && installableComponent(reason)
             ? "startmenu.missing_install"
-            : "startmenu.missing", {name}) : reason ? I18n.t(reason) : "");
+            : "startmenu.missing", {name}) : reason ? I18n.t(reason, entry.disk && reason === entry.disk.status ? entry.disk.status_args ?? {} : {}) : "");
     }
 
     function unavailableReason(entry: var): string {
@@ -1393,6 +1399,7 @@ FocusScope {
                 return maintenanceData.terminal ? "" : "startmenu.terminal_missing";
             }
             if (entry.diskAction !== "boot" && entry.diskAction !== "repair") {
+                if (entry.disk.mnt_link) return "startmenu.disks_mnt_link";
                 if (entry.disk.system) return "startmenu.disks_system_partition";
                 return entry.diskAction === "unmount" && !entry.disk.mountpoint ? "startmenu.disks_not_mounted" : "";
             }
@@ -1956,6 +1963,13 @@ FocusScope {
         }
     }
 
+    // Reads the page now open once the previous read is over.
+    Timer {
+        id: defaultsLater
+        interval: 0
+        onTriggered: if (panel.page in panel.defaultPages) panel.loadDefaults(panel.page, "")
+    }
+
     ScriptProcess {
         id: defaultsRunner
         property string target: ""
@@ -1963,7 +1977,7 @@ FocusScope {
         onExited: code => {
             if (panel.page !== target) {
                 if (panel.page in panel.defaultPages)
-                    Qt.callLater(() => { if (panel.page in panel.defaultPages) panel.loadDefaults(panel.page, ""); });
+                    defaultsLater.start();
                 return;
             }
             if (code === 0) {

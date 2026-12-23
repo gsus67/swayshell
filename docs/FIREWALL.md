@@ -69,7 +69,7 @@ ventana de Seguridad (`shell/core/SecurityWindow.qml`, con SELinux en la barra
 lateral; véase `docs/SELINUX.md`); `open firewall` la abre en esta página.
 
 Pruebas simuladas de ambos transportes, del respaldo y de equivalencia JSON:
-`python3 -m unittest discover -s tests/unit -p 'test_firewal*.py'`.
+`python3 -m unittest discover -s tests/unit -t . -p 'test_firewal*.py'`.
 
 ### Entradas no reconocidas
 
@@ -486,7 +486,7 @@ Se eliminan escapes de terminal y caracteres de control; se conserva literalment
 el texto entre `<` y `>` y QML muestra los datos con `Text.PlainText`.
 
 Las pruebas usan salidas simuladas, sin ejecutar estas consultas ni tocar
-firewalld: `python3 -m unittest discover -s tests/unit -p 'test_firewall.py'`.
+firewalld: `python3 -m unittest discover -s tests/unit -t . -p 'test_firewall.py'`.
 
 ## Teclado y accesibilidad
 

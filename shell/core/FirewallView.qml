@@ -24,9 +24,25 @@ Item {
         }
     }
 
+    // Deferred calls are Timer children, so they are dropped with the view.
+    Timer {
+        id: activityLater
+        interval: 0
+        onTriggered: view.loadActivity()
+    }
+    Timer {
+        id: keepFocusLater
+        interval: 0
+        onTriggered: view.keepFocus()
+    }
+    Timer {
+        id: restoreFocusLater
+        interval: 0
+        onTriggered: view.restoreFocus()
+    }
     Connections {
         target: view.firewall
-        function onSettledChanged(): void { Qt.callLater(view.loadActivity); }
+        function onSettledChanged(): void { activityLater.start(); }
     }
     property bool editorOpen: false
     property bool advancedOpen: false
@@ -255,9 +271,9 @@ Item {
     property Item focusRestored: null
     property bool watchingFocus: false
     readonly property Item focusedItem: view.Window.activeFocusItem
-    onFocusedItemChanged: if (watchingFocus) Qt.callLater(view.keepFocus)
+    onFocusedItemChanged: if (watchingFocus) keepFocusLater.start()
     onVisibleChanged: if (!visible) watchingFocus = false
-    onConfirmingChanged: if (!confirming) Qt.callLater(view.restoreFocus)
+    onConfirmingChanged: if (!confirming) restoreFocusLater.start()
 
     function isAncestor(ancestor: var, item: var): bool {
         for (let current = item; current; current = current.parent) {
