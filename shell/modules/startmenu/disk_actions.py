@@ -27,7 +27,7 @@ def act(action, name, *, runner=None, listing=None):
         return "startmenu.disks_rejected"
     rows = listing()
     matches = [row for row in rows if row.get("name") == name]
-    if len(matches) != 1 or disks.is_system(matches[0]):
+    if len(matches) != 1 or disks.is_system(matches[0], display=True):
         return "startmenu.disks_rejected"
     row = matches[0]
 
@@ -52,7 +52,7 @@ def act(action, name, *, runner=None, listing=None):
                 return "startmenu.disks_mount_failed"
             row = matches[0]
         point = row.get("mountpoint") or ""
-        if disks.is_system(row) or not Path(point).is_absolute() or any(ord(char) < 32 for char in point):
+        if disks.is_system(row, display=True) or not Path(point).is_absolute() or any(ord(char) < 32 for char in point):
             return "startmenu.disks_mount_failed"
         session = [f"--setenv={key}={os.environ[key]}" for key in SESSION_VARIABLES if os.environ.get(key)]
         # A separate user service escapes swayshell's sandbox and cgroup. Wait

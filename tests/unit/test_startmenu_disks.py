@@ -21,6 +21,8 @@ MODULE = ROOT / "shell/modules/startmenu"
 sys.path.insert(0, str(MODULE))
 import disks  # noqa: E402
 import disk_actions  # noqa: E402
+from swayshell import ownership  # noqa: E402
+from swayshell.i18n import using_language  # noqa: E402
 
 REQUIRED_KEYS = (
     "startmenu.disks", "startmenu.disks_enable", "startmenu.disks_disable", "startmenu.disks_at_boot",
@@ -30,6 +32,8 @@ REQUIRED_KEYS = (
     "startmenu.disks_not_enabled", "startmenu.disks_rejected", "startmenu.disks_failed",
     "startmenu.disks_rolled_back", "startmenu.source_fstab", "startmenu.disks_repair",
     "startmenu.disks_repaired", "startmenu.disks_hidden_in_files", "startmenu.disks_in_fstab",
+    "startmenu.disks_mnt_link", "startmenu.disks_mnt_missing", "startmenu.disks_point_busy",
+    "startmenu.disks_point_unreadable", "startmenu.disks_mnt_link_unchanged", "startmenu.disks_mnt_absent",
 )
 
 
@@ -367,9 +371,62 @@ class EnableTests(DisksLayout):
         (self.mount_root / "DATOS").mkdir()
         (self.mount_root / "DATOS" / "fotos").mkdir()
         self.fstab.write_text("")
-        self.assertEqual(disks.run("mount-at-boot", "1234-ABCD", 1000, 1000, rows=[self.row()],
-                                   runner=runner, **self.paths()), 2)
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(disks.run("mount-at-boot", "1234-ABCD", 1000, 1000, rows=[self.row()],
+                                       runner=runner, **self.paths()), disks.POINT_BUSY)
+        self.assertIn(disks.t("startmenu.disks_point_busy", name=str(self.mount_root / "DATOS")), out.getvalue())
         self.assertEqual(runner.calls, [])
+
+    def test_an_unreadable_mount_point_is_not_reported_as_occupied(self):
+        self.fstab.write_text("")
+        point = self.mount_root / "DATOS"
+        point.mkdir()
+        runner = FakeRunner()
+        # Una carpeta que no se puede listar no se da por vacía, pero tampoco por ocupada.
+        for language in ("es", "en"):
+            with self.subTest(language=language), using_language(language), \
+                    patch.object(disks.Path, "iterdir", side_effect=PermissionError), \
+                    patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(disks.run(disks.MOUNT_AT_BOOT, "1234-ABCD", 1000, 1000, rows=[self.row()],
+                                           runner=runner, **self.paths()), disks.POINT_UNREADABLE)
+                self.assertEqual(out.getvalue().strip(),
+                                 disks.t("startmenu.disks_point_unreadable", name=str(point)))
+                self.assertNotEqual(out.getvalue().strip(),
+                                    disks.t("startmenu.disks_point_busy", name=str(point)))
+        self.assertEqual(runner.calls, [])
+        self.assertEqual(self.fstab.read_text(), "")
+
+    def test_a_mount_point_whose_stat_fails_is_not_taken_for_missing(self):
+        self.fstab.write_text("")
+        point = self.mount_root / "DATOS"
+        point.mkdir()
+        runner = FakeRunner()
+        real_lstat = disks.Path.lstat
+
+        def lstat(path, *args, **kwargs):
+            if path == point:
+                raise PermissionError(13, "Permission denied")
+            return real_lstat(path, *args, **kwargs)
+
+        # Si no se puede ni consultar la carpeta no se propone crearla: se avisa de que no se lee.
+        for language in ("es", "en"):
+            with self.subTest(language=language), using_language(language), \
+                    patch.object(disks.Path, "lstat", lstat), \
+                    patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(disks.run(disks.MOUNT_AT_BOOT, "1234-ABCD", 1000, 1000, rows=[self.row()],
+                                           runner=runner, **self.paths()), disks.POINT_UNREADABLE)
+                self.assertEqual(out.getvalue().strip(),
+                                 disks.t("startmenu.disks_point_unreadable", name=str(point)))
+        self.assertEqual(runner.calls, [])
+        self.assertEqual(self.fstab.read_text(), "")
+
+    def test_only_an_attempted_action_says_that_nothing_was_changed(self):
+        for language, phrase in (("es", "no se ha cambiado nada"), ("en", "nothing was changed")):
+            with self.subTest(language=language), using_language(language):
+                # Estado fijo de la fila y motivo para desactivar Abrir y Desmontar.
+                self.assertNotIn(phrase, disks.t("startmenu.disks_mnt_link").lower())
+                # Respuesta de «montar al iniciar».
+                self.assertIn(phrase, disks.t("startmenu.disks_mnt_link_unchanged").lower())
 
     def test_enable_rolls_back_when_findmnt_verification_fails(self):
         self.fstab.write_text("UUID=FFFF-0000 /mnt/otro ext4 defaults 0 0\n")
@@ -920,10 +977,595 @@ class IconRepairTests(DisksLayout):
         self.assertEqual(self.calls, [])
         self.assertEqual(disks.icon_point(str(self.point), self.mount_root), self.point)
 
-    def test_a_symlinked_mount_root_is_rejected(self):
+    def test_a_symlinked_mount_root_not_owned_by_root_is_rejected(self):
         alias = self.directory / "alias"
         alias.symlink_to(self.mount_root, target_is_directory=True)
-        self.assertIsNone(disks.icon_point(str(alias / "datos"), alias))
+        # El destino se admite y sus permisos valen con cualquier umask: solo falla el dueño.
+        self.mount_root.chmod(0o755)
+        with patch.object(disks, "LINKED_ROOTS", frozenset({str(self.mount_root)})), \
+                patch.object(disks, "ROOT_UIDS", frozenset({0, os.getuid() + 1})):
+            self.assertIsNone(disks.icon_point(str(alias / "datos"), alias))
+            self.assertIsNone(disks.icon_point(str(self.point), alias))
+            # Solo para mostrar se suma el UID con el que se ve a root, no cualquier dueño.
+            with patch.object(ownership, "hidden_root_uids", return_value=frozenset({os.getuid() + 2})):
+                self.assertIsNone(disks.linked_root(alias, display=True))
+
+    def link_mount_root(self):
+        """Deja mount_root como enlace (como /mnt -> var/mnt) con el disco en la ruta real."""
+        real = self.directory / "var_mnt"
+        self.mount_root.rename(real)
+        # Con umask 002 nacería modificable por el grupo y la base no sería de fiar.
+        real.chmod(0o755)
+        self.mount_root.symlink_to(real.name, target_is_directory=True)
+        self.enterContext(patch.object(disks, "ROOT_UIDS", frozenset({0, os.getuid()})))
+        self.enterContext(patch.object(disks, "LINKED_ROOTS", frozenset({str(real)})))
+        self.real_point = real / "datos"
+        self.mounts.write_text(f"/dev/sda1 {self.real_point} ext4 rw,seclabel 0 0\n")
+        self.equivalences = ""
+        return real
+
+    def policy_file(self, path):
+        if path.endswith(".subs_dist"):
+            return self.equivalences
+        raise FileNotFoundError(path)
+
+    def linked_repair(self, value):
+        selinux = {**self.selinux(), "reader": self.policy_file}
+        with patch("builtins.input", return_value="y"), patch("sys.stdout", new_callable=io.StringIO) as out:
+            code = disks.run(disks.REPAIR_ICONS, str(value), 1000, 1000, mount_root=self.mount_root,
+                             runner=self.runner, selinux=selinux)
+        return code, out.getvalue()
+
+    def linked_commands(self, ruled):
+        return [self.query(), self.command("fcontext", "-a", "-t", "user_home_t", f"{ruled}(/.*)?"),
+                self.command("-R", str(self.real_point))]
+
+    def test_a_mount_root_linked_by_root_is_accepted_with_its_real_path(self):
+        self.link_mount_root()
+        options = {key: value for key, value in self.selinux().items() if key not in ("restorecon", "device")}
+        self.assertEqual(disks.icons_state(str(self.real_point), mount_root=self.mount_root, **options), "")
+        # lsblk informa la ruta real; la escrita con la base fija lleva al mismo sitio.
+        for value in (self.real_point, self.point):
+            with self.subTest(value=value):
+                self.assertEqual(disks.icon_point(str(value), self.mount_root), self.real_point)
+                self.calls, self.label = [], "unlabeled_t"
+                self.assertEqual(self.linked_repair(value)[0], 0)
+                self.assertEqual(self.calls, self.linked_commands(self.real_point))
+
+    def test_the_rule_uses_the_fixed_base_when_selinux_declares_the_equivalence(self):
+        real = self.link_mount_root()
+        self.equivalences = f"# comentario\n/var/home /home\n{real} {self.mount_root}\n"
+        self.assertEqual(self.linked_repair(self.real_point)[0], 0)
+        self.assertEqual(self.calls, self.linked_commands(self.point))
+
+    def test_unreadable_equivalences_leave_the_real_path(self):
+        self.link_mount_root()
+        self.equivalences = "una-sola-columna\n"
+        self.assertEqual(self.linked_repair(self.real_point)[0], 0)
+        self.assertEqual(self.calls, self.linked_commands(self.real_point))
+
+    def test_local_rules_under_either_spelling_of_a_linked_base_stop_the_repair(self):
+        real = self.link_mount_root()
+        for equivalent in (False, True):
+            self.equivalences = f"{real} {self.mount_root}\n" if equivalent else ""
+            for line in (self.local_rule(f"{self.pattern(self.point)}/web(/.*)?"),
+                         self.local_rule(f"{self.pattern(self.real_point)}/web(/.*)?"),
+                         f"{self.mount_root} = /home\n", f"{real} = /home\n"):
+                with self.subTest(equivalent=equivalent, line=line):
+                    self.local, self.calls = line, []
+                    self.assertEqual(self.linked_repair(self.real_point)[0], 1)
+                    self.assertEqual(self.calls, [self.query()])
+
+    def test_links_inside_a_linked_mount_root_are_still_rejected(self):
+        real = self.link_mount_root()
+        elsewhere = self.directory / "otro"
+        elsewhere.mkdir()
+        (real / "enlace").symlink_to(self.real_point, target_is_directory=True)
+        (real / "fuera").symlink_to(elsewhere, target_is_directory=True)
+        (self.real_point / "sub").mkdir()
+        alias = self.directory / "alias"
+        alias.symlink_to(real, target_is_directory=True)
+        for value in (real / "enlace", self.mount_root / "enlace", real / "fuera", self.mount_root / "fuera",
+                      real / "datos" / "sub", alias / "datos", elsewhere, real):
+            with self.subTest(value=value):
+                self.mounts.write_text(f"/dev/sda1 {value} ext4 rw,seclabel 0 0\n")
+                self.assertIsNone(disks.icon_point(str(value), self.mount_root))
+                self.assertEqual(self.linked_repair(value)[0], 2)
+        self.assertEqual(self.calls, [])
+
+    def test_an_untrusted_linked_base_is_rejected(self):
+        real = self.link_mount_root()
+        value = str(self.real_point)
+        with patch.object(disks, "ROOT_UIDS", frozenset({0, os.getuid() + 1})):
+            self.assertIsNone(disks.icon_point(value, self.mount_root))
+        for folder in (real, self.directory):
+            for writable in (0o775, 0o757):
+                with self.subTest(folder=folder, mode=oct(writable)):
+                    mode = folder.stat().st_mode
+                    folder.chmod(writable)
+                    self.assertIsNone(disks.icon_point(value, self.mount_root))
+                    folder.chmod(mode)
+        # Un enlace intermedio podría reapuntarse: solo se admite un salto a una carpeta real.
+        middle = self.directory / "medio"
+        middle.symlink_to(real, target_is_directory=True)
+        self.mount_root.unlink()
+        self.mount_root.symlink_to(middle, target_is_directory=True)
+        self.assertIsNone(disks.icon_point(value, self.mount_root))
+        self.assertIsNone(disks.icon_point(str(self.point), self.mount_root))
+
+    def test_only_listed_folders_are_accepted_behind_a_linked_base(self):
+        self.link_mount_root()
+        row = self.row(mountpoint=str(self.real_point))
+        with patch.object(disks, "LINKED_ROOTS", frozenset({"/var/mnt"})), \
+                patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)):
+            self.assertIsNone(disks.linked_root(self.mount_root))
+            for value in (self.real_point, self.point):
+                with self.subTest(value=value):
+                    self.assertIsNone(disks.icon_point(str(value), self.mount_root))
+            self.assertTrue(disks.is_system(row, self.mount_root))
+
+    def test_the_only_accepted_linked_base_is_var_mnt(self):
+        self.assertEqual(disks.LINKED_ROOTS, frozenset({"/var/mnt"}))
+
+    def test_a_system_mountpoint_stays_system_under_a_linked_base(self):
+        self.link_mount_root()
+        with patch.object(disks, "SYSTEM_MOUNTPOINTS", frozenset({str(self.real_point)})):
+            self.assertTrue(disks.is_system(self.row(mountpoint=str(self.real_point)), self.mount_root))
+
+    def test_unreadable_local_rules_do_not_hide_the_equivalence(self):
+        real = self.link_mount_root()
+        self.equivalences = f"{real} {self.mount_root}\n"
+
+        def reader(path):
+            if path.endswith("file_contexts.local"):
+                raise PermissionError(path)
+            return self.policy_file(path)
+
+        self.assertEqual(disks.rule_path(self.real_point, self.mount_root, reader), str(self.point))
+
+    def test_a_disk_under_a_linked_mount_root_is_not_a_system_partition(self):
+        real = self.link_mount_root()
+        row = self.row(mountpoint=str(self.real_point))
+        with patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)):
+            self.assertFalse(disks.is_system(row, self.mount_root))
+            for other in (self.row(mountpoint=str(self.directory / "otro")), self.row(mountpoint=f"{real}x/a"),
+                          self.row(fstype="swap", mountpoint=str(self.real_point))):
+                self.assertTrue(disks.is_system(other, self.mount_root))
+
+    def test_mount_at_boot_sees_the_real_path_of_a_linked_base_as_used(self):
+        real = self.link_mount_root()
+        for written in (f"{real}/DATOS", f"{real}/DATOS/", f"/{real}//./DATOS"):
+            with self.subTest(written=written):
+                self.fstab.write_text(f"UUID=FFFF-0000 {written} ext4 defaults 0 0\n")
+                runner = FakeRunner()
+                self.assertEqual(disks.run(disks.MOUNT_AT_BOOT, "1234-ABCD", 1000, 1000,
+                                           rows=[self.row()], runner=runner, **self.paths()), 2)
+                self.assertEqual(runner.calls, [])
+
+    def foreign_owner(self, path):
+        """Solo path pasa a ser de otro usuario: cada comprobación de dueño se prueba por separado."""
+        lstat = os.lstat
+
+        def changed(target, *args, **kwargs):
+            result = lstat(target, *args, **kwargs)
+            if Path(target) != path:
+                return result
+            fields = list(result)
+            fields[4] = os.getuid() + 1  # st_uid
+            return os.stat_result(fields)
+
+        return patch.object(disks.os, "lstat", changed)
+
+    def test_the_link_and_every_folder_of_a_linked_base_must_belong_to_root(self):
+        real = self.link_mount_root()
+        self.assertEqual(disks.linked_root(self.mount_root), real)
+        for path in (self.mount_root, real, self.directory):
+            with self.subTest(path=path), self.foreign_owner(path):
+                self.assertIsNone(disks.linked_root(self.mount_root))
+
+    def test_the_sticky_bit_only_excuses_the_folders_above_the_linked_base(self):
+        real = self.link_mount_root()
+        real.chmod(0o1777)
+        self.assertIsNone(disks.linked_root(self.mount_root))
+        real.chmod(0o755)
+        self.directory.chmod(0o1777)
+        self.assertEqual(disks.linked_root(self.mount_root), real)
+        self.directory.chmod(0o700)
+
+    def test_a_linked_base_must_be_a_folder(self):
+        self.link_mount_root()
+        target = self.directory / "archivo"
+        target.write_text("")
+        target.chmod(0o644)
+        self.mount_root.unlink()
+        self.mount_root.symlink_to(target.name)
+        with patch.object(disks, "LINKED_ROOTS", frozenset({str(target)})):
+            self.assertIsNone(disks.linked_root(self.mount_root))
+
+    def test_mount_at_boot_accepts_a_disk_mounted_under_a_linked_base(self):
+        real = self.link_mount_root()
+        self.fstab.write_text("")
+        (real / "otra").mkdir()
+        (real / "otra" / "foto").write_text("")
+        row = self.row(mountpoint=str(real / "otra"))
+        with patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)):
+            code, plan = disks.build_enable("1234-ABCD", 1000, 1000, rows=[row], **self.paths())
+        self.assertIsNone(code)
+        self.assertEqual(plan["name"], str(real / "DATOS"))
+
+    def test_mount_at_boot_needs_the_folder_with_the_disk_name_to_be_empty(self):
+        real = self.link_mount_root()
+        self.fstab.write_text("")
+        point = real / "DATOS"
+        point.mkdir()
+        (point / "foto").write_text("")
+        row = self.row(mountpoint=str(point))
+        with patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)):
+            self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[row], **self.paths()),
+                             (disks.POINT_BUSY, {"name": str(real / "DATOS")}))
+            # Desmontado, la carpeta queda vacía.
+            (point / "foto").unlink()
+            self.assertIsNone(disks.build_enable("1234-ABCD", 1000, 1000, rows=[row], **self.paths())[0])
+
+    def reject_link(self):
+        """/mnt -> var/mnt, pero el enlace ya no es de root: se rechaza aunque lleve a la carpeta admitida."""
+        self.enterContext(patch.object(disks, "ROOT_UIDS", frozenset({0, os.getuid() + 1})))
+
+    def test_a_written_line_is_repaired_while_mounted_behind_a_link_that_is_not_accepted(self):
+        real = self.link_mount_root()
+        self.reject_link()
+        self.assertIsNone(disks.linked_root(self.mount_root))
+        self.fstab.write_text(f"UUID=1234-ABCD {self.mount_root}/DATOS exfat nofail 0 0 # swayshell:1234-ABCD\n")
+        row = self.row(mountpoint=str(real / "DATOS"))
+        with patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)):
+            code, plan = disks.build_enable("1234-ABCD", 1000, 1000, rows=[row], **self.paths())
+            self.assertIsNone(code)
+            self.assertTrue(plan["repair"])
+            # Sin línea propia tampoco se escribe nada y el aviso nombra el enlace.
+            self.fstab.write_text("")
+            self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[row], **self.paths()),
+                             (disks.MNT_LINK, None))
+
+    def test_a_system_mount_stays_a_system_partition_behind_a_link_to_any_other_folder(self):
+        # /mnt -> /var, /home...: no se sabe qué hay detrás, así que lo montado en rutas del sistema
+        # sigue siendo del sistema (no se atribuye al enlace).
+        self.link_mount_root()
+        self.fstab.write_text("")
+        points = (self.real_point, self.directory / "var_mnt", self.directory / "otra" / "DATOS",
+                  self.directory / "var_mnt" / "log")
+        with patch.object(disks, "LINKED_ROOTS", frozenset({"/var/mnt"})), \
+                patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)):
+            self.assertEqual(disks.rejected_bases(self.mount_root, None), ())
+            for point in points:
+                with self.subTest(point=point):
+                    row = self.row(mountpoint=str(point))
+                    self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[row], **self.paths()),
+                                     (2, None))
+                    entry, = disks.entries(rows=[row], fstab=self.fstab, mount_root=self.mount_root)
+                    self.assertEqual((entry["status"], entry["actionable"], entry["system"], entry["mnt_link"],
+                                      entry["boot_link"]),
+                                     ("startmenu.disks_system_partition", False, True, False, False))
+
+    def test_only_the_folder_a_rejected_link_leads_to_is_attributed_to_the_link(self):
+        real = self.link_mount_root()
+        self.reject_link()
+        self.assertEqual(disks.rejected_bases(self.mount_root, None), (str(real),))
+        self.assertIsNone(disks.rejected_bases(self.mount_root, real))
+        self.assertIsNone(disks.rejected_bases(self.directory / "ausente", None))
+
+    def test_an_unreadable_fstab_does_not_change_why_a_system_partition_is_refused(self):
+        # Sin fstab legible, lo del sistema se rechaza igual (2); el resto no se puede decidir (1).
+        for mounted in ("/", "/var/lib"):
+            with self.subTest(mountpoint=mounted):
+                row = self.row(mountpoint=mounted)
+                self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[row], **self.paths()), (2, None))
+        self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[self.row()], **self.paths()), (1, None))
+        self.link_mount_root()
+        self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[self.row(mountpoint="/")],
+                                            **self.paths()), (2, None))
+
+    def test_the_menu_and_mount_at_boot_agree_on_a_link_that_is_not_accepted(self):
+        real = self.link_mount_root()
+        mounted = str(real / "otra")
+        own = f"UUID=1234-ABCD {self.mount_root}/DATOS exfat nofail,x-gvfs-show 0 0 # swayshell:1234-ABCD\n"
+        foreign = f"UUID=1234-ABCD {self.mount_root}/DATOS exfat nofail 0 0\n"
+        link, system = "startmenu.disks_mnt_link", "startmenu.disks_system_partition"
+        cases = [
+            # fstab, fila, (estado, actionable, mnt_link, boot_link, system), código de «montar al iniciar»
+            ("", {}, (link, False, True, True, False), disks.MNT_LINK),
+            (foreign, {}, (link, False, True, True, False), disks.MNT_LINK),
+            # La línea propia se sigue pudiendo quitar; Abrir y Desmontar no.
+            (own, {}, ("startmenu.disks_at_boot", True, True, False, False), 3),
+            (own.replace(",x-gvfs-show", ""), {}, ("startmenu.disks_hidden_in_files", True, True, False, False), None),
+            ("", {"uuid": ""}, ("startmenu.disks_no_uuid", False, True, True, False), 2),
+            ("", {"fstype": "fuseblk"}, ("startmenu.disks_unsupported", False, True, True, False), 2),
+            # Un disco sin montar no depende del enlace para Abrir y Desmontar, pero «montar al
+            # iniciar» no escribe nada: el menú lo dice en vez de ofrecerlo.
+            ("", {"mountpoint": ""}, (link, False, False, True, False), disks.MNT_LINK),
+            (foreign, {"mountpoint": ""}, (link, False, False, True, False), disks.MNT_LINK),
+            (own, {"mountpoint": ""}, ("startmenu.disks_at_boot", True, False, False, False), 3),
+            ("", {"mountpoint": "/run/media/user/DATOS"}, (link, False, False, True, False), disks.MNT_LINK),
+            # Una partición del sistema de verdad no cambia de motivo.
+            ("", {"mountpoint": "/"}, (system, False, False, False, True), 2),
+        ]
+        self.reject_link()
+        with patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)):
+            for text, changes, expected, code in cases:
+                with self.subTest(fstab=text, **changes):
+                    self.fstab.write_text(text)
+                    row = self.row(**{"mountpoint": mounted, **changes})
+                    entry, = disks.entries(rows=[row], fstab=self.fstab, mount_root=self.mount_root)
+                    self.assertEqual((entry["status"], entry["actionable"], entry["mnt_link"], entry["boot_link"],
+                                      entry["system"]), expected)
+                    uuid = row["uuid"] or "1234-ABCD"
+                    self.assertEqual(disks.build_enable(uuid, 1000, 1000, rows=[row], **self.paths())[0], code)
+        # Con el enlace admitido no hay aviso: el mismo disco se ofrece con normalidad.
+        self.fstab.write_text("")
+        with patch.object(disks, "ROOT_UIDS", frozenset({0, os.getuid()})), \
+                patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)):
+            for point in (mounted, ""):
+                with self.subTest(accepted_link=point):
+                    entry, = disks.entries(rows=[self.row(mountpoint=point)], fstab=self.fstab,
+                                           mount_root=self.mount_root)
+                    self.assertEqual((entry["status"], entry["actionable"], entry["mnt_link"], entry["boot_link"],
+                                      entry["system"]), ("startmenu.disks_available", True, False, False, False))
+
+    def hide_root(self):
+        """Como dentro del servicio: el dueño del enlace y las carpetas ya no se ve como UID 0."""
+        self.enterContext(patch.object(disks, "ROOT_UIDS", frozenset({0, os.getuid() + 1})))
+        self.enterContext(patch.object(ownership, "hidden_root_uids", return_value=frozenset({os.getuid()})))
+
+    def test_the_menu_accepts_the_link_when_root_shows_with_the_overflow_uid(self):
+        real = self.link_mount_root()
+        self.hide_root()
+        row = self.row(mountpoint=str(self.real_point))
+        options = {key: value for key, value in self.selinux().items() if key not in ("restorecon", "device")}
+        with patch.dict(disks.icons_state.__kwdefaults__, options), \
+                patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)):
+            entry, = disks.entries(rows=[row], fstab=self.fstab, mount_root=self.mount_root)
+        self.assertEqual((entry["system"], entry["actionable"], entry["icons"]), (False, True, ""))
+        self.assertEqual(disks.linked_root(self.mount_root, display=True), real)
+
+    def test_open_and_unmount_work_when_root_shows_with_the_overflow_uid(self):
+        self.link_mount_root()
+        self.hide_root()
+        row = self.row(mountpoint=str(self.real_point))
+        with patch.object(disks.is_system, "__defaults__", (self.mount_root,)), \
+                patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)):
+            for action in ("open", "unmount"):
+                with self.subTest(action=action):
+                    done = SimpleNamespace(returncode=0)
+                    self.assertEqual(disk_actions.act(action, "sda1", runner=lambda *a, **k: done,
+                                                      listing=lambda: [row]), "")
+
+    def test_nothing_is_written_on_the_word_of_the_overflow_uid(self):
+        self.link_mount_root()
+        self.hide_root()
+        self.fstab.write_text("")
+        self.assertIsNone(disks.linked_root(self.mount_root))
+        self.assertIsNone(disks.icon_point(str(self.real_point), self.mount_root))
+        self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[self.row()], **self.paths()),
+                         (disks.MNT_LINK, None))
+        self.assertEqual(self.linked_repair(self.real_point)[0], 2)
+        self.assertEqual(self.calls, [])
+
+    def test_mount_at_boot_writes_the_real_path_of_a_linked_base(self):
+        # «findmnt --verify» avisa de «non-canonical target path» si fstab nombra /mnt/<nombre> con /mnt enlazado.
+        real = self.link_mount_root()
+        self.fstab.write_text("")
+        with patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)):
+            code, plan = disks.build_enable("1234-ABCD", 1000, 1000, rows=[self.row()], **self.paths())
+        self.assertIsNone(code)
+        point = str(real / "DATOS")
+        self.assertEqual(plan["name"], point)
+        self.assertEqual(plan["mount"], [disks.SUDO, "--", disks.MOUNT, "--", point])
+        self.assertEqual(plan["unmountpoint"], [disks.SUDO, "--", disks.RMDIR, "--", point])
+        staged = next(data for args, data in plan["commands"] if args[-1] == str(self.staged))
+        self.assertIn(disks.fstab_line("1234-ABCD", point, "exfat", 1000, 1000), staged.decode())
+        self.assertNotIn(str(self.mount_root), staged.decode())
+        self.assertIn(([disks.SUDO, "--", disks.MKDIR, "-m", "0755", "--", point], None), plan["commands"])
+        self.assertNotIn(str(self.mount_root / "DATOS"), [part for args, _ in plan["commands"] for part in args])
+        # Escrito por el enlace o por la ruta real, el mismo punto sigue contando como ocupado.
+        self.fstab.write_text(f"UUID=FFFF-0000 {self.mount_root}/DATOS ext4 defaults 0 0\n")
+        self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[self.row()], **self.paths()), (2, None))
+
+    def test_a_missing_linked_folder_is_named(self):
+        real = self.link_mount_root()
+        shutil.rmtree(real)
+        self.fstab.write_text("")
+        runner = FakeRunner()
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(disks.run(disks.MOUNT_AT_BOOT, "1234-ABCD", 1000, 1000, rows=[self.row()],
+                                       runner=runner, **self.paths()), disks.MNT_MISSING)
+        self.assertIn(disks.t("startmenu.disks_mnt_missing", name=str(real)), out.getvalue())
+        self.assertEqual(runner.calls, [])
+        # Un enlace colgante en su lugar, u otro destino ausente, siguen siendo un enlace no admitido.
+        real.symlink_to("ausente")
+        self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[self.row()], **self.paths()),
+                         (disks.MNT_LINK, None))
+        real.unlink()
+        with patch.object(disks, "LINKED_ROOTS", frozenset({"/var/mnt"})):
+            self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[self.row()], **self.paths()),
+                             (disks.MNT_LINK, None))
+
+    def test_a_missing_linked_folder_is_only_named_when_creating_it_would_make_the_link_valid(self):
+        real = self.link_mount_root()
+        shutil.rmtree(real)
+        self.fstab.write_text("")
+        parent = real.parent
+        original = parent.stat().st_mode & 0o7777
+        self.addCleanup(parent.chmod, original)
+        parent.chmod(0o755)
+        self.assertEqual(disks.missing_target(self.mount_root), str(real))
+        # Si /var (aquí, la carpeta que la contendría) la puede cambiar otro, crearla no vale.
+        for mode in (0o775, 0o757):
+            with self.subTest(mode=oct(mode)):
+                parent.chmod(mode)
+                self.assertIsNone(disks.missing_target(self.mount_root))
+                self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[self.row()], **self.paths()),
+                                 (disks.MNT_LINK, None))
+                entry, = disks.entries(rows=[self.row()], fstab=self.fstab, mount_root=self.mount_root)
+                self.assertEqual((entry["status"], entry["mnt_missing"], entry["mnt_link"]),
+                                 ("startmenu.disks_mnt_link", False, False))
+        # Con «sticky», como /tmp, nadie puede renombrar lo ajeno: sigue valiendo.
+        parent.chmod(0o1777)
+        self.assertEqual(disks.missing_target(self.mount_root), str(real))
+        # Una carpeta de otro dueño tampoco sirve, y que no se pueda ver cómo es no es motivo para avisar.
+        parent.chmod(0o755)
+        real_lstat = os.lstat
+
+        def foreign(path, *args, **kwargs):
+            info = real_lstat(path, *args, **kwargs)
+            if str(path) == str(parent):
+                return SimpleNamespace(st_mode=info.st_mode, st_uid=info.st_uid + 1)
+            return info
+
+        def unreadable(path, *args, **kwargs):
+            if str(path) == str(parent):
+                raise PermissionError(path)
+            return real_lstat(path, *args, **kwargs)
+
+        for fake in (foreign, unreadable):
+            with self.subTest(fake=fake.__name__), patch.object(disks.os, "lstat", fake):
+                self.assertIsNone(disks.missing_target(self.mount_root))
+
+    def test_the_menu_says_the_linked_folder_is_missing_instead_of_blaming_the_link(self):
+        real = self.link_mount_root()
+        shutil.rmtree(real)
+        self.fstab.write_text("")
+        absent = "startmenu.disks_mnt_absent"
+        for hidden in (False, True):
+            with self.subTest(hidden=hidden):
+                if hidden:
+                    self.hide_root()
+                entry, = disks.entries(rows=[self.row()], fstab=self.fstab, mount_root=self.mount_root)
+                self.assertEqual((entry["status"], entry["actionable"], entry["mnt_missing"], entry["mnt_link"]),
+                                 (absent, False, True, False))
+        # La ruta sale del enlace (LINKED_ROOTS) y se pasa como parámetro, no está escrita en el texto.
+        self.assertEqual(entry["status_args"], {"name": str(real)})
+        for language in ("en", "es"):
+            with self.subTest(language=language), using_language(language):
+                self.assertNotIn("/var/mnt", disks.t(absent))
+                self.assertEqual(disks.t(absent).count("{name}"), 2)
+                shown = disks.t(absent, **entry["status_args"])
+                self.assertEqual((shown.count(str(real)), "{" in shown), (2, False))
+        # Una línea propia ya escrita se sigue pudiendo quitar; un enlace no admitido sigue avisando del enlace.
+        self.fstab.write_text(f"UUID=1234-ABCD {self.mount_root}/DATOS exfat nofail 0 0 # swayshell:1234-ABCD\n")
+        entry, = disks.entries(rows=[self.row()], fstab=self.fstab, mount_root=self.mount_root)
+        self.assertEqual((entry["actionable"], entry["enabled"], entry["mnt_missing"]), (True, True, False))
+        self.assertNotEqual(entry["status"], absent)
+        self.fstab.write_text("")
+        real.symlink_to("ausente")
+        entry, = disks.entries(rows=[self.row()], fstab=self.fstab, mount_root=self.mount_root)
+        self.assertEqual((entry["status"], entry["mnt_missing"]), ("startmenu.disks_mnt_link", False))
+        self.assertNotIn("status_args", entry)
+
+    def test_the_menu_works_out_the_link_once_per_listing(self):
+        self.link_mount_root()
+        self.fstab.write_text("")
+        rows = [self.row(uuid=f"1234-ABC{n}", mountpoint=f"/run/media/user/D{n}") for n in range(4)]
+        with patch.object(disks, "LINKED_ROOTS", frozenset({"/var/mnt"})), \
+                patch.object(disks, "linked_root", wraps=disks.linked_root) as work:
+            menu = disks.entries(rows=rows, fstab=self.fstab, mount_root=self.mount_root)
+        self.assertEqual(len(menu), 4)
+        self.assertEqual(work.call_count, 1)
+
+    def test_the_menu_works_out_the_link_once_per_listing_whatever_mnt_is(self):
+        rows = [self.row(uuid=f"1234-ABC{n}", mountpoint=f"/run/media/user/D{n}") for n in range(4)]
+        self.fstab.write_text("")
+        for name in ("plain folder", "accepted link"):
+            with self.subTest(mnt=name):
+                if name == "accepted link":
+                    self.link_mount_root()
+                with patch.object(disks, "linked_root", wraps=disks.linked_root) as work:
+                    menu = disks.entries(rows=rows, fstab=self.fstab, mount_root=self.mount_root)
+                self.assertEqual(len(menu), 4)
+                self.assertEqual(work.call_count, 1)
+
+    def test_mount_at_boot_writes_nothing_through_a_link_that_is_not_accepted(self):
+        self.link_mount_root()
+        self.fstab.write_text("")
+        runner = FakeRunner()
+        with patch.object(disks, "LINKED_ROOTS", frozenset({"/var/mnt"})):
+            with patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(disks.run(disks.MOUNT_AT_BOOT, "1234-ABCD", 1000, 1000,
+                                           rows=[self.row()], runner=runner, **self.paths()), disks.MNT_LINK)
+            self.assertIn(disks.t("startmenu.disks_mnt_link_unchanged"), out.getvalue())
+            self.assertNotIn(disks.t("startmenu.disks_rejected"), out.getvalue())
+            self.assertEqual(runner.calls, [])
+            # Lo que ya estaba escrito se puede seguir reparando y quitando.
+            self.fstab.write_text(f"UUID=1234-ABCD {self.mount_root}/DATOS exfat nofail 0 0 # swayshell:1234-ABCD\n")
+            code, plan = disks.build_enable("1234-ABCD", 1000, 1000, rows=[self.row()], **self.paths())
+            self.assertIsNone(code)
+            self.assertTrue(plan["repair"])
+            self.assertIsNone(disks.build_disable("1234-ABCD", fstab=self.fstab)[0])
+
+    def test_open_and_unmount_work_for_a_disk_under_a_linked_base(self):
+        self.link_mount_root()
+        # disk_actions usa la base por defecto de is_system.
+        self.enterContext(patch.object(disks.is_system, "__defaults__", (self.mount_root,)))
+        self.enterContext(patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)))
+        mounted = self.row(mountpoint=str(self.real_point))
+        runner = unittest.mock.Mock(return_value=SimpleNamespace(returncode=0))
+        for action in ("open", "unmount"):
+            with self.subTest(action=action):
+                self.assertEqual(disk_actions.act(action, "sda1", runner=runner, listing=lambda: [mounted]), "")
+        # Sin montar: se monta y la ruta real que aparece después tampoco es del sistema.
+        listings = iter([[self.row()], [mounted]])
+        self.assertEqual(disk_actions.act("open", "sda1", runner=runner, listing=lambda: next(listings)), "")
+        self.assertEqual(runner.call_args.args[0][-1], str(self.real_point))
+
+    def test_a_disk_mounted_on_the_linked_base_itself_is_like_one_on_mnt(self):
+        real = self.link_mount_root()
+        with patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)):
+            self.assertFalse(disks.is_system(self.row(mountpoint=str(real)), self.mount_root))
+
+    def test_labels_are_looked_up_under_the_real_path_of_a_linked_base(self):
+        self.link_mount_root()
+        # Una ruta sin entrada se daría por buena: la real va montada sin seclabel.
+        self.mounts.write_text(f"/dev/sda1 / ext4 rw,seclabel 0 0\n/dev/sdb1 {self.real_point} exfat rw 0 0\n")
+        options = {key: value for key, value in self.selinux().items() if key not in ("restorecon", "device")}
+        self.assertEqual(disks.icons_state(str(self.point), mount_root=self.mount_root, **options),
+                         "startmenu.disks_labels_unsupported")
+
+    def test_a_base_that_becomes_a_link_while_waiting_for_the_answer_is_rejected(self):
+        real = self.directory / "var_mnt"
+
+        def link():
+            # El argumento sigue valiendo, pero ahora lleva a otra ruta.
+            self.mount_root.rename(real)
+            real.chmod(0o755)
+            self.mount_root.symlink_to(real.name, target_is_directory=True)
+            self.mounts.write_text(f"/dev/sda1 {self.point} ext4 rw,seclabel 0 0\n"
+                                   f"/dev/sda1 {real / 'datos'} ext4 rw,seclabel 0 0\n")
+            self.assertEqual(disks.icon_point(str(self.point), self.mount_root), real / "datos")
+
+        with patch.object(disks, "ROOT_UIDS", frozenset({0, os.getuid()})), \
+                patch.object(disks, "LINKED_ROOTS", frozenset({str(real)})):
+            code, out = self.repair(waiting=link)
+        self.assertEqual(code, 2)
+        self.assertEqual(self.calls, [self.query()])
+        self.assertIn(disks.t("startmenu.disks_icons_rejected"), out)
+
+    def test_the_undo_command_names_the_path_of_the_rule(self):
+        real = self.link_mount_root()
+        self.equivalences = f"{real} {self.mount_root}\n"
+        self.failing = "relabel"
+        code, out = self.linked_repair(self.real_point)
+        self.assertEqual(code, 1)
+        self.assertIn(self.undo(), out)
+
+    def test_a_folder_that_becomes_valid_after_the_first_look_is_rejected(self):
+        check = disks.icon_point
+        calls = []
+
+        def late(value, mount_root):
+            calls.append(value)
+            return None if len(calls) == 1 else check(value, mount_root)
+
+        with patch.object(disks, "icon_point", late):
+            self.assertEqual(self.repair()[0], 2)
+        self.assertEqual(self.calls, [])
 
     def test_repair_queries_local_rules_then_shows_and_runs_the_two_sudo_commands(self):
         code, out = self.repair()
@@ -1114,6 +1756,83 @@ class IconRepairTests(DisksLayout):
         for language in ("es", "en"):
             strings = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
             self.assertEqual([key for key in keys if not strings.get(key)], [], language)
+
+
+class HiddenRootTests(unittest.TestCase):
+    """UID con el que se ve a root en un espacio de usuarios que no incluye el 0."""
+
+    def setUp(self):
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.uid = os.getuid()
+
+    def hidden(self, uid_map, overflow="65534\n"):
+        (self.directory / "map").write_text(uid_map)
+        (self.directory / "overflow").write_text(overflow)
+        return ownership.hidden_root_uids(self.directory / "map", self.directory / "overflow")
+
+    def test_only_a_namespace_without_root_yields_the_overflow_uid(self):
+        own = f"{self.uid:>10} {self.uid or 1000:>10}          1\n"
+        other = str(self.uid + 7)
+        self.assertEqual(self.hidden(own, other), {self.uid + 7})
+        # Fuera de un espacio de usuarios, o con el root de fuera dentro de él, no hay excepción.
+        self.assertEqual(self.hidden("         0          0 4294967295\n"), frozenset())
+        self.assertEqual(self.hidden(f"{self.uid} 0 1\n", other), frozenset())
+        # Ni si ese UID es el propio o uno con nombre dentro del espacio.
+        self.assertEqual(self.hidden(own, str(self.uid)), frozenset())
+        self.assertEqual(self.hidden(f"{own}{other} 100000 1\n", other), frozenset())
+
+    def test_unreadable_or_malformed_data_yields_nothing(self):
+        self.assertEqual(self.hidden(""), frozenset())
+        self.assertEqual(self.hidden("uno dos tres\n"), frozenset())
+        self.assertEqual(self.hidden("1000 1000\n"), frozenset())
+        self.assertEqual(self.hidden(f"{self.uid} {self.uid} 1\n", "nadie"), frozenset())
+        self.assertEqual(ownership.hidden_root_uids(self.directory / "ausente", self.directory / "ausente"),
+                         frozenset())
+
+
+# En un proceso aparte: un espacio de usuarios como el del servicio, donde root se ve como 65534.
+USER_NAMESPACE_SCRIPT = """
+import os, runpy, sys
+from pathlib import Path
+from types import SimpleNamespace
+uid, gid = os.getuid(), os.getgid()
+try:
+    os.unshare(os.CLONE_NEWUSER)
+    Path("/proc/self/setgroups").write_text("deny")
+    Path("/proc/self/uid_map").write_text(f"{uid} {uid} 1")
+    Path("/proc/self/gid_map").write_text(f"{gid} {gid} 1")
+except (AttributeError, OSError):
+    sys.exit(77)
+sys.path.insert(0, sys.argv[1])
+import disks, disk_actions
+assert os.lstat("/bin").st_uid != 0
+disks.LINKED_ROOTS = frozenset({"/usr/bin"})
+base = Path("/bin")
+assert disks.linked_root(base) is None
+assert disks.linked_root(base, display=True) == Path("/usr/bin")
+row = {"name": "sda1", "uuid": "1234-ABCD", "fstype": "exfat", "label": "DATOS",
+       "mountpoint": "/usr/bin/DATOS", "size": "8G", "type": "part", "rm": True}
+assert disks.is_system(row, base)
+assert not disks.is_system(row, base, display=True)
+assert not disks.entries(rows=[row], fstab=Path("/dev/null"), mount_root=base)[0]["system"]
+disks.is_system.__defaults__ = (base,)
+done = SimpleNamespace(returncode=0)
+for action in ("open", "unmount"):
+    assert disk_actions.act(action, "sda1", runner=lambda *a, **k: done, listing=lambda: [row]) == ""
+helper = runpy.run_path(str(Path(sys.argv[1]) / "maintenance.py"))
+assert helper["trusted_btop"]("/usr/bin/true") is None
+"""
+
+
+class UserNamespaceTests(unittest.TestCase):
+    @unittest.skipUnless(os.path.islink("/bin") and os.getuid(), "hace falta /bin enlazado y un usuario sin privilegios")
+    def test_root_owned_links_are_recognised_inside_a_user_namespace(self):
+        result = subprocess.run(  # noqa: S603 - current interpreter running a fixed script on this checkout
+            [sys.executable, "-c", USER_NAMESPACE_SCRIPT, str(MODULE)],
+            capture_output=True, text=True, timeout=60)
+        if result.returncode == 77:
+            self.skipTest("no se permiten espacios de usuarios")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class DottedPathIconRepairTests(IconRepairTests):

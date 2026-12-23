@@ -3,7 +3,7 @@
 Fecha: 2026-12-14. Revisión: `531cb0aca247162ee4df97bd23d8417fde79cf67`.
 Alcance: árbol local, lectura de código, analizadores locales y pruebas aisladas con temporales. No se instalaron paquetes, no se elevaron privilegios y no se alteraron servicios, red ni configuración personal. El único archivo creado en el proyecto es este informe.
 
-Actualización del 2026-12-19, por lectura del árbol actual y sin volver a ejecutar las pruebas: se renovaron las citas a `maintenance.py`, el estado de C02, la tabla de tamaños y el control de VPN (eliminar perfiles y selector de archivos). El 2026-12-20 se renovaron otra vez las citas y el tamaño de `maintenance.py`. El 2026-12-22, también por lectura y sin volver a ejecutar pruebas ni analizadores, se anotó el estado de los hallazgos y del plan (salvo sus puntos 10 y 11), se revisaron «No confirmado» y los controles verificados, y se renovaron las citas. Ese mismo día, las citas por número de línea se sustituyeron por el archivo y, cuando tiene un nombre estable, la función, el trabajo, la sección o el bloque citado. Las citas y la tabla de tamaños se comprobaron contra el commit `9d7915c` de `main`, que es el código al que se refieren los estados actuales. La evidencia y el impacto de cada hallazgo, los bloques P1–P5 y los resultados de analizadores y pruebas siguen describiendo la revisión indicada arriba; los números de línea que aparecen en sus órdenes son de aquella revisión.
+Actualización del 2026-12-19, por lectura del árbol actual y sin volver a ejecutar las pruebas: se renovaron las citas a `maintenance.py`, el estado de C02, la tabla de tamaños y el control de VPN (eliminar perfiles y selector de archivos). El 2026-12-20 se renovaron otra vez las citas y el tamaño de `maintenance.py`. El 2026-12-22, también por lectura y sin volver a ejecutar pruebas ni analizadores, se anotó el estado de los hallazgos y del plan (salvo sus puntos 10 y 11), se revisaron «No confirmado» y los controles verificados, y se renovaron las citas. Ese mismo día, las citas por número de línea se sustituyeron por el archivo y, cuando tiene un nombre estable, la función, el trabajo, la sección o el bloque citado. Las citas y la tabla de tamaños se comprobaron contra el commit `9d7915c` de `main`, que es el código al que se refieren los estados actuales. La evidencia y el impacto de cada hallazgo, los bloques P1–P5 y los resultados de analizadores y pruebas siguen describiendo la revisión indicada arriba; los números de línea que aparecen en sus órdenes son de aquella revisión. El 2026-12-23 se comprobaron con `wc -lc` las cinco filas de la tabla de tamaños contra `main` en el commit `ac0ec4e`, que es el que se midió. La de `swayshellctl` ya coincidía; las de `maintenance.py`, `FirewallView.qml`, `firewall.py` y `Panel.qml` estaban desactualizadas y se volvieron a medir. En `main` (`ac0ec4e`) `Panel.qml` mide 2540 líneas y 132468 bytes; la fila indica 2541 y 132648 porque el #281 añade 1 línea y 180 bytes, y es el único cambio de la fila que se debe al #281 (no toca `maintenance.py`, `swayshellctl`, `FirewallView.qml` ni `firewall.py`).
 
 Las severidades califican el impacto condicionado por las precondiciones descritas. «Confirmado» acredita el comportamiento observado, no una explotación remota ni un incidente. No se confirmó ningún hallazgo crítico. Las pruebas con dobles sustituyen procesos externos: verifican decisiones del programa, no el comportamiento real del sistema operativo.
 
@@ -234,16 +234,16 @@ Resultado de esa selección: **229 pruebas, 165,485 segundos, OK, sin omisiones 
 
 ## Tamaño y propuesta de división
 
-Evidencia: `wc -lc` sobre los cinco archivos indicados, repetido el 2026-12-22; tamaño en bytes, sin inferir tiempos de ejecución.
+Evidencia: `wc -lc` sobre los cinco archivos indicados, repetido el 2026-12-23; tamaño en bytes, sin inferir tiempos de ejecución.
 El tamaño no es por sí solo una vulnerabilidad. Severidad de mantenibilidad: **baja**; aumenta el coste de revisar límites de confianza y regresiones.
 
 | Archivo | Líneas | Bytes | División pequeña propuesta |
 | --- | ---: | ---: | --- |
-| `shell/modules/startmenu/maintenance.py` | 3336 | 149121 | Extraer primero descarga/verificación de artefactos; después operaciones SSH, paquetes y catálogo. Mantener un despachador fino y funciones públicas compatibles. |
-| `shell/modules/startmenu/Panel.qml` | 2481 | 128743 | Extraer vistas de categorías y diálogos; conservar estado y navegación en el contenedor. |
+| `shell/modules/startmenu/maintenance.py` | 3338 | 149249 | Extraer primero descarga/verificación de artefactos; después operaciones SSH, paquetes y catálogo. Mantener un despachador fino y funciones públicas compatibles. |
+| `shell/modules/startmenu/Panel.qml` | 2541 | 132648 | Extraer vistas de categorías y diálogos; conservar estado y navegación en el contenedor. |
 | `bin/swayshellctl` | 1810 | 88144 | Separar comandos de módulos y publicación transaccional; dejar parser y despacho en el ejecutable. |
-| `shell/core/FirewallView.qml` | 1454 | 71088 | Separar edición de reglas, estado y confirmaciones; mantener un único propietario del estado de operación. |
-| `lib/swayshell/firewall.py` | 1838 | 75679 | Extraer validadores puros, analizadores por backend y ejecutor privilegiado con argv tipado. |
+| `shell/core/FirewallView.qml` | 1472 | 72208 | Separar edición de reglas, estado y confirmaciones; mantener un único propietario del estado de operación. |
+| `lib/swayshell/firewall.py` | 2088 | 87285 | Extraer validadores puros, analizadores por backend y ejecutor privilegiado con argv tipado. |
 
 Corrección propuesta: una extracción por PR, sin cambios funcionales simultáneos, con las regresiones correspondientes. No se recomienda dividir por un límite arbitrario de líneas ni afirmar mejoras de rendimiento sin medición.
 
