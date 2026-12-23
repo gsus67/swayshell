@@ -17,7 +17,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   un aviso explícito («PELIGRO…», en español e inglés) y `Confirmar` no actúa hasta marcar
   «Entiendo el riesgo y quiero continuar»; la marca vale solo para esa acción y se borra al
   cancelar o confirmar. La casilla se alcanza también con el teclado (`Tab`, `Mayús+Tab` o `↑`
-  desde los botones, y `Espacio`, `Intro` o `Intro` del teclado numérico la marcan o la
+  desde los botones, y `Espacio`, `Intro` (también el del teclado numérico) la marcan o la
   desmarcan sin repetirse al mantener la tecla). Los cambios que filtran y el tráfico saliente
   se confirman como antes.
 - **CI: el job de pruebas unitarias admite hasta 60 minutos (#336).** La suite ya tarda entre
