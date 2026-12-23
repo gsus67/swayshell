@@ -114,8 +114,8 @@ cero, inicio de sesión con el rol de administración). Los booleanos de un solo
 QML no admite la vista previa si su clave no es exactamente la que corresponde al booleano y
 al valor pedidos (`warningByBoolean`, la misma tabla que `DELICATE_BOOLEANS`): ni la clave de
 otro aviso, ni la ausencia de la clave cuando el booleano la exige, ni una clave al poner `off`
-o en un booleano no delicado. Lo mismo vale para la vista previa de una sugerencia de alerta. Para los dos
-sin `-P` (`session_only`), `build_set_boolean` rechaza el cambio permanente con
+o en un booleano no delicado. Lo mismo vale para la vista previa de una sugerencia de
+alerta. Para los dos sin `-P` (`session_only`), `build_set_boolean` rechaza el cambio permanente con
 `selinux.boolean_session_only`, así que no llega a `set-boolean` ni a la terminal: guardados,
 el arranque siguiente quedaría sin poder cargar política (ni cambiar booleanos o el modo) o
 sin cargar módulos del núcleo. `preview-apply-alert-fix` tampoco ofrece como reversión de un
@@ -252,8 +252,8 @@ prueba por separado.
   `selinux.read_failed`, `selinux.timeout`, `selinux.output_too_large`,
   `selinux.root_unsupported`, `selinux.action_invalid`, `selinux.unavailable`,
   `selinux.boolean_invalid`, `selinux.boolean_unknown`, `selinux.privilege_unavailable`,
-  `selinux.apply_failed`, `selinux.boolean_unchanged`, `selinux.boolean_session_only`, las de contextos y puertos
-  (`selinux.path_invalid`, `selinux.type_invalid`, `selinux.port_invalid`,
+  `selinux.apply_failed`, `selinux.boolean_unchanged`, `selinux.boolean_session_only`, las
+  de contextos y puertos (`selinux.path_invalid`, `selinux.type_invalid`, `selinux.port_invalid`,
   `selinux.home_type_refused`, `selinux.context_failed`, `selinux.relabel_failed`,
   `selinux.port_failed`, `selinux.path_symlink`), las de las alertas y el modo
   (`selinux.alerts_missing`, `selinux.alerts_unreadable`, `selinux.alert_not_applicable`,
