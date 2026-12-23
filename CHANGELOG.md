@@ -9,6 +9,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Instalador: también se valida `XDG_DATA_HOME` (#259).** `check_destinations` comprobaba que
+  configuración, estado y caché resolvieran dentro de `HOME`, pero no `XDG_DATA_HOME`, donde el
+  controlador de programas de Windows escribe el lanzador (`applications/`) y el generador de
+  miniaturas (`thumbnailers/`), y donde borra el script heredado (`swayshell/`). Ahora el
+  instalador rechaza, antes de escribir, un `XDG_DATA_HOME` o cualquiera de esos destinos (y las
+  rutas heredadas bajo `~/.local/share`) que resuelva fuera de `HOME`, y lo mismo para
+  `mimeapps.list`, `sway-mimeapps.list` y `swayshell/exe-handler-opt-out` bajo `XDG_CONFIG_HOME`.
+  Los enlaces que apuntan dentro de `HOME` se siguen admitiendo.
 - **Cortafuegos: la lectura con privilegios da tiempo para escribir la contraseña (#294).**
   Al pulsar «Cargar reglas», firewalld puede abrir el diálogo de Polkit durante la lectura
   de detalle, pero la lectura por D-Bus tenía 8 s en total, y `firewall-cmd --list-all-zones`,
