@@ -367,6 +367,12 @@ class PackageMenuTests(unittest.TestCase):
                       (backend / "windows_vm.py").read_text(encoding="utf-8"))
         self.assertIn('"windows_vm_reason": windows_vm.reason()',
                       (backend / "maintenance.py").read_text(encoding="utf-8"))
+        # The guide reads no application list: the probe tells it whether there is a shortcut to open.
+        self.assertIn('"windows_vm_launcher": windows_vm.launcher_entry()',
+                      (backend / "maintenance.py").read_text(encoding="utf-8"))
+        self.assertIn('"windows_vm_launcher_gone": windows_vm.launcher_gone()',
+                      (backend / "maintenance.py").read_text(encoding="utf-8"))
+        self.assertIn("maintenanceData.windows_vm_launcher", panel)
         self.assertIn('"remove-windows-vm"', service)
         self.assertIn('["wireguard", "windows-vm", "umu", "exe-desktop"]', service)
         self.assertIn('"remove-windows-vm": ["startmenu.remove", "startmenu.remove_windows_vm"]', terminal)

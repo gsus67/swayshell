@@ -7,6 +7,16 @@ Scope {
     id: apps
 
     property var entries: []
+    // False when the owner reads the catalogue only when it asks for it with refresh().
+    property bool autoScan: true
+    Component.onCompleted: if (autoScan) refresh()
+    // A run is under way or queued: asking again now would queue one more. A run the deadline gave up on
+    // does not count, even while its process is still going away. A function, not a property:
+    // catalog.running reads true at once but notifies only when the process has started, so a binding
+    // would still say idle right after refresh().
+    function busy(): bool {
+        return loading && (catalog.running || reloadQueued.running);
+    }
     property bool preferencesEnabled: false
     property var preferences: ({pinned: [], recent: []})
     property var preferenceQueue: []
@@ -20,11 +30,17 @@ Scope {
     onPreferencesEnabledChanged: if (preferencesEnabled) preference("list", "")
 
     function preference(action: string, id: string): void {
-        if (preferenceRunner.running) {
-            preferenceQueue = preferenceQueue.concat([{action, id}]);
+        preferenceQueue = preferenceQueue.concat([{action, id}]);
+        runNextPreference();
+    }
+
+    // The head stays queued until it runs, so a request that arrives in between cannot overtake it.
+    function runNextPreference(): void {
+        if (preferenceRunner.running || !preferenceQueue.length)
             return;
-        }
-        preferenceRunner.arguments = [action, ...(id ? [id] : [])];
+        const next = preferenceQueue[0];
+        preferenceQueue = preferenceQueue.slice(1);
+        preferenceRunner.arguments = [next.action, ...(next.id ? [next.id] : [])];
         preferenceRunner.running = true;
     }
 
@@ -57,11 +73,9 @@ Scope {
                 apps.launchResultPending = false;
                 apps.launchFinished(true, apps.launchingOrigin);
             }
-            if (apps.preferenceQueue.length) {
-                const next = apps.preferenceQueue[0];
-                apps.preferenceQueue = apps.preferenceQueue.slice(1);
-                Qt.callLater(() => apps.preference(next.action, next.id));
-            }
+            // Deferred: the process has fully finished by then and can start again.
+            if (apps.preferenceQueue.length)
+                Qt.callLater(apps.runNextPreference);
         }
     }
     property bool loading: true
@@ -75,6 +89,13 @@ Scope {
     function refresh(): void {
         if (catalog.running) {
             refreshPending = true;
+            // The deadline gave up on this run but its process has not gone yet: the list is being read again
+            // from now, and that exit starts the new run.
+            if (!loading) {
+                loading = true;
+                failed = false;
+                catalogDeadline.restart();
+            }
             return;
         }
         refreshPending = false;
@@ -135,7 +156,6 @@ Scope {
     Timer {
         id: catalogDeadline
         interval: 5000
-        running: true
         onTriggered: {
             apps.failed = true;
             apps.loading = false;
@@ -149,7 +169,6 @@ Scope {
     Process {
         id: catalog
         command: ["/usr/bin/python3", Quickshell.shellPath("modules/startmenu/apps.py"), I18n.selectedLanguage]
-        running: true
         stdout: StdioCollector {
             id: output
         }
@@ -164,8 +183,11 @@ Scope {
             } catch (error) {
                 apps.failed = true;
             }
-            apps.loading = false;
-            if (apps.refreshPending) reloadQueued.restart();
+            // With another run queued the list is still being read: it may predate what asked for it.
+            if (apps.refreshPending)
+                reloadQueued.restart();
+            else
+                apps.loading = false;
         }
     }
 }
