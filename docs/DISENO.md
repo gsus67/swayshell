@@ -223,7 +223,16 @@ ninguna de las dos herramientas: se hace en el primer bloqueo, que espera la
 respuesta antes de tomar `WlSessionLock`. La única excepción es un arranque con un
 bloqueo pendiente de recuperar (el marcador descrito más abajo): ese bloqueo se pide
 enseguida y comprueba las herramientas entonces. Si ya consta que falta una, no
-espera a la otra (`lockStep` en `LockAuth.js`).
+espera a la otra (`lockStep` en `LockAuth.js`). Tampoco se ejecuta `id -un` al
+arrancar: lo lanza `lock()` (también el bloqueo de recuperación), antes de esas
+comprobaciones, y se relanza en cada `lock()` mientras no haya dado el nombre. Como
+prima sobre `$USER` y `$LOGNAME`, mientras esa consulta cuenta como pendiente no se
+verifica ninguna contraseña: se descarta lo escrito, sin guardarlo, y se avisa con
+`lock.username_pending` («Comprobando el usuario; vuelve a escribir la contraseña»).
+La consulta tiene el mismo plazo de 2 segundos (`TOOLS_TIMEOUT_MS`): vencido, se
+envía SIGKILL a `id -un`, su salida tardía se ignora (y no se relanza mientras siga
+vivo) y la verificación recurre a `$USER`/`$LOGNAME`, de modo que un `id -un`
+colgado (NSS/sssd) no impide verificar la contraseña.
 
 Si falta alguna de las dos o no responde en 2 segundos (`TOOLS_TIMEOUT_MS`), el shell
 intenta el respaldo con `swaylock`, que necesita `swaylock`, `pgrep`, `systemd-run` y el

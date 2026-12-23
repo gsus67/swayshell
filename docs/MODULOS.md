@@ -870,7 +870,13 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   cada intento fallido. La presencia de `systemd-run` y `unix_chkpwd` se comprueba
   en el primer bloqueo, no al arrancar; la única excepción es que el shell arranque
   con un bloqueo pendiente de recuperar, que bloquea enseguida y las comprueba
-  entonces. El bloqueo nativo espera esa respuesta como máximo 2 segundos. Si falta
+  entonces. Tampoco se ejecuta `id -un` al arrancar: lo lanza el bloqueo (también el
+  de recuperación) antes de esas comprobaciones, y como prima sobre `$USER` y
+  `$LOGNAME`, mientras esa consulta está pendiente no se verifica la contraseña: se
+  descarta lo escrito, sin guardarlo, y se avisa («Comprobando el usuario; vuelve a
+  escribir la contraseña», `lock.username_pending`). Tiene un plazo de 2 segundos:
+  vencido, se le envía SIGKILL, se ignora su salida tardía y la verificación recurre
+  a `$USER`/`$LOGNAME`. El bloqueo nativo espera esa respuesta como máximo 2 segundos. Si falta
   alguna o no responde a tiempo, el shell no está disponible o Sway rechaza
   `WlSessionLock`, recurre a `swaylock -f` en una unidad transitoria de systemd de
   usuario (necesita `swaylock`, `pgrep`, `systemd-run` y el entorno de sesión) y
