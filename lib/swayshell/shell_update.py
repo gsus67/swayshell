@@ -86,7 +86,11 @@ if not modules or errors:
 
 
 class UpdateError(Exception):
-    """Carries a localized error key without including untrusted Git output."""
+    """Carries a localized error key; Git output travels apart, as detail, to print after the message."""
+
+    def __init__(self, key, detail=()):
+        super().__init__(key)
+        self.detail = tuple(detail)
 
 
 @dataclass(frozen=True)
@@ -215,10 +219,13 @@ def subjects(stdout):
     return lines
 
 
+def git_output_lines(result):
+    return [text for line in (result.stdout + result.stderr).splitlines() if (text := printable(line))]
+
+
 def print_git_output(result):
-    for line in (result.stdout + result.stderr).splitlines():
-        if text := printable(line):
-            print(text)
+    for text in git_output_lines(result):
+        print(text)
 
 
 def incoming_subjects(preview_args, current, latest):
@@ -503,8 +510,7 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
                                   accepted=(0, 1, 128), alternates=repo.common_dir / "objects")
                 if reverse.returncode == 128 and run_git(
                         git_args(*repo.args, "rev-parse", "--is-shallow-repository")).stdout.strip() != "true":
-                    print_git_output(reverse)
-                    raise UpdateError("startmenu.shell_update_git_failed")
+                    raise UpdateError("startmenu.shell_update_git_failed", git_output_lines(reverse))
                 if not reverse.returncode:
                     print(t("startmenu.shell_update_ahead_stable"))
                     return 0
@@ -625,6 +631,8 @@ def update(path, *, on_success=None, assume_yes=False, channel=None, rollback=Fa
         return result
     except UpdateError as error:
         print(t(str(error)))
+        for line in error.detail:
+            print(line)
     except (EOFError, KeyboardInterrupt):
         print(t("startmenu.maintenance_interrupted"))
     except (OSError, ConfigError):

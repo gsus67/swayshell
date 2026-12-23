@@ -443,6 +443,8 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(status, 1, output)
         self.assertIn("Could not inspect the Git checkout.", output)
         self.assertIn("fatal: object file is corrupt", output)
+        self.assertLess(output.index("Could not inspect the Git checkout."),
+                        output.index("fatal: object file is corrupt"))
         self.assertNotIn("diverged", output)
         prompt.assert_not_called()
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), head)
