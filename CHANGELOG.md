@@ -9,33 +9,28 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Pruebas: ejecutarlas ya no escribe en el perfil de quien las lanza (#258).**
-  Con `XDG_DATA_HOME` definida en la sesión, las pruebas del instalador reescribían el
-  lanzador de programas de Windows y su generador de miniaturas, que quedaban apuntando a la
-  copia de trabajo temporal. Ahora las pruebas de Python usan un perfil desechable, tanto en
-  la suite completa como al lanzar un solo archivo (`discover -p` o `python3 tests/unit/…`):
-  tienen `HOME` propia, no heredan ninguna variable `XDG_*` (solo se define un
-  `XDG_RUNTIME_DIR` privado) ni las que llevan a la sesión (bus de D-Bus, sockets de Sway,
-  PulseAudio y PipeWire, `SSH_AUTH_SOCK`, `GNUPGHOME`, `NOTIFY_SOCKET`), a Wine, a Zsh, a la
-  configuración global de Git o a la carpeta de usuario de Python, y una prueba falla si algún
-  módulo no aplica ese aislamiento. El perfil se borra al terminar la ejecución, también si
-  una señal `SIGTERM`, `SIGHUP` o `SIGQUIT` (un tiempo máximo, un terminal cerrado,
-  `Ctrl+\`) la interrumpe, y un fallo al borrarlo se muestra en lugar de ocultarse (lo
-  dejan `SIGKILL` y un fallo del propio proceso, como `SIGSEGV`). Para
-  borrarlo solo se abren los permisos de carpetas reales de dentro del perfil (las veces que
-  haga falta, también si están bloqueadas unas dentro de otras): nunca los de
-  un enlace simbólico ni los de la carpeta que lo contiene. La excepción son las carpetas
-  de datos y configuración de mise (`MISE_DATA_DIR` y `MISE_CONFIG_DIR`), que siguen
-  apuntando a las originales para que sus ejecutables encuentren las herramientas ya
-  instaladas. Tampoco se heredan el tema ni la plataforma gráfica de la sesión, que sin
-  pantalla impedían abrir la ventana de prueba del instalador. La comprobación automática
-  instala ahora `xdg-utils` y `desktop-file-utils`, así que verifica también el lanzador y
-  el generador de miniaturas (si faltaran allí, la prueba falla en lugar de omitirse). Un
-  `ruff.toml` nuevo no aplica E402 a `tests/`, donde las importaciones deben seguir a la
-  carga del perfil. El borrado del perfil funciona también con Python 3.11, el mínimo
-  documentado. Quien tenga esos archivos alterados debe borrar
-  `~/.local/share/thumbnailers/swayshell-exe.thumbnailer` (o el equivalente en
-  `XDG_DATA_HOME`) y volver a ejecutar el instalador desde su copia instalada.
+- **Cortafuegos: se avisa si puede quedar apagado tras reiniciar (#293).** «Activar
+  cortafuegos» no habilita el servicio al arrancar. La tarjeta de estado muestra ahora si
+  `firewalld` o `ufw` se inicia al arrancar; si no está habilitado, está enmascarado o no se
+  puede comprobar, lo advierte también en la confirmación y en la activación desde la
+  terminal, con la orden para habilitarlo cuando corresponde. Con `ufw` se comprueba además
+  que quede `ENABLED=yes` tras leer `/etc/default/ufw` y `/etc/ufw/ufw.conf`, sin el cual no
+  carga reglas (también si el servicio no está habilitado), y se pide editar la línea, salvo
+  en la confirmación cuando `ufw enable` ya escribe `ENABLED=yes` (según la lectura que hace
+  UFW de los dos archivos, y no si `ufw.conf` carece de línea `ENABLED=` y su última línea no
+  acaba en salto de línea, porque UFW pegaría ahí la suya). Solo se interpretan líneas vacías,
+  comentarios y `NOMBRE=valor` con los nombres que define UFW (lista cerrada), sin nada que la
+  shell pueda expandir o ejecutar; con cualquier otra cosa (también finales
+  de línea CRLF o bytes nulos) el arranque queda sin comprobar, pero no el estado actual ni
+  la elección del motor, que siguen la lectura propia de UFW. Con `firewalld` enmascarado y
+  detenido se avisa de que no se puede activar.
+  SwayShell no cambia la habilitación.
+- **SELinux: con el sufijo de subcarpetas escrito, el formulario ya lo explica (#314).** Si en
+  «Añadir una regla de contexto de archivos» la ruta ya termina en `(/.*)?`, la opción «Incluir
+  todo lo que hay dentro» aparece marcada y bloqueada, y una nota dice que el sufijo no se añade
+  otra vez. Si la ruta no es válida solo se muestra el error del campo: la opción queda libre y
+  sin nota. Si es una carpeta personal entera o algo oculto en ella, con un tipo que no es
+  `user_home_t`, el campo sigue explicando el rechazo.
 - **Las esperas ya no se alargan si el reloj retrocede (#268).** Los reintentos de Bluetooth,
   luz nocturna, perfiles de energía y brillo y la protección de 400 ms contra el doble clic
   al confirmar apagar, reiniciar y demás acciones de energía ya no comparan horas del
@@ -247,6 +242,33 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   qué zona de firewalld pertenece cada interfaz y asignarle otra, solo en ejecución o
   también de forma permanente, con vista previa exacta y confirmación. La lectura y la
   ventana usan la cuenta normal; la autorización se pide con Polkit solo al aplicar.
+- **Pruebas: ejecutarlas ya no escribe en el perfil de quien las lanza (#258).**
+  Con `XDG_DATA_HOME` definida en la sesión, las pruebas del instalador reescribían el
+  lanzador de programas de Windows y su generador de miniaturas, que quedaban apuntando a la
+  copia de trabajo temporal. Ahora las pruebas de Python usan un perfil desechable, tanto en
+  la suite completa como al lanzar un solo archivo (`discover -p` o `python3 tests/unit/…`):
+  tienen `HOME` propia, no heredan ninguna variable `XDG_*` (solo se define un
+  `XDG_RUNTIME_DIR` privado) ni las que llevan a la sesión (bus de D-Bus, sockets de Sway,
+  PulseAudio y PipeWire, `SSH_AUTH_SOCK`, `GNUPGHOME`, `NOTIFY_SOCKET`), a Wine, a Zsh, a la
+  configuración global de Git o a la carpeta de usuario de Python, y una prueba falla si algún
+  módulo no aplica ese aislamiento. El perfil se borra al terminar la ejecución, también si
+  una señal `SIGTERM`, `SIGHUP` o `SIGQUIT` (un tiempo máximo, un terminal cerrado,
+  `Ctrl+\`) la interrumpe, y un fallo al borrarlo se muestra en lugar de ocultarse (lo
+  dejan `SIGKILL` y un fallo del propio proceso, como `SIGSEGV`). Para
+  borrarlo solo se abren los permisos de carpetas reales de dentro del perfil (las veces que
+  haga falta, también si están bloqueadas unas dentro de otras): nunca los de
+  un enlace simbólico ni los de la carpeta que lo contiene. La excepción son las carpetas
+  de datos y configuración de mise (`MISE_DATA_DIR` y `MISE_CONFIG_DIR`), que siguen
+  apuntando a las originales para que sus ejecutables encuentren las herramientas ya
+  instaladas. Tampoco se heredan el tema ni la plataforma gráfica de la sesión, que sin
+  pantalla impedían abrir la ventana de prueba del instalador. La comprobación automática
+  instala ahora `xdg-utils` y `desktop-file-utils`, así que verifica también el lanzador y
+  el generador de miniaturas (si faltaran allí, la prueba falla en lugar de omitirse). Un
+  `ruff.toml` nuevo no aplica E402 a `tests/`, donde las importaciones deben seguir a la
+  carga del perfil. El borrado del perfil funciona también con Python 3.11, el mínimo
+  documentado. Quien tenga esos archivos alterados debe borrar
+  `~/.local/share/thumbnailers/swayshell-exe.thumbnailer` (o el equivalente en
+  `XDG_DATA_HOME`) y volver a ejecutar el instalador desde su copia instalada.
 - **Seguridad: accesibilidad y pulido de las ventanas de SELinux y cortafuegos (refs #150).**
   Las opciones elegidas, los botones repetidos, los campos no válidos (que ahora explican el
   motivo) y los grupos de opciones tienen nombre o estado accesible, y los títulos son

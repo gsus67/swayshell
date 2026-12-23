@@ -28,7 +28,7 @@ from tests.unit.profile_env import (
 )
 
 # isort: split
-from tests.unit import test_install, test_installer
+from tests.unit import test_exe_handler, test_install, test_installer
 from tests.unit.probe_process import popen_in_group, read_line
 
 # The two ways a module puts the repository on sys.path, needed when its file is run or discovered alone.
@@ -404,8 +404,8 @@ class ProfileIsolationTests(unittest.TestCase):
         self.assert_untouched()
         # The installer registers Proton only with the system's XDG tools; without them nothing is written.
         # In CI the workflow installs them, so missing ones are a failure there, never a skipped check.
-        missing = [tool for tool in ("/usr/bin/xdg-mime", "/usr/bin/update-desktop-database")
-                   if not Path(tool).is_file()]
+        exe_handler = test_exe_handler.exe_handler
+        missing = [tool for tool in (exe_handler.XDG_MIME, exe_handler.UPDATE_DATABASE) if not Path(tool).is_file()]
         if missing and os.environ.get("GITHUB_ACTIONS") == "true":
             self.fail(f"The workflow must install {', '.join(missing)}: the launcher is not checked without them")
         if missing:

@@ -4,6 +4,7 @@ Everything is simulated: no live bus, no pkexec, no real network interfaces.
 """
 
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -18,6 +19,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell import firewall as fw
 from swayshell import firewalld_dbus as dbus
+from tests.unit.ufw_guard import forbid_host_ufw_reads
 
 PKEXEC = "/usr/bin/pkexec"
 CMD = "/usr/bin/firewall-cmd"
@@ -25,6 +27,10 @@ GDBUS = dbus.GDBUS_PATHS[0]
 BINS = {"pkexec": PKEXEC, "ufw": "", "firewall_cmd": CMD, "systemctl": "", "systemd_run": "", "foot": ""}
 BAD_NAMES = ("", "lo", "-eth0", "..", "a..b", "eth0;id", "eth 0", "eth0/1", "eth+", "eth0:1",
              "a" * 16, "eth0\n", "é0", None, 3)
+
+
+def setUpModule():
+    forbid_host_ufw_reads(fw)
 
 
 class FakeFirewalld:
@@ -308,7 +314,8 @@ class ApplyTests(InterfaceCase):
         with patch.object(fw, "detect_backend", return_value="ufw"):
             state = fw.perform_action("set-interface", ["enp1s0", "home"],
                                       binaries=dict(BINS, ufw="/usr/sbin/ufw"), runner=lambda *a, **k:
-                                      fw.CommandResult(1), no_new_privs=False)
+                                      fw.CommandResult(1), no_new_privs=False,
+                                      ufw_conf_path=os.devnull, ufw_default_path=os.devnull)
         self.assertEqual((state["ok"], state["messageKey"]), (False, "firewall.action_invalid"))
         self.assertEqual(fake.calls, [])
 
