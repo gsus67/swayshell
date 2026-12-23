@@ -6482,7 +6482,15 @@ ShellRoot {
         () => { seen.push("tab3=" + (at() === button("common.cancel").label)); backtab(); },
         () => { seen.push("back1=" + at()); events.keyClick(Qt.Key_Space, Qt.NoModifier, 0); },
         () => { seen.push("untick=" + ack().checked + "," + view.canConfirmPending); events.keyClick(Qt.Key_Space, Qt.NoModifier, 0); },
-        () => { seen.push("retick=" + ack().checked + "," + view.canConfirmPending); backtab(); },
+        () => { seen.push("retick=" + ack().checked + "," + view.canConfirmPending);
+            // A held key repeats: the repeats leave the box as it is, a new press changes it.
+            for (let i = 0; i < 3; ++i) ack().pressKey({isAutoRepeat: true});
+            seen.push("held=" + ack().checked + "," + view.canConfirmPending);
+            ack().pressKey({isAutoRepeat: false});
+            seen.push("pressed=" + ack().checked);
+            ack().pressKey({isAutoRepeat: false});
+            seen.push("again=" + ack().checked + "," + view.canConfirmPending);
+            backtab(); },
         () => { seen.push("back2=" + (at() === button("common.confirm").label)); events.keyClick(Qt.Key_Return, Qt.NoModifier, 0); },
         () => {},
         () => { seen.push("confirmed=" + view.confirming + "," + JSON.stringify(svc.calls)); },
@@ -6526,7 +6534,7 @@ ShellRoot {
     }
 }
 """, "ACKKEYS start=true,true | tab1=true | tab2=firewallRiskAcknowledge | space=true,true,0 | "
-     "tab3=true | back1=firewallRiskAcknowledge | untick=false,false | retick=true,true | back2=true | "
+     "tab3=true | back1=firewallRiskAcknowledge | untick=false,false | retick=true,true | held=true,true | pressed=false | again=true,true | back2=true | "
      "confirmed=false,[[\"set-policy\",\"incoming\",\"allow\"]] | up=firewallRiskAcknowledge | down=true | "
      "escape=false | "
      "reject=false,,true,confirm>cancel>confirm>cancel | "
