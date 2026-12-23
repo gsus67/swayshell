@@ -1,17 +1,21 @@
 """Deferred calls must die with the object that asked for them (issue #267).
 
-Qt.callLater keeps the call (a closure or a method reference) alive after its panel, row or window is destroyed,
-and it then fails with a TypeError. A child Timer with interval 0 does the same work and is destroyed with its owner.
+Qt.callLater keeps the call alive after its panel, row or window is destroyed, and a closure then fails with a
+TypeError (a method reference may be dropped with its object, but that depends on the Qt version, so none is
+relied on). A child Timer with interval 0 does the same work and is destroyed with its owner.
 """
 import json
 import re
 import shutil
 import subprocess
+import sys
 import unittest
 from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit.qml_source import bare, block_end, code, deferred_handler  # noqa: E402
 SHELL = ROOT / "shell"
 NODE = shutil.which("node")
 
@@ -26,54 +30,14 @@ PROCESS_LIFETIME = {
     "modules/quicksettings/QuickSettings.qml": 1,
 }
 
-LITERALS = r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|//[^\n]*|/\*[\s\S]*?\*/"""
 # What builds objects that can die before the shell does: a screen's surface, the rows of a list.
 SHORT_LIVED = re.compile(r"\b(?:(?:delegate|sourceComponent):\s*[\w.]+|component \w+:\s*[\w.]+"
                          r"|Component|Variants|Repeater|WlSessionLockSurface)\s*\{")
 
 
-def code(path):
-    """The file without its comments."""
-    return re.sub(LITERALS, lambda match: match.group(1) or "", path.read_text(encoding="utf-8"))
-
-
-def bare(source):
-    """The source without comments and with empty strings: its braces and words are those of the code."""
-    return re.sub(LITERALS, lambda match: '""' if match.group(1) else "", source)
-
-
-def block_end(text, start):
-    """Index of the brace that closes the one at start."""
-    depth = 0
-    for index in range(start, len(text)):
-        depth += {"{": 1, "}": -1}.get(text[index], 0)
-        if depth == 0:
-            return index
-    raise ValueError("unbalanced braces")
-
-
 def short_lived_blocks(source):
     return [source[match.start():block_end(source, match.end() - 1) + 1]
             for match in SHORT_LIVED.finditer(source)]
-
-
-def trigger_handlers(source):
-    """What each onTriggered runs: its whole block, or the rest of its line."""
-    handlers = []
-    for match in re.finditer(r"\bonTriggered:\s*(?:\([^()]*\)\s*=>\s*|function\s*\([^()]*\)\s*)?", source):
-        start = match.end()
-        if source.startswith("{", start):
-            handlers.append(source[start:block_end(source, start) + 1])
-        else:
-            handlers.append(source[start:].split("\n", 1)[0])
-    return handlers
-
-
-def deferred_handler(source, name):
-    """The one call made by the Timer called name if it only defers it (zero interval, one shot), or None."""
-    match = re.search(rf"(?:\bTimer\s*\{{\s*id: {name}\b|\bproperty Timer {name}: Timer\s*\{{)"
-                      r"[\s;]*interval: 0[\s;]+onTriggered:[ \t]*([\w.?]+\([^()\n]*\))\s*\}", bare(source))
-    return match.group(1) if match else None
 
 
 TIMER = re.compile(r"(?:\bTimer\s*\{\s*id:\s*(\w+)|\bproperty Timer (\w+):\s*Timer\s*\{)")
@@ -114,6 +78,7 @@ DEFERRED_TIMERS = {
         "panel.settleListFocus(bluetoothRepeater, bluetoothRows, lost, Qt.OtherFocusReason); }"]},
     "modules/startmenu/Panel.qml": {
         "searchFocusLater": ["search.forceActiveFocus()"],
+        "catalogueTimer": ["panel.requestCatalogue()"],
         "defaultsLater": ['if (panel.page in panel.defaultPages) panel.loadDefaults(panel.page, "")']},
     "modules/tray/Panel.qml": {"restoreFocusLater": ["panel.restoreFocus()"],
                                "focusLater": ["panel.focusFirstModule()"]},

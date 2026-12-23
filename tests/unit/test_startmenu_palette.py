@@ -361,6 +361,9 @@ ShellRoot {
     id: root
     property int ticks: 0
     property int started: 0
+    property var pending: []
+    // A typed object property is cleared when its object is destroyed; a reference kept in a list is not.
+    Component { id: watcher; QtObject { property QtObject target: null } }
     function check(value, message) { if (!value) throw new Error(message); }
     // The Timers of the panel that only defer a call: a zero interval that does not repeat.
     function deferred(item, found) {
@@ -413,9 +416,14 @@ ShellRoot {
                     root.check(found.length >= 2, "Deferred calls are found: " + found.length);
                     root.check(found.every(timer => timer.running), "Deferred calls are pending");
                     root.started = found.length;
+                    root.pending = found.map(timer => watcher.createObject(root, {target: timer}));
                     loader.active = false;
                 } else if (root.ticks === 4) {
                     root.check(loader.item === null, "The menu is gone");
+                    // The Timers went with the panel: nothing is left to run against a destroyed object.
+                    root.check(root.pending.length === root.started
+                               && root.pending.every(watch => watch.target === null),
+                               "The deferred calls were destroyed with the panel");
                     Theme.themeName = "swayshell";
                     console.log("CLOSE_OK " + root.started);
                     Qt.quit();

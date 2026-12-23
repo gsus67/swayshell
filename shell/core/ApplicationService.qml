@@ -7,6 +7,16 @@ Scope {
     id: apps
 
     property var entries: []
+    // False when the owner reads the catalogue only when it asks for it with refresh().
+    property bool autoScan: true
+    Component.onCompleted: if (autoScan) refresh()
+    // A run is under way or queued: asking again now would queue one more. A run the deadline gave up on
+    // does not count, even while its process is still going away. A function, not a property:
+    // catalog.running reads true at once but notifies only when the process has started, so a binding
+    // would still say idle right after refresh().
+    function busy(): bool {
+        return loading && (catalog.running || reloadQueued.running);
+    }
     property bool preferencesEnabled: false
     property var preferences: ({pinned: [], recent: []})
     property var preferenceQueue: []
@@ -86,6 +96,13 @@ Scope {
     function refresh(): void {
         if (catalog.running) {
             refreshPending = true;
+            // The deadline gave up on this run but its process has not gone yet: the list is being read again
+            // from now, and that exit starts the new run.
+            if (!loading) {
+                loading = true;
+                failed = false;
+                catalogDeadline.restart();
+            }
             return;
         }
         refreshPending = false;
@@ -146,7 +163,6 @@ Scope {
     Timer {
         id: catalogDeadline
         interval: 5000
-        running: true
         onTriggered: {
             apps.failed = true;
             apps.loading = false;
@@ -160,7 +176,6 @@ Scope {
     Process {
         id: catalog
         command: ["/usr/bin/python3", Quickshell.shellPath("modules/startmenu/apps.py"), I18n.selectedLanguage]
-        running: true
         stdout: StdioCollector {
             id: output
         }
@@ -175,8 +190,11 @@ Scope {
             } catch (error) {
                 apps.failed = true;
             }
-            apps.loading = false;
-            if (apps.refreshPending) reloadQueued.restart();
+            // With another run queued the list is still being read: it may predate what asked for it.
+            if (apps.refreshPending)
+                reloadQueued.restart();
+            else
+                apps.loading = false;
         }
     }
 }

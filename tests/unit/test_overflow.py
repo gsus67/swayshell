@@ -185,6 +185,10 @@ ShellRoot {
     property var log: []
     property int step: 0
     property var checks: ({})
+    property var deferred: []
+    // A typed object property is cleared when its object is destroyed; a reference kept in a list is not.
+    Component { id: watcher; QtObject { property QtObject target: null } }
+    function watch(objects) { return objects.map(object => watcher.createObject(root, {target: object})); }
     function took(entries) {
         const same = JSON.stringify(root.log) === JSON.stringify(entries);
         if (!same) console.log("LOG " + JSON.stringify(root.log));
@@ -300,10 +304,16 @@ ShellRoot {
             fake.items = [];
             module.widget.available = false;
             checks.moduleHides = !module.wanted;
+            const repeater = Array.from(module.parent.children).find(child => child.focusLater !== undefined);
+            const timers = [loader.item.restoreFocusLater, repeater?.focusLater ?? null];
+            checks.bothPending = timers.every(timer => timer !== null && timer.running);
+            root.deferred = root.watch(timers.filter(timer => timer !== null));
             loader.active = false;
         },
         // One more turn: a call that outlived the panel would have failed by now.
         () => {
+            checks.deferredDestroyed = root.deferred.length === 2
+                && root.deferred.every(watch => watch.target === null);
             checks.panelClosed = loader.item === null;
             checks.menuClosed = fake.depth === 0;
         }

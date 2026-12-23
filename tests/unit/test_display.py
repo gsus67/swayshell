@@ -30,7 +30,7 @@ sys.path.insert(0, str(ROOT))
 
 from swayshell.manifest import validate_manifest
 from tests.unit.probe_process import ending_groups_on_stop, lock_within, run_in_group
-from tests.unit.test_deferred_calls import deferred_handler
+from tests.unit.qml_source import deferred_handler
 
 _SPEC = spec_from_file_location("display_cli", MODULE_DIR / "display_cli.py")
 CLI = module_from_spec(_SPEC)

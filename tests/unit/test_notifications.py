@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT))
 from tests.unit.probe_process import run_in_group
-from tests.unit.test_deferred_calls import bare, trigger_handlers
+from tests.unit.qml_source import bare, trigger_handlers
 
 
 def remembers_from_a_timer(source):
