@@ -20,6 +20,20 @@ Por eso solo se leen detalles con `privileged=True`, tras «Cargar reglas» /
 conserva sus métodos de consulta; no se utilizan en la apertura del panel.
 Las pruebas simulan las respuestas y no necesitan ese sistema.
 
+El diccionario de `getZoneSettings2` usa claves con guion bajo (`icmp_blocks`,
+`source_ports`, `forward_ports`, `icmp_block_inversion`, `rules_str`), no los
+nombres que imprime `firewall-cmd`. firewalld envía siempre `target`,
+`masquerade`, `forward` e `icmp_block_inversion`: si falta alguna, la respuesta
+no se da por buena y la lectura pasa a `firewall-cmd`. Las listas vacías no
+vienen en el diccionario, así que su ausencia significa que no hay entradas.
+`ingress_priority` y `egress_priority` deben ser números enteros y solo se
+muestran cuando no valen 0, su valor por defecto. `short`, `description` y
+`version` describen la zona y no se listan como reglas.
+
+La lectura de estas claves por D-Bus con una sesión autorizada todavía no se ha
+comprobado en Fedora: las pruebas usan respuestas simuladas. La incidencia #286
+queda pendiente de esa comprobación.
+
 Antes de cada lectura o escritura dirigida a firewalld se consulta
 `org.freedesktop.DBus.NameHasOwner`, mediante Gio o gdbus. Esta consulta no
 activa servicios. Si el nombre no tiene dueño, se devuelve el estado inactivo
@@ -56,6 +70,47 @@ lateral; véase `docs/SELINUX.md`); `open firewall` la abre en esta página.
 
 Pruebas simuladas de ambos transportes, del respaldo y de equivalencia JSON:
 `python3 -m unittest discover -s tests/unit -p 'test_firewal*.py'`.
+
+### Entradas no reconocidas
+
+Leer y escribir se validan por separado. Se muestran en solo lectura y con la
+marca «No reconocida»:
+
+- un servicio o un puerto que la validación de escritura no acepta;
+- una clave de `getZoneSettings2` que el panel no conoce, como `clave: valor`
+  (con guiones en lugar de guiones bajos; si viene vacía no se lista);
+- un valor de `getZoneSettings2` con espacios, o vacío, dentro de una lista, y
+  un `target` vacío;
+- una línea de `firewall-cmd --list-all-zones` que no se entiende;
+- una línea de `ufw status verbose` que no se entiende, incluidos un estado o
+  una política predeterminada desconocidos.
+
+En los listados de `firewall-cmd`, una línea sin sangría solo abre una zona si es
+un nombre de zona válido, solo o seguido de `(default)` o `(active)`, y va
+seguida de la primera clave de la zona (`target`; en `--get-active-zones`,
+`interfaces` o `sources`). Cualquier otra se muestra como no reconocida. En
+`--list-all-zones` y `--list-all`, una cabecera con `(default)` o `(active)` sigue
+abriendo su zona aunque otra línea sin sangría la separe de `target`. En
+`--get-active-zones` no: una zona predeterminada sin interfaces ni orígenes puede
+aparecer sola, y la zona es la de la línea inmediatamente anterior a la clave. Las
+líneas que no pertenecen a ninguna zona, como las de una cabecera no válida, se
+muestran sin zona. Al compararlas con la configuración permanente, una cabecera
+no válida es la misma con `(default)` o `(active)` que sin ellos.
+
+Con un estado de UFW desconocido se conserva el de sus archivos de
+configuración. Las líneas `Logging` y `New profiles` de UFW son conocidas y no
+se listan.
+
+Los textos leídos se muestran sin caracteres de control. Cada campo admite hasta
+2048 caracteres; uno más largo se corta, termina en «…», lleva la marca
+«Recortada» y no se puede quitar. Las dos configuraciones se comparan con el
+texto completo, no con el recortado.
+
+Con una entrada no reconocida o recortada, la lista se señala como incompleta en
+el panel y en el listado de la terminal. Los dos listan también lo que solo está
+en la configuración permanente: servicios, puertos y entradas no reconocidas. El
+listado de la terminal muestra además el comentario de las reglas de UFW y quita
+los mismos caracteres invisibles que el panel.
 
 ## Zona predeterminada y encendido de firewalld
 
