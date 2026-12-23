@@ -1079,19 +1079,25 @@ Item {
                     border.width: picked ? 2 * Theme.borderWidth : Theme.borderWidth
                     border.color: picked ? Theme.accent : Theme.muted
 
+                    // Solo el número, el mismo que enseña Identificar; el nombre completo va en Accessible.name.
+                    // El tamaño sigue al rectángulo y se ajusta para que no se corte ni se salga.
+                    clip: true
+
                     Text {
                         anchors.fill: parent
-                        anchors.margins: 2
-                        text: I18n.t("display.monitor_label", {number: tile.modelData.number, name: tile.modelData.name})
+                        anchors.margins: tile.border.width
+                        text: String(tile.modelData.number)
                         textFormat: Text.PlainText
-                        elide: Text.ElideRight
+                        fontSizeMode: Text.Fit
+                        minimumPixelSize: 1
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                         color: Theme.text
                         font.family: Theme.fontFamily
-                        font.pixelSize: Theme.labelFontSize
+                        font.bold: true
+                        font.pixelSize: Math.max(1, Math.round(Math.min(tile.width, tile.height) * 0.6))
                         Accessible.role: Accessible.StaticText
-                        Accessible.name: text
+                        Accessible.name: I18n.t("display.monitor_label", {number: tile.modelData.number, name: tile.modelData.name})
                     }
                 }
             }

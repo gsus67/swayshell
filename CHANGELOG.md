@@ -11,7 +11,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 - **Pantallas: se colocan arrastrando sus rectángulos en un lienzo (#214).** El panel de Pantallas y teclado
   sustituye los botones Izquierda, Derecha, Encima y Debajo por un lienzo donde cada monitor encendido es un
-  rectángulo a escala de su tamaño lógico (escala y giro incluidos). Se arrastra con el ratón, con un contorno
+  rectángulo a escala de su tamaño lógico (escala y giro incluidos) que enseña solo el número de la pantalla,
+  el mismo que «Identificar». Se arrastra con el ratón, con un contorno
   que muestra dónde quedará, o se mueve con las flechas del teclado; se imanta a las demás pantallas sin
   huecos ni solapes, se alinea con sus bordes y su centro, y no deja una pantalla aislada del resto. El
   lienzo tiene foco y nombre accesibles, y cada movimiento pasa por la confirmación con cuenta atrás de 15 s

@@ -270,6 +270,12 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("Geometry.target(panel.placed", panel)
         self.assertIn("Geometry.step(placed, chosen, direction)", panel)
         self.assertIn("Keys.onPressed", panel)
+        # El rectángulo enseña solo el número (el de Identificar), ajustado al tamaño; el nombre va a Accessible.
+        tile = panel[panel.index("id: tile"):panel.index("// Dónde quedaría el monitor")]
+        self.assertIn("text: String(tile.modelData.number)", tile)
+        self.assertIn("fontSizeMode: Text.Fit", tile)
+        self.assertNotIn("elide:", tile)
+        self.assertRegex(tile, r'Accessible\.name: I18n\.t\("display\.monitor_label", \{number: tile\.modelData\.number, name: tile\.modelData\.name\}\)')
         self.assertIn('apply(["position", output.name, String(x), String(y), shown(output)]);', panel)
         # Sin lecturas ni procesos propios: los números salen de lo ya leído y se apagan solos.
         self.assertIn('objectName: "displayIdentify"', panel)
