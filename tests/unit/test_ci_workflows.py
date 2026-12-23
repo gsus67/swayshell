@@ -158,14 +158,23 @@ class CiPolicyTest(unittest.TestCase):
         self.assertNotIn("discover", block)
 
     def test_unit_summary_job_keeps_the_check_name_and_requires_every_shard(self):
-        # La protección de rama espera un check llamado `unit`: lo da este resumen, que falla si un shard no
-        # termina en success (también cancelado u omitido).
+        # El check `unit` es el nombre estable que resume los shards: falla si algún shard no termina en
+        # success (falla, se cancela o se omite).
         block = jobs((WORKFLOWS / "unit.yml").read_text(encoding="utf-8"))["unit"]
         self.assertRegex(block, r"(?m)^    needs: \[unit-shard\]$")
         self.assertEqual(job_level_ifs(block), ALWAYS[("unit.yml", "unit")])
         self.assertRegex(block, r"(?m)^          SHARDS_RESULT: \$\{\{ needs\.unit-shard\.result \}\}$")
         self.assertIn("[[ $SHARDS_RESULT == success ]]", block)
         self.assertNotIn("container:", block)
+
+    def test_unit_jobs_and_steps_never_continue_on_error(self):
+        # `continue-on-error` en un shard, en el resumen o en cualquiera de sus pasos dejaría pasar un fallo en verde.
+        text = (WORKFLOWS / "unit.yml").read_text(encoding="utf-8")
+        blocks = jobs(text)
+        self.assertEqual(sorted(blocks), ["unit", "unit-shard"])
+        for job in ("unit-shard", "unit"):
+            self.assertNotRegex(blocks[job], r"continue-on-error", job)
+        self.assertNotRegex(text, r"continue-on-error")
 
     def test_unit_actions_are_pinned_by_sha(self):
         text = (WORKFLOWS / "unit.yml").read_text(encoding="utf-8")

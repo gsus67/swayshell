@@ -12,6 +12,7 @@ módulos se ordenan de más a menos pesado (a igual peso, por nombre) y cada uno
 menor número si empatan. Así los módulos lentos de `WEIGHTS` quedan en shards distintos y los pequeños rellenan lo que
 falta. Solo usa la biblioteca estándar y no importa el paquete `tests`.
 """
+import fnmatch
 import re
 import sys
 from pathlib import Path
@@ -40,17 +41,24 @@ MODULE = re.compile(r"^tests(\.[A-Za-z_][A-Za-z0-9_]*)+$")
 def discover(root: Path = ROOT) -> list[str]:
     """Devuelve los módulos `test*.py` de `tests/unit` con nombre de punto, ordenados.
 
-    Usa el mismo patrón (`test*.py`) que el descubrimiento de `python3 -m unittest`, también en subpaquetes.
+    Sigue la misma regla que `python3 -m unittest discover`: el patrón es `test*.py` y solo entra en una
+    subcarpeta si es un paquete (tiene `__init__.py`); una carpeta sin `__init__.py` no se recorre.
     """
-    base = root / UNIT
-    names = []
-    for path in base.rglob("test*.py"):
-        if not path.is_file():
+    names: list[str] = []
+    stack = [root / UNIT]
+    while stack:
+        directory = stack.pop()
+        if not directory.is_dir():
             continue
-        name = ".".join(path.relative_to(root).with_suffix("").parts)
-        if not MODULE.match(name):
-            raise ValueError(f"nombre de módulo de pruebas no importable: {name}")
-        names.append(name)
+        for path in directory.iterdir():
+            if path.is_dir():
+                if (path / "__init__.py").is_file():
+                    stack.append(path)
+            elif path.is_file() and fnmatch.fnmatchcase(path.name, "test*.py"):
+                name = ".".join(path.relative_to(root).with_suffix("").parts)
+                if not MODULE.match(name):
+                    raise ValueError(f"nombre de módulo de pruebas no importable: {name}")
+                names.append(name)
     return sorted(set(names))
 
 

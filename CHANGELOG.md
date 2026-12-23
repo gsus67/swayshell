@@ -17,8 +17,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   la duración medida (`test_install` ronda los 350 s, más de la cuarta parte de la suite) y reparte el resto de
   forma determinista, de modo que cada módulo corre en exactamente un shard (cada uno unos 430 s
   estimados, en lugar de 1294 s) y uno nuevo entra solo. Un shard que no recibe ningún módulo falla
-  en lugar de salir en verde. El check obligatorio sigue llamándose `unit`: ahora es un resumen
-  que exige que pasen los tres shards (también cancelados u omitidos). El límite de cada shard
+  en lugar de salir en verde. El check sigue llamándose `unit`: ahora es un resumen estable
+  de los shards que falla si algún shard falla, se cancela o se omite. El límite de cada shard
   baja a 30 minutos. Una prueba comprueba que el reparto cubre todos los módulos una sola vez, que
   es estable, que está equilibrado y que el workflow y el script no pueden divergir. Además, el
   comentario del workflow dice «así» (con tilde) (#339).

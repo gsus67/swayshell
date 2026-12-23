@@ -9,8 +9,8 @@ independientemente de sus etiquetas:
   `codeql.yml`, `osv-scan` de `osv.yml` y `unit` de `unit.yml`, incluida la
   suite completa de pruebas unitarias. `unit` es el resumen que exige que
   pasen los tres shards `unit-shard (1/3)`, `unit-shard (2/3)` y
-  `unit-shard (3/3)` (véase más abajo): la protección de rama debe exigir
-  `unit`, que sigue siendo el nombre del check.
+  `unit-shard (3/3)` (véase más abajo). `unit` conserva el nombre del check
+  como resumen estable: falla si algún shard falla, se cancela o se omite.
 
 Los `push` a `main` también ejecutan todas las verificaciones. Las
 revisiones programadas semanales (`codeql.yml`, `osv.yml` y `security.yml`)

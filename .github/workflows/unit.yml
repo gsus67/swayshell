@@ -51,7 +51,7 @@ jobs:
           # El Quickshell de Fedora no imprime console.log por defecto y las pruebas QML leen esas marcas.
           QT_LOGGING_RULES: qml.debug=true
           SHARD: ${{ matrix.shard }}
-          # Total de shards: el tamaño de la matriz, para que no pueda diverger del reparto.
+          # Total de shards: el tamaño de la matriz, para que no pueda divergir del reparto.
           TOTAL: ${{ strategy.job-total }}
         run: |
           set -euo pipefail
@@ -70,8 +70,9 @@ jobs:
             QT_LOGGING_RULES="$QT_LOGGING_RULES" GITHUB_ACTIONS="$GITHUB_ACTIONS" \
             HOME=/home/runner-test python3 -m unittest "${modules[@]}"
 
-  # El check obligatorio sigue llamándose `unit` (el nombre que la protección de rama espera): resume los shards.
-  # `always()` es necesario: sin él, un shard fallido dejaría este job omitido y un check omitido no bloquea.
+  # El check sigue llamándose `unit`, el nombre estable que resume los shards (cambia el número de shards, no el
+  # nombre). Falla si algún shard falla, se cancela o se omite.
+  # `always()` es necesario: sin él, un shard fallido dejaría este job omitido y un check omitido no es un fallo.
   unit:
     needs: [unit-shard]
     if: ${{ always() }}

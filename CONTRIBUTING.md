@@ -77,10 +77,19 @@ en exactamente un shard, así que un módulo nuevo entra solo. Para ver o ejecut
 shard:
 
 ```sh
-python3 -m unittest $(python3 -B tests/ci_shards.py 1 3)
+# Cambia el 1 por el shard (de 1 a 3). Si el reparto falla o el shard queda vacío, se detiene
+# sin ejecutar nada (una sustitución vacía ejecutaría la suite entera).
+(
+  set -euo pipefail
+  selection=$(python3 -B tests/ci_shards.py 1 3)
+  mapfile -t modules <<< "$selection"
+  [[ ${#modules[@]} -gt 0 && -n ${modules[0]} ]]
+  python3 -m unittest "${modules[@]}"
+)
 ```
 
-El check obligatorio de la integración es `unit`, el resumen de los tres shards. Si añades un
+El check `unit` es el resumen de los tres shards: falla si algún shard falla, se cancela o se
+omite. Si añades un
 módulo muy lento (decenas de segundos), apunta su duración en `WEIGHTS` de `tests/ci_shards.py`
 para mantener los shards equilibrados.
 

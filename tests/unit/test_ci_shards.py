@@ -1,7 +1,9 @@
 """El reparto de las pruebas unitarias entre shards cubre cada módulo exactamente una vez (#338)."""
 import contextlib
+import fnmatch
 import importlib.util
 import io
+import os
 import subprocess
 import sys
 import tempfile
@@ -26,6 +28,22 @@ def fake_tree(root: Path, names: list[str]) -> Path:
     return root
 
 
+def unittest_modules(root: Path) -> list[str]:
+    """Módulos `test*.py` de `tests/unit` según la regla de `unittest discover`, sin usar `ci_shards`.
+
+    Los archivos se toman por el patrón; una subcarpeta solo se recorre si es un paquete (tiene `__init__.py`).
+    """
+    names = []
+    base = root / "tests" / "unit"
+    for directory, subdirs, files in os.walk(base):
+        subdirs[:] = [name for name in subdirs if (Path(directory) / name / "__init__.py").is_file()]
+        for file in files:
+            if fnmatch.fnmatchcase(file, "test*.py"):
+                relative = (Path(directory) / file).relative_to(root).with_suffix("")
+                names.append(".".join(relative.parts))
+    return sorted(names)
+
+
 def run_main(argv: list[str], root: Path = ROOT) -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -35,7 +53,7 @@ def run_main(argv: list[str], root: Path = ROOT) -> tuple[int, str, str]:
 
 class DiscoveryTest(unittest.TestCase):
     def test_discovers_every_test_module_of_the_suite(self):
-        expected = sorted(f"tests.unit.{path.stem}" for path in (ROOT / "tests" / "unit").glob("test*.py"))
+        expected = unittest_modules(ROOT)
         self.assertGreater(len(expected), 50)
         self.assertEqual(ci_shards.discover(), expected)
 
@@ -50,7 +68,7 @@ class DiscoveryTest(unittest.TestCase):
             for path in ROOT.rglob("test*.py")
             if ".git" not in path.relative_to(ROOT).parts
         }
-        inside = {f"tests/unit/{path.name}" for path in (ROOT / "tests" / "unit").glob("test*.py")}
+        inside = {name.replace(".", "/") + ".py" for name in ci_shards.discover()}
         self.assertEqual(sorted(found - inside), [])
 
     def test_a_new_module_is_discovered_without_touching_the_script(self):
@@ -68,9 +86,30 @@ class DiscoveryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = fake_tree(Path(tmp), ["test_a"])
             sub = root / "tests" / "unit" / "nested"
-            sub.mkdir()
+            deeper = sub / "deeper"
+            deeper.mkdir(parents=True)
+            for package in (sub, deeper):
+                (package / "__init__.py").write_text("", encoding="utf-8")
             (sub / "test_deep.py").write_text("", encoding="utf-8")
-            self.assertEqual(ci_shards.discover(root), ["tests.unit.nested.test_deep", "tests.unit.test_a"])
+            (deeper / "test_deepest.py").write_text("", encoding="utf-8")
+            expected = [
+                "tests.unit.nested.deeper.test_deepest", "tests.unit.nested.test_deep", "tests.unit.test_a",
+            ]
+            self.assertEqual(ci_shards.discover(root), expected)
+            self.assertEqual(unittest_modules(root), expected)
+
+    def test_a_folder_without_init_is_not_walked_as_unittest_does_not_walk_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = fake_tree(Path(tmp), ["test_a"])
+            plain = root / "tests" / "unit" / "plain"
+            nested = plain / "nested"
+            nested.mkdir(parents=True)
+            (plain / "test_hidden.py").write_text("", encoding="utf-8")
+            # Con `__init__.py` solo en la subcarpeta, la carpeta intermedia sin él corta el recorrido.
+            (nested / "__init__.py").write_text("", encoding="utf-8")
+            (nested / "test_hidden_too.py").write_text("", encoding="utf-8")
+            self.assertEqual(ci_shards.discover(root), ["tests.unit.test_a"])
+            self.assertEqual(unittest_modules(root), ["tests.unit.test_a"])
 
     def test_a_module_name_that_cannot_be_imported_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
