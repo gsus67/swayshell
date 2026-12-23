@@ -4611,9 +4611,59 @@ ShellRoot {
         ctx.clearPreview();
     }
 
+    // The window drops the preview of a port fix when the lists of the contexts page change: the view
+    // that arms the fix is not what keeps it from being applied with other lists.
+    function staleFixPreview() {
+        const request = {action: "apply-alert-fix", fields: portFix,
+                         arguments: ["false", "semanage port -a -t http_port_t -p tcp 8080"], rules: null};
+        const ready = () => {
+            sel.clearActionPreview();
+            sel.actionRequest = request;
+            sel.actionPreview = {commands: ["semanage"], revert: removeBack};
+            sel.actionPreviewLoading = false;
+            return sel.actionPreviewReady;
+        };
+        ctx.localPorts = null;
+        ctx.policyPorts = null;
+        check("stale_ready_local", ready());
+        ctx.localPorts = rules;
+        check("stale_local_drops", sel.actionRequest === null && sel.actionPreview === null
+            && !sel.actionPreviewReady && !sel.actionPreviewLoading);
+        check("stale_ready_policy", ready());
+        ctx.policyPorts = rules;
+        check("stale_policy_drops", sel.actionRequest === null && !sel.actionPreviewReady);
+        check("stale_ready_forgotten", ready());
+        ctx.forgetPorts();
+        check("stale_forget_drops", sel.actionRequest === null && !sel.actionPreviewReady);
+        // A preview still being asked for goes as well, instead of answering with the old lists.
+        sel.clearActionPreview();
+        sel.actionRequest = request;
+        sel.actionPreviewLoading = true;
+        ctx.localPorts = rules;
+        check("stale_loading_drops", sel.actionRequest === null && !sel.actionPreviewLoading);
+        // What does not depend on the lists stays: a boolean fix, the return to enforcing and a fix running.
+        sel.clearActionPreview();
+        sel.actionRequest = {action: "apply-alert-fix", fields: {operation: "boolean", name: "virt_use_usb",
+                             value: "on", persistent: true}, arguments: ["x"]};
+        sel.actionPreview = {commands: ["setsebool"], revert: null};
+        ctx.localPorts = null;
+        check("stale_boolean_kept", sel.actionRequest !== null && sel.actionPreviewReady);
+        sel.clearActionPreview();
+        sel.actionRequest = {action: "set-enforcing", fields: {operation: "enforcing"}, arguments: []};
+        sel.actionPreview = {commands: ["setenforce"], revert: null};
+        ctx.policyPorts = rules;
+        check("stale_enforcing_kept", sel.actionRequest !== null && sel.actionPreviewReady);
+        ready();
+        sel.actionApplying = true;
+        ctx.localPorts = rules;
+        check("stale_running_kept", sel.actionRequest !== null && sel.actionPreviewReady);
+        sel.actionApplying = false;
+        sel.clearActionPreview();
+    }
+
     function run() {
         for (const step of [previewing, outcomes, starting, listing, listingPolicy, loadedMessage,
-                loadedPolicyMessage, readyPreview]) {
+                loadedPolicyMessage, readyPreview, staleFixPreview]) {
             try {
                 step();
             } catch (error) {

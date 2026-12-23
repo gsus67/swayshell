@@ -640,6 +640,14 @@ Scope {
             clearActionPreview();
     }
 
+    // The preview of a fix of a port was made with the port lists of the contexts page: when those change
+    // it no longer says what applying would do, so it goes (a fix already running is left alone).
+    function dropPortFixPreview(): void {
+        if (actionRequest !== null && actionRequest.action === "apply-alert-fix" && !actionApplying
+                && Boolean(actionRequest.fields) && actionRequest.fields.operation === "port")
+            clearActionPreview();
+    }
+
     function failAlerts(key: string): void {
         dropFixPreview();
         alertsStatus = "error";
