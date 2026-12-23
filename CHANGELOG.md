@@ -28,6 +28,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   tampoco se repone la posición de ninguna otra, además todas quedan unidas entre sí y sin
   huecos. Si las pantallas no se pueden releer tras una orden, el panel ofrece volver a
   leerlas y no cambia ni guarda nada hasta conseguirlo.
+- **La prueba de redes guardadas ya no falla al azar en CI (#264).** El `nmcli` falso de las
+  pruebas reescribía sus perfiles en el sitio mientras un borrado desacoplado y una lectura
+  corrían a la vez; la lectura podía fallar y el servicio quedaba en «nmcli o NetworkManager
+  no disponible». Ahora sustituye cada archivo de una vez y la prueba espera a que termine
+  el borrado. No cambia el panel.
 - **Actualizar funciona con la instalación rápida (#245).** Con un clon `--depth 1` por
   delante del último release, el canal estable decía que el historial se había desviado.
   Ahora consulta también la historia completa de `main` en el repositorio temporal y avisa
