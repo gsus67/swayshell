@@ -2,13 +2,21 @@
 
 `python -m unittest` imports it before any test module. Programs started by the tests inherit it: their
 standard input is /dev/null and they have no /dev/tty to ask at.
+
+It also gives the run its own XDG_DATA_HOME and XDG_STATE_HOME (#318): a test that reaches a real
+program, such as flatpak, which creates `flatpak/repo` there, writes in a throwaway directory and not in the
+profile of whoever runs the tests.
 """
 
+import atexit
 import builtins
 import fcntl
 import os
+import shutil
 import signal
+import tempfile
 import termios
+from pathlib import Path
 
 
 def refuse_input(*_prompt):
@@ -38,5 +46,16 @@ def detach_terminal():
             signal.signal(signal.SIGHUP, previous)
 
 
+def isolate_profile():
+    """Point XDG_DATA_HOME and XDG_STATE_HOME at a directory that is removed when the run ends."""
+    root = Path(tempfile.mkdtemp(prefix="swayshell-tests-"))
+    atexit.register(shutil.rmtree, root, True)
+    for variable, name in (("XDG_DATA_HOME", "data"), ("XDG_STATE_HOME", "state")):
+        (root / name).mkdir()
+        os.environ[variable] = str(root / name)
+    return root
+
+
 builtins.input = refuse_input
 detach_terminal()
+ISOLATED_PROFILE = isolate_profile()

@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Pruebas: ya no escriben en tu perfil (#318).** Alguna prueba de Inicio llegaba a ejecutar
+  `flatpak`, que crea `flatpak/repo` dentro de `XDG_DATA_HOME`, y lo hacía en el perfil real de
+  quien lanzaba las pruebas. Ahora importar el paquete `tests` da a la ejecución su propio
+  `XDG_DATA_HOME` y `XDG_STATE_HOME` en un directorio temporal que se borra al terminar, y
+  `tests/unit/test_profile_isolation.py` comprueba que ni esta ejecución ni un programa que
+  importe `tests` desde un perfil ajeno lo modifican.
 - **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si
   faltaba la primera vez, abría por su cuenta una terminal para instalarlo (en Fedora, desde
   un repositorio de terceros). Ahora solo se ofrece cuando lo pides: desde el instalador
