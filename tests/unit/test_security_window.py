@@ -6252,6 +6252,162 @@ ShellRoot {
      "refreshed=firewallInterfaceZone_home,true | again=true | kept=firewallInterfaceZone_home | "
      "rebuilt=firewallReload | unknown=true")
 
+    @unittest.skipUnless(QS, "quickshell requerido para probar la zona trusted")
+    def test_the_trusted_zone_needs_a_warning_and_an_explicit_acknowledgement(self):
+        self.run_qml("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    FirewallService {
+        id: svc
+        property var calls: []
+        function run(args, privileged) { calls = calls.concat([args]); busy = true; return true; }
+        function previewStart() {
+            previewStarting = false;
+            previewLoading = false;
+            previewResult = {ok: true, steps: [{type: "argv", command: previewArgs.join(" "),
+                details: "", copyable: true}]};
+        }
+        function answer(zoneNames, zoneOfWifi) {
+            busy = false;
+            applyResponse({ok: true, backend: "firewalld", available: true, active: true, zone: "public",
+                zones: zoneNames, ruleZones: ["public"], canMutate: true, canSetZone: true,
+                canSavePermanent: true, rulesLoaded: true, rules: [], interfaces: [
+                    {name: "enp1s0", zone: "public", assigned: true},
+                    {name: "wlp2s0", zone: zoneOfWifi, assigned: zoneOfWifi !== "public"}]});
+        }
+    }
+
+    Window {
+        id: window
+        visible: true
+        width: 760
+        height: 900
+        FocusScope {
+            anchors.fill: parent
+            focus: true
+            FirewallView {
+                id: view
+                width: 720
+                firewall: svc
+            }
+        }
+    }
+
+    function find(item, predicate) {
+        if (!item) return null;
+        if (predicate(item)) return item;
+        for (const child of item.children || []) {
+            const found = find(child, predicate);
+            if (found) return found;
+        }
+        return null;
+    }
+    function named(name) { return find(view, item => item.objectName === name); }
+    function press(target) {
+        target.forceActiveFocus(Qt.TabFocusReason);
+        target.clicked();
+    }
+    function ack() { return named("firewallRiskAcknowledge"); }
+    function answerButton(key) {
+        press(find(named("firewallConfirmationButtons"), item => item.label === I18n.t(key)));
+    }
+    function permanent() {
+        press(find(named("firewallConfirmation"), item => item.label === I18n.t("firewall.per_rule_permanent")));
+    }
+    function assign(zoneName) { press(named("firewallInterfaceZone_" + zoneName)); }
+
+    property var seen: []
+    property var steps: [
+        () => { svc.answer(["home", "public", "trusted"], "public"); view.currentTab = 1; },
+        () => press(named("firewallInterface_wlp2s0")),
+        // A zone that filters asks as before: no acknowledgement.
+        () => assign("home"),
+        () => { seen.push("plain=" + !ack().visible + "," + view.canConfirmPending + ","
+            + (view.confirmationText === I18n.t("firewall.confirm_interface", {name: "wlp2s0", zone: "home"}))); },
+        () => answerButton("common.cancel"),
+        () => {},
+        // The trusted zone accepts everything: the danger is in the question and Confirm waits.
+        () => assign("trusted"),
+        () => { seen.push("warned=" + (view.confirmationText
+            === I18n.t("firewall.confirm_interface", {name: "wlp2s0", zone: "trusted"}) + " "
+            + I18n.t("firewall.warn_trusted_interface", {name: "wlp2s0"})) + "," + ack().visible
+            + "," + ack().checked + "," + view.canConfirmPending); },
+        () => answerButton("common.confirm"),
+        () => {},
+        () => { seen.push("blocked=" + view.confirming + "," + svc.calls.length); },
+        () => press(ack()),
+        // Changing the duration keeps the acknowledgement: it is for this interface and zone.
+        () => permanent(),
+        () => { seen.push("acknowledged=" + ack().checked + "," + view.canConfirmPending + ","
+            + svc.previewArgs.join(" ")); },
+        () => answerButton("common.confirm"),
+        () => {},
+        () => { seen.push("confirmed=" + view.confirming + "," + svc.calls.map(args => args.join(" ")).join(";")); },
+        // The default zone has its own warning.
+        () => svc.answer(["home", "public", "trusted"], "trusted"),
+        () => { view.armConfirmation({kind: "zone", zone: "trusted"}); },
+        () => { seen.push("zone=" + (view.confirmationText
+            === I18n.t("firewall.confirm_zone", {zone: "trusted"}) + " " + I18n.t("firewall.warn_trusted_zone"))
+            + "," + ack().visible + "," + ack().checked + "," + view.canConfirmPending); },
+        // Cancelling forgets it: the next time asks again.
+        () => press(ack()),
+        () => answerButton("common.cancel"),
+        () => {},
+        () => { view.armConfirmation({kind: "zone", zone: "trusted"}); },
+        () => { seen.push("again=" + ack().visible + "," + ack().checked + "," + view.canConfirmPending); },
+        () => answerButton("common.cancel"),
+        () => {}
+    ]
+    property int step: 0
+
+    Timer {
+        interval: 60
+        running: true
+        repeat: true
+        onTriggered: {
+            if (root.step < root.steps.length) {
+                root.steps[root.step++]();
+                return;
+            }
+            console.log("TRUSTED " + root.seen.join(" | "));
+            Qt.quit();
+        }
+    }
+}
+""", "TRUSTED plain=true,true,true | warned=true,true,false,false | blocked=true,0 | "
+     "acknowledged=true,true,set-interface wlp2s0 trusted --permanent | "
+     "confirmed=false,set-interface wlp2s0 trusted --permanent | "
+     "zone=true,true,false,false | again=true,false,false")
+
+    def test_dangerous_firewall_changes_are_gated_in_the_view(self):
+        view = (CORE / "FirewallView.qml").read_text(encoding="utf-8")
+        # Both dangers (incoming "allow" policy, trusted zone) are recognized in one place,
+        # and Confirm cannot work until the acknowledgement of this very action is given.
+        self.assertRegex(view, r'action\.policy === "allow"')
+        self.assertRegex(view, r'action\.zone === "trusted"')
+        self.assertRegex(view, r"if \(!confirming \|\| !canMutateNow \|\| !riskAcknowledged\)")
+        self.assertIn('objectName: "firewallRiskAcknowledge"', view)
+        for key in ("firewall.warn_allow_incoming", "firewall.warn_trusted_zone",
+                    "firewall.warn_trusted_interface", "firewall.risk_acknowledge"):
+            with self.subTest(key=key):
+                self.assertIn(key, view)
+                for language in ("es", "en"):
+                    messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+                    self.assertIn(key, messages)
+        for language, word in (("es", "PELIGRO"), ("en", "DANGER")):
+            messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            for key in ("firewall.warn_allow_incoming", "firewall.warn_trusted_zone",
+                        "firewall.warn_trusted_interface"):
+                with self.subTest(language=language, key=key):
+                    self.assertTrue(messages[key].startswith(word))
+            self.assertIn("{name}", messages["firewall.warn_trusted_interface"])
+            self.assertIn("trusted", messages["firewall.warn_trusted_zone"])
+
     @unittest.skipUnless(QS, "quickshell requerido para probar el aviso de arranque")
     def test_activating_warns_when_the_firewall_does_not_start_at_boot(self):
         self.run_qml("""

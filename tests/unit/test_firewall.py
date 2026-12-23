@@ -2827,6 +2827,23 @@ ShellRoot {
             const previewCleared = mockSvc.previewSteps.length === 0;
             const policyCanceled =!confirmView.confirming && mockSvc.calls.length === callsBeforePolicy;
             allowInBtn.clicked();
+            // Allowing every incoming connection names the danger and needs an explicit
+            // acknowledgement: Confirm alone changes nothing.
+            const riskAck = root.findBy(confirmView, item => item.objectName === "firewallRiskAcknowledge");
+            const callsBeforeAck = mockSvc.calls.length;
+            const riskWarned = confirmText.text.includes(I18n.t("firewall.warn_allow_incoming"))
+                && Boolean(riskAck) && riskAck.visible && !riskAck.checked && !confirmView.canConfirmPending;
+            confirmBtn.clicked();
+            const riskBlocksConfirm = confirmView.confirming && mockSvc.calls.length === callsBeforeAck
+                && mockSvc.incoming === "deny";
+            riskAck.clicked();
+            const riskAcknowledgedEnablesConfirm = riskAck.checked && confirmView.canConfirmPending;
+            riskAck.clicked();
+            const riskCanBeUndone = !riskAck.checked && !confirmView.canConfirmPending;
+            cancelBtn.clicked();
+            allowInBtn.clicked();
+            const riskAskedAgain = confirmView.confirming && !riskAck.checked && !confirmView.canConfirmPending;
+            riskAck.clicked();
             confirmBtn.clicked();
             const policyConfirmed = !confirmView.confirming
                 && JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1]) === JSON.stringify(["setPolicy", "incoming", "allow"]);
@@ -3218,6 +3235,11 @@ ShellRoot {
                 noDisableAction,
                 policyArmed,
                 policyCanceled,
+                riskWarned,
+                riskBlocksConfirm,
+                riskAcknowledgedEnablesConfirm,
+                riskCanBeUndone,
+                riskAskedAgain,
                 policyConfirmed,
                 removeArmed,
                 removeCanceled,

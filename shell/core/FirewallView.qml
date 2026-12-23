@@ -54,12 +54,40 @@ Item {
     property var pendingConfirmation: null
 
     readonly property bool confirming: pendingConfirmation !== null
+    // Changes that leave a network without incoming filtering (default policy "allow" for incoming
+    // traffic, or the "trusted" zone, which accepts everything). They name the danger in the
+    // confirmation and need an explicit acknowledgement before Confirm works. The key leaves out
+    // the duration, so changing it does not undo the acknowledgement; another target does.
+    readonly property string riskKey: {
+        const action = pendingConfirmation;
+        if (!action)
+            return "";
+        if (action.kind === "policy" && action.direction === "incoming" && action.policy === "allow")
+            return "policy:incoming:allow";
+        if (action.kind === "zone" && action.zone === "trusted")
+            return "zone:trusted";
+        if (action.kind === "interface" && action.zone === "trusted")
+            return "interface:" + action.name + ":trusted";
+        return "";
+    }
+    readonly property string riskWarning: {
+        const action = pendingConfirmation;
+        if (riskKey === "")
+            return "";
+        if (action.kind === "policy")
+            return I18n.t("firewall.warn_allow_incoming");
+        if (action.kind === "interface")
+            return I18n.t("firewall.warn_trusted_interface", {name: action.name});
+        return I18n.t("firewall.warn_trusted_zone");
+    }
+    property string acknowledgedRisk: ""
+    readonly property bool riskAcknowledged: riskKey === "" || acknowledgedRisk === riskKey
     readonly property bool portValid: Boolean(firewall && firewall.validPortInput(portText))
     readonly property bool canMutateNow: Boolean(firewall && firewall.available && firewall.canMutate && !firewall.busy)
     readonly property bool readyToMutate: canMutateNow && !confirming
     readonly property bool rulesEditable: Boolean(readyToMutate && firewall.active)
     readonly property bool canConfirmPending: {
-        if (!confirming || !canMutateNow)
+        if (!confirming || !canMutateNow || !riskAcknowledged)
             return false;
         if (pendingConfirmation.permanent && firewall.canSavePermanent === false)
             return false;
@@ -115,13 +143,13 @@ Item {
             return I18n.t("firewall.confirm_activate") + (warning ? " " + warning : "");
         }
         if (pendingConfirmation.kind === "zone")
-            return I18n.t("firewall.confirm_zone", {zone: pendingConfirmation.zone});
+            return withWarning(I18n.t("firewall.confirm_zone", {zone: pendingConfirmation.zone}));
         if (pendingConfirmation.kind === "interface") {
             // The zone it already uses can be chosen again, to save it permanently.
             const same = ((firewall && firewall.interfaces) || []).some(item =>
                 item.name === pendingConfirmation.name && item.zone === pendingConfirmation.zone);
-            return I18n.t(same ? "firewall.confirm_interface_same" : "firewall.confirm_interface",
-                {name: pendingConfirmation.name, zone: pendingConfirmation.zone});
+            return withWarning(I18n.t(same ? "firewall.confirm_interface_same" : "firewall.confirm_interface",
+                {name: pendingConfirmation.name, zone: pendingConfirmation.zone}));
         }
         if (pendingConfirmation.kind === "toggle" && !pendingConfirmation.allowed)
             return I18n.t("firewall.confirm_remove", {rule: pendingConfirmation.label});
@@ -130,10 +158,10 @@ Item {
         if (pendingConfirmation.kind === "policy") {
             const directionLabel = pendingConfirmation.direction === "outgoing"
                 ? I18n.t("firewall.policy_outgoing") : I18n.t("firewall.policy_incoming");
-            return I18n.t("firewall.confirm_policy", {
+            return withWarning(I18n.t("firewall.confirm_policy", {
                 direction: directionLabel,
                 policy: policyLabel(pendingConfirmation.policy)
-            });
+            }));
         }
         if (pendingConfirmation.kind === "remove")
             return I18n.t("firewall.confirm_remove", {
@@ -192,6 +220,11 @@ Item {
         event.accepted = confirming;
         if (event.accepted && !event.isAutoRepeat)
             cancelConfirmation();
+    }
+
+    // The question followed by the danger it carries, when the change has one.
+    function withWarning(question: string): string {
+        return riskWarning ? question + " " + riskWarning : question;
     }
 
     function policyLabel(policy: string): string {
@@ -261,6 +294,7 @@ Item {
         focusWasInside = Boolean(active) && isAncestor(view, active);
         focusOrigin = focusWasInside ? active : null;
         watchingFocus = false;
+        acknowledgedRisk = "";
         pendingConfirmation = Object.assign({permanent: false}, action);
     }
 
@@ -273,7 +307,10 @@ Item {
     readonly property Item focusedItem: view.Window.activeFocusItem
     onFocusedItemChanged: if (watchingFocus) keepFocusLater.start()
     onVisibleChanged: if (!visible) watchingFocus = false
-    onConfirmingChanged: if (!confirming) restoreFocusLater.start()
+    onConfirmingChanged: if (!confirming) {
+        acknowledgedRisk = "";
+        restoreFocusLater.start();
+    }
 
     function isAncestor(ancestor: var, item: var): bool {
         for (let current = item; current; current = current.parent) {
@@ -685,6 +722,18 @@ Item {
                         onClicked: if (interactive) view.pendingConfirmation = Object.assign({}, view.pendingConfirmation, {permanent: index === 1})
                     }
                 }
+            }
+
+            // Reinforced confirmation: Confirm stays disabled until this is ticked.
+            IconButton {
+                objectName: "firewallRiskAcknowledge"
+                visible: view.riskKey !== ""
+                label: I18n.t("firewall.risk_acknowledge")
+                highlighted: view.riskAcknowledged
+                checkable: true
+                checked: view.riskAcknowledged
+                interactive: view.canMutateNow
+                onClicked: if (interactive) view.acknowledgedRisk = view.riskAcknowledged ? "" : view.riskKey
             }
 
             Text {

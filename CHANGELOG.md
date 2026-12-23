@@ -9,6 +9,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Cortafuegos: permitir todo el tráfico entrante o usar la zona `trusted` exige una
+  confirmación reforzada (#289).** Poner en `Permitir` la política por defecto del tráfico
+  entrante de `ufw`, o elegir la zona `trusted` de firewalld como predeterminada o para una
+  interfaz, se confirmaba con la misma pregunta que cualquier otro cambio, aunque dejan
+  todos los puertos y servicios a la escucha abiertos a la red. Ahora la confirmación añade
+  un aviso explícito («PELIGRO…», en español e inglés) y `Confirmar` no actúa hasta marcar
+  «Entiendo el riesgo y quiero continuar»; la marca vale solo para esa acción y se borra al
+  cancelar o confirmar. Los cambios que filtran y el tráfico saliente se confirman como antes.
 - **CI: el job de pruebas unitarias admite hasta 60 minutos (#336).** La suite ya tarda entre
   26 y 30 minutos y el límite de 30 del job `unit` en `.github/workflows/unit.yml` la
   cancelaba al rozarlo. Se sube a 60 minutos, que sigue cortando un panel colgado mucho antes
