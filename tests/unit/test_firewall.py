@@ -1400,6 +1400,24 @@ class FirewallParsingTests(unittest.TestCase):
                         runner=lambda argv, **_: fw.CommandResult(0, output))
                     self.assertEqual(result["active"], active)
 
+    def test_an_unknown_dbus_setting_with_hidden_characters_is_the_same_as_the_permanent_one(self):
+        for value in ("a\u200bb", "a\u202eb", "a\x1b]0;lost", "a\x1b[31mb"):
+            with self.subTest(value=value):
+                settings = {"target": "default", "masquerade": False, "forward": False,
+                            "icmp_block_inversion": False, "services": ["ssh"], "new_key": value}
+                payload = {"active": True, "rulesLoaded": True, "ruleZones": ["public"], "rules":
+                           fw._firewalld_zone_rules("public", fw._dbus_zone_lines("public", settings), "/nonexistent")}
+                # firewall-cmd prints a setting it does not know indented, inside the zone (an unindented line would
+                # belong to no zone and could never be the same entry as one of the zone "public").
+                permanent = "public\n  target: default\n  services: ssh\n  new-key: " + value + "\n"
+                fw._read_permanent(payload, {"firewall_cmd": "/usr/bin/firewall-cmd"},
+                                   lambda argv, permanent=permanent, **_: fw.CommandResult(0, permanent),
+                                   "/nonexistent")
+                unknown = [r for r in payload["rules"] if r.get("unrecognized")]
+                self.assertEqual(len(unknown), 1)
+                self.assertTrue(unknown[0]["permanent"])
+                self.assertEqual([r for r in payload["permanentRules"] if not r["runtime"]], [])
+
     def test_entries_that_differ_past_the_cut_are_still_different(self):
         long = "a" * 3000
         runtime = "public (default)\n  target: default\n  services: {0}b {0}c\n  new-key: {0}b\n".format(long)
@@ -1530,11 +1548,138 @@ class FirewallParsingTests(unittest.TestCase):
         self.assertEqual([r["target"] for r in unknown], [
             "22/tcp                     PERMIT IN   Anywhere",
             "(v6)                       ALLOW IN    Anywhere",
-            "something[31m else",
+            "something else",
         ])
         self.assertEqual(len({r["id"] for r in status["rules"]}), len(status["rules"]))
         for rule in unknown:
             self.assertEqual((rule["kind"], rule["removable"], rule["action"]), ("rule", False, ""))
+
+    def test_sanitize_text_drops_escape_sequences_with_their_payload(self):
+        # Removing only the ESC byte would leave "[31m" or the title of an OSC string on screen.
+        for raw, expected in (
+                ("\x1b[31mred\x1b[0m", "red"), ("a\x9b31mb", "ab"), ("\x1b(Bok", "ok"),
+                ("a\x1b]0;title\x07b", "ab"), ("a\x1b]2;t\x1b\\b", "ab"), ("a\x9d0;t\x9cb", "ab"),
+                ("a\x1bPdata\x1b\\b", "ab"), ("a\x1b_app\x07b", "ab"), ("cut\x1b]0;unterminated", "cut"),
+                ("a\x1b[31", "a"), ("tail\x1b", "tail")):
+            with self.subTest(raw=raw):
+                self.assertEqual(fw.sanitize_text(raw), expected)
+                self.assertEqual(fw.sanitize_text(raw, None), expected)
+
+    def test_sanitize_text_drops_bidirectional_zero_width_and_separator_characters(self):
+        for char in ("\u202e", "\u202a", "\u202c", "\u2066", "\u2069", "\u200e", "\u200f", "\u061c", "\u200b",
+                     "\u200c", "\u200d", "\u2060", "\ufeff", "\u00ad", "\u2028", "\u2029", "\U000e0041"):
+            with self.subTest(char=hex(ord(char))):
+                self.assertEqual(fw.sanitize_text("ab" + char + "cd"), "abcd")
+        self.assertEqual(fw.sanitize_text("\u202e\u200b  22/tcp\ufeff \x1b[31m#\x1b[0m evil\u2028\n"), "22/tcp # evil")
+        self.assertEqual(fw.sanitize_text("\u202e\u200b\x1b[0m"), "")
+
+    def test_sanitize_text_keeps_visible_text_and_applies_its_limit(self):
+        self.assertEqual(fw.sanitize_text("  Puerto \u00e1\u00f1 \u4e2d 22/tcp  "), "Puerto \u00e1\u00f1 \u4e2d 22/tcp")
+        self.assertEqual(fw.sanitize_text("x" * 500), "x" * 120)
+        self.assertEqual(fw.sanitize_text("\u200b" * 200 + "y" * 130), "y" * 120)
+        self.assertEqual(fw.sanitize_text("x" * 5000, None), "x" * 5000)
+        self.assertEqual(fw.sanitize_text(None), "")
+        self.assertEqual(fw.sanitize_text(b"x"), "")
+
+    def test_sanitize_text_does_not_lose_text_past_the_escape_scan_length(self):
+        # With no limit the caller reports the cut, so nothing may be cut unseen before it.
+        text = "\u200b" * 5000 + "tail"
+        self.assertEqual(fw.sanitize_text(text, None), "tail")
+        self.assertEqual(fw.sanitize_text("\x1b[31m" + "z" * 4200 + "\x1b[0m", None), "z" * 4200)
+
+    def test_a_ufw_comment_and_unknown_line_are_shown_without_hidden_characters(self):
+        status = fw.parse_ufw_status(UFW_VERBOSE_SAMPLE + (
+            "22/tcp                     ALLOW IN    Anywhere                   # my\u202e \x1b[31mnote\x1b[0m\u200b\n"
+            "some\u202e\u200b \x1b]0;title\x07thing\u2066 else\n"
+        ))
+        shown = [r["comment"] for r in status["rules"] if r.get("comment")]
+        self.assertIn("my note", shown)
+        self.assertTrue(all(not re.search(r"[\u202a-\u202e\u2066-\u2069\u200b-\u200f\ufeff\x1b\x07]", text)
+                            for text in shown))
+        unknown = [r["target"] for r in status["rules"] if r.get("unrecognized")]
+        self.assertEqual(unknown, ["some thing else"])
+
+    def test_a_ufw_comment_that_shows_empty_still_counts_as_a_comment(self):
+        # A comment made only of invisible characters or an unterminated escape shows as "", but it exists: its
+        # rule is not removable and it is not the same rule as the one without a comment.
+        for comment in ("\u200b\u202e", "\x1b]0;text", "\ufeff", "\U000e0041"):
+            with self.subTest(comment=comment):
+                status = fw.parse_ufw_status(UFW_VERBOSE_SAMPLE + (
+                    "22/tcp                     ALLOW IN    Anywhere                   # " + comment + "\n"))
+                rules = [r for r in status["rules"] if r["target"] == "22/tcp" and r["from"] == "Anywhere"
+                         and r["direction"] == "in" and r["families"] != "IPv6"]
+                self.assertEqual(len(rules), 2)
+                plain, hidden = rules
+                self.assertEqual((plain["comment"], plain["removable"]), ("", True))
+                self.assertEqual((hidden["comment"], hidden["removable"]), ("", False))
+                self.assertNotEqual(plain["id"], hidden["id"])
+                self.assertEqual(len({r["id"] for r in status["rules"]}), len(status["rules"]))
+                self.assertFalse(re.search(r"[\u200b-\u200f\u202a-\u202e\ufeff\x1b\x07]", hidden["id"]))
+
+    def test_ufw_comments_that_differ_only_in_hidden_characters_stay_two_rules(self):
+        status = fw.parse_ufw_status(
+            "Status: active\n\nTo                         Action      From\n"
+            "--                         ------      ----\n"
+            "22/tcp                     ALLOW IN    Anywhere                   # ab\n"
+            "22/tcp                     ALLOW IN    Anywhere                   # a\u200bb\n"
+            "22/tcp (v6)                ALLOW IN    Anywhere (v6)              # ab\n")
+        rules = status["rules"]
+        self.assertEqual([(r["comment"], r["families"], r["removable"]) for r in rules],
+                         [("ab", "IPv4/IPv6", False), ("ab", "IPv4", False)])
+        self.assertEqual(len({r["id"] for r in rules}), 2)
+
+    def test_ufw_comments_that_differ_only_in_a_leading_control_stay_two_rules(self):
+        for hidden in ("\x1fx", "\x85x", "\u200b", "\t\u200b", "\u2028x"):
+            plain = "# x" if hidden.endswith("x") else ""
+            with self.subTest(hidden=hidden):
+                status = fw.parse_ufw_status(
+                    "Status: active\n\nTo                         Action      From\n"
+                    "--                         ------      ----\n"
+                    "22/tcp                     ALLOW IN    Anywhere                   " + plain + "\n"
+                    "22/tcp                     ALLOW IN    Anywhere                   # " + hidden + "\n")
+                rules = status["rules"]
+                self.assertEqual(len(rules), 2)
+                self.assertEqual(len({r["id"] for r in rules}), 2)
+                self.assertFalse(rules[1]["removable"])
+
+    def test_a_literal_digest_comment_never_shares_the_id_of_a_hidden_one(self):
+        digest = fw._comment_id_part("\u200b")
+        self.assertTrue(digest.startswith("~"))
+        status = fw.parse_ufw_status(
+            "Status: active\n\nTo                         Action      From\n"
+            "--                         ------      ----\n"
+            "22/tcp                     ALLOW IN    Anywhere                   # \u200b\n"
+            "22/tcp                     ALLOW IN    Anywhere                   # " + digest + "\n")
+        ids = [r["id"] for r in status["rules"]]
+        self.assertEqual(len(ids), 2)
+        self.assertEqual(len(set(ids)), 2)
+
+    def test_an_unterminated_escape_string_marks_the_field_as_cut(self):
+        status = fw.parse_ufw_status(UFW_VERBOSE_SAMPLE + (
+            "22/tcp                     ALLOW IN    Anywhere                   # seen \x1b]0;lost\n"))
+        rule = next(r for r in status["rules"] if r.get("comment") == "seen")
+        self.assertTrue(rule["truncated"])
+        self.assertFalse(rule["removable"])
+        for raw in ("a\x1b]0;x", "a\x1bPdata", "a\x1b_app", "a\x1bXs", "a\x1b^p", "a\x90d", "a\x9d0;t"):
+            with self.subTest(raw=raw):
+                self.assertEqual(fw._read_text(raw), ("a", True))
+        for raw in ("a\x1b]0;x\x07b", "a\x1b]0;x\x1b\\b", "a\x1b[31", "a\x1b]0;x\x18b", "plain"):
+            with self.subTest(raw=raw):
+                self.assertFalse(fw._read_text(raw)[1])
+
+    def test_private_use_unassigned_and_surrogate_characters_are_removed(self):
+        for char in ("\ue000", "\U000f0000", "\U0010ffff", "\u0378", "\ud800", "\u2028", "\u2029"):
+            with self.subTest(char=hex(ord(char))):
+                self.assertEqual(fw.sanitize_text("ab" + char + "cd"), "abcd")
+                self.assertEqual(fw.sanitize_activity_text("ab" + char + "cd"), "abcd")
+
+    def test_a_firewalld_target_and_rich_rule_are_shown_without_hidden_characters(self):
+        parsed = fw.parse_firewalld_list_all(
+            "public (active)\n  target: default\n  services: ssh\n"
+            "  rich rules: \n\trule family=\"ipv4\" source address=\"10.0.0.1\" "
+            "log prefix=\"a\u202eb\u200b\x1b[31mc\" accept\n")
+        rich = [r["target"] for r in parsed["rules"] if r["kind"] == "rich"]
+        self.assertEqual(rich, ['rule family="ipv4" source address="10.0.0.1" log prefix="abc" accept'])
 
     def test_an_unknown_line_before_the_ufw_table_is_not_lost(self):
         status = fw.parse_ufw_status("Status: active\n22/tcp  ALLOW IN  Anywhere\n")
