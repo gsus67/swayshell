@@ -22,6 +22,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   zona ni oculta las reglas que la siguen; un estado o una política de UFW desconocidos se
   muestran; las entradas largas se comparan enteras, y el listado de la terminal incluye el
   comentario de UFW sin caracteres invisibles. Falta comprobar en Fedora la lectura por D-Bus.
+- **Actualizar funciona con la instalación rápida (#245).** Con un clon `--depth 1` por
+  delante del último release, el canal estable decía que el historial se había desviado.
+  Ahora consulta también la historia completa de `main` en el repositorio temporal y avisa
+  de que ya vas por delante, sin modificar el checkout. La lista de cambios deja además de
+  contar como nuevos commits anteriores a lo instalado cuando entra una rama fusionada.
 - **GPU: NVIDIA se declara en los ajustes, sin sondear al arrancar (#248).** El módulo `gpu`
   ya no ejecuta `test -x` ni `nvidia-smi` para averiguar qué hay instalado, algo que podía
   despertar la GPU dedicada. **Si usas las lecturas de NVIDIA, actívalas** con
