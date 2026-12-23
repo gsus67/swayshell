@@ -287,6 +287,47 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(gio.bus_get_sync.return_value.call_sync.call_args.args[7], 250)
         timer.return_value.cancel.assert_called_once()
 
+    def test_the_read_that_may_ask_for_the_password_has_its_own_limit(self):
+        # #294: firewalld authorizes the zone settings through Polkit, so the dialog can be open for longer
+        # than a read takes. Only that read is widened, and only when the caller does it.
+        self.assertEqual(self.client.authorization_timeout, dbus.READ_TIMEOUT_SECONDS)
+        self.client.get_zone_settings("public")
+        self.assertEqual(self.runner.call_args.args[0][self.runner.call_args.args[0].index("--timeout") + 1], "3")
+        self.client.authorization_timeout = 45
+        self.client.get_zone_settings("public")
+        argv = self.runner.call_args.args[0]
+        self.assertEqual(argv[argv.index("--timeout") + 1], "45")
+        self.assertEqual(self.runner.call_args.kwargs, {"timeout": 46})
+        self.assertNotIn("--interactive", argv)
+        for read in (self.client.get_default_zone, self.client.get_active_zones, self.client.get_zones):
+            read()
+            argv = self.runner.call_args.args[0]
+            self.assertEqual(argv[argv.index("--timeout") + 1], "3")
+            self.assertEqual(self.runner.call_args.kwargs, {"timeout": 4})
+
+    def test_gio_read_that_may_ask_for_the_password_waits_for_it(self):
+        gio = Mock()
+        connection = gio.bus_get_sync.return_value
+        connection.call_sync.return_value.unpack.return_value = ({},)
+        self.client.gio, self.client.glib = gio, Mock()
+        self.client.authorization_timeout = 45
+        with patch.object(dbus.threading, "Timer") as timer:
+            self.client.get_zone_settings("public")
+        self.assertEqual(timer.call_args.args[0], 45)
+        self.assertGreater(connection.call_sync.call_args.args[7], 44000)
+        self.assertLessEqual(connection.call_sync.call_args.args[7], 45000)
+
+    def test_gio_bus_acquisition_and_call_share_the_budget_of_the_authorized_read(self):
+        gio = Mock()
+        gio.bus_get_sync.return_value.call_sync.return_value.unpack.return_value = ({},)
+        self.client.gio, self.client.glib = gio, Mock()
+        self.client.authorization_timeout = 45
+        self.client.deadline = 10
+        with patch.object(dbus.time, "monotonic", side_effect=[9.5, 9.5, 9.75]), \
+                patch.object(dbus.threading, "Timer") as timer:
+            self.client.get_zone_settings("public")
+        self.assertEqual(timer.call_args.args[0], 0.5)
+
     def test_gio_uses_system_bus_signatures_deadlines_and_no_autostart(self):
         gio = Mock()
         gio.BusType.SYSTEM = 1
@@ -617,10 +658,12 @@ class StatusTests(unittest.TestCase):
 
     def test_authorized_status_reads_permanent_configuration(self):
         self.status(privileged=True)
-        self.runner.assert_called_once_with(PERMANENT_READ, timeout=5)
+        # It may open the Polkit dialog too (#294): it waits as long as a privileged read does.
+        self.runner.assert_called_once_with(PERMANENT_READ, timeout=fw.READ_PRIVILEGED_TIMEOUT_SECONDS)
 
     def test_each_dbus_failure_falls_back_without_partial_payload(self):
-        for kind in ("unavailable", "denied", "timeout", "failed"):
+        # A timeout of the zone settings is not here: it is a pending authorization (#294).
+        for kind in ("unavailable", "denied", "failed"):
             self.client.get_zone_settings.side_effect = dbus.FirewalldDBusError(kind)
             self.runner.side_effect = lambda argv, **_: fw.CommandResult(252, "not running")
             result = self.status(privileged=True)
@@ -628,6 +671,128 @@ class StatusTests(unittest.TestCase):
             self.assertTrue(result["rulesLoaded"])
             self.assertEqual(result["rules"], [])
             self.assertEqual(result["detail"], "")
+
+    def test_a_timeout_waiting_for_the_password_is_a_pending_authorization(self):
+        # #294: the Polkit dialog was still open when the deadline passed. The read did not fail, and
+        # asking firewall-cmd would open a second dialog for the same password.
+        self.client.get_zone_settings.side_effect = dbus.FirewalldDBusError("timeout")
+        self.runner.side_effect = AssertionError("No second dialog through firewall-cmd")
+        result = self.status(privileged=True)
+        self.assertTrue(result["needsAuth"])
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["rulesLoaded"])
+        self.assertEqual(result["messageKey"], "firewall.timeout")
+        self.assertEqual(result["rules"], [])
+        self.assertEqual(result["zone"], "public")
+        self.runner.assert_not_called()
+
+    def test_a_deadline_that_passes_around_the_zone_reads_is_a_pending_authorization(self):
+        # #294: the deadline can pass at any of the three checks of the privileged read, not only inside
+        # getZoneSettings2: just after it returns, before the next zone is read, or after the last zone
+        # was parsed. Each one is the same pending authorization, and none may ask firewall-cmd.
+        tick = fw.DBUS_READ_PRIVILEGED_SECONDS + 1
+        real_rules = fw._firewalld_zone_rules
+
+        def after_the_getter_returns(clock):
+            def settings(zone):
+                clock[0] += tick
+                return self.settings
+            self.client.get_zone_settings.side_effect = settings
+            return real_rules
+
+        def before_the_next_zone(clock):
+            def rules(zone, lines, vendor_dir):
+                if zone == "public":
+                    clock[0] += tick
+                return real_rules(zone, lines, vendor_dir)
+            return rules
+
+        def after_the_last_zone(clock):
+            def rules(zone, lines, vendor_dir):
+                if zone == "home":
+                    clock[0] += tick
+                return real_rules(zone, lines, vendor_dir)
+            return rules
+
+        cases = {"after the getter returns": (after_the_getter_returns, 1),
+                 "before the next zone": (before_the_next_zone, 1),
+                 "after the last zone": (after_the_last_zone, 2)}
+        for name, (arrange, reads) in cases.items():
+            with self.subTest(name):
+                clock = [100.0]
+                self.client.get_zone_settings.reset_mock()
+                self.client.get_zone_settings.side_effect = None
+                self.client.get_zone_settings.return_value = self.settings
+                self.runner = Mock(side_effect=AssertionError("No second dialog through firewall-cmd"))
+                rules = arrange(clock)
+                with patch.object(fw.time, "monotonic", side_effect=lambda: clock[0]), \
+                        patch.object(fw, "_firewalld_zone_rules", rules):
+                    result = self.status(privileged=True)
+                self.assertEqual(self.client.get_zone_settings.call_count, reads)
+                self.assertTrue(result["needsAuth"])
+                self.assertFalse(result["ok"])
+                self.assertFalse(result["rulesLoaded"])
+                self.assertEqual(result["messageKey"], "firewall.timeout")
+                self.assertEqual(result["rules"], [])
+                self.assertEqual(result["zone"], "public")
+                self.runner.assert_not_called()
+
+    def test_the_dbus_read_that_may_ask_for_the_password_has_time_to_type_it(self):
+        with patch.object(fw.time, "monotonic", return_value=100.0):
+            self.status(privileged=True)
+            self.assertEqual(self.client.deadline, 100.0 + fw.DBUS_READ_PRIVILEGED_SECONDS)
+            self.assertEqual(self.client.authorization_timeout, fw.READ_PRIVILEGED_TIMEOUT_SECONDS)
+            self.status(privileged=False)
+            self.assertEqual(self.client.deadline, 100.0 + fw.DBUS_READ_SECONDS)
+            self.assertEqual(self.client.authorization_timeout, self.client.timeout)
+        self.assertGreater(fw.DBUS_READ_PRIVILEGED_SECONDS, fw.DBUS_READ_SECONDS)
+
+    def cli_read(self, answers):
+        """A privileged read through firewall-cmd (D-Bus is down); answers maps its last argument to a result."""
+        self.client.get_default_zone.side_effect = dbus.FirewalldDBusError("unavailable")
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append((argv[1:], kwargs["timeout"]))
+            return answers[argv[-1]]
+
+        self.runner = Mock(side_effect=run)
+        return self.status(privileged=True), calls
+
+    def test_the_firewall_cmd_listing_that_may_ask_for_the_password_has_time_to_type_it(self):
+        timed_out = fw.CommandResult(-1, "", "timeout", timed_out=True)
+        result, calls = self.cli_read({
+            "--state": fw.CommandResult(0, "running"), "--get-default-zone": fw.CommandResult(0, "public"),
+            "--get-zones": fw.CommandResult(0, "public"), "--list-all-zones": timed_out})
+        self.assertIn((["--list-all-zones"], fw.READ_PRIVILEGED_TIMEOUT_SECONDS), calls)
+        self.assertTrue(result["needsAuth"])
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["rulesLoaded"])
+        self.assertEqual(result["messageKey"], "firewall.timeout")
+        # Neither a second dialog through pkexec nor a read of the default zone alone.
+        self.assertEqual([argv[-1] for argv, _ in calls],
+                         ["--state", "--get-default-zone", "--get-zones", "--list-all-zones"])
+
+    def test_the_listing_of_the_default_zone_that_may_ask_for_the_password_has_time_to_type_it(self):
+        timed_out = fw.CommandResult(-1, "", "timeout", timed_out=True)
+        result, calls = self.cli_read({
+            "--state": fw.CommandResult(0, "running"), "--get-default-zone": fw.CommandResult(0, "public"),
+            "--get-zones": fw.CommandResult(0, "public"), "--list-all-zones": fw.CommandResult(1, "", "boom"),
+            "--get-active-zones": fw.CommandResult(0, "public\n  interfaces: eth0\n"),
+            "--list-all": timed_out})
+        self.assertIn((["--zone=public", "--list-all"], fw.READ_PRIVILEGED_TIMEOUT_SECONDS), calls)
+        self.assertTrue(result["needsAuth"])
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["messageKey"], "firewall.timeout")
+
+    def test_the_permanent_read_that_may_ask_for_the_password_keeps_the_runtime_rules(self):
+        # Runtime rules are read; the permanent configuration may be still waiting for the password.
+        self.runner.side_effect = lambda argv, **kwargs: fw.CommandResult(-1, "", "timeout", timed_out=True)
+        result = self.status(privileged=True)
+        self.runner.assert_called_once_with(PERMANENT_READ, timeout=fw.READ_PRIVILEGED_TIMEOUT_SECONDS)
+        self.assertTrue(result["rulesLoaded"])
+        self.assertFalse(result["permanentLoaded"])
+        self.assertEqual(result["permanentRules"], [])
 
     def test_error_details_when_both_transports_fail(self):
         self.runner.side_effect = lambda argv, **_: fw.CommandResult(1, "", "Permission denied")
@@ -654,6 +819,11 @@ class StatusTests(unittest.TestCase):
         self.assertIn("D-Bus", result["detail"])
 
     def test_whole_dbus_read_exhausts_budget_and_falls_back(self):
+        # The privileged read has DBUS_READ_PRIVILEGED_SECONDS (#294) and the three getters that precede the
+        # zone settings use it up: that is a failed read, which falls back to firewall-cmd. A budget that
+        # runs out on the settings themselves is a pending authorization instead (see the test of #294).
+        step = fw.DBUS_READ_PRIVILEGED_SECONDS // 3
+        self.assertEqual(3 * step, fw.DBUS_READ_PRIVILEGED_SECONDS)
         now = 0
         calls = []
         replies = {"getDefaultZone": "('public',)",
@@ -666,7 +836,7 @@ class StatusTests(unittest.TestCase):
             if argv[argv.index("--method") + 1] == dbus.DBUS_NAME + ".NameHasOwner":
                 return fw.CommandResult(0, "(true,)")
             calls.append((argv, timeout))
-            now += 2
+            now += step
             return fw.CommandResult(0, replies[argv[argv.index("--method") + 1].split(".")[-1]])
 
         self.client = dbus.FirewalldClient(runner=slow_bus, use_gio=False)
@@ -675,10 +845,10 @@ class StatusTests(unittest.TestCase):
                 patch.object(dbus.os.path, "isfile", return_value=True), \
                 patch.object(dbus.os, "access", return_value=True):
             result = self.status(privileged=True)
-        self.assertEqual(now, 8)
-        self.assertEqual(len(calls), 4)
-        self.assertEqual(calls[-1][1], 2)
-        self.assertEqual(calls[-1][0][-1], repr("public"))
+        self.assertEqual(now, fw.DBUS_READ_PRIVILEGED_SECONDS)
+        self.assertEqual(len(calls), 3)  # the zone settings are never asked
+        self.assertTrue(calls[-1][0][calls[-1][0].index("--method") + 1].endswith(".getZones"))
+        self.assertEqual(calls[-1][1], dbus.READ_TIMEOUT_SECONDS + 1)
         self.runner.assert_called_once()
         self.assertFalse(result["active"])
         self.assertTrue(result["rulesLoaded"])
@@ -785,7 +955,8 @@ class StatusTests(unittest.TestCase):
                 self.assertTrue(result["rulesLoaded"])
                 self.assertIn(("port", "9999/tcp"), {(r["kind"], r["target"]) for r in result["rules"]})
                 self.assertNotIn("https", {r["target"] for r in result["rules"]})
-                self.runner.assert_any_call(["/usr/bin/firewall-cmd", "--list-all-zones"], timeout=5)
+                self.runner.assert_any_call(["/usr/bin/firewall-cmd", "--list-all-zones"],
+                                            timeout=fw.READ_PRIVILEGED_TIMEOUT_SECONDS)
 
     def test_permanent_only_unrecognized_entries_are_not_dropped(self):
         self.client.get_zone_settings.return_value = zone_settings(new_setting="both")

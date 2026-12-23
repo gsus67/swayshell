@@ -56,19 +56,23 @@ DETECT = 3 * call(5)  # `--state`, then the units of firewalld and of ufw
 BOOT = call(3)
 # The D-Bus calls of one read share a deadline; a gdbus client killed at its end is reaped within KILL.
 DBUS_READ = fw.DBUS_READ_SECONDS + KILL
+# The read that may ask for the password (#294) waits as long as the privileged command does.
+DBUS_READ_PRIVILEGED = fw.DBUS_READ_PRIVILEGED_SECONDS + KILL
 # A D-Bus call asks first whether firewalld is on the bus: a read of its own, one second longer through gdbus.
 DBUS_OWNER = call(firewalld_dbus.READ_TIMEOUT_SECONDS + 1)
 DBUS_WRITE = DBUS_OWNER + call(firewalld_dbus.WRITE_TIMEOUT_SECONDS + 1)
 DBUS_DEFAULT_ZONE = 2 * DBUS_OWNER
 # The commands of the firewalld CLI read, one by one (the state, its unit, the default zone, the zones...).
-CLI_READ = 4 * call(3) + call(5) + call(3) + call(5)
+# The two listings may open the Polkit dialog themselves: each waits as long as it takes to type the password.
+AUTHORIZED_READ = call(fw.READ_PRIVILEGED_TIMEOUT_SECONDS)
+CLI_READ = 4 * call(3) + AUTHORIZED_READ + call(3) + AUTHORIZED_READ
 CLI_READ_PRIVILEGED = CLI_READ + privileged(fw.READ_PRIVILEGED_TIMEOUT_SECONDS)
 CLI_READ_UNPRIVILEGED = 5 * call(3)
-PERMANENT_READ = call(5)
+PERMANENT_READ = AUTHORIZED_READ
 UFW_READ_UNPRIVILEGED = call(8) + call(5)
 
 READ_FIREWALLD = DETECT + BOOT + DBUS_READ + CLI_READ_UNPRIVILEGED
-READ_FIREWALLD_PRIVILEGED = DETECT + BOOT + DBUS_READ + CLI_READ_PRIVILEGED
+READ_FIREWALLD_PRIVILEGED = DETECT + BOOT + DBUS_READ_PRIVILEGED + CLI_READ_PRIVILEGED
 WRITE = privileged(fw.WRITE_TIMEOUT_SECONDS)
 
 # Worst case of each request of the interface, in seconds.
@@ -128,6 +132,7 @@ class FakeClient:
     """firewalld is not on the bus, so the CLI reads follow; its calls are priced by the test."""
 
     deadline = None
+    timeout = firewalld_dbus.READ_TIMEOUT_SECONDS
 
     def has_owner(self, **_):
         raise firewalld_dbus.FirewalldDBusError("failed")
@@ -172,13 +177,13 @@ class WorstCaseTests(unittest.TestCase):
     def test_no_path_of_firewalld_takes_longer_than_calculated(self):
         tape = Tape(ufw_active=False, auth_states=1)
         fw.read_status(privileged=True, runner=tape, dbus_client=FakeClient(), **self.options)
-        self.assertLessEqual(tape.seconds + DBUS_READ, PRIVILEGED["status-auth, firewalld"])
+        self.assertLessEqual(tape.seconds + DBUS_READ_PRIVILEGED, PRIVILEGED["status-auth, firewalld"])
 
         # Every other path of firewalld that the interface waits for, run through the real code: what the
         # commands take is measured on the tape and the D-Bus calls (a fake client) are priced from the
         # client's own limits. Each of them has to fit in the entry that the deadline was calculated from.
         write_and_read = DBUS_WRITE + DBUS_READ
-        rule = DBUS_DEFAULT_ZONE + write_and_read
+        rule = DBUS_DEFAULT_ZONE + DBUS_WRITE + DBUS_READ_PRIVILEGED  # the read after a rule is privileged
         paths = (
             (PRIVILEGED, "set-zone, set-enabled", "set-zone", ["public"], 0, write_and_read),
             (PRIVILEGED, "set-zone, set-enabled", "set-enabled", ["on"], 0, write_and_read),
