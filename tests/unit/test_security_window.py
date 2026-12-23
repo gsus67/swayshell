@@ -2197,6 +2197,10 @@ ShellRoot {
             && askedG[6] === JSON.stringify(sg.localPorts)
             && named(vg, "selinuxCtxConfirmationText").text
             === I18n.t("selinux.ctx_confirm_remove_port", {port: "2222", protocol: "udp"}));
+        // Before removing it: adding it back may be refused, and the card says so.
+        check("g_readd_warned", shown(vg, "selinuxCtxRemovePortNote")
+            && named(vg, "selinuxCtxRemovePortNote").text === I18n.t("selinux.ctx_remove_port_note")
+            && I18n.t("selinux.ctx_remove_port_note") !== "selinux.ctx_remove_port_note");
         const setPort = {action: "set-port", protocol: "udp", port: "2222", type: "ssh_port_t"};
         pv(sg, [bin + "semanage port -d -p udp 2222"], setPort);
         vg.confirmPending();
@@ -2331,7 +2335,7 @@ ShellRoot {
             && !sj.terminalStarting && !sj.terminalRunning && !vj.canConfirmPending
             && shown(vj, "selinuxCtxTerminalNote")
             && named(vj, "selinuxCtxTerminalNote").text === I18n.t("selinux.terminal_note")
-            && !shown(vj, "selinuxCtxResult"));
+            && !shown(vj, "selinuxCtxRemovePortNote") && !shown(vj, "selinuxCtxResult"));
         check("j_retry_needs_preview", sj.retryInTerminal(setContext) === false && !sj.terminalStarting);
         vj.confirmPending();
         check("j_confirm_without_preview", vj.confirming && !sj.terminalStarting && !sj.terminalRunning);
@@ -6458,6 +6462,17 @@ class SecurityWindowSourceTests(unittest.TestCase):
             self.assertIn(text, backend)
         for action in ("preview-apply-alert-fix", "apply-alert-fix"):
             self.assertIn(f"| `{action} <true\\|false> <sugerencia> [<locales> <política>]` |", docs)
+        # The limit of undoing a removal is told where the way back is described and in the changelog.
+        interface = docs[docs.index("## Interfaz de contextos y puertos (PR 5b)"):]
+        interface = interface[:interface.index("### Reintento en una terminal")]
+        self.assertIn("volver a añadir", " ".join(interface.split()))
+        self.assertIn("volver a añadir", " ".join(self.read("CHANGELOG.md").split()))
+        design = self.read("docs/DISENO-SELINUX-FIREWALL.md")
+        bridge = design[design.index("- **Nuevo `shell/core/selinux_cli.py`**"):]
+        bridge = bridge[:bridge.index("- **Modificación")]
+        for action in ("preview-list-local-ports", "list-local-ports", "preview-list-policy-ports",
+                       "list-policy-ports", "list-file-rules", "check-label"):
+            self.assertIn(f"`{action}`", bridge)
 
     def test_documentation_tables_are_not_split(self):
         # A paragraph in the middle of a table leaves the rows after it as plain text.

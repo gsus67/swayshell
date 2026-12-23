@@ -1200,8 +1200,10 @@ textual `\uFE0E`.
     `preview-remove-context`/`remove-context` (`semanage fcontext -d` +
     `restorecon -R`), `preview-port`/`set-port`, `preview-remove-port`/
     `remove-port`, `preview-relabel`/`relabel`, `preview-list-local-ports`/
-    `list-local-ports` (lectura privilegiada explícita) y `--terminal`; después
-    vendrán `alerts`, `apply-alert-fix` y `set-enforcing` (solo `setenforce 1`).
+    `list-local-ports` y `preview-list-policy-ports`/`list-policy-ports`
+    (lecturas privilegiadas explícitas), `list-file-rules` y `check-label`
+    (lecturas como el usuario) y `--terminal`; después vendrán `alerts`,
+    `apply-alert-fix` y `set-enforcing` (solo `setenforce 1`).
 - **Modificación en `lib/swayshell/firewall.py` y `lib/swayshell/firewalld_dbus.py`**:
   - Exponer `preview_command(argv)` en `firewall.py` sobre el `argv` real
     (`pkexec` + `firewall-cmd` en las escrituras permanentes y `--runtime-to-permanent`;

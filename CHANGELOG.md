@@ -17,7 +17,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   regla suya de un tipo no genérico. Las listas se descartan tras un resultado incierto, un
   intento en la terminal o un cambio de puerto lanzado desde Avisos, y entonces deshacer o
   reintentar pide cargarlas de nuevo. Quitar una regla descarta solo la de la política, que hay
-  que volver a cargar antes de añadir un puerto (también para deshacer esa baja).
+  que volver a cargar antes de añadir un puerto (también para deshacer esa baja). Una regla
+  local quitada puede no poderse volver a añadir desde aquí (tampoco deshaciendo la baja) si
+  choca con la política o con otra regla local; la confirmación de la baja lo avisa antes.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

@@ -543,6 +543,12 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
   Deshacer un cambio de puertos necesita las listas cargadas (la local y, si la
   reversión vuelve a añadir la regla, también la de la política) y, si faltan, lo
   explica. Un reetiquetado no tiene reversión.
+- Límite al quitar un puerto: la reversión pasa la misma comprobación que un alta, así
+  que volver a añadir la regla quitada se rechaza (`selinux.preflight.conflict`) si la
+  política usa ese mismo puerto o rango, o uno que lo solape con un tipo no genérico, o
+  si otra regla local comparte algún puerto (por ejemplo, una local `ssh_port_t` en
+  8080/tcp sobre `http_cache_port_t`). La confirmación de la baja lo avisa antes; no lo
+  calcula, porque una regla local puede ocultar la de la política para el mismo puerto.
 - Un plazo agotado sin respuesta (o de una sola orden del puente: `set-port`,
   `remove-port`, `relabel`), un puente que termina con salida anómala (cierre brusco,
   código distinto de 0) o una respuesta ilegible o de otra forma no son un fallo simple:

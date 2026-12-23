@@ -1999,6 +1999,7 @@
   "selinux.ctx_confirm_relabel_single": "Relabel only {path}?",
   "selinux.ctx_confirm_set_port": "Add the rule that gives port {port}/{protocol} the type {type}?",
   "selinux.ctx_confirm_remove_port": "Remove the rule of port {port}/{protocol}?",
+  "selinux.ctx_remove_port_note": "Once removed, it may not be possible to add it again from here, not even with “Undo this change”: it is refused if the policy uses that same port or range, or one that overlaps it with a non-generic type, and also if another local rule shares any of its ports.",
   "selinux.ctx_confirm_load": "Read the local port rules?",
   "selinux.ctx_confirm_load_policy": "Read the port rules of the whole SELinux policy? Nothing is changed.",
   "selinux.policy_ports_loaded": "The port rules of the policy were loaded.",

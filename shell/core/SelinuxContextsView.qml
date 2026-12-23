@@ -472,6 +472,14 @@ Item {
                 text: I18n.t("selinux.ctx_polkit_note")
             }
 
+            // Told before the removal: the check of the new port may refuse the way back. It cannot be
+            // worked out here, since a local rule can hide the one of the policy for the same port.
+            SectionNote {
+                objectName: "selinuxCtxRemovePortNote"
+                visible: view.pendingConfirmation !== null && view.pendingConfirmation.action === "remove-port"
+                text: I18n.t("selinux.ctx_remove_port_note")
+            }
+
             // The change runs in a terminal: the password is typed there, not in this window.
             SectionNote {
                 objectName: "selinuxCtxTerminalNote"

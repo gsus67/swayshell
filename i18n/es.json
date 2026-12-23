@@ -1999,6 +1999,7 @@
   "selinux.ctx_confirm_relabel_single": "¿Reetiquetar solo {path}?",
   "selinux.ctx_confirm_set_port": "¿Añadir la regla que da al puerto {port}/{protocol} el tipo {type}?",
   "selinux.ctx_confirm_remove_port": "¿Quitar la regla del puerto {port}/{protocol}?",
+  "selinux.ctx_remove_port_note": "Después de quitarla puede que no se pueda volver a añadir desde aquí, tampoco con «Deshacer este cambio»: se rechaza si la política usa ese mismo puerto o rango, o uno que lo solape con un tipo no genérico, y también si otra regla local comparte algún puerto.",
   "selinux.ctx_confirm_load": "¿Leer las reglas locales de puertos?",
   "selinux.ctx_confirm_load_policy": "¿Leer las reglas de puertos de toda la política de SELinux? No se cambia nada.",
   "selinux.policy_ports_loaded": "Se cargaron las reglas de puertos de la política.",
