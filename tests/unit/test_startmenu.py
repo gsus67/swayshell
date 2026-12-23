@@ -375,11 +375,15 @@ ShellRoot {
         ["windows", () => {
             const row = host.panelItem.visibleEntries.find(e => e.id === "step-windows");
             console.log("WINDOWS_ROW " + (row !== undefined));
-            const tool = host.panelItem.pages.tools.find(e => e.id === "windows-vm");
-            console.log("WINDOWS_TOOL " + (tool ? host.panelItem.catalogState(tool) : "absent"));
+            // The guide asks the system first, and opens the machine with the answer.
             if (row !== undefined) host.panelItem.activate(row);
         }],
-        ["leaveGuide", () => host.panelItem.setPage("root")],
+        ["leaveGuide", () => {
+            // Read once the system has answered: the guide does not ask for it by itself.
+            const tool = host.panelItem.pages.tools.find(e => e.id === "windows-vm");
+            console.log("WINDOWS_TOOL " + (tool ? host.panelItem.catalogState(tool) : "absent"));
+            host.panelItem.setPage("root");
+        }],
         ["samePanel", () => { host.panelItem.setPage("first-steps"); host.panelItem.setPage("apps"); }],
         // As behind a file picker, should the window take the panel's visibility with it.
         ["hiddenAndShown", () => { host.panelItem.visible = false; host.panelItem.visible = true; }],
@@ -412,7 +416,7 @@ ShellRoot {
             const count = root.scans();
             const panel = host.panelItem;
             const busy = taskbar.item?.busy() === true || panel?.applications.busy() === true
-                || (panel !== null && panel.maintenanceData.terminal === undefined);
+                || (panel !== null && !panel.probePending && panel.maintenanceData.terminal === undefined);
             // Long enough for a queued second scan to start.
             quiet = !busy && count === seen ? quiet + 1 : 0;
             seen = count;
