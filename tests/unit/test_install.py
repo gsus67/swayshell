@@ -292,12 +292,7 @@ class InstallTests(unittest.TestCase):
                     link = data_home / relative
                     link.parent.mkdir(parents=True, exist_ok=True)
                     link.symlink_to(external, target_is_directory=True)
-                    for arguments in (("--yes",), ("--dry-run",), ("--uninstall",)):
-                        result = self.install(*arguments)
-                        self.assertNotEqual(result.returncode, 0)
-                        self.assertIn("fuera de HOME", result.stderr)
-                        self.assertEqual(list(external.iterdir()), [sentinel])
-                        self.assertFalse(self.log.exists())
+                    self.assert_rejected_before_writes(external, sentinel)
                     link.unlink()
             for relative in ("applications/swayshell-run-exe.desktop", "thumbnailers/swayshell-exe.thumbnailer",
                              "swayshell/swayshell-run-exe.sh"):
@@ -305,12 +300,7 @@ class InstallTests(unittest.TestCase):
                     link = data_home / relative
                     link.parent.mkdir(parents=True, exist_ok=True)
                     link.symlink_to(sentinel)
-                    for arguments in (("--yes",), ("--dry-run",), ("--uninstall",)):
-                        result = self.install(*arguments)
-                        self.assertNotEqual(result.returncode, 0)
-                        self.assertIn("fuera de HOME", result.stderr)
-                        self.assertEqual(sentinel.read_bytes(), b"unchanged")
-                        self.assertFalse(self.log.exists())
+                    self.assert_rejected_before_writes(external, sentinel)
                     link.unlink()
 
     def test_legacy_and_configuration_files_linked_outside_home_are_rejected_before_writes(self):
@@ -328,22 +318,18 @@ class InstallTests(unittest.TestCase):
                     link = base / relative
                     link.parent.mkdir(parents=True, exist_ok=True)
                     link.symlink_to(sentinel)
-                    for arguments in (("--yes",), ("--dry-run",), ("--uninstall",)):
-                        result = self.install(*arguments)
-                        self.assertNotEqual(result.returncode, 0)
-                        self.assertIn("fuera de HOME", result.stderr)
-                        self.assertEqual(sentinel.read_bytes(), b"unchanged")
-                        self.assertFalse(self.log.exists())
+                    self.assert_rejected_before_writes(external, sentinel)
                     link.unlink()
 
     def assert_rejected_before_writes(self, external, sentinel):
         for arguments in (("--yes",), ("--dry-run",), ("--uninstall",)):
-            result = self.install(*arguments)
-            self.assertNotEqual(result.returncode, 0, arguments)
-            self.assertIn("fuera de HOME", result.stderr)
-            self.assertEqual(list(external.iterdir()), [sentinel])
-            self.assertEqual(sentinel.read_bytes(), b"unchanged")
-            self.assertFalse(self.log.exists())
+            with self.subTest(arguments=arguments):
+                result = self.install(*arguments)
+                self.assertNotEqual(result.returncode, 0, arguments)
+                self.assertIn("fuera de HOME", result.stderr)
+                self.assertEqual(list(external.iterdir()), [sentinel])
+                self.assertEqual(sentinel.read_bytes(), b"unchanged")
+                self.assertFalse(self.log.exists())
 
     def test_legacy_folders_linked_outside_home_are_rejected_before_writes(self):
         self.env["XDG_DATA_HOME"] = str(self.home / "data")
@@ -376,13 +362,16 @@ class InstallTests(unittest.TestCase):
                     legacy.symlink_to(external, target_is_directory=True)
                     self.assert_rejected_before_writes(external, sentinel)
                     legacy.unlink()
-                    for relative in ("swayshell", "applications"):
-                        link = legacy / relative
-                        link.parent.mkdir(exist_ok=True)
-                        link.symlink_to(external, target_is_directory=True)
-                        self.assert_rejected_before_writes(external, sentinel)
-                        link.unlink()
-                        legacy.rmdir()
+                    # "thumbnailers" is data-only: no legacy path of install.sh covers it, so this
+                    # proves the fallback itself.
+                    for relative in ("swayshell", "applications", "thumbnailers"):
+                        with self.subTest(xdg_data_home=value, folder=relative):
+                            link = legacy / relative
+                            link.parent.mkdir(exist_ok=True)
+                            link.symlink_to(external, target_is_directory=True)
+                            self.assert_rejected_before_writes(external, sentinel)
+                            link.unlink()
+                            legacy.rmdir()
 
     def test_relative_data_home_falls_back_to_the_default_folder(self):
         self.env["XDG_DATA_HOME"] = "relative-data"
