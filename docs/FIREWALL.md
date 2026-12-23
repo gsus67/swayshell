@@ -130,7 +130,7 @@ saliente, que es el valor habitual, no se considera un riesgo.) La confirmación
   duración no la quita, pero cancelar, confirmar o elegir otra acción la borra y la siguiente
   vez se vuelve a pedir. Con el teclado, la casilla entra en el ciclo de `Tab`
   (`Cancelar`, `Confirmar`, casilla), `Mayús+Tab` lo recorre al revés, `↑` llega a ella desde
-  los botones y `Espacio`, `Intro` (también el del teclado numérico) la marcan o la desmarcan
+  los botones y `Espacio` o `Intro` (también el del teclado numérico) la marcan o la desmarcan
   (mantener la tecla pulsada no la cambia una y otra vez).
 
 Siguen valiendo la vista previa del comando exacto y Polkit. Solo se reconoce la zona por su
