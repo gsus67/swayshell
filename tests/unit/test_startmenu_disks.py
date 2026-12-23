@@ -914,7 +914,7 @@ class IconRepairTests(DisksLayout):
         return self.command("fcontext", "-a", "-t", "user_home_t", f"{self.point}(/.*)?")
 
     def relabel(self):
-        return self.command("-R", str(self.point))
+        return self.command("-R", "-x", str(self.point))
 
     def undo(self):
         return shlex.join(self.command("fcontext", "-d", f"{self.point}(/.*)?"))
@@ -1039,7 +1039,7 @@ class IconRepairTests(DisksLayout):
 
     def linked_commands(self, ruled):
         return [self.query(), self.command("fcontext", "-a", "-t", "user_home_t", f"{ruled}(/.*)?"),
-                self.command("-R", str(self.real_point))]
+                self.command("-R", "-x", str(self.real_point))]
 
     def test_a_mount_root_linked_by_root_is_accepted_with_its_real_path(self):
         self.link_mount_root()
@@ -1703,6 +1703,11 @@ class IconRepairTests(DisksLayout):
         self.assertEqual((code, self.calls), (2, [self.query()]))
         self.assertIn(disks.t("startmenu.disks_icons_nested", name=str(self.point)), out)
         self.assertFalse(self.pending.exists())
+
+    def test_restorecon_does_not_cross_into_other_filesystems(self):
+        code, _ = self.repair()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.calls[-1], [disks.SUDO, "--", str(self.tool), "-R", "-x", str(self.point)])
 
     def test_a_mount_that_appears_before_restorecon_prevents_it(self):
         self.during_rule = self.mount_inside

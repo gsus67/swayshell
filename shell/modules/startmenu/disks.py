@@ -815,7 +815,8 @@ def repair_icons(value, *, runner, mount_root=MOUNT_ROOT, enforce=SELINUX_ENFORC
     spec = ruled + TREE
     query = [SUDO, "--", semanage, "fcontext", "-l", "-C", "-n"]
     rule = [SUDO, "--", semanage, "fcontext", "-a", "-t", USER_TYPE, spec]
-    relabel = [SUDO, "--", restorecon, "-R", value]
+    # «-x»: un montaje creado tras la comprobación de anidados no se cruza.
+    relabel = [SUDO, "--", restorecon, "-R", "-x", value]
     host = "".join(char for char in socket.gethostname() if char.isprintable())
     print(t("startmenu.terminal_action", action=t("startmenu.disks_icons")))
     print(t("startmenu.terminal_source", host=host, source=t("startmenu.source_selinux")))

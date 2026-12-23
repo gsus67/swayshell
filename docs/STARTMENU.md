@@ -424,7 +424,7 @@ confirmar, ejecuta:
 ```sh
 sudo semanage fcontext -l -C -n   # consulta, antes de confirmar
 sudo semanage fcontext -a -t user_home_t "/mnt/<nombre>(/.*)?"
-sudo restorecon -R /mnt/<nombre>
+sudo restorecon -R -x /mnt/<nombre>
 ```
 
 Esos comandos son los de un `/mnt` normal. Si `/mnt` es un enlace de root a
@@ -480,6 +480,9 @@ al terminar; si no, no se da por reparada. Tampoco puede haber nada montado
 dentro (por ejemplo, `/dev` o `/home` enlazados en un chroot), porque
 `restorecon -R` entraría ahí: se comprueba en `/proc/self/mounts` al empezar,
 tras confirmar y justo antes de `restorecon`. Desmonta esos sistemas y repite.
+Además, `restorecon` lleva `-x` y no cruza a otro sistema de archivos: un montaje
+creado después de esa comprobación no se reetiqueta (tampoco un subvolumen btrfs
+anidado en el disco).
 Si `restorecon` no llega a ejecutarse, falla o se interrumpe, la fila sigue
 disponible (queda una marca en
 `${XDG_STATE_HOME:-$HOME/.local/state}/swayshell/icons-repair/`) y, como la
@@ -492,11 +495,11 @@ así que un servicio del sistema que los use (web, Samba…) puede perder el
 acceso. El nombre solo admite letras, números, `_` y `-`, sin enlaces
 simbólicos. En exFAT, FAT y otros montajes que no guardan etiquetas (sin
 `seclabel`) la acción aparece desactivada. Para quitar la regla: `sudo semanage
-fcontext -d "/mnt/<nombre>(/.*)?"` y después `sudo restorecon -R /mnt/<nombre>`.
+fcontext -d "/mnt/<nombre>(/.*)?"` y después `sudo restorecon -R -x /mnt/<nombre>`.
 Con `/mnt` enlazado a `/var/mnt`, `sudo semanage fcontext -l -C` muestra con qué
 ruta se creó la regla: si es `/var/mnt/<nombre>(/.*)?`, quítala con `sudo
 semanage fcontext -d "/var/mnt/<nombre>(/.*)?"`; en los dos casos aplica después
-`sudo restorecon -R /var/mnt/<nombre>`.
+`sudo restorecon -R -x /var/mnt/<nombre>`.
 
 Las preferencias se guardan en `${XDG_CONFIG_HOME:-$HOME/.config}`. Si el
 archivo está enlazado con Stow, se actualiza su destino y se conserva el enlace.

@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Discos: `restorecon` no cruza a otros sistemas de archivos (#382).** La
+  reparación de iconos del disco ejecutaba `sudo restorecon -R` sin `-x`, de modo que
+  un montaje creado después de la comprobación de montajes anidados habría sido
+  reetiquetado. Ahora lleva `-x` (`restorecon -R -x`) y `docs/STARTMENU.md` lo
+  refleja. Una prueba fija la orden exacta.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del
