@@ -351,31 +351,29 @@ no se pudo leer la configuración permanente; «Permanente» requiere elegirlo
 explícitamente. «Guardar permanente» no aparece marcado por defecto.
 Las reglas del sistema conservan su protección frente al borrado.
 
-La denegación o cancelación runtime impide la escritura permanente. Un timeout,
-NoReply o respuesta inválida nunca provoca un reintento de runtime ni una
-escritura permanente: se releen ambas configuraciones y se avisa de resultado
-incierto o parcial según lo observado. Las respuestas definitivas «ya existe»
-o «no existe» permiten completar la parte permanente de una operación idempotente.
-Si solo se aplicó una parte se avisa en español e inglés y se muestran las reglas
-reales. Si alguna lectura falla no se anuncia éxito. No se deshace runtime
-automáticamente; el usuario puede revisar el estado antes de reintentar.
-Cada escritura tiene un plazo de 60 segundos, pero el auxiliar hace más que escribir:
-detecta qué cortafuegos hay en uso (hasta 21 s: tres órdenes de 5 s y 2 s para recoger cada una si
-vence), llama a D-Bus, lee el estado antes y después del cambio (cada lectura pregunta
-además si el motor arranca al iniciar: `systemctl is-enabled`, hasta 5 s con los 2 s para
-recoger la orden) y, si una orden con
-privilegios vence, tarda 14 s más (2 s para recoger al cliente cortado, hasta 10 s para
-parar la unidad y 2 s para recoger esa orden). La interfaz mata al auxiliar al vencer su
-plazo, y entonces ya no puede pedir esa parada; por eso espera lo que suman, una tras
-otra, todas las órdenes del camino más lento (las lecturas con privilegios, que pueden
-abrir el diálogo de Polkit, esperan hasta 45 s a la contraseña: ver «Lecturas que piden la
-contraseña»): 353 s para un cambio con privilegios que
-no es permanente (una regla en ejecución) y 474 s para uno permanente, más 3 s para
-arrancar el auxiliar: 356 y 477 segundos en la interfaz. La lectura que pide autorización
-(`status-auth`) ejecuta también una orden con privilegios y espera lo mismo que ese cambio
-(356 s); cualquier otra lectura no cambia nada y conserva 30 s.
-`tests/unit/test_firewall_deadlines.py` suma ese peor caso a partir de las
-constantes y de las órdenes que el código ejecuta de verdad.
+La denegación o cancelación runtime impide la escritura permanente. Un timeout, NoReply o
+respuesta inválida nunca provoca un reintento de runtime ni una escritura permanente: se
+releen ambas configuraciones y se avisa de resultado incierto o parcial según lo
+observado. Las respuestas definitivas «ya existe» o «no existe» permiten completar la
+parte permanente de una operación idempotente. Si solo se aplicó una parte se avisa en
+español e inglés y se muestran las reglas reales. Si alguna lectura falla no se anuncia
+éxito. No se deshace runtime automáticamente; el usuario puede revisar el estado antes de
+reintentar. Cada escritura tiene un plazo de 60 segundos, pero el auxiliar hace más que
+escribir: detecta qué cortafuegos hay en uso (hasta 21 s: tres órdenes de 5 s y 2 s para
+recoger cada una si vence), llama a D-Bus, lee el estado antes y después del cambio (cada
+lectura pregunta además si el motor arranca al iniciar: `systemctl is-enabled`, hasta 5 s
+con los 2 s para recoger la orden) y, si una orden con privilegios vence, tarda 14 s más
+(2 s para recoger al cliente cortado, hasta 10 s para parar la unidad y 2 s para recoger
+esa orden). La interfaz mata al auxiliar al vencer su plazo, y entonces ya no puede pedir
+esa parada; por eso espera lo que suman, una tras otra, todas las órdenes del camino más
+lento (las lecturas con privilegios, que pueden abrir el diálogo de Polkit, esperan hasta
+45 s a la contraseña: ver «Lecturas que piden la contraseña»): 353 s para un cambio con
+privilegios que no es permanente (una regla en ejecución) y 474 s para uno permanente, más
+3 s para arrancar el auxiliar: 356 y 477 segundos en la interfaz. La lectura que pide
+autorización (`status-auth`) ejecuta también una orden con privilegios y espera lo mismo
+que ese cambio (356 s); cualquier otra lectura no cambia nada y conserva 30 s.
+`tests/unit/test_firewall_deadlines.py` suma ese peor caso a partir de las constantes y de
+las órdenes que el código ejecuta de verdad.
 
 Matar al cliente `systemd-run` no termina la unidad que lleva el `pkexec` (#288).
 Cada unidad tiene un nombre único (`swayshell-priv-<16 hex>.service`),
