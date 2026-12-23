@@ -10,7 +10,7 @@ import zipfile
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shell/modules/startmenu"))
 import exe_saves as saves
 from local_files import absolute_directory

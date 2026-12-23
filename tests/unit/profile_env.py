@@ -100,15 +100,21 @@ def remove_profile(home):
     """Delete a throwaway profile; what cannot be deleted is reported on stderr, never hidden.
 
     A folder a test made unwritable is opened up, if it is inside the profile, and the removal is tried
-    again, a few times at most.
+    again for as long as that makes progress: each pass reaches one level deeper, so folders locked one
+    inside another are all opened. It stops at the first pass that leaves the same failures, and at 256
+    passes whatever happens (a path cannot be nested deeper than that in a profile).
     """
     failures = []
-    for _attempt in range(3):
+    previous = None
+    for _pass in range(256):
         failures = []
         shutil.rmtree(home, onexc=lambda _function, path, error: failures.append((path, error)))
         failures = [(path, error) for path, error in failures if not isinstance(error, FileNotFoundError)]
-        if not failures:
-            return
+        # rmtree reports the path as str for the folder it was given and as Path-like elsewhere: compare as text.
+        paths = sorted(os.fspath(path) for path, _error in failures)
+        if not failures or paths == previous:
+            break
+        previous = paths
         for path, error in failures:
             if isinstance(error, PermissionError):
                 open_up_inside(home, path)

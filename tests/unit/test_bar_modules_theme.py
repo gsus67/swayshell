@@ -8,8 +8,8 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
-from tests.unit.probe_process import run_in_group  # noqa: E402
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+from tests.unit.probe_process import run_in_group
 
 
 ROOT = Path(__file__).resolve().parents[2]

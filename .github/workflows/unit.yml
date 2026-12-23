@@ -16,6 +16,8 @@ concurrency:
 jobs:
   unit:
     runs-on: ubuntu-latest
+    # Un panel colgado no debe retener el runner hasta el límite de GitHub (6 h).
+    timeout-minutes: 30
     # Imagen oficial de Fedora: Quickshell sale de los repositorios oficiales,
     # asi las pruebas QML se ejecutan en lugar de omitirse.
     container:
@@ -45,6 +47,7 @@ jobs:
           chown -R runner-test:runner-test "$GITHUB_WORKSPACE"
           # Las pruebas crean su propio perfil (HOME, XDG_RUNTIME_DIR y configuración de Git): lo que se
           # defina aquí para esos tres no llegaría a ellas.
+          # GITHUB_ACTIONS llega a las pruebas para que falten herramientas no signifique omitir comprobaciones.
           runuser -u runner-test -- env QT_QPA_PLATFORM="$QT_QPA_PLATFORM" \
-            QT_LOGGING_RULES="$QT_LOGGING_RULES" \
+            QT_LOGGING_RULES="$QT_LOGGING_RULES" GITHUB_ACTIONS="$GITHUB_ACTIONS" \
             HOME=/home/runner-test python3 -m unittest

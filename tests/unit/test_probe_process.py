@@ -1,4 +1,5 @@
 import fcntl
+import itertools
 import os
 import signal
 import socket
@@ -10,8 +11,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
-from tests.unit.probe_process import (STOP_SIGNALS, end_group, group_running, lock_within, popen_in_group,  # noqa: E402
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+from tests.unit.probe_process import (STOP_SIGNALS, end_group, group_running, lock_within, popen_in_group,
                                       read_line, read_until_closed, reap, run_in_group)
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -51,6 +52,26 @@ for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
 with popen_in_group([sys.executable, "-c", *sys.argv[1:]], stdout=subprocess.PIPE) as probe:
     print(read_line(probe.stdout, timeout=15).decode(), end="", flush=True)
     probe.wait(timeout=30)
+"""
+
+# The same with the probe in another thread, as cases run at once do.
+THREADED_RUNNER = """
+import ctypes, signal, subprocess, sys, threading
+from tests.unit.probe_process import ending_groups_on_stop, popen_in_group, read_line
+if ctypes.CDLL(None).prctl(4, ctypes.c_ulong(0)):
+    sys.exit("prctl failed")
+for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
+    signal.signal(signum, signal.SIG_DFL)
+
+def wait():
+    with popen_in_group([sys.executable, "-c", *sys.argv[1:]], stdout=subprocess.PIPE) as probe:
+        print(read_line(probe.stdout, timeout=15).decode(), end="", flush=True)
+        probe.wait(timeout=30)
+
+with ending_groups_on_stop():
+    thread = threading.Thread(target=wait)
+    thread.start()
+    thread.join()
 """
 
 
@@ -96,9 +117,11 @@ class ProbeProcessTests(unittest.TestCase):
             self.assertIsNotNone(process.returncode)
 
     def test_a_stopped_run_takes_the_group_with_it(self):
-        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
-            with self.subTest(signal=signum.name), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
-                command = [sys.executable, "-c", RUNNER, LEAVES_WRITER, LATE_WRITER, directory, "30"]
+        for source, signum in itertools.product((RUNNER, THREADED_RUNNER),
+                                                (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)):
+            with self.subTest(signal=signum.name, threaded=source is THREADED_RUNNER), \
+                    tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+                command = [sys.executable, "-c", source, LEAVES_WRITER, LATE_WRITER, directory, "30"]
                 scratch = Path(directory) / "tmp"
                 scratch.mkdir()
                 environment = {**os.environ, "TMPDIR": str(scratch)}

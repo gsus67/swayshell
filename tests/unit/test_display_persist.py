@@ -14,11 +14,11 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
-from tests.unit.test_display import CLI, OUTPUTS, ROOT, FakeSway, run_main  # noqa: E402
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+from tests.unit.test_display import CLI, OUTPUTS, ROOT, FakeSway, run_main
 
 sys.path.insert(0, str(ROOT / "lib"))
-from swayshell.sway_config import config_lock  # noqa: E402
+from swayshell.sway_config import config_lock
 
 BEGIN = "# BEGIN swayshell outputs"
 END = "# END swayshell outputs"
@@ -445,6 +445,86 @@ class SaveTests(unittest.TestCase):
         with config_lock(), patch.object(CLI.sway_reload, "LOCK_TIMEOUT", 0):
             self.assertEqual(self.save(), (1, {"ok": False, "error": "display.error_busy"}))
         self.assertFalse(self.path.exists())
+
+    def test_apply_save_restores_before_saving_and_saves_nothing_if_that_fails(self):
+        entries = json.dumps([{"name": "eDP-1", "transform": "90"}])
+        self.assertEqual(run_main(["apply-save", entries], self.sway(fail=("transform",))),
+                         (1, {"ok": False, "error": "display.error_swaymsg"}))
+        self.assertFalse(self.path.exists())
+        self.assertEqual(run_main(["apply-save", entries], self.sway()), (0, {"ok": True}))
+        # Lo guardado es lo ya repuesto, no lo que había antes.
+        self.assertEqual(self.entries()[1], PANEL.replace("transform normal", "transform 90"))
+
+    def test_apply_save_restores_and_saves_the_rest_when_a_screen_is_gone(self):
+        # El panel se cierra sin haber releído que HDMI-A-1 ya no está: su línea se conserva.
+        self.put(EXTERNAL)
+        entries = json.dumps([{"name": "eDP-1", "transform": "90"},
+                              {"name": "HDMI-A-1", "transform": "normal", "mode": "800x600@60Hz"}])
+        self.assertEqual(run_main(["apply-save", entries], self.sway([OUTPUTS[0]])), (0, {"ok": True}))
+        self.assertEqual(self.entries(), [EXTERNAL, PANEL.replace("transform normal", "transform 90")])
+
+    def test_apply_save_leaves_a_replaced_monitor_alone_and_keeps_the_previous_line(self):
+        # En HDMI-A-1 hay ya otro monitor: no recibe el giro del anterior. La línea guardada por marca,
+        # modelo y serie se conserva; la guardada por conector pasa a describir al que lo ocupa.
+        previous = 'output "Dell U2720Q AB12" enable mode 3840x2160 scale 1.5 transform 90 position -1440 120'
+        other = dict(OUTPUTS[1], make="LG", model="27UK", serial="ZZ99", transform="180")
+        entries = json.dumps([{"name": "eDP-1", "transform": "90"},
+                              {"name": "HDMI-A-1", "make": "Dell", "model": "U2720Q", "serial": "AB12",
+                               "transform": "normal", "mode": "800x600@60Hz"}])
+        for saved_by, line, kept in (("identifier", previous, True), ("connector", EXTERNAL, False)):
+            with self.subTest(saved_by=saved_by):
+                self.put(line)
+                sway = self.sway([OUTPUTS[0], other])
+                self.assertEqual(run_main(["apply-save", entries], sway), (0, {"ok": True}))
+                self.assertEqual({call[4] for call in sway.commands}, {"eDP-1"})
+                saved = self.entries()
+                self.assertEqual(line in saved, kept, saved)
+                self.assertFalse([item for item in saved if '"HDMI-A-1"' in item])
+                self.assertIn(PANEL.replace("transform normal", "transform 90"), saved)
+                other_line = next(item for item in saved if '"LG 27UK ZZ99"' in item)
+                self.assertIn("transform 180", other_line)
+
+    def test_apply_save_restores_the_rest_but_does_not_save_an_unconfirmed_mode(self):
+        # El panel se cierra sin haber releído que la pantalla ya no anuncia el modo que hay que reponer.
+        self.put(EXTERNAL)
+        previous = self.path.read_text()
+        mode = {"name": "eDP-1", "mode": "800x600@60Hz"}
+        cases = {
+            "with other settings": [{**mode, "transform": "90"}],
+            "only the mode, and another screen": [mode, {"name": "HDMI-A-1", "transform": "normal"}],
+            "nothing else to restore": [mode],
+            # Encenderla con otro modo tampoco confirma el que tome.
+            "a screen to switch on": [{"name": "DP-9", "active": True, "mode": "800x600@60Hz"}],
+        }
+        for case, entries in cases.items():
+            with self.subTest(case=case):
+                sway = self.sway()
+                self.assertEqual(run_main(["apply-save", json.dumps(entries)], sway),
+                                 (1, {"ok": False, "error": "display.error_unreverted"}))
+                self.assertFalse([call for call in sway.commands if "mode" in call])
+                for entry in entries:
+                    for key in ("transform", "active"):
+                        if key in entry:
+                            self.assertEqual(sway.state()[entry["name"]][key], entry[key])
+                self.assertEqual(self.path.read_text(), previous)
+
+    def test_apply_save_saves_a_mode_already_in_use_even_if_it_is_not_announced(self):
+        # Un modo propio que ya está puesto no queda por reponer.
+        custom = [dict(OUTPUTS[0], modes=[])]
+        entries = json.dumps([{"name": "eDP-1", "mode": "1920x1080@60.001Hz"}])
+        self.assertEqual(run_main(["apply-save", entries], self.sway(custom)), (0, {"ok": True}))
+        self.assertEqual(self.entries(), [PANEL.replace("enable mode", "enable mode --custom")])
+
+    def test_apply_save_saves_no_gap_left_by_a_screen_without_a_place(self):
+        # HDMI-A-1 quedó 320 px antes del borde de eDP-1 y solo se le repone el giro.
+        external = dict(OUTPUTS[1], scale=1.0, transform="normal",
+                        current_mode={"width": 1920, "height": 1080, "refresh": 60000},
+                        rect={"x": 1600, "y": 0, "width": 1920, "height": 1080})
+        entries = json.dumps([{"name": "HDMI-A-1", "transform": "normal"}])
+        self.assertEqual(run_main(["apply-save", entries], self.sway([OUTPUTS[0], external]))[0], 0)
+        saved = "\n".join(self.entries())
+        self.assertIn("position 1920 0", saved)
+        self.assertNotIn("position 1600 0", saved)
 
     def test_save_takes_no_arguments_and_never_runs_as_root(self):
         self.assertEqual(run_main(["save", "x"], self.sway())[1]["error"], "display.error_usage")

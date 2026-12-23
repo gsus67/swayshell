@@ -7,6 +7,8 @@
 
 const fileTypes = ["httpd_sys_content_t", "httpd_sys_rw_content_t", "httpd_cache_t", "samba_share_t",
     "public_content_t", "public_content_rw_t", "user_home_t", "container_file_t", "virt_image_t"];
+// The ordinary label of a home; mirrors HOME_FILE_TYPE of the helper (lib/swayshell/selinux.py).
+const homeFileType = "user_home_t";
 const portTypes = ["ssh_port_t", "http_port_t", "dns_port_t", "smtp_port_t", "vnc_port_t", "syncthing_port_t"];
 const protocols = ["tcp", "udp"];
 const roots = [["srv"], ["mnt"], ["media"], ["var", "www"], ["home"]];
@@ -81,6 +83,12 @@ function splitPattern(pattern) {
     return {base: pattern, suffix: false};
 }
 
+// The rule text of a path typed in the form: with the subfolders box on it gets the suffix, unless
+// the path already ends in it (that includes them already: it is not added twice).
+function rulePattern(path, subfolders) {
+    return subfolders && !splitPattern(path).suffix ? path + suffix : path;
+}
+
 // A path of the grammar, with at most the one suffix and no `+` (it repeats a character in the
 // regular expression semanage reads).
 function validPattern(pattern) {
@@ -103,6 +111,27 @@ function pathInside(path, pattern) {
 
 function validFileType(type) {
     return fileTypes.indexOf(type) >= 0;
+}
+
+// A whole home of /home, or something hidden in one (keys, sessions, settings).
+function coversHome(pattern) {
+    const parts = components(splitPattern(pattern).base);
+    return parts !== null && parts[0] === "home"
+        && (parts.length === 2 || parts.slice(1).some(name => name.startsWith(".")));
+}
+
+// A service type over one of those: the helper refuses it. user_home_t is the ordinary label of a home.
+function exposesHome(pattern, type) {
+    return type !== homeFileType && coversHome(pattern);
+}
+
+// The sentence that says who gets access with that rule. user_home_t over a whole home or over
+// something hidden in it can replace tighter labels, so it has its own warning.
+function accessKey(type, pattern) {
+    if (!validFileType(type))
+        return "";
+    const overHome = type === homeFileType && coversHome(pattern);
+    return "selinux.ctx_access_" + type + (overHome ? "_over_home" : "");
 }
 
 function validPortType(type) {
@@ -149,7 +178,7 @@ function validRequest(request) {
     switch (request.action) {
     case "set-context":
         return sameKeys(request, ["action", "pattern", "type", "relabelPath"]) && validPattern(request.pattern)
-            && validFileType(request.type)
+            && validFileType(request.type) && !exposesHome(request.pattern, request.type)
             && (request.relabelPath === null || (validPath(request.relabelPath)
                 && pathInside(request.relabelPath, request.pattern)));
     case "remove-context":

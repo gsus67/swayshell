@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
 ROOT = Path(__file__).resolve().parents[2]
 SETTINGS = ROOT / "shell/modules/settings"
 CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
@@ -24,7 +24,7 @@ ConfigError = CLI["ConfigError"]
 change_appearance = CLI["change_appearance"]
 change_screen_off = CLI["change_screen_off"]
 validate_config = CLI["validate_config"]
-from swayshell.config import remove_module_references, screen_off_minutes  # noqa: E402 - the CLI run puts lib on sys.path
+from swayshell.config import remove_module_references, screen_off_minutes
 
 
 class SettingsTests(unittest.TestCase):

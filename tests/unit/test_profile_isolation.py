@@ -16,11 +16,11 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from tests.unit.profile_env import (MISE_DIRECTORIES, PROFILE_MARKER, PROFILE_PREFIX,  # noqa: E402
+from tests.unit.profile_env import (MISE_DIRECTORIES, PROFILE_MARKER, PROFILE_PREFIX,
                                     SESSION_VARIABLES, isolated_environment, open_up_inside,
                                     remove_profile)
-from tests.unit import test_install, test_installer  # noqa: E402
-from tests.unit.probe_process import popen_in_group, read_line  # noqa: E402
+from tests.unit import test_install, test_installer
+from tests.unit.probe_process import popen_in_group, read_line
 
 # The two ways a module puts the repository on sys.path, needed when its file is run or discovered alone.
 ROOT_ON_PATH = ("sys.path.insert(0, str(ROOT))", "sys.path.insert(0, str(Path(__file__).resolve().parents[2]))")
@@ -250,6 +250,22 @@ class ProfileIsolationTests(unittest.TestCase):
         self.assertEqual(report.getvalue(), "")
         self.assertFalse(home.exists())
 
+    def test_removing_a_profile_opens_up_folders_locked_one_inside_another(self):
+        # An unreadable folder hides the next one: each pass can only reach one level deeper.
+        home = Path(tempfile.mkdtemp(prefix=PROFILE_PREFIX))
+        self.addCleanup(shutil.rmtree, home, True)
+        folders = [home / "a"]
+        for name in "bcdefg":
+            folders.append(folders[-1] / name)
+        folders[-1].mkdir(parents=True)
+        (folders[-1] / "file").write_text("x", encoding="utf-8")
+        for folder in reversed(folders):
+            folder.chmod(0o000)
+        with contextlib.redirect_stderr(io.StringIO()) as report:
+            remove_profile(home)
+        self.assertEqual(report.getvalue(), "")
+        self.assertFalse(home.exists())
+
     def test_removing_a_profile_never_changes_what_a_link_inside_it_points_to(self):
         outside = Path(self.enterContext(tempfile.TemporaryDirectory()))
         target = outside / "file"
@@ -354,12 +370,21 @@ class ProfileIsolationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_untouched()
         # The installer registers Proton only with the system's XDG tools; without them nothing is written.
-        if not all(Path(tool).is_file() for tool in ("/usr/bin/xdg-mime", "/usr/bin/update-desktop-database")):
+        # In CI the workflow installs them, so missing ones are a failure there, never a skipped check.
+        missing = [tool for tool in ("/usr/bin/xdg-mime", "/usr/bin/update-desktop-database")
+                   if not Path(tool).is_file()]
+        if missing and os.environ.get("GITHUB_ACTIONS") == "true":
+            self.fail(f"The workflow must install {', '.join(missing)}: the launcher is not checked without them")
+        if missing:
             self.skipTest("xdg-utils or desktop-file-utils is not installed: nothing to register")
+        # Whatever XDG_DATA_HOME the caller had, the data home of the profile is the default one inside HOME.
         data = case.home / ".local/share"
-        for name in ("applications/swayshell-run-exe.desktop", "swayshell/swayshell-run-exe.sh",
-                     "thumbnailers/swayshell-exe.thumbnailer"):
+        for name in ("applications/swayshell-run-exe.desktop", "thumbnailers/swayshell-exe.thumbnailer"):
             self.assertTrue((data / name).is_file(), name)
+        # The launcher runs the code under test in place: no copy of the script is made (earlier versions did).
+        launcher = (data / "applications/swayshell-run-exe.desktop").read_text(encoding="utf-8")
+        self.assertIn(str(ROOT / "shell/modules/startmenu/exe_handler.py"), launcher)
+        self.assertFalse((data / "swayshell/swayshell-run-exe.sh").exists())
 
     def test_installer_window_fixture_does_not_inherit_the_profile(self):
         self.prepared(test_installer.InstallScriptWindowTests())

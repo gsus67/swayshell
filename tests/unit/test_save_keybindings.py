@@ -14,14 +14,14 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / "shell/core/save_keybindings.py"
 sys.path.insert(0, str(ROOT / "lib"))
 
-from swayshell import sway_reload  # noqa: E402
-from swayshell.sway_config import config_lock  # noqa: E402
-from tests.unit.probe_process import popen_in_group  # noqa: E402
+from swayshell import sway_reload
+from swayshell.sway_config import config_lock
+from tests.unit.probe_process import popen_in_group
 
 # Fails on every file but the empty control one: Sway starts, and that file is wrong.
 REJECTS = '[ "$3" = /dev/null ]'

@@ -59,11 +59,12 @@ sí solo:
 
 ```python
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
 ```
 
-`ruff.toml` no aplica E402 (importaciones fuera de lugar) a `tests/`: las
-importaciones que siguen a esa línea no necesitan marca `noqa`.
+`ruff.toml` no aplica E402 (importaciones fuera de lugar) a `tests/`: ni esa línea
+ni las importaciones que la siguen necesitan `noqa: E402`; la línea solo lleva
+`F401` porque `profile_env` se importa por su efecto.
 
 Antes de esa importación solo puede haber la documentación del módulo,
 importaciones de la biblioteca estándar, `ROOT` y rutas derivadas de él, textos

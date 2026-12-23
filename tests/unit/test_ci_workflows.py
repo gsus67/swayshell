@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 
 # Verificaciones de seguridad y trabajos obligatorios adicionales.
@@ -86,6 +86,13 @@ class CiPolicyTest(unittest.TestCase):
             self.assertIn(package, install.split())
         for tool in ("xdg-mime", "update-desktop-database"):
             self.assertIn(f"command -v {tool}", commands)
+
+    def test_unit_tells_the_tests_they_run_in_ci(self):
+        # The launcher test fails instead of skipping only when it knows it runs in the workflow.
+        text = (WORKFLOWS / "unit.yml").read_text(encoding="utf-8")
+        commands = [line.strip() for line in text.replace("\\\n", " ").splitlines()]
+        run, = [line for line in commands if "python3 -m unittest" in line]
+        self.assertIn('GITHUB_ACTIONS="$GITHUB_ACTIONS"', run)
 
     def test_unit_runs_without_root(self):
         # El instalador y las operaciones del proyecto rechazan root.

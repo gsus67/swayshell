@@ -17,12 +17,12 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from tests.unit.profile_env import isolated_environment  # noqa: E402
+from tests.unit.profile_env import isolated_environment
 sys.path.insert(0, str(ROOT / "lib"))
 from swayshell import shell_update
 from swayshell.foot_theme import stub_ini, theme_ini
 
-from tests.unit.probe_process import popen_in_group, run_in_group  # noqa: E402
+from tests.unit.probe_process import popen_in_group, run_in_group
 
 # Executables of the base system the installer already requires (systemd, coreutils, util-linux,
 # PAM, bash), so they need no package of their own.
@@ -31,7 +31,8 @@ BASE_SYSTEM = {
     "swayshellctl", "systemd-run", "test", "timedatectl", "top", "unix_chkpwd", "uptime",
 }
 # Executables owned by the start menu catalogs (distribution package manager, mise, npm), by the
-# user's own choice, or by drivers. swayshell detects them and hides what needs them when absent.
+# user's own choice, or by drivers. swayshell detects them and hides what needs them when absent,
+# except nvidia-smi: it is not detected, the gpu module runs it only if its settings declare it.
 CATALOG_MANAGED = {
     "apt", "apt-get", "dnf", "dnf5", "lutris", "makepkg", "mise", "npm", "nvidia-smi", "pacman",
     "pacman-conf", "paccache", "paru", "rpm", "sshd", "sudo", "ufw", "umu-run", "xdg-terminal-exec",

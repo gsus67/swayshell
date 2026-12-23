@@ -16,6 +16,9 @@ y checkout limpio; si ya tienes cambios posteriores al último tag, no se degrad
 la instalación automáticamente: informa de que ya estás por delante del último
 release estable, recomienda `--channel main` para seguir el desarrollo y termina
 con salida 0 sin modificar el checkout.
+Lo mismo ocurre con la [instalación rápida](INSTALACION.md#instalación-rápida), que
+clona `main` con `--depth 1`: para decidirlo se consulta la historia completa de `main`
+en un repositorio temporal, sin añadirla a la instalación.
 
 ## Elegir canal
 

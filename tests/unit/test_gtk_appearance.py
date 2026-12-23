@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts/gtk-appearance.py"
 PALETTE = dict(base="#101010", surface="#202020", text="#eeeeee", accent="#abcdef", accent_text="#000000")
