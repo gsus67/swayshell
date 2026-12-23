@@ -18,6 +18,34 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   último cambio, y no muestra estado, motivo ni sesiones ni ofrece activar. Permite volver
   a leerlo y, salvo que el programa rechace la cuenta, desactivar. Una nueva lectura
   retira la confirmación pendiente.
+- **SELinux: un tipo de servicio ya no abre una carpeta personal entera ni las ocultas
+  (#290).** Las reglas sobre `/home/<usuario>`, sobre sus carpetas y archivos ocultos (como `.ssh`
+  o `.netrc`) o sobre lo que hay dentro de esas carpetas solo admiten `user_home_t`; el
+  formulario, las soluciones sugeridas por las alertas y el ayudante rechazan el resto, y la
+  alerta dice por qué. La confirmación de una regla dice quién gana acceso y, con
+  `user_home_t` sobre esas rutas, avisa de que puede sustituir etiquetas más específicas y
+  recuerda que las de las claves SSH y GPG ya cuentan como contenido personal al que los
+  servicios llegan con los mismos booleanos. Una regla antigua de ese tipo se puede quitar,
+  pero no se ofrece reponerla.
+- **SELinux: una ruta escrita con `(/.*)?` al final ya no desactiva el botón de la regla
+  (#290).** Si la ruta ya termina en ese sufijo, la casilla de incluir lo que hay dentro no lo
+  añade otra vez (antes la regla quedaba duplicada, el formulario no la aceptaba y el botón se
+  desactivaba sin explicación). Sin ruta propia para reetiquetar, se usa la de la regla sin el
+  sufijo.
+- **Una señal que llega al devolver el aviso de rechazo ya no lo cambia por «cancelado»
+  (#312).** En la terminal de instalación, un Ctrl+C o un cierre de ventana justo cuando el
+  programa se niega a empezar (llamada no admitida, código 2, u orden desconocida, código 1)
+  conserva ese código en vez de salir con 125.
+- **Ctrl+C o cerrar la ventana ya no falsean el resultado de la instalación (#312).** En la
+  terminal que abren SELinux y el cortafuegos, un Ctrl+C o un cierre de la ventana que el
+  programa recibe antes de su comprobación previa a una orden impiden que esa orden empiece.
+  Entre esa comprobación y el arranque de `sudo` queda un instante en el que no: `sudo` puede
+  arrancar y, si la última orden termina bien, el programa devuelve 0 y la da por hecha. A
+  `sudo` en marcha se le espera siempre: si la última orden termina bien, se da por hecha
+  aunque la señal llegue mientras tanto, al volver de `sudo` o al cerrarse el programa; tras
+  una señal anotada no pasa la comprobación ninguna otra orden. Una señal para terminar el
+  programa que llegue justo antes de que la terminal se ponga a esperar la respuesta ya se
+  atiende sin necesidad de pulsar una tecla.
 - **Cortafuegos: la lectura de reglas ya no pierde entradas (refs #286, #287).** La lectura de
   firewalld por D-Bus usa las claves reales del diccionario de zona, así que vuelven a verse los
   bloqueos ICMP, los puertos de origen, los reenvíos, la inversión ICMP y las reglas avanzadas;
