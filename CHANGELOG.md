@@ -9,19 +9,22 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **El bloqueo de pantalla ya no sondea al arrancar (#247, #320).** El shell ejecutaba al
-  iniciarse una comprobación (`/usr/bin/test -x`) de `systemd-run` y `unix_chkpwd`; ahora la
-  hace en el primer bloqueo (la única excepción es un arranque que recupera un bloqueo
-  pendiente, porque bloquea enseguida). Ese bloqueo espera la respuesta antes de tomar la
-  sesión: si ya consta que falta una herramienta no espera a la otra, y si falta alguna o no
-  responde en 2 segundos, intenta `swaylock` (que también necesita `pgrep` y `systemd-run`)
-  y, si ese respaldo falla o no termina en 3 segundos, toma el bloqueo nativo, aunque sin
-  `systemd-run` o `unix_chkpwd` esa pantalla no puede verificar la contraseña. La sesión solo
-  queda sin bloquear si Sway rechaza también ese bloqueo nativo y el respaldo vuelve a
-  fallar. Un respaldo detenido no puede lanzar `swaylock` más tarde. `swayshellctl lock`
-  espera ahora hasta unos 3 segundos, medidos con un reloj, a que el shell confirme el bloqueo
-  (antes, 0,6 segundos de pausas más hasta 4 consultas de 5 segundos cada una, unos 20,6 en el
-  peor caso), para que no lance `swaylock` mientras el shell todavía comprueba las herramientas.
+- **Cortafuegos: se avisa si puede quedar apagado tras reiniciar (#293).** «Activar
+  cortafuegos» no habilita el servicio al arrancar. La tarjeta de estado muestra ahora si
+  `firewalld` o `ufw` se inicia al arrancar; si no está habilitado, está enmascarado o no se
+  puede comprobar, lo advierte también en la confirmación y en la activación desde la
+  terminal, con la orden para habilitarlo cuando corresponde. Con `ufw` se comprueba además
+  que quede `ENABLED=yes` tras leer `/etc/default/ufw` y `/etc/ufw/ufw.conf`, sin el cual no
+  carga reglas (también si el servicio no está habilitado), y se pide editar la línea, salvo
+  en la confirmación cuando `ufw enable` ya escribe `ENABLED=yes` (según la lectura que hace
+  UFW de los dos archivos, y no si `ufw.conf` carece de línea `ENABLED=` y su última línea no
+  acaba en salto de línea, porque UFW pegaría ahí la suya). Solo se interpretan líneas vacías,
+  comentarios y `NOMBRE=valor` con los nombres que define UFW (lista cerrada), sin nada que la
+  shell pueda expandir o ejecutar; con cualquier otra cosa (también finales
+  de línea CRLF o bytes nulos) el arranque queda sin comprobar, pero no el estado actual ni
+  la elección del motor, que siguen la lectura propia de UFW. Con `firewalld` enmascarado y
+  detenido se avisa de que no se puede activar.
+  SwayShell no cambia la habilitación.
 - **SELinux: con el sufijo de subcarpetas escrito, el formulario ya lo explica (#314).** Si en
   «Añadir una regla de contexto de archivos» la ruta ya termina en `(/.*)?`, la opción «Incluir
   todo lo que hay dentro» aparece marcada y bloqueada, y una nota dice que el sufijo no se añade
@@ -91,6 +94,19 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   último cambio, y no muestra estado, motivo ni sesiones ni ofrece activar. Permite volver
   a leerlo y, salvo que el programa rechace la cuenta, desactivar. Una nueva lectura
   retira la confirmación pendiente.
+- **El bloqueo de pantalla ya no sondea al arrancar (#247, #320).** El shell ejecutaba al
+  iniciarse una comprobación (`/usr/bin/test -x`) de `systemd-run` y `unix_chkpwd`; ahora la
+  hace en el primer bloqueo (la única excepción es un arranque que recupera un bloqueo
+  pendiente, porque bloquea enseguida). Ese bloqueo espera la respuesta antes de tomar la
+  sesión: si ya consta que falta una herramienta no espera a la otra, y si falta alguna o no
+  responde en 2 segundos, intenta `swaylock` (que también necesita `pgrep` y `systemd-run`)
+  y, si ese respaldo falla o no termina en 3 segundos, toma el bloqueo nativo, aunque sin
+  `systemd-run` o `unix_chkpwd` esa pantalla no puede verificar la contraseña. La sesión solo
+  queda sin bloquear si Sway rechaza también ese bloqueo nativo y el respaldo vuelve a
+  fallar. Un respaldo detenido no puede lanzar `swaylock` más tarde. `swayshellctl lock`
+  espera ahora hasta unos 3 segundos, medidos con un reloj, a que el shell confirme el bloqueo
+  (antes, 0,6 segundos de pausas más hasta 4 consultas de 5 segundos cada una, unos 20,6 en el
+  peor caso), para que no lance `swaylock` mientras el shell todavía comprueba las herramientas.
 - **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al
   hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
   conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese
