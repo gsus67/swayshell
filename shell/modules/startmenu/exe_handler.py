@@ -33,9 +33,32 @@ DEFAULT_SECTION = b"[Default Applications]"
 MIME_KEYS = tuple(mime.encode() for mime in MIME_TYPES)
 
 
-def paths():
-    share = user_path("XDG_DATA_HOME", ".local/share")
-    return share / "swayshell/swayshell-run-exe.sh", share / "applications" / DESKTOP_ID
+def desktop_path():
+    return user_path("XDG_DATA_HOME", ".local/share") / "applications" / DESKTOP_ID
+
+
+def remove_legacy_files(env):
+    """Remove the run-exe.sh copies left by earlier versions, without ever failing.
+
+    Call it only when the change has finished and can no longer be reverted.
+    Up to v0.1.26 the copy and the desktop file that ran it were always under
+    ~/.local/share; later versions copied it under XDG_DATA_HOME without using it.
+    """
+    data = user_path("XDG_DATA_HOME", ".local/share")
+    for share in dict.fromkeys((data, Path.home() / ".local/share")):
+        script = share / "swayshell/swayshell-run-exe.sh"
+        desktop = share / "applications" / DESKTOP_ID
+        try:
+            if not managed_file(script, SCRIPT_MARKER):
+                continue
+            # With another data home the old desktop file is left over too; never leave it without its script.
+            if share != data and os.fsencode(script.name) in existing_config(desktop) \
+                    and managed_file(desktop, DESKTOP_MARKER):
+                desktop.unlink()
+                xdg(commands(desktop)[1], env)  # Not required: a failed refresh does not undo the change.
+            script.unlink(missing_ok=True)
+        except OSError:
+            pass  # Keep foreign files, links and files that cannot be deleted; none of them blocks the change.
 
 
 def exec_argument(script):
@@ -58,7 +81,7 @@ def desktop_value(value):
     return value.replace("\\", "\\\\")
 
 
-def desktop_entry(script):
+def desktop_entry():
     return DESKTOP_MARKER + (
         'Type=Application\nName=Ejecutar con Proton\nName[en]=Run with Proton\n'
         f'Exec={open_command()} %f\nMimeType={";".join(MIME_TYPES)};\n'
@@ -75,13 +98,10 @@ def managed_file(path, marker):
 
 
 def registered():
-    for path, marker in zip(paths(), (SCRIPT_MARKER, DESKTOP_MARKER), strict=True):
-        try:
-            if managed_file(path, marker):
-                return True
-        except OSError:
-            continue
-    return False
+    try:
+        return managed_file(desktop_path(), DESKTOP_MARKER)
+    except OSError:
+        return False
 
 
 def commands(desktop):
@@ -168,8 +188,7 @@ def configure(enable, env, *, expected=None, preserve_other=False):
         opt_out = opt_out_path(env)
         if enable and preserve_other and os.path.lexists(opt_out):
             return
-        script, desktop = paths()
-        has_script = managed_file(script, SCRIPT_MARKER)
+        desktop = desktop_path()
         has_desktop = managed_file(desktop, DESKTOP_MARKER)
         associations = config_file(directory, env, "mimeapps.list", follow_symlinks=False)
         has_associations = os.path.lexists(associations)
@@ -188,24 +207,19 @@ def configure(enable, env, *, expected=None, preserve_other=False):
                                               mime_keys=tuple(mime.encode() for mime in types))
                 else:
                     updated = previous
-            entry = desktop_entry(script)
-            created = []
+            entry = desktop_entry()
+            created = False
             try:
-                write_file(script, RUN_EXE.read_bytes(), 0o755, replace=has_script)
-                if not has_script:
-                    created.append(script)
                 write_file(desktop, entry, 0o644, replace=has_desktop)
-                if not has_desktop:
-                    created.append(desktop)
+                created = not has_desktop
                 xdg(refresh, env, required=True)
                 if existing_config(associations) != previous:
                     raise OSError("Application settings changed during registration")
                 if updated != previous:
                     write_file(associations, updated, 0o600, replace=has_associations)
             except (OSError, subprocess.SubprocessError):
-                for path in reversed(created):
-                    path.unlink(missing_ok=True)
-                if desktop in created:
+                if created:
+                    desktop.unlink(missing_ok=True)
                     xdg(refresh, env)
                 raise
             opt_out.unlink(missing_ok=True)
@@ -216,10 +230,13 @@ def configure(enable, env, *, expected=None, preserve_other=False):
                 write_file(associations, updated, 0o600, replace=True)
             if has_desktop:
                 desktop.unlink()
-            if has_script:
-                script.unlink()
-            if has_desktop:
-                xdg(refresh, env, required=True)
+                try:
+                    xdg(refresh, env, required=True)
+                except (OSError, subprocess.SubprocessError):
+                    remove_legacy_files(env)  # Already unregistered: the menu cannot offer a retry.
+                    raise
+        # Last: an earlier failure may revert the new desktop file and needs the old one in place.
+        remove_legacy_files(env)
     finally:
         os.close(fd)
 
