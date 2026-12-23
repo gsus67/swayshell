@@ -20,6 +20,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   que volver a cargar antes de añadir un puerto (también para deshacer esa baja). Una regla
   local quitada puede no poderse volver a añadir desde aquí (tampoco deshaciendo la baja) si
   choca con la política o con otra regla local; la confirmación de la baja lo avisa antes.
+- **La guía del menú de inicio describe lo que muestra «Actualizar swayshell» (#261).**
+  Antes de confirmar se ven el canal, el `git fetch` de la consulta previa (se ejecuta hacia
+  una copia temporal) y, si hay una actualización aplicable, los asuntos de los cambios,
+  sin identificadores de commit, y las versiones cuando las etiquetas permiten nombrarlas.
+  Los comandos principales que actúan sobre la copia instalada aparecen después de
+  confirmar.
 - **El bootstrap ya no ignora `--release` ni las opciones de firma sobre una copia Git
   (#250).** Si `~/.local/share/swayshell-src` contiene `.git`, `--release` (o la variable
   `SWAYSHELL_RELEASE`), `--require-signature` y `--allow-unsigned` se rechazan con un
