@@ -1637,6 +1637,29 @@ class FirewallParsingTests(unittest.TestCase):
         self.assertEqual(len(ids), 2)
         self.assertEqual(len(set(ids)), 2)
 
+    def test_ids_do_not_collide_when_target_and_source_join_with_a_colon(self):
+        # "2001:db8::1" + "2" and "2001:db8::1:2" + "" would both read "2001:db8::1:2" once joined with ":".
+        status = fw.parse_ufw_status(
+            "Status: active\n\nTo                         Action      From\n"
+            "--                         ------      ----\n"
+            "2001:db8::1                ALLOW IN    2\n"
+            "2001:db8::1:2              ALLOW IN    Anywhere\n")
+        ids = [r["id"] for r in status["rules"]]
+        self.assertEqual(len(ids), 2)
+        self.assertEqual(len(set(ids)), 2)
+
+    def test_ids_carry_no_invisible_characters_from_target_or_source(self):
+        status = fw.parse_ufw_status(
+            "Status: active\n\nTo                         Action      From\n"
+            "--                         ------      ----\n"
+            "22/tcp                     ALLOW IN    \u200b10.0.0.1\n"
+            "22/tcp                     ALLOW IN    10.0.0.1\n"
+            "\u202e22/tcp                 ALLOW IN    Anywhere\n")
+        ids = [r["id"] for r in status["rules"]]
+        self.assertEqual(len(set(ids)), len(ids))
+        for rule_id in ids:
+            self.assertEqual(rule_id, fw.sanitize_text(rule_id, None))
+
     def test_an_unterminated_escape_string_marks_the_field_as_cut(self):
         status = fw.parse_ufw_status(UFW_VERBOSE_SAMPLE + (
             "22/tcp                     ALLOW IN    Anywhere                   # seen \x1b]0;lost\n"))

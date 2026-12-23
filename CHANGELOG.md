@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Cortafuegos: el identificador de una regla de `ufw` ya no colisiona ni lleva caracteres
+  invisibles (#351).** El id unía destino y origen con `:` tal cual, de modo que `2001:db8::1`
+  con origen `2` y `2001:db8::1:2` daban el mismo id, y los caracteres invisibles o secuencias
+  de escape de esos campos entraban en él. Ahora un campo con `:` (una dirección IPv6), con
+  caracteres sin limpiar o que empiece por `~` se sustituye por un resumen (digest) del original,
+  como ya se hacía con el comentario; los ids de las reglas normales (`22/tcp`, `Anywhere`) no
+  cambian. Dos pruebas cubren la colisión y los caracteres invisibles.
 - **CI: las pruebas unitarias se reparten en 3 shards en paralelo (#338, #339).** La suite
   tardaba 26-30 minutos en un solo job. Ahora `.github/workflows/unit.yml` ejecuta una matriz
   de 3 shards (`unit-shard`) con la misma imagen de Fedora, los mismos repositorios oficiales,
