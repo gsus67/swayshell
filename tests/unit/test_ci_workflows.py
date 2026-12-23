@@ -92,7 +92,7 @@ class CiPolicyTest(unittest.TestCase):
         self.assertIn('QT_LOGGING_RULES="$QT_LOGGING_RULES"', run)
 
     def test_unit_job_has_bounded_timeout(self):
-        # Sin limite propio un panel colgado retiene el runner hasta el tope de GitHub (6 h).
+        # Sin límite propio un panel colgado retiene el runner hasta el tope de GitHub (6 h).
         block = jobs((WORKFLOWS / "unit.yml").read_text(encoding="utf-8"))["unit"]
         declared = re.findall(r"(?m)^    timeout-minutes: (\d+)\s*$", block)
         self.assertEqual(len(declared), 1, "unit debe declarar timeout-minutes a nivel de job")
