@@ -91,6 +91,32 @@ BOOLEAN_LINE_RE = re.compile(r"([A-Za-z][A-Za-z0-9_]{0,127}) --> (on|off)", re.A
 SESTATUS_LINE_RE = re.compile(r"([A-Za-z][A-Za-z ]{0,62}[A-Za-z]):[ \t]+([ -~]{1,128})", re.ASCII)
 BOOLEAN_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,127}", re.ASCII)
 BOOLEAN_VALUES = ("on", "off")
+# The booleans whose `on` needs its own warning: name -> (warning key, may be saved with -P).
+# Criterion of this closed list (it only grows through a reviewed change): a boolean is delicate when
+# turning it on affects the whole system, not one service, in one of four ways: it takes away the
+# way back (`secure_mode_*`), it breaks programs the owner relies on (`deny_execmem`, `deny_ptrace`,
+# `secure_mode`), it relaxes a protection every program shares (kernel modules, executable memory,
+# the low memory range below vm.mmap_min_addr) or it relaxes the confinement of login sessions
+# (`ssh_sysadm_login`, `xdm_sysadm_login`). The booleans of one service (`httpd_*`, `samba_*`...) are
+# not listed: the page already shows what each one does.
+# Saving is refused where the boot itself would be left without a way back (no policy load, so no
+# booleans and no mode change) or without drivers (no kernel modules).
+DELICATE_BOOLEANS = {
+    "secure_mode_policyload": ("selinux.warn.policyload", False),
+    "secure_mode_insmod": ("selinux.warn.insmod", False),
+    "secure_mode": ("selinux.warn.secure_mode", True),
+    "deny_execmem": ("selinux.warn.deny_execmem", True),
+    "domain_kernel_load_modules": ("selinux.warn.kernel_modules", True),
+    "selinuxuser_execheap": ("selinux.warn.exec_heap", True),
+    "selinuxuser_execmod": ("selinux.warn.exec_memory", True),
+    "selinuxuser_execstack": ("selinux.warn.exec_memory", True),
+    "deny_ptrace": ("selinux.warn.ptrace", True),
+    "mmap_low_allowed": ("selinux.warn.mmap_low", True),
+    "ssh_sysadm_login": ("selinux.warn.ssh_sysadm_login", True),
+    "xdm_sysadm_login": ("selinux.warn.xdm_sysadm_login", True),
+}
+# The only warnings a preview may carry (the QML service accepts the same shape).
+WARNING_KEYS = frozenset(key for key, _ in DELICATE_BOOLEANS.values())
 POLICY_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", re.ASCII)
 LOCAL_TYPE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,127}", re.ASCII)
 
@@ -145,7 +171,7 @@ ERROR_KEYS = frozenset({
     "selinux.read_failed", "selinux.timeout", "selinux.output_too_large",
     "selinux.root_unsupported", "selinux.action_invalid", "selinux.unavailable",
     "selinux.boolean_invalid", "selinux.boolean_unknown", "selinux.privilege_unavailable",
-    "selinux.apply_failed", "selinux.boolean_unchanged",
+    "selinux.apply_failed", "selinux.boolean_unchanged", "selinux.boolean_session_only",
     "selinux.path_invalid", "selinux.type_invalid", "selinux.port_invalid", "selinux.home_type_refused",
     "selinux.context_failed",
     "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
@@ -415,14 +441,39 @@ def validate_boolean(name, value, known_names):
     return name, value
 
 
+def boolean_warning(name, value):
+    """The warning key of turning `name` to `value`, or "" when the change needs none."""
+    return DELICATE_BOOLEANS[name][0] if value == "on" and name in DELICATE_BOOLEANS else ""
+
+
+def session_only(name, value):
+    """Whether `name` = `value` may only last until the next boot (never `setsebool -P`)."""
+    return value == "on" and name in DELICATE_BOOLEANS and not DELICATE_BOOLEANS[name][1]
+
+
+def can_revert_boolean(name, value, previous, persistent):
+    """Whether going back from `value` to `previous` can be offered after a change of `name`.
+
+    Turning `secure_mode_policyload` on locks every boolean until the next boot, so nothing can be
+    undone in the session; and a way back that may not be saved (`session_only`) is not offered
+    after a permanent change.
+    """
+    if name == "secure_mode_policyload" and value == "on":
+        return False
+    return not (persistent and session_only(name, previous))
+
+
 def build_set_boolean(name, value, persistent, known_names, binaries):
     """The exact argv `[pkexec, setsebool, (-P,) name, value]` with detected absolute paths.
 
     Pure. `persistent` must be a real bool: `-P` is the only flag and is added only when True.
+    Saving a `session_only` value is refused (`selinux.boolean_session_only`).
     """
     if not isinstance(persistent, bool):
         raise SelinuxError("selinux.boolean_invalid")
     valid_name, valid_value = validate_boolean(name, value, known_names)
+    if persistent and session_only(valid_name, valid_value):
+        raise SelinuxError("selinux.boolean_session_only")
     tools = binaries if isinstance(binaries, dict) else {}
     pkexec, setsebool = tools.get("pkexec"), tools.get("setsebool")
     # Only the official absolute paths: a detected path that is not on these lists is refused.
@@ -797,12 +848,17 @@ def preview_boolean(name, value, scope, *, binaries=None, run=None, euid=None):
 
     For a session change that already has the requested value nothing would run:
     `selinux.boolean_unchanged`. The running value says nothing about the persistent one, so a
-    permanent change always shows its command.
+    permanent change always shows its command. A delicate change (`boolean_warning`) also carries
+    `warningKey`.
     """
     argv, previous, _ = _boolean_plan(name, value, scope, binaries, run, euid)
     if scope == "session" and previous == value:
         return {"ok": False, "messageKey": "selinux.boolean_unchanged", "previousValue": previous}
-    return {"ok": True, "messageKey": "", "command": preview_command(argv), "previousValue": previous}
+    result = {"ok": True, "messageKey": "", "command": preview_command(argv), "previousValue": previous}
+    warning = boolean_warning(name, value)
+    if warning:
+        result["warningKey"] = warning
+    return result
 
 
 def set_boolean(name, value, scope, *, binaries=None, run=None, euid=None, env=None):
@@ -825,7 +881,10 @@ def set_boolean(name, value, scope, *, binaries=None, run=None, euid=None, env=N
     failure = _step_failure(result, "selinux.apply_failed")
     if failure:
         return {"ok": False, "messageKey": failure, **outcome}
-    return {"ok": True, "messageKey": "selinux.boolean_applied", **outcome}
+    result = {"ok": True, "messageKey": "selinux.boolean_applied", **outcome}
+    if not can_revert_boolean(name, value, previous, scope == "permanent"):
+        result["canRevert"] = False
+    return result
 
 
 def _preflight():
@@ -1366,7 +1425,8 @@ def preview_alert_fix(label_rule, suggestion, *, binaries=None, run=None, euid=N
         result = preview_boolean(name, value, scope, binaries=binaries, run=run, euid=euid)
         if result["ok"]:
             previous, revert, revert_argvs = result["previousValue"], None, []
-            if previous != value:
+            # A way back that cannot work is not offered (see `can_revert_boolean`).
+            if previous != value and can_revert_boolean(name, value, previous, fields["persistent"]):
                 revert = {"action": "set-boolean", "name": name, "value": previous, "scope": scope}
                 revert_argvs = [build_set_boolean(name, previous, fields["persistent"], [name], binaries)]
             result.update(commands=[result["command"]], revert=revert,
