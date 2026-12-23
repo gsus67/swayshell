@@ -13,6 +13,27 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ventana o un servicio dejaba para justo después (devolver el foco a una fila, releer un
   dato o aplicar un cambio) se descarta si el objeto se cierra antes, en vez de fallar con
   un `TypeError`.
+- **La prueba de redes guardadas ya no falla al azar en CI (#264).** El `nmcli` falso de las
+  pruebas reescribía sus perfiles en el sitio mientras un borrado desacoplado y una lectura
+  corrían a la vez; la lectura podía fallar y el servicio quedaba en «nmcli o NetworkManager
+  no disponible». Ahora sustituye cada archivo de una vez y la prueba espera a que termine
+  el borrado. No cambia el panel.
+- **Actualizar funciona con la instalación rápida (#245).** Con un clon `--depth 1` por
+  delante del último release, el canal estable decía que el historial se había desviado.
+  Ahora consulta también la historia completa de `main` en el repositorio temporal y avisa
+  de que ya vas por delante, sin modificar el checkout. La lista de cambios deja además de
+  contar como nuevos commits anteriores a lo instalado cuando entra una rama fusionada.
+- **GPU: NVIDIA se declara en los ajustes, sin sondear al arrancar (#248).** El módulo `gpu`
+  ya no ejecuta `test -x` ni `nvidia-smi` para averiguar qué hay instalado, algo que podía
+  despertar la GPU dedicada. **Si usas las lecturas de NVIDIA, actívalas** con
+  `bin/swayshellctl apply --setting gpu nvidia true`; el ajuste `nvidia` viene desactivado.
+  Las lecturas de `gpu_busy_percent` de `/sys/class/drm` no cambian. Si `nvidia-smi` no
+  puede arrancar, no se reintenta en bucle: queda un solo aviso en el registro. Para
+  reintentar, o para reiniciar la espera tras un fallo, hay que desactivar y volver a
+  activar `nvidia`: `bin/swayshellctl apply --setting gpu nvidia false` y después
+  `bin/swayshellctl apply --setting gpu nvidia true`; se respeta el mínimo de 5 segundos
+  entre consultas. Las esperas se miden con un reloj monótono: cambiar la hora del sistema
+  ya no detiene las consultas ni adelanta ninguna.
 - **El bloqueo de pantalla ya no sondea al arrancar (#247).** El shell ejecutaba al iniciarse
   una comprobación de `systemd-run` y `unix_chkpwd`; ahora la hace en el primer bloqueo (la
   única excepción es un arranque que recupera un bloqueo pendiente, porque bloquea
