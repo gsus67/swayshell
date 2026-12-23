@@ -1893,7 +1893,6 @@ ShellRoot {
             && named(idleView, "selinuxCtxFilePath").description === ""
             && idleView.summaryFor(idleView.fileRequest)
                 .endsWith("\n" + I18n.t("selinux.ctx_access_user_home_t_over_home")));
-        idleView.fileType = "httpd_sys_content_t";
         // user_home_t is admitted there, and the confirmation warns that it can open protected files.
         idleView.fileType = "user_home_t";
         for (const home of ["/home/ana", "/home/ana/.ssh", "/home/ana/docs/.git"]) {
