@@ -178,19 +178,21 @@ main() {
     local yes=false dry_run=false source git_bin argument updating=false
     local release=${SWAYSHELL_RELEASE:-} base archive digest extra name actual
     local allow_unsigned=false require_signature=false
-    local -a installer_args=()
+    # release_only names what was asked for that only the release flow honors.
+    local -a installer_args=() release_only=()
+    [[ -z $release ]] || release_only+=(SWAYSHELL_RELEASE)
     while (( $# )); do
         argument=$1
         shift
         case $argument in
             --yes) yes=true; installer_args+=(--yes) ;;
             --dry-run) dry_run=true; installer_args+=(--dry-run) ;;
-            --allow-unsigned) allow_unsigned=true ;;
-            --require-signature) require_signature=true ;;
+            --allow-unsigned) allow_unsigned=true; release_only+=("$argument") ;;
+            --require-signature) require_signature=true; release_only+=("$argument") ;;
             --release) (( $# )) || fail 'Falta la etiqueta.' 'Missing release tag.'
-                release=$1; shift ;;
-            *) fail 'Uso: bootstrap.sh --release ETIQUETA [--yes] [--dry-run] [--require-signature] [--allow-unsigned]' \
-                'Usage: bootstrap.sh --release TAG [--yes] [--dry-run] [--require-signature] [--allow-unsigned]' ;;
+                release=$1; release_only+=("$argument"); shift ;;
+            *) fail 'Uso: bootstrap.sh [--release ETIQUETA] [--yes] [--dry-run] [--require-signature] [--allow-unsigned]' \
+                'Usage: bootstrap.sh [--release TAG] [--yes] [--dry-run] [--require-signature] [--allow-unsigned]' ;;
         esac
     done
     while [[ ${HOME:-} == */ ]]; do HOME=${HOME%/}; done
@@ -212,6 +214,10 @@ main() {
     [[ ! -L $source ]] || fail 'Destino enlazado no admitido.' 'Linked destination is unsupported.'
     if [[ -e $source/.git || -L $source/.git ]]; then updating=true; fi
     if $updating; then
+        # Updating a checkout cannot go to a release or verify it: refuse rather than ignore the request.
+        (( ! ${#release_only[@]} )) || fail \
+            "$source ya contiene una copia Git, que el bootstrap solo actualiza por avance rápido de main, sin verificar releases ni firmas. No se admite aquí: ${release_only[*]}. Vuelve a ejecutarlo sin ello para actualizar la copia; para instalar un release, mueve antes la copia a otra ruta." \
+            "$source already contains a Git checkout, which the bootstrap only updates by fast-forwarding main, without verifying releases or signatures. Not supported here: ${release_only[*]}. Run it again without that to update the checkout; to install a release, move the checkout elsewhere first."
         if ! git_bin=$(type -P git); then install_git; fi
         if [[ -n $git_bin ]]; then
             [[ $git_bin == /* ]] || git_bin=$PWD/$git_bin

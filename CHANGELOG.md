@@ -18,6 +18,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   último cambio, y no muestra estado, motivo ni sesiones ni ofrece activar. Permite volver
   a leerlo y, salvo que el programa rechace la cuenta, desactivar. Una nueva lectura
   retira la confirmación pendiente.
+- **El bootstrap ya no ignora `--release` ni las opciones de firma sobre una copia Git
+  (#250).** Si `~/.local/share/swayshell-src` contiene `.git`, `--release` (o la variable
+  `SWAYSHELL_RELEASE`), `--require-signature` y `--allow-unsigned` se rechazan con un
+  mensaje en español o inglés, sin ejecutar Git ni el instalador; antes se ignoraban y
+  `main` avanzaba. La [guía de instalación](docs/INSTALACION.md) explica cómo pasar de una
+  copia Git a un release anterior.
 - **Pantallas: posición y rotación desde el panel (parte 5, refs #214).** El panel gira cada
   pantalla y, con dos o más encendidas, la coloca a la izquierda, derecha, encima o debajo de
   las demás (`display_cli.py place` y `rotate`, que calculan las posiciones con el tamaño
