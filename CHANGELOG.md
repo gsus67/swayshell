@@ -17,7 +17,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `docs/DISENO-SELINUX-FIREWALL.md`; si ninguna existe, la pestaña indica que la herramienta
   falta. Nuevas pruebas comprueban las rutas fijas y que un programa del mismo nombre en
   `PATH` no las sustituye, y se retira la excepción de `shutil.which` de las reglas del
-  proyecto.
+  proyecto. El instalador declara además el paquete que provee `ss` (`iproute` en Fedora,
+  `iproute2` en Arch), con una prueba que fija ambos nombres.
 - **Cortafuegos: permitir todo el tráfico entrante o usar la zona `trusted` exige una
   confirmación reforzada (#289).** Poner en `Permitir` la política por defecto del tráfico
   entrante de `ufw`, o elegir la zona `trusted` de firewalld como predeterminada o para una
