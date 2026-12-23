@@ -2178,9 +2178,11 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
         watched = (*module["SIGNALS"], signal.SIGALRM)
         before = {number: signal.getsignal(number) for number in watched}
-        self.addCleanup(signal.setitimer, signal.ITIMER_REAL, 0)
         for number in watched:
             self.addCleanup(signal.signal, number, before[number])
+        # Registered after the restores: cleanups run in reverse, so the tick stops first, while
+        # SIGALRM still has the harmless handler below and not the default action (which ends us).
+        self.addCleanup(signal.setitimer, signal.ITIMER_REAL, 0)
         # A tick armed, as when a signal cut read_answer before it stopped it.
         signal.signal(signal.SIGALRM, lambda _number, _frame: None)
         signal.setitimer(signal.ITIMER_REAL, 60)
