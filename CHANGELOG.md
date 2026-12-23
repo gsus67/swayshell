@@ -31,6 +31,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   otra vez. Si la ruta no es válida solo se muestra el error del campo: la opción queda libre y
   sin nota. Si es una carpeta personal entera o algo oculto en ella, con un tipo que no es
   `user_home_t`, el campo sigue explicando el rechazo.
+- **SELinux: añadir un puerto compara rangos y las reglas de la política (#299).** Antes de
+  añadir una etiqueta de puerto hay que cargar en Contextos → Puertos las reglas locales y las
+  de la política (cada lectura pide autorización); para quitarla, las locales. Sin ellas el
+  cambio se rechaza, también desde una sugerencia de Avisos. Se considera conflicto compartir
+  un puerto con una regla local, repetir un puerto o rango de la política, o solaparse con una
+  regla suya de un tipo no genérico. Las listas se descartan tras un resultado incierto, un
+  intento en la terminal o un cambio de puerto lanzado desde Avisos, y entonces deshacer o
+  reintentar pide cargarlas de nuevo. Quitar una regla descarta solo la de la política, que hay
+  que volver a cargar antes de añadir un puerto (también para deshacer esa baja). Una regla
+  local quitada puede no poderse volver a añadir desde aquí (tampoco deshaciendo la baja) si
+  choca con la política o con otra regla local; la confirmación de la baja lo avisa antes. El
+  ayudante rechaza las listas de reglas en una solución de Avisos que no sea de un puerto.
 - **Las esperas ya no se alargan si el reloj retrocede (#268).** Los reintentos de Bluetooth,
   luz nocturna, perfiles de energía y brillo y la protección de 400 ms contra el doble clic
   al confirmar apagar, reiniciar y demás acciones de energía ya no comparan horas del

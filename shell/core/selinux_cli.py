@@ -23,18 +23,20 @@ from swayshell.selinux import (
 READERS = {"summary": read_summary, "booleans": read_booleans, "alerts": list_alerts}
 # `<action> <name> <on|off> <session|permanent>`: the change of a boolean.
 BOOLEAN_ACTIONS = {"preview-boolean": preview_boolean, "set-boolean": set_boolean}
-# action -> (function, exact number of arguments after the action).
+# action -> (function, the numbers of arguments accepted after the action).
 #   preview-apply-alert-fix / apply-alert-fix  <true|false: the alert carries a label rule> <suggestion>
+#                                              [<local rules JSON> <policy rules JSON>] (a port suggestion)
 #   preview-set-enforcing / set-enforcing      (no arguments: the only change of mode, to enforcing)
 ALERT_ACTIONS = {
-    "preview-apply-alert-fix": (preview_alert_fix, 2),
-    "apply-alert-fix": (apply_alert_fix, 2),
-    "preview-set-enforcing": (preview_set_enforcing, 0),
-    "set-enforcing": (set_enforcing, 0),
+    "preview-apply-alert-fix": (preview_alert_fix, (2, 4)),
+    "apply-alert-fix": (apply_alert_fix, (2, 4)),
+    "preview-set-enforcing": (preview_set_enforcing, (0,)),
+    "set-enforcing": (set_enforcing, (0,)),
 }
 # action -> (function, fewest arguments after the action, most arguments after the action).
 #   preview-context / set-context            <pattern> <type> [<path to relabel>]
-#   preview-port / set-port                  <tcp|udp> <port or range> <type> [<local rules JSON>]
+#   preview-port / set-port                  <tcp|udp> <port or range> <type>
+#                                            [<local rules JSON> <policy rules JSON>]
 #   preview-relabel / relabel                <path> <recursive|single>
 #   preview-remove-context / remove-context  <pattern>
 #   preview-remove-port / remove-port        <tcp|udp> <port or range> [<local rules JSON>]
@@ -44,15 +46,16 @@ ALERT_ACTIONS = {
 #   check-label                              <path>
 # The preview ones show the exact commands and run nothing with privileges; the others ask Polkit.
 # `list-local-ports` and `list-policy-ports` are the only reads that ask Polkit (the policy store is
-# root-only): `list-local-ports` rules come back as the optional JSON argument of the port actions,
-# checked by `decode_local_ports`; the ones of `list-policy-ports` are only shown. `list-file-rules`
-# (the file `file_contexts.local`) and `check-label` (`matchpathcon`) read as the user, with no
-# privilege and no preview, and never change anything.
+# root-only): their rules come back as the JSON arguments of the port actions, checked by
+# `decode_local_ports` (removing takes the local ones; adding takes both, the policy ones at least
+# those that share a port with the new one, which the interface cuts to 256). The preflight refuses a
+# change without them. `list-file-rules` (the file `file_contexts.local`) and `check-label`
+# (`matchpathcon`) read as the user, with no privilege and no preview, and never change anything.
 CONTEXT_ACTIONS = {
     "preview-context": (preview_context, 2, 3),
     "set-context": (set_context, 2, 3),
-    "preview-port": (preview_port, 3, 4),
-    "set-port": (set_port, 3, 4),
+    "preview-port": (preview_port, 3, 5),
+    "set-port": (set_port, 3, 5),
     "preview-relabel": (preview_relabel, 2, 2),
     "relabel": (relabel, 2, 2),
     "preview-remove-context": (preview_remove_context, 1, 1),
@@ -66,20 +69,27 @@ CONTEXT_ACTIONS = {
     "list-file-rules": (list_file_rules, 0, 0),
     "check-label": (check_label, 1, 1),
 }
-# The actions whose last optional argument is the JSON of the local port rules, and the position
-# (arguments after the action) from which it is that argument.
-LOCAL_PORTS_ACTIONS = {"preview-port": 3, "set-port": 3, "preview-remove-port": 2, "remove-port": 2}
+# The actions whose optional arguments are JSON of port rules: the position (arguments after the
+# action) where they start and the keyword of each one, in order.
+PORT_LISTS_ACTIONS = {
+    "preview-port": (3, ("local_ports", "policy_ports")),
+    "set-port": (3, ("local_ports", "policy_ports")),
+    "preview-remove-port": (2, ("local_ports",)),
+    "remove-port": (2, ("local_ports",)),
+    "preview-apply-alert-fix": (2, ("local_ports", "policy_ports")),
+    "apply-alert-fix": (2, ("local_ports", "policy_ports")),
+}
 # What the terminal helper may run: only the changes, never a preview or a read.
 TERMINAL_ACTIONS = ("set-boolean", "set-context", "set-port", "relabel", "remove-context", "remove-port")
 
 
-def _call_context_action(arguments, options):
-    """Run a context, port or relabel action; the optional JSON of the port actions is decoded first."""
-    function, positional = CONTEXT_ACTIONS[arguments[0]][0], list(arguments[1:])
-    keywords = dict(options)
-    if len(positional) > LOCAL_PORTS_ACTIONS.get(arguments[0], len(positional) + 1):
-        keywords["local_ports"] = decode_local_ports(positional.pop())
-    return function(*positional, **keywords)
+def _call_with_port_lists(function, arguments, options):
+    """Run a context, port, relabel or alert action; the JSON port rules are decoded first."""
+    positional, keywords = list(arguments[1:]), dict(options)
+    start, names = PORT_LISTS_ACTIONS.get(arguments[0], (len(positional), ()))
+    for name, text in zip(names, positional[start:]):
+        keywords[name] = decode_local_ports(text)
+    return function(*positional[:start], **keywords)
 
 
 def _context_arguments_fit(arguments):
@@ -102,10 +112,10 @@ def main(arguments, **options):
             result = READERS[arguments[0]](**options)
         elif len(arguments) == 4 and arguments[0] in BOOLEAN_ACTIONS:
             result = BOOLEAN_ACTIONS[arguments[0]](*arguments[1:], **options)
-        elif arguments and arguments[0] in ALERT_ACTIONS and len(arguments) - 1 == ALERT_ACTIONS[arguments[0]][1]:
-            result = ALERT_ACTIONS[arguments[0]][0](*arguments[1:], **options)
+        elif arguments and arguments[0] in ALERT_ACTIONS and len(arguments) - 1 in ALERT_ACTIONS[arguments[0]][1]:
+            result = _call_with_port_lists(ALERT_ACTIONS[arguments[0]][0], arguments, options)
         elif _context_arguments_fit(arguments):
-            result = _call_context_action(arguments, options)
+            result = _call_with_port_lists(CONTEXT_ACTIONS[arguments[0]][0], arguments, options)
         else:
             return {"ok": False, "messageKey": "selinux.action_invalid"}
         if isinstance(result, dict) and result.get("ok") is False:

@@ -44,6 +44,9 @@ Item {
             && (selinux.applying || selinux.actionApplying || selinux.terminalRunning))
         || Boolean(contexts && (contexts.applying || contexts.terminalRunning || contexts.terminalStarting))
     readonly property var outcome: currentOutcome()
+    // A change of ports is compared with the rules of the ports, which only the contexts page reads.
+    readonly property bool revertNeedsPorts: Boolean(contexts) && contexts.needsPorts(outcome.revert)
+    readonly property bool retryNeedsPorts: Boolean(contexts) && contexts.needsPorts(outcome.retry)
 
     readonly property var steps: {
         const pending = pendingConfirmation;
@@ -262,15 +265,17 @@ Item {
             retry: failed ? again : null, terminal: selinux.canRetryInTerminal ? again : null});
     }
 
-    // Removing a rule of a port needs the local rules, which only the contexts page reads.
-    function needsPorts(request: var): bool {
-        return Boolean(request) && request.action === "remove-port" && !(contexts && contexts.portsLoaded);
+    // The rules that a fix of a port is compared with, or null (not a port, or not loaded).
+    function fixRules(alertId: int, index: int): var {
+        const fix = selinux.fixRequest(alertId, index);
+        return fix && contexts && fix.fields.operation === "port" ? contexts.rulesFor(Alerts.requestOf(fix.fields))
+            : null;
     }
 
     function canFollow(request: var): bool {
         if (!request || !selinux || confirming || busy)
             return false;
-        return request.action === "set-boolean" || (Boolean(contexts) && !needsPorts(request));
+        return request.action === "set-boolean" || (Boolean(contexts) && !contexts.needsPorts(request));
     }
 
     // The control of this page that has the keyboard focus (by its object name), or "".
@@ -385,7 +390,7 @@ Item {
             previewOwner = "";
         } else if (pending.kind === "fix") {
             previewOwner = "fix";
-            selinux.requestFixPreview(pending.alertId, pending.index);
+            selinux.requestFixPreview(pending.alertId, pending.index, fixRules(pending.alertId, pending.index));
         } else if (pending.kind === "follow") {
             previewOwner = pending.via;
             if (pending.via === "boolean")
@@ -597,8 +602,8 @@ Item {
                 }
                 Note {
                     objectName: "selinuxAlertsPortsNote"
-                    visible: view.needsPorts(view.outcome.revert) || view.needsPorts(view.outcome.retry)
-                    text: view.needsPorts(view.outcome.revert) ? I18n.t("selinux.ctx_revert_ports_note")
+                    visible: view.revertNeedsPorts || view.retryNeedsPorts
+                    text: view.revertNeedsPorts ? I18n.t("selinux.ctx_revert_ports_note")
                         : I18n.t("selinux.ctx_retry_ports_note")
                 }
                 Flow {
