@@ -185,11 +185,18 @@ ShellRoot {
         property string message: ""
         property string lockReason: ""
         property int refreshes: 0
+        // Like the service: Suspend is checked once (the tool's presence, never asked again) and
+        // Hibernate each time the button is pressed: asking again leaves its answer pending
+        // (unchecked) until `answer()` settles both.
         property bool checked: false
-        // Like the service: asking again leaves the answer pending (unchecked) until `checked` is set.
+        property bool suspendChecked: false
         function refreshHibernate() { refreshes++; checked = false; }
+        function answer() { checked = true; suspendChecked = true; }
         function can(action) { return action !== "hibernate" && action !== "suspend"; }
-        function offered(action) { return !checked && ["hibernate", "suspend"].includes(action) || can(action); }
+        function offered(action) {
+            if (action === "suspend") return !suspendChecked || can(action);
+            return !checked && action === "hibernate" || can(action);
+        }
         function needsConfirmation(action) { return action !== "lock"; }
         function arm(action) { armedAction = action; }
         function cancel() { armedAction = ""; }
@@ -281,11 +288,18 @@ ShellRoot {
         property string message: ""
         property string lockReason: ""
         property int refreshes: 0
+        // Like the service: Suspend is checked once (the tool's presence, never asked again) and
+        // Hibernate each time the button is pressed: asking again leaves its answer pending
+        // (unchecked) until `answer()` settles both.
         property bool checked: false
-        // Like the service: asking again leaves the answer pending (unchecked) until `checked` is set.
+        property bool suspendChecked: false
         function refreshHibernate() { refreshes++; checked = false; }
+        function answer() { checked = true; suspendChecked = true; }
         function can(action) { return action !== "hibernate" && action !== "suspend"; }
-        function offered(action) { return !checked && ["hibernate", "suspend"].includes(action) || can(action); }
+        function offered(action) {
+            if (action === "suspend") return !suspendChecked || can(action);
+            return !checked && action === "hibernate" || can(action);
+        }
         function needsConfirmation(action) { return action !== "lock"; }
         function arm(action) { armedAction = action; }
         function cancel() { armedAction = ""; }
@@ -353,7 +367,7 @@ ShellRoot {
                     const highlighted = powerList.currentIndex;
                     const hibernate = entry("hibernate");
                     root.check(highlighted >= 0, "The keyboard highlights an action");
-                    power.checked = true;
+                    power.answer();
                     // The check ends with the menu open: the same items stay (and the highlight), two hide.
                     root.check(!entry("suspend").visible && !hibernate.visible, "Unavailable sleep actions hidden once checked");
                     root.check(entry("hibernate") === hibernate && powerList.count === 6, "The open menu keeps its items");
@@ -363,10 +377,12 @@ ShellRoot {
                     root.check(!loader.item.energyMenu.visible, "Escape closes power menu");
                     keys.keyClick(Qt.Key_Return);
                     root.check(power.refreshes === before + 2, "Each opening checks hibernation again");
-                    root.check(entry("suspend").visible && entry("hibernate").visible && !entry("hibernate").enabled,
-                        "Asking again counts as unchecked: listed and dimmed until the answer");
-                    power.checked = true;
-                    root.check(!entry("suspend").visible && !entry("hibernate").visible, "Hidden again by the new answer");
+                    // Only Hibernate is asked again; Suspend was settled by the first answer and stays hidden.
+                    root.check(!entry("suspend").visible, "Suspend is not asked again once its check concluded");
+                    root.check(entry("hibernate").visible && !entry("hibernate").enabled,
+                        "Asking again counts Hibernate as unchecked: listed and dimmed until the answer");
+                    power.answer();
+                    root.check(!entry("suspend").visible && !entry("hibernate").visible, "Hibernate hidden again by the new answer");
                     keys.keyClick(Qt.Key_Escape);
                     root.check(!loader.item.energyMenu.visible, "Escape closes power menu again");
                     root.check(panel.categories.some(c => c.id === "update"), "Update category retained");

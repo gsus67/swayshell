@@ -38,8 +38,9 @@ Item {
         return action !== "hibernate" || !hibernateProbe.done || hibernateProbe.allowed;
     }
     // Called when a panel or menu that lists the actions opens: nothing is checked or read before.
-    // Each call asks again: until the new answer arrives the action counts as unchecked, so a "no"
-    // from an earlier check does not hide it while the menu is open (the answer then settles it).
+    // Each call asks CanHibernate again: until the new answer arrives hibernation counts as
+    // unchecked, so a "no" from an earlier check does not hide it while the menu is open (the
+    // answer then settles it). Suspend is not asked again: it depends on systemctl, probed once.
     function refreshHibernate(): void {
         systemctl.check(); busctl.check();
         const answered = hibernateProbe.done;

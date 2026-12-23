@@ -191,8 +191,9 @@ plegadas en «Más opciones» y pie con avatar y energía. Reutiliza el mismo
 catálogo, buscador, lanzador, submenús y confirmaciones.
 Las categorías conservan Actualizar y Sistema, incluido el acceso a las acciones
 de seguridad. Suspender e Hibernar aparecen en el desplegable mientras no se
-han comprobado (la comprobación se hace cada vez que se pulsa el botón de
-energía, y salen atenuadas mientras dura) y desaparecen solo si esa comprobación
+han comprobado (Hibernar se consulta cada vez que se pulsa el botón de energía y
+sale atenuada mientras dura; la presencia de `systemctl`, de la que depende
+Suspender, se comprueba una sola vez) y desaparecen solo si esa comprobación
 concluye que el servicio no las permite; si falla o agota el tiempo, cuentan como
 no disponibles. Un clic derecho en una aplicación (también en búsqueda o Todas las
 aplicaciones) permite anclarla o desanclarla. Las recomendaciones priorizan las
@@ -884,8 +885,9 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   llega la respuesta, y solo desaparecen si concluye que no están disponibles (un
   fallo o un tiempo agotado de la consulta cuenta como no disponible). Esa
   comprobación se hace cada vez que se pulsa el botón de energía (también en
-  Primeros pasos, porque es una acción del usuario) y, mientras dura, la acción
-  vuelve a contar como sin comprobar aunque una consulta anterior dijera que no.
+  Primeros pasos, porque es una acción del usuario) y, mientras dura, Hibernar
+  vuelve a contar como sin comprobar aunque una consulta anterior dijera que no;
+  Suspender no se vuelve a comprobar, porque `systemctl` se busca una sola vez.
   El desplegable conserva sus seis elementos: la respuesta solo muestra u oculta
   esas dos, sin recrear el menú abierto ni perder la selección del teclado. El
   servicio no consulta `CanHibernate` al arrancar: solo al abrir el panel de

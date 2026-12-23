@@ -446,8 +446,10 @@ energía de los diseños Eleven y Crystal no muestra Suspender ni Hibernar cuand
 no están disponibles. Ese desplegable consulta `CanHibernate` cada vez que se
 pulsa su botón, también en Primeros pasos, porque es una acción del usuario (si
 ya consultó, la primera apertura del menú no repite la consulta). Mientras no se
-ha comprobado, y mientras dura cada nueva consulta aunque una anterior dijera
-que no, Suspender e Hibernar aparecen en él atenuadas; desaparecen solo si la
+ha comprobado, Suspender e Hibernar aparecen en él atenuadas; Hibernar vuelve a
+atenuarse mientras dura cada nueva consulta aunque una anterior dijera que no,
+mientras que Suspender depende de la presencia de `systemctl`, que se comprueba
+una sola vez y no se repite al volver a pulsar el botón. Desaparecen solo si la
 comprobación concluye que no están disponibles (un fallo o un tiempo agotado
 cuenta como no disponible). La respuesta solo muestra u oculta esas dos filas,
 sin recrear el menú abierto ni perder la selección del teclado.
