@@ -2318,7 +2318,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 patch("sys.stdin.isatty", return_value=True),
                 patch("readline.insert_text"),
                 patch("readline.set_startup_hook"),
-                patch("subprocess.Popen", side_effect=lambda *_a, steps=iter(waits): Mock(wait=Mock(return_value=next(steps)))),
+                patch("subprocess.Popen", side_effect=self.waits_returning(waits)),
                 patch("builtins.input", return_value=typed),
                 patch("sys.stdout", new_callable=io.StringIO),
             ):
@@ -2382,6 +2382,152 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             finally:
                 for each, handler in saved.items():
                     signal.signal(each, handler)
+
+    @staticmethod
+    def waits_returning(statuses):
+        """A Popen stand-in: each process it starts ends at once with the next of `statuses`."""
+        remaining = iter(statuses)
+        return lambda *_arguments: Mock(wait=Mock(return_value=next(remaining)))
+
+    def run_the_terminal_prompt(self, module, scope, suggestion, typed, popen, **patched):
+        """main() on the stand-ins of the user, the terminal and sudo; (code, what it printed)."""
+        with (
+            patch.dict(scope, {"answered": False, **patched}),
+            patch("os.geteuid", return_value=1000),
+            patch("os.path.samefile", return_value=True),
+            patch("sys.stdin.isatty", return_value=True),
+            patch("readline.insert_text"),
+            patch("readline.set_startup_hook"),
+            patch("subprocess.Popen", side_effect=popen),
+            patch("builtins.input", return_value=typed),
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+        ):
+            try:
+                return module["main"](["en", suggestion]), output.getvalue()
+            except KeyboardInterrupt:
+                self.fail("a stop must come out as an exit code")
+
+    def test_terminal_prompt_a_stop_after_the_last_command_ended_well_keeps_the_success(self):
+        """A close that lands after the last sudo has ended with 0, wherever the stop is raised
+        (leaving the restore of the handlers, or back in the loop of the commands), is still a
+        finished installation: 0, no message of an interruption."""
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        scope = module["run_sudo"].__globals__
+        original_restore, original_run = scope["restore_stops"], scope["run_sudo"]
+        install = "sudo dnf install setroubleshoot-server"
+        both = "sudo dnf install firewalld && sudo systemctl enable --now firewalld"
+
+        # (suggestion, where the stop lands, sudo processes that ended (the password counts) when
+        # it does, code)
+        for suggestion, place, count, code in (
+            (install, "restore", 2, 0),
+            (install, "after_run", 2, 0),
+            (both, "restore", 3, 0),
+            (both, "after_run", 3, 0),
+            # Not after the last command: the next one must not run, and the first did start.
+            (both, "restore", 2, 130),
+            (both, "after_run", 2, 130),
+        ):
+            ended = []
+            raised = []
+
+            def stop(place_now, place=place, count=count, ended=ended, raised=raised):
+                if place_now == place and len(ended) == count and not raised:
+                    raised.append(True)
+                    raise KeyboardInterrupt
+
+            def restore(previous, stop=stop):
+                original_restore(previous)  # in run_sudo, after the wait: the last thing it does
+                stop("restore")
+
+            def run(*arguments, stop=stop, **keywords):
+                result = original_run(*arguments, **keywords)
+                stop("after_run")
+                return result
+
+            def start(*_arguments, ended=ended):
+                return Mock(wait=Mock(side_effect=lambda: ended.append(True) or 0))
+
+            with self.subTest(suggestion=suggestion, place=place, count=count):
+                result, printed = self.run_the_terminal_prompt(
+                    module, scope, suggestion, suggestion, start,
+                    restore_stops=restore, run_sudo=run)
+                self.assertTrue(raised, "the stop must have landed")
+                self.assertEqual(result, code)
+                self.assertEqual("Interrupted." in printed, code == 130)
+
+    def test_terminal_prompt_a_stop_while_sudo_cannot_start_is_a_cancellation(self):
+        """Popen failing after a stop had been noted: nothing ran, so it is what the window
+        answers (125), not an "exec failed" (1). A plain failure stays 1."""
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        scope = module["run_sudo"].__globals__
+        install = "sudo dnf install setroubleshoot-server"
+        both = "sudo dnf install firewalld && sudo systemctl enable --now firewalld"
+
+        def raising(_number, _frame):
+            raise KeyboardInterrupt
+
+        saved = {each: signal.getsignal(each) for each in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+
+        def failing(number):
+            def start(*_arguments):
+                if number is not None:
+                    os.kill(os.getpid(), number)  # noted while sudo is being started
+                raise PermissionError
+            return start
+
+        def starts(*steps):
+            """Each step is a process that ends with 0, or a signal (or None) and a failure."""
+            queue = iter(steps)
+
+            def popen(*_arguments):
+                step = next(queue)
+                if step == "ok":
+                    return Mock(wait=Mock(return_value=0))
+                return failing(step[0])()
+            return popen
+
+        # (suggestion, steps of the Popen calls, code, window, message)
+        try:
+            for suggestion, steps, code, window, message in (
+                # At the password: the user closed the window, nothing ran.
+                (install, [(signal.SIGHUP,)], 125, True, "Cancelled."),
+                (install, [(signal.SIGTERM,)], 125, True, "Cancelled."),
+                (install, [(signal.SIGINT,)], 125, False, "Cancelled."),
+                # At the first command: still nothing ran.
+                (install, ["ok", (signal.SIGHUP,)], 125, True, "Cancelled."),
+                # At the second one the first did run.
+                (both, ["ok", "ok", (signal.SIGHUP,)], 130, True, "Interrupted."),
+                (both, ["ok", "ok", (signal.SIGINT,)], 130, False, "Interrupted."),
+                # Without a stop it is a failure of the launch.
+                (install, [(None,)], 1, False, "Could not run"),
+            ):
+                for each in saved:
+                    signal.signal(each, raising)
+                with self.subTest(suggestion=suggestion, steps=steps):
+                    result, printed = self.run_the_terminal_prompt(
+                        module, scope, suggestion, suggestion, starts(*steps))
+                    self.assertEqual(result, code)
+                    self.assertIn(message, printed)
+                    for each in saved:
+                        self.assertIs(signal.getsignal(each), raising)
+        finally:
+            for each, handler in saved.items():
+                signal.signal(each, handler)
+
+    def test_terminal_prompt_main_answers_the_window_again_on_every_run(self):
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        scope = module["main"].__globals__
+        seen = []
+
+        def deciding(_arguments):
+            seen.append(scope["answered"])
+            return 0
+
+        with patch.dict(scope, {"answered": True, "decide": deciding}):
+            self.assertEqual(module["main"]([]), 0)
+            self.assertEqual(module["main"]([]), 0)
+        self.assertEqual(seen, [False, False])
 
     def close_the_window_on_the_prompt(self, cases):
         """The real program on a real pty, closed as a terminal window closes it. No sudo runs: a

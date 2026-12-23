@@ -154,10 +154,18 @@ def restore_stops(previous):
         del previous[number]
 
 
-def run_sudo(*arguments):
+class NotRun(Exception):
+    """sudo could not be started and a stop had been noted meanwhile: nothing ran, and that stop
+    is the answer (not an "exec failed")."""
+
+
+def run_sudo(*arguments, final=False):
     """(status, interrupted) of sudo, which is always waited for and never killed: it gets the
     Ctrl+C itself, and killing it could cut a package transaction (or is refused). A stop that
-    lands while it is being started is noted and counted once it exists."""
+    lands while it is being started is noted and counted once it exists. `final` is the last of
+    the confirmed commands: as soon as it has ended well the code is settled as 0, so that no
+    stop from then on, wherever it lands, can turn a finished installation into an interruption."""
+    global decided
     deferred = []
     process = None
     previous = defer_stops(deferred)
@@ -166,7 +174,15 @@ def run_sudo(*arguments):
         while True:
             try:
                 if process is None:
-                    process = subprocess.Popen(["/usr/bin/sudo", *arguments])  # noqa: S603 - fixed argv confirmed on the terminal
+                    try:
+                        process = subprocess.Popen(["/usr/bin/sudo", *arguments])  # noqa: S603 - fixed argv confirmed on the terminal
+                    except OSError:
+                        restore_stops(previous)  # nothing can be noted from here on
+                        if not deferred:
+                            raise
+                        if any(number in WINDOW_CLOSED for number in deferred):
+                            close_answered()  # the first signal of the window, as its handler would
+                        raise NotRun from None
                 restore_stops(previous)
                 if deferred:
                     interrupted = True
@@ -174,6 +190,8 @@ def run_sudo(*arguments):
                         close_answered()  # the first signal of the window, as its handler would
                     deferred.clear()
                 status = process.wait()
+                if final and status == 0:
+                    decided = 0  # a stop landing before this line only waits again: same status
                 break
             except KeyboardInterrupt:
                 interrupted = True
@@ -191,7 +209,12 @@ def run_sudo(*arguments):
 def run_confirmed(commands):
     """The exit code of the confirmed commands, run in order until one fails or is interrupted."""
     for position, command in enumerate(commands):
-        status, interrupted = run_sudo("--", *command)
+        try:
+            status, interrupted = run_sudo("--", *command, final=position == len(commands) - 1)
+        except NotRun:
+            if position:
+                raise KeyboardInterrupt from None  # the commands before it did run
+            raise
         # With a pty of its own, sudo passes Ctrl+C only to the command: then just the status tells.
         interrupted = interrupted or status in STOPPED
         if interrupted and (status or position < len(commands) - 1):
@@ -241,12 +264,16 @@ def choose(suggestion):
             code = confirm(suggestion)
             if code is not None:
                 return code
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, NotRun):
             return cancel()  # wherever it lands up to here, nothing has run
         started = True
         try:
             return run_confirmed(commands)
+        except NotRun:
+            return cancel()  # a stop while the first command was being started: nothing ran
         except KeyboardInterrupt:
+            if decided is not None:
+                return decided  # the last command had already ended well: the stop came too late
             say("startmenu.terminal_interrupted")
             return INTERRUPTED
     except OSError:
@@ -265,9 +292,10 @@ def decide(arguments):
 
 
 def main(arguments):
-    global started, decided
+    global started, decided, answered
     started = False
     decided = None
+    answered = False  # a new run answers the window again
     try:
         try:
             return decide(arguments)

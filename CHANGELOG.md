@@ -24,17 +24,26 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   señal que llegue fuera de los pasos protegidos de `main` (al salir del contexto de idioma, al
   escribir un mensaje) sale como código en vez de matar el programa con `SIGINT`: el que ya
   estaba decidido (una instalación terminada sigue siendo un 0, no pasa a 130) o, si aún no lo
-  estaba, 130 si ya había empezado algún comando y 125 si no. Una parada que llega mientras se
+  estaba, 130 si ya había empezado algún comando y 125 si no. El código 0 queda decidido en el
+  mismo instante en que `sudo` devuelve el estado 0 del último comando, así que una señal que
+  llegue después, en cualquier punto (al restituir los manejadores, en el bucle de comandos o
+  al salir), ya no lo convierte en 130. Una parada que llega mientras se
   lanza `sudo` (dentro de `Popen`) se anota y se cuenta cuando el proceso ya existe, en vez de
-  dejarlo sin esperar. El manejador del cierre solo toca una bandera simple y no
-  espera ningún cerrojo, y el hilo auxiliar termina si la tubería se cierra. Diez pruebas nuevas:
+  dejarlo sin esperar; si además `Popen` falla, se cuenta como la parada que fue (125 si no se
+  había ejecutado nada, 130 si ya se había ejecutado algún comando) y no como «no se pudo
+  ejecutar». Cada llamada a `main` vuelve a responder a la ventana (reinicia la bandera de
+  «respondida»). El manejador del cierre solo toca una bandera simple y no
+  espera ningún cerrojo, y el hilo auxiliar termina si la tubería se cierra. Trece pruebas nuevas:
   tres fuerzan cada orden de las señales (retenidas, dirigidas a otro hilo, sin pausa durante la
   salida con el emisor fuera del grupo de la ventana), una comprueba qué es una terminal colgada,
   una cierra la ventana cuando solo la terminal lo dice y manda otro cierre mientras se escribe
   el aviso, otra comprueba que esa confirmación cuenta como respuesta, otra provoca la primera
   señal en los huecos de `main` (y comprueba que el código decidido se conserva), otra manda la
   parada durante `Popen`, una vigila que el manejador no dependa de `Event`, `Condition` ni
-  `Semaphore` con un cerrojo tomado y otra comprueba el fin de la tubería.
+  `Semaphore` con un cerrojo tomado, otra comprueba el fin de la tubería, otra fuerza la señal
+  después de que el último `sudo` termine con 0 (y comprueba que tras el primero de dos sigue
+  siendo 130), otra hace fallar `Popen` tras una parada anotada y la última comprueba que `main`
+  reinicia la bandera de «respondida».
 - **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si
   faltaba la primera vez, abría por su cuenta una terminal para instalarlo (en Fedora, desde
   un repositorio de terceros). Ahora solo se ofrece cuando lo pides: desde el instalador
