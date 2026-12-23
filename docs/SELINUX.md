@@ -546,10 +546,10 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
 
 - Plazos del lado de QML: 160 s por regla y 300 s por reetiquetado (los de `semanage` y
   `restorecon` del backend), más 30 s de margen (incluidos los 20 s que puede tardar el
-  auxiliar tras vencer el plazo: 5 s para recoger al cliente cortado, hasta 10 s para parar la
-  unidad y 5 s para recoger esa orden); una acción de dos pasos suma los dos
-  (190, 330 y 490 s) y la carga de puertos espera 105 s. Si vence el plazo, el resultado es
-  parcial: el cambio pudo aplicarse y se ofrece reintentarlo.
+  auxiliar tras vencer el plazo: 5 s para recoger al cliente cortado, hasta 10 s para
+  parar la unidad y 5 s para recoger esa orden); una acción de dos pasos suma los dos
+  (190, 330 y 490 s) y la carga de puertos espera 105 s. Si vence el plazo, el
+  resultado es parcial: el cambio pudo aplicarse y se ofrece reintentarlo.
 - Un resultado parcial (`partial`) muestra su aviso y, según lo que devuelva el puente,
   «Intentarlo de nuevo» (`retry`) o «Reetiquetar de nuevo» (`relabelRetry`: la regla ya
   está y falta el reetiquetado). Ninguno ejecuta nada: arman la confirmación y piden otra

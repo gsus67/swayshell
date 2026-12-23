@@ -55,6 +55,9 @@ Scope {
     // The message an unconfirmed change keeps until the user asks for something else.
     property string uncertainKey: ""
     property bool rereadPending: false
+    // Nothing runs and no re-read of an unconfirmed change is waiting: a new request may start
+    // without taking that re-read (and its warning) away.
+    readonly property bool settled: !busy && !rereadPending
     readonly property bool terminalRunning: terminal.running
 
     // Exact preview of the pending confirmation (see requestPreview).
@@ -132,11 +135,14 @@ Scope {
             return false;
         busy = true;
         loading = args[0] === "status" || args[0] === "status-auth";
-        messageKey = "";
-        messageIsError = false;
+        // Listing connections or logs asks nothing new about the change: its warning stays.
+        const activity = args[0] === "connections" || args[0] === "logs";
+        if (!activity)
+            uncertainKey = "";
+        messageKey = uncertainKey;
+        messageIsError = uncertainKey !== "";
         detail = "";
         timedOut = false;
-        uncertainKey = "";
         rereadPending = false;
         pendingRequest = args;
         resetActivity("");
@@ -156,7 +162,7 @@ Scope {
     }
 
     function refreshActivity(tab: int): void {
-        if (tab === 2 || tab === 3)
+        if ((tab === 2 || tab === 3) && settled)
             run([tab === 2 ? "connections" : "logs"], false);
     }
 

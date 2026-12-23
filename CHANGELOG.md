@@ -27,7 +27,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   espera ahora al auxiliar lo que este puede tardar tras su plazo (recoger al cliente cortado,
   parar la unidad y recoger esa orden: 14 s en el cortafuegos y 20 s en SELinux), para que
   llegue a pedir la parada, y el inicio automático avisa de fallo, no de resultado incierto,
-  cuando falla antes de lanzar nada.
+  cuando falla antes de lanzar nada. Abrir la pestaña de conexiones o de registros mientras
+  se resuelve un cambio ya no cancela la relectura ni borra el aviso: esas listas esperan a
+  que termine y no lo quitan.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

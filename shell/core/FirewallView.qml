@@ -18,7 +18,7 @@ Item {
     }
 
     function loadActivity(): void {
-        if (activityPending && firewall && !firewall.busy) {
+        if (activityPending && firewall && firewall.settled) {
             activityPending = false;
             firewall.refreshActivity(currentTab);
         }
@@ -26,7 +26,7 @@ Item {
 
     Connections {
         target: view.firewall
-        function onBusyChanged(): void { Qt.callLater(view.loadActivity); }
+        function onSettledChanged(): void { Qt.callLater(view.loadActivity); }
     }
     property bool editorOpen: false
     property bool advancedOpen: false

@@ -8,18 +8,23 @@ replaced, so the tests leave nothing in it.
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
+from tests.unit.probe_process import run_in_group  # noqa: E402
 
 import security  # noqa: E402
 from swayshell import firewall as fw  # noqa: E402
@@ -505,6 +510,95 @@ class UiDeadlineTests(unittest.TestCase):
         selinux = (ROOT / "docs/SELINUX.md").read_text(encoding="utf-8")
         self.assertIn("hasta %d segundos de margen" % (self.FIREWALL_STOP_MS // 1000), firewall)
         self.assertIn("incluidos los %d s que puede tardar" % (self.SELINUX_STOP_MS // 1000), selinux)
+
+    def test_the_documented_firewall_bases_are_the_ones_of_the_code(self):
+        # The base each request waits for, before the margin: 160 s and 75 s, never the sums.
+        found = re.search(r'deadline\.interval = args\.includes\("--permanent"\) \? (\d+) : privileged \? (\d+) : ',
+                          self.read("FirewallService.qml"))
+        permanent, privileged = (int(value) - self.FIREWALL_STOP_MS for value in found.groups())
+        firewall = " ".join((ROOT / "docs/FIREWALL.md").read_text(encoding="utf-8").split())
+        self.assertIn("la UI reserva hasta %d segundos para la operación compuesta y sus lecturas, y %d para"
+                      % (permanent // 1000, privileged // 1000), firewall)
+        self.assertIn("%d y %d segundos en la interfaz" % ((permanent + self.FIREWALL_STOP_MS) // 1000,
+                                                          (privileged + self.FIREWALL_STOP_MS) // 1000), firewall)
+
+
+STUB_HELPER = '''import json, os, sys
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "calls.log"), "a") as log:
+    log.write(sys.argv[1] + "\\n")
+if sys.argv[1] == "add-port":
+    sys.stdout.write("not json")
+    sys.exit(1)
+print(json.dumps({"ok": True}))
+'''
+
+HARNESS = '''import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    FirewallService { id: service }
+    FirewallView { id: view; firewall: service; width: 500; height: 400 }
+    Timer {
+        id: driver
+        property int ticks: 0
+        property bool started: false
+        interval: 30; repeat: true; running: true
+        onTriggered: {
+            ticks++;
+            try {
+                if (!started) {
+                    started = true;
+                    // The change ends without an answer; the person opens the activity tab meanwhile.
+                    if (!service.run(["add-port", "80", "tcp"], true)) throw new Error("run");
+                    view.currentTab = 2;
+                    return;
+                }
+                if (ticks > 300) throw new Error("timeout");
+                if (!service.settled || view.activityPending) return;
+                if (service.uncertainKey !== "firewall.change_uncertain" || !service.messageIsError
+                        || service.messageKey !== "firewall.change_uncertain")
+                    throw new Error("the warning was lost: " + service.messageKey + " / " + service.uncertainKey);
+                console.log("FIREWALL_REREAD_OK");
+            } catch (error) { console.log("FIREWALL_TEST_FAILED", error); }
+            Qt.quit();
+        }
+    }
+}
+'''
+
+
+class UncertainChangeWithActivityTabTests(unittest.TestCase):
+    """A change that nobody confirmed is read again and keeps its warning, whatever tab is open."""
+
+    @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
+    def test_opening_the_activity_tab_during_a_change_does_not_take_the_reread_away(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            shell = base / "shell"
+            core = shell / "core"
+            core.mkdir(parents=True)
+            for name in ("i18n", "themes"):
+                (base / name).symlink_to(ROOT / name)
+            for name in ("ui", "icons"):
+                (shell / name).symlink_to(ROOT / "shell" / name)
+            for entry in (ROOT / "shell/core").iterdir():
+                if entry.name != "firewall_cli.py":
+                    (core / entry.name).symlink_to(entry)
+            (core / "firewall_cli.py").write_text(STUB_HELPER, encoding="utf-8")
+            (shell / "shell.qml").write_text(HARNESS, encoding="utf-8")
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "HOME": directory, "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory,
+                   "XDG_DATA_HOME": directory}
+            result = run_in_group([shutil.which("quickshell"), "-p", str(shell), "--no-color"],
+                                  env=env, timeout=30)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn("FIREWALL_REREAD_OK", output)
+            self.assertNotIn("FIREWALL_TEST_FAILED", output)
+            # The change, the re-read of its state and only then the activity the person asked for.
+            calls = (core / "calls.log").read_text(encoding="utf-8").split()
+            self.assertEqual(calls, ["add-port", "status", "connections"])
 
 
 if __name__ == "__main__":

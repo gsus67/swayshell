@@ -1311,6 +1311,8 @@ ShellRoot {
         property bool canOpenTerminal: false
         property bool loading: false
         property bool busy: false
+        // The real service is settled when it is idle and has no pending re-read.
+        readonly property bool settled: !busy
         property string messageKey: ""
         property bool messageIsError: false
         property string detail: ""
