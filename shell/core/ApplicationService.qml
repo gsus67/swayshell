@@ -10,7 +10,6 @@ Scope {
     property bool preferencesEnabled: false
     property var preferences: ({pinned: [], recent: []})
     property var preferenceQueue: []
-    property var duePreferences: []
     property var launchingEntry: null
     property var launchingOrigin: null
     readonly property var pinnedIds: preferences.pinned ?? []
@@ -21,11 +20,17 @@ Scope {
     onPreferencesEnabledChanged: if (preferencesEnabled) preference("list", "")
 
     function preference(action: string, id: string): void {
-        if (preferenceRunner.running) {
-            preferenceQueue = preferenceQueue.concat([{action, id}]);
+        preferenceQueue = preferenceQueue.concat([{action, id}]);
+        runNextPreference();
+    }
+
+    // The head stays queued until it runs, so a request that arrives in between cannot overtake it.
+    function runNextPreference(): void {
+        if (preferenceRunner.running || !preferenceQueue.length)
             return;
-        }
-        preferenceRunner.arguments = [action, ...(id ? [id] : [])];
+        const next = preferenceQueue[0];
+        preferenceQueue = preferenceQueue.slice(1);
+        preferenceRunner.arguments = [next.action, ...(next.id ? [next.id] : [])];
         preferenceRunner.running = true;
     }
 
@@ -43,11 +48,7 @@ Scope {
     Timer {
         id: preferenceLater
         interval: 0
-        onTriggered: {
-            const due = apps.duePreferences;
-            apps.duePreferences = [];
-            for (const item of due) apps.preference(item.action, item.id);
-        }
+        onTriggered: apps.runNextPreference()
     }
 
     ScriptProcess {
@@ -69,12 +70,9 @@ Scope {
                 apps.launchResultPending = false;
                 apps.launchFinished(true, apps.launchingOrigin);
             }
-            if (apps.preferenceQueue.length) {
-                const next = apps.preferenceQueue[0];
-                apps.preferenceQueue = apps.preferenceQueue.slice(1);
-                apps.duePreferences = apps.duePreferences.concat([next]);
+            // Deferred: the process has fully finished by then and can start again.
+            if (apps.preferenceQueue.length)
                 preferenceLater.start();
-            }
         }
     }
     property bool loading: true
