@@ -2,7 +2,6 @@ import ast
 import contextlib
 import io
 import json
-import importlib.util
 import os
 import re
 from pathlib import Path
@@ -23,6 +22,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell import firewall as fw
 from swayshell.i18n import t, using_language
+from tests.unit.firewall_cli_loader import load_firewall_cli
 from tests.unit.probe_process import run_in_group
 from tests.unit.ufw_guard import forbid_host_ufw_reads
 
@@ -173,9 +173,7 @@ unused
 
 class FirewallBridgeTests(unittest.TestCase):
     def test_privileged_bridge_does_not_dispatch(self):
-        spec = importlib.util.spec_from_file_location("firewall_cli", ROOT / "shell/core/firewall_cli.py")
-        cli = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cli)
+        cli = load_firewall_cli()
         with patch.object(cli.os, "geteuid", return_value=0), patch.object(cli, "perform_action") as action, patch.object(cli, "read_status") as status:
             self.assertEqual(cli.main(["set-enabled", "on"]), {
                 "ok": False, "messageKey": "firewall.root_unsupported",
@@ -185,9 +183,7 @@ class FirewallBridgeTests(unittest.TestCase):
             status.assert_not_called()
 
     def test_the_terminal_listing_says_that_the_list_is_incomplete(self):
-        spec = importlib.util.spec_from_file_location("firewall_cli", ROOT / "shell/core/firewall_cli.py")
-        cli = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cli)
+        cli = load_firewall_cli()
         result = {"ok": True, "rulesLoaded": True, "rules": [
             {"kind": "rule", "target": "something else", "removable": False, "unrecognized": True},
         ], "permanentRules": [
@@ -210,9 +206,7 @@ class FirewallBridgeTests(unittest.TestCase):
                 self.assertNotIn("in-both", output.getvalue())
 
     def test_the_terminal_listing_marks_cut_entries(self):
-        spec = importlib.util.spec_from_file_location("firewall_cli", ROOT / "shell/core/firewall_cli.py")
-        cli = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cli)
+        cli = load_firewall_cli()
         result = {"ok": True, "rulesLoaded": True, "rules": [
             {"kind": "source", "target": "aaa\u2026", "removable": False, "truncated": True},
         ]}
@@ -226,9 +220,7 @@ class FirewallBridgeTests(unittest.TestCase):
         self.assertIn(texts["firewall.rules_incomplete_terminal"], output.getvalue())
 
     def test_the_terminal_listing_shows_the_comment_without_hidden_characters(self):
-        spec = importlib.util.spec_from_file_location("firewall_cli", ROOT / "shell/core/firewall_cli.py")
-        cli = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cli)
+        cli = load_firewall_cli()
         hidden = "\u202e\u2028\u200b\u2066\ufeff\x1b"
         result = {"ok": True, "rulesLoaded": True, "rules": [
             {"kind": "port", "target": "22" + hidden + "/tcp", "action": "allow", "direction": "in",
@@ -268,9 +260,7 @@ class FirewallTerminalCliTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        spec = importlib.util.spec_from_file_location("firewall_terminal_cli", ROOT / "shell/core/firewall_cli.py")
-        cls.cli = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cls.cli)
+        cls.cli = load_firewall_cli("firewall_terminal_cli")
 
     def run_terminal(self, arguments, result=None, *, tty=True, euid=1000, backend="none"):
         """Return (exit code, printed lines, the mocked `main`)."""
@@ -767,9 +757,7 @@ class FirewallActivityTests(unittest.TestCase):
         self.assertEqual(result["connectionsMessageKey"], "firewall.connections_denied")
 
     def test_cli_read_commands_do_not_dispatch_actions_or_status(self):
-        spec = importlib.util.spec_from_file_location("firewall_activity_cli", ROOT / "shell/core/firewall_cli.py")
-        cli = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cli)
+        cli = load_firewall_cli("firewall_activity_cli")
         with patch.object(cli.os, "geteuid", return_value=1000), patch.object(cli, "read_activity", return_value={"ok": True}) as read, patch.object(cli, "perform_action") as action, patch.object(cli, "read_status") as status:
             for kind in ("connections", "logs"):
                 self.assertEqual(cli.main([kind]), {"ok": True})
@@ -783,9 +771,7 @@ class FirewallActivityTests(unittest.TestCase):
             read.assert_not_called()
 
     def test_cli_activity_errors_replace_snapshot(self):
-        spec = importlib.util.spec_from_file_location("firewall_activity_cli_errors", ROOT / "shell/core/firewall_cli.py")
-        cli = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cli)
+        cli = load_firewall_cli("firewall_activity_cli_errors")
         for kind in ("connections", "logs"):
             for error in (fw.FirewallError("firewall.read_failed"), RuntimeError("broken")):
                 with self.subTest(kind=kind, error=type(error).__name__), patch.object(cli.os, "geteuid", return_value=1000), patch.object(cli, "read_activity", side_effect=error):
@@ -2240,20 +2226,12 @@ class FirewallBootStateTests(unittest.TestCase):
                 self.assertEqual(result["backend"], "ufw")
                 self.assertEqual(sorted(reads), sorted([conf, default]))
 
-    @staticmethod
-    def load_firewall_cli():
-        """A fresh copy of the terminal firewall script, loaded from its path."""
-        spec = importlib.util.spec_from_file_location("firewall_cli", ROOT / "shell/core/firewall_cli.py")
-        cli = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cli)
-        return cli
-
     def terminal_lines(self, answer):
         """What the terminal activation prints, in Spanish, for a backend answer.
 
         The backend is the one the answer names, detected once here as in the real run.
         """
-        cli = self.load_firewall_cli()
+        cli = load_firewall_cli()
         detected = answer.get("backend", "none")
         with patch.object(cli.sys.stdin, "isatty", return_value=True), \
                 patch.object(cli.os, "geteuid", return_value=1000), \
@@ -2269,7 +2247,7 @@ class FirewallBootStateTests(unittest.TestCase):
 
     def test_terminal_refuses_what_the_detected_backend_does_not_take(self):
         # The check uses the detected backend: ufw has no zones, so a zone action is refused.
-        cli = self.load_firewall_cli()
+        cli = load_firewall_cli()
         for backend, action, code in (("ufw", ["set-zone", "public"], 2), ("firewalld", ["set-enabled", "on"], 0)):
             with self.subTest(backend=backend, action=action), \
                     patch.object(cli.sys.stdin, "isatty", return_value=True), \

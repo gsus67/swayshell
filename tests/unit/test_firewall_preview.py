@@ -4,7 +4,6 @@ Nothing is executed, no privilege is used and nothing touches a live bus: a
 capturing runner stands in for pkexec and gdbus.
 """
 
-import importlib.util
 import json
 from pathlib import Path
 import shlex
@@ -20,6 +19,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell import firewall as fw
 from swayshell import firewalld_dbus as dbus
+from tests.unit.firewall_cli_loader import load_firewall_cli
 
 PKEXEC = "/usr/bin/pkexec"
 UFW = "/usr/sbin/ufw"
@@ -391,9 +391,7 @@ class FirewalldActivationPreviewTests(unittest.TestCase):
 class PreviewCliTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        spec = importlib.util.spec_from_file_location("firewall_cli_preview", ROOT / "shell/core/firewall_cli.py")
-        cls.cli = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cls.cli)
+        cls.cli = load_firewall_cli("firewall_cli_preview")
 
     def run_cli(self, arguments):
         with patch.object(self.cli.os, "geteuid", return_value=1000), \
