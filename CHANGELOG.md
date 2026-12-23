@@ -9,6 +9,19 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Se instala solo el RPM que se verificó (#381).** `dnf5` volvía a abrir por ruta, tras
+  pedir la contraseña, el RPM que el programa había comprobado en un directorio del usuario,
+  y `localpkg_gpgcheck` está apagado por defecto: un archivo cambiado en ese intervalo se
+  instalaba sin comprobar. El RPM de ChatGPT se instala ahora con
+  `--setopt=localpkg_gpgcheck=True`, de modo que `dnf5` comprueba la firma del archivo que
+  abre. El de umu-launcher se copia como root a un directorio temporal propiedad de root, se
+  comprueba allí su SHA-256 y solo entonces lo abre `dnf5`; si no coincide, no se instala. El
+  script que corre como root no se fía de nada que controle el usuario: abre el origen sin
+  seguir enlaces simbólicos, exige un archivo regular de hasta 10 MiB (una FIFO o un
+  dispositivo no lo bloquean ni llenan el disco), crea el directorio en `/var/tmp` sin mirar
+  `TMPDIR` y le da a `dnf5` un entorno limpio.
+  Las pruebas comprueban el parámetro de `dnf5` y ejecutan la copia y la comprobación con un
+  archivo válido y otro sustituido.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del

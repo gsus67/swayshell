@@ -1027,8 +1027,10 @@ npm, el terminal muestra el comando completo y pregunta antes de ejecutarlo.
   trae `digests OK`, sin `signatures OK`), no instala. Que pase no garantiza el
   origen: en un RPM firmado no se comprueba qué clave concreta lo firmó; revisa
   lo que muestra el terminal antes de confirmar. Instala con `dnf5
-  --no-plugins`. La descarga se elimina al terminar. La opción aparece en
-  sistemas y arquitecturas compatibles. [ChatGPT para
+  --no-plugins --setopt=localpkg_gpgcheck=True`, de modo que `dnf5` vuelva a
+  comprobar la firma del archivo que abre tras pedir la contraseña. La
+  descarga se elimina al terminar. La opción aparece en sistemas y
+  arquitecturas compatibles. [ChatGPT para
   Linux](https://learn.chatgpt.com/docs/linux/linux-app)
 - OpenCode usa npm con el prefijo de usuario `~/.local` (`opencode-ai`), incluye
   las dependencias opcionales de cada plataforma y omite los scripts de
@@ -1255,7 +1257,13 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   Si faltan `umu-launcher`, el selector `fzf` o las herramientas de miniaturas,
   el terminal muestra el comando de instalación y pide confirmación. Elige un
   archivo, revisa el comando y confirma para ejecutarlo con `umu-run` y
-  GE-Proton.
+  GE-Proton. Si `umu-launcher` se instala desde su RPM, el SHA-256 se comprueba
+  de nuevo como root antes de instalar: un script mínimo (`python3 -I`) abre el
+  archivo sin seguir enlaces simbólicos, rechaza lo que no sea un archivo
+  regular (una tubería FIFO, un dispositivo) o pase de 10 MiB, lo copia a un
+  directorio nuevo de `/var/tmp` propiedad de root (ignora `TMPDIR`), vuelve a
+  comprobar allí la huella y solo entonces lo abre `dnf5`, con un entorno
+  limpio. Si no coincide, no se instala.
 - **Sistema → Predeterminadas → Abrir .exe y .msi con Proton por defecto**
   permite cambiar explícitamente las asociaciones. La instalación y el
   actualizador registran automáticamente el manejador en las aplicaciones del

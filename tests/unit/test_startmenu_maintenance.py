@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import hashlib
 import io
 import json
@@ -1698,7 +1699,9 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                             if args[1] == "-qip":
                                 return Mock(returncode=0, stdout="Name : ChatGPT\x1b\n")
                             return Mock(returncode=0, stdout=f"/proc/self/fd/{fd}: digests signatures OK\n", stderr="")
-                        self.assertEqual(args[:-1], ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", "install"])
+                        # dnf5 reopens the file by path after sudo: it must check the signature itself.
+                        self.assertEqual(args[:-1], ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins",
+                                                     "--setopt=localpkg_gpgcheck=True", "install"])
                         self.assertEqual(Path(args[-1]), rpm)
                         return Mock(returncode=install_code)
 
@@ -1804,6 +1807,82 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         for _, kwargs in rpm_calls:
             self.assertEqual(kwargs["env"]["LC_ALL"], "C")
         confirm.assert_called_once()
+
+    def test_umu_rpm_is_copied_and_hashed_by_root_before_dnf_reads_it(self):
+        install = self.helper["install_umu_rpm"]
+        version = install.__globals__["UMU_VERSION"]
+        payload = b"umu rpm"
+        digest = hashlib.sha256(payload).hexdigest()
+        real_run = subprocess.run
+        results = []
+
+        @contextmanager
+        def asset(filename, expected):
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / filename
+                path.write_bytes(payload)
+                with path.open("rb") as package:
+                    yield package, os.fstat(package.fileno()), 0
+
+        def run(args, **kwargs):
+            if args[0] == "/usr/bin/rpm":
+                return Mock(returncode=0, stdout=f"umu-launcher\n{version}\n1.fc43\nx86_64\n")
+            return real_run(args, timeout=kwargs.pop("timeout", 15), **kwargs)
+
+        def confirm(args, *_args, **_kwargs):
+            self.assertEqual(args[:5], ["/usr/bin/sudo", "--", "/usr/bin/python3", "-I", "-c"])
+            script, source, expected, mismatch, *command = args[5:]
+            self.assertEqual((command[0], expected), ("/usr/bin/dnf5", digest))
+            self.assertEqual(command[-1], "--")
+            # dnf5 gets a copy checked by root, never the path in the user's directory.
+            self.assertNotIn(source, command)
+            record = Path(source).parent / "record"
+            fake = [sys.executable, "-c", "import sys; open(sys.argv[1], 'w').write(sys.argv[2])", str(record)]
+            target = Path(source).parent / "target"
+
+            def put(content):
+                Path(source).unlink(missing_ok=True)
+                Path(source).write_bytes(content)
+
+            def link():
+                Path(source).unlink(missing_ok=True)
+                target.write_bytes(payload)
+                Path(source).symlink_to(target)
+
+            def pipe():
+                Path(source).unlink(missing_ok=True)
+                os.mkfifo(source)
+
+            # Each case is the file in the user's directory after the check: the same bytes, a replaced
+            # package, a link to the right bytes, a FIFO that would block root and a file past the limit.
+            for prepare, status in ((lambda: put(payload), 0), (lambda: put(b"replaced package"), 1), (link, 1),
+                                    (pipe, 1), (lambda: put(payload + bytes(10485760)), 1)):
+                prepare()
+                record.unlink(missing_ok=True)
+                # TMPDIR points at the user's directory: root must not use it.
+                result = real_run([sys.executable, "-I", "-c", script, source, expected, mismatch, *fake],
+                                  capture_output=True, text=True, check=False, timeout=15,
+                                  env={**os.environ, "TMPDIR": str(Path(source).parent)})
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual(record.exists(), not status)
+                if status:
+                    self.assertIn(mismatch, result.stderr)
+                else:
+                    copy = Path(record.read_text())
+                    self.assertNotEqual(copy, Path(source))
+                    self.assertNotIn(Path(source).parent, copy.parents)
+                    self.assertFalse(copy.exists())
+            results.append(args)
+            return 0
+
+        with patch.dict(install.__globals__, {
+            "os_release": lambda: {"VERSION_ID": "43"}, "available": lambda _: True,
+            "dnf_install_context": lambda: ("/usr/bin/dnf5", ["fedora"]), "verified_umu_asset": asset,
+            "confirm_command": confirm, "UMU_RPM_SHA256": {("43", "x86_64"): digest},
+        }), patch("os.uname", return_value=SimpleNamespace(machine="x86_64")), \
+                patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()):
+            self.assertEqual(install(), 0)
+        self.assertEqual(len(results), 1)
 
     def test_rpm_query_uses_the_open_file_and_rejects_a_replacement_before_install(self):
         install = self.helper["install_chatgpt_rpm"]

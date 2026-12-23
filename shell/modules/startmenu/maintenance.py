@@ -823,6 +823,37 @@ def verified_umu_asset(filename, digest):
             yield package, verified, 0
 
 
+# Runs as root: argv is the RPM path, the expected SHA-256, the mismatch message and the install command
+# (the verified private copy is appended to it). The path is in a directory the user controls, so nothing
+# from there is trusted: it is opened without following a link, must be a regular file of bounded size
+# (a FIFO or a device would block it or fill the disk) and is copied into a directory that root creates in
+# a fixed place (TMPDIR is ignored). The SHA-256 is checked on those bytes and dnf5 gets a clean environment.
+UMU_RPM_INSTALL_SCRIPT = """import hashlib, os, stat, subprocess, sys, tempfile
+source, digest, mismatch, *command = sys.argv[1:]
+limit = 10485760
+data = None
+try:
+    descriptor = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(descriptor, "rb") as original:
+        if stat.S_ISREG(os.fstat(original.fileno()).st_mode):
+            data = original.read(limit + 1)
+except OSError:
+    pass
+if data is None or len(data) > limit or hashlib.sha256(data).hexdigest() != digest:
+    sys.exit(mismatch)
+environment = {"PATH": "/usr/bin:/usr/sbin",
+               **{key: value for key, value in os.environ.items() if key in ("LANG", "LANGUAGE", "LC_ALL")}}
+with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="swayshell-umu-") as directory:
+    copy = os.path.join(directory, "umu.rpm")
+    with open(os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400), "wb") as private:
+        private.write(data)
+    with open(copy, "rb") as private:
+        if hashlib.file_digest(private, "sha256").hexdigest() != digest:
+            sys.exit(mismatch)
+    sys.exit(subprocess.run([*command, copy], env=environment, check=False).returncode)
+"""
+
+
 def install_umu_rpm():
     fedora = os_release().get("VERSION_ID", "")
     arch = os.uname().machine
@@ -850,8 +881,11 @@ def install_umu_rpm():
             print(t("startmenu.umu_rpm_metadata_mismatch"))
             return 1
 
-        args = [SUDO, "--", DNF5, *DNF_OPTIONS, f"--repo={','.join(repos)}", "--exclude=kernel,kernel-*",
-                "--assumeyes", "install", "--", str(path)]
+        # dnf5 reopens the package by path after sudo: as root, copy it into a private directory and
+        # check the SHA-256 there, so that only the verified bytes are installed.
+        args = [SUDO, "--", "/usr/bin/python3", "-I", "-c", UMU_RPM_INSTALL_SCRIPT, str(path), digest,
+                t("startmenu.umu_digest_mismatch"), DNF5, *DNF_OPTIONS, f"--repo={','.join(repos)}",
+                "--exclude=kernel,kernel-*", "--assumeyes", "install", "--"]
 
         def recheck():
             if component_available("umu") or dnf_install_context() != context:
@@ -2652,7 +2686,8 @@ def install_chatgpt_rpm(args, target):
                 print(t("startmenu.maintenance_exec_failed"))
                 return 1
             return subprocess.run(  # noqa: S603 - confirmed RPM in private directory
-                [SUDO, "--", DNF5, *DNF_OPTIONS, "install", str(path)], check=False,
+                [SUDO, "--", DNF5, *DNF_OPTIONS, "--setopt=localpkg_gpgcheck=True", "install", str(path)],
+                check=False,
             ).returncode
 
 
