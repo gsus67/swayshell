@@ -74,7 +74,11 @@ juegos y herramientas) y muestra una sola fila por aplicación:
   segundos), las aplicaciones que se reconocen por su acceso directo y no constan
   como instaladas aparecen como **Desconocido**, tanto en su página como en la
   búsqueda, sin ofrecer instalarlas, y el pie avisa del fallo. Vale también para
-  **Battle.net** y para el paso de la máquina Windows de **Primeros pasos**. Las
+  **Battle.net** y para el paso de la máquina Windows de **Primeros pasos**, salvo
+  si la comprobación del sistema vio retirado el acceso directo de la máquina:
+  entonces esa fila de Herramientas y su paso de la guía no quedan en
+  **Desconocido** (la lista aún podría traer el acceso directo ya retirado) y
+  ofrecen volver a crearla. Las
   entradas sin acceso directo que comprobar (como las herramientas de IA de
   terminal, que tienen su propia comprobación, o las que no declaran ninguno)
   conservan su estado: ofrecen **Instalar** si no están instaladas y **Abrir**
@@ -787,6 +791,12 @@ Cuando hay algo que quitar, el mismo submenú ofrece además **Detener** y
 acceso a `/dev/kvm`, las filas de crear y reparar explican el motivo. En la
 búsqueda, una instalación cortada o con los datos conservados vuelve a ofrecer
 instalar, que continúa donde quedó.
+
+Si la lista de aplicaciones no se puede leer, esa fila sigue la regla general
+(**Desconocido**, sin ofrecer instalar), con una excepción: si la comprobación
+del sistema vio retirado el acceso directo de la máquina, la fila y su paso de
+**Primeros pasos** no esperan a la lista, ignoran el acceso directo retirado que
+ésta aún pueda traer y ofrecen volver a crearla.
 
 Las acciones `windows-vm`, `open-windows-vm`, `stop-windows-vm`,
 `repair-windows-vm` y `remove-windows-vm` de
