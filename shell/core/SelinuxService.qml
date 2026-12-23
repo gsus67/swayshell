@@ -561,9 +561,9 @@ Scope {
                     if (parsed.ok && parsed.messageKey === appliedKey && lastRequest !== null) {
                         applyOk = true;
                         applyMessageKey = appliedKey;
+                        const canRevert = validValue(parsed.previousValue) && parsed.canRevert !== false;
                         applied = {name: lastRequest.name, value: lastRequest.value, scope: lastRequest.scope,
-                            previousValue: validValue(parsed.previousValue) && parsed.canRevert !== false
-                                ? parsed.previousValue : ""};
+                            previousValue: canRevert ? parsed.previousValue : ""};
                     } else {
                         failApply(parsed.ok ? "selinux.apply_failed" : errorKey(parsed.messageKey));
                     }

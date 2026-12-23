@@ -3619,8 +3619,9 @@ class DelicateBooleanTests(unittest.TestCase):
         service = (ROOT / "shell/core/SelinuxService.qml").read_text()
         self.assertIn("parsed.canRevert !== false", service)
         # The bridge JSON documented for the page names both keys, and not that the way back is always offered.
-        docs = (ROOT / "docs/SELINUX.md").read_text()
-        self.assertIn("`warningKey` (solo en\n`preview-boolean` y `preview-apply-alert-fix`", docs)
+        # The line breaks of the paragraphs are not part of what is compared.
+        docs = " ".join((ROOT / "docs/SELINUX.md").read_text().split())
+        self.assertIn("`warningKey` (solo en `preview-boolean` y `preview-apply-alert-fix`", docs)
         self.assertIn("`canRevert` aparece únicamente como `false` en `set-boolean` (y en `apply-alert-fix`,", docs)
         self.assertIn("La página de avisos no lee `canRevert`:", docs)
         self.assertIn("omite «Revertir» porque `preview-apply-alert-fix` ya devuelve `revert: null`", docs)

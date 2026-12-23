@@ -115,13 +115,14 @@ QML no admite la vista previa si su clave no es exactamente la que corresponde a
 al valor pedidos (`warningByBoolean`, la misma tabla que `DELICATE_BOOLEANS`): ni la clave de
 otro aviso, ni la ausencia de la clave cuando el booleano la exige, ni una clave al poner `off`
 o en un booleano no delicado. Lo mismo vale para la vista previa de una sugerencia de
-alerta. Para los dos sin `-P` (`session_only`), `build_set_boolean` rechaza el cambio permanente con
-`selinux.boolean_session_only`, así que no llega a `set-boolean` ni a la terminal: guardados,
-el arranque siguiente quedaría sin poder cargar política (ni cambiar booleanos o el modo) o
-sin cargar módulos del núcleo. `preview-apply-alert-fix` tampoco ofrece como reversión de un
-cambio permanente el regreso a uno de esos valores, ni ninguna reversión tras activar
-`secure_mode_policyload` (bloquea los booleanos hasta reiniciar); `set-boolean` marca
-esos casos con `canRevert: false` y la página de booleanos no ofrece «Revertir».
+alerta. Para los dos sin `-P` (`session_only`), `build_set_boolean` rechaza el cambio
+permanente con `selinux.boolean_session_only`, así que no llega a `set-boolean` ni a la
+terminal: guardados, el arranque siguiente quedaría sin poder cargar política (ni cambiar
+booleanos o el modo) o sin cargar módulos del núcleo. `preview-apply-alert-fix` tampoco
+ofrece como reversión de un cambio permanente el regreso a uno de esos valores, ni ninguna
+reversión tras activar `secure_mode_policyload` (bloquea los booleanos hasta reiniciar);
+`set-boolean` marca esos casos con `canRevert: false` y la página de booleanos no ofrece
+«Revertir».
 
 Acciones del puente (`selinux_cli.py`), con lista blanca estricta de acción y número de
 argumentos (cualquier otra cosa da `selinux.action_invalid`; con UID 0, `selinux.root_unsupported`):
@@ -253,17 +254,17 @@ prueba por separado.
   `selinux.root_unsupported`, `selinux.action_invalid`, `selinux.unavailable`,
   `selinux.boolean_invalid`, `selinux.boolean_unknown`, `selinux.privilege_unavailable`,
   `selinux.apply_failed`, `selinux.boolean_unchanged`, `selinux.boolean_session_only`, las
-  de contextos y puertos (`selinux.path_invalid`, `selinux.type_invalid`, `selinux.port_invalid`,
-  `selinux.home_type_refused`, `selinux.context_failed`, `selinux.relabel_failed`,
-  `selinux.port_failed`, `selinux.path_symlink`), las de las alertas y el modo
-  (`selinux.alerts_missing`, `selinux.alerts_unreadable`, `selinux.alert_not_applicable`,
-  `selinux.enforcing_unchanged`, `selinux.mode_failed`) y las siete
-  `selinux.preflight.*` (las 32 del `ERROR_KEYS` del backend; una prueba compara ambas
-  listas); cualquier otra (desconocida, de un texto que
-  no es un error, o que no es una cadena) se muestra como `selinux.read_failed`. La
-  misma lista la aplica el puente (`error_key()` en `lib/swayshell/selinux.py`, usada por `selinux_cli.py`) antes de imprimir el JSON.
-  Tras un tiempo agotado el servicio mata el proceso auxiliar, descarta cualquier
-  respuesta tardía y no admite otra lectura hasta que el proceso termina; si el
+  de contextos y puertos (`selinux.path_invalid`, `selinux.type_invalid`,
+  `selinux.port_invalid`, `selinux.home_type_refused`, `selinux.context_failed`,
+  `selinux.relabel_failed`, `selinux.port_failed`, `selinux.path_symlink`), las de las
+  alertas y el modo (`selinux.alerts_missing`, `selinux.alerts_unreadable`,
+  `selinux.alert_not_applicable`, `selinux.enforcing_unchanged`, `selinux.mode_failed`) y
+  las siete `selinux.preflight.*` (las 32 del `ERROR_KEYS` del backend; una prueba compara
+  ambas listas); cualquier otra (desconocida, de un texto que no es un error, o que no es
+  una cadena) se muestra como `selinux.read_failed`. La misma lista la aplica el puente
+  (`error_key()` en `lib/swayshell/selinux.py`, usada por `selinux_cli.py`) antes de
+  imprimir el JSON. Tras un tiempo agotado el servicio mata el proceso auxiliar, descarta
+  cualquier respuesta tardía y no admite otra lectura hasta que el proceso termina; si el
   intérprete no puede arrancar, la lectura acaba como `selinux.read_failed`.
 - `shell/core/SelinuxSummaryView.qml` muestra el estado en una tarjeta: **Enforcing**
   (borde verde), **Permissive** (borde amarillo y la pastilla «Solo registro») y
