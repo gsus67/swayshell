@@ -234,6 +234,107 @@ class ShellSourceTests(unittest.TestCase):
             with self.subTest(control=name):
                 self.assertRegex(source, r"HoverHandler \{[^}]*\bcursorShape:\s*Qt\.PointingHandCursor\b")
 
+    def test_unavailable_buttons_are_dimmed_by_the_button_itself(self):
+        # #366: IconButton dims what is unavailable; no instance repeats the same opacity binding.
+        redundant = re.compile(
+            r"opacity:\s*interactive\s*(?:\|\|\s*highlighted\s*)?\?\s*1\s*:\s*(?:Core\.)?Theme\.disabledControlOpacity\b")
+        own = strip_qml_comments((ROOT / "shell/ui/IconButton.qml").read_text(encoding="utf-8"))
+        # The choice already selected stays full by itself: only checkable and checked, never
+        # `highlighted` (a focused Confirm that cannot be used is highlighted and must stay dim).
+        self.assertRegex(own, r"opacity:\s*staticDisplay\s*\|\|\s*interactive\s*\|\|\s*\(checkable\s*&&\s*checked\)"
+                              r"\s*\?\s*1\s*:\s*Theme\.disabledControlOpacity")
+        for path in sorted((ROOT / "shell").rglob("*.qml")):
+            source = strip_qml_comments(path.read_text(encoding="utf-8"))
+            # ElevenQuickTile is a Button of its own, not an IconButton.
+            if path.name in {"IconButton.qml", "ElevenQuickTile.qml"}:
+                continue
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                self.assertIsNone(redundant.search(source))
+
+    def test_no_icon_button_sets_an_opacity_that_hides_that_it_is_unavailable(self):
+        # #366: an instance's own opacity replaces the button's. One that repeats the dimming
+        # (audio, battery), one that dims a single case (power) or one that stays full while the
+        # button is not usable (bar layout chips) leaves a dead button looking alive.
+        def icon_buttons(source):
+            # The text of each `IconButton { ... }` without what its nested blocks hold.
+            for start in re.finditer(r"\bIconButton\s*\{", source):
+                depth, index, top = 1, start.end(), []
+                while depth and index < len(source):
+                    char = source[index]
+                    if char in "\"'":  # a brace inside a string does not count
+                        end = index + 1
+                        while end < len(source) and source[end] != char:
+                            end += 2 if source[end] == "\\" else 1
+                        if depth == 1:
+                            top.append(source[index:end + 1])
+                        index = end + 1
+                        continue
+                    depth += (char == "{") - (char == "}")
+                    if depth == 1 and char != "}":
+                        top.append(char)
+                    index += 1
+                yield "".join(top)
+
+        def property_value(block, name):
+            found = re.search(r"(?:^|;)\s*" + name + r":([^\n;]*(?:\n\s+[?:|&][^\n;]*)*)", block, re.M)
+            return " ".join(found.group(1).split()) if found else None
+
+        # What may keep an opacity of its own, and why.
+        allowed = {
+            # An absent workspace is only less prominent: it is always usable (no `interactive`).
+            "shell/modules/workspaces/Widget.qml": 1,
+            # Not usable yet is as dim as any unavailable button; a module that is not active is less prominent.
+            "shell/modules/startmenu/BarLayoutEditor.qml": 1,
+            # Busy keeps `interactive` true to answer with the notice, so the button cannot dim it.
+            "shell/ui/WifiJoinForm.qml": 1,
+        }
+        redundant = re.compile(r"^(.+?)\s*\?\s*1\s*:\s*(?:Core\.)?Theme\.disabledControlOpacity$")
+        seen = {}
+        for path in sorted((ROOT / "shell").rglob("*.qml")):
+            name = str(path.relative_to(ROOT))
+            for block in icon_buttons(strip_qml_comments(path.read_text(encoding="utf-8"))):
+                opacity = property_value(block, "opacity")
+                if opacity is None:
+                    continue
+                seen[name] = seen.get(name, 0) + 1
+                interactive = property_value(block, "interactive")
+                with self.subTest(path=name, opacity=opacity):
+                    self.assertIn(name, allowed)
+                    if interactive is not None and "||" not in interactive:
+                        # Repeating a condition `interactive` already holds adds nothing.
+                        found = redundant.match(opacity)
+                        self.assertTrue(found is None or found.group(1) not in
+                                        [part.strip() for part in interactive.split("&&")])
+        self.assertEqual(seen, allowed)
+        editor = strip_qml_comments((ROOT / "shell/modules/startmenu/BarLayoutEditor.qml").read_text(encoding="utf-8"))
+        self.assertRegex(editor, r'opacity:\s*!editor\.ready\s*\?\s*Theme\.disabledControlOpacity')
+
+    def test_selected_choices_declare_themselves_checked_so_they_stay_full(self):
+        # #366: the option chosen is not usable only because it is the current one, and must not dim.
+        groups = {
+            "shell/core/FirewallView.qml": [r"id: policyButton\b", r"highlighted: view\.currentTab === index",
+                r"highlighted: view\.firewall && view\.firewall\.zone === modelData",
+                r"currentInterface\.zone === modelData\)", r"highlighted: view\.firewall\.ruleZone === modelData"],
+            "shell/modules/network/Panel.qml": [r"highlighted: panel\.dnsMode === modelData\.mode"],
+            "shell/ui/Ipv4Form.qml": [r'highlighted: form\.method === "auto"', r'highlighted: form\.method === "manual"'],
+            "shell/ui/SecurityPage.qml": [r"highlighted: root\.selectedSession === modelData"],
+            "shell/modules/settings/Panel.qml": [r"highlighted: page\.current === minutes"],
+            "shell/modules/battery/Panel.qml": [r"highlighted: profile\?\.active === true"],
+            "shell/core/SelinuxContextsView.qml": [r"highlighted: view\.tab === modelData",
+                r"highlighted: choices\.current === modelData\.value"],
+        }
+        for name, markers in groups.items():
+            source = strip_qml_comments((ROOT / name).read_text(encoding="utf-8"))
+            for marker in markers:
+                with self.subTest(file=name, group=marker):
+                    self.assertRegex(source, marker + r"(?:[^\n]*\n){0,10}?[^\n]*\bcheckable: true\n"
+                                                     r"(?:[^\n]*\n){0,3}?[^\n]*\bchecked: highlighted\b")
+
+    def test_risk_acknowledgement_shows_an_empty_or_ticked_box(self):
+        source = strip_qml_comments((ROOT / "shell/core/FirewallView.qml").read_text(encoding="utf-8"))
+        block = re.search(r"id: riskAcknowledge\b.*?\n            \}", source, re.S).group(0)
+        self.assertRegex(block, r'icon:\s*Icons\.glyph\(view\.riskAcknowledged \? "checkbox-on" : "checkbox-off"\)')
+
     def test_thumbnails_use_the_shared_icon_slot_and_keep_the_glyph_fallback(self):
         source = (ROOT / "shell/ui/ListRow.qml").read_text(encoding="utf-8")
         self.assertIn("anchors.centerIn: leadingGlyph", source)
@@ -660,6 +761,62 @@ ShellRoot {
             self.assertEqual(light_flat["barColor"], "#4df8fafc")
             self.assertEqual(light_gotas["barColor"], "#99f8fafc")
             self.assertEqual((light_black["barColor"], light_black["defaultInk"]), ("#4d000000", "#ffffff"))
+
+    def test_unavailable_buttons_look_unavailable_but_labels_do_not(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "shell"
+            root.mkdir()
+            (root.parent / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            for name in ("core", "ui", "modules"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            (root / "shell.qml").write_text('''
+import QtQuick
+import Quickshell
+import qs.core
+import qs.ui
+ShellRoot {
+    IconButton { id: ready; label: "Ready" }
+    IconButton { id: waiting; label: "Waiting"; interactive: false }
+    IconButton { id: info; label: "13:45"; interactive: false; staticDisplay: true }
+    IconButton { id: chosen; label: "Chosen"; interactive: false; opacity: 1 }
+    IconButton { id: picked; label: "Picked"; interactive: false; checkable: true; checked: true; highlighted: true }
+    IconButton { id: other; label: "Other"; interactive: false; checkable: true; checked: false }
+    IconButton { id: focused; label: "Confirm"; interactive: false; highlighted: true }
+    Timer {
+        interval: 100; running: true
+        onTriggered: {
+            const first = [ready.opacity, waiting.opacity, info.opacity, chosen.opacity,
+                picked.opacity, other.opacity, focused.opacity];
+            waiting.interactive = true;
+            ready.interactive = false;
+            picked.checked = false;
+            other.checked = true;
+            console.log("RESULT " + JSON.stringify([first, Theme.disabledControlOpacity, waiting.opacity, ready.opacity,
+                picked.opacity, other.opacity]));
+            Qt.quit();
+        }
+    }
+}
+''', encoding="utf-8")
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = run_in_group(
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
+                timeout=15,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertNotIn("WARN", output)
+            payload = next(line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line)
+            first, dimmed, now_ready, now_waiting, now_picked, now_other = json.loads(payload)
+            # Ready, unavailable, a label, an instance of its own, then the selected choice (full only
+            # for being selected), another choice, and a highlighted button that is only focused.
+            self.assertEqual(first, [1, dimmed, 1, 1, 1, dimmed, dimmed])
+            self.assertLess(dimmed, 1)
+            self.assertEqual((now_ready, now_waiting), (1, dimmed))
+            self.assertEqual((now_picked, now_other), (dimmed, 1))
 
     def test_power_panel_requires_deliberate_confirmation(self):
         with tempfile.TemporaryDirectory() as directory:

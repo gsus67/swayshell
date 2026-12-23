@@ -148,7 +148,11 @@ class BatteryModuleTests(unittest.TestCase):
         self.assertIn("Theme.barForeground", widget_source)
         self.assertIn("Icons.batteryIcon", widget_source)
         self.assertIn("Theme.critical", panel_source)
-        self.assertIn("Theme.disabledControlOpacity", panel_source)
+        # #366: IconButton dims by itself what is not usable; the panel only says which profile
+        # is the one in use, which stays full, and sets no opacity of its own.
+        self.assertIn("interactive: enabled && !panel.profiles?.busy", panel_source)
+        self.assertRegex(panel_source, r"checkable: true\n\s*checked: highlighted\b")
+        self.assertNotRegex(panel_source, r"\bopacity:")
         self.assertIn("Text.PlainText", panel_source)
         self.assertIn("I18n.t(", panel_source)
         self.assertIn("Icons.glyph(", panel_source)

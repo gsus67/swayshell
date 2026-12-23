@@ -289,7 +289,6 @@ Item {
                 label: I18n.t("selinux.reload")
                 interactive: view.canReload
                 color: Theme.surfaceGlass
-                opacity: interactive ? 1 : Theme.disabledControlOpacity
                 onClicked: view.selinux.loadBooleans()
             }
         }

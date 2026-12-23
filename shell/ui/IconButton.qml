@@ -70,6 +70,10 @@ Rectangle {
     // it while it waits; the description says it is unavailable. staticDisplay marks the
     // labels that never were a control (they are not focusable and read as text).
     activeFocusOnTab: !staticDisplay
+    // A control that cannot be used now looks it; a staticDisplay label was never a control, and
+    // the choice already selected (checkable and checked) stays full: it is not usable only
+    // because it is the current one. An instance that sets its own opacity replaces this one.
+    opacity: staticDisplay || interactive || (checkable && checked) ? 1 : Theme.disabledControlOpacity
     Accessible.role: staticDisplay ? Accessible.StaticText : Accessible.Button
     Accessible.name: Theme.plainText(description || label, accessibleNameLimit)
     Accessible.checkable: checkable && !staticDisplay

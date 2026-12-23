@@ -124,7 +124,6 @@ Column {
                 label: I18n.t("network.hotspot_copy_short")
                 description: I18n.t("network.hotspot_copy")
                 interactive: !hotspot.network.busy
-                opacity: interactive ? 1 : Theme.disabledControlOpacity
                 onClicked: hotspot.network.copyPassword()
             }
         }

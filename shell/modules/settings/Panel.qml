@@ -152,6 +152,8 @@ Item {
                         label: minutes === 0 ? I18n.t("settings.screen_off_never")
                             : I18n.t("settings.screen_off_min", {minutes: minutes})
                         highlighted: page.current === minutes
+                        checkable: true
+                        checked: highlighted
                         interactive: !snapshot.busy && !!snapshot.writer && !snapshot.failed
                         onClicked: if (interactive)
                             snapshot.writer.saveSetting("screen-off", minutes === 0 ? "never" : String(minutes))
