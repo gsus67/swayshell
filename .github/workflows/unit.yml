@@ -16,6 +16,8 @@ concurrency:
 jobs:
   unit:
     runs-on: ubuntu-latest
+    # Un panel colgado no debe retener el runner hasta el límite de GitHub (6 h).
+    timeout-minutes: 30
     # Imagen oficial de Fedora: Quickshell sale de los repositorios oficiales,
     # asi las pruebas QML se ejecutan en lugar de omitirse.
     container:
