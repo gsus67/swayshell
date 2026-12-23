@@ -869,7 +869,8 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   Quickshell. La unidad de usuario pasa a Quickshell el socket de Sway como
   `I3SOCK`.
 - Hibernar está disponible si `CanHibernate` de logind devuelve `yes` y existe
-  `/usr/bin/busctl`. Si no lo está, el panel de energía y el desplegable del
+  `/usr/bin/busctl`. Si no lo está, el panel de energía (también el del
+  [menú del sistema](#menú-del-sistema-solo-crystalshell)) y el desplegable del
   botón de energía de los diseños Eleven y Crystal ocultan la acción; en la lista
   [Energía](STARTMENU.md#energía) del menú de Inicio la fila permanece visible y
   atenuada. Si falta `/usr/bin/systemctl`, ese desplegable también oculta
@@ -877,8 +878,8 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   desplegable no consulta nada por su cuenta: mientras no se haya comprobado
   `CanHibernate` ni la presencia de `/usr/bin/systemctl`, cuenta ambas acciones
   como no disponibles y las oculta, aunque el equipo las permita. El servicio no
-  consulta `CanHibernate` al arrancar: solo al abrir el panel de energía o el
-  menú de Inicio, salvo en Primeros pasos, donde espera a que pases de sección,
+  consulta `CanHibernate` al arrancar: solo al abrir el panel de energía, el
+  menú del sistema o el menú de Inicio, salvo en Primeros pasos, donde espera a que pases de sección,
   busques o elijas una fila que lo requiera (véase
   [Energía](STARTMENU.md#energía)). Solicita `Hibernate` a logind mediante
   `/usr/bin/busctl`. Salvo Bloquear, cada acción exige pulsar Confirmar entre
