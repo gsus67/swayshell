@@ -49,7 +49,8 @@ ejecutarla. No se añaden dependencias. Cada consulta Gio tiene un plazo de
 se limita a 4 segundos. Las respuestas de texto se limitan a 1 MiB al analizarlas.
 
 Si D-Bus no está disponible, deniega el acceso, agota el plazo o devuelve una
-respuesta inválida, se intenta la lectura existente mediante `firewall-cmd`.
+respuesta inválida, se intenta la lectura existente mediante `firewall-cmd` (salvo si
+vence `getZoneSettings2` con privilegios: véase «Lecturas que piden la contraseña»).
 El respaldo sin privilegios solo consulta `--state`, `--get-default-zone`,
 `--get-zones` y `--get-active-zones`; tampoco ejecuta `--list-all` ni
 `--list-all-zones`. Si tampoco se consigue leer el estado, `detail` distingue servicio D-Bus
@@ -57,6 +58,21 @@ ausente, permiso denegado y timeout. Una lectura CLI de detalle correcta sustitu
 error D-Bus. Se conserva la estructura JSON, las zonas predeterminada y activas,
 el orden de las reglas y los metadatos de reglas del sistema. El nuevo cliente
 D-Bus no solicita autenticación durante estas consultas.
+
+### Lecturas que piden la contraseña
+
+Las lecturas de detalle (`privileged=True`: `getZoneSettings2`, `firewall-cmd
+--list-all-zones`, `--list-all` y `--permanent --list-all-zones`) pueden abrir el
+diálogo de Polkit, así que tienen tiempo para escribir la contraseña (#294): 45 s
+(`READ_PRIVILEGED_TIMEOUT_SECONDS`), como la lectura con `pkexec`, y no los 8 s de
+`DBUS_READ_SECONDS` ni los 5 s que tenían antes. Solo esas lecturas se amplían: el
+resto de consultas D-Bus conserva su plazo de 3 segundos. Si el plazo vence mientras el
+diálogo sigue abierto, la lectura no se da por fallida: se devuelve
+`ok=false`, `needsAuth=true`, `rulesLoaded=false` y `firewall.timeout`, igual que
+cuando falla la orden con `pkexec`, para poder pedir la autorización de nuevo. Un
+vencimiento de `getZoneSettings2` no pasa a `firewall-cmd`, que abriría un segundo
+diálogo para la misma contraseña. Si vence la lectura de la configuración permanente,
+las reglas en ejecución se conservan y `permanentLoaded` queda en `false`.
 
 Si la lectura sin privilegios requiere autorización, las filas de reglas y las
 políticas Entrada/Salida muestran «Requiere autorización (pulsa Cargar reglas)».
@@ -345,11 +361,13 @@ recoger la orden) y, si una orden con
 privilegios vence, tarda 14 s más (2 s para recoger al cliente cortado, hasta 10 s para
 parar la unidad y 2 s para recoger esa orden). La interfaz mata al auxiliar al vencer su
 plazo, y entonces ya no puede pedir esa parada; por eso espera lo que suman, una tras
-otra, todas las órdenes del camino más lento: 236 s para un cambio con privilegios que
-no es permanente (una regla en ejecución) y 317 s para uno permanente, más 3 s para
-arrancar el auxiliar: 239 y 320 segundos en la interfaz. La lectura que pide autorización
+otra, todas las órdenes del camino más lento (las lecturas con privilegios, que pueden
+abrir el diálogo de Polkit, esperan hasta 45 s a la contraseña: ver «Lecturas que piden la
+contraseña»): 353 s para un cambio con privilegios que
+no es permanente (una regla en ejecución) y 474 s para uno permanente, más 3 s para
+arrancar el auxiliar: 356 y 477 segundos en la interfaz. La lectura que pide autorización
 (`status-auth`) ejecuta también una orden con privilegios y espera lo mismo que ese cambio
-(239 s); cualquier otra lectura no cambia nada y conserva 30 s.
+(356 s); cualquier otra lectura no cambia nada y conserva 30 s.
 `tests/unit/test_firewall_deadlines.py` suma ese peor caso a partir de las
 constantes y de las órdenes que el código ejecuta de verdad.
 

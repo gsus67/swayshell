@@ -9,6 +9,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Cortafuegos: la lectura con privilegios da tiempo para escribir la contraseña (#294).**
+  Al pulsar «Cargar reglas», firewalld puede abrir el diálogo de Polkit durante la lectura
+  de detalle, pero la lectura por D-Bus tenía 8 s en total, y `firewall-cmd --list-all-zones`,
+  `--list-all` y la lectura de la configuración permanente 5 s: si la contraseña tardaba
+  más, la orden se cortaba, la lectura pasaba a `firewall-cmd` (otro diálogo para la misma
+  contraseña) y terminaba como un fallo de lectura sin pedir la autorización de nuevo
+  (`needsAuth` en falso). Ahora esas lecturas esperan hasta 45 s, como la lectura con
+  `pkexec`, y solo ellas (el resto de consultas D-Bus conserva sus 3 s). Si el plazo vence
+  con el diálogo abierto, la lectura se trata como una autorización pendiente: `ok` en falso,
+  `needsAuth` en verdadero y el aviso de tiempo agotado, sin pasar a `firewall-cmd`. Si lo
+  que vence es la lectura de la configuración permanente, se conservan las reglas en
+  ejecución. Como el camino más lento del auxiliar suma ahora esas esperas, la interfaz espera
+  356 s (cambio con privilegios y `status-auth`) y 477 s (cambio permanente) en lugar de 239 y
+  320 s, para no matar al auxiliar antes de que pueda pedir la parada de la unidad. Pruebas:
+  `tests/unit/test_firewalld_dbus.py` y `tests/unit/test_firewall_deadlines.py`.
 - **CI: el job de pruebas unitarias admite hasta 60 minutos (#336).** La suite ya tarda entre
   26 y 30 minutos y el límite de 30 del job `unit` en `.github/workflows/unit.yml` la
   cancelaba al rozarlo. Se sube a 60 minutos, que sigue cortando un panel colgado mucho antes

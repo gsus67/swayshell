@@ -42,8 +42,10 @@ SYSTEMD_RUN_PATHS = ("/usr/bin/systemd-run",)
 FOOT_PATHS = ("/usr/bin/foot",)
 WRITE_TIMEOUT_SECONDS = 60
 KILL_WAIT_SECONDS = 2  # reaping a killed child; one that refused the signal is left behind
-READ_PRIVILEGED_TIMEOUT_SECONDS = 45  # the privileged listing of firewalld
-DBUS_READ_SECONDS = 8  # all the D-Bus calls of one status read
+# A read of firewalld that may ask Polkit for the password (#294): the time to type it, like a write.
+READ_PRIVILEGED_TIMEOUT_SECONDS = 45
+DBUS_READ_SECONDS = 8  # all the D-Bus calls of one status read that asks nothing
+DBUS_READ_PRIVILEGED_SECONDS = READ_PRIVILEGED_TIMEOUT_SECONDS  # the same read when it may ask for the password
 
 BACKENDS = ("firewalld", "ufw")
 PROTOCOLS = ("tcp", "udp")
@@ -1629,8 +1631,11 @@ def _cli_active_zones(text):
 
 
 def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, privileged=False):
-    deadline = time.monotonic() + DBUS_READ_SECONDS
+    # The detail getters may open the Polkit dialog: the read waits as long as it takes to type the
+    # password, and a deadline that passes meanwhile is a pending authorization, not a failed read.
+    deadline = time.monotonic() + (DBUS_READ_PRIVILEGED_SECONDS if privileged else DBUS_READ_SECONDS)
     client.deadline = deadline
+    client.authorization_timeout = READ_PRIVILEGED_TIMEOUT_SECONDS
 
     def read(method, *args):
         if time.monotonic() >= deadline:
@@ -1660,12 +1665,20 @@ def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, priv
         payload.update(needsAuth=True, rulesLoaded=False, rules=[], incoming="", outgoing="")
         return payload
     rules = []
-    for zone in rule_zones:
-        settings = read(client.get_zone_settings, zone)
-        lines = _dbus_zone_lines(zone, settings)
-        rules.extend(_firewalld_zone_rules(zone, lines, vendor_dir))
-    if time.monotonic() >= deadline:
-        raise FirewalldDBusError("timeout")
+    try:
+        for zone in rule_zones:
+            settings = read(client.get_zone_settings, zone)
+            lines = _dbus_zone_lines(zone, settings)
+            rules.extend(_firewalld_zone_rules(zone, lines, vendor_dir))
+        if time.monotonic() >= deadline:
+            raise FirewalldDBusError("timeout")
+    except FirewalldDBusError as error:
+        if error.kind != "timeout":
+            raise
+        # Falling back to firewall-cmd would open a second dialog for the same password.
+        payload.update(ok=False, needsAuth=True, rulesLoaded=False, messageKey="firewall.timeout",
+                       detail=str(error))
+        return payload
     payload.update(active=True, zone=default, zones=list(dict.fromkeys([*zones, *rule_zones])),
                    ruleZones=rule_zones, rules=rules, rulesLoaded=True)
     return payload
@@ -1730,7 +1743,12 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
         return payload
 
     argv = [firewall_cmd, "--list-all-zones"]
-    result = runner(argv, timeout=5)
+    # firewall-cmd may open the Polkit dialog itself: it gets the time to type the password.
+    result = runner(argv, timeout=READ_PRIVILEGED_TIMEOUT_SECONDS)
+    if result.timed_out:
+        # The password was not given in time: the authorization is still pending, the read did not fail.
+        payload.update(ok=False, needsAuth=True, messageKey="firewall.timeout", detail=_failure_detail(result))
+        return payload
     if result.returncode and privileged and _needs_auth_error(result):
         if not bins.get("pkexec"):
             payload.update(ok=False, needsAuth=True, messageKey="firewall.pkexec_missing",
@@ -1756,7 +1774,7 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
             bound = _cli_active_zones(active_res.stdout)[1]
     if not sections or default_zone not in sections:
         zone_flag = ["--zone=" + default_zone] if default_zone else []
-        default_result = runner([firewall_cmd, *zone_flag, "--list-all"], timeout=5)
+        default_result = runner([firewall_cmd, *zone_flag, "--list-all"], timeout=READ_PRIVILEGED_TIMEOUT_SECONDS)
         if default_result.returncode == 0:
             default_stray = []
             default_sections = _firewalld_zone_sections(default_result.stdout, default_stray)
@@ -1766,8 +1784,12 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
                 sections.update(default_sections)
         elif not sections:
             payload["detail"] = _failure_detail(default_result) or _failure_detail(result)
-            payload["needsAuth"] = _needs_auth_error(result) or _needs_auth_error(default_result)
-            if not payload["needsAuth"]:
+            payload["needsAuth"] = (_needs_auth_error(result) or _needs_auth_error(default_result)
+                                    or default_result.timed_out)
+            if default_result.timed_out:
+                # Like the listing of every zone: the password was not given in time.
+                payload.update(ok=False, messageKey="firewall.timeout")
+            elif not payload["needsAuth"]:
                 payload.update(ok=False, messageKey="firewall.read_failed")
             return payload
     if not sections:
@@ -1805,7 +1827,9 @@ def _read_permanent(payload, bins, runner, vendor_dir):
     payload.update(permanentRules=[], permanentLoaded=False)
     if not payload["active"] or not payload["rulesLoaded"] or not bins.get("firewall_cmd"):
         return payload
-    result = runner([bins["firewall_cmd"], "--permanent", "--list-all-zones"], timeout=5)
+    # The permanent configuration has its own Polkit action: this read may ask for the password too.
+    result = runner([bins["firewall_cmd"], "--permanent", "--list-all-zones"],
+                    timeout=READ_PRIVILEGED_TIMEOUT_SECONDS)
     stray = []
     sections = _firewalld_zone_sections(result.stdout, stray) if result.returncode == 0 else {}
     if not sections or any(zone not in sections for zone in payload["ruleZones"]):
