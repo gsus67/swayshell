@@ -13,19 +13,23 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Las aplicaciones que se reconocen por su acceso directo y no constan como instaladas aparecen
   como «Desconocido», sin acción, y el pie avisa del fallo; las que no tienen acceso directo que
   comprobar (como las herramientas de IA de terminal) conservan su estado. Inicio vuelve a
-  leer la lista cada vez que se abre: un fallo se mantiene hasta que una lectura termina bien, y
-  mientras ninguna lo haya hecho cada apertura deja esas filas inactivas y el pie dice
-  «Cargando aplicaciones…» al seleccionarlas hasta que responde o vence su plazo de 5 s. Tampoco se ofrece instalar las aplicaciones que se
-  reconocen por su acceso directo antes de la primera respuesta (las herramientas de IA de
-  terminal sí ofrecen Instalar), y las filas de catálogo de sus páginas (Instalar, Mensajería,
-  Juegos, IA…) quedan inactivas mientras el sistema comprueba lo instalado, y el pie dice
-  «Comprobando herramientas del sistema…» al seleccionarlas, como ya hacía la búsqueda. El paso de la máquina Windows de
-  Primeros pasos también aparece como «Desconocido»; antes de la consulta de Inicio se ofrece
-  sin estado ni aviso, y solo al elegirlo, cuando se consulta, queda como «Desconocido» o
-  «Cargando aplicaciones…» (o «Comprobando herramientas del sistema…» si aún se comprueba el
-  sistema), sin ejecutar nada. Si falta /dev/kvm se muestra ese motivo en vez de
-  «Desconocido» y del aviso de lista no leída. Además, un refresco pedido mientras otro
-  estaba en curso ya no se pierde si vence el plazo, así que el cambio se vuelve a leer.
+  leer la lista cada vez que se abre: un fallo se mantiene hasta que una lectura termina bien.
+  Mientras ninguna lo haya hecho, cada apertura deja esas filas inactivas y el pie dice
+  «Cargando aplicaciones…» al seleccionarlas, hasta que responde o vence su plazo de 5 s.
+  Tampoco se ofrece instalar esas aplicaciones antes de la primera respuesta (las
+  herramientas de IA de terminal sí ofrecen Instalar). Además, un refresco pedido mientras
+  otro estaba en curso ya no se pierde si vence el plazo, así que el cambio se vuelve a leer.
+- **Las filas de catálogo esperan a la comprobación del sistema (#313).**
+  Las filas de catálogo de las páginas (Instalar, Mensajería, Juegos, IA…) quedan inactivas
+  mientras el sistema comprueba lo instalado, y el pie dice «Comprobando herramientas del
+  sistema…» al seleccionarlas, como ya hacía la búsqueda. Si hay una acción en marcha, el pie dice
+  «Procesando la configuración…» en vez de «Desconocido» o «Cargando aplicaciones…».
+- **El paso de la máquina Windows de Primeros pasos respeta una lista sin leer (#313).**
+  Solo cuando la lista de aplicaciones no se ha leído, el paso aparece como «Desconocido». Antes de
+  la consulta de Inicio se ofrece sin estado ni aviso; solo al elegirlo, cuando se consulta,
+  queda como «Desconocido» o «Cargando aplicaciones…» (o «Comprobando herramientas del
+  sistema…» si aún se comprueba el sistema), sin ejecutar nada. Si falta /dev/kvm se muestra
+  ese motivo en vez de «Desconocido» y del aviso de lista no leída.
 - **Los cambios de anclados, recientes y «Más» se guardan en el orden en que se hacen
   (#304).** Un cambio pedido justo al terminar de guardarse otro podía adelantarse al que ya
   esperaba: por ejemplo, al abrir y cerrar «Más» seguido, podía quedar abierto.

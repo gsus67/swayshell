@@ -1345,9 +1345,10 @@ FocusScope {
         // A missing /dev/kvm explains itself before an unknown state and before the generic terminal checks.
         if (windowsVmBlocked(entry))
             return maintenanceData.windows_vm_reason;
+        // A running action is said before what the list or the probe leave unknown: nothing starts meanwhile.
         const applications = applicationsReason(entry);
         if (applications)
-            return applications;
+            return maintenance.launching ? "settings.working" : applications;
         if (level === "first-steps") {
             if (entry.id === "step-dismiss")
                 return services?.settingsWriter && !services.settingsWriter.running ? "" : "settings.working";

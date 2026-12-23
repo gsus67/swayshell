@@ -539,8 +539,10 @@ class DesktopEntryTests(unittest.TestCase):
         )
         test_terminal.chmod(0o700)
         service = core / "MaintenanceService.qml"
-        service.write_text(service.read_text().replace('"/usr/bin/systemd-run"', json.dumps(str(test_terminal))))
-        settings_unit = self.root / "settings-unit"
+        service.write_text(service.read_text().replace('"/usr/bin/systemd-run"', json.dumps(str(test_terminal)))
+            .replace("readonly property bool launching: terminal.running",
+                "property bool testLaunching: false\n    readonly property bool launching: terminal.running || testLaunching"))
+        settings_unit =self.root / "settings-unit"
         settings_unit.write_text(
             "#!/usr/bin/python3\n"
             "import os, sys\n"
@@ -1056,6 +1058,23 @@ ShellRoot {
             && panel.statusMessage === I18n.t("startmenu.apps_unknown"),
             "The guide step of an unknown machine must say Unknown and the footer must warn: " + machine.detail
             + " / " + panel.statusMessage);
+        // A running action is said before the unknown state of the list: nothing starts meanwhile.
+        panel.testMaintenance.testLaunching = true;
+        const busyStep = panel.menuEntries.find(entry => entry.id === "step-windows");
+        require(busyStep && panel.applicationsReason(busyStep) === "startmenu.apps_unknown"
+            && panel.unavailableReason(busyStep) === "settings.working",
+            "A running action must be said before an unknown list on the guide step: "
+            + (busyStep && panel.unavailableReason(busyStep)));
+        panel.setPage("tools");
+        const busyRow = panel.menuEntries.find(entry => entry.id === "windows-vm");
+        require(busyRow && panel.applicationsReason(busyRow) === "startmenu.apps_unknown"
+            && panel.unavailableReason(busyRow) === "settings.working",
+            "A running action must be said before an unknown list on a catalog row: "
+            + (busyRow && panel.unavailableReason(busyRow)));
+        panel.testMaintenance.testLaunching = false;
+        require(panel.unavailableReason(busyRow) === "startmenu.apps_unknown",
+            "Without a running action the unknown state must be said again");
+        panel.setPage("first-steps");
         // Without /dev/kvm that is what the machine says, before the unknown state of the list.
         // The machine is still there: only /dev/kvm is missing, so the guide still lists its step.
         panel.testMaintenance.data = Object.assign({}, withMachine, {windows_vm_reason: "startmenu.windows_vm_kvm"});
