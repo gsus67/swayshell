@@ -204,7 +204,13 @@ def suggest_install_command():
 def sanitize_text(value, limit=120):
     if not isinstance(value, str):
         return ""
-    cleaned = CONTROL_CHARS_RE.sub("", value).strip()
+    # Terminal escapes go first, with their payload: dropping only the ESC byte would leave "[31m" or an OSC title
+    # on screen. Then every invisible character goes (bidirectional controls, zero-width and format characters,
+    # line and paragraph separators), which can make a rule read differently from what it is. No length cut before
+    # this: with limit=None the caller is the one that reports a cut, so no text may vanish unseen. The one thing
+    # that takes the rest of a field without a length cut is a string command that never ends: _read_text marks
+    # that field as cut (see _swallows_the_rest).
+    cleaned = _drop_controls(_strip_terminal_sequences(value, None)).strip()
     return cleaned[:limit]
 
 
@@ -237,11 +243,28 @@ def _clean_output(value):
 
 
 def _read_text(value):
-    """A field that was read, and whether it had to be cut; a cut one ends in an ellipsis."""
+    """A field that was read, and whether it had to be cut.
+
+    A field that is too long ends in an ellipsis; one that an unterminated string swallowed is marked without it.
+    """
     cleaned = sanitize_text(value, None)
+    # An OSC/DCS/APC string that never ends drops the rest of the field: that is a cut too, and it is marked.
+    swallowed = isinstance(value, str) and _swallows_the_rest(value)
     if len(cleaned) <= READ_LIMIT:
-        return cleaned, False
+        return cleaned, swallowed
     return cleaned[:READ_LIMIT - 1] + "\u2026", True
+
+
+def _comment_id_part(original):
+    """The comment as part of a rule id: itself when it has nothing to clean, else a digest of the original.
+
+    The id must not carry escapes or invisible characters, and two comments that differ only in them must not
+    share one. A comment that starts with the digest marker is digested too, so no literal comment can pass for
+    the digest of another.
+    """
+    if not original.startswith("~") and original == sanitize_text(original, None):
+        return original
+    return "~" + _digest(original)[:16]
 
 
 def _cut_mark(cut):
@@ -907,8 +930,10 @@ def parse_ufw_status(text):
     by_key = {}
 
     for raw_line in (text or "").split("\n"):
-        line = raw_line.strip()
-        if not line:
+        # Only spaces and the carriage return go: str.strip() would also take controls and separators that end a
+        # comment (U+001F, U+0085, U+2028…), and a comment that differs only in them is another comment.
+        line = raw_line.strip(" \r")
+        if not line.strip():
             continue
         lower = line.lower()
         if not in_table and lower.startswith(("status:", "estado:")):
@@ -950,6 +975,7 @@ def parse_ufw_status(text):
         raw_dir = (match.group("direction") or "IN").lower()
         raw_from, _, raw_comment = match.group("source").partition(" # ")
         comment, comment_cut = _read_text(raw_comment)
+        original_comment = raw_comment.strip(" ")
 
         target, to_v6 = _strip_v6_suffix(raw_to)
         source, from_v6 = _strip_v6_suffix(raw_from)
@@ -973,11 +999,13 @@ def parse_ufw_status(text):
             and clean_source == "Anywhere"
             and target == clean_target
             and source == clean_source
-            and not comment
+            and not original_comment
             and _accepted(validate_ufw_target, clean_target)
         )
-        # The whole comment: two rules that differ only past the cut are still two rules.
-        dedup_key = (action, raw_dir, target, source, sanitize_text(raw_comment, None))
+        # The original comment, not the shown one: a comment that is all invisible characters or an unterminated
+        # escape shows as empty but exists, so its rule is not removable and not the same rule as the one without
+        # it; two rules whose comments differ only past the cut or in hidden characters are still two rules.
+        dedup_key = (action, raw_dir, target, source, original_comment)
         if dedup_key in by_key:
             existing = by_key[dedup_key]
             if is_v6 and existing["families"] == "IPv4":
@@ -987,7 +1015,8 @@ def parse_ufw_status(text):
             continue
 
         rule = {
-            "id": "ufw:" + ":".join(dedup_key if comment else dedup_key[:-1]),
+            "id": "ufw:" + ":".join((*dedup_key[:-1], _comment_id_part(original_comment)) if original_comment
+                                     else dedup_key[:-1]),
             "kind": "port" if _accepted(validate_ufw_target, clean_target) else "rule",
             "target": clean_target,
             "protocol": proto,
@@ -1199,16 +1228,33 @@ _CSI_RE = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]?")
 _SHORT_ESCAPE_RE = re.compile(r"\x1b[ -/]*[0-~]")
 
 
-def _strip_terminal_sequences(value):
-    """Text without terminal escape sequences (cut to 4096 characters first); other controls stay."""
+# The same string-command opener and body as above, up to the end of the text with no terminator: what
+# _STRING_SEQUENCE_RE removes together with everything after it.
+_UNTERMINATED_STRING_RE = re.compile(r"(?:\x1b[\]PX^_]|[\x90\x98\x9d\x9e\x9f])[^\x07\x18\x1a\x1b\x80-\x9f]*\Z")
+
+
+def _swallows_the_rest(value):
+    """Whether an unterminated string command (OSC, DCS, SOS, PM, APC) takes the end of ``value`` with it."""
+    return _UNTERMINATED_STRING_RE.search(value) is not None
+
+
+def _strip_terminal_sequences(value, limit=4096):
+    """Text without terminal escape sequences (first cut to ``limit`` characters, None for no cut); controls stay."""
     # String commands go first: a colour sequence inside one must not be removed beforehand, or the string would
     # swallow the text after it.
-    value = _STRING_SEQUENCE_RE.sub("", value[:4096])
+    value = _STRING_SEQUENCE_RE.sub("", value[:limit])
     return _SHORT_ESCAPE_RE.sub("", _CSI_RE.sub("", value))
 
 
 def _drop_controls(value):
-    return "".join(char for char in value if not unicodedata.category(char).startswith("C"))
+    """Text without control, format (bidirectional, zero-width), unassigned and private-use characters, nor line and
+    paragraph separators."""
+    kept = []
+    for char in value:
+        category = unicodedata.category(char)
+        if not category.startswith("C") and category not in ("Zl", "Zp"):
+            kept.append(char)
+    return "".join(kept)
 
 
 def sanitize_activity_text(value, limit=512):
@@ -1565,7 +1611,11 @@ def _dbus_zone_lines(zone, settings):
         if key in known or value in ("", [], (), {}):
             continue
         line = ": ".join((str(key).replace("_", "-"), _dbus_unknown_value(value)))
-        unknown.append(CONTROL_CHARS_RE.sub("", line).strip())
+        # The line stays as firewalld sent it, so the same setting compares equal in the runtime and permanent
+        # configurations (the match digest is made from this text). Only "\n" is neutralized, because it would start
+        # another line, and leading spaces or tabs would make it an indented line read as a known key or an item of
+        # one; _read_text cleans what is shown and marks an unterminated string command as a cut.
+        unknown.append(line.replace("\n", " ").lstrip(" \t"))
     return [zone, *(line for key in order for line in blocks[key]), *unknown]
 
 

@@ -890,16 +890,38 @@ class StatusTests(unittest.TestCase):
         unknown = [rule for rule in rules if rule.get("unrecognized")]
         self.assertEqual(sorted(rule["target"] for rule in unknown), [
             "new-list: one two", "new-map: key=value", "new-number: 0", "new-pairs: 80/tcp",
-            "new-setting: yes", "new-text: a  rich rules:    rule accept",
+            "new-setting: yes", "new-text: a   rich rules:     rule accept",
         ])
         self.assertEqual({rule["removable"] for rule in unknown}, {False})
         self.assertEqual({rule["kind"] for rule in rules}, {"target", "rule"})
+
+    def test_unknown_dbus_values_are_shown_without_escapes_or_hidden_characters(self):
+        self.client.get_zone_settings.return_value = zone_settings(
+            new_text="a\x1b[31mb\x1b]0;title\x07c\u202ed\u200be\u2028f\ue000g", new_list=["x\u2066", "\x1b[0my"])
+        unknown = sorted(rule["target"] for rule in self.public_rules() if rule.get("unrecognized"))
+        self.assertEqual(unknown, ["new-list: x y", "new-text: abcdefg"])
+
+    def test_an_unterminated_escape_string_in_an_unknown_dbus_value_marks_it_as_cut(self):
+        self.client.get_zone_settings.return_value = zone_settings(new_list=["a\x1b]x", "b", "c"], other="plain")
+        unknown = {rule["target"]: rule.get("truncated") for rule in self.public_rules() if rule.get("unrecognized")}
+        self.assertEqual(unknown, {"new-list: a": True, "other: plain": None})
 
     def test_an_unknown_dbus_key_never_passes_for_a_known_one(self):
         self.client.get_zone_settings.return_value = zone_settings(**{"icmp-blocks": ["echo-request"]})
         rules = self.public_rules()
         self.assertEqual([rule["kind"] for rule in rules], ["target", "rule"])
         self.assertTrue(rules[1]["unrecognized"])
+
+    def test_an_unknown_dbus_key_with_leading_whitespace_never_passes_for_a_known_one(self):
+        for key in ("  services", "\tservices", " \t ports", "  target", "\trule x",
+                    "\vservices", "\xa0services", "\u2028services", "\v\xa0ports", "\u2028\xa0target",
+                    "\xa0rule x", "\u2028icmp-blocks"):
+            with self.subTest(key=key):
+                self.client.get_zone_settings.return_value = zone_settings(**{key: "ssh"})
+                rules = self.public_rules()
+                self.assertEqual([rule["kind"] for rule in rules], ["target", "rule"])
+                self.assertTrue(rules[1]["unrecognized"])
+                self.assertFalse(rules[1]["removable"])
 
     def test_zone_priorities_are_read_from_dbus(self):
         self.client.get_zone_settings.return_value = zone_settings(ingress_priority=-10, egress_priority=5)
