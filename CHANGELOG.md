@@ -62,6 +62,35 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   habla de perfiles ni de Wi-Fi. Si un punto de acceso no se puede activar y el borrado de
   su perfil agota el tiempo límite o el tamaño, se conserva el aviso del primer fallo.
 
+- **Discos admite que `/mnt` sea un enlace del sistema (#281).** Si `/mnt` es un enlace de
+  root a `/var/mnt`, absoluto o relativo (`var/mnt`), los discos montados ahí ofrecen
+  **Reparar iconos y miniaturas**, ya no figuran como partición del sistema (se pueden abrir,
+  desmontar y montar al iniciar) y «montar al iniciar» reconoce como ocupado un punto escrito
+  en `/etc/fstab` con la ruta real. Para montar al iniciar, la carpeta del punto de montaje
+  (`/mnt/<nombre>`, que con el enlace es la real `/var/mnt/<nombre>`) no debe existir o debe
+  estar vacía: un disco ya montado justo en ella y con contenido hay que desmontarlo antes.
+  La reparación opera sobre la ruta real `/var/mnt/<nombre>` y escribe la regla de SELinux
+  con `/mnt/<nombre>` solo si la política declara `/var/mnt` equivalente a `/mnt` (no al
+  revés) y, si no, con `/var/mnt/<nombre>`. Con cualquier otro destino, una cadena de enlaces
+  o carpetas que otros puedan modificar, «montar al iniciar» y la reparación no cambian nada;
+  tampoco se admiten enlaces dentro de `/mnt`.
+  «Montar al iniciar» explica con avisos propios que el problema es el enlace de `/mnt`, una
+  carpeta que no está vacía o una cuyo contenido no se puede leer, permite corregir una línea
+  ya escrita aunque el disco esté montado tras un enlace no admitido y compara los puntos de
+  `/etc/fstab` sin tener en cuenta barras repetidas o finales. Un disco ya montado detrás de
+  un enlace no admitido, en la carpeta real que el enlace nombra (`/var/mnt/<nombre>`), muestra
+  en el menú el aviso del enlace en vez de «Partición del sistema», sin permitir abrirlo,
+  desmontarlo ni activar su montaje al iniciar; un disco sin montar también avisa del enlace en
+  vez de ofrecer el montaje al iniciar. Si el enlace lleva a otra carpeta (`/var`, `/home`…),
+  lo montado en rutas del sistema sigue siendo «Partición del sistema».
+  Desde dentro del servicio aislado, los archivos de `root` (y los de cualquier usuario sin
+  correspondencia) se ven con el UID de desbordamiento: se admite solo para mostrar el menú y
+  para abrir y desmontar; lo que se escribe como `root` sigue exigiendo que el dueño sea `root`.
+  Si `/mnt` es el enlace admitido pero falta la carpeta `/var/mnt`, tanto el menú como
+  «montar al iniciar» lo dicen, con el comando para crearla, en vez de culpar al enlace. Con
+  ese enlace, «montar al iniciar» escribe en `/etc/fstab`, crea y monta la ruta real
+  `/var/mnt/<nombre>` (no `/mnt/<nombre>`), para que `findmnt --verify` no avise de una ruta
+  no canónica. Comprobado con pruebas unitarias; todavía no en una Fedora con `/mnt` enlazado.
 - **Primeros pasos ya no escanea las aplicaciones y el menú Inicio lo hace como mucho una vez
   por apertura (#263).** La guía que se abre al iniciar sesión no ejecuta `apps.py`. La lista
   se actualiza una sola vez en cada apertura, para mostrar lo recién instalado: al abrir el

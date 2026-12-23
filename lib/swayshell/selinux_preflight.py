@@ -192,15 +192,25 @@ def parse_equivalences(text):
     return pairs
 
 
+def _equivalences_in(reader, directory):
+    equivalences = []
+    for name in EQUIVALENCE_FILES:
+        equivalences.extend(parse_equivalences(_read_optional(reader, directory + "/" + name)))
+    return equivalences
+
+
+def read_equivalences(reader=None):
+    """The `(source, target)` equivalences of the active policy, without reading its local rules."""
+    reader = reader or read_text
+    return _equivalences_in(reader, "/".join((STORE_ROOT, policy_type(reader), FILES_DIRECTORY)))
+
+
 def read_file_context_rules(reader=None):
     """(rules, equivalences) of this machine, read as the user from the files of the active policy."""
     reader = reader or read_text
     directory = "/".join((STORE_ROOT, policy_type(reader), FILES_DIRECTORY))
     rules = parse_local_file_contexts(_read_optional(reader, directory + "/" + LOCAL_RULES_FILE))
-    equivalences = []
-    for name in EQUIVALENCE_FILES:
-        equivalences.extend(parse_equivalences(_read_optional(reader, directory + "/" + name)))
-    return rules, equivalences
+    return rules, _equivalences_in(reader, directory)
 
 
 def parse_local_ports(text_lines):
