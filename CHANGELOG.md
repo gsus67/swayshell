@@ -17,7 +17,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   que no se puede aplicar con listas distintas de las que se mostraron. Con la tarjeta de
   confirmación abierta, la vista de Avisos vuelve a pedir la vista previa con las listas nuevas
   (también si estaba rechazada), así que la tarjeta no queda sin pasos ni motivo. Una solución
-  que ya se está aplicando, las de booleanos y la vuelta a modo enforcing no se tocan.
+  que ya se está aplicando, las de booleanos y la vuelta a Enforcing no se tocan.
 - **Cortafuegos: se avisa si puede quedar apagado tras reiniciar (#293).** «Activar
   cortafuegos» no habilita el servicio al arrancar. La tarjeta de estado muestra ahora si
   `firewalld` o `ufw` se inicia al arrancar; si no está habilitado, está enmascarado o no se
