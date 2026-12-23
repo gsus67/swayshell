@@ -263,7 +263,7 @@ class ManifestTests(unittest.TestCase):
 
     def test_the_canvas_places_by_drag_and_arrows_and_identify_numbers_the_screens(self):
         panel = (MODULE_DIR / "Panel.qml").read_text()
-        identify = (MODULE_DIR / "Identify.qml").read_text()
+        identify = (ROOT / "shell/core/IdentifyWindows.qml").read_text()
         self.assertIn('import "Geometry.js" as Geometry', panel)
         self.assertIn('objectName: "displayCanvas"', panel)
         self.assertIn("activeFocusOnTab: true", panel)
@@ -285,7 +285,9 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("function onFinished() { panel.identifying = false; }", panel)
         # La ventana se carga solo mientras se identifica: PanelWindow no existe sin Wayland.
         self.assertIn("active: panel.identifying", panel)
-        self.assertIn('source: "Identify.qml"', panel)
+        self.assertIn('source: Qt.resolvedUrl("../../core/IdentifyWindows.qml")', panel)
+        self.assertFalse((MODULE_DIR / "Identify.qml").exists())
+        self.assertIn("IdentifyWindows 1.0 IdentifyWindows.qml", (ROOT / "shell/core/qmldir").read_text())
         self.assertNotRegex(panel, r"(?m)^\s*Identify\s*\{")
         self.assertIn("interval: 3000", identify)
         self.assertNotIn("Process", identify)
@@ -1066,11 +1068,33 @@ class PanelRestoreTests(unittest.TestCase):
             shell = root / "shell"
             module = shell / "modules" / "display"
             module.mkdir(parents=True)
-            for name in ("core", "ui"):
-                (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
-            (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
             files = files or {}
-            for name in (view, "Geometry.js", "Identify.qml"):
+            # Los archivos "core/X" sustituyen o añaden uno de shell/core: la carpeta pasa a ser
+            # una de enlaces a los reales, menos esos.
+            core_files = {name[5:]: text for name, text in files.items() if name.startswith("core/")}
+            files = {name: text for name, text in files.items() if not name.startswith("core/")}
+            (shell / "ui").symlink_to(ROOT / "shell" / "ui", target_is_directory=True)
+            if core_files:
+                (shell / "core").mkdir()
+                for entry in (ROOT / "shell" / "core").iterdir():
+                    if entry.name not in core_files:
+                        (shell / "core" / entry.name).symlink_to(entry)
+                for name, text in core_files.items():
+                    (shell / "core" / name).write_text(text, encoding="utf-8")
+                # Los tipos añadidos no están en el qmldir real: se registran en una copia de él.
+                real_core = ROOT / "shell" / "core"
+                added = [name for name in core_files
+                         if name.endswith(".qml") and not (real_core / name).exists()]
+                if added:
+                    qmldir = shell / "core" / "qmldir"
+                    qmldir.unlink(missing_ok=True)
+                    lines = (real_core / "qmldir").read_text(encoding="utf-8").splitlines()
+                    lines += [f"{name[:-4]} 1.0 {name}" for name in added]
+                    qmldir.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            else:
+                (shell / "core").symlink_to(ROOT / "shell" / "core", target_is_directory=True)
+            (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            for name in (view, "Geometry.js"):
                 if name not in files:
                     (module / name).symlink_to(MODULE_DIR / name)
             for name, text in files.items():
@@ -2017,8 +2041,8 @@ Item {
 """
 
     def identify_with_stand_in(self):
-        """El Identify.qml real con la ventana sustituida y las pantallas del panel de pruebas."""
-        text = (MODULE_DIR / "Identify.qml").read_text()
+        """El IdentifyWindows.qml real con la ventana sustituida y las pantallas del panel de pruebas."""
+        text = (ROOT / "shell/core/IdentifyWindows.qml").read_text()
         for old, new in (("import Quickshell.Wayland\n", ""),
                          ("Quickshell.screens", '[{name: "eDP-1"}, {name: "HDMI-A-1"}]'),
                          ("PanelWindow {", "Stand {")):
@@ -2032,7 +2056,8 @@ Item {
     def test_identify_numbers_each_screen_and_goes_away_by_itself(self):
         steps = ["idle", "identifying", "identify", "wait:5", "identifying", "calm", "wait:5", "identifying", "close"]
         _, output = self.run_panel(
-            [], steps, files={"Identify.qml": self.identify_with_stand_in(), "Stand.qml": self.BADGE_STAND_IN})
+            [], steps, files={"core/IdentifyWindows.qml": self.identify_with_stand_in(),
+                          "core/Stand.qml": self.BADGE_STAND_IN})
         lines = [line.split("DISPLAY_", 1)[1] for line in output.splitlines()
                  if re.search(r"DISPLAY_(BADGE|IDENTIFYING)", line)]
         # Antes de pedirlo no existe nada; al pedirlo, un número por pantalla con el que ya llevan

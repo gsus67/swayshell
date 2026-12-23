@@ -964,7 +964,8 @@ las demás sin huecos ni solapes, lo alinea con sus bordes y su centro, y no dej
 que una pantalla que estaba unida quede aislada; cada movimiento pasa por la
 misma confirmación con cuenta atrás de 15 s que el resto de cambios. El botón
 «Identificar» muestra durante 3 s un número grande en cada pantalla, el del
-rectángulo de ese monitor; no lee nada nuevo. El panel mide como mucho 520 px de
+rectángulo de ese monitor, con `shell/core/IdentifyWindows.qml`, que el panel
+carga solo mientras se pide; no lee nada nuevo. El panel mide como mucho 520 px de
 alto; si no cabe, se desplaza, y muestra la pregunta de confirmación y lo que
 tenga el foco del teclado.
 

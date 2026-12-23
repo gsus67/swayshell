@@ -795,7 +795,7 @@ Item {
         id: identify
         objectName: "displayIdentifyWindows"
         active: panel.identifying
-        source: "Identify.qml"
+        source: Qt.resolvedUrl("../../core/IdentifyWindows.qml")
         onLoaded: {
             item.outputs = Qt.binding(() => panel.outputs);
             item.open = true;
