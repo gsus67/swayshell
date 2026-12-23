@@ -15,6 +15,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   que quedó cortado en el límite y se marca `truncated` con el aviso «Hay más avisos de los que
   se muestran». Si ni siquiera hay un aviso completo en el primer MiB, sigue dando
   `selinux.output_too_large`.
+- **Los cambios de anclados, recientes y «Más» se guardan en el orden en que se hacen
+  (#304).** Un cambio pedido justo al terminar de guardarse otro podía adelantarse al que ya
+  esperaba: por ejemplo, al abrir y cerrar «Más» seguido, podía quedar abierto.
 - **Inicio automático: se rechaza root y los fallos se explican (#296).** El programa del
   panel no consulta ni cambia nada si se ejecuta con UID 0, y cualquier error inesperado
   devuelve una respuesta JSON con `security.failed` en lugar de cortarse. Un archivo de
