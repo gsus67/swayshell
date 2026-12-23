@@ -122,7 +122,8 @@ FocusScope {
         // The guide reads no application list and only means our machine: the maintenance probe says whether
         // its shortcut exists, and until it answers there is nothing to open.
         const launcher = maintenance.loading ? null : maintenanceData.windows_vm_launcher;
-        // An install that never finished only leaves its state file, which stands in until the probe answers.
+        // Until the probe answers, the state file is the only sign of any machine: installed, half-installed or
+        // removed with its data kept.
         if (launcher || removals.windows_vm || maintenance.loading && windowsState.present)
             rows.push(Object.assign(step("step-windows", "startmenu.first_steps_windows", "windows-vm",
                 "Open the Windows machine", I18n.t("startmenu.first_steps_windows_detail")),

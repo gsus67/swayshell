@@ -162,7 +162,8 @@ cualquier acción que necesite un paquete, sigue las reglas de siempre: terminal
 flotante y confirmación.
 
 Abrir la guía solo lee lo que Inicio necesita para mostrarse: la configuración de
-swayshell, las aplicaciones fijadas y recientes (si no hay barra de tareas) y el
+swayshell, las aplicaciones fijadas y recientes (solo con el diseño Eleven o CrystalShell y sin
+barra de tareas) y el
 archivo `windows-vm.json`, que indica si hay una máquina de Windows (instalada, a
 medio instalar o quitada conservando sus datos). No escanea las aplicaciones
 instaladas: eso ocurre, como mucho una vez por apertura, al salir de la guía o al
