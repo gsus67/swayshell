@@ -814,7 +814,8 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         # package, and a SIGTERM in that window would be taken by assertRaises(SystemExit) as the end of the
         # probe: the run would fail but go on. The handler is only recorded, never installed. The one call that
         # goes through is the restore of the default action (SIG_DFL): the handler of the test package makes it
-        # when a SIGTERM arrives in that window, and recording it would raise the signal again forever.
+        # when a SIGTERM arrives in that window, and recording it would raise the signal again until Python
+        # stops it with a RecursionError.
         installed = []
         real_signal = signal.signal
 

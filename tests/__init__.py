@@ -10,8 +10,10 @@ settings), writes in a throwaway directory and not in the XDG directories of who
 The directory is removed when the run ends, also when a signal stops it: SIGTERM, SIGHUP and SIGQUIT remove it,
 restore their default action and are raised again, so the run stops at once, ends by the signal and runs no more
 tests. A run that ends without running any cleanup leaves the directory: SIGKILL, a crash (SIGSEGV, SIGABRT),
-os._exit and the other signals whose default action ends the process, for example SIGUSR1, SIGUSR2, SIGALRM,
-SIGXCPU, SIGVTALRM and SIGPROF (Python ignores SIGXFSZ, so it does not stop the run).
+os._exit and the other signals whose default action ends the process and that Python leaves alone, for example
+SIGUSR1, SIGUSR2, SIGALRM, SIGXCPU, SIGVTALRM and SIGPROF. SIGINT does not leave it (Python turns it into
+KeyboardInterrupt and the final cleanup runs), nor do SIGPIPE and SIGXFSZ (Python ignores them, so they do not
+stop the run).
 
 That is all it guarantees: only those four variables change, in the environment of the run and of what it starts.
 It does not guarantee that no test writes in the profile of the caller:
