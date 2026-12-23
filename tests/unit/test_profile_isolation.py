@@ -563,8 +563,10 @@ class PackageXdgDirectoriesTests(unittest.TestCase):
     """The two layers of isolation: this run has both, and the `tests` package (#318) is also run alone.
 
     The first test looks at this very run, which imported `tests.unit` and so has the throwaway HOME of the
-    second layer. The others start a program that imports only `tests` and see what that package alone gives it:
-    the four XDG directories in a throwaway directory, and nothing more.
+    second layer. Three more (the caller's profile, mise, the stop signals) start a program that imports only
+    `tests` and see what that package alone gives it: the four XDG directories in a throwaway directory, and
+    nothing more. The rest work in this process: they call `tests.remove_profile`, read the guides for the
+    documented commands, or compare the constants of the two layers.
     """
 
     def test_this_run_does_not_use_the_profile_it_was_started_from(self):

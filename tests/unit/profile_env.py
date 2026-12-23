@@ -185,7 +185,8 @@ def isolate_run():
 
     A child of such a run keeps its profile, which the run removes: a child that is killed could not remove
     one of its own. The run removes it on exit and when SIGTERM, SIGHUP or SIGQUIT end it, and only the process
-    that made it does (a forked child inherits those hooks and does nothing with them). SIGKILL cannot be
+    that made it does (a forked child inherits those hooks: on exit or on a signal it still ends, but it
+    leaves the profile in place for the process that made it). SIGKILL cannot be
     answered, nor can a crash of the process itself (SIGSEGV, or SIGABRT raised by C code): those leave it.
     """
     home = inherited_profile()

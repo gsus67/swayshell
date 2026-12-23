@@ -48,8 +48,8 @@ Así queda cubierto `HOME` y se da a la ejecución un `XDG_RUNTIME_DIR` privado;
 prueba que vacíe el entorno ni las carpetas de mise.
 
 Toda ejecución de las pruebas de Python carga las dos capas, porque cada módulo importa
-`tests.unit.profile_env` antes de importar código del proyecto y `tests/unit/test_profile_isolation.py` falla si uno no
-lo hace: da igual cómo se lance. El comando lleva `-t .` para que `discover` importe los módulos
+`tests.unit.profile_env` antes de importar código del proyecto y
+`tests/unit/test_profile_isolation.py` falla si uno no lo hace: da igual cómo se lance. El comando lleva `-t .` para que `discover` importe los módulos
 como `tests.unit.<módulo>`, con ambos paquetes cargados antes de cualquiera. Para un módulo
 concreto, desde la raíz del repositorio, sirven `python3 -m unittest tests.unit.<módulo>`,
 `python3 -m unittest tests/unit/<módulo>.py` (unittest convierte esa ruta relativa en el nombre con
