@@ -631,6 +631,8 @@ class InstallerPackagesTests(unittest.TestCase):
                 self.assertFalse(self.log.exists())
 
     def existing_source(self):
+        # A Git checkout is only updated: the bootstrap refuses a release tag there.
+        self.env.pop("SWAYSHELL_RELEASE", None)
         (self.source / ".git").mkdir(parents=True)
         (self.source / ".git/config").touch()
         (self.source / "scripts").mkdir()
@@ -665,7 +667,6 @@ class InstallerPackagesTests(unittest.TestCase):
         self.fake_git()
         self.stub("curl", "exit 99\n")
         inode = (self.source / ".git").stat().st_ino
-        self.env.pop("SWAYSHELL_RELEASE")
         for _ in range(2):
             result = self.bootstrap("--yes")
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -675,6 +676,52 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertIn("ran", log)
         self.assertEqual((self.source / ".git").stat().st_ino, inode)
         self.assertEqual(list(self.source.parent.glob("swayshell-src.previous.*")), [])
+
+    def test_git_checkout_rejects_release_options_instead_of_ignoring_them(self):
+        self.existing_source()
+        self.fake_git()
+        self.stub("curl", "exit 99\n")
+        cases = (
+            (("--release", "v1"), {}, "--release"),
+            (("--release", ""), {}, "--release"),
+            (("--require-signature",), {}, "--require-signature"),
+            (("--allow-unsigned",), {}, "--allow-unsigned"),
+            ((), {"SWAYSHELL_RELEASE": "v1"}, "SWAYSHELL_RELEASE"),
+            (("--release", "v1", "--require-signature", "--allow-unsigned"), {},
+             "--release --require-signature --allow-unsigned"),
+        )
+        base = dict(self.env)
+        for language, message in (("es", "ya contiene una copia Git"), ("en", "already contains a Git checkout")):
+            for args, extra, named in cases:
+                for mode in ("--yes", "--dry-run"):
+                    with self.subTest(language=language, args=args, extra=extra, mode=mode):
+                        self.env = {**base, **extra, "LANG": language}
+                        result = self.bootstrap(mode, *args)
+                        self.assertEqual(result.returncode, 1, result.stderr)
+                        self.assertIn(message, result.stderr)
+                        self.assertIn(f": {named}.", result.stderr)
+                        self.assertIn(str(self.source), result.stderr)
+                        self.assertEqual(result.stdout, "")
+                        # Nothing ran: neither Git nor the installer.
+                        self.assertFalse(self.log.exists())
+
+    def test_git_checkout_rejects_release_options_before_installing_git(self):
+        self.existing_source()
+        self.floating_terminal()
+        self.fake_git("git.next")
+        result = self.bootstrap("--yes", "--release", "v1")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("--release", result.stderr)
+        self.assertNotIn("sudo", result.stderr)
+        self.assertFalse(self.log.exists())
+
+    def test_git_checkout_accepts_an_empty_release_variable(self):
+        self.existing_source()
+        self.fake_git()
+        self.env["SWAYSHELL_RELEASE"] = ""
+        result = self.bootstrap("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ran", self.log.read_text())
 
     def test_optionals_are_declined_without_tty_and_installation_continues(self):
         for name in ("quickshell", "sway", "foot", "git", "brave-browser"):
