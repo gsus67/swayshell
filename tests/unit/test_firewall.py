@@ -1590,6 +1590,32 @@ class FirewallParsingTests(unittest.TestCase):
                          [("ab", "IPv4/IPv6", False), ("ab", "IPv4", False)])
         self.assertEqual(len({r["id"] for r in rules}), 2)
 
+    def test_ufw_comments_that_differ_only_in_a_leading_control_stay_two_rules(self):
+        for hidden in ("\x1fx", "\x85x", "\u200b", "\t\u200b", "\u2028x"):
+            plain = "# x" if hidden.endswith("x") else ""
+            with self.subTest(hidden=hidden):
+                status = fw.parse_ufw_status(
+                    "Status: active\n\nTo                         Action      From\n"
+                    "--                         ------      ----\n"
+                    "22/tcp                     ALLOW IN    Anywhere                   " + plain + "\n"
+                    "22/tcp                     ALLOW IN    Anywhere                   # " + hidden + "\n")
+                rules = status["rules"]
+                self.assertEqual(len(rules), 2)
+                self.assertEqual(len({r["id"] for r in rules}), 2)
+                self.assertFalse(rules[1]["removable"])
+
+    def test_a_literal_digest_comment_never_shares_the_id_of_a_hidden_one(self):
+        digest = fw._comment_id_part("\u200b")
+        self.assertTrue(digest.startswith("~"))
+        status = fw.parse_ufw_status(
+            "Status: active\n\nTo                         Action      From\n"
+            "--                         ------      ----\n"
+            "22/tcp                     ALLOW IN    Anywhere                   # \u200b\n"
+            "22/tcp                     ALLOW IN    Anywhere                   # " + digest + "\n")
+        ids = [r["id"] for r in status["rules"]]
+        self.assertEqual(len(ids), 2)
+        self.assertEqual(len(set(ids)), 2)
+
     def test_an_unterminated_escape_string_marks_the_field_as_cut(self):
         status = fw.parse_ufw_status(UFW_VERBOSE_SAMPLE + (
             "22/tcp                     ALLOW IN    Anywhere                   # seen \x1b]0;lost\n"))

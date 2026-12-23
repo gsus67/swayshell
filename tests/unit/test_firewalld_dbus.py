@@ -727,6 +727,11 @@ class StatusTests(unittest.TestCase):
         unknown = sorted(rule["target"] for rule in self.public_rules() if rule.get("unrecognized"))
         self.assertEqual(unknown, ["new-list: x y", "new-text: abcdefg"])
 
+    def test_an_unterminated_escape_string_in_an_unknown_dbus_value_marks_it_as_cut(self):
+        self.client.get_zone_settings.return_value = zone_settings(new_list=["a\x1b]x", "b", "c"], other="plain")
+        unknown = {rule["target"]: rule.get("truncated") for rule in self.public_rules() if rule.get("unrecognized")}
+        self.assertEqual(unknown, {"new-list: a": True, "other: plain": None})
+
     def test_an_unknown_dbus_key_never_passes_for_a_known_one(self):
         self.client.get_zone_settings.return_value = zone_settings(**{"icmp-blocks": ["echo-request"]})
         rules = self.public_rules()

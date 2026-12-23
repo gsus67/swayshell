@@ -254,9 +254,10 @@ def _comment_id_part(original):
     """The comment as part of a rule id: itself when it has nothing to clean, else a digest of the original.
 
     The id must not carry escapes or invisible characters, and two comments that differ only in them must not
-    share one.
+    share one. A comment that starts with the digest marker is digested too, so no literal comment can pass for
+    the digest of another.
     """
-    if original == sanitize_text(original, None):
+    if not original.startswith("~") and original == sanitize_text(original, None):
         return original
     return "~" + hashlib.sha256(original.encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
@@ -924,8 +925,10 @@ def parse_ufw_status(text):
     by_key = {}
 
     for raw_line in (text or "").split("\n"):
-        line = raw_line.strip()
-        if not line:
+        # Only spaces and the carriage return go: str.strip() would also take controls and separators that end a
+        # comment (U+001F, U+0085, U+2028…), and a comment that differs only in them is another comment.
+        line = raw_line.strip(" \r")
+        if not line.strip():
             continue
         lower = line.lower()
         if not in_table and lower.startswith(("status:", "estado:")):
@@ -967,7 +970,7 @@ def parse_ufw_status(text):
         raw_dir = (match.group("direction") or "IN").lower()
         raw_from, _, raw_comment = match.group("source").partition(" # ")
         comment, comment_cut = _read_text(raw_comment)
-        original_comment = raw_comment.strip()
+        original_comment = raw_comment.strip(" ")
 
         target, to_v6 = _strip_v6_suffix(raw_to)
         source, from_v6 = _strip_v6_suffix(raw_from)
@@ -1603,7 +1606,9 @@ def _dbus_zone_lines(zone, settings):
         if key in known or value in ("", [], (), {}):
             continue
         line = ": ".join((str(key).replace("_", "-"), _dbus_unknown_value(value)))
-        unknown.append(sanitize_text(line, None))
+        # An unterminated string command takes the rest of the line: the clean line then ends in an empty one, so
+        # _read_text still marks the field as cut.
+        unknown.append(sanitize_text(line, None) + ("\x1b]" if _swallows_the_rest(line) else ""))
     return [zone, *(line for key in order for line in blocks[key]), *unknown]
 
 
