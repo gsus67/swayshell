@@ -24,6 +24,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   pedida recuperen su etiqueta por defecto. Se descarta `restorecon -x`: en btrfs cada
   subvolumen anidado tiene su propio `st_dev` y no aparece en `/proc/self/mounts`, así que
   `-x` se saltaría esos subvolúmenes sin avisar. La orden no cambia.
+- **Pruebas: los módulos de plazos también usan el perfil aislado (#347).** Los módulos
+  `test_firewall_deadlines`, `test_privileged_timeout` y `test_selinux_deadlines` no cargaban
+  `tests.unit.profile_env` antes de importar código del proyecto, que es el orden que exige
+  `test_profile_isolation` (y esa prueba fallaba por ello). El riesgo real sobre el perfil
+  afectaba a `test_firewall_deadlines`: ejecutado como guion, o como único módulo cargado,
+  no se aislaba y podía tocar las carpetas del perfil real de quien lanza las pruebas; en un
+  `discover` completo ya quedaba aislado porque otros módulos cargan `tests.unit`
+  (`tests/unit/__init__.py`) antes que él; `test_privileged_timeout` y `test_selinux_deadlines`
+  tampoco ponían en riesgo el perfil. Ahora cada uno carga el perfil temporal antes de importar
+  nada del proyecto, como el resto de módulos de pruebas (#270).
 - **SELinux: la vista previa de una solución de puerto se anula si Contextos cambia sus listas
   (#330).** La vista previa de una solución de Avisos que cambia un puerto se calcula con las
   listas de puertos de Contextos, y aplicarla reutiliza esas mismas listas. Hasta ahora solo lo
