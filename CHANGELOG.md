@@ -17,23 +17,26 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   que fue (`window_gone` y `stopped`); (2) una parada que llega mientras se lanza `sudo` (dentro
   de `Popen`) se anota y se cuenta cuando el proceso ya existe, y si además `Popen` falla se
   cuenta como la parada que fue (125 si no se había ejecutado nada, 130 si ya se había ejecutado
-  algún comando) y no como «no se pudo ejecutar»; (3) las señales se anotan desde la primera
-  línea del programa, justo después de `import signal` y antes de los demás imports (bloqueadas
-  mientras se instalan los manejadores, así que una que llegue en medio se anota al terminar),
-  y no desde un punto posterior; solo el arranque del propio Python queda fuera; el programa
-  sigue lanzando `KeyboardInterrupt` solo hasta la respuesta, ahora dentro de una protección de
-  `main`, y desde la respuesta solo anota; (4) el ignorar las señales
-  del final, ahora dentro de un `finally`, también para el temporizador de espera, por si una
-  señal cortó la lectura antes de pararlo. Una señal
-  que llega entre la comprobación previa a una orden y el arranque de `sudo` no impide que esa
-  orden empiece (queda dicho en el código), pero en ningún caso cambia el resultado de lo que ya
+  algún comando) y no como «no se pudo ejecutar»; (3) las señales se anotan desde que se
+  instalan los manejadores, en cuanto el programa define las constantes de señal tras
+  `import signal` y antes de los demás imports (bloqueadas mientras se instalan, así que una que
+  llegue en medio se anota al terminar), y no desde un punto posterior; solo el arranque del
+  propio Python y esas primeras líneas quedan fuera; el programa sigue lanzando
+  `KeyboardInterrupt` solo hasta la respuesta, ahora dentro de una protección de `main`, y desde
+  la respuesta solo anota; (4) el ignorar las señales del final, ahora dentro de un `finally`,
+  también para el temporizador de espera, por si una señal cortó la lectura antes de pararlo;
+  (5) la comprobación previa a cada orden mira también si la terminal ya se ha colgado y, en ese
+  caso, la anota como `SIGHUP` y no lanza la orden siguiente aunque la señal aún no haya llegado.
+  Una señal que llega entre esa comprobación y el arranque de `sudo` no impide que esa orden
+  empiece (queda dicho en el código), pero en ningún caso cambia el resultado de lo que ya
   terminó bien. Pruebas: una lanza cada una de las señales (`SIGINT`, `SIGHUP`, `SIGTERM`) en cada
-  línea de ejecución del programa, en seis escenarios, y comprueba que el código es siempre uno
-  de los esperados; otras cierran la ventana de una terminal real en todos los órdenes posibles
-  (con la señal retenida, dirigida a otro hilo, sin pausa durante la salida y con el emisor
-  fuera del grupo de la ventana); otras comprueban qué es una terminal colgada, que un cierre
-  confirmado solo por la terminal cuenta como respuesta y que el manejador de la ventana no espera
-  ningún cerrojo.
+  línea de ejecución del programa desde la primera tras restaurar la máscara de señales (también
+  las del nivel de módulo anteriores a `if __name__`), en seis escenarios, y comprueba que el
+  código es siempre uno de los esperados; otras cierran la ventana de una terminal real en todos
+  los órdenes posibles (con la señal retenida, también con dos órdenes de las que la primera
+  termina bien; dirigida a otro hilo, sin pausa durante la salida y con el emisor fuera del grupo
+  de la ventana); otras comprueban qué es una terminal colgada, que un cierre confirmado solo por
+  la terminal cuenta como respuesta y que el manejador de la ventana no espera ningún cerrojo.
 - **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al
   hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
   conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese

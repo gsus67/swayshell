@@ -15,7 +15,6 @@ import subprocess
 import sys
 import tempfile
 import textwrap
-import threading
 import time
 from types import SimpleNamespace
 import unittest
@@ -2331,6 +2330,9 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         self.close_the_window_on_the_prompt((
             ("password", "close", "eof", module["CANCELLED"], "held"),
             ("command", "close", "eof", module["INTERRUPTED"], "held"),
+            # The first of two commands ends well while the window is closed: the second must not
+            # start, though no signal ever arrives.
+            ("command", "close", "chain", module["INTERRUPTED"], "held"),
         ))
 
     def test_terminal_prompt_closed_window_is_known_when_the_signal_is_missed(self):
@@ -2506,11 +2508,13 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         source = Path(helper).read_text(encoding="utf-8")
         program = compile(source, helper, "exec")
         module_codes = runpy.run_path(helper)
-        # Before this line the program only installs its handlers and defines itself: there a
-        # signal is blocked until the handlers are in (and Python's own startup stays outside),
-        # so there is no line of it to land on from here.
-        guard = next(number for number, text in enumerate(source.splitlines(), 1)
-                     if text.startswith("if __name__"))
+        # The handlers go in with the signals blocked, and the mask is put back right after: a
+        # signal raised up to then stays pending and is noted as soon as the last handler is in
+        # (and Python's own startup stays outside). From the first line after that the handlers
+        # are installed, so every line of the program counts, also its module level before
+        # `if __name__`.
+        restored = next(number for number, text in enumerate(source.splitlines(), 1)
+                        if text.strip().startswith("signal.pthread_sigmask(signal.SIG_SETMASK"))
         install = "sudo dnf install setroubleshoot-server"
         both = "sudo dnf install firewalld && sudo systemctl enable --now firewalld"
         # (suggestion, what is typed, the status of each sudo that starts)
@@ -2524,11 +2528,11 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         ):
             for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
                 landed = 0
-                for line in range(1, 400):
+                for line in range(1, 1000):
                     seen = []
 
                     def local(frame, what, _argument, line=line, seen=seen, number=number):
-                        if what == "line" and (frame.f_code.co_name != "<module>" or frame.f_lineno >= guard):
+                        if what == "line" and (frame.f_code.co_name != "<module>" or frame.f_lineno > restored):
                             seen.append(frame.f_lineno)
                             if len(seen) == line:
                                 signal.raise_signal(number)
@@ -2578,6 +2582,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                             expected = {1, module_codes["INTERRUPTED"]}  # it failed, or was stopped as well
                         self.assertIn(result, expected)
                 self.assertGreater(landed, 20, "the program should have many lines to land on")
+                self.assertLess(line, 999, "the range of lines is too short for the program")
 
     def run_the_terminal_prompt(self, module, suggestion, typed, popen):
         """main() on the stand-ins of the user, the terminal and sudo; (code, what it printed)."""
@@ -2645,7 +2650,8 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         """The real program on a real pty, closed as a terminal window closes it. No sudo runs: a
         Python process stands for it. The real one is root, so the signals of the user do not reach
         it: the stand-in ignores them and ends, if at all, when the terminal is gone."""
-        suggestion = "sudo dnf install setroubleshoot-server"
+        single = "sudo dnf install setroubleshoot-server"
+        both = "sudo dnf install firewalld && sudo systemctl enable --now firewalld"
         asleep = textwrap.dedent("""
             import os, signal, sys, time
             signal.signal(signal.SIGHUP, signal.SIG_IGN)
@@ -2659,7 +2665,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             except OSError:
                 pass
             time.sleep(0.2)  # a command takes a moment to end: the signal reaches the program first
-            sys.exit(1)
+            sys.exit(0 if sys.argv[1] == 'chain' else 1)  # chain: the first of two ends well
         """)
         program = textwrap.dedent("""
             import os, runpy, signal, subprocess, sys, threading, time
@@ -2709,6 +2715,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         scratch = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for number, (where, how, ending, code, mode) in enumerate(cases):
             sent = scratch / str(number)
+            suggestion = both if ending == "chain" else single
             with self.subTest(where=where, how=how, ending=ending, mode=mode):
                 child, master = pty.fork()
                 if child == 0:

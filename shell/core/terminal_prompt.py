@@ -178,10 +178,14 @@ def interrupted():
 
 def run_confirmed(commands, received):
     """The exit code of the confirmed commands, run in order until one fails or a signal is noted in
-    `received`. A signal noted before the check ahead of a command keeps it from starting. One that
-    lands between that check and the start of sudo may not: sudo can start and, if the last command
-    ends well, this returns 0. A last command that ends well is done, whatever arrived meanwhile."""
+    `received`. A signal noted before the check ahead of a command keeps it from starting, and so
+    does a hung up terminal after a command that ended well (as in `stopped`, noted as SIGHUP: the
+    signal of the closed window may not have arrived yet). One that lands between that check and
+    the start of sudo may not: sudo can start and, if the last command ends well, this returns 0. A
+    last command that ends well is done, whatever arrived meanwhile."""
     for position, command in enumerate(commands):
+        if not received and position and window_gone():
+            received.add(signal.SIGHUP)
         if received:
             return interrupted() if position else cancel()
         try:
