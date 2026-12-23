@@ -11,8 +11,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 - **Un plazo agotado ya no deja viva la orden privilegiada sin avisar (#288).** En el
   cortafuegos, SELinux y el inicio automático, la unidad de usuario que lleva `pkexec`
-  tiene nombre propio y `RuntimeMaxSec`, se para al vencer el plazo o si la orden se corta,
-  y el resultado se muestra como «resultado incierto»; el cortafuegos además relee el
+  tiene nombre propio y `RuntimeMaxSec`; el auxiliar pide pararla si, estando vivo, vence su
+  plazo o la orden se corta, pero si muere el propio auxiliar (lo mata la interfaz o se cierra
+  el shell) no se pide ninguna parada y solo queda `RuntimeMaxSec`. El resultado se muestra
+  como «resultado incierto»; el cortafuegos además relee el
   estado y mantiene ese aviso, salvo que la relectura confirme la regla en ejecución y
   permanente (al añadir o quitar una regla permanente se anuncia entonces como hecho). La
   parada se pide sin privilegios: no está comprobado que detenga lo que ya corre como `root`,

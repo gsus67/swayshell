@@ -139,9 +139,14 @@ Tres detalles de ejecución:
 - **Parada de la unidad (#288).** Matar al cliente `systemd-run` no termina la unidad: el
   `pkexec` seguiría vivo y podría aplicar el cambio después. Por eso cada unidad tiene un
   nombre único (`swayshell-priv-<16 hex>.service`), `RuntimeMaxSec` igual al plazo más 5 s
-  y `TimeoutStopSec=5`, y al vencer el plazo (o cortarse la orden) se ejecuta
-  `/usr/bin/systemctl --user stop <unidad>`. Si la parada falla, la unidad y el motivo
-  quedan en el diario del sistema. El gestor de usuario no tiene privilegios:
+  y `TimeoutStopSec=5`. El puente ejecuta `/usr/bin/systemctl --user stop <unidad>` solo
+  cuando sigue vivo y la orden se corta: vence su propio plazo, la salida supera el límite,
+  una señal termina al cliente `systemd-run` o falla la lectura. Si lo que muere es el propio
+  puente (la interfaz lo mata al vencer su plazo, que es más largo, o se cierra el shell),
+  nadie pide la parada y solo queda `RuntimeMaxSec` como tope de la unidad; además el cliente
+  `systemd-run` envuelto no se ata al puente (lleva el entorno propio, sin `die_with_parent`,
+  `lib/swayshell/selinux.py:221`) y sobrevive a su muerte. Si la parada falla, la unidad y
+  el motivo quedan en el diario del sistema. El gestor de usuario no tiene privilegios:
   la parada alcanza lo que corre como el usuario (la unidad que espera la autorización),
   pero **no está comprobado que detenga una orden que ya corre como `root`**, y no se
   relaja Polkit ni se ejecuta nada como `root` para conseguirlo. Tampoco está comprobado
