@@ -94,8 +94,14 @@ Item {
     Repeater {
         id: sources
         model: folders
-        onItemAdded: Qt.callLater(service.updateEntries)
-        onItemRemoved: Qt.callLater(service.updateEntries)
+        // One update for all the changes of a turn. The Repeater owns the Timer, so it outlives
+        // the delegates that start it and is dropped with the Repeater and the service.
+        property Timer updateLater: Timer {
+            interval: 0
+            onTriggered: service.updateEntries()
+        }
+        onItemAdded: updateLater.start()
+        onItemRemoved: updateLater.start()
         delegate: Item {
             id: entry
             required property string fileName
@@ -114,7 +120,7 @@ Item {
                             : percent === null ? null : ({percent: percent});
                         if (JSON.stringify(row) !== JSON.stringify(next)) row = next;
                     }
-                    onRowChanged: Qt.callLater(service.updateEntries)
+                    onRowChanged: sources.updateLater.start()
                     function reload(): void {
                         for (let i = 0; i < files.count; i++) files.objectAt(i).reload();
                     }

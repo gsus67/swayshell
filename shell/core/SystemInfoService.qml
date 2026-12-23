@@ -73,12 +73,19 @@ Item {
         onLoadFailed: error => {
             info.configReady = false;
             if (error === FileViewError.FileNotFound)
-                Qt.callLater(() => {
-                    if (!info.configReady)
-                        setText(About.fastfetchConfig({
-                            accent: String(Theme.accent), text: String(Theme.text), muted: String(Theme.muted)
-                        }));
-                });
+                writeDefaultLater.start();
+        }
+    }
+
+    // Deferred until the failed load is over. A Timer child is dropped with the service.
+    Timer {
+        id: writeDefaultLater
+        interval: 0
+        onTriggered: {
+            if (!info.configReady)
+                fastfetchFile.setText(About.fastfetchConfig({
+                    accent: String(Theme.accent), text: String(Theme.text), muted: String(Theme.muted)
+                }));
         }
     }
 

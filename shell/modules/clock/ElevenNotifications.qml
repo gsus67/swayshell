@@ -199,9 +199,15 @@ Column {
         ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
 
         // Deferred, so a replaced notice (removed and inserted again) updates its row in place.
+        // A Timer child, so closing the panel drops the call.
+        Timer {
+            id: syncLater
+            interval: 0
+            onTriggered: center.sync()
+        }
         Connections {
             target: center.notifications.history
-            function onCountChanged() { Qt.callLater(center.sync); }
+            function onCountChanged() { syncLater.start(); }
         }
 
         Column {

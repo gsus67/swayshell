@@ -118,7 +118,8 @@ Item {
             const gesture = ({});
             ghostCapture = gesture;
             item.grabToImage(result => {
-                if (result && drag.dragging && drag.ghostCapture === gesture)
+                // The image can arrive after this overlay is gone: `drag` is null by then.
+                if (result && drag?.dragging && drag.ghostCapture === gesture)
                     ghostImage.source = result.url;
             });
             item.opacity = 0.35;
@@ -256,12 +257,17 @@ Item {
         stderr: SplitParser {
             onRead: line => console.warn("swayshell: move: " + line.slice(0, 200))
         }
-        onRunningChanged: if (!running) Qt.callLater(() => {
-            if (!mover.running && deadline.running) {
-                deadline.stop();
-                saveError.restart();
+        // Deferred, so onExited runs first. The Timer is dropped with the process.
+        property Timer settleLater: Timer {
+            interval: 0
+            onTriggered: {
+                if (!mover.running && deadline.running) {
+                    deadline.stop();
+                    saveError.restart();
+                }
             }
-        })
+        }
+        onRunningChanged: if (!running) settleLater.start()
         onExited: (code, status) => {
             deadline.stop();
             killDeadline.stop();

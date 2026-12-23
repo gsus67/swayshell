@@ -141,6 +141,11 @@ Item {
     Loader {
         id: speedWindowLoader
         active: false
+        // Unloads after the window's own closed handler. The Timer is dropped with the loader.
+        property Timer unloadLater: Timer {
+            interval: 0
+            onTriggered: panel.unloadSpeedOverlay()
+        }
     }
 
     Binding {
@@ -168,7 +173,7 @@ Item {
         target: speedWindowLoader.item
         function onClosed() {
             panel.speedOverlayOpen = false;
-            Qt.callLater(panel.unloadSpeedOverlay);
+            speedWindowLoader.unloadLater.start();
         }
     }
 

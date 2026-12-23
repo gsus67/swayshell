@@ -202,7 +202,7 @@ function nightlight() {
     const s = load('NightlightService.qml', {moduleEnabled: true, available: true, requested: false,
         startPending: false, restartPending: false, targetTemperature: 4500,
         child: {running: false, processId: null}, stopDeadline: {running: false, stop() {}},
-        startDeadline: {restart() {}, stop() {}}, wlsunset: {checked: true, exists: true},
+        startDeadline: {restart() {}, stop() {}}, toggleLater: {start() {}}, wlsunset: {checked: true, exists: true},
         gammastep: {checked: true}, Quickshell: {env: () => '/run/user/1000'},
         Model: {nightlightCommand: () => ['/usr/bin/wlsunset']}});
     s.attempt = () => { s.toggle(); return s.child.running; };

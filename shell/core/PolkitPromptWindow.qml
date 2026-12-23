@@ -35,7 +35,12 @@ Scope {
 
                 screen: overlay.targetScreen
                 visible: overlay.open
-                onVisibleChanged: if (visible) Qt.callLater(prompt.focusInput)
+                // The window owns the Timer, so the call is dropped with it.
+                property Timer focusLater: Timer {
+                    interval: 0
+                    onTriggered: prompt.focusInput()
+                }
+                onVisibleChanged: if (visible) focusLater.start()
                 anchors { top: true; bottom: true; left: true; right: true }
                 exclusionMode: ExclusionMode.Ignore
                 WlrLayershell.layer: WlrLayer.Overlay

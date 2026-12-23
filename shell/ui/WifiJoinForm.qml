@@ -37,7 +37,13 @@ Column {
     onUsableChanged: if (!usable) dismiss(true)
     // busy drops for an instant between the reads of a chain, so it is checked again once
     // the service has had the chance to start the next one.
-    onBusyChanged: if (!busy) Qt.callLater(settle)
+    // A Timer child, so the call is dropped with the form.
+    onBusyChanged: if (!busy) settleLater.start()
+    Timer {
+        id: settleLater
+        interval: 0
+        onTriggered: form.settle()
+    }
     function settle(): void { if (!busy) deferred = false; }
     // A profile made elsewhere replaces this form; the one being made here does not, and neither does
     // a leftover that connected after all while the form still names it.

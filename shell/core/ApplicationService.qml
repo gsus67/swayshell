@@ -54,6 +54,13 @@ Scope {
         if (preferencesEnabled) preference(open ? "expand" : "collapse", "");
     }
 
+    // Deferred until the runner has finished. A Timer child is dropped with the service.
+    Timer {
+        id: preferenceLater
+        interval: 0
+        onTriggered: apps.runNextPreference()
+    }
+
     ScriptProcess {
         id: preferenceRunner
         script: "modules/startmenu/preferences.py"
@@ -75,7 +82,7 @@ Scope {
             }
             // Deferred: the process has fully finished by then and can start again.
             if (apps.preferenceQueue.length)
-                Qt.callLater(apps.runNextPreference);
+                preferenceLater.start();
         }
     }
     property bool loading: true

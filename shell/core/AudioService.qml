@@ -230,8 +230,14 @@ Scope {
             else if (done && stale && !audio.portError && !audio.portQueue.some(next => next[0] !== "select"))
                 audio.portError = "audio.ports_stale";
             // Deferred: the process has fully finished by then and can start again.
-            Qt.callLater(audio.nextPorts);
+            portsLater.start();
         }
+    }
+
+    Timer {
+        id: portsLater
+        interval: 0
+        onTriggered: audio.nextPorts()
     }
 
     function nodeLabel(node: var): string {

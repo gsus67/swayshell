@@ -111,6 +111,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   que quedó cortado en el límite y se marca `truncated` con el aviso «Hay más avisos de los que
   se muestran». Si ni siquiera hay un aviso completo en el primer MiB, sigue dando
   `selinux.output_too_large`.
+- **Cerrar un panel con una acción pendiente ya no da errores (#267).** Lo que un panel, una
+  ventana o un servicio dejaba para justo después (devolver el foco a una fila, releer un
+  dato o aplicar un cambio) se descarta si el objeto se cierra antes, en vez de fallar con
+  un `TypeError`.
 - **Los cambios de anclados, recientes y «Más» se guardan en el orden en que se hacen
   (#304).** Un cambio pedido justo al terminar de guardarse otro podía adelantarse al que ya
   esperaba: por ejemplo, al abrir y cerrar «Más» seguido, podía quedar abierto.

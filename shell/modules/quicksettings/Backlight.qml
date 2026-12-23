@@ -41,7 +41,14 @@ Item {
             pendingPercent = -1;
     }
 
-    onDraggingChanged: if (!dragging && pendingPercent >= 0) Qt.callLater(backlight.writePending)
+    onDraggingChanged: if (!dragging && pendingPercent >= 0) writeLater.start()
+
+    // A Timer child instead of a deferred call: it is dropped with the slider's backend.
+    Timer {
+        id: writeLater
+        interval: 0
+        onTriggered: backlight.writePending()
+    }
 
     function parse(data: string): var {
         const fields = data.trim().split(",");

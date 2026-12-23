@@ -36,7 +36,7 @@ Item {
     function probed(): void {
         if (!startPending || !wlsunset.checked || !gammastep.checked) return;
         startPending = false;
-        Qt.callLater(toggle);
+        toggleLater.start();
     }
     function setTemperature(kelvin: int): void {
         temperatureOverride = Model.temperature(kelvin);
@@ -74,6 +74,11 @@ Item {
     }
     LocalRunner { id: wlsunset; executable: "/usr/bin/wlsunset"; onCheckedChanged: service.probed() }
     LocalRunner { id: gammastep; executable: "/usr/bin/gammastep"; onCheckedChanged: service.probed() }
+    // A deferred toggle() that is dropped with the service.
+    Timer {
+        id: toggleLater; interval: 0
+        onTriggered: service.toggle()
+    }
     Timer {
         id: startDeadline; interval: 1500
         onTriggered: {
@@ -109,7 +114,7 @@ Item {
             service.requested = false;
             if (service.restartPending) {
                 service.restartPending = false;
-                Qt.callLater(service.toggle);
+                toggleLater.start();
             }
         }
     }

@@ -12,6 +12,13 @@ Repeater {
     // Emitted once the new rows exist; `lost` when the focused one is not among them.
     signal rebuilt(bool lost, int reason)
 
+    // Deferred until the new rows exist. The Repeater owns the Timer, so the call is dropped with it.
+    // It is a property because the default one of a Repeater is its delegate.
+    property Timer settleLater: Timer {
+        interval: 0
+        onTriggered: repeater.settle()
+    }
+
     // Two cards can have ports of the same name, and so can two devices. A device keeps its name when
     // it is created again; two streams of one application share it, so they go by their id.
     function key(entry: var): string {
@@ -75,8 +82,7 @@ Repeater {
             focused = {key: key(item.modelData), mark: mark(item, control)};
             // Not every control says why it has the focus: the plain buttons do not.
             focusedReason = control.focusReason ?? Qt.OtherFocusReason;
-            // A method, not a closure: the call is dropped if the repeater is destroyed first.
-            Qt.callLater(repeater.settle);
+            settleLater.start();
         }
     }
     onItemAdded: (index, item) => {

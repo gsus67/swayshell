@@ -26,21 +26,28 @@ FocusScope {
             input.forceActiveFocus();
     }
 
+    // A Timer child instead of a deferred call: it is dropped with the box.
+    Timer {
+        id: focusLater
+        interval: 0
+        onTriggered: box.focusInput()
+    }
+
     onActiveChanged: {
         if (active)
-            Qt.callLater(focusInput);
+            focusLater.start();
         else
             clear();
     }
 
     onAuthenticatingChanged: {
         if (!authenticating && active)
-            Qt.callLater(focusInput);
+            focusLater.start();
     }
 
     Component.onCompleted: {
         if (active)
-            Qt.callLater(focusInput);
+            focusLater.start();
     }
 
     Component.onDestruction: clear()

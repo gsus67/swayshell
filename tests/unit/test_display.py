@@ -30,6 +30,7 @@ sys.path.insert(0, str(ROOT))
 
 from swayshell.manifest import validate_manifest
 from tests.unit.probe_process import ending_groups_on_stop, lock_within, run_in_group
+from tests.unit.qml_source import deferred_handler
 
 _SPEC = spec_from_file_location("display_cli", MODULE_DIR / "display_cli.py")
 CLI = module_from_spec(_SPEC)
@@ -286,9 +287,18 @@ class ManifestTests(unittest.TestCase):
         self.assertRegex(panel, r'panel\.keyboard = result\.keyboard;\s*panel\.readError = "";')
         self.assertIn("Component.onCompleted: refresh()", panel)
         self.assertRegex(panel, r"DisplayEvents \{\s*onChanged: panel\.refresh\(\)")
-        # El único temporizador del panel es la cuenta atrás de la reversión.
-        self.assertEqual(re.findall(r"Timer \{\s*id: (\w+)", panel), ["revertCountdown"])
-        self.assertEqual(panel.count("Timer {"), 1)
+        # El único temporizador que espera es la cuenta atrás de la reversión; los demás son disparos
+        # sin demora que mueren con el panel (#267), en vez de Qt.callLater.
+        self.assertEqual(re.findall(r"Timer \{\s*id: (\w+)", panel),
+                         ["revertCountdown", "recheckLater", "revealFocusLater", "revealConfirmationLater",
+                          "applyLater"])
+        self.assertEqual(panel.count("Timer {"), 5)
+        self.assertNotIn("callLater", panel)
+        self.assertEqual(deferred_handler(panel, "recheckLater"), "panel.refresh()")
+        self.assertEqual(deferred_handler(panel, "revealFocusLater"), "panel.revealFocus()")
+        self.assertEqual(deferred_handler(panel, "revealConfirmationLater"), "panel.revealConfirmation()")
+        self.assertRegex(panel, r"id: applyLater\s+interval: 0\s+property var args: \[\]\s+"
+                                r"onTriggered: panel\.apply\(applyLater\.args\)\s+\}")
         for forbidden in ("Timer", "ScriptProcess"):
             self.assertNotIn(forbidden, widget)
         self.assertNotIn("Timer", events)

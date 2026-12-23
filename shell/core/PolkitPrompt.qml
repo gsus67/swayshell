@@ -60,21 +60,28 @@ FocusScope {
         cancelled();
     }
 
+    // A Timer child instead of a deferred call: it is dropped with the prompt.
+    Timer {
+        id: focusLater
+        interval: 0
+        onTriggered: prompt.focusInput()
+    }
+
     onFlowChanged: {
         clear();
         attemptFailed = false;
-        Qt.callLater(focusInput);
+        focusLater.start();
     }
 
     onResponseRequiredChanged: {
         if (responseRequired) {
             clear();
-            Qt.callLater(focusInput);
+            focusLater.start();
         }
     }
 
-    onVisibleChanged: if (visible) Qt.callLater(focusInput)
-    Component.onCompleted: Qt.callLater(focusInput)
+    onVisibleChanged: if (visible) focusLater.start()
+    Component.onCompleted: focusLater.start()
     Component.onDestruction: clear()
 
     Connections {
@@ -83,7 +90,7 @@ FocusScope {
 
         function onAuthenticationFailed(): void {
             prompt.attemptFailed = true;
-            Qt.callLater(prompt.focusInput);
+            focusLater.start();
         }
 
         function onIsCompletedChanged(): void {

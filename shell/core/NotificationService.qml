@@ -82,10 +82,17 @@ Scope {
         bodyImagesSupported: false
         onNotification: notification => {
             notification.tracked = true;
-            // Called directly: callLater would merge simultaneous notifications into one.
+            // Called directly: a deferred call would merge simultaneous notifications into one.
             service.remember(notification);
-            Qt.callLater(service.enforceLimit);
+            limitLater.start();
         }
+    }
+
+    // One pass for a burst of notifications, dropped with the service.
+    Timer {
+        id: limitLater
+        interval: 0
+        onTriggered: service.enforceLimit()
     }
 
     // Timers belong to the service so expiry also works without an output.

@@ -89,7 +89,7 @@ Item {
 
     // Con el teclado, lo enfocado no puede quedar fuera de la vista.
     readonly property Item focusedItem: panel.Window.activeFocusItem
-    onFocusedItemChanged: Qt.callLater(panel.revealFocus)
+    onFocusedItemChanged: revealFocusLater.start()
 
     // Desplaza lo justo para que de `first` a `last` quede a la vista; si no cabe, manda el final.
     function reveal(first: var, last: var): void {
@@ -562,6 +562,33 @@ Item {
         }
     }
 
+    // Un disparo que relee al terminar la lectura en curso; muere con el panel.
+    Timer {
+        id: recheckLater
+        interval: 0
+        onTriggered: panel.refresh()
+    }
+
+    // Lo que se deja para justo después de la orden en curso; muere con el panel.
+    Timer {
+        id: revealFocusLater
+        interval: 0
+        onTriggered: panel.revealFocus()
+    }
+
+    Timer {
+        id: revealConfirmationLater
+        interval: 0
+        onTriggered: panel.revealConfirmation()
+    }
+
+    Timer {
+        id: applyLater
+        interval: 0
+        property var args: []
+        onTriggered: panel.apply(applyLater.args)
+    }
+
     ScriptProcess {
         id: probe
         script: "modules/display/display_cli.py"
@@ -586,7 +613,7 @@ Item {
             }
             if (panel.recheck) {
                 panel.recheck = false;
-                Qt.callLater(panel.refresh);
+                recheckLater.start();
             } else {
                 // Una lectura fallida no sirve: lo que se tiene sigue siendo anterior a la orden.
                 panel.stale = panel.readError !== "";
@@ -661,11 +688,13 @@ Item {
             // el guardado sigue en espera y lo hace la reposición que sale bien.
             const owedBack = panel.saving ? panel.restoreOwedBack() : null;
             panel.stale = true;
-            if (owedBack !== null)
-                Qt.callLater(panel.apply, owedBack);
-            else if (panel.saving)
-                Qt.callLater(panel.apply, ["save"]);
-            else
+            if (owedBack !== null) {
+                applyLater.args = owedBack;
+                applyLater.start();
+            } else if (panel.saving) {
+                applyLater.args = ["save"];
+                applyLater.start();
+            } else
                 panel.refresh();
         }
     }
@@ -875,8 +904,8 @@ Item {
                 spacing: Math.round(Theme.spacing / 4)
 
                 // Las filas se recrean al releer: hay que volver a mostrar la pregunta.
-                onAskingChanged: if (asking) Qt.callLater(panel.revealConfirmation)
-                Component.onCompleted: if (asking) Qt.callLater(panel.revealConfirmation)
+                onAskingChanged: if (asking) revealConfirmationLater.start()
+                Component.onCompleted: if (asking) revealConfirmationLater.start()
 
                 function showQuestion(): void {
                     // Las columnas se recolocan al pintar: se fuerza para medir ya.

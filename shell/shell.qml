@@ -482,8 +482,19 @@ ShellRoot {
             function updateShown(): void {
                 shown = wantedCount > 0;
             }
-            onWantedCountChanged: Qt.callLater(bar.updateShown)
-            Component.onCompleted: Qt.callLater(bar.updateShown)
+            // Deferred calls of the bar are Timer children: removing its screen drops them.
+            Timer {
+                id: shownLater
+                interval: 0
+                onTriggered: bar.updateShown()
+            }
+            Timer {
+                id: replacedLater
+                interval: 0
+                onTriggered: bar.applyReplaced()
+            }
+            onWantedCountChanged: shownLater.start()
+            Component.onCompleted: shownLater.start()
 
             // Modules that a button of this bar already shows (ModuleHost.replaces), so they are not repeated.
             property var replacedModules: []
@@ -566,7 +577,7 @@ ShellRoot {
                 return bar.standIns[moduleId] ?? "";
             }
             // Run later: the sections are still being measured, or created, when it changes.
-            onReplacementChanged: Qt.callLater(bar.applyReplaced)
+            onReplacementChanged: replacedLater.start()
 
             screen: modelData
             visible: shown

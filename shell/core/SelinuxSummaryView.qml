@@ -364,7 +364,12 @@ Item {
             color: Theme.surfaceGlass
             opacity: interactive ? 1 : Theme.disabledControlOpacity
             onClicked: if (interactive) view.armEnforcing()
-            onVisibleChanged: if (!visible) Qt.callLater(view.keepFocus)
+            // Owned by the button, so the call is dropped with it.
+            property Timer keepFocusLater: Timer {
+                interval: 0
+                onTriggered: view.keepFocus()
+            }
+            onVisibleChanged: if (!visible) keepFocusLater.start()
         }
 
         // Only moves to the booleans page; it changes nothing by itself.
