@@ -188,12 +188,13 @@ datos). No escanea las aplicaciones instaladas: eso ocurre, como mucho una vez p
 apertura, al salir de la guía o al buscar. Solo hay una excepción: si al elegir la
 fila de Windows la comprobación no encuentra el acceso directo ni sabe que falta
 (porque hay un archivo ajeno con su nombre), esa fila lee entonces la lista y
-espera a que termine, en lugar de quedar en **Cargando aplicaciones…**. Las comprobaciones de hibernación y
-mantenimiento se hacen al pasar a otra sección, al buscar, al elegir **Ver tus
-archivos** o al elegir la fila de Windows. Esas dos filas preguntan primero y abren
-con la respuesta; si falta lo que necesitan, quedan atenuadas con el motivo. Si
-empiezas a buscar o eliges otro paso antes de que llegue la respuesta, no se abren:
-vuelve a elegir la fila.
+espera a que termine, en lugar de quedar en **Cargando aplicaciones…**, también
+si la comprobación ya había respondido al elegir antes **Ver tus archivos**. Las
+comprobaciones de hibernación y mantenimiento se hacen al pasar a otra sección,
+al buscar, al elegir **Ver tus archivos** o al elegir la fila de Windows. Esas
+dos filas preguntan primero y abren con la respuesta; si falta lo que necesitan,
+quedan atenuadas con el motivo. Si empiezas a buscar o eliges otro paso antes de
+que llegue la respuesta, no se abren: vuelve a elegir la fila.
 
 En cada inicio de sesión, `swayshellctl first-steps` espera al shell y abre
 Inicio en esta página. **No mostrar al iniciar sesión** lo desactiva; la elección

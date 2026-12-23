@@ -1245,14 +1245,24 @@ FocusScope {
             && !maintenance.loading && !!maintenanceData.windows_vm_reason;
     }
 
+    // The probe has answered without finding the shortcut of the Windows machine or knowing that it is gone (somebody
+    // else's file has its name), and the list of this opening has not been asked for: only that list can say what
+    // the file is. The step asks for it when it is chosen, in whichever order the guide's probe came.
+    function stepNeedsList(entry: var): bool {
+        return entry.id === "step-windows" && !entry.launcher && !probePending && !maintenance.loading
+            && !catalogueRequested && !maintenanceData.windows_vm_launcher && !maintenanceData.windows_vm_launcher_gone
+            && !maintenanceData.windows_vm_reason;
+    }
+
     // Why the application list or the probe leave a row that installs or opens an app without a known state.
     // Removing does not depend on it, and Battle.net is found by its launcher although it is not a catalog app.
     // The first-steps step of the Windows machine is the machine row of Tools, so it has the same states.
     function applicationsReason(entry: var): string {
         if (entry.id === "step-windows" && !entry.catalogAction) {
             // Before the probe the guide has not asked anything: it would only say "loading" about a probe that
-            // choosing the step starts. Once asked, the machine row's states apply.
-            if (probePending)
+            // choosing the step starts. Once asked, the machine row's states apply, except while the list that
+            // the probe left open is not requested: choosing the step requests it.
+            if (probePending || stepNeedsList(entry))
                 return "";
             return applicationsReason(Object.assign({}, windowsVmEntry("windows-vm"), {page: entry.page ?? page}));
         }
@@ -1603,6 +1613,10 @@ FocusScope {
         } else if (probePending) {
             pendingStep = entry.id;
             probeSystem();
+        } else if (stepNeedsList(entry)) {
+            // The probe answered earlier in this guide: the list is read now, and resumeStep goes on when it ends.
+            pendingStep = entry.id;
+            requestCatalogue(true);
         } else if (entry.id === "step-files") {
             maintenance.openComputer();
         } else {

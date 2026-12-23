@@ -569,8 +569,20 @@ ShellRoot {
                 if (phase === 1) {
                     report.opened = {scans: count, row: row !== undefined, pending: panel.pendingStep,
                         probePending: panel.probePending};
+                    // Another step may ask the probe first: by then it has answered, and the list was not read.
+                    const first = panel.visibleEntries.find(entry => entry.id === FIRST_STEP);
+                    if (first) {
+                        panel.activate(first);
+                        phase = 2;
+                    } else {
+                        panel.activate(row);
+                        phase = 3;
+                    }
+                } else if (phase === 2) {
+                    report.answered = {scans: count, pending: panel.pendingStep, probePending: panel.probePending,
+                        reason: panel.unavailableReason(row), interactive: panel.interactive(row)};
                     panel.activate(row);
-                    phase = 2;
+                    phase = 3;
                 } else {
                     report.chosen = {scans: count, pending: panel.pendingStep, loading: panel.applications.loading,
                         reason: panel.unavailableReason(row), interactive: panel.interactive(row)};
@@ -1011,20 +1023,30 @@ class CatalogueScanTests(unittest.TestCase):
 
     def test_the_windows_step_reads_the_list_when_a_foreign_file_has_the_name_of_its_shortcut(self):
         foreign = [("swayshell-windows-vm.desktop", None)]
-        for with_taskbar in (False, True):
-            with self.subTest(with_taskbar=with_taskbar):
-                output, _, _ = self.session(GUIDE_STEP_PROBE, with_taskbar, "foreign", foreign)
-                report = json.loads(output.split("GUIDE_REPORT ", 1)[1].splitlines()[0])
-                commands = [line.split("MAINTENANCE ", 1)[1].strip() for line in output.splitlines()
-                            if "MAINTENANCE " in line]
-                # Opening the guide reads nothing: the taskbar's own scan is the only one there is.
-                self.assertEqual(report["opened"], {"scans": 1 if with_taskbar else 0, "row": True,
-                                                    "pending": "", "probePending": True})
-                # Choosing the step asks the probe, which cannot tell: the list is read, once, and not waited
-                # for forever. Somebody else's file is an application, and the guide creates its own machine.
-                self.assertEqual(report["chosen"], {"scans": 2 if with_taskbar else 1, "pending": "",
-                                                    "loading": False, "reason": "", "interactive": True})
-                self.assertEqual(commands, ["windows-vm"])
+        # "step-files": that step asked the probe first, so it had answered when the Windows step was chosen.
+        for first in ("", "step-files"):
+            for with_taskbar in (False, True):
+                with self.subTest(first=first, with_taskbar=with_taskbar):
+                    output, _, _ = self.session(
+                        GUIDE_STEP_PROBE.replace("FIRST_STEP", json.dumps(first)), with_taskbar, "foreign", foreign)
+                    report = json.loads(output.split("GUIDE_REPORT ", 1)[1].splitlines()[0])
+                    commands = [line.split("MAINTENANCE ", 1)[1].strip() for line in output.splitlines()
+                                if "MAINTENANCE " in line]
+                    # Opening the guide reads nothing: the taskbar's own scan is the only one there is.
+                    self.assertEqual(report["opened"], {"scans": 1 if with_taskbar else 0, "row": True,
+                                                        "pending": "", "probePending": True})
+                    if first:
+                        # The probe answered and nothing read the list: the row is not left waiting for it.
+                        self.assertEqual(report["answered"], {
+                            "scans": 1 if with_taskbar else 0, "pending": "", "probePending": False,
+                            "reason": "", "interactive": True})
+                    else:
+                        self.assertNotIn("answered", report)
+                    # Choosing the step asks the probe, which cannot tell: the list is read, once, and not waited
+                    # for forever. Somebody else's file is an application, and the guide creates its own machine.
+                    self.assertEqual(report["chosen"], {"scans": 2 if with_taskbar else 1, "pending": "",
+                                                        "loading": False, "reason": "", "interactive": True})
+                    self.assertEqual(commands, ["windows-vm"])
 
     def test_the_guide_does_not_mention_an_absent_windows_machine(self):
         report, windows = self.scans(with_taskbar=False, windows="absent")
