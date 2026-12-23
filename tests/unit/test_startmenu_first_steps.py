@@ -151,10 +151,14 @@ class PanelTests(unittest.TestCase):
             root = Path(directory)
             session = root / "shell"
             session.mkdir()
-            for name in ("core", "ui", "modules", "icons"):
+            for name in ("core", "ui", "icons"):
                 (session / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             for name in ("i18n", "themes", "bin", "lib", "config"):
                 (root / name).symlink_to(ROOT / name, target_is_directory=True)
+            shutil.copytree(ROOT / "shell/modules", session / "modules")
+            # The real helper asks this machine's flatpak, which writes in the profile. With no removable tool:
+            # the page lists the six steps, and Windows only once its launcher exists.
+            (session / "modules/startmenu/maintenance.py").write_text(STUB_PANEL_HELPER, encoding="utf-8")
             (session / "shell.qml").write_text(PROBE, encoding="utf-8")
             home = root / "home-config"
             (home / "swayshell").mkdir(parents=True)
@@ -162,7 +166,10 @@ class PanelTests(unittest.TestCase):
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": str(home),
                    "XDG_STATE_HOME": str(root / "state"), "XDG_DATA_HOME": str(root / "data"),
+                   "XDG_CACHE_HOME": str(root / "cache"),
                    "FIRST_STEPS_DISMISSED": "1" if config.get("firstSteps", {}).get("dismissed") else ""}
+            for name in ("data", "cache"):
+                (root / name).mkdir()
             env.pop("WAYLAND_DISPLAY", None)
             result = run_in_group(
                 [QS, "-p", str(session / "shell.qml"), "--no-color"],
@@ -170,6 +177,9 @@ class PanelTests(unittest.TestCase):
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
             self.assertIn("FIRST_STEPS_OK", output)
+            # The flatpak of this machine would have left its repository and cache here.
+            self.assertEqual([path.name for path in (root / "data").rglob("flatpak")], [], output)
+            self.assertEqual([path.name for path in (root / "cache").rglob("flatpak")], [], output)
             self.assertNotIn("TypeError", output)
             self.assertNotIn("ReferenceError", output)
 
@@ -250,6 +260,12 @@ class LoginQueryTests(unittest.TestCase):
         self.assertEqual([line.split()[0] for line in queries[:2]], ["probe", "launch"], queries)
         self.assertIn("windows-vm", queries[1])
 
+    def test_pressing_the_power_button_in_the_guide_does_not_ask_twice(self):
+        # The dropdown asked on its own press: the probe that the next step triggers must not repeat
+        # it (the scenario fails on a second hibernation check).
+        queries = self.run_guide("power")
+        self.assertEqual([line.split()[0] for line in queries[:2]], ["probe", "launch"], queries)
+
     def test_the_files_step_asks_first_and_then_opens(self):
         # No Thunar launcher in the catalog, as when the user hid it: the probe decides.
         queries = self.run_guide("files")
@@ -290,6 +306,15 @@ print(json.dumps({"foot": True, "terminal": True, "windows_vm": found, "removals
 '''
 
 
+STUB_PANEL_HELPER = r'''
+import json
+import sys
+
+print(json.dumps({} if sys.argv[1:2] == ["web-icons"] else {"foot": True, "terminal": True, "thunar": True,
+                                                            "removals": {}}))
+'''
+
+
 STUB_CATALOG = r'''
 import os
 
@@ -318,6 +343,7 @@ ShellRoot {
         property string lockReason: ""
         function refreshHibernate() { root.hibernateChecks++; }
         function can(action) { return true; }
+        function offered(action) { return can(action); }
         function needsConfirmation(action) { return action !== "lock"; }
         function cancel() { armedAction = ""; }
     }
@@ -384,6 +410,11 @@ ShellRoot {
                         } else if (root.scenario === "search") {
                             panel.searchField.text = "firefox";
                         } else if (root.scenario !== "guide") {
+                            if (root.scenario === "power") {
+                                // The power dropdown of Eleven and Crystal asks on its button press.
+                                panel.checkPower();
+                                root.check(root.hibernateChecks === 1, "The button press asks");
+                            }
                             root.check(panel.interactive(root.row("step-windows")), "The row can be chosen");
                             panel.activate(root.row("step-windows"));
                             root.check(panel.pendingStep === "step-windows", "The step waits for the probe");
@@ -397,7 +428,7 @@ ShellRoot {
                     settled = 0;
                 // Waits for the probe, or for the launch that closes the menu, not just for a delay.
                 } else if (phase === 2 && (root.scenario === "guide"
-                        || (["windows", "files"].includes(root.scenario) ? loader.item.closing
+                        || (["windows", "files", "power"].includes(root.scenario) ? loader.item.closing
                             : loader.item.maintenanceData.foot === true)) && ++settled === 20) {
                     root.check(root.hibernateChecks === (root.scenario === "guide" ? 0 : 1), "One hibernation check");
                     root.check(loader.item.pendingStep === "", "Nothing is left waiting");
@@ -436,6 +467,7 @@ ShellRoot {
         property string lockReason: ""
         function refreshHibernate() {}
         function can(action) { return true; }
+        function offered(action) { return can(action); }
         function needsConfirmation(action) { return action !== "lock"; }
         function cancel() { armedAction = ""; }
     }

@@ -5,6 +5,7 @@ as the launcher and the thumbnailer of the installer, into the real profile, poi
 code under test.
 """
 import atexit
+import functools
 import os
 import shutil
 import signal
@@ -134,22 +135,35 @@ def remove_profile(home):
         print(f"profile_env: cannot remove {path}: {error}", file=sys.stderr)
 
 
+def package_cleanup(handler):
+    """Whether `handler` is what the tests package installs to remove its XDG directories on a stop (#318)."""
+    cleanup = getattr(sys.modules.get("tests"), "stop_cleanly", None)
+    return cleanup is not None and getattr(handler, "func", None) is cleanup
+
+
 def remove_profile_on_termination(home):
     """Remove `home` when this process is terminated, then end as the signal would have ended it.
 
     Python skips atexit when a signal kills it, and a run that is killed (a timeout, a closed terminal)
-    would leave its profile behind. A signal that is ignored, or that the runner handles itself, is left
-    alone.
+    would leave its profile behind. The tests package installs its own handler first, which removes its
+    XDG directories and raises the signal again: this one removes `home` and then hands the signal to it, so
+    both go. A signal that is ignored, or that the runner handles itself, is left alone.
     """
-    def terminate(number, _frame):
-        signal.signal(number, signal.SIG_DFL)
+    def terminate(number, frame, previous=None):
         remove_profile(home)
+        if previous is not None:
+            previous(number, frame)  # removes what the package made, restores the default and raises it again
+            return
+        signal.signal(number, signal.SIG_DFL)
         os.kill(os.getpid(), number)
 
     for number in TERMINATION_SIGNALS:
         try:
-            if signal.getsignal(number) == signal.SIG_DFL:
+            current = signal.getsignal(number)
+            if current == signal.SIG_DFL:
                 signal.signal(number, terminate)
+            elif package_cleanup(current):
+                signal.signal(number, functools.partial(terminate, previous=current))
         except ValueError:  # Not the main thread: atexit still removes the profile.
             return
 

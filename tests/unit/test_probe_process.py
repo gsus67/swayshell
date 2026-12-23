@@ -42,12 +42,14 @@ time.sleep(float(sys.argv[3]))
 # A test run waiting on a probe: what `timeout` stops. It passes on the pid the probe reports.
 RUNNER = """
 import ctypes, signal, subprocess, sys
-from tests.unit.probe_process import popen_in_group, read_line
 # PR_SET_DUMPABLE off: dying from SIGQUIT must not leave a core dump behind.
 if ctypes.CDLL(None).prctl(4, ctypes.c_ulong(0)):
     sys.exit("prctl failed")
+# Before the import: the tests package gives the run a throwaway profile and removes it on a stop, but only
+# on the signals that have their default action then (a caller that ignores one keeps it ignored).
 for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
     signal.signal(signum, signal.SIG_DFL)
+from tests.unit.probe_process import popen_in_group, read_line
 with popen_in_group([sys.executable, "-c", *sys.argv[1:]], stdout=subprocess.PIPE) as probe:
     print(read_line(probe.stdout, timeout=15).decode(), end="", flush=True)
     probe.wait(timeout=30)
@@ -56,11 +58,11 @@ with popen_in_group([sys.executable, "-c", *sys.argv[1:]], stdout=subprocess.PIP
 # The same with the probe in another thread, as cases run at once do.
 THREADED_RUNNER = """
 import ctypes, signal, subprocess, sys, threading
-from tests.unit.probe_process import ending_groups_on_stop, popen_in_group, read_line
 if ctypes.CDLL(None).prctl(4, ctypes.c_ulong(0)):
     sys.exit("prctl failed")
 for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
     signal.signal(signum, signal.SIG_DFL)
+from tests.unit.probe_process import ending_groups_on_stop, popen_in_group, read_line
 
 def wait():
     with popen_in_group([sys.executable, "-c", *sys.argv[1:]], stdout=subprocess.PIPE) as probe:
@@ -121,16 +123,19 @@ class ProbeProcessTests(unittest.TestCase):
             with self.subTest(signal=signum.name, threaded=source is THREADED_RUNNER), \
                     tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
                 command = [sys.executable, "-c", source, LEAVES_WRITER, LATE_WRITER, directory, "30"]
-                scratch = Path(directory) / "tmp"
-                scratch.mkdir()
-                environment = {**os.environ, "TMPDIR": str(scratch)}
+                # The run imports the tests package, which makes its XDG directories in the temporary directory:
+                # here one this test owns, so what is left behind shows. The run inherits the throwaway profile
+                # of this one (environment copied below), so it makes no profile of its own.
+                temporary = Path(directory) / "tmp"
+                temporary.mkdir()
+                environment = {**os.environ, "TMPDIR": str(temporary)}
                 with popen_in_group(command, stdout=subprocess.PIPE, cwd=ROOT, env=environment) as runner:
                     writer = int(read_line(runner.stdout, timeout=20))
+                    self.assertTrue(list(temporary.glob("swayshell-tests-*")))  # the run made its profile
                     runner.send_signal(signum)
                     self.assertEqual(runner.wait(timeout=15), -signum)
                     self.assert_stopped(writer, directory)
-                    # A killed run cannot clean up: it must not have created anything, such as a profile.
-                    self.assertEqual(sorted(path.name for path in scratch.iterdir()), [])
+                    self.assertEqual(sorted(path.name for path in temporary.iterdir()), [])  # and the stop removed it
 
     def test_the_previous_signal_handlers_come_back(self):
         before = [signal.getsignal(signum) for signum in STOP_SIGNALS]

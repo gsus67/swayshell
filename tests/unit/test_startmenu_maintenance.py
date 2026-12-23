@@ -41,14 +41,15 @@ class FakeRun:
     failures; a list of pairs is consumed call by call and its last item repeats.
     """
 
-    def __init__(self, outputs=()):
+    def __init__(self, outputs=(), default=(0, "")):
         self.outputs = {args: list(value) if isinstance(value, list) else [value]
                         for args, value in dict(outputs).items()}
+        self.default = default  # what an argv that is not mapped answers
         self.calls = []
 
     def __call__(self, args, **kwargs):
         self.calls.append((tuple(args), kwargs))
-        values = self.outputs.setdefault(tuple(args), [(0, "")])
+        values = self.outputs.setdefault(tuple(args), [self.default])
         returncode, output = values.pop(0) if len(values) > 1 else values[0]
         return SimpleNamespace(returncode=returncode, stdout=output, stderr="")
 
@@ -812,11 +813,37 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                         self.assertEqual(argv[4], f"{update} · {'Herramientas' if lang == 'es' else 'Tools'}")
 
     def test_probe_cli_outputs_json_even_when_optional_tools_fail(self):
-        result = subprocess.run(  # noqa: S603 - local Python and fixed probe
-            [sys.executable, "-B", str(MODULE / "maintenance.py"), "probe"],
-            capture_output=True, text=True, timeout=25, check=True,
-        )
-        capabilities = json.loads(result.stdout)
+        # The file runs as a script (its __main__ entry, main() and the SIGTERM handler included) and every
+        # program it asks, including the lsblk of the disks and the git of the update, fails: the real ones
+        # would make the result depend on, and write in, the profile of whoever runs the tests. The files the
+        # probe reads (installed packages, desktop entries) still come from this machine.
+        # main() would put its own SIGTERM handler (it exits with 143) in the place of the one of the test
+        # package, and a SIGTERM in that window would be taken by assertRaises(SystemExit) as the end of the
+        # probe: the run would fail but go on. The handler is only recorded, never installed. The one call that
+        # goes through is the restore of the default action (SIG_DFL): the handler of the test package makes it
+        # when a SIGTERM arrives in that window, and recording it would raise the signal again until Python
+        # stops it with a RecursionError.
+        installed = []
+        real_signal = signal.signal
+
+        def record_signal(number, handler):
+            if handler == signal.SIG_DFL:
+                return real_signal(number, handler)
+            installed.append((number, handler))
+            return "previous"
+
+        process = FakeRun(default=(1, ""))
+        script = str(MODULE / "maintenance.py")
+        with patch.object(subprocess, "run", process), patch.object(sys, "argv", [script, "probe"]), \
+                patch.object(signal, "signal", side_effect=record_signal), \
+                patch("sys.stdout", new_callable=io.StringIO) as output, \
+                self.assertRaises(SystemExit) as leaving:
+            runpy.run_path(script, run_name="__main__")
+        self.assertEqual(leaving.exception.code, 0)
+        self.assertEqual([(number, getattr(handler, "__name__", handler)) for number, handler in installed],
+                         [(signal.SIGTERM, "terminate"), (signal.SIGTERM, "previous")])
+        self.assertTrue(process.calls)  # the questions went to the fake
+        capabilities = json.loads(output.getvalue())
         self.assertIsInstance(capabilities["zones"], list)
         self.assertIsInstance(capabilities["gpus"], list)
         self.assertIsInstance(capabilities["terminal"], bool)

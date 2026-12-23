@@ -28,10 +28,25 @@ Item {
         if (action === "hibernate" && (hibernateProbe.busy || !hibernateProbe.allowed)) return false;
         return runnerFor(Model.powerCommand(action))?.exists === true;
     }
+    // Whether a menu may list the action: true while it has not been checked yet (nothing is
+    // checked before a menu opens), false once the check found it unavailable. A check that
+    // fails or times out counts as unavailable (allowed stays false once done is set).
+    function offered(action): bool {
+        const runner = runnerFor(Model.powerCommand(action));
+        if (!runner) return can(action);
+        if (runner.missing) return false;
+        return action !== "hibernate" || !hibernateProbe.done || hibernateProbe.allowed;
+    }
     // Called when a panel or menu that lists the actions opens: nothing is checked or read before.
+    // Each call asks CanHibernate again: until the new answer arrives hibernation counts as
+    // unchecked, so a "no" from an earlier check does not hide it while the menu is open (the
+    // answer then settles it). Suspend is not asked again: it depends on systemctl, probed once.
     function refreshHibernate(): void {
         systemctl.check(); busctl.check();
-        hibernateProbe.run(Model.logindArgs(["CanHibernate"]));
+        const answered = hibernateProbe.done;
+        hibernateProbe.done = false;
+        if (!hibernateProbe.run(Model.logindArgs(["CanHibernate"])))
+            hibernateProbe.done = answered; // a check still running (or none possible): nothing changes
     }
     function cancel(): void {
         armedAction = ""; armedAt = 0; guard.stop(); expiry.stop();
@@ -92,6 +107,7 @@ Item {
         id: hibernateProbe
         executable: busctl.executable
         property bool allowed: false
-        onFinished: (code, data) => { allowed = code === 0 && data.trim() === 's "yes"'; }
+        property bool done: false
+        onFinished: (code, data) => { allowed = code === 0 && data.trim() === 's "yes"'; done = true; }
     }
 }
