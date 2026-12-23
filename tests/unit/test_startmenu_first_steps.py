@@ -159,7 +159,7 @@ class PanelTests(unittest.TestCase):
             (home / "swayshell/config.json").write_text(json.dumps(config))
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": str(home),
-                   "XDG_STATE_HOME": str(root / "state"),
+                   "XDG_STATE_HOME": str(root / "state"), "XDG_DATA_HOME": str(root / "data"),
                    "FIRST_STEPS_DISMISSED": "1" if config.get("firstSteps", {}).get("dismissed") else ""}
             env.pop("WAYLAND_DISPLAY", None)
             result = run_in_group(
@@ -232,7 +232,7 @@ class LoginQueryTests(unittest.TestCase):
     def test_showing_the_guide_probes_nothing(self):
         self.assertEqual(self.run_guide("guide"), [])
         # docs/STARTMENU.md names what opening the guide does read.
-        self.assertEqual(self.reads, {"apps.py", "swayshellctl list --settings"})
+        self.assertEqual(self.reads, {"swayshellctl list --settings"})
 
     def test_searching_drops_the_windows_step_that_was_waiting(self):
         # Typing, or typing and erasing again, before the probe answers.
@@ -337,6 +337,7 @@ ShellRoot {
         property bool failed: false
         signal launchFinished(bool success, var origin)
         function appIcon(ids, candidates, generic, themeFirst) { return ""; }
+        function busy() { return false; }
         function refresh() {}
         function launch(entry, origin) {}
         function togglePinned(entry) {}
@@ -536,11 +537,23 @@ ShellRoot {
                     panel.back();
                     root.check(panel.page === "root", "The normal way into Install still returns to Start");
 
-                    panel.applications.entries = [{id: "swayshell-windows-vm.desktop", name: "Windows",
-                        path: "/nonexistent", generic: "", keywords: [], icon: ""}];
+                    const shortcut = {id: "swayshell-windows-vm.desktop", name: "Windows",
+                        path: "/nonexistent", generic: "", keywords: [], icon: ""};
+                    // The probe is newer than the list: a shortcut it no longer sees adds no row.
+                    panel.applications.entries = [shortcut];
+                    panel.setPage("first-steps");
+                    root.check(root.ids() === base + ",step-dismiss", "Stale shortcut: " + root.ids());
+                    panel.setPage("root");
+                    let maintenance = null;
+                    for (let i = 0; i < panel.resources.length; i++)
+                        if (panel.resources[i].launching !== undefined && panel.resources[i].data !== undefined)
+                            maintenance = panel.resources[i];
+                    const probed = maintenance.data;
+                    maintenance.data = Object.assign({}, probed, {windows_vm_launcher: shortcut});
                     panel.setPage("first-steps");
                     root.check(root.ids() === base + ",step-windows,step-dismiss", "Windows row: " + root.ids());
                     root.check(panel.interactive(root.row("step-windows")), "Windows machine opens");
+                    maintenance.data = probed;
                     panel.applications.entries = [];
 
                     for (const theme of ["eleven", "crystalshell"]) {

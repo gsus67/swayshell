@@ -49,21 +49,22 @@ Item {
             hibernateProbe.done = answered; // a check still running (or none possible): nothing changes
     }
     function cancel(): void {
-        armedAction = ""; armedAt = 0; expiry.stop();
+        armedAction = ""; armedAt = 0; guard.stop(); expiry.stop();
     }
     function arm(action): void {
         if (!needsConfirmation(action) || !can(action) || busy) return;
         const now = Date.now();
         if (armedAction === action && now < expiresAt) return;
         armedAction = action; armedAt = now;
+        guard.restart();
         expiry.restart();
     }
     function execute(action): void {
         if (!can(action) || busy) return;
         if (needsConfirmation(action)) {
-            const now = Date.now();
-            if (armedAction !== action || now >= expiresAt) { cancel(); return; }
-            if (now - armedAt < 400) return;
+            // The expiry Timer stands still while suspended: the wall clock ends the confirmation then.
+            if (armedAction !== action || Date.now() >= expiresAt) { cancel(); return; }
+            if (guard.running) return;
         }
         cancel();
         messageKey = "";
@@ -82,6 +83,8 @@ Item {
         if (!runnerFor(command).run(command.slice(1))) messageKey = "common.start_failed";
     }
     function result(code): void { messageKey = code === 0 ? "" : "common.operation_failed"; }
+    // Double-click guard. A Timer counts elapsed time, so a clock set back cannot stretch it.
+    Timer { id: guard; interval: 400 }
     Timer { id: expiry; interval: 5000; onTriggered: service.cancel() }
     Core.WallpaperService {
         id: background
