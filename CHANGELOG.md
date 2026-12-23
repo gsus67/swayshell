@@ -23,10 +23,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   informa como fallo seguro sino como incierta. Tampoco un proceso auxiliar que muere o
   responde algo ilegible durante un cambio (el cortafuegos relee además el estado y mantiene
   el aviso), y un fallo al leer el estado del inicio automático ya no tapa el resultado del
-  cambio. En el cortafuegos, un proceso que rechaza la señal ya no retiene la respuesta. La interfaz
-  espera ahora al auxiliar lo que este puede tardar tras su plazo (recoger al cliente cortado,
-  parar la unidad y recoger esa orden: 14 s en el cortafuegos y 20 s en SELinux), para que
-  llegue a pedir la parada, y el inicio automático avisa de fallo, no de resultado incierto,
+  cambio. En SELinux, una respuesta de éxito que no lleva la clave del cambio hecho se trata
+  igual que una ilegible: se muestra como resultado incierto («interrumpido») y no como
+  fallo al aplicar (lo que no ofrece repetir el cambio en la terminal). En el cortafuegos,
+  un proceso que rechaza la señal ya no retiene la respuesta. La interfaz espera ahora al auxiliar lo que este puede tardar, no solo tras su plazo de escritura: el
+  cortafuegos detecta cuál usa en cada lectura (21 s), llama a D-Bus, lee el estado, y cada
+  orden privilegiada que vence suma 14 s (recoger al cliente cortado, parar la unidad y
+  recoger esa orden; 20 s en SELinux), así que el peor caso suma 234 s (315 s en un cambio
+  permanente) en lugar de los 89 s (174 s) anteriores, que no lo cubrían, para que llegue
+  a pedir la parada; el diario nombra «salida truncada» cuando la parada de SELinux
+  escribió demasiado, y no «no se pudo ejecutar». El inicio automático avisa de fallo, no de resultado incierto,
   cuando falla antes de lanzar nada. Abrir la pestaña de conexiones o de registros mientras
   se resuelve un cambio ya no cancela la relectura ni borra el aviso: esas listas esperan a
   que termine y no lo quitan.

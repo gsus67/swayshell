@@ -148,9 +148,13 @@ Scope {
         resetActivity("");
         authRetry = [];
         starting = true;
-        // A privileged call that times out may take the helper 14 s more: 2 s to reap the killed client,
-        // up to 10 s to stop its unit and 2 s to reap that stop command.
-        deadline.interval = args.includes("--permanent") ? 174000 : privileged ? 89000 : 30000;
+        // The deadline kills the helper, so a change has to get all the time its slowest path can take
+        // (tests/unit/test_firewall_deadlines.py adds it up): the detection of the backend (21 s, and
+        // again at every read), the D-Bus calls, each privileged command with the 14 s that follow its
+        // own limit (2 s to reap the killed client, up to 10 s to stop its unit and 2 s to reap that
+        // stop command) and the reads after the change: 231 s for a rule that is not permanent, 312 s
+        // for one that is, plus 3 s for the start of the helper. A read changes nothing and keeps 30 s.
+        deadline.interval = args.includes("--permanent") ? 315000 : privileged ? 234000 : 30000;
         deadline.restart();
         process.command = ["/usr/bin/python3", "-B", helper, ...args];
         process.running = true;

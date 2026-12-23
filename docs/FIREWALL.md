@@ -191,11 +191,17 @@ o «no existe» permiten completar la parte permanente de una operación idempot
 Si solo se aplicó una parte se avisa en español e inglés y se muestran las reglas
 reales. Si alguna lectura falla no se anuncia éxito. No se deshace runtime
 automáticamente; el usuario puede revisar el estado antes de reintentar.
-Cada escritura tiene un plazo de 60 segundos; la UI reserva hasta 160 segundos
-para la operación compuesta y sus lecturas, y 75 para cualquier otra petición con
-privilegios. Cada plazo suma hasta 14 segundos de margen (lo máximo que puede tardar el
-auxiliar tras vencer el suyo: 2 s para recoger al cliente cortado, hasta 10 s para parar
-la unidad y 2 s para recoger esa orden): 174 y 89 segundos en la interfaz.
+Cada escritura tiene un plazo de 60 segundos, pero el auxiliar hace más que escribir:
+detecta qué cortafuegos hay en uso (hasta 21 s: tres órdenes de 5 s y 2 s para recoger cada una si
+vence), llama a D-Bus, lee el estado antes y después del cambio y, si una orden con
+privilegios vence, tarda 14 s más (2 s para recoger al cliente cortado, hasta 10 s para
+parar la unidad y 2 s para recoger esa orden). La interfaz mata al auxiliar al vencer su
+plazo, y entonces ya no puede pedir esa parada; por eso espera lo que suman, una tras
+otra, todas las órdenes del camino más lento: 231 s para un cambio con privilegios que
+no es permanente (una regla en ejecución) y 312 s para uno permanente, más 3 s para
+arrancar el auxiliar: 315 y 234 segundos en la interfaz. Una lectura no cambia nada y
+conserva 30 s. `tests/unit/test_firewall_deadlines.py` suma ese peor caso a partir de las
+constantes y de las órdenes que el código ejecuta de verdad.
 
 Matar al cliente `systemd-run` no termina la unidad que lleva el `pkexec` (#288).
 Cada unidad tiene un nombre único (`swayshell-priv-<16 hex>.service`),

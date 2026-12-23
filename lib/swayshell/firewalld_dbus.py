@@ -18,6 +18,8 @@ SYSTEMD_INTERFACE = SYSTEMD_NAME + ".Manager"
 GDBUS_PATHS = ("/usr/bin/gdbus", "/bin/gdbus")
 DBUS_NAME = "org.freedesktop.DBus"
 DBUS_PATH = "/org/freedesktop/DBus"
+READ_TIMEOUT_SECONDS = 3  # one read call; a gdbus client is given one second more
+WRITE_TIMEOUT_SECONDS = 60  # one write call (the user may be asked for a password)
 # Method names, interfaces and signatures are never supplied by callers.
 METHODS = {
     "NameHasOwner": (DBUS_NAME, "(s)"),
@@ -195,7 +197,7 @@ def preview_call(method, *args):
     # The same logical call when Gio is unavailable: the 60 s write timeout of _call,
     # through the very gdbus the client would pick. Without one no path is invented.
     executable = gdbus_executable()
-    fallback = gdbus_argv(executable, destination, path, interface, method, 60, args, True) if executable else []
+    fallback = gdbus_argv(executable, destination, path, interface, method, WRITE_TIMEOUT_SECONDS, args, True) if executable else []
     return {
         "type": "dbus",
         "bus": "system",
@@ -215,7 +217,7 @@ def preview_call(method, *args):
 
 
 class FirewalldClient:
-    def __init__(self, *, runner=None, timeout=3, use_gio=True):
+    def __init__(self, *, runner=None, timeout=READ_TIMEOUT_SECONDS, use_gio=True):
         self.runner = runner
         self.timeout = timeout
         self.deadline = None
@@ -238,7 +240,7 @@ class FirewalldClient:
         if method not in {"NameHasOwner", "StartUnit"} and not self.has_owner(ignore_deadline=writing):
             raise FirewalldDBusError("inactive")
         cancellable = None
-        call_timeout = 60 if writing else self.timeout
+        call_timeout = WRITE_TIMEOUT_SECONDS if writing else self.timeout
         try:
             budget = (self.deadline - time.monotonic()
                       if self.deadline is not None and not writing and not ignore_deadline

@@ -1171,8 +1171,9 @@ class FirewallWorkflowTests(unittest.TestCase):
         self.assertNotIn("WlrKeyboardFocus.Exclusive", window_qml)
 
         service_qml = (ROOT / "shell/core/FirewallService.qml").read_text(encoding="utf-8")
-        self.assertIn('args.includes("--permanent") ? 174000 : privileged ? 89000 : 30000', service_qml)
-        self.assertNotIn("15000", service_qml)
+        self.assertIn('args.includes("--permanent") ? 315000 : privileged ? 234000 : 30000', service_qml)
+        # The old deadline is gone; as a substring it is inside 315000, so the whole number is what counts.
+        self.assertIsNone(re.search(r"(?<!\d)15000(?!\d)", service_qml))
 
     def test_firewall_window_hides_while_sudo_terminal_runs(self):
         service_qml = (ROOT / "shell/core/FirewallService.qml").read_text(encoding="utf-8")

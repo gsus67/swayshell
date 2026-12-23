@@ -218,7 +218,7 @@ def run_argv(argv, *, timeout=TIMEOUT_SECONDS, limit=OUTPUT_LIMIT, env=None, dis
             env=dict(COMMAND_ENV if env is None else env),
             shell=False,
             close_fds=True,
-            preexec_fn=die_with_parent() if env is None else None,
+            preexec_fn=die_with_parent() if env is None else None,  # noqa: PLW1509 - see die_with_parent
         )
     except OSError:
         return CommandResult(-2, os_error=True)
@@ -761,7 +761,10 @@ def _launch(argv, timeout, binaries, env, run, discard=False):
             privileged_unit.report_stop_failure(stop[-1], "timed out")
         elif stopped.interrupted:
             privileged_unit.report_stop_failure(stop[-1], "interrupted")
-        elif stopped.os_error or stopped.truncated:
+        elif stopped.truncated:
+            # It ran and wrote too much: that is not a stop that could not start.
+            privileged_unit.report_stop_failure(stop[-1], "output truncated")
+        elif stopped.os_error:
             privileged_unit.report_stop_failure(stop[-1], "could not run")
         elif stopped.returncode not in privileged_unit.STOP_DONE:
             privileged_unit.report_stop_failure(stop[-1], "exit status " + str(stopped.returncode))

@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 try:
-    from swayshell import privileged_unit  # noqa: E402
+    from swayshell import privileged_unit
 except ImportError:  # A broken install: no change can be made, and none was started.
     privileged_unit = None
 

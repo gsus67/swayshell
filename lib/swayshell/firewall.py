@@ -41,6 +41,8 @@ SYSTEMD_RUN_PATHS = ("/usr/bin/systemd-run",)
 FOOT_PATHS = ("/usr/bin/foot",)
 WRITE_TIMEOUT_SECONDS = 60
 KILL_WAIT_SECONDS = 2  # reaping a killed child; one that refused the signal is left behind
+READ_PRIVILEGED_TIMEOUT_SECONDS = 45  # the privileged listing of firewalld
+DBUS_READ_SECONDS = 8  # all the D-Bus calls of one status read
 
 BACKENDS = ("firewalld", "ufw")
 PROTOCOLS = ("tcp", "udp")
@@ -866,7 +868,7 @@ def run_argv(argv, *, timeout=15):
             errors="replace",
             env=env,
             # Killed with the helper; a privileged one (pkexec) is setuid and keeps running.
-            preexec_fn=die_with_parent(),
+            preexec_fn=die_with_parent(),  # noqa: PLW1509 - the only way to arm it; see die_with_parent
         )
     except OSError as error:
         return CommandResult(-2, "", str(error), os_error=True)
@@ -1202,7 +1204,7 @@ def _cli_bindings(sections):
 
 
 def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, privileged=False):
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + DBUS_READ_SECONDS
     client.deadline = deadline
 
     def read(method, *args):
@@ -1311,7 +1313,8 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
             payload.update(ok=False, needsAuth=True, messageKey="firewall.pkexec_missing",
                            detail=sanitize_text(result.stderr or result.stdout, 140))
             return payload
-        result = _run_privileged(runner, [bins["pkexec"], *argv], bins, no_new_privs=no_new_privs, timeout=45)
+        result = _run_privileged(runner, [bins["pkexec"], *argv], bins, no_new_privs=no_new_privs,
+                                 timeout=READ_PRIVILEGED_TIMEOUT_SECONDS)
         if result.returncode:
             payload.update(ok=False, needsAuth=True, messageKey=_classify_privileged_failure(result),
                            detail=sanitize_text(result.stderr or result.stdout, 140))
@@ -1436,7 +1439,7 @@ def read_status(
             payload.update(ok=False, needsAuth=True, messageKey="firewall.pkexec_missing")
             return payload
         cmd = argv_privileged_status("ufw", binaries=bins)
-        status_res = _run_privileged(runner, cmd, bins, no_new_privs=no_new_privs, timeout=60)
+        status_res = _run_privileged(runner, cmd, bins, no_new_privs=no_new_privs, timeout=WRITE_TIMEOUT_SECONDS)
         if status_res.returncode != 0:
             payload.update(ok=False, needsAuth=True, messageKey=_classify_privileged_failure(status_res))
             return payload

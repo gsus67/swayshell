@@ -5861,7 +5861,7 @@ ShellRoot {
 
         self.run_qml(qml, "REREAD []", after=after, patches={"FirewallService.qml": [
             ("readonly property string helper:", "property string helper:"),
-            ('deadline.interval = args.includes("--permanent") ? 174000 : privileged ? 89000 : 30000;',
+            ('deadline.interval = args.includes("--permanent") ? 315000 : privileged ? 234000 : 30000;',
              "deadline.interval = 2000;"),
         ]})
 
