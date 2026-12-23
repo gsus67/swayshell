@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import Qt.labs.folderlistmodel
+import Quickshell
 import Quickshell.Io
 import "MonitorModel.js" as Model
 
@@ -9,11 +10,15 @@ Item {
     required property var settings
     property string drmDirectory: "/sys/class/drm"
     property int generation: 0
-    property double nextAttempt: 0
+    property bool launched: false // The first query has no previous launch to wait for.
+    property int backoff: 0 // Failure wait, counted by sinceFailure.
     property int retryDelay: 30000
     property var nvidiaCards: []
-    property bool nvidiaEnabled: false
+    // Declared in the module settings: nothing is executed to find out what is installed.
+    readonly property bool nvidiaEnabled: settings.nvidia === true
     property bool pending: false
+    property bool starting: false
+    property bool startFailed: false
     property bool failed: false
     property string output: ""
     property int remaining: 0
@@ -34,19 +39,28 @@ Item {
 
     function refresh(): void {
         generation++;
-        if (!nvidiaEnabled || pending || process.running || Date.now() < nextAttempt) return;
+        if (!nvidiaEnabled || startFailed || pending || process.running || sinceFailure.elapsedMs() < backoff) return;
         // NVIDIA queries can wake a suspended dGPU, even when sysfs is available.
-        nextAttempt = Date.now() + Math.max(5, Model.interval(settings.interval)) * 1000;
+        if (launched && sinceLaunch.elapsedMs() < Math.max(5, Model.interval(settings.interval)) * 1000) return;
+        launched = true;
+        sinceLaunch.restartMs();
         pending = true;
+        starting = true;
         failed = false;
         output = "";
         remaining = 16384;
         deadline.restart();
         process.running = true;
     }
-    function nvidiaChecked(code: int): void {
-        nvidiaEnabled = code === 0;
-        if (nvidiaEnabled) refresh();
+    function configure(): void {
+        if (!nvidiaEnabled) {
+            nvidiaCards = [];
+            return;
+        }
+        backoff = 0;
+        retryDelay = 30000;
+        startFailed = false;
+        refresh();
     }
     function collect(data: string, stdout: bool): void {
         if (!pending || failed) return;
@@ -57,12 +71,15 @@ Item {
     function complete(code: int): void {
         if (!pending) return;
         deadline.stop();
-        nvidiaCards = !failed && code === 0 ? Model.nvidia(output) : [];
-        if (!nvidiaCards.length) {
-            nextAttempt = Date.now() + retryDelay;
+        // The declaration can be withdrawn while a query is in flight.
+        nvidiaCards = nvidiaEnabled && !failed && code === 0 ? Model.nvidia(output) : [];
+        if (nvidiaEnabled && !nvidiaCards.length) {
+            backoff = retryDelay;
+            sinceFailure.restartMs();
             retryDelay = Math.min(300000, retryDelay * 2);
         } else {
             retryDelay = 30000;
+            backoff = 0;
         }
         pending = false;
         output = "";
@@ -74,10 +91,20 @@ Item {
         if (process.running && Number(process.processId) > 0) process.signal(9);
         else { process.running = false; complete(-1); }
     }
+    function launchFailed(): void {
+        // Missing or not executable: retrying would only repeat Quickshell's warning.
+        starting = false;
+        startFailed = true;
+        complete(-1);
+    }
+    onNvidiaEnabledChanged: configure()
     Component.onCompleted: refresh()
     Component.onDestruction: {
         if (process.running && Number(process.processId) > 0) process.signal(9);
     }
+    // Monotonic: setting the system clock neither skips nor stretches a wait.
+    ElapsedTimer { id: sinceLaunch }
+    ElapsedTimer { id: sinceFailure }
     Timer {
         interval: Model.interval(service.settings.interval) * 1000
         running: true
@@ -85,13 +112,6 @@ Item {
         onTriggered: service.refresh()
     }
     Timer { id: deadline; interval: 1500; onTriggered: service.abort() }
-    // Probe once per service lifetime; absent NVIDIA tools must never be launched.
-    Process {
-        command: ["/usr/bin/test", "-x", "/usr/bin/nvidia-smi"]
-        running: true
-        stdinEnabled: false
-        onExited: (code, status) => service.nvidiaChecked(status === 0 ? code : -1)
-    }
     Process {
         id: process
         command: ["/usr/bin/nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
@@ -100,6 +120,9 @@ Item {
         stdinEnabled: false
         stdout: SplitParser { splitMarker: ""; onRead: data => service.collect(data, true) }
         stderr: SplitParser { splitMarker: ""; onRead: data => service.collect(data, false) }
+        onStarted: service.starting = false
+        // A launch failure stops Process without emitting exited.
+        onRunningChanged: if (!running && service.starting) service.launchFailed()
         onExited: (code, status) => service.complete(status === 0 ? code : -1)
     }
     FolderListModel {

@@ -30,7 +30,8 @@ BASE_SYSTEM = {
     "swayshellctl", "systemd-run", "test", "timedatectl", "top", "unix_chkpwd", "uptime",
 }
 # Executables owned by the start menu catalogs (distribution package manager, mise, npm), by the
-# user's own choice, or by drivers. swayshell detects them and hides what needs them when absent.
+# user's own choice, or by drivers. swayshell detects them and hides what needs them when absent,
+# except nvidia-smi: it is not detected, the gpu module runs it only if its settings declare it.
 CATALOG_MANAGED = {
     "apt", "apt-get", "dnf", "dnf5", "lutris", "makepkg", "mise", "npm", "nvidia-smi", "pacman",
     "pacman-conf", "paccache", "paru", "rpm", "sshd", "sudo", "ufw", "umu-run", "xdg-terminal-exec",
