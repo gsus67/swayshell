@@ -215,11 +215,11 @@ def subjects(stdout):
     return lines
 
 
-def incoming_subjects(repo_args, current, latest, alternates):
+def incoming_subjects(preview_args, current, latest):
     """Return the incoming commit subjects, or None when Git cannot list them."""
     try:
-        result = run_git(git_args(*repo_args, "log", "--no-merges", "--format=%s", f"{current}..{latest}", "--"),
-                         alternates=alternates, accepted=range(256))
+        result = run_git(git_args(*preview_args, "log", "--no-merges", "--format=%s", f"{current}..{latest}", "--"),
+                         accepted=range(256))
     except UpdateError:
         print(t("startmenu.shell_update_log_failed"))
         return None
@@ -447,9 +447,10 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
     repo = locate(path)
     state = checkout_state(repo)
     _, _, current = state
-    # Development also fetches release tags (explicit refspec; --no-tags stays) to name versions.
-    upstream = (("refs/heads/main:refs/remotes/origin/main", "refs/tags/v*:refs/tags/v*") if channel == "main"
-                else ("refs/tags/*:refs/tags/*",))
+    # Both channels fetch main and release tags (explicit refspecs; --no-tags stays): tags name the
+    # versions, and a `--depth 1` checkout of main only links to a release through main's history.
+    upstream = ("refs/heads/main:refs/remotes/origin/main",
+                "refs/tags/v*:refs/tags/v*" if channel == "main" else "refs/tags/*:refs/tags/*")
     host = printable(socket.gethostname())
     print(t("startmenu.terminal_action", action=t("startmenu.update_shell")))
     print(t("startmenu.terminal_source", host=host, source=ORIGIN))
@@ -489,9 +490,12 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
         ancestry = run_git(git_args(*repo.args, "merge-base", "--is-ancestor", current, latest),
                            accepted=(0, 1), alternates=alternates)
         if ancestry.returncode:
+            # Ask the preview: it is never shallow, so no parents are hidden. 128 is Git's status for
+            # any fatal error. The expected one is a walk needing history that neither side has (main
+            # was rewritten); others, such as a damaged object, are reported as a divergence too.
             if channel == "stable" and not run_git(
-                    git_args(*repo.args, "merge-base", "--is-ancestor", latest, current),
-                    accepted=(0, 1), alternates=alternates).returncode:
+                    git_args(*preview_args, "merge-base", "--is-ancestor", latest, current),
+                    accepted=(0, 1, 128), alternates=repo.common_dir / "objects").returncode:
                 print(t("startmenu.shell_update_ahead_stable"))
                 return 0
             raise UpdateError("startmenu.shell_update_diverged")
@@ -500,7 +504,7 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
         if installed or incoming:
             unknown = t("startmenu.shell_update_version_unknown")
             print(t("startmenu.shell_update_versions", current=installed or unknown, latest=incoming or unknown))
-        changes = incoming_subjects(repo.args, current, latest, alternates)
+        changes = incoming_subjects(preview_args, current, latest)
         if changes:
             try:
                 groups = version_groups(preview_args, current, latest)
