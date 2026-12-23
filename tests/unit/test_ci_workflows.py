@@ -91,6 +91,14 @@ class CiPolicyTest(unittest.TestCase):
         run, = [line for line in commands if "python3 -m unittest" in line]
         self.assertIn('QT_LOGGING_RULES="$QT_LOGGING_RULES"', run)
 
+    def test_unit_job_has_bounded_timeout(self):
+        # Sin límite propio un panel colgado retiene el runner hasta el tope de GitHub (6 h).
+        block = jobs((WORKFLOWS / "unit.yml").read_text(encoding="utf-8"))["unit"]
+        declared = re.findall(r"(?m)^    timeout-minutes: (\d+)\s*$", block)
+        self.assertEqual(len(declared), 1, "unit debe declarar timeout-minutes a nivel de job")
+        self.assertGreater(int(declared[0]), 0)
+        self.assertLessEqual(int(declared[0]), 60)
+
     def test_pull_request_types_react_to_labels(self):
         for name in list(FAST) + list(SLOW):
             text = (WORKFLOWS / name).read_text(encoding="utf-8")

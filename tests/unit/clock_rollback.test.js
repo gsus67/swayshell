@@ -96,9 +96,9 @@ function gpu() {
     const s = load('GpuService.qml', {settings: {interval: 5}, nvidiaEnabled: true, pending: false, failed: false,
         launched: false, starting: false, startFailed: false, output: '', nvidiaCards: [], Model: {interval: () => 1, nvidia: () => []},
         process, deadline: {restart() {}, stop() {}}});
-    s.attempt = () => {
+    s.attempt = tick => {
         const before = launches.length;
-        s.refresh();
+        s.refresh(tick);
         return launches.length > before;
     };
     s.launches = launches;
@@ -123,6 +123,53 @@ test('NVIDIA queries keep the minimum time between good samples when the clock i
     s.pass(1);
     s.refresh();
     assert.equal(s.launches.length, 2);
+});
+
+test('a NVIDIA tick that lands a little early still queries, and none lands too close (#278)', () => {
+    const s = gpu();
+    s.Model.nvidia = () => [{percent: 1}];
+    s.refresh();
+    s.end(0);
+    // Real ticks drift by about 250 ms: this one used to be skipped and 5 s became 10 s.
+    s.pass(4750);
+    assert.equal(s.attempt(), false); // anything but a tick keeps the full 5 s
+    assert.equal(s.attempt(true), true);
+    s.end(0);
+    s.pass(4000);
+    assert.equal(s.attempt(true), false);
+});
+
+test('the NVIDIA tick tolerance is a tenth of the wait, at 1, 5 and 10 s (#278)', () => {
+    for (const [interval, wait] of [[1, 5000], [5, 5000], [10, 10000]]) {
+        const s = gpu();
+        s.Model.interval = () => interval;
+        s.Model.nvidia = () => [{percent: 1}];
+        s.refresh();
+        s.end(0);
+        s.pass(wait * 0.9 - 1);
+        assert.equal(s.attempt(true), false, 'one ms short of the tolerance, interval ' + interval);
+        s.pass(1);
+        assert.equal(s.attempt(true), true, 'exactly at the tolerance, interval ' + interval);
+        s.end(0);
+        s.pass(wait - 1);
+        assert.equal(s.attempt(false), false, 'a request that is not a tick keeps the whole wait, interval ' + interval);
+        s.pass(1);
+        assert.equal(s.attempt(false), true, 'and the whole wait is enough, interval ' + interval);
+    }
+});
+
+test('the repeating NVIDIA Timer asks as a tick (#278)', () => {
+    const source = fs.readFileSync(path.join(core, 'GpuService.qml'), 'utf8');
+    const block = source.match(/^    Timer \{\n(?:        .*\n)+?    \}$/gm).find(text => /repeat: true/.test(text));
+    const handler = block.match(/onTriggered: (.+)/)[1];
+    const s = gpu();
+    s.Model.nvidia = () => [{percent: 1}];
+    s.refresh();
+    s.end(0);
+    s.pass(4500);
+    const before = s.launches.length;
+    vm.runInContext('(function() {' + handler + '})()', s);
+    assert.equal(s.launches.length, before + 1, 'the timer handler gets the tick tolerance');
 });
 
 test('a NVIDIA query that fails after the clock is set back still starts its retry wait', () => {

@@ -18,6 +18,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   confirmación abierta, la vista de Avisos vuelve a pedir la vista previa con las listas nuevas
   (también si estaba rechazada), así que la tarjeta no queda sin pasos ni motivo. Una solución
   que ya se está aplicando, las de booleanos y la vuelta a Enforcing no se tocan.
+- **CI: el job de pruebas unitarias admite hasta 60 minutos (#336).** La suite ya tarda entre
+  26 y 30 minutos y el límite de 30 del job `unit` en `.github/workflows/unit.yml` la
+  cancelaba al rozarlo. Se sube a 60 minutos, que sigue cortando un panel colgado mucho antes
+  que el límite de GitHub (6 h).
 - **Cortafuegos: se avisa si puede quedar apagado tras reiniciar (#293).** «Activar
   cortafuegos» no habilita el servicio al arrancar. La tarjeta de estado muestra ahora si
   `firewalld` o `ufw` se inicia al arrancar; si no está habilitado, está enmascarado o no se
@@ -491,6 +495,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   clasifican redondeados a 8 bits como los reduce Qt: un alfa de 128 o menos no se ve. Al
   clasificar el color no se vuelven a comprobar los índices de la paleta.
 
+- **La consulta NVIDIA ya no se salta tics (#278).** Los tics del temporizador se desvían
+  (unos 250 ms con 5 s, hasta un 5 % del intervalo) y la consulta, que exige como mínimo 5 s
+  o el intervalo entre dos, esperaba al tic siguiente (5 s pasaban a 10 s, y con
+  1 s un tic a los 4,95 s pasaba al siguiente, a unos 6 s). Ahora el tic admite una
+  tolerancia del 10 % de la espera (500 ms con 5 s, 1 s con 10 s) y el periodo real es el
+  configurado; cualquier otra petición (p. ej. volver a declarar NVIDIA) sigue exigiendo la
+  espera entera.
 - **Pantallas: guardar la disposición (parte 4, refs #214).** `display_cli.py save` escribe las
   pantallas conectadas en `outputs.conf`, que el instalador incluye en su bloque de la
   configuración de Sway (vuelve a ejecutarlo en una instalación anterior). Identifica cada una
