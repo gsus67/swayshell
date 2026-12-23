@@ -96,9 +96,9 @@ function gpu() {
     const s = load('GpuService.qml', {settings: {interval: 5}, nvidiaEnabled: true, pending: false, failed: false,
         launched: false, starting: false, startFailed: false, output: '', nvidiaCards: [], Model: {interval: () => 1, nvidia: () => []},
         process, deadline: {restart() {}, stop() {}}});
-    s.attempt = () => {
+    s.attempt = tick => {
         const before = launches.length;
-        s.refresh();
+        s.refresh(tick);
         return launches.length > before;
     };
     s.launches = launches;
@@ -123,6 +123,20 @@ test('NVIDIA queries keep the minimum time between good samples when the clock i
     s.pass(1);
     s.refresh();
     assert.equal(s.launches.length, 2);
+});
+
+test('a NVIDIA tick that lands a little early still queries, and none lands too close (#278)', () => {
+    const s = gpu();
+    s.Model.nvidia = () => [{percent: 1}];
+    s.refresh();
+    s.end(0);
+    // Real ticks drift by about 250 ms: this one used to be skipped and 5 s became 10 s.
+    s.pass(4750);
+    assert.equal(s.attempt(), false); // anything but a tick keeps the full 5 s
+    assert.equal(s.attempt(true), true);
+    s.end(0);
+    s.pass(4000);
+    assert.equal(s.attempt(true), false);
 });
 
 test('a NVIDIA query that fails after the clock is set back still starts its retry wait', () => {
