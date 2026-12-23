@@ -1,9 +1,14 @@
 """Quickshell's QML JS engine rejects object spread/rest ({...x}); array and call spread are fine."""
 import re
+import sys
 import unittest
 from pathlib import Path
 
-SHELL = Path(__file__).resolve().parents[2] / "shell"
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
+SHELL = ROOT / "shell"
 TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|`(?:\\.|[^`\\])*`|\.\.\.|[\[\](){}]', re.S)
 PAIRS = {"]": "[", ")": "(", "}": "{"}
 

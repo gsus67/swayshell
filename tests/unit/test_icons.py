@@ -3,10 +3,13 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import unittest
 
-
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
 SOURCE = (ROOT / "shell/core/Icons.qml").read_text(encoding="utf-8")
 
 

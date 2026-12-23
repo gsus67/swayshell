@@ -17,11 +17,14 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
 sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell import selinux as se
 from swayshell import selinux_preflight as preflight
-from tests.unit.probe_process import popen_in_group  # noqa: E402
+from tests.unit.probe_process import popen_in_group
 
 BINARIES = {"sestatus": "/usr/sbin/sestatus", "getenforce": "/usr/sbin/getenforce",
             "getsebool": "/usr/sbin/getsebool"}
@@ -434,6 +437,23 @@ class RunArgvTests(unittest.TestCase):
             self.assertTrue(child.stdout.closed)
             self.assertEqual(events[1][0], "wait")
 
+    def test_a_command_ended_by_a_signal_is_cut_off_never_a_refusal(self):
+        result = se.run_argv([sys.executable, "-I", "-c", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"])
+        self.assertEqual((result.interrupted, result.os_error, result.returncode), (True, False, -1))
+        self.assertEqual(se._step_failure(result, "selinux.apply_failed"), "selinux.interrupted")
+
+    def test_an_error_while_reading_a_started_command_is_not_a_failure_to_start_it(self):
+        class Broken(se.selectors.DefaultSelector):
+            def select(self, timeout=None):
+                raise OSError(5, "I/O error")
+
+        with patch.object(se.selectors, "DefaultSelector", Broken):
+            result = se.run_argv([sys.executable, "-I", "-c", "import time; time.sleep(30)"])
+        self.assertEqual((result.interrupted, result.os_error, result.returncode), (True, False, -1))
+        # For a read it is still a failed read.
+        with self.assertRaisesRegex(se.SelinuxError, "selinux.read_failed"):
+            se._output(result)
+
     def test_output_over_the_limit_is_cut_off_and_flagged(self):
         code = "import sys; sys.stdout.write('x' * 2000000)"
         result = se.run_argv([sys.executable, "-I", "-c", code], limit=1000)
@@ -573,10 +593,13 @@ class ImportAndSurfaceTests(unittest.TestCase):
                          ["set_boolean", "set_context", "set_enforcing", "set_port"])
 
     def test_only_the_official_binaries_are_named_with_a_path(self):
-        for path in ("lib/swayshell/selinux.py", "lib/swayshell/selinux_preflight.py", "shell/core/selinux_cli.py"):
+        for path in ("lib/swayshell/selinux.py", "lib/swayshell/selinux_preflight.py", "shell/core/selinux_cli.py",
+                     "lib/swayshell/privileged_unit.py"):
             source = (ROOT / path).read_text()
             paths = set(re.findall(r"(?<![\w.~-])/(?:usr/)?s?bin/[\w.+-]*", source))
-            if path.endswith("/selinux.py"):
+            if path.endswith("/privileged_unit.py"):  # the stop of the transient unit and the call it stops
+                self.assertEqual(paths, {"/usr/bin/systemctl", "/usr/bin/systemd-run"})
+            elif path.endswith("/selinux.py"):
                 self.assertEqual(paths, {f"/usr/{directory}/{name}" for directory in ("sbin", "bin")
                                          for name in ("sestatus", "getenforce", "getsebool", "setsebool",
                                                       "semanage", "restorecon", "matchpathcon", "setenforce")}
@@ -640,7 +663,8 @@ class BridgeTests(unittest.TestCase):
                 "selinux.preflight.rule_missing", "selinux.preflight.disabled",
                 "selinux.preflight.read_failed", "selinux.preflight.ports_not_loaded",
                 "selinux.alerts_missing", "selinux.alerts_unreadable",
-                "selinux.alert_not_applicable", "selinux.enforcing_unchanged", "selinux.mode_failed"}
+                "selinux.alert_not_applicable", "selinux.enforcing_unchanged", "selinux.mode_failed",
+                "selinux.interrupted"}
         self.assertEqual(set(se.ERROR_KEYS), keys)
         self.assertEqual({key for key in keys if key.startswith("selinux.preflight.")},
                          set(preflight.PREFLIGHT_KEYS))
@@ -1122,6 +1146,23 @@ class BooleanBackendTests(unittest.TestCase):
         self.assertIn("pudo aplicarse", texts["es"])
         self.assertIn("may have been applied", texts["en"])
 
+    def test_a_change_whose_output_was_cut_off_is_uncertain_never_a_plain_failure(self):
+        # The client is killed and the unit stopped: the change may already have been made.
+        for flag in ("truncated", "interrupted"):
+            cut = done(returncode=-1, **{flag: True})
+            for scope in ("session", "permanent"):
+                run = counted({BINARIES["getsebool"]: done(GETSEBOOL_NORMAL), PKEXEC: cut})
+                with self.subTest(flag=flag, scope=scope):
+                    result = se.set_boolean("virt_use_usb", "off", scope, binaries=WRITE_BINARIES, run=run, **USER)
+                    self.assertEqual((result["ok"], result["messageKey"], result["previousValue"]),
+                                     (False, "selinux.interrupted", "on"))
+        self.assertEqual(se.error_key("selinux.interrupted"), "selinux.interrupted")
+        for language, words in (("es", ("Resultado incierto", "pudo aplicarse")),
+                                ("en", ("Uncertain result", "may have been applied"))):
+            text = json.loads((ROOT / f"i18n/{language}.json").read_text())["selinux.interrupted"]
+            for word in words:
+                self.assertIn(word, text)
+
     def test_a_session_boolean_that_already_has_the_value_is_not_changed(self):
         for name, value, current in (("virt_use_usb", "on", "on"), ("abrt_anon_write", "off", "off")):
             for function in (se.set_boolean, se.preview_boolean):
@@ -1351,7 +1392,7 @@ class BooleanBridgeTests(unittest.TestCase):
                 self.assertEqual(result, {"ok": False, "messageKey": "selinux.read_failed"})
         with patch.dict(self.cli.BOOLEAN_ACTIONS, {"set-boolean": lambda *args, **options: 1 / 0}):
             result, _ = self.call(["set-boolean", "virt_use_usb", "off", "session"], run=no_run)
-        self.assertEqual(result, {"ok": False, "messageKey": "selinux.read_failed"})
+        self.assertEqual(result, {"ok": False, "messageKey": "selinux.interrupted"})
 
     def test_terminal_mode_only_accepts_set_boolean_from_a_terminal_as_a_user(self):
         class Terminal:
@@ -2013,6 +2054,15 @@ class ContextBackendTests(unittest.TestCase):
         self.assertEqual((result["ok"], result["messageKey"], result["partial"]), (False, "selinux.timeout", True))
         self.assertEqual(result["retry"]["relabelPath"], None)
         self.assertNotIn("relabelRetry", result)
+
+    def test_a_rule_whose_output_was_cut_off_is_partial_like_a_timeout(self):
+        run = ScriptedRun(writes=[done("", returncode=-1, truncated=True), done("")])
+        result, run = self.plan(se.set_context, PATTERN, HTTPD, BASE, run=run)
+        self.assertEqual((result["ok"], result["messageKey"], result["partial"]),
+                         (False, "selinux.interrupted", True))
+        self.assertEqual(result["retry"]["action"], "set-context")
+        self.assertEqual(result["relabelRetry"], {"action": "relabel", "path": BASE, "scope": "recursive"})
+        self.assertEqual(len(run.privileged()), 1)
 
     def test_a_timed_out_rule_is_refused_when_repeated_if_it_did_apply(self):
         # The retry goes through the whole preflight again: once the rule exists it is a conflict.
@@ -3139,7 +3189,7 @@ class ContextBridgeTests(unittest.TestCase):
                 self.assertEqual(result, {"ok": False, "messageKey": "selinux.read_failed"})
         with patch.dict(self.cli.CONTEXT_ACTIONS, {"set-port": (lambda *args, **options: 1 / 0, 3, 3)}):
             result, _ = self.call(["set-port", "tcp", "80", "http_port_t"], run=no_run)
-        self.assertEqual(result, {"ok": False, "messageKey": "selinux.read_failed"})
+        self.assertEqual(result, {"ok": False, "messageKey": "selinux.interrupted"})
 
     def terminal(self, arguments, main_result=None, tty=True, euid=1000):
         class Terminal:

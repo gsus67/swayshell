@@ -239,6 +239,43 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (#312).** En la terminal de instalación, un Ctrl+C o un cierre de ventana justo cuando el
   programa se niega a empezar (llamada no admitida, código 2, u orden desconocida, código 1)
   conserva ese código en vez de salir con 125.
+- **Un plazo agotado ya no deja viva la orden privilegiada sin avisar (#288).** En el
+  cortafuegos, SELinux y el inicio automático, la unidad de usuario que lleva `pkexec`
+  tiene nombre propio y `RuntimeMaxSec`; el auxiliar pide pararla si, estando vivo, vence su
+  plazo o la orden se corta, pero si muere el propio auxiliar (lo mata la interfaz o se cierra
+  el shell) no se pide ninguna parada y solo queda `RuntimeMaxSec`. El resultado se muestra
+  como «resultado incierto»; el cortafuegos además relee el
+  estado y mantiene ese aviso, salvo que la relectura confirme la regla en ejecución y
+  permanente (al añadir o quitar una regla permanente se anuncia entonces como hecho). La
+  parada se pide sin privilegios: no está comprobado que detenga lo que ya corre como `root`,
+  y si falla, la unidad y el motivo quedan en el diario del sistema. Una señal que termina el cliente
+  `systemd-run`, o en SELinux una salida demasiado grande que corta la orden, ya no se
+  informa como fallo seguro sino como incierta. Tampoco un proceso auxiliar que muere o
+  responde algo ilegible durante un cambio (el cortafuegos relee además el estado y mantiene
+  el aviso), y un fallo al leer el estado del inicio automático ya no tapa el resultado del
+  cambio. En SELinux, una respuesta de éxito que no lleva la clave del cambio hecho se trata
+  igual que una ilegible: se muestra como resultado incierto («interrumpido») y no como
+  fallo al aplicar (lo que no ofrece repetir el cambio en la terminal). En el cortafuegos,
+  un proceso que rechaza la señal ya no retiene la respuesta. La interfaz espera ahora al
+  auxiliar lo que este puede tardar, no solo tras su plazo de escritura: el cortafuegos
+  detecta cuál usa en cada lectura (21 s), pregunta si el motor arranca al iniciar (5 s,
+  también en cada lectura), llama a D-Bus, lee el estado, y cada orden
+  privilegiada que vence suma 14 s (recoger al cliente cortado, parar la unidad y recoger
+  esa orden; 20 s en SELinux). Esa suma es de 236 s en el camino más lento de un cambio no
+  permanente y de 317 s en uno permanente; la interfaz espera 239 y 320 s, 3 s más para
+  arrancar el auxiliar, en lugar de los 75 y 160 s anteriores, que no lo cubrían, para que
+  llegue a pedir la parada. En SELinux la espera también suma las lecturas del modo
+  (`getenforce`, hasta 10 s) que preceden a cada paso: una regla con reetiquetado espera
+  500 s (510 s al eliminarla) y el arreglo de una alerta con regla de archivos 505 s, no
+  los 470 y 475 s que quedaban por debajo de lo que el auxiliar puede tardar. Pruebas
+  nuevas suman esos peores casos con las órdenes que el código ejecuta, también las rutas
+  de firewalld y SELinux que antes solo se calculaban a mano. El diario dice «output
+  truncated» cuando la parada de SELinux escribió demasiado, y no «could not run». El
+  inicio automático avisa de fallo, no de resultado incierto, cuando falla antes de
+  lanzar nada; un error inesperado después de lanzar la unidad (también al avisar de que no
+  se pudo parar) da resultado incierto, no fallo. Abrir la pestaña de conexiones o de registros mientras
+  se resuelve un cambio ya no cancela la relectura ni borra el aviso: esas listas esperan a
+  que termine y no lo quitan.
 - **Ctrl+C o cerrar la ventana ya no falsean el resultado de la instalación (#312).** En la
   terminal que abren SELinux y el cortafuegos, un Ctrl+C o un cierre de la ventana que el
   programa recibe antes de su comprobación previa a una orden impiden que esa orden empiece.
@@ -424,9 +461,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   - La prueba de `probe` ejecuta el archivo como guion con todos los programas simulados,
     `git` incluido.
 
-  Además, importar el paquete `tests` da a la ejecución su propio `XDG_DATA_HOME`,
-  `XDG_STATE_HOME`, `XDG_CACHE_HOME` y `XDG_CONFIG_HOME` en un directorio temporal que se borra
-  al terminar:
+  Además, importar el paquete `tests` (primera de las dos capas de aislamiento; la segunda,
+  `tests.unit`, es la de la entrada de #258 más abajo) da a la ejecución su propio
+  `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` y `XDG_CONFIG_HOME` en un directorio
+  temporal que se borra al terminar:
   - También se borra si una señal (`SIGTERM`, `SIGHUP`, `SIGQUIT`) detiene la ejecución, y la
     señal sigue su curso: la ejecución se detiene al momento, sin que la prueba en curso la tome
     por un error ni se lancen las siguientes.
@@ -438,8 +476,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   - Las pruebas del sondeo de procesos comprueban que las ejecuciones hijas, detenidas por
     señal, no dejan ningún directorio.
 
-  Es lo único que se garantiza: solo cambian esas cuatro variables, en el entorno de la ejecución
-  y en el de lo que ella lance. No se garantiza que ninguna prueba escriba en tu perfil:
+  Esa capa, por sí sola, solo garantiza eso: solo cambian esas cuatro variables, en el entorno de
+  la ejecución y en el de lo que ella lance. Con solo esa capa no se garantiza que ninguna prueba
+  escriba en tu perfil:
   - `HOME` y `XDG_RUNTIME_DIR` no cambian: una ruta fija bajo `$HOME` sigue siendo la de tu perfil.
   - Una prueba que vacía el entorno (`patch.dict(os.environ, {}, clear=True)`) deja de ver la
     redirección mientras dura.
@@ -449,11 +488,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
     la confianza que da a un `mise.toml` vive en su estado, así que queda en el directorio
     temporal y no en tu perfil.
 
-  Eso exige importar el paquete: un `discover` sin `-t .` o `python3 tests/unit/<módulo>.py`
-  (que ejecuta el archivo como guion) no lo garantizan. Desde la raíz del repositorio sí lo
-  importan `python3 -m unittest tests.unit.<módulo>` y `python3 -m unittest tests/unit/<módulo>.py`
-  (unittest convierte esa ruta relativa en el nombre con puntos). Las guías ejecutan la suite con
-  `discover -s tests/unit -t .` (`CONTRIBUTING.md` lo explica).
+  La segunda capa, el paquete `tests.unit` (importa también `tests`), mueve la ejecución a una
+  `HOME` temporal sin ninguna variable `XDG_*` heredada, así que esas cuatro carpetas dejan de
+  usarse (las XDG pasan a ser las de por defecto dentro de esa `HOME`) y cubre `HOME` y
+  `XDG_RUNTIME_DIR`; sigue sin cubrir una prueba que vacíe el entorno ni las carpetas de mise.
+  Toda ejecución de las pruebas de Python carga las dos capas, también con un `discover` sin
+  `-t .` o con `python3 tests/unit/<módulo>.py` (que ejecuta el archivo como guion), porque cada
+  módulo importa `tests.unit.profile_env` antes de importar código del proyecto; solo un programa
+  que no sea un módulo de pruebas e importe únicamente `tests` obtiene la primera sola. Las guías
+  ejecutan la suite con `discover -s tests/unit -t .` (`CONTRIBUTING.md` lo explica).
   `tests/unit/test_profile_isolation.py` lo comprueba, además de que un programa que escribe en
   esos cuatro directorios, lanzado desde un perfil ajeno por las funciones reales del sondeo, no
   lo modifica.
@@ -466,6 +509,33 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   qué zona de firewalld pertenece cada interfaz y asignarle otra, solo en ejecución o
   también de forma permanente, con vista previa exacta y confirmación. La lectura y la
   ventana usan la cuenta normal; la autorización se pide con Polkit solo al aplicar.
+- **Pruebas: ejecutarlas ya no escribe en el perfil de quien las lanza (#258).**
+  Con `XDG_DATA_HOME` definida en la sesión, las pruebas del instalador reescribían el
+  lanzador de programas de Windows y su generador de miniaturas, que quedaban apuntando a la
+  copia de trabajo temporal. Ahora las pruebas de Python usan un perfil desechable, tanto en
+  la suite completa como al lanzar un solo archivo (`discover -p` o `python3 tests/unit/…`):
+  tienen `HOME` propia, no heredan ninguna variable `XDG_*` (solo se define un
+  `XDG_RUNTIME_DIR` privado) ni las que llevan a la sesión (bus de D-Bus, sockets de Sway,
+  PulseAudio y PipeWire, `SSH_AUTH_SOCK`, `GNUPGHOME`, `NOTIFY_SOCKET`), a Wine, a Zsh, a la
+  configuración global de Git o a la carpeta de usuario de Python, y una prueba falla si algún
+  módulo no aplica ese aislamiento. El perfil se borra al terminar la ejecución, también si
+  una señal `SIGTERM`, `SIGHUP` o `SIGQUIT` (un tiempo máximo, un terminal cerrado,
+  `Ctrl+\`) la interrumpe, y un fallo al borrarlo se muestra en lugar de ocultarse (lo
+  dejan `SIGKILL` y un fallo del propio proceso, como `SIGSEGV`). Para
+  borrarlo solo se abren los permisos de carpetas reales de dentro del perfil (las veces que
+  haga falta, también si están bloqueadas unas dentro de otras): nunca los de
+  un enlace simbólico ni los de la carpeta que lo contiene. La excepción son las carpetas
+  de datos y configuración de mise (`MISE_DATA_DIR` y `MISE_CONFIG_DIR`), que siguen
+  apuntando a las originales para que sus ejecutables encuentren las herramientas ya
+  instaladas. Tampoco se heredan el tema ni la plataforma gráfica de la sesión, que sin
+  pantalla impedían abrir la ventana de prueba del instalador. La comprobación automática
+  instala ahora `xdg-utils` y `desktop-file-utils`, así que verifica también el lanzador y
+  el generador de miniaturas (si faltaran allí, la prueba falla en lugar de omitirse). Un
+  `ruff.toml` nuevo no aplica E402 a `tests/`, donde las importaciones deben seguir a la
+  carga del perfil. El borrado del perfil funciona también con Python 3.11, el mínimo
+  documentado. Quien tenga esos archivos alterados debe borrar
+  `~/.local/share/thumbnailers/swayshell-exe.thumbnailer` (o el equivalente en
+  `XDG_DATA_HOME`) y volver a ejecutar el instalador desde su copia instalada.
 - **Seguridad: accesibilidad y pulido de las ventanas de SELinux y cortafuegos (refs #150).**
   Las opciones elegidas, los botones repetidos, los campos no válidos (que ahora explican el
   motivo) y los grupos de opciones tienen nombre o estado accesible, y los títulos son

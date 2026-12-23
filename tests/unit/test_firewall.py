@@ -15,6 +15,9 @@ from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
 
@@ -588,18 +591,18 @@ class FirewallTerminalCliTests(unittest.TestCase):
                 self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", cut)), expected)
 
     def test_run_argv_marks_an_expired_timeout_and_only_that(self):
-        expired = subprocess.TimeoutExpired("cmd", 1)
-        with patch.object(fw.subprocess, "run", side_effect=expired):
-            result = fw.run_argv(["/usr/bin/true"])
+        # run_argv starts the child with Popen and returns at the deadline: a real child is the honest probe.
+        result = fw.run_argv([sys.executable, "-I", "-c", "import time; time.sleep(20)"], timeout=0.2)
         self.assertTrue(result.timed_out)
         self.assertFalse(result.os_error)
         self.assertEqual(fw._failure_detail(result), "")
         self.assertEqual(fw._classify_privileged_failure(result), "firewall.timeout")
         # A command killed by a signal has the same return code but is not a timeout.
-        killed = subprocess.CompletedProcess(["x"], -1, "", "Hangup")
-        with patch.object(fw.subprocess, "run", return_value=killed):
-            result = fw.run_argv(["/usr/bin/true"])
+        hangup = ("import os, signal, sys; sys.stderr.write('Hangup'); sys.stderr.flush(); "
+                  "os.kill(os.getpid(), signal.SIGHUP)")
+        result = fw.run_argv([sys.executable, "-I", "-c", hangup], timeout=10)
         self.assertFalse(result.timed_out)
+        self.assertTrue(result.interrupted)
         self.assertEqual(fw._failure_detail(result), "Hangup")
 
     def test_our_own_markers_and_dbus_texts_are_not_shown_as_command_output(self):
@@ -2549,8 +2552,10 @@ class FirewallWorkflowTests(unittest.TestCase):
         self.assertNotIn("WlrKeyboardFocus.Exclusive", window_qml)
 
         service_qml = (ROOT / "shell/core/FirewallService.qml").read_text(encoding="utf-8")
-        self.assertIn("privileged ? 75000 : 30000", service_qml)
-        self.assertNotIn("15000", service_qml)
+        self.assertIn('args.includes("--permanent") ? 320000 : privileged ? 239000 : 30000', service_qml)
+        # The old 15000 deadline is gone. It is matched as a whole number so that a longer value which
+        # merely ends in those digits (for example 315000) would not count as the old one.
+        self.assertIsNone(re.search(r"(?<!\d)15000(?!\d)", service_qml))
 
     def test_firewall_window_hides_while_sudo_terminal_runs(self):
         service_qml = (ROOT / "shell/core/FirewallService.qml").read_text(encoding="utf-8")
@@ -2689,6 +2694,8 @@ ShellRoot {
         property bool canOpenTerminal: false
         property bool loading: false
         property bool busy: false
+        // The real service is settled when it is idle and has no pending re-read.
+        readonly property bool settled: !busy
         property string messageKey: ""
         property bool messageIsError: false
         property string causeKey: ""

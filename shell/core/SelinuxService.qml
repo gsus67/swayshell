@@ -22,9 +22,11 @@ Scope {
     property string interpreter: "/usr/bin/python3"
     property string helper: Quickshell.shellPath("core/selinux_cli.py")
     property int timeoutMs: 15000
-    // The helper limits a change to 75 s (until restart) or 160 s (permanent): these leave it margin.
-    property int applySessionTimeoutMs: 90000
-    property int applyPermanentTimeoutMs: 175000
+    // The helper limits a change to 75 s (until restart) or 160 s (permanent), and may then take 20 s
+    // more (5 s to reap the killed client, up to 10 s to stop its unit and 5 s to reap that stop
+    // command): these leave it margin for both.
+    property int applySessionTimeoutMs: 110000
+    property int applyPermanentTimeoutMs: 195000
 
     // The only error keys the helper may answer with (the same list as ERROR_KEYS in
     // lib/swayshell/selinux.py). Any other value (an unknown key, or the key of a text that is not an
@@ -38,8 +40,10 @@ Scope {
         "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
         "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
         "selinux.preflight.read_failed", "selinux.preflight.ports_not_loaded", "selinux.alerts_missing",
-        "selinux.alerts_unreadable",
-        "selinux.alert_not_applicable", "selinux.enforcing_unchanged", "selinux.mode_failed"]
+        "selinux.alerts_unreadable", "selinux.alert_not_applicable", "selinux.enforcing_unchanged",
+        "selinux.mode_failed", "selinux.interrupted"]
+    // A change that ends with one of these may have been made (UNCERTAIN_KEYS in the helper).
+    readonly property var uncertainKeys: ["selinux.timeout", "selinux.interrupted"]
     // The warning each delicate boolean carries when turned on (the same table as DELICATE_BOOLEANS in
     // lib/swayshell/selinux.py); a preview may carry that warning and no other.
     readonly property var warningByBoolean: ({
@@ -172,8 +176,9 @@ Scope {
     property string followVia: ""
     property int followRun: 0
     property var keptFix: null
-    // Added to the time the helper may take for the steps of a fix.
-    property int actionMarginMs: 15000
+    // Added to the time the helper may take for the steps of a fix; it includes the 20 s the helper
+    // may need to stop the unit of a step that timed out (reaping, stop and reaping again).
+    property int actionMarginMs: 35000
     // A fix of a port started or ended: the local port rules read before are not trusted any more.
     signal portRulesTouched()
 
@@ -559,21 +564,23 @@ Scope {
             try {
                 const parsed = JSON.parse(response);
                 if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.ok === "boolean") {
-                    handled = true;
                     if (parsed.ok && parsed.messageKey === appliedKey && lastRequest !== null) {
+                        handled = true;
                         applyOk = true;
                         applyMessageKey = appliedKey;
                         const canRevert = validValue(parsed.previousValue) && parsed.canRevert !== false;
                         applied = {name: lastRequest.name, value: lastRequest.value, scope: lastRequest.scope,
                             previousValue: canRevert ? parsed.previousValue : ""};
-                    } else {
-                        failApply(parsed.ok ? "selinux.apply_failed" : errorKey(parsed.messageKey));
+                    } else if (!parsed.ok) {
+                        handled = true;
+                        failApply(errorKey(parsed.messageKey));
                     }
                 }
             } catch (error) {}
         }
+        // The helper died or answered nonsense: the boolean may have been changed first.
         if (!handled)
-            failApply("selinux.apply_failed");
+            failApply("selinux.interrupted");
         // What the system has now is what is shown, whether the change worked or not.
         loadBooleans();
     }
@@ -900,10 +907,10 @@ Scope {
         actionRelabelRetry = retries.relabelRetry;
     }
 
-    // The outcome of a change that ran is not known (the interface gave up waiting, or the helper died
-    // or answered something unreadable).
-    function failUnknownAction(): void {
-        failAction("selinux.timeout");
+    // The outcome of a change that ran is not known: the interface gave up waiting (`key`
+    // "selinux.timeout"), or the helper died or answered something unreadable.
+    function failUnknownAction(key: string): void {
+        failAction(key);
         markActionPartial(null);
     }
 
@@ -947,17 +954,17 @@ Scope {
                         actionRevert = lastAction.revert;
                     } else {
                         failAction(errorKey(parsed.messageKey));
-                        // The helper's own limit on a single command does not say whether it finished.
+                        // A single command that was cut off does not say whether it finished.
                         if (parsed.partial === true)
                             markActionPartial(parsed);
-                        else if (actionMessageKey === "selinux.timeout")
+                        else if (uncertainKeys.includes(actionMessageKey))
                             markActionPartial(null);
                     }
                 }
             } catch (error) {}
         }
         if (!handled)
-            failUnknownAction();
+            failUnknownAction("selinux.interrupted");
         afterAction();
     }
 
@@ -1037,7 +1044,7 @@ Scope {
         onTriggered: {
             service.actionApplyTimedOut = true;
             service.stopAction();
-            service.failUnknownAction();
+            service.failUnknownAction("selinux.timeout");
             service.afterAction();
         }
     }
