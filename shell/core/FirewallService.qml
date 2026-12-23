@@ -26,6 +26,9 @@ Scope {
     property var permanentRules: []
     property bool permanentLoaded: false
     readonly property var displayRules: rules.concat(permanentRules.filter(rule => !rule.runtime))
+    // Some entry was not understood or did not fit whole: it is listed and marked.
+    readonly property bool rulesIncomplete: rulesLoaded
+        && displayRules.some(rule => rule.unrecognized === true || rule.truncated === true)
     property var connections: []
     property var logs: []
     property bool connectionsTruncated: false

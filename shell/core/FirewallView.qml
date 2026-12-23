@@ -170,7 +170,7 @@ Item {
         case "rich": return I18n.t("firewall.kind_rich");
         case "policy": case "target": case "interface": case "source": case "protocol":
         case "forward-port": case "source-port": case "icmp-block": case "forward":
-        case "masquerade": case "icmp-block-inversion":
+        case "masquerade": case "icmp-block-inversion": case "ingress-priority": case "egress-priority":
             return I18n.t("firewall.kind_" + kind);
         default: return I18n.t("firewall.kind_rule");
         }
@@ -1181,6 +1181,16 @@ Item {
                 }
 
                 Text {
+                    objectName: "firewallRulesIncomplete"
+                    width: parent.width
+                    visible: Boolean(view.firewall && view.firewall.rulesIncomplete)
+                    text: I18n.t("firewall.rules_incomplete")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.warning
+                    font { family: Theme.fontFamily; pixelSize: Theme.labelFontSize }
+                }
+                Text {
                     width: parent.width
                     text: I18n.t("firewall.runtime_hint")
                     textFormat: Text.PlainText
@@ -1283,6 +1293,8 @@ Item {
                 anchors.top: parent.top
                 anchors.margins: Theme.spacing
                 spacing: Theme.menuRowSpacing
+                // What is listed: the running rules plus the ones that are only saved.
+                readonly property var shownRules: view.firewall ? (view.firewall.displayRules || view.firewall.rules) : []
 
                 Item {
                     width: parent.width
@@ -1298,10 +1310,11 @@ Item {
                     }
                     Text {
                         id: rulesCount
+                        objectName: "firewallRulesCount"
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
                         visible: Boolean(view.firewall && view.firewall.rulesLoaded)
-                        text: view.firewall ? String(view.firewall.rules.length) : "0"
+                        text: String(rulesColumn.shownRules.length)
                         textFormat: Text.PlainText
                         color: Theme.muted
                         font.family: Theme.fontFamily
@@ -1340,7 +1353,7 @@ Item {
 
                 Text {
                     width: parent.width
-                    visible: Boolean(view.firewall && view.firewall.rulesLoaded && (view.firewall.displayRules || view.firewall.rules).length === 0)
+                    visible: Boolean(view.firewall && view.firewall.rulesLoaded && rulesColumn.shownRules.length === 0)
                     text: I18n.t("firewall.no_rules")
                     textFormat: Text.PlainText
                     color: Theme.muted
@@ -1349,7 +1362,7 @@ Item {
                 }
 
                 Repeater {
-                    model: view.firewall ? (view.firewall.displayRules || view.firewall.rules) : []
+                    model: rulesColumn.shownRules
 
                     Rectangle {
                         id: ruleCard
@@ -1406,6 +1419,7 @@ Item {
 
                                 Text {
                                     id: ruleDetail
+                                    objectName: "firewallRuleDetail"
                                     width: parent.width
                                     visible: text !== ""
                                     text: {
@@ -1420,17 +1434,21 @@ Item {
                                             parts.push(I18n.t("firewall.system_rule"));
                                         else if (!ruleCard.modelData.removable)
                                             parts.push(I18n.t("firewall.read_only"));
+                                        if (ruleCard.modelData.unrecognized)
+                                            parts.push(I18n.t("firewall.unrecognized"));
+                                        if (ruleCard.modelData.truncated)
+                                            parts.push(I18n.t("firewall.truncated"));
                                         if (ruleCard.modelData.zone)
                                             parts.push(Theme.plainText(ruleCard.modelData.zone, 64));
                                         const actionText = view.ruleActionLabel(ruleCard.modelData.action || "", ruleCard.modelData.direction || "");
                                         if (actionText)
                                             parts.push(actionText);
                                         if (ruleCard.modelData.from)
-                                            parts.push(Theme.plainText(ruleCard.modelData.from, 120));
+                                            parts.push(Theme.plainText(ruleCard.modelData.from, 2048));
                                         if (ruleCard.modelData.families)
                                             parts.push(Theme.plainText(ruleCard.modelData.families, 24));
                                         if (ruleCard.modelData.comment)
-                                            parts.push(Theme.plainText(ruleCard.modelData.comment, 160));
+                                            parts.push(Theme.plainText(ruleCard.modelData.comment, 2048));
                                         return parts.join(" · ");
                                     }
                                     textFormat: Text.PlainText
