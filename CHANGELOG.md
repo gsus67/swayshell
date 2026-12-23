@@ -17,7 +17,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   real, y estas últimas comprueban que no deja nada) e importar el paquete `tests` da a la
   ejecución su propio `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` y `XDG_CONFIG_HOME` en un
   directorio temporal que se borra al terminar, también si una señal (`SIGTERM`, `SIGHUP`) detiene
-  la ejecución; solo `SIGKILL` lo deja. Eso exige importarlo: un `discover` sin `-t .` o un solo
+  la ejecución (se borra y la señal sigue su curso: la ejecución se detiene al momento, sin que la
+  prueba en curso la tome por un error ni se lancen las siguientes); solo `SIGKILL` lo deja. Eso exige importarlo: un `discover` sin `-t .` o un solo
   módulo no lo garantizan, las guías ejecutan la suite con `discover -s tests/unit -t .`, y
   `tests/unit/test_profile_isolation.py` lo comprueba, además de que un programa que escribe en esos
   cuatro directorios, lanzado desde un perfil ajeno por las funciones reales del sondeo, no lo modifica.

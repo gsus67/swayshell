@@ -144,7 +144,7 @@ class SessionTests(unittest.TestCase):
 
 @unittest.skipUnless(QS, "Quickshell requerido")
 class PanelTests(unittest.TestCase):
-    def probe(self, config, fake_helper=True):
+    def probe(self, config):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             session = root / "shell"
@@ -154,9 +154,9 @@ class PanelTests(unittest.TestCase):
             for name in ("i18n", "themes", "bin", "lib", "config"):
                 (root / name).symlink_to(ROOT / name, target_is_directory=True)
             shutil.copytree(ROOT / "shell/modules", session / "modules")
-            if fake_helper:  # the real helper asks this machine's flatpak, which writes in the profile
-                # With no removable tool: the page lists the six steps, and Windows only once its launcher exists.
-                (session / "modules/startmenu/maintenance.py").write_text(STUB_PANEL_HELPER, encoding="utf-8")
+            # The real helper asks this machine's flatpak, which writes in the profile. With no removable tool:
+            # the page lists the six steps, and Windows only once its launcher exists.
+            (session / "modules/startmenu/maintenance.py").write_text(STUB_PANEL_HELPER, encoding="utf-8")
             (session / "shell.qml").write_text(PROBE, encoding="utf-8")
             home = root / "home-config"
             (home / "swayshell").mkdir(parents=True)

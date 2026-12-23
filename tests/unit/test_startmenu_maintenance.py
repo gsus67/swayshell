@@ -38,14 +38,15 @@ class FakeRun:
     failures; a list of pairs is consumed call by call and its last item repeats.
     """
 
-    def __init__(self, outputs=()):
+    def __init__(self, outputs=(), default=(0, "")):
         self.outputs = {args: list(value) if isinstance(value, list) else [value]
                         for args, value in dict(outputs).items()}
+        self.default = default  # what an argv that is not mapped answers
         self.calls = []
 
     def __call__(self, args, **kwargs):
         self.calls.append((tuple(args), kwargs))
-        values = self.outputs.setdefault(tuple(args), [(0, "")])
+        values = self.outputs.setdefault(tuple(args), [self.default])
         returncode, output = values.pop(0) if len(values) > 1 else values[0]
         return SimpleNamespace(returncode=returncode, stdout=output, stderr="")
 
@@ -803,11 +804,11 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
 
     def test_probe_cli_outputs_json_even_when_optional_tools_fail(self):
         dispatch = self.helper["dispatch"]
-        # The probe asks the programs it runs itself (flatpak, rpm, lspci...) and none of them answers: the
+        # The probe asks the programs it runs itself (flatpak, rpm, lspci...) and every one of them fails: the
         # real ones would make the result depend on, and write in, the profile of whoever runs the tests.
         # The two helpers that run their own programs (lsblk for the disks, git for the update) are faked too;
         # the files the probe reads (installed packages, desktop entries) still come from this machine.
-        process = FakeRun()
+        process = FakeRun(default=(1, ""))
         scope = dispatch.__globals__
         with patch.dict(scope, {"subprocess": process.module()}), \
                 patch.object(scope["disks"], "entries", return_value=[]), \

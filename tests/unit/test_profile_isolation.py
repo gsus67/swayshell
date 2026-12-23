@@ -23,19 +23,35 @@ from tests.unit.probe_process import popen_in_group, read_line, run_in_group
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "shell/modules/startmenu"
 
-# A run that imports the tests and waits to be stopped, with the signal handlers the caller would have.
-WAITING = """
-import os
+# A unittest run that imports the tests, with the signal handlers the caller would have, over a module whose
+# first test waits and whose second one leaves a mark if the run goes on.
+RUN = """
 import signal
 import sys
-import time
+import unittest
 
 signal.signal(getattr(signal, sys.argv[2]), signal.SIG_DFL)
 sys.path.insert(0, sys.argv[1])
 import tests
 
-print(os.environ["XDG_DATA_HOME"], flush=True)
-time.sleep(60)
+sys.path.insert(0, sys.argv[3])
+unittest.main(module="waiting_tests", argv=["unittest"])
+"""
+
+WAITING_TESTS = """
+import os
+import time
+import unittest
+from pathlib import Path
+
+
+class Waiting(unittest.TestCase):
+    def test_a_waits_to_be_stopped(self):
+        print(os.environ["XDG_DATA_HOME"], flush=True)
+        time.sleep(60)
+
+    def test_b_runs_only_if_the_run_goes_on(self):
+        Path(os.environ["RUN_CONTINUED"]).write_text("yes", encoding="utf-8")
 """
 
 # A flatpak that writes where the real one does, whatever it is asked.
@@ -108,16 +124,23 @@ class ProfileIsolationTests(unittest.TestCase):
             self.assertEqual(sorted(profile.rglob("*")), sorted(profile / name for _, name in XDG_DIRECTORIES))
             self.assertFalse(root.exists())
 
-    def test_a_signal_that_stops_the_run_still_removes_the_throwaway_profile(self):
+    def test_a_signal_stops_the_run_and_removes_the_throwaway_profile(self):
         for name in ("SIGTERM", "SIGHUP"):
-            with self.subTest(signal=name), popen_in_group(
-                    [sys.executable, "-c", WAITING, str(ROOT), name], stdout=subprocess.PIPE,
-                    cwd=tempfile.gettempdir()) as child:
-                data = Path(read_line(child.stdout, timeout=30).decode().strip())
-                self.assertTrue(data.is_dir(), data)
-                child.send_signal(getattr(signal, name))
-                self.assertEqual(child.wait(timeout=30), 128 + getattr(signal, name))
-                self.assertFalse(data.parent.exists())
+            with self.subTest(signal=name), tempfile.TemporaryDirectory() as directory:
+                (Path(directory) / "waiting_tests.py").write_text(WAITING_TESTS, encoding="utf-8")
+                mark = Path(directory) / "continued"
+                with popen_in_group(
+                        [sys.executable, "-c", RUN, str(ROOT), name, directory], stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL, cwd=directory, env={**os.environ, "RUN_CONTINUED": str(mark)},
+                ) as child:
+                    data = Path(read_line(child.stdout, timeout=30).decode().strip())
+                    self.assertTrue(data.is_dir(), data)
+                    child.send_signal(getattr(signal, name))
+                    # It ends by the signal, not by an exception the running test takes for an error, and the
+                    # next test does not run.
+                    self.assertEqual(child.wait(timeout=30), -getattr(signal, name))
+                    self.assertFalse(mark.exists())
+                    self.assertFalse(data.parent.exists())
 
     def test_only_the_process_that_made_the_profile_removes_it(self):
         with tempfile.TemporaryDirectory() as directory:

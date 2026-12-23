@@ -7,7 +7,9 @@ It also gives the run its own XDG_DATA_HOME, XDG_STATE_HOME, XDG_CACHE_HOME and 
 program a test starts, such as flatpak (`flatpak/repo`) or the QML test runner (`qmlcache`, input method
 settings), writes in a throwaway directory and not in the profile of whoever runs the tests.
 
-The directory is removed when the run ends, also when a signal stops it (SIGTERM, SIGHUP); only SIGKILL leaves it.
+The directory is removed when the run ends, also when a signal stops it: SIGTERM and SIGHUP remove it, restore
+their default action and are raised again, so the run stops at once, ends by the signal and runs no more tests.
+Only SIGKILL leaves the directory.
 
 The package must be imported: run the suite from the repository root with `discover -s tests/unit -t .`
 (a bare `-s tests/unit`, or a single module, is not guaranteed to import it). The tests themselves must not
@@ -17,6 +19,7 @@ rely on this to run a real flatpak: they fake the program.
 import atexit
 import builtins
 import fcntl
+import functools
 import os
 import shutil
 import signal
@@ -64,9 +67,14 @@ def remove_profile(root, owner):
         shutil.rmtree(root, True)
 
 
-def stop_cleanly(number, _frame):
-    """Leave through SystemExit, so atexit still runs when a signal (timeout, closed terminal) stops the run."""
-    raise SystemExit(128 + number)
+def stop_cleanly(root, owner, number, _frame):
+    """Remove the profile and let the signal stop the run as it would have: no exception unittest could catch.
+
+    A SystemExit raised here would be taken by the test in progress as an error, and the run would go on.
+    """
+    remove_profile(root, owner)
+    signal.signal(number, signal.SIG_DFL)
+    signal.raise_signal(number)
 
 
 def isolate_profile():
@@ -75,7 +83,7 @@ def isolate_profile():
     atexit.register(remove_profile, root, os.getpid())
     for number in (signal.SIGTERM, signal.SIGHUP):
         if signal.getsignal(number) == signal.SIG_DFL:  # one the caller ignores (nohup) stays ignored
-            signal.signal(number, stop_cleanly)
+            signal.signal(number, functools.partial(stop_cleanly, root, os.getpid()))
     for variable, name in XDG_DIRECTORIES:
         (root / name).mkdir()
         os.environ[variable] = str(root / name)
