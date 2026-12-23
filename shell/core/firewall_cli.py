@@ -70,6 +70,20 @@ def terminal_main(arguments):
     with using_language(language):
         if result.get("messageKey"):
             print(t(result["messageKey"]))
+        state = result.get("bootState")
+        if action[:1] == ["set-enabled"] and state:
+            # Literal keys: the catalog coverage test reads them.
+            if state not in ("enabled", "conf_disabled"):
+                unit = result["backend"]
+                masked = (t("firewall.boot_masked_firewalld", unit=unit)
+                          if unit == "firewalld" and not result.get("active")
+                          else t("firewall.boot_masked", unit=unit))
+                runtime = (t("firewall.boot_masked_runtime_firewalld", unit=unit)
+                           if not result.get("active") else t("firewall.boot_unknown"))
+                print({"disabled": t("firewall.boot_disabled", unit=unit), "masked": masked,
+                       "masked_runtime": runtime}.get(state, t("firewall.boot_unknown")))
+            if state == "conf_disabled" or result.get("bootConfOff"):
+                print(t("firewall.boot_conf_disabled"))
         if action == ["status-auth"] and result.get("rulesLoaded"):
             # The same entries as the panel: the running ones plus the ones that are only saved.
             saved = [rule for rule in result.get("permanentRules", []) if not rule.get("runtime")]
