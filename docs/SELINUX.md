@@ -90,6 +90,14 @@ eleva: el proceso corre siempre como usuario normal y solo el comando `setsebool
 La lista cerrada `DELICATE_BOOLEANS` recoge los que necesitan un aviso propio al ponerlos en
 `on`; ponerlos en `off` no avisa ni se restringe.
 
+Criterio de la lista (solo crece con un cambio revisado): un booleano es delicado cuando
+activarlo afecta a todo el sistema, no a un servicio, de una de estas tres maneras: quita el
+camino de vuelta (`secure_mode_policyload`, `secure_mode_insmod`), rompe programas con los
+que cuenta el propietario (`deny_execmem`, `deny_ptrace`, `secure_mode`) o relaja una
+protección que comparten todos los programas (módulos del núcleo, memoria ejecutable, página
+cero, inicio de sesión con el rol de administración). Los booleanos de un solo servicio
+(`httpd_*`, `samba_*`…) no se listan: la página ya muestra lo que hace cada uno.
+
 | Booleano | `warningKey` (`selinux.warn.*`) | ¿Se guarda con `-P`? |
 | --- | --- | --- |
 | `secure_mode_policyload` | `policyload` | No |
@@ -98,10 +106,15 @@ La lista cerrada `DELICATE_BOOLEANS` recoge los que necesitan un aviso propio al
 | `deny_execmem` | `deny_execmem` | Sí |
 | `domain_kernel_load_modules` | `kernel_modules` | Sí |
 | `selinuxuser_execheap`, `selinuxuser_execmod`, `selinuxuser_execstack` | `exec_memory` | Sí |
+| `deny_ptrace` | `ptrace` | Sí |
+| `mmap_low_allowed` | `mmap_low` | Sí |
+| `ssh_sysadm_login`, `xdm_sysadm_login` | `sysadm_login` | Sí |
 
 `preview-boolean` añade `warningKey` solo cuando corresponde (`boolean_warning`); el servicio
-QML no admite la vista previa si esa clave no está en su lista cerrada de avisos
-(`warningKeys`, la misma que `WARNING_KEYS`). Para los dos
+QML no admite la vista previa si su clave no es exactamente la que corresponde al booleano y
+al valor pedidos (`warningByBoolean`, la misma tabla que `DELICATE_BOOLEANS`): ni la clave de
+otro aviso, ni la ausencia de la clave cuando el booleano la exige, ni una clave al poner `off`
+o en un booleano no delicado. Lo mismo vale para la vista previa de una sugerencia de alerta. Para los dos
 sin `-P` (`session_only`), `build_set_boolean` rechaza el cambio permanente con
 `selinux.boolean_session_only`, así que no llega a `set-boolean` ni a la terminal: guardados,
 el arranque siguiente quedaría sin poder cargar política (ni cambiar booleanos o el modo) o

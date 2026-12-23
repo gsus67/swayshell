@@ -1391,7 +1391,7 @@ ShellRoot {
             && !shown(idleView, "selinuxBooleansSearch") && !shown(idleView, "selinuxBooleansConfirmation"));
 
         // 2. The list: one switch per boolean showing the value SELinux reports.
-        svc.applyBooleansOutput(0, 0, listOutput([[net, "off"], ["ssh_keysign", "on"], ["virt_use_nfs", "off"],
+        svc.applyBooleansOutput(0, 0, listOutput([[net, "off"], ["ssh_keysign", "on"], ["secure_mode_insmod", "off"],
                                                    ["container_manage_cgroup", "on"], ["zzz_other", "off"]]));
         check("list", svc.booleansStatus === "ok" && view.shown.length === 5 && row(net) !== null
             && row(net).switchChecked === false && row("ssh_keysign").switchChecked === true
@@ -1461,20 +1461,43 @@ ShellRoot {
         preview(svc, "/usr/bin/pkexec /usr/sbin/setsebool " + net + " on", "off");
         check("session_preview", view.canConfirmPending);
         check("scope_checked_back", sessionChoice.Accessible.checked && !permanentChoice.Accessible.checked);
-        // A delicate change carries its own warning, shown in the card; a key that is not a warning
-        // is not believed.
+        // A delicate change carries the warning of its own boolean, shown in the card. The preview is
+        // not believed with the warning of another boolean, a key that is not a warning, no warning
+        // where the boolean has one, or a warning on a change that has none.
         const netCommand = "/usr/bin/pkexec /usr/sbin/setsebool " + net + " on";
+        const delicate = "secure_mode_insmod";
+        const delicateCommand = "/usr/bin/pkexec /usr/sbin/setsebool " + delicate + " on";
         check("no_warning", !shown(view, "selinuxBooleansWarning"));
-        svc.requestPreview(net, "on", "session");
-        preview(svc, netCommand, "off", "selinux.warn.insmod");
+        view.cancelConfirmation();
+        const delicateWith = (command, warning) => {
+            view.cancelConfirmation();
+            view.armChange(delicate, "on", "session");
+            preview(svc, command, "off", warning);
+        };
+        delicateWith(delicateCommand, "selinux.warn.insmod");
         const warning = named(view, "selinuxBooleansWarning");
         check("warning_shown", view.canConfirmPending && shown(view, "selinuxBooleansWarning")
             && warning.text === I18n.t("selinux.warn.insmod") && warning.Accessible.name === warning.text);
-        svc.requestPreview(net, "on", "session");
-        preview(svc, netCommand, "off", "selinux.boolean_applied");
+        delicateWith(delicateCommand, "selinux.warn.exec_memory");
+        check("warning_of_another", svc.previewFailed && !view.canConfirmPending
+            && !shown(view, "selinuxBooleansWarning"));
+        delicateWith(delicateCommand, "selinux.boolean_applied");
         check("warning_rejected", svc.previewFailed && !view.canConfirmPending
             && !shown(view, "selinuxBooleansWarning"));
-        svc.requestPreview(net, "on", "session");
+        delicateWith(delicateCommand, undefined);
+        check("warning_missing", svc.previewFailed && !view.canConfirmPending
+            && !shown(view, "selinuxBooleansWarning"));
+        view.cancelConfirmation();
+        view.armChange(delicate, "off", "session");
+        preview(svc, "/usr/bin/pkexec /usr/sbin/setsebool " + delicate + " off", "on", "selinux.warn.insmod");
+        check("warning_on_off", svc.previewFailed && !view.canConfirmPending);
+        view.cancelConfirmation();
+        view.armChange(net, "on", "session");
+        preview(svc, netCommand, "off", "selinux.warn.insmod");
+        check("warning_on_plain", svc.previewFailed && !view.canConfirmPending
+            && !shown(view, "selinuxBooleansWarning"));
+        view.cancelConfirmation();
+        view.armChange(net, "on", "session");
         preview(svc, netCommand, "off");
         check("session_preview_again", view.canConfirmPending && !shown(view, "selinuxBooleansWarning"));
 
@@ -1493,7 +1516,7 @@ ShellRoot {
             && named(view, "selinuxBooleansResultText").text === I18n.t("selinux.boolean_applied")
             && shown(view, "selinuxBooleansRevert"));
         // The list is the one the system reports now.
-        svc.applyBooleansOutput(0, 0, listOutput([[net, "on"], ["ssh_keysign", "on"], ["virt_use_nfs", "off"],
+        svc.applyBooleansOutput(0, 0, listOutput([[net, "on"], ["ssh_keysign", "on"], ["secure_mode_insmod", "off"],
                                                    ["container_manage_cgroup", "on"], ["zzz_other", "off"]]));
         check("list_after", row(net).switchChecked === true && row(net).switchInteractive && !svc.booleansLoading);
         // The way back arms the opposite change over the same duration.
@@ -3689,15 +3712,18 @@ ShellRoot {
         sel.applyAlertsParsed(page);
     }
 
-    function usbPreview(warning) {
-        const back = {action: "set-boolean", name: "virt_use_usb", value: "off", scope: "permanent"};
+    // The preview the helper gives for the fix of a boolean (the USB one unless another is named).
+    function usbPreview(warning, name) {
+        const boolean = name || "virt_use_usb";
+        const command = "%(command)s".replace("virt_use_usb", boolean);
+        const back = {action: "set-boolean", name: boolean, value: "off", scope: "permanent"};
         sel.actionPreviewRestart = false;
         sel.completeActionPreview(0, 0, JSON.stringify({ok: true, messageKey: "", operation: "boolean",
-            command: "%(command)s", commands: ["%(command)s"], revert: back, warningKey: warning}));
+            command: command, commands: [command], revert: back, warningKey: warning}));
     }
 
     function fixing() {
-        const apply = named(view, "selinuxSuggestionApply_0_0");
+        let apply = named(view, "selinuxSuggestionApply_0_0");
         const card = named(view, "selinuxAlertsConfirmation");
         apply.clicked();
         check("fix_armed", view.confirming && sel.actionRequest !== null
@@ -3711,16 +3737,40 @@ ShellRoot {
         view.cancelConfirmation();
         check("fix_cancel", !view.confirming && sel.actionRequest === null && root.closedWith === false);
 
-        // The fix of a delicate boolean shows its warning; another key is not believed.
-        apply.clicked();
-        usbPreview("selinux.warn.exec_memory");
+        // The fix of a delicate boolean shows the warning of its own boolean. The preview is not believed
+        // with the warning of another boolean, a key that is not a warning, no warning where the
+        // boolean has one, or a warning on a boolean that has none.
+        const delicatePage = JSON.parse(JSON.stringify(page));
+        delicatePage.alerts[0].suggestions[0].fields.name = "deny_execmem";
+        delicatePage.alerts[0].suggestions[0].original = "setsebool -P deny_execmem on";
+        sel.applyAlertsParsed(delicatePage);
+        const delicateFix = () => named(view, "selinuxSuggestionApply_0_0");
+        delicateFix().clicked();
+        usbPreview("selinux.warn.deny_execmem", "deny_execmem");
         check("fix_warning", card.canConfirm && shown(view, "selinuxAlertsWarning")
-            && named(view, "selinuxAlertsWarning").text === I18n.t("selinux.warn.exec_memory"));
+            && named(view, "selinuxAlertsWarning").text === I18n.t("selinux.warn.deny_execmem"));
         view.cancelConfirmation();
         check("fix_warning_cleared", !shown(view, "selinuxAlertsWarning"));
-        apply.clicked();
-        usbPreview("selinux.boolean_applied");
+        delicateFix().clicked();
+        usbPreview("selinux.warn.exec_memory", "deny_execmem");
+        check("fix_warning_of_another", !card.canConfirm && sel.actionPreviewFailed
+            && !shown(view, "selinuxAlertsWarning"));
+        view.cancelConfirmation();
+        delicateFix().clicked();
+        usbPreview("selinux.boolean_applied", "deny_execmem");
         check("fix_bad_warning", !card.canConfirm && sel.actionPreviewFailed && !shown(view, "selinuxAlertsWarning"));
+        view.cancelConfirmation();
+        delicateFix().clicked();
+        usbPreview(undefined, "deny_execmem");
+        check("fix_warning_missing", !card.canConfirm && sel.actionPreviewFailed
+            && !shown(view, "selinuxAlertsWarning"));
+        view.cancelConfirmation();
+        sel.applyAlertsParsed(page);
+        apply = named(view, "selinuxSuggestionApply_0_0");
+        apply.clicked();
+        usbPreview("selinux.warn.exec_memory");
+        check("fix_warning_on_plain", !card.canConfirm && sel.actionPreviewFailed
+            && !shown(view, "selinuxAlertsWarning"));
         view.cancelConfirmation();
 
         // A new list of alerts ends a pending confirmation of the old one.
@@ -3739,8 +3789,9 @@ ShellRoot {
     }
 
     function undoing() {
-        const fields = {operation: "boolean", name: "virt_use_usb", value: "on", persistent: true};
-        const back = {action: "set-boolean", name: "virt_use_usb", value: "off", scope: "permanent"};
+        // The way back of turning a delicate boolean off is turning it on again, with its warning.
+        const fields = {operation: "boolean", name: "deny_execmem", value: "off", persistent: true};
+        const back = {action: "set-boolean", name: "deny_execmem", value: "on", scope: "permanent"};
         outcome(undo, fields, back, {ok: true, messageKey: "selinux.boolean_applied"});
         const card = named(undoView, "selinuxAlertsConfirmation");
         check("applied", shown(undoView, "selinuxAlertsResult") && shown(undoView, "selinuxAlertsRevert")
@@ -3748,18 +3799,18 @@ ShellRoot {
             && named(undoView, "selinuxAlertsResultText").text === I18n.t("selinux.boolean_applied"));
         undo.stopBooleans();
         named(undoView, "selinuxAlertsRevert").clicked();
-        check("undo_armed", undoView.confirming && undo.previewName === "virt_use_usb"
-            && undo.previewValue === "off" && undo.previewScope === "permanent" && !card.canConfirm
+        check("undo_armed", undoView.confirming && undo.previewName === "deny_execmem"
+            && undo.previewValue === "on" && undo.previewScope === "permanent" && !card.canConfirm
             && !undo.applying);
         undo.previewRestart = false;
         undo.completePreview(0, 0, JSON.stringify({ok: true,
-            command: "/usr/bin/pkexec /usr/sbin/setsebool -P virt_use_usb off", previousValue: "on",
+            command: "/usr/bin/pkexec /usr/sbin/setsebool -P deny_execmem on", previousValue: "off",
             warningKey: "selinux.warn.deny_execmem"}));
         check("undo_previewed", card.canConfirm);
         check("undo_warning", shown(undoView, "selinuxAlertsWarning")
             && named(undoView, "selinuxAlertsWarning").text === I18n.t("selinux.warn.deny_execmem"));
         card.confirmed();
-        check("undo_runs", !undoView.confirming && undo.applying && undo.lastRequest.value === "off");
+        check("undo_runs", !undoView.confirming && undo.applying && undo.lastRequest.value === "on");
     }
 
     function retrying() {
@@ -5889,13 +5940,14 @@ class SecurityWindowSourceTests(unittest.TestCase):
         applied = re.search(r"APPLIED_KEYS = frozenset\(\{(.*?)\}\)", backend, re.DOTALL)
         self.assertIsNotNone(applied)
         self.assertEqual(set(re.findall(r'"(selinux\.[a-z_.]+)"', applied.group(1))), set(APPLIED_KEYS))
-        # The warnings of a delicate boolean: the white list of the service is the one of the backend.
-        warnings = set(re.findall(r'"(selinux\.warn\.[a-z_]+)"',
-                                  backend[backend.index("DELICATE_BOOLEANS = {"):backend.index("WARNING_KEYS =")]))
-        self.assertGreaterEqual(len(warnings), 6)
-        start = source.index("readonly property var warningKeys")
-        self.assertEqual(set(re.findall(r'"(selinux\.warn\.[a-z_]+)"', source[start:source.index("]", start)])),
-                         warnings)
+        # The warning of each delicate boolean: the table of the service is the one of the backend.
+        table_pair = r'"([a-z_]+)"\s*:\s*\(?"(selinux\.warn\.[a-z_]+)"'
+        delicate = dict(re.findall(table_pair,
+                                   backend[backend.index("DELICATE_BOOLEANS = {"):backend.index("WARNING_KEYS =")]))
+        warnings = set(delicate.values())
+        self.assertGreaterEqual(len(delicate), 12)
+        start = source.index("readonly property var warningByBoolean")
+        self.assertEqual(dict(re.findall(table_pair, source[start:source.index("})", start)])), delicate)
         for lang in ("es", "en"):
             table = json.loads(self.read("i18n/" + lang + ".json"))
             for key in backend_keys | set(APPLIED_KEYS) | warnings:

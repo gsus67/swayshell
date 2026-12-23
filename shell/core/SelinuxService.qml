@@ -38,10 +38,22 @@ Scope {
         "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
         "selinux.preflight.read_failed", "selinux.alerts_missing", "selinux.alerts_unreadable",
         "selinux.alert_not_applicable", "selinux.enforcing_unchanged", "selinux.mode_failed"]
-    // The only warnings a preview may carry (the same list as WARNING_KEYS in lib/swayshell/selinux.py).
-    readonly property var warningKeys: ["selinux.warn.policyload", "selinux.warn.insmod",
-        "selinux.warn.secure_mode", "selinux.warn.deny_execmem", "selinux.warn.kernel_modules",
-        "selinux.warn.exec_memory"]
+    // The warning each delicate boolean carries when turned on (the same table as DELICATE_BOOLEANS in
+    // lib/swayshell/selinux.py); a preview may carry that warning and no other.
+    readonly property var warningByBoolean: ({
+        "secure_mode_policyload": "selinux.warn.policyload",
+        "secure_mode_insmod": "selinux.warn.insmod",
+        "secure_mode": "selinux.warn.secure_mode",
+        "deny_execmem": "selinux.warn.deny_execmem",
+        "domain_kernel_load_modules": "selinux.warn.kernel_modules",
+        "selinuxuser_execheap": "selinux.warn.exec_memory",
+        "selinuxuser_execmod": "selinux.warn.exec_memory",
+        "selinuxuser_execstack": "selinux.warn.exec_memory",
+        "deny_ptrace": "selinux.warn.ptrace",
+        "mmap_low_allowed": "selinux.warn.mmap_low",
+        "ssh_sysadm_login": "selinux.warn.sysadm_login",
+        "xdm_sysadm_login": "selinux.warn.sysadm_login"
+    })
     // The only message key of a boolean change that worked.
     readonly property string appliedKey: "selinux.boolean_applied"
 
@@ -204,11 +216,18 @@ Scope {
         return value === "session" || value === "permanent";
     }
 
-    // The warning key of a preview: "" without one, null when it is not a warning (not believed).
-    function warningOf(value: var): var {
-        if (value === undefined)
-            return "";
-        return typeof value === "string" && warningKeys.includes(value) ? value : null;
+    // The warning that turning `name` to `value` must carry: its own when it is a delicate boolean
+    // turned on, "" otherwise.
+    function expectedWarning(name: var, value: var): string {
+        return value === "on" && typeof name === "string"
+            && Object.prototype.hasOwnProperty.call(warningByBoolean, name) ? warningByBoolean[name] : "";
+    }
+
+    // The warning key of a preview of `name` = `value`: exactly the expected one (a missing key counts
+    // as ""), null when it is any other (not believed).
+    function warningOf(received: var, name: var, value: var): var {
+        const expected = expectedWarning(name, value);
+        return (received === undefined ? "" : received) === expected ? expected : null;
     }
 
     function refresh(): bool {
@@ -470,7 +489,7 @@ Scope {
                         previewMessageKey = errorKey(parsed.messageKey);
                         return;
                     }
-                    const warning = warningOf(parsed.warningKey);
+                    const warning = warningOf(parsed.warningKey, previewName, previewValue);
                     if (commandMatches(parsed.command, previewName, previewValue, previewScope)
                             && validValue(parsed.previousValue) && warning !== null) {
                         previewResult = {name: previewName, value: previewValue, scope: previewScope,
@@ -770,7 +789,10 @@ Scope {
         if (!enforcing && (parsed.operation !== request.fields.operation
                 || !Alerts.revertMatches(parsed.revert, request.fields)))
             return null;
-        const warning = warningOf(parsed.warningKey);
+        // Only a boolean has a warning: the one of its name and value, as the request states them.
+        const boolean = request.fields.operation === "boolean";
+        const warning = warningOf(parsed.warningKey, boolean ? request.fields.name : undefined,
+                                  boolean ? request.fields.value : undefined);
         if (warning === null)
             return null;
         return {commands: commands.slice(), revert: enforcing ? null : parsed.revert ?? null, warningKey: warning};

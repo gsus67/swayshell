@@ -13,7 +13,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   confirmación dice qué puede dejar de funcionar. `secure_mode_policyload` y
   `secure_mode_insmod` solo se pueden activar hasta reiniciar: no se guardan ni se
   ofrecen como reversión permanente, y una sugerencia de un aviso que lo pida ni se
-  aplica ni se puede copiar.
+  aplica ni se puede copiar. También avisan `deny_ptrace`, `mmap_low_allowed`,
+  `ssh_sysadm_login` y `xdm_sysadm_login`; el criterio de la lista está en
+  `docs/SELINUX.md`. La ventana solo admite la vista previa si lleva el aviso que
+  corresponde a ese booleano y a ese valor (ni otro, ni ninguno si debe llevarlo).
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

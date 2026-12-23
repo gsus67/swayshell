@@ -3316,7 +3316,29 @@ class DelicateBooleanTests(unittest.TestCase):
 
     SESSION_ONLY = ("secure_mode_policyload", "secure_mode_insmod")
     DELICATE = SESSION_ONLY + ("secure_mode", "deny_execmem", "domain_kernel_load_modules",
-                               "selinuxuser_execheap", "selinuxuser_execmod", "selinuxuser_execstack")
+                               "selinuxuser_execheap", "selinuxuser_execmod", "selinuxuser_execstack",
+                               "deny_ptrace", "mmap_low_allowed", "ssh_sysadm_login", "xdm_sysadm_login")
+    # The warning each one carries: the closed list is exactly this.
+    WARNINGS = {"secure_mode_policyload": "selinux.warn.policyload", "secure_mode_insmod": "selinux.warn.insmod",
+                "secure_mode": "selinux.warn.secure_mode", "deny_execmem": "selinux.warn.deny_execmem",
+                "domain_kernel_load_modules": "selinux.warn.kernel_modules",
+                "selinuxuser_execheap": "selinux.warn.exec_memory", "selinuxuser_execmod": "selinux.warn.exec_memory",
+                "selinuxuser_execstack": "selinux.warn.exec_memory", "deny_ptrace": "selinux.warn.ptrace",
+                "mmap_low_allowed": "selinux.warn.mmap_low", "ssh_sysadm_login": "selinux.warn.sysadm_login",
+                "xdm_sysadm_login": "selinux.warn.sysadm_login"}
+
+    def test_the_closed_list_is_exactly_the_documented_one(self):
+        self.assertEqual({name: key for name, (key, _) in se.DELICATE_BOOLEANS.items()}, self.WARNINGS)
+        self.assertEqual(set(self.DELICATE), set(self.WARNINGS))
+        self.assertEqual(set(se.WARNING_KEYS), set(self.WARNINGS.values()))
+        self.assertEqual({name for name, (_, saved) in se.DELICATE_BOOLEANS.items() if not saved},
+                         set(self.SESSION_ONLY))
+        # `allow_ptrace` does not exist in the policy: the boolean is `deny_ptrace`.
+        self.assertNotIn("allow_ptrace", se.DELICATE_BOOLEANS)
+        docs = (ROOT / "docs/SELINUX.md").read_text()
+        for name in self.DELICATE:
+            with self.subTest(name=name):
+                self.assertIn(f"`{name}`", docs)
 
     def outputs(self, value="off"):
         listed = "".join(f"{name} --> {value}\n" for name in (*self.DELICATE, "virt_use_usb"))
@@ -3331,7 +3353,7 @@ class DelicateBooleanTests(unittest.TestCase):
             with self.subTest(name=name):
                 result, _ = self.call(se.preview_boolean, name, "on", "session")
                 self.assertTrue(result["ok"])
-                self.assertIn(result["warningKey"], se.WARNING_KEYS)
+                self.assertEqual(result["warningKey"], self.WARNINGS[name])
 
     def test_turning_it_off_or_changing_another_boolean_has_no_warning(self):
         for name in self.DELICATE:
