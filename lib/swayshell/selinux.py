@@ -111,8 +111,8 @@ DELICATE_BOOLEANS = {
     "selinuxuser_execstack": ("selinux.warn.exec_memory", True),
     "deny_ptrace": ("selinux.warn.ptrace", True),
     "mmap_low_allowed": ("selinux.warn.mmap_low", True),
-    "ssh_sysadm_login": ("selinux.warn.sysadm_login", True),
-    "xdm_sysadm_login": ("selinux.warn.sysadm_login", True),
+    "ssh_sysadm_login": ("selinux.warn.ssh_sysadm_login", True),
+    "xdm_sysadm_login": ("selinux.warn.xdm_sysadm_login", True),
 }
 # The only warnings a preview may carry (the QML service accepts the same shape).
 WARNING_KEYS = frozenset(key for key, _ in DELICATE_BOOLEANS.values())

@@ -51,8 +51,8 @@ Scope {
         "selinuxuser_execstack": "selinux.warn.exec_memory",
         "deny_ptrace": "selinux.warn.ptrace",
         "mmap_low_allowed": "selinux.warn.mmap_low",
-        "ssh_sysadm_login": "selinux.warn.sysadm_login",
-        "xdm_sysadm_login": "selinux.warn.sysadm_login"
+        "ssh_sysadm_login": "selinux.warn.ssh_sysadm_login",
+        "xdm_sysadm_login": "selinux.warn.xdm_sysadm_login"
     })
     // The only message key of a boolean change that worked.
     readonly property string appliedKey: "selinux.boolean_applied"

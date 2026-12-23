@@ -3518,8 +3518,8 @@ class DelicateBooleanTests(unittest.TestCase):
                 "domain_kernel_load_modules": "selinux.warn.kernel_modules",
                 "selinuxuser_execheap": "selinux.warn.exec_memory", "selinuxuser_execmod": "selinux.warn.exec_memory",
                 "selinuxuser_execstack": "selinux.warn.exec_memory", "deny_ptrace": "selinux.warn.ptrace",
-                "mmap_low_allowed": "selinux.warn.mmap_low", "ssh_sysadm_login": "selinux.warn.sysadm_login",
-                "xdm_sysadm_login": "selinux.warn.sysadm_login"}
+                "mmap_low_allowed": "selinux.warn.mmap_low", "ssh_sysadm_login": "selinux.warn.ssh_sysadm_login",
+                "xdm_sysadm_login": "selinux.warn.xdm_sysadm_login"}
 
     def test_the_closed_list_is_exactly_the_documented_one(self):
         self.assertEqual({name: key for name, (key, _) in se.DELICATE_BOOLEANS.items()}, self.WARNINGS)

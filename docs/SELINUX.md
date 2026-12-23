@@ -108,7 +108,17 @@ cero, inicio de sesión con el rol de administración). Los booleanos de un solo
 | `selinuxuser_execheap`, `selinuxuser_execmod`, `selinuxuser_execstack` | `exec_memory` | Sí |
 | `deny_ptrace` | `ptrace` | Sí |
 | `mmap_low_allowed` | `mmap_low` | Sí |
-| `ssh_sysadm_login`, `xdm_sysadm_login` | `sysadm_login` | Sí |
+| `ssh_sysadm_login` | `ssh_sysadm_login` | Sí |
+| `xdm_sysadm_login` | `xdm_sysadm_login` | Sí |
+
+Cada aviso describe solo lo que permite ese booleano: `ssh_sysadm_login` abre únicamente
+SSH y `xdm_sysadm_login` únicamente el inicio de sesión gráfico, así que cada uno tiene su
+clave. El aviso `exec_memory` describe lo que permite el booleano al ponerlo en `on`,
+no el cambio respecto a lo que el sistema traía: según la versión de la política, el valor de
+serie de `selinuxuser_execmod` y `selinuxuser_execstack` puede ser `on` (no se ha comprobado
+en un Fedora concreto desde aquí), y entonces el aviso también sale al volver a ese valor.
+Por eso el texto lo dice («algunas políticas lo traen activo de serie») y no afirma que
+ponerlo en `on` degrade un estado normal.
 
 `preview-boolean` añade `warningKey` solo cuando corresponde (`boolean_warning`); el servicio
 QML no admite la vista previa si su clave no es exactamente la que corresponde al booleano y
@@ -142,14 +152,15 @@ El resultado es JSON con `ok`, `messageKey`, `command` (la vista previa),
 `previousValue` (el valor leído **antes** de aplicar, para ofrecer la reversión: el mismo
 `setsebool` con el valor contrario y el mismo `-P`, siempre como acción nueva con su
 propia confirmación; sin `-P` el cambio ya se pierde al reiniciar), `warningKey` (solo en
-`preview-boolean` y `preview-apply-alert-fix`, y solo si el booleano es delicado, véase arriba)
-y `canRevert`. `canRevert` aparece únicamente como `false` en `set-boolean` (y en `apply-alert-fix`,
-que pasa por él) cuando la reversión no se puede ofrecer (la
-vuelta al valor anterior guardada con `-P` sería rechazada por `selinux.boolean_session_only`, o
-`secure_mode_policyload` bloquea los booleanos hasta reiniciar). Solo la página de booleanos lo lee:
-entonces descarta `previousValue` y no muestra «Revertir». La página de avisos no lee `canRevert`:
-omite «Revertir» porque `preview-apply-alert-fix` ya devuelve `revert: null` según
-`can_revert_boolean`. En los demás cambios «Revertir» se ofrece con `previousValue`.
+`preview-boolean` y `preview-apply-alert-fix`, y solo si el booleano es delicado, véase
+arriba) y `canRevert`. `canRevert` aparece únicamente como `false` en `set-boolean` (y en
+`apply-alert-fix`, que pasa por él) cuando la reversión no se puede ofrecer (la vuelta al
+valor anterior guardada con `-P` sería rechazada por `selinux.boolean_session_only`, o
+`secure_mode_policyload` bloquea los booleanos hasta reiniciar). Solo la página de
+booleanos lo lee: entonces descarta `previousValue` y no muestra «Revertir». La página de
+avisos no lee `canRevert`: omite «Revertir» porque `preview-apply-alert-fix` ya devuelve
+`revert: null` según `can_revert_boolean`. En los demás cambios «Revertir» se ofrece con
+`previousValue`.
 
 Tres detalles de ejecución:
 
