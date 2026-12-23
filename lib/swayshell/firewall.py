@@ -2026,6 +2026,12 @@ def perform_action(
         payload["ok"] = False
         payload["messageKey"] = "firewall.backend_unsupported"
         return payload
+    if backend not in BACKENDS:
+        # A value that is not a detected backend must never fall through to the ufw path.
+        payload = _base_payload("none", bins, exists=exists)
+        payload["ok"] = False
+        payload["messageKey"] = "firewall.action_invalid"
+        return payload
 
     if backend == "firewalld" and action in {"set-zone", "set-enabled"}:
         client = dbus_client or FirewalldClient(runner=runner)

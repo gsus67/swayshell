@@ -328,10 +328,9 @@ después el backend y exige además lo que la ventana envía a ese backend:
 `remove-port`, `remove-service` y `save-permanent` solo con firewalld; con firewalld,
 `add-port`, `add-service`, `remove-port`, `remove-service` y `set-interface` solo con el
 `--runtime`/`--permanent` final, y con `ufw` ni zona ni `--runtime`/`--permanent` en
-`add-port` o `add-service`. Sin backend, el
-propio cambio informa de que no hay cortafuegos compatible. Si algo no encaja,
-muestra «La acción solicitada
-no es válida» y termina con código 2; sin terminal, como `root` o con menos de
+`add-port` o `add-service`. Sin backend, el propio cambio informa de que no hay
+cortafuegos compatible. Si algo no encaja, muestra «La acción solicitada no es
+válida» y termina con código 2; sin terminal, como `root` o con menos de
 dos argumentos (idioma y acción) termina igual, sin mensaje. `remove-port` y
 `remove-service` exigen siempre la zona, como la ventana. Los valores (puerto,
 zona, servicio, interfaz) los valida después el backend, como desde la ventana.

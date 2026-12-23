@@ -384,6 +384,12 @@ class FirewallTerminalCliTests(unittest.TestCase):
             result = fw.perform_action("add-port", ["80", "tcp"], binaries={}, backend="none")
         self.assertEqual(result["messageKey"], "firewall.backend_unsupported")
 
+    def test_a_backend_that_was_not_detected_never_takes_the_ufw_path(self):
+        with patch.object(fw, "run_argv", side_effect=AssertionError("ran a command")):
+            result = fw.perform_action("add-port", ["80", "tcp"], binaries={}, backend="bogus")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["messageKey"], "firewall.action_invalid")
+
     def test_unknown_language_is_rejected(self):
         code, printed, main = self.run_terminal(["fr", "set-zone", "home"])
         self.assertEqual(code, 2)
