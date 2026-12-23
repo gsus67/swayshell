@@ -25,13 +25,13 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
-from tests.unit.probe_process import run_in_group  # noqa: E402
+from tests.unit.probe_process import run_in_group
 
-import security  # noqa: E402
-from swayshell import firewall as fw  # noqa: E402
-from swayshell import firewalld_dbus  # noqa: E402
-from swayshell import privileged_unit  # noqa: E402
-from swayshell import selinux as se  # noqa: E402
+import security
+from swayshell import firewall as fw
+from swayshell import firewalld_dbus
+from swayshell import privileged_unit
+from swayshell import selinux as se
 
 SYSTEMD_RUN = "/usr/bin/systemd-run"
 SYSTEMCTL = "/usr/bin/systemctl"
