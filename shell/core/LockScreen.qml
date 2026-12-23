@@ -254,16 +254,18 @@ Scope {
 
     // Sin las herramientas de autenticación el bloqueo nativo no se podría
     // deshacer: la primera vez espera a comprobarlas antes de bloquear, con un
-    // plazo tras el que recurre al respaldo.
+    // plazo tras el que recurre al respaldo. Si ya consta que falta una, no
+    // espera a la otra (LockAuth.lockStep).
     function continueLock(): void {
         if (!lockAwaitingTools)
             return;
-        if (LockAuth.authToolsMissing(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath)) {
+        const step = LockAuth.lockStep(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath);
+        if (step === "fallback") {
             errorKey = "lock.auth_unavailable";
             triggerFallbackLock(true);
             return;
         }
-        if (systemdRunChecked && helperChecked) {
+        if (step === "lock") {
             stopFallback();
             takeNativeLock();
         }
@@ -414,7 +416,7 @@ Scope {
     Timer {
         id: lockVerifyTimer
 
-        interval: 500
+        interval: LockAuth.LOCK_VERIFY_MS
         repeat: false
         onTriggered: {
             if (!lockScreen.lockPending)
