@@ -1480,7 +1480,7 @@
   "startmenu.mise_copr_warning": "COPR es un repositorio de terceros. Al activarlo también se aceptan los repositorios que declare como dependencias.",
   "startmenu.terminal_press_enter": "Pulsa Intro para ejecutar el comando sugerido o Ctrl+C para cancelar.",
   "startmenu.source_mise_copr": "Fedora COPR jdxcode/mise",
-  "install.mise_dependency": "mise es una dependencia. Si falta, su instalación se ofrece en una terminal flotante al iniciar swayshell por primera vez.",
+  "install.mise_dependency": "mise es una dependencia. Si falta, instálala desde el menú: Instalar → Desarrollo → mise.",
   "startmenu.ai_antigravity": "Antigravity",
   "startmenu.ai_claude": "Claude",
   "startmenu.ai_grok": "Grok",
