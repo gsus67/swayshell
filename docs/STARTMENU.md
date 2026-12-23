@@ -556,10 +556,10 @@ que activan `power` explícitamente conservan el widget. El antiguo ajuste
   el terminal explica el motivo. Cuando la acción del menú termina bien (también
   si no había nada que actualizar) y faltan herramientas de iconos (`wrestool`,
   `icotool` o `bwrap`), ofrece instalar `icoutils` y `bubblewrap` mostrando el
-  comando y pidiendo confirmación. Si lo rechazas o la instalación no se completa, la
-  acción termina con un aviso de error, pero la actualización aplicada se
-  conserva. Rechazar la confirmación de la actualización deja intacta la copia
-  instalada.
+  comando y pidiendo confirmación. Si lo rechazas o la instalación no se
+  completa, la acción termina con un aviso de error, pero la actualización
+  aplicada se conserva. Rechazar la confirmación de la actualización deja
+  intacta la copia instalada.
 - **Actualizar sistema** ejecuta `dnf --no-plugins upgrade` en Fedora si
   todos los repositorios habilitados con verificación de firmas usan los
   metalinks oficiales reconocidos de Fedora, incluidos los de Rawhide. La
