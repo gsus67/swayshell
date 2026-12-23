@@ -22,8 +22,9 @@ python3 -m unittest discover -s tests/unit -t .
 
 Importar el paquete `tests` da a la ejecución su propio `XDG_DATA_HOME`, `XDG_STATE_HOME`,
 `XDG_CACHE_HOME` y `XDG_CONFIG_HOME` en un directorio temporal que se borra al terminar (también
-con `SIGTERM`, `SIGHUP` o `SIGQUIT`; lo dejan `SIGKILL`, un fallo como `SIGSEGV` o `SIGABRT` y
-`os._exit`) (#318). Eso es todo lo que se garantiza: solo cambian esas cuatro variables, en el
+con `SIGTERM`, `SIGHUP` o `SIGQUIT`; lo dejan `SIGKILL`, un fallo como `SIGSEGV` o `SIGABRT`,
+`os._exit` y las demás señales cuya acción por defecto termina el proceso: `SIGUSR1`, `SIGUSR2`,
+`SIGALRM`, `SIGXCPU`, `SIGXFSZ`, `SIGVTALRM` y `SIGPROF`) (#318). Eso es todo lo que se garantiza: solo cambian esas cuatro variables, en el
 entorno de la ejecución y en el de lo que ella lance. No se garantiza que ninguna prueba escriba
 en tu perfil:
 - `HOME` y `XDG_RUNTIME_DIR` no cambian, así que una ruta fija bajo `$HOME` sigue siendo la de tu
@@ -32,7 +33,9 @@ en tu perfil:
   redirección mientras dura.
 - `MISE_DATA_DIR` y `MISE_CONFIG_DIR` siguen apuntando a tu perfil para que una ejecución lanzada
   desde un shim de mise encuentre su intérprete, y mise puede escribir ahí (por ejemplo, al
-  instalar una herramienta o al marcar como de confianza un `mise.toml`).
+  instalar una herramienta o al cambiar sus ajustes). Su estado y su caché sí se mueven, y la
+  confianza que da a un `mise.toml` vive en su estado, así que queda en el directorio temporal y
+  no en tu perfil.
 
 Por eso el comando lleva `-t .`: sin él el paquete puede no importarse y la ejecución usaría tu
 perfil. Para un módulo concreto, desde la raíz del repositorio, usa

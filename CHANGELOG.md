@@ -26,7 +26,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   - También se borra si una señal (`SIGTERM`, `SIGHUP`, `SIGQUIT`) detiene la ejecución, y la
     señal sigue su curso: la ejecución se detiene al momento, sin que la prueba en curso la tome
     por un error ni se lancen las siguientes.
-  - Lo dejan `SIGKILL`, un fallo como `SIGSEGV` o `SIGABRT` y `os._exit`.
+  - Lo dejan `SIGKILL`, un fallo como `SIGSEGV` o `SIGABRT`, `os._exit` y las demás señales
+    cuya acción por defecto termina el proceso (`SIGUSR1`, `SIGUSR2`, `SIGALRM`, `SIGXCPU`,
+    `SIGXFSZ`, `SIGVTALRM` y `SIGPROF`).
   - Las pruebas del sondeo de procesos comprueban que las ejecuciones hijas, detenidas por
     señal, no dejan ningún directorio.
 
@@ -37,7 +39,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
     redirección mientras dura.
   - `MISE_DATA_DIR` y `MISE_CONFIG_DIR` siguen apuntando a tu perfil, para que una ejecución
     lanzada desde un shim de mise encuentre su intérprete, y mise puede escribir ahí (por ejemplo,
-    al instalar una herramienta o al marcar como de confianza un `mise.toml`).
+    al instalar una herramienta o al cambiar sus ajustes). Su estado y su caché sí se mueven, y
+    la confianza que da a un `mise.toml` vive en su estado, así que queda en el directorio
+    temporal y no en tu perfil.
 
   Eso exige importar el paquete: un `discover` sin `-t .` o `python3 tests/unit/<módulo>.py`
   (que ejecuta el archivo como guion) no lo garantizan. Desde la raíz del repositorio sí lo

@@ -810,13 +810,20 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         # program it asks, including the lsblk of the disks and the git of the update, fails: the real ones
         # would make the result depend on, and write in, the profile of whoever runs the tests. The files the
         # probe reads (installed packages, desktop entries) still come from this machine.
+        # main() would put its own SIGTERM handler (it exits with 143) in the place of the one of the test
+        # package, and a SIGTERM in that window would be taken by assertRaises(SystemExit) as the end of the
+        # probe: the run would fail but go on. The handler is only recorded, never installed.
+        installed = []
         process = FakeRun(default=(1, ""))
         script = str(MODULE / "maintenance.py")
         with patch.object(subprocess, "run", process), patch.object(sys, "argv", [script, "probe"]), \
+                patch.object(signal, "signal", side_effect=lambda *call: installed.append(call) or "previous"), \
                 patch("sys.stdout", new_callable=io.StringIO) as output, \
                 self.assertRaises(SystemExit) as leaving:
             runpy.run_path(script, run_name="__main__")
         self.assertEqual(leaving.exception.code, 0)
+        self.assertEqual([(number, getattr(handler, "__name__", handler)) for number, handler in installed],
+                         [(signal.SIGTERM, "terminate"), (signal.SIGTERM, "previous")])
         self.assertTrue(process.calls)  # the questions went to the fake
         capabilities = json.loads(output.getvalue())
         self.assertIsInstance(capabilities["zones"], list)

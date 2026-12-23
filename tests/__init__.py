@@ -9,7 +9,9 @@ settings), writes in a throwaway directory and not in the XDG directories of who
 
 The directory is removed when the run ends, also when a signal stops it: SIGTERM, SIGHUP and SIGQUIT remove it,
 restore their default action and are raised again, so the run stops at once, ends by the signal and runs no more
-tests. What nothing can clean up leaves the directory: SIGKILL, a crash (SIGSEGV, SIGABRT) and os._exit.
+tests. A run that ends without running any cleanup leaves the directory: SIGKILL, a crash (SIGSEGV, SIGABRT),
+os._exit and the signals not named above whose default action ends the process (SIGUSR1, SIGUSR2, SIGALRM,
+SIGXCPU, SIGXFSZ, SIGVTALRM, SIGPROF).
 
 That is all it guarantees: only those four variables change, in the environment of the run and of what it starts.
 It does not guarantee that no test writes in the profile of the caller:
@@ -18,7 +20,8 @@ It does not guarantee that no test writes in the profile of the caller:
   while it lasts.
 - MISE_DATA_DIR and MISE_CONFIG_DIR keep pointing at the profile of the caller (set to where mise looks by default
   when they are unset), so a run started through a mise shim still finds its interpreter; mise may write there
-  (installing a tool, trusting a mise.toml).
+  (installing a tool, changing its settings). Its state and cache do move, and the trust it gives to a mise.toml
+  lives in its state, so it is kept in the throwaway directory and not in your profile.
 
 The package must be imported: run the suite from the repository root with `discover -s tests/unit -t .`
 (a bare `-s tests/unit`, or `python3 tests/unit/<module>.py`, which runs the file as a script, is not guaranteed
@@ -96,8 +99,8 @@ def keep_mise_directories():
 
     A run started through a mise shim finds its Python in `<XDG_DATA_HOME>/mise` and its settings in
     `<XDG_CONFIG_HOME>/mise`: with those moved, the shim would lose them. A directory that the caller already set
-    is kept as it is; the cache and the state of mise do move, but its data and configuration directories stay in
-    the profile of the caller, where mise may write.
+    is kept as it is; the cache and the state of mise (where it records which mise.toml it trusts) do move, but its
+    data and configuration directories stay in the profile of the caller, where mise may write.
     """
     for variable, base, default in (("MISE_DATA_DIR", "XDG_DATA_HOME", ".local/share"),
                                     ("MISE_CONFIG_DIR", "XDG_CONFIG_HOME", ".config")):
