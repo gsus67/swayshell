@@ -101,7 +101,7 @@ formato. El español (`es`) es el idioma principal y predeterminado de la
 interfaz y de la CLI. Puedes cambiar a inglés (`en`) con
 `swayshellctl set lang en` y volver con `swayshellctl set lang es`.
 
-- `lock.backend` elige `swaylock` (primario y predeterminado) o `quickshell` (nativo). Si faltan requisitos de swaylock, se intenta el nativo disponible; con `quickshell`, swaylock sirve de respaldo. Consulta [los requisitos de bloqueo](INSTALACION.md#backend-de-bloqueo).
+- `lock.backend` elige para `swayshellctl lock` entre `swaylock` (primario y predeterminado) y `quickshell` (nativo); Bloquear desde el menú o el panel `power` usa el nativo, con `swaylock` como respaldo. Si faltan requisitos de swaylock, se intenta el nativo disponible; con `quickshell`, swaylock sirve de respaldo. Consulta [los requisitos de bloqueo](INSTALACION.md#backend-de-bloqueo).
 - `bar.position` permite colocar la barra arriba (`top`), a la derecha (`right`), abajo (`bottom`) o a la izquierda (`left`).
 - `swayshellctl list` muestra el estado, la posición y las dependencias de los
   módulos.

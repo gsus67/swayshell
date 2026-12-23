@@ -193,13 +193,15 @@ usuario para conservar la protección de escritura de la unidad de
 Quickshell. El instalador conserva los fondos y el listener de bloqueo
 (`swayidle` → `swayshellctl lock`) del bloque gestionado al reconstruirlo.
 
-`swayshellctl lock` y el helper del menú de inicio usan `swaylock` por defecto
-cuando está instalado. El ajuste de usuario en
-`$XDG_CONFIG_HOME/swayshell/config.json` es `"lock": {"backend": "swaylock"}`;
-para elegir el bloqueo nativo se usa `"lock": {"backend": "quickshell"}`.
-Solo se aceptan esos dos valores. Si falta el ajuste o el archivo es ilegible o
-inválido, se usa `swaylock`; si el ejecutable no está instalado, se intenta el
-bloqueo nativo. Un fallo al ejecutar swaylock se comunica como error.
+`swayshellctl lock` usa `swaylock` por defecto cuando están disponibles sus
+requisitos. Bloquear desde el menú de Inicio o el panel `power` activa el bloqueo
+nativo sin consultar `lock.backend`, con `swaylock` como respaldo. El ajuste de
+usuario en `$XDG_CONFIG_HOME/swayshell/config.json` es
+`"lock": {"backend": "swaylock"}`; para elegir el bloqueo nativo se usa
+`"lock": {"backend": "quickshell"}`. Solo se aceptan esos dos valores. Si falta
+el ajuste o el archivo es ilegible o inválido, se usa `swaylock`; si faltan sus
+requisitos (`swaylock`, `pgrep`, `systemd-run` o el entorno de sesión), se
+intenta el bloqueo nativo. Un fallo al ejecutar swaylock se comunica como error.
 La inactividad y el apagado de pantallas siguen delegados en `swayidle`, cuyo
 listener invoca el mismo comando y respeta la selección en cada bloqueo.
 Los ejecutables se resuelven a rutas absolutas y se ejecutan con listas de
@@ -238,10 +240,11 @@ para salir, desde una TTY instala lo que falte y reinicia el servicio
 comprobar las herramientas.
 
 `IpcHandler` expone `lock()` e `isLocked()` en el destino `swayshell`.
-`isLocked()` es verdadero cuando el shell ha pedido el bloqueo nativo y Sway no lo
-ha rechazado; no espera a que el compositor lo confirme. Cuando se usa el backend
-nativo, los puntos de entrada comprueban `isLocked()` tras un breve retardo y
-recurren a `swaylock` cuando el shell no está disponible o sigue siendo falso. Si el shell
+`isLocked()` devuelve la propiedad `locked` de `WlSessionLock`, que el shell
+activa al pedir el bloqueo nativo y vuelve a `false` si Sway lo rechaza; no
+espera a que el compositor lo confirme. Cuando se usa el backend nativo, los
+puntos de entrada comprueban `isLocked()` tras un breve retardo y recurren a
+`swaylock` cuando el shell no está disponible o sigue siendo falso. Si el shell
 cae o se reinicia con la sesión bloqueada, un marcador privado en
 `$XDG_RUNTIME_DIR` asociado a la sesión activa de Sway permite al nuevo shell
 detectar el bloqueo y volver a mostrarlo automáticamente (y, si el servicio está
