@@ -505,6 +505,23 @@ Item {
                         Accessible.role: Accessible.StaticText
                         Accessible.name: text
                     }
+
+                    Text {
+                        objectName: "firewallFailureDetail"
+                        width: parent.width
+                        visible: Boolean(view.firewall && view.firewall.messageIsError && !view.firewall.busy
+                                         && (view.firewall.causeKey || view.firewall.detail))
+                        text: view.firewall ? [view.firewall.causeKey ? I18n.t(view.firewall.causeKey) : "",
+                                               Theme.plainText(view.firewall.detail, 140)]
+                                                  .filter(line => line).join("\n") : ""
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: Theme.muted
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.labelFontSize
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: text
+                    }
                 }
             }
 
