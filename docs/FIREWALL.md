@@ -47,8 +47,8 @@ codifican como cadenas GVariant; su respuesta se analiza como datos, sin
 ejecutarla. No se añaden dependencias. Cada consulta Gio tiene un plazo de
 3 segundos, incluida la conexión; gdbus usa un plazo de 3 segundos y el proceso
 se limita a 4 segundos. La única excepción es `getZoneSettings2` en una lectura
-con privilegios: 45 s para toda la lectura (el proceso gdbus no pasa de ese tope), véase «Lecturas que piden la
-contraseña». Las respuestas de texto se limitan a 1 MiB al analizarlas.
+con privilegios: 45 s para toda la lectura (el proceso gdbus no pasa de ese
+tope), véase «Lecturas que piden la contraseña». Las respuestas de texto se limitan a 1 MiB al analizarlas.
 
 Si D-Bus no está disponible, deniega el acceso, agota el plazo o devuelve una
 respuesta inválida, se intenta la lectura existente mediante `firewall-cmd` (salvo si
@@ -73,9 +73,11 @@ diálogo de Polkit, así que tienen tiempo para escribir la contraseña (#294): 
 resto de consultas D-Bus conserva su plazo de 3 segundos. Si el plazo vence mientras el
 diálogo sigue abierto, la lectura no se da por fallida: se devuelve
 `ok=false`, `needsAuth=true`, `rulesLoaded=false` y `firewall.timeout`, igual que
-cuando falla la orden con `pkexec`, para poder pedir la autorización de nuevo. Un
-vencimiento de `getZoneSettings2` no pasa a `firewall-cmd`, que abriría un segundo
-diálogo para la misma contraseña. Si vence la lectura de la configuración permanente,
+cuando falla la orden con `pkexec`, para poder pedir la autorización de nuevo. Eso
+vale para cualquier vencimiento durante el bucle de zonas (la llamada a
+`getZoneSettings2` y la comprobación previa de que firewalld sigue en el bus) y para
+el plazo comprobado al terminar el bucle; ninguno pasa a `firewall-cmd`, que abriría
+un segundo diálogo para la misma contraseña. Si vence la lectura de la configuración permanente,
 las reglas en ejecución se conservan y `permanentLoaded` queda en `false`.
 
 Si la lectura sin privilegios requiere autorización, las filas de reglas y las

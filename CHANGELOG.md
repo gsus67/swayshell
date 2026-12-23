@@ -23,7 +23,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ejecución. Como el camino más lento del auxiliar suma ahora esas esperas, la interfaz espera
   356 s (cambio con privilegios y `status-auth`) y 477 s (cambio permanente) en lugar de 239 y
   320 s, para no matar al auxiliar antes de que pueda pedir la parada de la unidad. Pruebas:
-  `tests/unit/test_firewalld_dbus.py` y `tests/unit/test_firewall_deadlines.py`.
+  `tests/unit/test_firewalld_dbus.py`, `tests/unit/test_firewall_deadlines.py` y
+  `tests/unit/test_firewall.py`.
 - **CI: el job de pruebas unitarias admite hasta 60 minutos (#336).** La suite ya tarda entre
   26 y 30 minutos y el límite de 30 del job `unit` en `.github/workflows/unit.yml` la
   cancelaba al rozarlo. Se sube a 60 minutos, que sigue cortando un panel colgado mucho antes
