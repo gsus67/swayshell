@@ -1058,11 +1058,13 @@ ACTIVITY_OUTPUT_LIMIT = 1024 * 1024
 # String commands (OSC window title, DCS, SOS, PM, APC; ESC ] P X ^ _ or the 8-bit U+0090/0098/009D-009F) end with
 # BEL or ST (ESC \ or U+009C); an unterminated one runs to the end. As in a terminal's parser, CAN, SUB, ESC and any
 # other 8-bit control abort one, so the real text after it survives. An aborting ESC goes with the short sequence it
-# starts (ESC [ ... final, ESC X, ESC ( B) or alone when no sequence follows (ESC ESC, DEL, a newline); a C1 control
-# is left in place because it may open a new sequence, and the controls still left are dropped afterwards.
+# starts (ESC [ ... final, ESC ( B, ESC =) or alone when no sequence follows (ESC ESC, DEL, a newline). An ESC that
+# introduces another string command (ESC ] P X ^ _) is not consumed: the first string ends before it and the next
+# match swallows the second. A C1 control is left in place because it may open a new sequence, and the controls
+# still left are dropped afterwards.
 _STRING_SEQUENCE_RE = re.compile(
     r"(?:\x1b[\]PX^_]|[\x90\x98\x9d\x9e\x9f])[^\x07\x18\x1a\x1b\x80-\x9f]*"
-    r"(?:\x07|\x9c|[\x18\x1a]|\x1b(?:\[[0-?]*[ -/]*[@-~]|[ -/]*[0-~])?|(?=[\x80-\x9b\x9d-\x9f])|\Z)")
+    r"(?:\x07|\x9c|[\x18\x1a]|\x1b(?![\]PX^_])(?:\[[0-?]*[ -/]*[@-~]|[ -/]*[0-~])?|(?=\x1b[\]PX^_])|(?=[\x80-\x9b\x9d-\x9f])|\Z)")
 # CSI is ESC [ or the 8-bit control U+009B. Without a final byte (the text ends, or an ESC or another control
 # comes first) it is cut short and its parameters go with it instead of staying visible.
 _CSI_RE = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]?")

@@ -258,8 +258,11 @@ Scope {
             return false;
         const args = portArgs(portValue, protocol, permanent);
         if (!args) {
+            // A local validation: the cause and detail of an earlier failure must not show under this message.
             messageKey = "firewall.port_invalid";
             messageIsError = true;
+            causeKey = "";
+            detail = "";
             return false;
         }
         return run(args, true);
@@ -399,6 +402,9 @@ Scope {
         resetActivity(errorKey);
         messageKey = errorKey;
         messageIsError = true;
+        // applyResponse sets the cause and detail the helper gave right after this call.
+        causeKey = "";
+        detail = "";
     }
 
     function applyResponse(data: var): void {

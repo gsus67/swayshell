@@ -526,7 +526,8 @@ class FirewallTerminalCliTests(unittest.TestCase):
         self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", "a \u200b b \u202e c")), "a b c")
         # A window-title sequence (BEL or ST terminated, or cut off) leaves nothing behind.
         for title, expected in (("\x1b]0;title\x07x", "ERROR: x"), ("\x1b]2;title\x1b\\x", "ERROR: x"),
-                                ("\x1b]0;title", "ERROR:"), ("\x1b]0;t\x1bXok", "ERROR: ok"),
+                                ("\x1b]0;title", "ERROR:"), ("\x1b]0;t\x1b=ok", "ERROR: ok"),
+                                ("\x1b]0;t\x1bXok", "ERROR:"),
                                 ("\x1b]0;t\x1b[31mok", "ERROR: ok"), ("\x1b]0;t\x1b", "ERROR:"),
                                 ("\x9d0;title\x07x", "ERROR: x"), ("\x9d0;title\x9cx", "ERROR: x"),
                                 ("\x90q\x9cx", "ERROR: x")):
@@ -537,6 +538,9 @@ class FirewallTerminalCliTests(unittest.TestCase):
         for title, expected in (("\x1b]0;secret\x1b\x1b\nok", "ERROR: ok"), ("\x1b]0;secret\x1b\x7fok", "ERROR: ok"),
                                 ("\x1b]0;secret\x1b\x9cok", "ERROR: ok"), ("\x1b]0;secret\x1b\nok", "ERROR: ok"),
                                 ("\x1b]0;secret\x1b\x1b]0;more\x07ok", "ERROR: ok"),
+                                ("\x1b]0;a\x1b]0;title\x07ok", "ERROR: ok"),
+                                ("\x1b]0;a\x1bPsecret\x1b\\ok", "ERROR: ok"),
+                                ("\x1b]0;a\x1b_secret\x07ok", "ERROR: ok"),
                                 ("\x1b]0;secret\n", "ERROR:"), ("\x1bPsecret\x1b\x1b", "ERROR:")):
             with self.subTest(title=title):
                 self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", "ERROR: " + title)), expected)
@@ -674,6 +678,16 @@ class FirewallActivityTests(unittest.TestCase):
             ("\x1b(B\x1b[mError: x", "Error: x"), ("\x1bPdata\x1b\\ok", "ok"), ("\x1b_app\x07ok", "ok"),
             ("\x1b^pm\x1b\\ok", "ok"), ("\x1bXsos\x1b\\ok", "ok"), ("a\x1b=b\x1b7c\x1bMd", "abcd"),
             ("a\x1b)0b\x1b#8c", "abc"), ("tail\x1b", "tail"), ("cut\x1bPunterminated", "cut"),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(fw.sanitize_activity_text(raw), clean)
+        # An unterminated string command cut by an ESC that opens another one: the second is swallowed too (not left
+        # visible), while an ESC that starts a short sequence is still consumed with it and the text survives.
+        for raw, clean in (
+            ("\x1b]0;a\x1b]0;title\x07text", "text"), ("\x1b]0;a\x1bPsecret\x1b\\text", "text"),
+            ("\x1b]0;a\x1bXsos\x1b\\text", "text"), ("\x1b]0;a\x1b^pm\x1b\\text", "text"),
+            ("\x1b]0;a\x1b]0;b\x1b]0;c\x07text", "text"), ("\x1bPa\x1b]0;b\x07text", "text"),
+            ("\x1b]0;a\x1b(Btext", "text"), ("\x1b]0;a\x1b=text", "text"), ("\x1b]0;a\x1b[31mtext", "text"),
         ):
             with self.subTest(raw=raw):
                 self.assertEqual(fw.sanitize_activity_text(raw), clean)
@@ -2283,6 +2297,20 @@ ShellRoot {
             const serviceKeepsCauseApart = svc.causeKey === "firewall.timeout" && svc.detail === "said";
             svc.applyResponse({ok: false, messageKey: "firewall.rule_partial", causeKey: 7, detail: 7});
             const serviceIgnoresNonTextCause = svc.causeKey === "" && svc.detail === "";
+            // A port rejected locally must not show the cause and detail of an earlier failure under "invalid port".
+            svc.applyResponse({ok: false, messageKey: "firewall.rule_partial",
+                               causeKey: "firewall.timeout", detail: "said"});
+            const serviceDetail = root.findBy(view, item => item.objectName === "firewallFailureDetail");
+            const failureDetailBeforeInvalid = Boolean(serviceDetail) && serviceDetail.visible
+                && svc.causeKey === "firewall.timeout";
+            const invalidPortRejected = svc.addPort("99999", "tcp", false) === false
+                && svc.messageKey === "firewall.port_invalid" && svc.messageIsError;
+            const invalidPortClearsCause = svc.causeKey === "" && svc.detail === "" && !serviceDetail.visible;
+            // Failures without a response (timeout, helper not started) never keep an older cause either.
+            svc.causeKey = "firewall.auth_failed";
+            svc.detail = "older";
+            svc.failRequest("firewall.timeout");
+            const failRequestClearsCause = svc.causeKey === "" && svc.detail === "" && svc.messageKey === "firewall.timeout";
             svc.applyResponse({ok: false, messageKey: "firewall.polkit_agent_missing"});
             const authRetryOffersOriginalRequest = svc.authRetry.join(" ") === "add-port 8080 tcp";
             view.portText = "8080";
@@ -2599,6 +2627,10 @@ ShellRoot {
                 previewMatchGuard,
                 serviceKeepsCauseApart,
                 serviceIgnoresNonTextCause,
+                failureDetailBeforeInvalid,
+                invalidPortRejected,
+                invalidPortClearsCause,
+                failRequestClearsCause,
                 authRetryOffersOriginalRequest,
                 successfulPortClearsField
             ];
