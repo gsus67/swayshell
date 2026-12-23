@@ -9,6 +9,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Pruebas: el CLI falso de las pantallas ya no deja `state.json` a medias al morir con el panel (#368).**
+  `test_layout_changes_are_saved_only_after_confirming` (caso «closed while saving») volvió a fallar con
+  `[] != [['save']]` tras #361. La causa no era el panel, que relanzaba el guardado: el CLI falso
+  anotaba su escritura en `writes.log` *antes* de guardar `state.json`, y lo guardaba con `write_text`
+  (trunca y luego escribe). El guion del panel espera a esa anotación y cierra el panel, y el panel mata
+  al CLI con SIGTERM al cerrarse; con la máquina cargada la muerte caía entre el truncado y la escritura,
+  `state.json` quedaba vacío y la orden que el panel relanza al cerrar moría en `json.loads` sin anotar
+  su escritura. Lo mismo valía para «change in progress» y para cualquier caso con una orden en marcha al
+  cerrar. Ahora el CLI guarda el estado de forma atómica (archivo temporal y `os.replace`) y anota la
+  escritura después, y una prueba nueva comprueba que un CLI muerto al guardar deja el estado entero y
+  la escritura sin anotar. El panel no cambia.
 - **QML: un solo criterio para las firmas con valores por defecto y anotaciones de tipo (#350).**
   Varias firmas mezclan ambas cosas (`Icons.batteryIcon(percent: real, charging: bool, status = ""): string`,
   `Theme.controlFill`, `VpnService.run`, `PackageWindow.openCatalog`, `MaintenanceService.launch`,
