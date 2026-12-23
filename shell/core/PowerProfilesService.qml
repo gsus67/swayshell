@@ -18,7 +18,6 @@ Item {
     property string stage: ""       // "set", "list" or "confirm" (the reading after a set)
     property string requested: ""   // the mode asked for, until a reading answers
     property bool wanted: false
-    property double nextAttempt: 0
     property int retryDelay: 30000
     property string messageKey: ""
     readonly property string message: Core.I18n.t(messageKey)
@@ -46,7 +45,8 @@ Item {
             messageKey = "battery.profile_failed";
         stage = "";
         answered = true;
-        nextAttempt = Date.now() + retryDelay;
+        retryWait.interval = retryDelay;
+        retryWait.restart();
         retryDelay = Math.min(300000, retryDelay * 2);
     }
 
@@ -66,7 +66,7 @@ Item {
         const command = source();
         if (command === null || !command.exists || busy)
             return;
-        if (!force && Date.now() < nextAttempt)
+        if (!force && retryWait.running)
             return;
         stage = confirming ? "confirm" : "list";
         stale = false;
@@ -127,7 +127,7 @@ Item {
                 snapshot = parsed;
             answered = true;
             retryDelay = 30000;
-            nextAttempt = 0;
+            retryWait.stop();
         }
         // What was just read may be older than the last announcement.
         if (stale && watchers > 0)
@@ -182,6 +182,9 @@ Item {
             }
         }
     }
+
+    // Counts elapsed time, so a clock set back cannot stretch the wait after a failed reading.
+    Timer { id: retryWait }
 
     // Created when a refresh is first asked for (the panel opening), so neither the existence
     // check nor a reading runs at startup.

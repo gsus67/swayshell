@@ -86,7 +86,7 @@ test('hwmon sensors and soft theme thresholds reject invalid readings', () => {
 
 function gpuRunner() {
     const source = fs.readFileSync(path.join(root, 'shell/core/GpuService.qml'), 'utf8');
-    // Exercise the QML methods with a deterministic clock; real QML loading,
+    // Exercise the QML methods with the elapsed time driven by hand; real QML loading,
     // lifecycle and discovery are covered separately in test_monitor.py.
     const matches = [...source.matchAll(/^    function (\w+)\((.*?)\): \w+ \{([\s\S]*?)^    \}/gm)];
     assert.deepEqual(matches.map(match => match[1]),
@@ -265,6 +265,53 @@ test('NVIDIA timeout, stderr budget, and start timeout defer retries without ove
     }
 });
 
+
+test('NVIDIA queries leave at the first sampling tick after the minimum time', () => {
+    // Seconds between queries with the interval as the key, with every tick on time.
+    const apart = {1: 5, 2: 6, 3: 6, 4: 8, 5: 5, 6: 6, 7: 7, 8: 8, 9: 9, 10: 10};
+    for (const [interval, seconds] of Object.entries(apart)) {
+        const state = gpuRunner();
+        state.settings.interval = Number(interval);
+        state.declare(true);
+        state.reply(0, '10, 1, 2, 50');
+        const launched = [0];
+        for (let tick = 1; launched.length < 4; tick++) {
+            state.advance(interval * 1000);
+            state.refresh();
+            if (!state.process.running) continue;
+            launched.push(tick);
+            state.reply(0, '10, 1, 2, 50');
+        }
+        assert.deepEqual(launched.map(tick => tick * interval),
+            [0, seconds, 2 * seconds, 3 * seconds], `${interval} s`);
+    }
+});
+
+test('changing the interval during the NVIDIA wait keeps the minimum time between queries', () => {
+    const state = gpuRunner();
+    state.settings.interval = 5;
+    state.declare(true); state.reply(0, '10, 1, 2, 50');
+    // 3.6 s after the query the interval becomes 1 s: the sampling Timer starts again, out of step.
+    state.advance(3600);
+    state.settings.interval = 1;
+    state.advance(1000); state.refresh();
+    assert.equal(state.process.running, false, '4.6 s after the query');
+    state.advance(1000); state.refresh();
+    assert.equal(state.process.running, true, '5.6 s after the query');
+});
+
+test('a late sampling tick does not bring two NVIDIA queries closer than the minimum', () => {
+    const state = gpuRunner();
+    // The query leaves at a tick 450 ms late; the following ticks are back on their beat.
+    state.declare(true); state.reply(0, '10, 1, 2, 50');
+    for (const passed of [550, 1000, 1000, 1000, 1000]) {
+        state.advance(passed); state.refresh();
+        assert.equal(state.process.running, false);
+    }
+    // 4.55 s have gone by; the next tick is the first one past the 5 s.
+    state.advance(1000); state.refresh();
+    assert.equal(state.process.running, true);
+});
 
 test('NVIDIA respects longer configured intervals and retries malformed success output', () => {
     for (const interval of [1, 2, 5, 10]) {

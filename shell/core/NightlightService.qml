@@ -12,7 +12,6 @@ Item {
     // Both explicit checks are done (check() asks for them): only then is `available` a proven answer.
     readonly property bool checked: wlsunset.checked && gammastep.checked
     readonly property bool active: child.running
-    property double nextAttempt: 0
     property int retryDelay: 30000
     property bool requested: false
     property bool restartPending: false
@@ -52,7 +51,7 @@ Item {
     }
     function toggle(): void {
         if (child.running) { stop(); return; }
-        if (!moduleEnabled || stopDeadline.running || !available || Date.now() < nextAttempt) return;
+        if (!moduleEnabled || stopDeadline.running || !available || retryWait.running) return;
         // The tools are looked for just before the first start; probed() calls toggle() again.
         if (!wlsunset.checked || !gammastep.checked) { startPending = true; check(); return; }
         // wlsunset requires day > night. Keep both endpoints in the validated range.
@@ -80,7 +79,8 @@ Item {
         onTriggered: {
             if (child.running && Number(child.processId) <= 0) {
                 child.running = false;
-                service.nextAttempt = Date.now() + service.retryDelay;
+                retryWait.interval = service.retryDelay;
+                retryWait.restart();
                 service.retryDelay = Math.min(300000, service.retryDelay * 2);
                 service.requested = false;
             }
@@ -90,6 +90,8 @@ Item {
         id: stopDeadline; interval: 1500
         onTriggered: if (child.running && Number(child.processId) > 0) child.signal(9)
     }
+    // Counts elapsed time, so a clock set back cannot stretch the wait after a failed start or an unexpected exit.
+    Timer { id: retryWait }
     Process {
         id: child
         stdinEnabled: false
@@ -100,7 +102,8 @@ Item {
             startDeadline.stop();
             stopDeadline.stop();
             if (service.requested) {
-                service.nextAttempt = Date.now() + service.retryDelay;
+                retryWait.interval = service.retryDelay;
+                retryWait.restart();
                 service.retryDelay = Math.min(300000, service.retryDelay * 2);
             } else service.retryDelay = 30000;
             service.requested = false;
