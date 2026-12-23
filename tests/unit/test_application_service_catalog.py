@@ -14,7 +14,8 @@ QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT))
 from tests.unit.probe_process import run_in_group  # noqa: E402
 
-# Stands in for apps.py: each run does the next step of the plan, "hang", "fail" or the id it lists.
+# Stands in for apps.py: each run does the next step of the plan: "hang", "fail" (exit 1), "garbage" (exit 0 with
+# text that is not JSON) or the id it lists.
 FAKE_APPS = r'''import json, os, sys, time
 from pathlib import Path
 
@@ -27,6 +28,9 @@ if step == "hang":
     time.sleep(60)
 if step == "fail":
     sys.exit(1)
+if step == "garbage":
+    print("not json")
+    sys.exit(0)
 print(json.dumps([{"id": step}]))
 '''
 
@@ -79,6 +83,12 @@ class CatalogRefreshTests(unittest.TestCase):
     def test_a_failure_stays_until_a_list_is_read(self):
         self.probe("failure", ["fail", "fail", "read.desktop"])
 
+    def test_a_failure_after_a_good_read_keeps_the_list_and_reports_it(self):
+        self.probe("after_good", ["good.desktop", "fail", "second.desktop"])
+
+    def test_an_exit_0_with_invalid_json_is_a_failure(self):
+        self.probe("invalid", ["garbage", "garbage", "read.desktop"])
+
 
 PROBE = r'''
 import QtQuick
@@ -124,7 +134,31 @@ ShellRoot {
             try {
                 root.require(++ticks < 150, "timed out at step " + root.step + ", loading " + service.loading
                     + ", failed " + service.failed + ", " + JSON.stringify(service.entries));
-                if (root.scenario === "failure") {
+                if (root.scenario === "after_good") {
+                    if (service.loading)
+                        return;
+                    if (root.step === 0) {
+                        root.require(service.loaded && !service.failed && service.entries[0]?.id === "good.desktop",
+                            "The first read must list the application");
+                        service.refresh();
+                        root.require(service.loading, "The refresh must start");
+                        root.step++;
+                        return;
+                    }
+                    if (root.step === 1) {
+                        root.require(service.failed && service.loaded && service.entries[0]?.id === "good.desktop",
+                            "A failure after a good read must be reported and keep the last list");
+                        service.refresh();
+                        root.step++;
+                        return;
+                    }
+                    root.require(!service.failed && service.loaded && service.entries[0]?.id === "second.desktop",
+                        "A list that was read must clear the failure");
+                    stop();
+                    root.passed();
+                    return;
+                }
+                if (root.scenario === "failure" || root.scenario === "invalid") {
                     if (service.loading)
                         return;
                     if (root.step < 2) {

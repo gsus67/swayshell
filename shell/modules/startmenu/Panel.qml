@@ -602,7 +602,7 @@ FocusScope {
         : page === "all-apps" ? allAppsRows
         : searchPalette && page === "root" ? elevenPinned.concat(elevenRecommended)
         : (page === "remove" ? removeSections : pages[page] ?? [])
-            .map(entry => installGameRow(Object.assign({page}, entry)))
+            .map(entry => catalogPageRow(Object.assign({page}, entry)))
     // Remove only offers the sections that hold something, so they show up as things get installed.
     readonly property var removeSections: removalEntries((pages.remove ?? []).filter(section => hasRemovals(section.id)))
 
@@ -628,7 +628,7 @@ FocusScope {
                 install: I18n.t("startmenu.install"), open: I18n.t("taskbar.open"),
                 remove: I18n.t("startmenu.remove"), loading: I18n.t("startmenu.maintenance_loading"),
                 installed: I18n.t("startmenu.ai_installed"), unknown: I18n.t("startmenu.state_unknown")
-            })).map(entry => installGameRow(entry))
+            })).map(entry => catalogPageRow(entry))
     readonly property var visibleEntries: !filtering || wallpaperInput ? menuEntries
         : calculationRows.concat(customEntries, matches)
     readonly property string armedAction: power?.armedAction ?? ""
@@ -1274,7 +1274,8 @@ FocusScope {
         }
     }
 
-    function installGameRow(entry: var): var {
+    // A catalog row of a page: it says Installed when it is, or that its state is unknown (Games, Messaging, AI…).
+    function catalogPageRow(entry: var): var {
         if (installedGame(entry))
             return Object.assign({}, entry, {installedGame: true, detail: I18n.t("startmenu.app_installed")});
         // A page row says its state is unknown; search rows already carry it from contextual().

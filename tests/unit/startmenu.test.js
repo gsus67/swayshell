@@ -296,7 +296,7 @@ assert.ok(/const launcher = catalogLauncher\(entry\);\s+if \(launcher\) \{\s+app
 assert.ok(panel.includes('"startmenu.ai_remove_manual"'));
 // Games only under Install; Remove lists what has content; switches keep the menu open.
 assert.ok(!panel.includes('item("gaming"') && panel.includes('item("install-gaming"'));
-assert.ok(panel.includes("function installGameRow(") && panel.includes("function hasRemovals("));
+assert.ok(panel.includes("function catalogPageRow(") && panel.includes("function hasRemovals("));
 assert.ok(panel.includes("readonly property bool keepOpenOnSettingsChange: true"));
 assert.ok(panel.includes("readonly property bool keepOpenOnBarChange: false"));
 // Runs the shell's own reload branch: a switch keeps the menu open, a change to the bar itself closes it.
