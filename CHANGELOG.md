@@ -27,6 +27,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   limpieza se hace al volver a registrarla (el menú solo ofrece quitarla mientras sigue
   registrada). Además, una salida no UTF-8 de las herramientas XDG (por ejemplo, el nombre
   de un archivo) ya no interrumpe la operación.
+- **La prueba de redes guardadas ya no falla al azar en CI (#264).** El `nmcli` falso de las
+  pruebas reescribía sus perfiles en el sitio mientras un borrado desacoplado y una lectura
+  corrían a la vez; la lectura podía fallar y el servicio quedaba en «nmcli o NetworkManager
+  no disponible». Ahora sustituye cada archivo de una vez y la prueba espera a que termine
+  el borrado. No cambia el panel.
 - **Actualizar funciona con la instalación rápida (#245).** Con un clon `--depth 1` por
   delante del último release, el canal estable decía que el historial se había desviado.
   Ahora consulta también la historia completa de `main` en el repositorio temporal y avisa
