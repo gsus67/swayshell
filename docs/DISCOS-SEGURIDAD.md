@@ -66,6 +66,25 @@ por lo que una configuración previa puede afectar al resultado. El indicador
 del panel describe el archivo propio, no la configuración efectiva completa.
 No se modifican las políticas de autenticación ni los controles de seguridad.
 
+El programa del panel se niega a consultar o cambiar el ajuste si se ejecuta como
+root (UID 0): la elevación ocurre solo en el proceso privilegiado, mediante
+Polkit. Ante un error inesperado responde con `security.failed`.
+
+Solo la ausencia del archivo propio significa que está desactivado. Si no se
+puede leer, es un enlace simbólico o su contenido no empieza como el que escribe
+este shell, el estado es desconocido. Si el panel no puede leer el estado, o la
+respuesta está incompleta, lo indica con un mensaje propio, aparte del resultado
+del último cambio, y oculta el estado, el motivo y las sesiones. No ofrece
+activar; permite volver a leer el estado y, salvo que el programa rechace la
+cuenta, desactivar, que solo reduce el riesgo, no depende de esa lectura y sigue
+pidiendo autorización. El proceso privilegiado sigue negándose a borrar un
+archivo ajeno. Una nueva lectura retira la confirmación pendiente.
+
+Releer o desactivar no resuelve un archivo enlazado o ajeno. Revísalo como
+administrador y, si no lo quieres, bórralo con
+`sudo rm -i /etc/sddm.conf.d/zz-swayshell-autologin.conf`; en un enlace simbólico
+esto quita el enlace, no su destino.
+
 El cambio tiene un plazo de 120 segundos (#288). Al vencer, si falla la espera
 o si el cliente termina con una señal, se ejecuta `systemctl --user stop` sobre su
 unidad transitoria con nombre único, que además lleva `RuntimeMaxSec`, y se

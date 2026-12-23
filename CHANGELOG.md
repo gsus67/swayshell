@@ -26,16 +26,36 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   cambio. En SELinux, una respuesta de éxito que no lleva la clave del cambio hecho se trata
   igual que una ilegible: se muestra como resultado incierto («interrumpido») y no como
   fallo al aplicar (lo que no ofrece repetir el cambio en la terminal). En el cortafuegos,
-  un proceso que rechaza la señal ya no retiene la respuesta. La interfaz espera ahora al auxiliar lo que este puede tardar, no solo tras su plazo de escritura: el
-  cortafuegos detecta cuál usa en cada lectura (21 s), llama a D-Bus, lee el estado, y cada
-  orden privilegiada que vence suma 14 s (recoger al cliente cortado, parar la unidad y
-  recoger esa orden; 20 s en SELinux), así que el peor caso suma 234 s (315 s en un cambio
-  permanente) en lugar de los 89 s (174 s) anteriores, que no lo cubrían, para que llegue
-  a pedir la parada; el diario nombra «salida truncada» cuando la parada de SELinux
-  escribió demasiado, y no «no se pudo ejecutar». El inicio automático avisa de fallo, no de resultado incierto,
-  cuando falla antes de lanzar nada. Abrir la pestaña de conexiones o de registros mientras
+  un proceso que rechaza la señal ya no retiene la respuesta. La interfaz espera ahora al
+  auxiliar lo que este puede tardar, no solo tras su plazo de escritura: el cortafuegos
+  detecta cuál usa en cada lectura (21 s), llama a D-Bus, lee el estado, y cada orden
+  privilegiada que vence suma 14 s (recoger al cliente cortado, parar la unidad y recoger
+  esa orden; 20 s en SELinux). Esa suma es de 231 s en el camino más lento de un cambio no
+  permanente y de 312 s en uno permanente; la interfaz espera 234 y 315 s, 3 s más para
+  arrancar el auxiliar, en lugar de los 89 y 174 s anteriores, que no lo cubrían, para que
+  llegue a pedir la parada. En SELinux la espera también suma las lecturas del modo
+  (`getenforce`, hasta 10 s) que preceden a cada paso: una regla con reetiquetado espera
+  500 s (510 s al eliminarla) y el arreglo de una alerta con regla de archivos 505 s, no
+  los 490 y 495 s que quedaban por debajo de lo que el auxiliar puede tardar. Pruebas
+  nuevas suman esos peores casos con las órdenes que el código ejecuta, también las rutas
+  de firewalld y SELinux que antes solo se calculaban a mano. El diario dice «output
+  truncated» cuando la parada de SELinux escribió demasiado, y no «could not run». El
+  inicio automático avisa de fallo, no de resultado incierto, cuando falla antes de
+  lanzar nada. Abrir la pestaña de conexiones o de registros mientras
   se resuelve un cambio ya no cancela la relectura ni borra el aviso: esas listas esperan a
   que termine y no lo quitan.
+- **Los cambios de anclados, recientes y «Más» se guardan en el orden en que se hacen
+  (#304).** Un cambio pedido justo al terminar de guardarse otro podía adelantarse al que ya
+  esperaba: por ejemplo, al abrir y cerrar «Más» seguido, podía quedar abierto.
+- **Inicio automático: se rechaza root y los fallos se explican (#296).** El programa del
+  panel no consulta ni cambia nada si se ejecuta con UID 0, y cualquier error inesperado
+  devuelve una respuesta JSON con `security.failed` en lugar de cortarse. Un archivo de
+  inicio automático ilegible, enlazado o ajeno ya no se muestra como desactivado, y
+  desactivar no depende de poder leer el estado. Si el panel no puede leerlo, o la
+  respuesta está incompleta, lo dice con un mensaje propio, sin borrar el resultado del
+  último cambio, y no muestra estado, motivo ni sesiones ni ofrece activar. Permite volver
+  a leerlo y, salvo que el programa rechace la cuenta, desactivar. Una nueva lectura
+  retira la confirmación pendiente.
 - **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al
   hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
   conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese

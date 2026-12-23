@@ -134,6 +134,11 @@ class FakeClient:
     def add_port(self, *_):
         return None
 
+    add_service = add_port
+    change_zone_of_interface = add_port
+    set_default_zone = add_port
+    set_enabled = add_port
+
 
 class WorstCaseTests(unittest.TestCase):
     def setUp(self):
@@ -165,12 +170,38 @@ class WorstCaseTests(unittest.TestCase):
         fw.read_status(privileged=True, runner=tape, dbus_client=FakeClient(), **self.options)
         self.assertLessEqual(tape.seconds + DBUS_READ, PRIVILEGED["status-auth, firewalld"])
 
-        tape = Tape(ufw_active=False, auth_states=2)
-        fw.perform_action("add-port", ["8080", "tcp", "--permanent"], runner=tape, dbus_client=FakeClient(),
-                          **self.options)
-        # Its D-Bus calls: the default zone, the write and the status read.
-        self.assertLessEqual(tape.seconds + DBUS_DEFAULT_ZONE + DBUS_WRITE + DBUS_READ,
-                             PERMANENT["rule, permanent"])
+        # Every other path of firewalld that the interface waits for, run through the real code: what the
+        # commands take is measured on the tape and the D-Bus calls (a fake client) are priced from the
+        # client's own limits. Each of them has to fit in the entry that the deadline was calculated from.
+        write_and_read = DBUS_WRITE + DBUS_READ
+        rule = DBUS_DEFAULT_ZONE + write_and_read
+        paths = (
+            (PRIVILEGED, "set-zone, set-enabled", "set-zone", ["public"], 0, write_and_read),
+            (PRIVILEGED, "set-zone, set-enabled", "set-enabled", ["on"], 0, write_and_read),
+            (PRIVILEGED, "set-interface, runtime", "set-interface", ["eth0", "public"], 0, write_and_read),
+            (PERMANENT, "set-interface, permanent", "set-interface", ["eth0", "public", "--permanent"], 0,
+             write_and_read),
+            (PRIVILEGED, "rule, runtime", "add-port", ["8080", "tcp"], 2, rule),
+            (PRIVILEGED, "rule, runtime", "remove-port", ["8080", "tcp"], 2, rule),
+            (PRIVILEGED, "rule, runtime", "add-service", ["ssh"], 2, rule),
+            (PERMANENT, "rule, permanent", "add-port", ["8080", "tcp", "--permanent"], 2, rule),
+            (PERMANENT, "rule, permanent", "add-service", ["ssh", "--permanent"], 2, rule),
+        )
+        for table, name, action, args, auth_states, priced in paths:
+            with self.subTest(path=name, action=action, args=args):
+                tape = Tape(ufw_active=False, auth_states=auth_states)
+                fw.perform_action(action, args, runner=tape, dbus_client=FakeClient(), **self.options)
+                self.assertGreater(len(tape.calls), 3)  # the helper did run its commands
+                self.assertLessEqual(tape.seconds + priced, table[name])
+                if table is PERMANENT:  # the write that persists it is the privileged command
+                    self.assertTrue(any(argv[0] == SYSTEMD_RUN for argv, _ in tape.calls))
+
+        # The runtime save has no D-Bus part of its own, but its read of the state goes through the bus.
+        tape = Tape(ufw_active=False, auth_states=0)
+        with patch.object(fw, "FirewalldClient", lambda **_: FakeClient()):
+            fw.perform_action("save-permanent", [], runner=tape, **self.options)
+        self.assertTrue(any(argv[0] == SYSTEMD_RUN for argv, _ in tape.calls))
+        self.assertLessEqual(tape.seconds + DBUS_READ, PRIVILEGED["save-permanent"])
 
     def test_the_interface_waits_for_the_slowest_path(self):
         permanent, privileged_ms, other = self.qml_deadlines()
@@ -193,7 +224,7 @@ class WorstCaseTests(unittest.TestCase):
             f" la unidad y {KILL} s para recoger esa orden)",
             f"{max(PRIVILEGED.values())} s para un cambio con privilegios que no es permanente",
             f"{max(PERMANENT.values())} s para uno permanente, más {MARGIN} s para arrancar el auxiliar:"
-            f" {permanent // 1000} y {privileged_ms // 1000} segundos en la interfaz",
+            f" {privileged_ms // 1000} y {permanent // 1000} segundos en la interfaz",
             f"conserva {other // 1000} s",
         )
         for phrase in phrases:

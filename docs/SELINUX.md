@@ -570,9 +570,15 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
 - Plazos del lado de QML: 160 s por regla y 300 s por reetiquetado (los de `semanage` y
   `restorecon` del backend), más 30 s de margen (incluidos los 20 s que puede tardar el
   auxiliar tras vencer el plazo: 5 s para recoger al cliente cortado, hasta 10 s para
-  parar la unidad y 5 s para recoger esa orden); una acción de dos pasos suma los dos
-  (190, 330 y 490 s) y la carga de puertos espera 105 s. Si vence el plazo, el
-  resultado es parcial: el cambio pudo aplicarse y se ofrece reintentarlo.
+  parar la unidad y 5 s para recoger esa orden). Cada plan lee antes el modo con
+  `getenforce` (hasta 10 s): el margen incluye la primera lectura y una acción de dos
+  pasos suma además la segunda, y la eliminación de una regla con reetiquetado una más
+  (190 s una regla, 330 s un reetiquetado, 500 s una regla con reetiquetado y 510 s su
+  eliminación; 200 s eliminar una regla sin carpeta que reetiquetar). La carga de puertos
+  espera 105 s y el arreglo de una alerta con regla de archivos 505 s.
+  `tests/unit/test_selinux_deadlines.py` suma el peor caso de cada petición a partir de
+  las órdenes que el código ejecuta. Si vence el plazo, el resultado es parcial: el
+  cambio pudo aplicarse y se ofrece reintentarlo.
 - Un resultado parcial (`partial`) muestra su aviso y, según lo que devuelva el puente,
   «Intentarlo de nuevo» (`retry`) o «Reetiquetar de nuevo» (`relabelRetry`: la regla ya
   está y falta el reetiquetado). Ninguno ejecuta nada: arman la confirmación y piden otra

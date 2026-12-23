@@ -22,8 +22,9 @@ Scope {
     // The preview only reads (the preflight): a short limit.
     property int timeoutMs: 15000
     // The helper allows 160 s to a rule, 300 s to a relabel and 75 s to the read of the local port
-    // rules, each with its own deadline; the interface waits that long plus this margin, which
-    // includes the 20 s the helper may need to stop the unit of a step that timed out (5 s to reap the
+    // rules, each with its own deadline, and reads the mode (10 s) before each plan; the interface waits
+    // that long (Contexts.seconds adds the reads past the first) plus this margin, which includes one
+    // read and the 20 s the helper may need to stop the unit of a step that timed out (5 s to reap the
     // killed client, up to 10 s to stop its unit and 5 s to reap that stop command).
     property int marginMs: 30000
 

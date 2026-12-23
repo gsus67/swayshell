@@ -10,11 +10,28 @@ Flickable {
     property var securityState: ({user: "", sessions: [], enabled: false, canEnable: false, reason: ""})
     property bool confirming: false
     property string message: ""
-    // Its own notice: a failed read must not overwrite what the writer reported.
-    property bool probeFailed: false
     property string selectedSession: ""
+    // Solo una lectura correcta permite presentar el estado y ofrecer activar.
+    property bool stateKnown: false
+    // Fallo de la última lectura; va aparte para no pisar el resultado de un cambio.
+    property string probeError: ""
+    // Sin estado conocido solo se ofrece la acción que reduce el riesgo.
+    readonly property bool offersDisable: !stateKnown || securityState.enabled
 
     Component.onCompleted: probe.running = true
+
+    function isState(value: var): bool {
+        return !!value && typeof value.user === "string" && Array.isArray(value.sessions)
+            && value.sessions.every(entry => typeof entry === "string")
+            && typeof value.enabled === "boolean" && typeof value.canEnable === "boolean"
+            && typeof value.reason === "string";
+    }
+
+    function readFailed(error: var): void {
+        root.stateKnown = false;
+        root.confirming = false;
+        root.probeError = error && error !== "security.failed" ? error : "security.probe_failed";
+    }
 
     ScriptProcess {
         id: probe
@@ -23,12 +40,23 @@ Flickable {
         arguments: ["probe"]
         onExited: code => {
             try {
-                if (code !== 0) throw new Error();
-                root.securityState = JSON.parse(probe.text);
+                const result = JSON.parse(probe.text);
+                if (code !== 0) {
+                    root.readFailed(result.error);
+                    return;
+                }
+                if (!root.isState(result)) {
+                    root.readFailed("");
+                    return;
+                }
+                // Una confirmación pedida sobre la lectura anterior deja de valer.
+                root.confirming = false;
+                root.securityState = result;
                 if (!root.securityState.sessions.includes(root.selectedSession))
                     root.selectedSession = root.securityState.sessions[0] ?? "";
-                root.probeFailed = false;
-            } catch (error) { root.probeFailed = true; }
+                root.stateKnown = true;
+                root.probeError = "";
+            } catch (error) { root.readFailed(""); }
         }
     }
     ScriptProcess {
@@ -66,7 +94,9 @@ Flickable {
             wrapMode: Text.Wrap
         }
         Text {
+            objectName: "securityStatus"
             Layout.fillWidth: true
+            visible: root.stateKnown
             text: I18n.t(root.securityState.enabled ? "security.enabled" : "security.disabled", {user: root.securityState.user})
             textFormat: Text.PlainText
             color: Theme.text
@@ -75,9 +105,30 @@ Flickable {
             wrapMode: Text.Wrap
         }
         Text {
+            objectName: "securityProbeError"
+            Layout.fillWidth: true
+            visible: root.probeError !== ""
+            text: root.probeError ? I18n.t(root.probeError) : ""
+            textFormat: Text.PlainText
+            color: Theme.text
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.bodyFontSize
+            wrapMode: Text.Wrap
+        }
+        IconButton {
+            objectName: "securityRetry"
+            label: I18n.t("security.retry")
+            visible: root.probeError !== ""
+            interactive: !probe.running && !writer.running
+            onClicked: {
+                if (!interactive) return;
+                probe.running = true;
+            }
+        }
+        Text {
             objectName: "securityReason"
             Layout.fillWidth: true
-            visible: !!root.securityState.reason
+            visible: root.stateKnown && !!root.securityState.reason
             text: root.securityState.reason ? I18n.t(root.securityState.reason) : ""
             textFormat: Text.PlainText
             color: Theme.text
@@ -89,7 +140,7 @@ Flickable {
             Layout.fillWidth: true
             spacing: Theme.menuRowSpacing
             Repeater {
-                model: root.securityState.sessions
+                model: root.stateKnown ? root.securityState.sessions : []
                 delegate: IconButton {
                     required property string modelData
                     label: modelData
@@ -101,13 +152,14 @@ Flickable {
         }
         IconButton {
             objectName: "securityToggle"
-            label: I18n.t(root.securityState.enabled ? "security.disable" : "security.enable")
-            visible: !root.confirming
-            interactive: !probe.running && !writer.running && (root.securityState.enabled || (root.securityState.canEnable && root.selectedSession !== ""))
+            label: I18n.t(root.offersDisable ? "security.disable" : "security.enable")
+            // Una cuenta rechazada por el programa tampoco puede desactivar.
+            visible: !root.confirming && (root.stateKnown || root.probeError === "security.probe_failed")
+            interactive: !probe.running && !writer.running && (root.offersDisable || (root.securityState.canEnable && root.selectedSession !== ""))
             onClicked: {
                 if (!interactive) return;
                 root.message = "";
-                if (root.securityState.enabled) {
+                if (root.offersDisable) {
                     writer.arguments = ["disable", "", ""];
                     writer.running = true;
                 } else root.confirming = true;
@@ -128,7 +180,7 @@ Flickable {
             IconButton {
                 objectName: "securityConfirm"
                 label: I18n.t("security.confirm")
-                interactive: !probe.running && !writer.running && root.securityState.canEnable && root.selectedSession !== ""
+                interactive: !probe.running && !writer.running && root.stateKnown && root.securityState.canEnable && root.selectedSession !== ""
                 onClicked: {
                     if (!interactive) return;
                     writer.arguments = ["enable", root.securityState.user, root.selectedSession];
@@ -145,17 +197,6 @@ Flickable {
         Text {
             Layout.fillWidth: true
             text: root.message ? I18n.t(root.message) : ""
-            textFormat: Text.PlainText
-            color: Theme.text
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.bodyFontSize
-            wrapMode: Text.Wrap
-        }
-        Text {
-            objectName: "securityProbeFailed"
-            Layout.fillWidth: true
-            visible: root.probeFailed
-            text: I18n.t("security.probe_failed")
             textFormat: Text.PlainText
             color: Theme.text
             font.family: Theme.fontFamily

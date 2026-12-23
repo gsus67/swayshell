@@ -2059,7 +2059,7 @@ ShellRoot {
             && sb.previewResult.command === rule + String.fromCharCode(10) + bin + "restorecon -R /srv/web/sub");
         vb.confirmPending();
         const ranB = argv(sb.applyCommand);
-        check("b_started", sb.applying && sb.applyIntervalMs === 490000 && sb.lastSteps === 2 && ranB.length === 7
+        check("b_started", sb.applying && sb.applyIntervalMs === 500000 && sb.lastSteps === 2 && ranB.length === 7
             && ranB[3] === "set-context" && ranB[6] === "/srv/web/sub");
         done(sb, {ok: true, messageKey: "selinux.context_relabeled", command: rule});
         check("b_done", sb.applyOk && sb.applyMessageKey === "selinux.context_relabeled" && !sb.applyPartial
@@ -2071,7 +2071,7 @@ ShellRoot {
         pv(si, [removeRule, restore], setBack);
         vi.confirmPending();
         const ranI = argv(si.applyCommand);
-        check("i_started", si.applying && si.applyIntervalMs === 490000 && si.lastSteps === 2 && ranI.length === 5
+        check("i_started", si.applying && si.applyIntervalMs === 510000 && si.lastSteps === 2 && ranI.length === 5
             && ranI[3] === "remove-context" && ranI[4] === pattern);
         done(si, {ok: true, messageKey: "selinux.context_removed_relabeled", command: removeRule});
         check("i_done", si.applyOk && vi.showResult && named(vi, "selinuxCtxResultText").text
@@ -4764,7 +4764,7 @@ ShellRoot {
             recursive: {fields: {operation: "restorecon", path: "/srv/web", recursive: true},
                 key: "selinux.relabel_applied", seconds: 300, steps: [["restorecon", ["-R", "/srv/web"]]],
                 revert: null, wrong: []},
-            context: {fields: context, key: "selinux.context_relabeled", seconds: 460,
+            context: {fields: context, key: "selinux.context_relabeled", seconds: 470,
                 steps: [["semanage", ["fcontext", "-a", "-t", "httpd_sys_content_t", "/srv/web(/.*)?"]],
                         ["restorecon", ["-R", "/srv/web"]]],
                 revert: {action: "remove-context", pattern: "/srv/web(/.*)?"},
@@ -4817,7 +4817,7 @@ ShellRoot {
         const rows = [
             [intervalPermanent, booleanFields, 195000],
             [intervalSession, Object.assign({}, booleanFields, {persistent: false}), 110000],
-            [intervalRestorecon, restorecon, 335000], [intervalContext, context, 495000],
+            [intervalRestorecon, restorecon, 335000], [intervalContext, context, 505000],
             [intervalPort, port, 195000], [intervalMode, {operation: "enforcing"}, 110000],
         ];
         intervalMode.applyOutput(0, 0, summary("permissive"));
