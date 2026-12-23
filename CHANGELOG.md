@@ -9,6 +9,28 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Cortafuegos: se avisa si puede quedar apagado tras reiniciar (#293).** «Activar
+  cortafuegos» no habilita el servicio al arrancar. La tarjeta de estado muestra ahora si
+  `firewalld` o `ufw` se inicia al arrancar; si no está habilitado, está enmascarado o no se
+  puede comprobar, lo advierte también en la confirmación y en la activación desde la
+  terminal, con la orden para habilitarlo cuando corresponde. Con `ufw` se comprueba además
+  que quede `ENABLED=yes` tras leer `/etc/default/ufw` y `/etc/ufw/ufw.conf`, sin el cual no
+  carga reglas (también si el servicio no está habilitado), y se pide editar la línea, salvo
+  en la confirmación cuando `ufw enable` ya escribe `ENABLED=yes` (según la lectura que hace
+  UFW de los dos archivos, y no si `ufw.conf` carece de línea `ENABLED=` y su última línea no
+  acaba en salto de línea, porque UFW pegaría ahí la suya). Solo se interpretan líneas vacías,
+  comentarios y `NOMBRE=valor` con los nombres que define UFW (lista cerrada), sin nada que la
+  shell pueda expandir o ejecutar; con cualquier otra cosa (también finales
+  de línea CRLF o bytes nulos) el arranque queda sin comprobar, pero no el estado actual ni
+  la elección del motor, que siguen la lectura propia de UFW. Con `firewalld` enmascarado y
+  detenido se avisa de que no se puede activar.
+  SwayShell no cambia la habilitación.
+- **SELinux: con el sufijo de subcarpetas escrito, el formulario ya lo explica (#314).** Si en
+  «Añadir una regla de contexto de archivos» la ruta ya termina en `(/.*)?`, la opción «Incluir
+  todo lo que hay dentro» aparece marcada y bloqueada, y una nota dice que el sufijo no se añade
+  otra vez. Si la ruta no es válida solo se muestra el error del campo: la opción queda libre y
+  sin nota. Si es una carpeta personal entera o algo oculto en ella, con un tipo que no es
+  `user_home_t`, el campo sigue explicando el rechazo.
 - **SELinux: añadir un puerto compara rangos y las reglas de la política (#299).** Antes de
   añadir una etiqueta de puerto hay que cargar en Contextos → Puertos las reglas locales y las
   de la política (cada lectura pide autorización); para quitarla, las locales. Sin ellas el
@@ -21,12 +43,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   local quitada puede no poderse volver a añadir desde aquí (tampoco deshaciendo la baja) si
   choca con la política o con otra regla local; la confirmación de la baja lo avisa antes. El
   ayudante rechaza las listas de reglas en una solución de Avisos que no sea de un puerto.
-- **SELinux: con el sufijo de subcarpetas escrito, el formulario ya lo explica (#314).** Si en
-  «Añadir una regla de contexto de archivos» la ruta ya termina en `(/.*)?`, la opción «Incluir
-  todo lo que hay dentro» aparece marcada y bloqueada, y una nota dice que el sufijo no se añade
-  otra vez. Si la ruta no es válida solo se muestra el error del campo: la opción queda libre y
-  sin nota. Si es una carpeta personal entera o algo oculto en ella, con un tipo que no es
-  `user_home_t`, el campo sigue explicando el rechazo.
 - **Las esperas ya no se alargan si el reloj retrocede (#268).** Los reintentos de Bluetooth,
   luz nocturna, perfiles de energía y brillo y la protección de 400 ms contra el doble clic
   al confirmar apagar, reiniciar y demás acciones de energía ya no comparan horas del

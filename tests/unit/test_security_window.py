@@ -6101,6 +6101,87 @@ ShellRoot {
      "refreshed=firewallInterfaceZone_home,true | again=true | kept=firewallInterfaceZone_home | "
      "rebuilt=firewallReload | unknown=true")
 
+    @unittest.skipUnless(QS, "quickshell requerido para probar el aviso de arranque")
+    def test_activating_warns_when_the_firewall_does_not_start_at_boot(self):
+        self.run_qml("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    FirewallService { id: svc }
+
+    Window {
+        visible: true
+        width: 760
+        height: 900
+        FirewallView {
+            id: view
+            width: 720
+            firewall: svc
+        }
+    }
+
+    function find(item, predicate) {
+        if (!item) return null;
+        if (predicate(item)) return item;
+        for (const child of item.children || []) {
+            const found = find(child, predicate);
+            if (found) return found;
+        }
+        return null;
+    }
+    function read(state, backend, key, active, canMutate, confOff, fixable) {
+        svc.applyResponse({ok: true, backend: backend, available: true, active: active,
+            canMutate: canMutate, canSetEnabled: canMutate, rules: [], bootState: state,
+            bootConfOff: confOff, bootConfFixable: Boolean(fixable)});
+        const line = find(view, item => item.objectName === "firewallBootState");
+        const unit = state === "enabled" || state === "conf_disabled" ? ""
+            : I18n.t("firewall.boot_" + key, {unit: backend});
+        // ufw keeps an ENABLED=Yes it takes as enabled: the advice is always to edit the file.
+        const conf = confOff ? I18n.t("firewall.boot_conf_disabled") : "";
+        const expected = [unit, conf].filter(Boolean).join("\\n") || I18n.t("firewall.boot_enabled");
+        view.pendingConfirmation = {kind: "activate"};
+        const asked = view.confirmationText;
+        view.pendingConfirmation = null;
+        // Activating rewrites a fixable line: the confirmation must not ask to edit it.
+        const warned = [unit, fixable ? "" : conf].filter(Boolean).join("\\n");
+        return key + "=" + (line.visible && line.text === expected) + ","
+            + (asked === I18n.t("firewall.confirm_activate") + (warned ? " " + warned : ""));
+    }
+
+    Timer {
+        interval: 60
+        running: true
+        onTriggered: {
+            const seen = [["enabled", "firewalld", "enabled", false, true, false],
+                ["disabled", "firewalld", "disabled", false, true, false],
+                ["masked", "firewalld", "masked_firewalld", false, true, false],
+                ["masked", "firewalld", "masked", true, true, false],
+                ["masked_runtime", "firewalld", "masked_runtime_firewalld", false, true, false],
+                ["masked_runtime", "firewalld", "unknown", true, true, false],
+                ["masked", "ufw", "masked", false, true, false],
+                ["conf_disabled", "ufw", "conf_disabled", false, true, true],
+                ["conf_disabled", "ufw", "conf_active", true, true, true],
+                ["conf_disabled", "ufw", "conf_no_button", false, false, true],
+                ["disabled", "ufw", "disabled", false, true, true],
+                ["masked", "ufw", "masked", true, true, true],
+                ["unknown", "firewalld", "unknown", false, true, false],
+                ["conf_disabled", "ufw", "conf_fixable", false, true, true, true],
+                ["disabled", "ufw", "disabled", false, true, true, true]]
+                .map(item => root.read.apply(root, item));
+            console.log("BOOT " + seen.join(" | "));
+            Qt.quit();
+        }
+    }
+}
+""", "BOOT enabled=true,true | disabled=true,true | masked_firewalld=true,true | masked=true,true | "
+     "masked_runtime_firewalld=true,true | unknown=true,true | "
+     "masked=true,true | conf_disabled=true,true | conf_active=true,true | conf_no_button=true,true | "
+     "disabled=true,true | masked=true,true | unknown=true,true | conf_fixable=true,true | disabled=true,true")
+
 
 class SecurityWindowSourceTests(unittest.TestCase):
     def read(self, relative):
