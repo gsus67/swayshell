@@ -763,7 +763,10 @@ de `selinux.py` (`validate_boolean`, `validate_relabel`, `validate_file_context`
   complemento y 20 sugerencias por aviso. `truncated: true` indica que falta algo:
   `more_alerts` (hay más avisos, o una cabecera que no se ha podido leer) o
   `more_suggestions` (sugerencias o bloques de más, o una orden o línea continuada
-  demasiado larga).
+  demasiado larga). `parse_sealert_output(text, cut=True)` es para una salida que se leyó
+  solo hasta el límite de 1 MiB: descarta el aviso que quedó abierto al final, conserva los
+  completos y devuelve `truncated: true` con `more_alerts`; sin ningún aviso completo da
+  `input_too_large`.
 - Cada aviso trae `id`, `source`, `permission`, `class`, `target`, `count`, `firstSeen`,
   `lastSeen`, `plugin`, `confidence`, `advice`, `suggestions` y `labelRule` (alguna línea
   del aviso anterior a `Additional Information`, sin contar la cabecera, menciona
@@ -860,7 +863,9 @@ una sugerencia de puerto los necesita.
 - Nada lee avisos al arrancar ni al abrir la ventana: `loadAlerts()` solo se llama tras
   una confirmación explícita.
 - `sealert` se ejecuta sin shell ni pty, con 60 s de límite y 1 MiB de salida. La salida
-  no traduce los finales de línea: una orden con CR queda como `advanced`, solo texto.
+  no traduce los finales de línea: una orden con CR queda como `advanced`, solo texto. Si
+  pasa de 1 MiB, se detiene `sealert`, se conservan los avisos completos del primer MiB y se
+  marca `truncated` (el aviso cortado en el límite se descarta).
 - Solo si hay avisos se ejecuta después `getsebool -a`, también sin privilegios, para saber
   qué booleanos existen.
 - `sealert` muere con el puente que lo lanzó (señal de muerte del padre del núcleo): cancelar
