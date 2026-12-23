@@ -13,7 +13,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Las aplicaciones que se reconocen por su acceso directo y no constan como instaladas aparecen
   como «Desconocido», sin acción, y el pie avisa del fallo; las que no tienen acceso directo que
   comprobar (como las herramientas de IA de terminal) conservan su estado, y la máquina Windows
-  cuyo acceso directo la comprobación vio retirado tampoco queda «Desconocida». Inicio vuelve a
+  cuyo acceso directo la comprobación no encontró en su sitio (porque aún no se creó o porque se
+  retiró) tampoco queda «Desconocida». Inicio vuelve a
   leer la lista cada vez que se abre: un fallo se mantiene hasta que una lectura termina bien.
   Mientras ninguna lo haya hecho, cada apertura deja esas filas inactivas y el pie dice
   «Cargando aplicaciones…» al seleccionarlas, hasta que responde o vence su plazo de 5 s.
