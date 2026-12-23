@@ -729,6 +729,17 @@ class PortTests(unittest.TestCase):
                 reject(self, "selinux.preflight.ports_not_loaded", pf.check_port_add, "tcp", "9999", BINARIES,
                        Fake(), local, policy)
 
+    def test_the_lists_are_checked_before_getenforce_runs(self):
+        for local, policy in ((None, None), (None, self.POLICY), (LOCAL_PORTS, None)):
+            with self.subTest(local=local is not None, policy=policy is not None):
+                run = Fake()
+                reject(self, "selinux.preflight.ports_not_loaded", pf.check_port_add, "tcp", "9999", BINARIES,
+                       run, local, policy)
+                self.assertEqual(run.calls, [])
+        run = Fake()
+        reject(self, "selinux.preflight.ports_not_loaded", pf.check_port_remove, "tcp", "22", BINARIES, run)
+        self.assertEqual(run.calls, [])
+
     def test_a_free_port_passes_although_a_generic_range_of_the_policy_covers_it(self):
         for protocol, port in (("udp", "8888"), ("tcp", "8889"), ("tcp", "5900-5910"), ("tcp", "88"),
                                ("tcp", "600"), ("tcp", "40000-40010"), ("tcp", "62000"), ("udp", "80")):
@@ -796,8 +807,12 @@ class PortTests(unittest.TestCase):
                     run = Fake()
                     reject(self, "selinux.port_invalid", function, protocol, port, BINARIES, run, LOCAL_PORTS)
                     self.assertEqual(run.calls, [])
-            reject(self, "selinux.preflight.disabled", function, "tcp", "80", BINARIES, Fake(mode="Disabled\n"))
-            reject(self, "selinux.preflight.read_failed", function, "tcp", "80", BINARIES, Fake(mode="junk\n"))
+            # The loaded lists come first (see the getenforce test above): give them so the mode decides.
+            lists = (LOCAL_PORTS, self.POLICY) if function is pf.check_port_add else (LOCAL_PORTS,)
+            reject(self, "selinux.preflight.disabled", function, "tcp", "80", BINARIES, Fake(mode="Disabled\n"),
+                   *lists)
+            reject(self, "selinux.preflight.read_failed", function, "tcp", "80", BINARIES, Fake(mode="junk\n"),
+                   *lists)
 
 
 class RelabelTests(unittest.TestCase):

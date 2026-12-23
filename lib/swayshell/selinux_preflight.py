@@ -554,9 +554,9 @@ def check_port_add(protocol, port, binaries, run, local_ports=None, policy_ports
     generic ones (GENERIC_PORT_TYPES), whose ranges cover every port nobody else has.
     """
     se.validate_remove_port(protocol, port)
-    mode = check_mode(binaries, run)
     if local_ports is None or policy_ports is None:
         raise _fail("selinux.preflight.ports_not_loaded")
+    mode = check_mode(binaries, run)
     if any(found == protocol and _ports_overlap(spec, port) for _, found, spec in local_ports) or any(
             found == protocol and (spec == port or (kind not in GENERIC_PORT_TYPES and _ports_overlap(spec, port)))
             for kind, found, spec in policy_ports):
@@ -571,9 +571,9 @@ def check_port_remove(protocol, port, binaries, run, local_ports=None):
     the very same port or range (`rule_missing` otherwise).
     """
     se.validate_remove_port(protocol, port)
-    check_mode(binaries, run)
     if local_ports is None:
         raise _fail("selinux.preflight.ports_not_loaded")
+    check_mode(binaries, run)
     for selinux_type, found_protocol, spec in local_ports:
         if (found_protocol, spec) == (protocol, port):
             return {"type": selinux_type}

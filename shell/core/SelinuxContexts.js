@@ -392,9 +392,13 @@ function overlappingRules(rules, protocol, port) {
 // ---- Arguments and the exact commands -----------------------------------------------------------
 
 // The JSON arguments of `rules` (`{local, policy}` or null; removing has no `policy`), always the last
-// ones of a port action: the preflight compares the request with them, nothing more.
+// ones of a port action: the preflight compares the request with them, nothing more. They go by
+// position (the local list first), so `policy` without `local` sends none: the helper then refuses
+// the change with `ports_not_loaded` instead of reading the policy as the local list.
 function ruleArguments(rules) {
-    return [rules?.local, rules?.policy].filter(list => Array.isArray(list)).map(list => JSON.stringify(list));
+    if (!Array.isArray(rules?.local))
+        return [];
+    return [rules.local, rules.policy].filter(list => Array.isArray(list)).map(list => JSON.stringify(list));
 }
 
 // The arguments the helper takes after the action name.

@@ -4433,6 +4433,15 @@ ShellRoot {
             && ctx.previewMessageKey === "selinux.preflight.ports_not_loaded");
         ready(other, null, ["/srv/web(/.*)?"]);
         check("other_preview_kept", ctx.previewResult !== null);
+        // The lists go by position: the policy alone never takes the place of the local one.
+        const both = {local: rules, policy: []};
+        check("arguments_by_position",
+            JSON.stringify(Contexts.ruleArguments(both)) === JSON.stringify([JSON.stringify(rules), "[]"])
+            && JSON.stringify(Contexts.ruleArguments({local: rules})) === JSON.stringify([JSON.stringify(rules)])
+            && Contexts.ruleArguments({policy: rules}).length === 0
+            && Contexts.ruleArguments({local: null, policy: rules}).length === 0
+            && Contexts.ruleArguments(null).length === 0
+            && JSON.stringify(Contexts.cliArguments(add, {policy: rules})) === JSON.stringify(["tcp", "9090", "http_port_t"]));
         ctx.clearPreview();
     }
 
