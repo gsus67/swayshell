@@ -176,6 +176,8 @@ Scope {
     property int actionMarginMs: 15000
     // A fix of a port started or ended: the local port rules read before are not trusted any more.
     signal portRulesTouched()
+    // The preview of a fix of a port was dropped because the lists of the contexts page changed.
+    signal portFixPreviewDropped()
 
     Component.onDestruction: {
         stopProcess();
@@ -641,11 +643,14 @@ Scope {
     }
 
     // The preview of a fix of a port was made with the port lists of the contexts page: when those change
-    // it no longer says what applying would do, so it goes (a fix already running is left alone).
+    // it no longer says what applying would do, so it goes (a fix already running is left alone), whether
+    // it was ready, loading or refused. The page that had it open is told, to ask for it again.
     function dropPortFixPreview(): void {
         if (actionRequest !== null && actionRequest.action === "apply-alert-fix" && !actionApplying
-                && Boolean(actionRequest.fields) && actionRequest.fields.operation === "port")
+                && Boolean(actionRequest.fields) && actionRequest.fields.operation === "port") {
             clearActionPreview();
+            portFixPreviewDropped();
+        }
     }
 
     function failAlerts(key: string): void {

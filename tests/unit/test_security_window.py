@@ -4472,6 +4472,8 @@ ShellRoot {
     // Apart from the window: the page of the alerts, to preview and apply a fix of a port.
     SelinuxService { id: fixing; interpreter: %(python)s; helper: %(helper)s }
     SelinuxAlertsView { id: fixingView; width: 720; selinux: fixing; contexts: ctx }
+    // The page of the alerts on the service of the window: its card is open when the lists change.
+    SelinuxAlertsView { id: staleView; width: 720; selinux: sel; contexts: ctx }
     readonly property var portAlerts: (%(alerts)s)
 
     property var results: ({})
@@ -4661,15 +4663,121 @@ ShellRoot {
         sel.clearActionPreview();
     }
 
-    function run() {
-        for (const step of [previewing, outcomes, starting, listing, listingPolicy, loadedMessage,
-                loadedPolicyMessage, readyPreview, staleFixPreview]) {
+    // With the confirmation card open, the dropped preview is asked for again with the new lists, also
+    // when it was refused: the card is never left without steps, loading or reason.
+    function openCard() {
+        const near = {type: "unreserved_port_t", protocol: "tcp", port: "1024-32767"};
+        const sent = JSON.stringify(["preview-apply-alert-fix", "false",
+            "semanage port -a -t http_port_t -p tcp 8080", JSON.stringify(rules), JSON.stringify([near])]);
+        sel.applyAlertsParsed(portAlerts);
+        ctx.localPorts = null;
+        ctx.policyPorts = null;
+        staleView.armFix(0, 0);
+        check("card_armed", staleView.confirming && staleView.previewOwner === "fix" && sel.actionRequest !== null);
+        // A preview answered with the old lists: the new ones are loaded and it is asked for again.
+        sel.actionPreview = {commands: ["semanage"], revert: removeBack};
+        sel.actionPreviewLoading = false;
+        check("card_ready", staleView.steps.length === 1 && staleView.canConfirmPending);
+        ctx.localPorts = rules;
+        ctx.policyPorts = [near];
+        // Each part apart, so that a failure says which one. The two lists are assigned one after the
+        // other: the preview is dropped and asked for twice, and the last request must carry both.
+        check("card_request", sel.actionRequest !== null);
+        check("card_loading", sel.actionPreviewLoading && !sel.actionPreviewFailed);
+        check("card_view", staleView.previewLoading && staleView.steps.length === 0);
+        check("card_rules", sel.actionRequest !== null
+            && JSON.stringify(sel.actionRequest.rules) === JSON.stringify({local: rules, policy: [near]}));
+        askedAgain = sent;
+    }
+
+    // The helper asked for with the old lists is still being killed: the new one starts when it has gone,
+    // with the lists of the request, so its command is only seen then.
+    property string askedAgain: ""
+    property int waited: 0
+    function commandRestarted() {
+        if (sel.testPreviewArguments() !== askedAgain && waited++ < 100)
+            return false;
+        check("card_command_has_new_lists", sel.testPreviewArguments() === askedAgain);
+        return true;
+    }
+
+    function openCardRefused() {
+        // A preview that was refused: the same, instead of a card with no reason and Apply disabled.
+        sel.actionPreviewLoading = false;
+        sel.actionPreview = null;
+        sel.actionPreviewFailed = true;
+        sel.actionPreviewMessageKey = "selinux.preflight.ports_not_loaded";
+        check("card_refused", staleView.previewError === "selinux.preflight.ports_not_loaded");
+        ctx.localPorts = null;
+        check("card_refused_request", sel.actionRequest !== null);
+        check("card_refused_loading", sel.actionPreviewLoading && !sel.actionPreviewFailed
+            && sel.actionPreviewMessageKey === "");
+        check("card_refused_view", staleView.previewLoading && staleView.previewError === "");
+        // The card closed: nothing is asked for.
+        staleView.cancelConfirmation();
+        check("card_closed_clears", sel.actionRequest === null && !sel.actionPreviewLoading);
+        ctx.localPorts = rules;
+        check("card_closed_stays", sel.actionRequest === null && !sel.actionPreviewLoading);
+        sel.clearActionPreview();
+    }
+
+    function steps(list) {
+        for (const step of list) {
             try {
                 step();
             } catch (error) {
                 check(step.name + " " + error, false);
             }
         }
+    }
+
+    function run() {
+        steps([previewing, outcomes, starting, listing, listingPolicy, loadedMessage,
+               loadedPolicyMessage, readyPreview, staleFixPreview]);
+        settling.start();
+    }
+
+    // The fixes started and stopped above end after the steps, not during them: when one ends, the service
+    // closes its confirmation and forgets the port lists, which would take the card away from the next step.
+    // So the card is only opened once none is left running.
+    property int settledTicks: 0
+    Timer {
+        id: settling
+        interval: 50
+        repeat: true
+        onTriggered: {
+            const running = sel.testActionRunning() || fixing.testActionRunning();
+            if (running && root.settledTicks++ < 100)
+                return;
+            stop();
+            root.check("fixes_ended", !running);
+            root.steps([root.openCard]);
+            restarting.start();
+        }
+    }
+
+    // Polled until the helper of the preview has started again with the new lists.
+    Timer {
+        id: restarting
+        interval: 50
+        repeat: true
+        onTriggered: {
+            let done = false;
+            try {
+                done = root.commandRestarted();
+            } catch (error) {
+                root.check("commandRestarted " + error, false);
+                done = true;
+            }
+            if (done) {
+                stop();
+                root.finish();
+            }
+        }
+    }
+
+    function finish() {
+        steps([openCardRefused]);
         sel.stopAction();
         sel.stopBooleans();
         ctx.stopApply();
@@ -5744,6 +5852,7 @@ class SelinuxQmlTests(QuickshellCase):
         return JSON.stringify(actionPreviewProcess.command.slice(3));
     }
     function testActionArguments(): string { return JSON.stringify(actionProcess.command.slice(3)); }
+    function testActionRunning(): bool { return actionProcess.running; }
 
     function stopAction(): void {""")
         self.run_qml(build, "PORT_CACHE_QML_OK", patches={"SelinuxService.qml": [sent]})

@@ -1015,6 +1015,12 @@ cuántos hay.
 - Al terminar o cancelar, el foco pasa al resultado o a un control visible.
 - Una solución de puerto descarta las listas de puertos ya cargadas al empezar y al
   terminar (también una lectura en curso): hay que volver a leerlas.
+- La vista previa de una solución de puerto se calcula con las listas de puertos de la página
+  de contextos. Si esas listas cambian (la local o la de la política se leen, se descartan o
+  se actualizan), la ventana descarta la vista previa. Con la tarjeta de confirmación abierta,
+  la vista de Avisos la vuelve a pedir con las listas nuevas, también si estaba rechazada, de
+  modo que la tarjeta nunca queda sin pasos, sin carga y sin motivo con «Aplicar» desactivado.
+  Una solución que ya se está aplicando, las de booleanos y la vuelta a Enforcing no se tocan.
 - Mientras se aplica un cambio, la página no cede la selección ni retiene el teclado, para
   que Polkit pueda pedir la autorización.
 - El resumen ofrece «Volver a Enforcing» solo en modo permisivo, con confirmación.

@@ -176,12 +176,14 @@ Scope {
 
     // The rules handed back to the helper: only a port action carries them. Null while a list it
     // needs was not loaded: removing needs the local one, adding also the one of the policy.
+    // It reads the lists themselves, not `portsLoaded` / `policyPortsLoaded`: it is also called from a
+    // handler of their change signals, where those derived bindings may not have been updated yet.
     function rulesFor(request: var): var {
-        if (!request || !portsLoaded)
+        if (!request || localPorts === null)
             return null;
         if (request.action === "remove-port")
             return {local: localPorts};
-        if (request.action === "set-port" && policyPortsLoaded)
+        if (request.action === "set-port" && policyPorts !== null)
             return {local: localPorts,
                 policy: Contexts.overlappingRules(policyPorts, request.protocol, request.port)};
         return null;
