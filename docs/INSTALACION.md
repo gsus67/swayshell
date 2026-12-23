@@ -221,7 +221,7 @@ son los de Fedora y Arch):
 | Punto de acceso | `qrencode`, `wl-clipboard` | QR y copia de los datos del hotspot |
 | Red | `NetworkManager`/`networkmanager`, `curl`, `iputils` | Wi-Fi, test de velocidad y latencia |
 | VPN | `wireguard-tools` | WireGuard |
-| Cortafuegos | `firewalld` | Panel del cortafuegos (en Arch también vale `ufw`) |
+| Cortafuegos | `firewalld`, `iproute` (Fedora) o `iproute2` (Arch) | Panel del cortafuegos (en Arch también vale `ufw`) y lista de conexiones (`ss`) |
 | Controladores y firmware | `pciutils`, `fwupd` | Entradas del menú de inicio |
 | Energía y brillo | `power-profiles-daemon` (no se ofrece si está `tuned-ppd`), `brightnessctl` | Perfiles de energía y brillo |
 | Audio | `pipewire`, `wireplumber`, `pulseaudio-utils` (Fedora) o `libpulse` (Arch) | Volumen, dispositivos y puertos (`pactl`) |

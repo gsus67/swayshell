@@ -94,7 +94,7 @@ class InstallerPackagesTests(unittest.TestCase):
         self.stub("swaybg")
         # Present by default, so these tests only see the prompts they are about; the optional feature
         # groups that offer them are covered in test_install.
-        for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "curl", "ping", "wg", "firewall-cmd", "lspci", "fwupdmgr",
+        for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "curl", "ping", "wg", "firewall-cmd", "ss", "lspci", "fwupdmgr",
                      "powerprofilesctl", "brightnessctl", "pipewire", "wpctl", "pactl", "pkexec", "udevadm", "swaylock",
                      "swayidle", "pgrep", "grim", "slurp", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
                      "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open", "podman"):
@@ -951,7 +951,7 @@ class InstallerPackagesTests(unittest.TestCase):
             self.stub(name)
         self.stub("rpm", 'if [[ $1 == -E ]]; then echo 45; '
                   'else [[ $3 != papirus-icon-theme && $3 != tuned-ppd ]]; fi\n')
-        for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "ping", "wg", "firewall-cmd", "lspci", "fwupdmgr",
+        for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "ping", "wg", "firewall-cmd", "ss", "lspci", "fwupdmgr",
                      "powerprofilesctl", "brightnessctl", "wpctl", "pactl", "pkexec", "udevadm", "swaylock", "swayidle",
                      "pgrep", "grim", "slurp", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
                      "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open", "podman"):
@@ -969,7 +969,7 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertEqual(listed, [
             "Nerd Font + Noto Sans Symbols 2", "Chromium", "flatpak", "btop", "bluez", "wlsunset/gammastep",
             "fastfetch", "fzf", "fuzzel", "Thunar", "Mousepad", "imv", "mpv", "qrencode + wl-clipboard",
-            "NetworkManager + iputils", "WireGuard", "firewalld", "pciutils", "fwupd", "power-profiles-daemon",
+            "NetworkManager + iputils", "WireGuard", "firewalld + iproute", "pciutils", "fwupd", "power-profiles-daemon",
             "Podman", "brightnessctl", "WirePlumber + pactl", "polkit + udev", "swaylock + swayidle + procps-ng",
             "grim + slurp", "util-linux + util-linux + util-linux + udisks2 + xdg-utils", "libnotify",
             "xdg-mime + gio (GLib) + gsettings (GLib) + desktop-file-utils",
@@ -1126,6 +1126,24 @@ class InstallerPackagesTests(unittest.TestCase):
                 self.assertEqual([command[1:] for command in commands],
                                  [["/usr/bin/pacman", "-S", "--needed", "--noconfirm", "--", *offered]])
                 self.assertIn(f"  - {' + '.join(offered)}. ", result.stderr)
+
+    def test_the_ss_package_label_is_its_name_in_each_distribution(self):
+        for system, label, package, other in (("fedora", "firewalld + iproute", "iproute", "iproute2"),
+                                              ("arch", "firewalld + iproute2", "iproute2", "iproute")):
+            with self.subTest(system=system):
+                self.gobject_system(system)
+                self.pacman_without("nothing")
+                for name in ("firewall-cmd", "ss"):
+                    (self.bin / name).unlink(missing_ok=True)
+                result = self.install("--dry-run")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"  - {label}. ", result.stderr)
+                self.assertNotIn(f"+ {other}.", result.stderr)
+                command = next(line for line in result.stderr.splitlines()
+                               if line.startswith(str(self.bin / "sudo")) and "firewalld" in line)
+                arguments = shlex.split(command)
+                self.assertIn(package, arguments)
+                self.assertNotIn(other, arguments)
 
     def test_fedora_offers_only_bluez_for_bluetoothctl(self):
         self.gobject_system("fedora")

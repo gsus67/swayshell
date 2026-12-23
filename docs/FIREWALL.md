@@ -567,8 +567,11 @@ el aviso incluso cuando devuelve algunas entradas con éxito.
 
 Ninguna de estas pestañas llama a D-Bus ni a `getLogDenied`.
 
-Ambos ejecutables se resuelven mediante `shutil.which`; se exige una ruta
-absoluta y se usan únicamente argumentos fijos, sin intérprete de comandos.
+Ambos ejecutables se buscan solo en rutas absolutas fijas (`/usr/bin/ss`,
+`/usr/sbin/ss` y `/usr/bin/journalctl`), nunca en `PATH`, de modo que un programa
+del mismo nombre en otra carpeta no los sustituye; si no existe ninguno, la
+pestaña indica que la herramienta falta. Se usan únicamente argumentos fijos,
+sin intérprete de comandos.
 Cada consulta tiene un plazo de 8 segundos. El análisis de conexiones examina
 hasta 1 048 576 caracteres y 10 000 líneas antes de ordenar y devolver hasta
 100 filas; alcanzar los límites de entrada también activa el aviso de truncamiento.

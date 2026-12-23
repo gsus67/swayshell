@@ -2392,6 +2392,11 @@ class InstallTests(unittest.TestCase):
                 with self.subTest(distribution=distribution, tool=tool):
                     self.assertEqual(package_map.get(tool), package)
 
+    def test_ss_comes_from_iproute_on_fedora_and_iproute2_on_arch(self):
+        fedora, arch = self.package_maps()
+        self.assertEqual(fedora.get("ss"), "iproute")
+        self.assertEqual(arch.get("ss"), "iproute2")
+
     def test_disk_tools_have_correct_packages_on_both_distributions(self):
         expected = {"cp": "coreutils", "mkdir": "coreutils", "mv": "coreutils", "rmdir": "coreutils",
                     "findmnt": "util-linux", "lsblk": "util-linux", "mount": "util-linux",
