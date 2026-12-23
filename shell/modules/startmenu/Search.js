@@ -140,7 +140,8 @@ function filterRows(rows, query, locale) {
 
 // State of a catalog app. An installed launcher always wins, even while the system probe is still loading:
 // native packages are not in the removal lists. "loading" only when there is no launcher to decide with.
-// env: {loading, ai: {id: status}, removals, launcher(entry) -> truthy when an installed .desktop matches}.
+// env: {loading, listing: the application list is still to be read, ai: {id: status}, removals,
+// launcher(entry) -> truthy when an installed .desktop matches}.
 function catalogState(entry, env) {
     if (env.launcher(entry))
         return "installed";
@@ -154,7 +155,10 @@ function catalogState(entry, env) {
     // action stays offered, since repeating it resumes a cut setup or reuses the kept data.
     const listed = ["messaging", "gaming", "creation"].includes(group) ? Boolean(removals[group]?.includes(id))
         : group === "tools" && id !== "windows_vm" ? Boolean(removals[id]) : false;
-    return listed ? "present" : "missing";
+    if (listed)
+        return "present";
+    // "missing" needs an up to date application list, or an installed app would look installable.
+    return env.listing ? "loading" : "missing";
 }
 
 // Simple calculations: + - * / ^ and parentheses, with "." or "," decimals. Parsed by hand, never evaluated

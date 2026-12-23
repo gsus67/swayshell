@@ -2,7 +2,8 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 
-// An install of the Windows machine that never finished only leaves its state file.
+// Any machine of ours (installed, half-installed or removed with its data kept) leaves its state file,
+// which is the only sign of it until the maintenance probe answers.
 // Modules cannot import Quickshell; this adapter looks for that file for them.
 FileView {
     property bool present: false
