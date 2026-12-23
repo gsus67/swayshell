@@ -16,6 +16,7 @@ const criticalFirst = ["etc", "usr", "bin", "sbin", "lib", "lib64", "boot", "dev
 const suffix = "(/.*)?";
 const maxPath = 4096;
 const maxLocalPorts = 1024;
+const maxSentPolicyRules = 256;
 // The read-only lists (the same limits as lib/swayshell/selinux.py): rules of the local file
 // contexts, ports of the whole policy and the length of a pattern and of a context.
 const maxFileRules = 512;
@@ -47,7 +48,7 @@ const typeRule = /^[A-Za-z][A-Za-z0-9_]{0,127}$/;
 // The seconds the helper allows a rule step (semanage) and a relabel step (restorecon).
 const ruleSeconds = 160;
 const relabelSeconds = 300;
-// The seconds the helper allows the read of the local port rules.
+// The seconds the helper allows the read of a list of port rules (local or policy).
 const loadSeconds = 75;
 
 function isText(value) {
@@ -334,7 +335,8 @@ function validRules(rules) {
 }
 
 // The ports of the whole policy (`list-policy-ports`): the same shape, but a type may own many
-// ports and the list only reads, so there is no dedupe and the limit is the policy's.
+// ports and the list is taken as the policy gives it, so there is no dedupe and the limit is the
+// policy's.
 function validPolicyRules(rules) {
     if (!Array.isArray(rules) || rules.length > maxPolicyPorts)
         return null;
@@ -372,12 +374,36 @@ function filterRules(rules, query) {
     return rules.filter(rule => (rule.type + " " + rule.protocol + " " + rule.port).toLowerCase().indexOf(text) >= 0);
 }
 
+// The rules of the policy that share a port with a new one: the only ones its check needs, so the
+// whole policy is never put in an argument. A list cut here still holds rules that are a conflict
+// (only a handful of generic ranges can overlap a port without being one).
+function overlappingRules(rules, protocol, port) {
+    const bounds = spec => {
+        const ends = String(spec).split("-");
+        return {low: Number(ends[0]), high: Number(ends[ends.length - 1])};
+    };
+    const wanted = bounds(port);
+    return rules.filter(rule => {
+        const found = bounds(rule.port);
+        return rule.protocol === protocol && found.low <= wanted.high && wanted.low <= found.high;
+    }).slice(0, maxSentPolicyRules);
+}
+
 // ---- Arguments and the exact commands -----------------------------------------------------------
 
-// The arguments the helper takes after the action name. `rules` (a list or null) is the last JSON
-// argument of the port actions: the preflight compares the request with it, nothing more.
+// The JSON arguments of `rules` (`{local, policy}` or null; removing has no `policy`), always the last
+// ones of a port action: the preflight compares the request with them, nothing more. They go by
+// position (the local list first), so `policy` without `local` sends none: the helper then refuses
+// the change with `ports_not_loaded` instead of reading the policy as the local list.
+function ruleArguments(rules) {
+    if (!Array.isArray(rules?.local))
+        return [];
+    return [rules.local, rules.policy].filter(list => Array.isArray(list)).map(list => JSON.stringify(list));
+}
+
+// The arguments the helper takes after the action name.
 function cliArguments(request, rules) {
-    const json = Array.isArray(rules) ? [JSON.stringify(rules)] : [];
+    const json = ruleArguments(rules);
     switch (request.action) {
     case "set-context":
         return request.relabelPath ? [request.pattern, request.type, request.relabelPath]

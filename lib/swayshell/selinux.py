@@ -116,13 +116,15 @@ COMPONENT_MAX_LENGTH = 255
 COMPONENT_CHARACTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._@+-")
 DIGITS = frozenset("0123456789")
 PORT_MAX = 65535
-# The local port rules the interface hands back (see `decode_local_ports`): bounded text and count.
-# The text travels as one command-line argument, which Linux limits to 128 KiB.
+# The port rules the interface hands back, the local ones and, to add a port, those of the policy
+# (see `decode_local_ports`): bounded text and count. Each list travels as one command-line argument,
+# which Linux limits to 128 KiB.
 LOCAL_PORTS_ARGUMENT_LIMIT = 96 * 1024
 MAX_LOCAL_PORTS = 1024
-# The read-only lists (nothing is handed back to an action): the rules of `file_contexts.local`, the
-# ports of the whole policy, and the label of one path. Every count and length is bounded; what does
-# not fit is `selinux.output_too_large`, never a cut list.
+# The read-only lists: the rules of `file_contexts.local` (never handed back to an action), the ports
+# of the whole policy (the ones that share a port with a new one are handed back to add it) and the
+# label of one path. Every count and length is bounded; what does not fit in an answer is
+# `selinux.output_too_large`, never a cut list.
 MAX_FILE_RULES = 512
 FILE_RULE_PATTERN_MAX = 512
 CONTEXT_MAX_LENGTH = 256
@@ -147,10 +149,10 @@ ERROR_KEYS = frozenset({
     "selinux.path_invalid", "selinux.type_invalid", "selinux.port_invalid", "selinux.home_type_refused",
     "selinux.context_failed",
     "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
-    # The checks that observe the system (selinux_preflight.PREFLIGHT_KEYS is exactly these seven).
+    # The checks that observe the system (selinux_preflight.PREFLIGHT_KEYS is exactly these eight).
     "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
     "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
-    "selinux.preflight.read_failed",
+    "selinux.preflight.read_failed", "selinux.preflight.ports_not_loaded",
     # The alerts, the fix of a suggestion and the return to enforcing.
     "selinux.alerts_missing", "selinux.alerts_unreadable", "selinux.alert_not_applicable",
     "selinux.enforcing_unchanged", "selinux.mode_failed",
@@ -664,7 +666,7 @@ def build_remove_port(protocol, port, binaries):
 
 
 def build_list_local_ports(binaries):
-    """`[pkexec, semanage, "port", "-l", "-C"]`: the only read that needs privileges. Pure.
+    """`[pkexec, semanage, "port", "-l", "-C"]`: the local port rules, a privileged read. Pure.
 
     The store of the policy (`/var/lib/selinux`) is only readable by root, so the local port rules
     cannot be listed as the user: this is an explicit action with its own Polkit confirmation.
@@ -694,12 +696,12 @@ def port_rule(selinux_type, protocol, port):
 
 
 def decode_local_ports(text):
-    """The list of (type, protocol, port) in the JSON text the interface got from `list_local_ports`.
+    """The list of (type, protocol, port) in a JSON list of port rules the interface hands back.
 
-    Pure. It is data the interface hands back to the bridge so the preflight can compare against it
-    without a second Polkit prompt; it only ever makes a change harder (a conflict, a missing
-    rule), never wider. Anything that is not exactly a list of `{type, protocol, port}` is
-    `selinux.action_invalid`.
+    The rules are those it got from `list_local_ports` or `list_policy_ports`. Pure. It is data the
+    interface hands back to the bridge so the preflight can compare against it without another
+    Polkit prompt; it only ever makes a change harder (a conflict, a missing rule), never wider.
+    Anything that is not exactly a list of `{type, protocol, port}` is `selinux.action_invalid`.
     """
     if not _text(text) or len(text) > LOCAL_PORTS_ARGUMENT_LIMIT:
         raise SelinuxError("selinux.action_invalid")
@@ -1052,8 +1054,8 @@ def list_policy_ports(*, binaries=None, run=None, euid=None, env=None):
 
     The policy store is root-only for this listing too (as for the local rules), so it is the same
     kind of explicit action with its own confirmation, never a raise of the interface's own
-    privileges. The answer is only shown: it is never handed back to a change. Same shape as
-    `list_local_ports`.
+    privileges. The answer is shown and, for a new port, handed back as `policy_ports` so the
+    preflight can see the rules that already use it. Same shape as `list_local_ports`.
     """
     binaries, run = _start(binaries, euid, run)
     return _read_port_rules(build_list_policy_ports(binaries), MAX_POLICY_PORTS, binaries, run, env)
@@ -1185,33 +1187,38 @@ def check_label(path, *, binaries=None, run=None, euid=None, readers=None):
             "expected": expected}
 
 
-def _port_plan(protocol, port, port_type, binaries, run, euid, local_ports):
+def _port_plan(protocol, port, port_type, binaries, run, euid, local_ports, policy_ports):
     """(argv, outcome, binaries, run) for `semanage port -a` after the preflight.
 
-    The rules `local_ports` (from `list_local_ports`) are only compared when given: applying never
-    asks Polkit a second time for them, and `semanage` itself refuses a duplicate.
+    The rules `local_ports` and `policy_ports` (from `list_local_ports` and `list_policy_ports`)
+    are required: applying never asks Polkit a second time for them, so without them the preflight
+    refuses the change (`selinux.preflight.ports_not_loaded`).
     """
     binaries, run = _start(binaries, euid, run)
     argv = build_set_port(protocol, port, port_type, binaries)
     revert = [build_remove_port(protocol, port, binaries)]
-    _preflight().check_port_add(protocol, port, binaries, run, _plan_local_ports(local_ports))
+    _preflight().check_port_add(protocol, port, binaries, run, _plan_local_ports(local_ports),
+                                _plan_local_ports(policy_ports))
     outcome = _outcome([argv], {"action": "remove-port", "protocol": protocol, "port": port}, revert)
     return argv, outcome, binaries, run
 
 
-def preview_port(protocol, port, port_type, *, binaries=None, run=None, euid=None, local_ports=None):
+def preview_port(protocol, port, port_type, *, binaries=None, run=None, euid=None, local_ports=None,
+                 policy_ports=None):
     """The command `set_port` would run, after the preflight and without privileges."""
-    _, outcome, _, _ = _port_plan(protocol, port, port_type, binaries, run, euid, local_ports)
+    _, outcome, _, _ = _port_plan(protocol, port, port_type, binaries, run, euid, local_ports, policy_ports)
     return {"ok": True, "messageKey": "", **outcome}
 
 
-def set_port(protocol, port, port_type, *, binaries=None, run=None, euid=None, env=None, local_ports=None):
+def set_port(protocol, port, port_type, *, binaries=None, run=None, euid=None, env=None, local_ports=None,
+             policy_ports=None):
     """`pkexec semanage port -a -t type -p protocol port`; revert is `port -d` (no extra step).
 
-    A duplicate that the preflight could not see (no `local_ports`) is refused by `semanage` itself
-    and answers `selinux.port_failed`.
+    The preflight compares the port with the rules of both lists, which `semanage` cannot be relied
+    on to do (it may modify an existing rule instead of refusing it).
     """
-    argv, outcome, binaries, run = _port_plan(protocol, port, port_type, binaries, run, euid, local_ports)
+    argv, outcome, binaries, run = _port_plan(protocol, port, port_type, binaries, run, euid, local_ports,
+                                              policy_ports)
     return _run_one(argv, CONTEXT_TIMEOUT_SECONDS, "selinux.port_failed", "selinux.port_applied",
                     outcome, binaries, run, env)
 
@@ -1332,14 +1339,26 @@ def _alert_fix(label_rule, suggestion):
     return result["fields"]
 
 
+def _refuse_port_lists_of_other_fix(fields, local_ports, policy_ports):
+    """Only a port suggestion takes the rules of the ports: any other one refuses them."""
+    if fields["operation"] != "port" and (local_ports is not None or policy_ports is not None):
+        raise SelinuxError("selinux.action_invalid")
+
+
 def _boolean_fix_scope(fields):
     return "permanent" if fields["persistent"] else "session"
 
 
-def preview_alert_fix(label_rule, suggestion, *, binaries=None, run=None, euid=None, readers=None):
-    """What `apply_alert_fix` would run for one safe suggestion. Runs only the reads of its checks."""
+def preview_alert_fix(label_rule, suggestion, *, binaries=None, run=None, euid=None, readers=None,
+                      local_ports=None, policy_ports=None):
+    """What `apply_alert_fix` would run for one safe suggestion. Runs only the reads of its checks.
+
+    `local_ports` and `policy_ports` are only used (and then required) by a port suggestion; any
+    other one refuses them (`selinux.action_invalid`).
+    """
     _require_user(euid)
     fields = _alert_fix(label_rule, suggestion)
+    _refuse_port_lists_of_other_fix(fields, local_ports, policy_ports)
     binaries, run = _start(binaries, euid, run)
     operation = fields["operation"]
     if operation == "boolean":
@@ -1360,19 +1379,22 @@ def preview_alert_fix(label_rule, suggestion, *, binaries=None, run=None, euid=N
         result = preview_context(fields["pattern"], fields["type"], pattern_base(fields["pattern"]),
                                  binaries=binaries, run=run, euid=euid, readers=readers)
     else:
-        result = preview_port(fields["protocol"], fields["port"], fields["type"],
-                              binaries=binaries, run=run, euid=euid)
+        result = preview_port(fields["protocol"], fields["port"], fields["type"], binaries=binaries, run=run,
+                              euid=euid, local_ports=local_ports, policy_ports=policy_ports)
     return {**result, "operation": operation}
 
 
-def apply_alert_fix(label_rule, suggestion, *, binaries=None, run=None, euid=None, env=None, readers=None):
+def apply_alert_fix(label_rule, suggestion, *, binaries=None, run=None, euid=None, env=None, readers=None,
+                    local_ports=None, policy_ports=None):
     """Apply one safe suggestion through the same validated change the other pages use.
 
     The argv is built from the typed fields with the detected binaries; no text of `sealert` is
-    ever run.
+    ever run. `local_ports` and `policy_ports` are only used (and then required) by a port suggestion;
+    any other one refuses them (`selinux.action_invalid`).
     """
     _require_user(euid)
     fields = _alert_fix(label_rule, suggestion)
+    _refuse_port_lists_of_other_fix(fields, local_ports, policy_ports)
     operation = fields["operation"]
     options = {"binaries": binaries, "run": run, "euid": euid, "env": env}
     if operation == "boolean":
@@ -1384,7 +1406,8 @@ def apply_alert_fix(label_rule, suggestion, *, binaries=None, run=None, euid=Non
         result = set_context(fields["pattern"], fields["type"], pattern_base(fields["pattern"]),
                              readers=readers, **options)
     else:
-        result = set_port(fields["protocol"], fields["port"], fields["type"], **options)
+        result = set_port(fields["protocol"], fields["port"], fields["type"], local_ports=local_ports,
+                          policy_ports=policy_ports, **options)
     return {**result, "operation": operation}
 
 
