@@ -20,6 +20,7 @@ function fakeElapsed() {
     return {
         passed: 0,
         restart() { this.passed = 0; },
+        restartMs() { this.passed = 0; },
         elapsedMs() { return this.passed; },
         pass(ms) { this.passed += ms; },
     };

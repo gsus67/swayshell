@@ -15,7 +15,7 @@ const HOUR = 3_600_000;
 function load(file, state) {
     const source = fs.readFileSync(path.join(core, file), 'utf8');
     // Numeric properties with their literal initial values, so every number of the service exists.
-    for (const match of source.matchAll(/^    property (?:double|int) (\w+): (\d+)$/gm))
+    for (const match of source.matchAll(/^    property (?:double|int) (\w+): (\d+)(?: \/\/.*)?$/gm))
         if (!(match[1] in state)) state[match[1]] = Number(match[2]);
     const ctx = vm.createContext(state);
     ctx.service = ctx;
@@ -94,7 +94,7 @@ function gpu() {
     const process = {set running(value) { if (value) launches.push(1); this.value = value; },
         get running() { return this.value === true; }};
     const s = load('GpuService.qml', {settings: {interval: 5}, nvidiaEnabled: true, pending: false, failed: false,
-        output: '', nvidiaCards: [], Model: {interval: () => 1, nvidia: () => []},
+        launched: false, starting: false, startFailed: false, output: '', nvidiaCards: [], Model: {interval: () => 1, nvidia: () => []},
         process, deadline: {restart() {}, stop() {}}});
     s.attempt = () => {
         const before = launches.length;

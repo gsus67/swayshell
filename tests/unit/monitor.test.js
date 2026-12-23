@@ -3,7 +3,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const {fakeElapsed} = require('./fake_timer.js');
 const root = path.resolve(__dirname, '../..');
 const model = vm.createContext({});
 vm.runInContext(fs.readFileSync(path.join(root, 'shell/core/MonitorModel.js'), 'utf8'), model);
@@ -91,40 +90,102 @@ function gpuRunner() {
     // lifecycle and discovery are covered separately in test_monitor.py.
     const matches = [...source.matchAll(/^    function (\w+)\((.*?)\): \w+ \{([\s\S]*?)^    \}/gm)];
     assert.deepEqual(matches.map(match => match[1]),
-        ['refresh', 'nvidiaChecked', 'collect', 'complete', 'abort']);
+        ['refresh', 'configure', 'collect', 'complete', 'abort', 'launchFailed']);
     const methods = matches.map(match => 'function ' + match[1] + '(' + match[2].replace(/:\s*\w+/g, '') + ') {' + match[3] + '}').join('\n');
     const state = {Model: model, generation: 0, nvidiaEnabled: false, pending: false, failed: false, output: '', remaining: 0,
-        settings: {interval: 1}, retryDelay: 30000,
+        settings: {interval: 1}, launched: false, backoff: 0, retryDelay: 30000, now: 1000000, wall: Date.UTC(2026, 0, 1),
+        starting: false, startFailed: false,
         nvidiaCards: [], signals: [], process: {running: false, processId: 123},
-        waitTime: 0, deadline: {running: false, restart() {this.running = true;}, stop() {this.running = false;}}};
-    // It only measures: nothing but a refresh() launches a query.
-    assert.match(source, /^    ElapsedTimer \{ id: sinceWait \}$/m);
-    state.sinceWait = fakeElapsed();
-    state.advance = ms => { state.sinceWait.pass(ms); };
+        deadline: {running: false, restart() {this.running = true;}, stop() {this.running = false;}}};
+    // `now` is monotonic time, read through ElapsedTimer; `wall` is the system clock, which can jump.
+    const elapsedTimer = () => {
+        let start = state.now;
+        return {elapsedMs: () => state.now - start, restartMs() { start = state.now; }};
+    };
+    state.sinceLaunch = elapsedTimer();
+    state.sinceFailure = elapsedTimer();
+    state.Date = {now: () => state.wall};
+    state.advance = ms => { state.now += ms; state.wall += ms; };
     state.process.signal = signal => state.signals.push(signal);
     vm.createContext(state);
     vm.runInContext(methods, state);
     state.reply = (code, text) => {
         state.collect(text, true); state.process.running = false; state.complete(code);
     };
+    // What the QML change handler does when the module settings are applied.
+    state.declare = value => { state.nvidiaEnabled = value; state.configure(); };
     return state;
 }
 
-test('NVIDIA is not launched before the probe or when the executable is absent', () => {
+test('NVIDIA is not launched unless the module settings declare it', () => {
     const state = gpuRunner();
-    state.refresh();
-    assert.equal(state.process.running, false);
-    state.nvidiaChecked(1);
     for (let i = 0; i < 5; i++) state.refresh();
-    assert.equal(state.generation, 6); // sysfs sampling continues
+    assert.equal(state.generation, 5); // sysfs sampling continues
+    state.declare(false);
     assert.equal(state.process.running, false);
     assert.equal(state.deadline.running, false);
     assert.equal(state.pending, false);
 });
 
+test('withdrawing NVIDIA drops its readings and an in-flight reply without backoff', () => {
+    const state = gpuRunner();
+    state.declare(true); state.reply(0, '43, 1024, 8192, 61');
+    state.advance(5000); state.refresh();
+    state.declare(false);
+    assert.deepEqual(plain(state.nvidiaCards), []);
+    state.reply(0, '43, 1024, 8192, 61');
+    assert.deepEqual(plain(state.nvidiaCards), []);
+    assert.equal(state.pending, false);
+    assert.equal(state.retryDelay, 30000);
+    state.declare(true);
+    state.advance(5000); state.refresh();
+    assert.equal(state.process.running, true);
+});
+
+test('toggling the NVIDIA declaration never launches queries less than 5 s apart', () => {
+    const state = gpuRunner();
+    const launches = [];
+    for (let i = 0; i < 20; i++) {
+        state.declare(false); state.declare(true);
+        if (state.process.running) {
+            launches.push(state.now);
+            state.reply(0, '10, 1, 2, 50');
+        }
+        state.advance(800);
+    }
+    assert.deepEqual(launches.map(time => time - launches[0]), [0, 5600, 11200]);
+});
+
+test('declaring NVIDIA again resets the failure backoff but keeps the launch minimum', () => {
+    const state = gpuRunner();
+    state.declare(true); state.reply(1, '');
+    state.advance(30000); state.refresh(); state.reply(1, '');
+    state.declare(false);
+    state.declare(true);
+    assert.equal(state.retryDelay, 30000);
+    state.advance(4999); state.refresh();
+    assert.equal(state.process.running, false);
+    state.advance(1); state.refresh();
+    assert.equal(state.process.running, true);
+});
+
+test('an executable that cannot start is not retried until NVIDIA is turned off and on', () => {
+    const state = gpuRunner();
+    state.declare(true);
+    state.process.running = false; state.launchFailed();
+    assert.equal(state.pending, false);
+    assert.equal(state.deadline.running, false);
+    for (let i = 0; i < 5; i++) { state.advance(300000); state.refresh(); }
+    assert.equal(state.process.running, false);
+    assert.equal(state.generation, 6); // sysfs sampling continues
+    state.declare(false);
+    state.declare(true);
+    assert.equal(state.process.running, true);
+});
+
 test('shared NVIDIA runner serializes, samples at >=5 seconds and retries failures with capped backoff', () => {
     const state = gpuRunner();
-    state.nvidiaChecked(0); state.collect('43, 1024, 8192, ', true);
+    state.declare(true); state.collect('43, 1024, 8192, ', true);
     state.refresh();
     assert.equal(state.pending, true);
     assert.equal(state.output, '43, 1024, 8192, ');
@@ -155,19 +216,39 @@ test('shared NVIDIA runner serializes, samples at >=5 seconds and retries failur
     assert.equal(state.process.running, true);
 });
 
-test('NVIDIA timeout, stderr budget, and start failure defer retries without overlapping processes', () => {
+test('jumps of the system clock neither skip nor stretch the NVIDIA waits', () => {
+    // [exit code, wait]: minimum between launches, failure backoff.
+    for (const [code, wait] of [[0, 5000], [1, 30000]]) {
+        for (const jump of [3600000, -3600000]) {
+            const state = gpuRunner();
+            state.declare(true); state.reply(code, '10, 1, 2, 50');
+            state.wall += jump; state.refresh();
+            assert.equal(state.process.running, false);
+            state.advance(wait - 1); state.refresh();
+            assert.equal(state.process.running, false);
+            state.advance(1); state.refresh();
+            assert.equal(state.process.running, true);
+        }
+    }
+});
+
+test('NVIDIA timeout, stderr budget, and start timeout defer retries without overlapping processes', () => {
     for (const failure of ['timeout', 'overflow', 'start']) {
         const state = gpuRunner();
-        state.nvidiaChecked(0);
+        state.declare(true);
         state.collect('43, 1024, 8192, ', true);
         if (failure === 'overflow') state.collect('x'.repeat(5000), false);
         else {
-            if (failure === 'start') { state.process.running = false; state.process.processId = null; }
+            // The deadline can expire before the process reports a PID: nothing to signal.
+            if (failure === 'start') state.process.processId = null;
             state.abort();
         }
         assert.equal(state.output, '');
         assert.deepEqual(plain(state.nvidiaCards), []);
-        if (failure !== 'start') {
+        if (failure === 'start') {
+            assert.deepEqual(state.signals, []);
+            assert.equal(state.process.running, false);
+        } else {
             assert.deepEqual(state.signals, [9]);
             state.refresh();
             assert.equal(state.failed, true); // cannot overlap the killed process before exit
@@ -191,7 +272,7 @@ test('NVIDIA queries leave at the first sampling tick after the minimum time', (
     for (const [interval, seconds] of Object.entries(apart)) {
         const state = gpuRunner();
         state.settings.interval = Number(interval);
-        state.nvidiaChecked(0);
+        state.declare(true);
         state.reply(0, '10, 1, 2, 50');
         const launched = [0];
         for (let tick = 1; launched.length < 4; tick++) {
@@ -209,7 +290,7 @@ test('NVIDIA queries leave at the first sampling tick after the minimum time', (
 test('changing the interval during the NVIDIA wait keeps the minimum time between queries', () => {
     const state = gpuRunner();
     state.settings.interval = 5;
-    state.nvidiaChecked(0); state.reply(0, '10, 1, 2, 50');
+    state.declare(true); state.reply(0, '10, 1, 2, 50');
     // 3.6 s after the query the interval becomes 1 s: the sampling Timer starts again, out of step.
     state.advance(3600);
     state.settings.interval = 1;
@@ -222,7 +303,7 @@ test('changing the interval during the NVIDIA wait keeps the minimum time betwee
 test('a late sampling tick does not bring two NVIDIA queries closer than the minimum', () => {
     const state = gpuRunner();
     // The query leaves at a tick 450 ms late; the following ticks are back on their beat.
-    state.nvidiaChecked(0); state.reply(0, '10, 1, 2, 50');
+    state.declare(true); state.reply(0, '10, 1, 2, 50');
     for (const passed of [550, 1000, 1000, 1000, 1000]) {
         state.advance(passed); state.refresh();
         assert.equal(state.process.running, false);
@@ -236,14 +317,14 @@ test('NVIDIA respects longer configured intervals and retries malformed success 
     for (const interval of [1, 2, 5, 10]) {
         const state = gpuRunner();
         state.settings.interval = interval;
-        state.nvidiaChecked(0); state.reply(0, '10, 1, 2, 50');
-        const wait = Math.max(5, interval) * 1000;
-        state.advance(wait - 1); state.refresh();
+        state.declare(true); state.reply(0, '10, 1, 2, 50');
+        const minimum = Math.max(5, interval) * 1000;
+        state.advance(minimum - 1); state.refresh();
         assert.equal(state.process.running, false);
         state.advance(1); state.refresh();
         assert.equal(state.process.running, true);
         state.reply(0, 'malformed');
-        assert.deepEqual([state.waitTime, state.sinceWait.passed], [30000, 0]);
+        assert.equal(state.backoff, 30000);
         state.advance(30000); state.refresh();
         assert.equal(state.process.running, true);
     }
