@@ -25,6 +25,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `swayshell.service.d/` y
   `swayshell-polkit.service.d/` se conservan y se avisa de su ruta. Al instalar, de un
   enlace roto `sway-bar.service` también se guarda una copia antes de retirarlo.
+- **Actualizar funciona con la instalación rápida (#245).** Con un clon `--depth 1` por
+  delante del último release, el canal estable decía que el historial se había desviado.
+  Ahora consulta también la historia completa de `main` en el repositorio temporal y avisa
+  de que ya vas por delante, sin modificar el checkout. La lista de cambios deja además de
+  contar como nuevos commits anteriores a lo instalado cuando entra una rama fusionada.
 - **GPU: NVIDIA se declara en los ajustes, sin sondear al arrancar (#248).** El módulo `gpu`
   ya no ejecuta `test -x` ni `nvidia-smi` para averiguar qué hay instalado, algo que podía
   despertar la GPU dedicada. **Si usas las lecturas de NVIDIA, actívalas** con
