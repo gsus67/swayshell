@@ -10,7 +10,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 - **Docs: referencias de línea actualizadas en `docs/DISENO-SELINUX-FIREWALL.md` (#349).**
-  Los rangos citados de `firewall.py`, `firewalld_dbus.py`, `FirewallView.qml` y
+  Los rangos citados de `firewall.py`, `firewalld_dbus.py`, `FirewallView.qml`, `Icons.qml` y
   `FirewallService.qml` (activación, envoltorio privilegiado, órdenes `argv`, llamadas D-Bus y
   lecturas de `systemctl`) habían derivado del código; ahora apuntan a las líneas actuales y cada
   rango empieza y acaba en el límite del bloque que cita, sin líneas en blanco ni cortes a mitad
