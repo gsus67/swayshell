@@ -55,11 +55,17 @@ REASON_BOOLEAN_UNKNOWN = "selinux.alert.reason_boolean_unknown"
 REASON_REJECTED = "selinux.alert.reason_rejected"
 REASON_DISCARDED = "selinux.alert.reason_discarded"
 REASON_SESSION_ONLY = "selinux.alert.reason_session_only"
+REASON_HOME = "selinux.alert.reason_home"
 REASON_KEYS = frozenset({
     REASON_INVALID, REASON_CONTROL, REASON_TOO_LONG, REASON_SYNTAX, REASON_SHELL, REASON_QUOTES,
     REASON_PROGRAM, REASON_ARGUMENTS, REASON_VALUE, REASON_PLACEHOLDER, REASON_COMPANION,
-    REASON_BOOLEAN_UNKNOWN, REASON_REJECTED, REASON_DISCARDED, REASON_SESSION_ONLY,
+    REASON_BOOLEAN_UNKNOWN, REASON_REJECTED, REASON_DISCARDED, REASON_SESSION_ONLY, REASON_HOME,
 })
+# The errors of the validators of `selinux.py` that have a reason of their own.
+VALIDATOR_REASONS = {
+    "selinux.boolean_unknown": REASON_BOOLEAN_UNKNOWN,
+    "selinux.home_type_refused": REASON_HOME,
+}
 
 NORM_PREFIX = "selinux.alert.norm_prefix"
 NORM_PROGRAM = "selinux.alert.norm_program"
@@ -397,7 +403,7 @@ def _validated(result, known_names):
         else:
             se.validate_port(fields["protocol"], fields["port"], fields["type"])
     except se.SelinuxError as error:
-        return _advanced(REASON_BOOLEAN_UNKNOWN if str(error) == "selinux.boolean_unknown" else REASON_REJECTED,
+        return _advanced(VALIDATOR_REASONS.get(str(error), REASON_REJECTED),
                          result["original"], result["copyable"])
     return result
 

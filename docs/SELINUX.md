@@ -252,11 +252,13 @@ prueba por separado.
   `selinux.read_failed`, `selinux.timeout`, `selinux.output_too_large`,
   `selinux.root_unsupported`, `selinux.action_invalid`, `selinux.unavailable`,
   `selinux.boolean_invalid`, `selinux.boolean_unknown`, `selinux.privilege_unavailable`,
-  `selinux.apply_failed`, `selinux.boolean_unchanged`, las de contextos y puertos
+  `selinux.apply_failed`, `selinux.boolean_unchanged`, `selinux.boolean_session_only`, las de contextos y puertos
   (`selinux.path_invalid`, `selinux.type_invalid`, `selinux.port_invalid`,
-  `selinux.context_failed`, `selinux.relabel_failed`, `selinux.port_failed`,
-  `selinux.path_symlink`) y las siete
-  `selinux.preflight.*` (las 25 del `ERROR_KEYS` del backend; una prueba compara ambas
+  `selinux.home_type_refused`, `selinux.context_failed`, `selinux.relabel_failed`,
+  `selinux.port_failed`, `selinux.path_symlink`), las de las alertas y el modo
+  (`selinux.alerts_missing`, `selinux.alerts_unreadable`, `selinux.alert_not_applicable`,
+  `selinux.enforcing_unchanged`, `selinux.mode_failed`) y las siete
+  `selinux.preflight.*` (las 32 del `ERROR_KEYS` del backend; una prueba compara ambas
   listas); cualquier otra (desconocida, de un texto que
   no es un error, o que no es una cadena) se muestra como `selinux.read_failed`. La
   misma lista la aplica el puente (`error_key()` en `lib/swayshell/selinux.py`, usada por `selinux_cli.py`) antes de imprimir el JSON.
@@ -376,6 +378,29 @@ interfaz muestra antes de ejecutarla (diseño: `docs/DISENO-SELINUX-FIREWALL.md`
   espacios, metacaracteres, un `+` justo detrás de un `.` (`.+` es un comodín que casa
   también con `/`: `/srv/.+` etiquetaría todo `/srv`) ni caracteres no ASCII. Nada se
   normaliza: lo que no encaja se rechaza con `selinux.path_invalid`.
+- **Carpetas personales:** salvo `user_home_t` (la etiqueta normal de una carpeta
+  personal), todos los tipos de la lista dejan entrar a algún servicio. Por eso no se pueden
+  asignar a una carpeta personal entera (`/home/ana`) ni a nada oculto que haya en ella:
+  carpetas ocultas y lo que contienen (`/home/ana/.ssh`, `/home/ana/.config/app`) o
+  archivos ocultos sueltos (`/home/ana/.netrc`). Se rechaza con
+  `selinux.home_type_refused`, también en las soluciones sugeridas por las alertas. Una
+  carpeta concreta y visible (`/home/ana/web`) sí se admite. Una regla así que ya exista se
+  puede quitar, pero no se ofrece reponerla. La confirmación de cada regla dice quién gana
+  acceso. `user_home_t` sí se admite ahí, pero puede sustituir etiquetas más específicas
+  (las de la propia carpeta personal, las claves SSH o las claves GPG), así que la
+  confirmación lo avisa. Las etiquetas de las claves SSH y GPG ya cuentan como contenido
+  personal: con los mismos booleanos los servicios ya podían llegar a ellas, y la etiqueta
+  anterior no las cerraba a los servicios. El servidor web lee el contenido personal con
+  `httpd_read_user_content`, aunque `httpd_enable_homedirs` esté desactivado, y Samba, con
+  `samba_enable_home_dirs`, lo lee, cambia y borra. Esto se sabe de cómo es la política; no
+  se ha comprobado sobre un equipo real.
+  Límites: la comprobación mira solo la ruta, trata `/home/<nombre>` como una carpeta
+  personal y no consulta las cuentas. Con carpetas personales anidadas
+  (`/home/dominio/ana`), `/home/dominio/ana` cuenta como una carpeta visible cualquiera y
+  admite todos los tipos sin ese aviso (`/home/dominio` y `/home/dominio/ana/.ssh` sí se
+  rechazan). Y una regla sobre una carpeta visible con sus subcarpetas
+  (`/home/ana/docs(/.*)?`) abarca también lo oculto que haya dentro
+  (`/home/ana/docs/.git`). Revisa la ruta antes de confirmar.
 - **`+` y `.` en el patrón de una regla:** `semanage` lee el patrón como expresión
   regular. Un `+` en el patrón (alta y baja de regla) se **rechaza**: `/srv/c++`
   etiquetaría `/srv/cc` y `/srv/my+dir` etiquetaría `/srv/mydir`, no la carpeta elegida.
@@ -588,7 +613,7 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
 - Un `relabelRetry` solo se acepta si su ruta es la base de la regla o está por debajo
   (`retryMatches`): una ruta ajena, un prefijo textual (`/srv/webextra`) o un ascendiente
   se descartan.
-- El resultado usa las claves de `errorKeys` (las mismas 24 que `ERROR_KEYS`) o la de
+- El resultado usa las claves de `errorKeys` (las mismas 32 que `ERROR_KEYS`) o la de
   éxito exacta de la acción; cualquier otra pasa a la clave genérica de la acción. Los
   textos están en `i18n/es.json` y `i18n/en.json` con las mismas claves.
 
@@ -815,7 +840,8 @@ sugerencia se rechace o quede fuera del límite), un `restorecon` sugerido nunca
 `restorecon -R`, derivado del patrón. Un nombre de booleano fuera de `known_names` da
 `reason_boolean_unknown`. Un `setsebool -P` que active un booleano que solo puede durar
 hasta reiniciar (véase «Booleanos delicados») da `reason_session_only`: `advanced` y
-además no copiable.
+además no copiable. Una regla que abriría a un servicio una carpeta personal entera
+o algo oculto en ella (ver **Carpetas personales**) da `reason_home`.
 
 Las correcciones del adaptador (prefijo, ruta del programa, comillas, `1`/`0` a
 `on`/`off`, `-v`) se devuelven como claves `selinux.alert.norm_*` en `normalizations`,
@@ -900,9 +926,13 @@ cuántos hay.
   terminal (cambiar o no confirmar la orden, Ctrl+C al pedir la clave o cerrar la ventana
   en cualquiera de esos momentos) deja la tarjeta sin ningún aviso. Interrumpir (Ctrl+C o
   cerrar la ventana) con la orden en marcha la deja con el aviso de que la instalación
-  puede haber quedado a medias. Si `sudoers` no conserva la credencial, `sudo` vuelve a
-  pedir la clave al ejecutar la orden, y una interrupción ahí ya cuenta como con la orden
-  en marcha.
+  puede haber quedado a medias, salvo que la última orden termine bien: entonces se da por
+  hecha. Antes de cada orden el programa comprueba si ha habido una interrupción y, si la
+  hubo, no la empieza. Entre esa comprobación y el arranque de `sudo` queda un instante en el
+  que una interrupción no lo impide: `sudo` puede arrancar y, si la última orden termina bien,
+  el programa devuelve 0 y la tarjeta no avisa de nada. Si `sudoers` no conserva la
+  credencial, `sudo` vuelve a pedir la clave al ejecutar la orden, y una interrupción ahí ya
+  cuenta como con la orden en marcha.
 - Si la ventana se reabre mientras una lectura detenida del estado o de los booleanos aún
   no ha terminado, se lanza otra al terminar esa. La espera tiene el mismo límite de tiempo
   que la lectura.

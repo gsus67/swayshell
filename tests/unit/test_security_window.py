@@ -43,8 +43,8 @@ ERROR_KEYS = ("selinux.read_failed", "selinux.timeout", "selinux.output_too_larg
               "selinux.boolean_invalid", "selinux.boolean_unknown", "selinux.privilege_unavailable",
               "selinux.apply_failed", "selinux.boolean_unchanged", "selinux.boolean_session_only",
               "selinux.path_invalid",
-              "selinux.type_invalid", "selinux.port_invalid", "selinux.context_failed",
-              "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
+              "selinux.type_invalid", "selinux.port_invalid", "selinux.home_type_refused",
+              "selinux.context_failed", "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
               "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
               "selinux.preflight.nested_mount", "selinux.preflight.rule_missing",
               "selinux.preflight.disabled", "selinux.preflight.read_failed", "selinux.alerts_missing",
@@ -219,9 +219,9 @@ ShellRoot {
         const reloadOk = buttons.length === 1 && booleansAsked === 1 && !enforcing.booleansLoading
             && !enforcing.running && enforcing.booleansStatus === "";
 
-        // 10. The 31 keys of the white list are the only ones shown, each with its own text.
+        // 10. The 32 keys of the white list are the only ones shown, each with its own text.
         const keys = failed.errorKeys;
-        let keysOk = keys.length === 31;
+        let keysOk = keys.length === 32;
         for (const key of keys) {
             failed.applyOutput(0, 0, JSON.stringify({ok: false, messageKey: key}));
             keysOk = keysOk && failed.status === "error" && failed.messageKey === key
@@ -1868,6 +1868,19 @@ ShellRoot {
                                            relabelPath: null}));
         idleView.fileSubfolders = false;
         check("form_no_subfolders", idleView.fileRequest.pattern === "/srv/web");
+        // A path typed with the suffix already includes everything inside: the box does not add it again.
+        idleView.filePath = "/srv/web(/.*)?";
+        for (const subfolders of [true, false]) {
+            idleView.fileSubfolders = subfolders;
+            check("form_typed_suffix_" + subfolders, idleView.fileValid && !idleView.filePathInvalid
+                && idleView.fileRequest.pattern === "/srv/web(/.*)?"
+                && named(idleView, "selinuxCtxFileReview").interactive);
+        }
+        idleView.fileRelabel = true;
+        idleView.fileRelabelPath = "";
+        check("form_typed_suffix_relabel", idleView.fileValid && idleView.fileRequest.relabelPath === "/srv/web");
+        idleView.fileRelabel = false;
+        idleView.filePath = "/srv/web";
         idleView.fileSubfolders = true;
         for (const bad of ["/etc/passwd", "/srv/web; reboot", "/srv/../etc", "srv/web", "/usr/share", "/srv/a+b"]) {
             idleView.filePath = bad;
@@ -1906,6 +1919,27 @@ ShellRoot {
         check("relabel_valid", idleView.relabelValid && named(idleView, "selinuxCtxRelabelReview").interactive);
         idleView.relabelPath = "";
         idleView.removePattern = "";
+        // A service type never opens a whole home or a hidden folder of one, and the field says why.
+        for (const bad of ["/home/ana", "/home/ana/.ssh", "/home/ana/docs/.git"]) {
+            idleView.filePath = bad;
+            check("home_refused_" + bad, !idleView.fileValid && !named(idleView, "selinuxCtxFileReview").interactive
+                && named(idleView, "selinuxCtxFilePath").description === I18n.t("selinux.home_type_refused"));
+        }
+        idleView.filePath = "/home/ana/web";
+        check("home_folder_valid", idleView.fileValid && named(idleView, "selinuxCtxFileReview").interactive);
+        // user_home_t is admitted there, and the confirmation warns that it can open protected files.
+        idleView.fileType = "user_home_t";
+        for (const home of ["/home/ana", "/home/ana/.ssh", "/home/ana/docs/.git"]) {
+            idleView.filePath = home;
+            check("home_label_" + home, idleView.fileValid && named(idleView, "selinuxCtxFileReview").interactive
+                && named(idleView, "selinuxCtxFilePath").description === ""
+                && idleView.summaryFor(idleView.fileRequest)
+                    .endsWith("\n" + I18n.t("selinux.ctx_access_user_home_t_over_home")));
+        }
+        idleView.filePath = "/home/ana/web";
+        check("home_label_plain", idleView.summaryFor(idleView.fileRequest)
+            .endsWith("\n" + I18n.t("selinux.ctx_access_user_home_t")));
+        idleView.fileType = "httpd_sys_content_t";
 
         // 4. Review opens the confirmation and asks for the preview: it runs nothing with privileges.
         idleView.filePath = "/srv/web";
@@ -1917,7 +1951,8 @@ ShellRoot {
             && !idleView.canConfirmPending && asked.length === 6 && asked[3] === "preview-set-context"
             && asked[4] === pattern && asked[5] === "httpd_sys_content_t");
         check("armed_text", named(idleView, "selinuxCtxConfirmationText").text
-            === I18n.t("selinux.ctx_confirm_set_context", {pattern: pattern, type: "httpd_sys_content_t"}));
+            === I18n.t("selinux.ctx_confirm_set_context", {pattern: pattern, type: "httpd_sys_content_t"})
+                + "\n" + I18n.t("selinux.ctx_access_httpd_sys_content_t"));
         check("not_before_preview", !idle.applyRequest(idleView.pendingConfirmation) && !idle.applying
             && !idle.applyRunning);
         idleView.confirmPending();
@@ -2086,7 +2121,7 @@ ShellRoot {
         vb.review(vb.fileRequest);
         check("b_armed_text", named(vb, "selinuxCtxConfirmationText").text
             === I18n.t("selinux.ctx_confirm_set_context_relabel", {pattern: pattern, type: "httpd_sys_content_t",
-                path: "/srv/web/sub"}));
+                path: "/srv/web/sub"}) + "\n" + I18n.t("selinux.ctx_access_httpd_sys_content_t"));
         pv(sb, [rule, bin + "restorecon -R /srv/web/sub"], removeBack);
         check("b_preview", sb.previewReady && sb.previewSteps.length === 2
             && sb.previewResult.command === rule + String.fromCharCode(10) + bin + "restorecon -R /srv/web/sub");
@@ -3759,7 +3794,34 @@ ShellRoot {
             command: command, commands: [command], revert: back, warningKey: warning}));
     }
 
+    // A label rule says who gains access; one that would open a home is only shown, never offered.
+    function labelFixing() {
+        const labelled = JSON.parse(JSON.stringify(page));
+        labelled.alerts[0].suggestions[0].fields = {operation: "fcontext", pattern: "/srv/web(/.*)?",
+            type: "httpd_sys_content_t"};
+        sel.applyAlertsParsed(labelled);
+        named(view, "selinuxSuggestionApply_0_0").clicked();
+        check("fix_access", named(view, "selinuxAlertsConfirmationText").text
+            === I18n.t("selinux.alerts_fix_confirm", {source: view.alerts[0].source})
+                + "\n" + I18n.t("selinux.ctx_access_httpd_sys_content_t"));
+        view.cancelConfirmation();
+        labelled.alerts[0].suggestions[0].fields.pattern = "/home/ana/.ssh(/.*)?";
+        sel.applyAlertsParsed(labelled);
+        check("home_not_offered", named(view, "selinuxSuggestionApply_0_0") === null
+            && sel.alerts[0].suggestions[0].reason === "selinux.alert.reason_home");
+        labelled.alerts[0].suggestions[0].fields = {operation: "fcontext", pattern: "/home/ana(/.*)?",
+            type: "user_home_t"};
+        sel.applyAlertsParsed(labelled);
+        named(view, "selinuxSuggestionApply_0_0").clicked();
+        check("fix_over_home", named(view, "selinuxAlertsConfirmationText").text
+            === I18n.t("selinux.alerts_fix_confirm", {source: view.alerts[0].source})
+                + "\n" + I18n.t("selinux.ctx_access_user_home_t_over_home"));
+        view.cancelConfirmation();
+        sel.applyAlertsParsed(page);
+    }
+
     function fixing() {
+        labelFixing();
         let apply = named(view, "selinuxSuggestionApply_0_0");
         const card = named(view, "selinuxAlertsConfirmation");
         apply.clicked();
@@ -3850,7 +3912,21 @@ ShellRoot {
         check("undo_runs", !undoView.confirming && undo.applying && undo.lastRequest.value === "on");
     }
 
+    // The confirmation of an undo or a retry says who gains access too.
+    function followingAccess() {
+        for (const [pattern, type, key] of [
+                ["/srv/web(/.*)?", "httpd_sys_content_t", "selinux.ctx_access_httpd_sys_content_t"],
+                ["/home/ana(/.*)?", "user_home_t", "selinux.ctx_access_user_home_t_over_home"]]) {
+            againView.armFollow({action: "set-context", pattern: pattern, type: type, relabelPath: null}, false);
+            check("follow_access_" + type, againView.confirming
+                && named(againView, "selinuxAlertsConfirmationText").text
+                    === I18n.t("selinux.alerts_follow_confirm") + "\n" + I18n.t(key));
+            againView.cancelConfirmation();
+        }
+    }
+
     function retrying() {
+        followingAccess();
         outcome(again, context, removeContext, {ok: false, messageKey: "selinux.relabel_failed", partial: true,
                                                 retry: relabelBase});
         const card = named(againView, "selinuxAlertsConfirmation");
