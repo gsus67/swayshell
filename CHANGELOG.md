@@ -16,9 +16,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   afectaba a `test_firewall_deadlines`: ejecutado como guion, o como único módulo cargado,
   no se aislaba y podía tocar las carpetas del perfil real de quien lanza las pruebas; en un
   `discover` completo ya quedaba aislado porque otros módulos cargan `tests.unit`
-  (`tests/unit/__init__.py`) antes que él; `test_privileged_timeout` y `test_selinux_deadlines` tampoco
-  ponían en riesgo el perfil. Ahora cada uno carga el
-  perfil temporal antes de importar nada del proyecto, como el resto de módulos de pruebas (#270).
+  (`tests/unit/__init__.py`) antes que él; `test_privileged_timeout` y `test_selinux_deadlines`
+  tampoco ponían en riesgo el perfil. Ahora cada uno carga el perfil temporal antes de importar
+  nada del proyecto, como el resto de módulos de pruebas (#270).
 - **SELinux: la vista previa de una solución de puerto se anula si Contextos cambia sus listas
   (#330).** La vista previa de una solución de Avisos que cambia un puerto se calcula con las
   listas de puertos de Contextos, y aplicarla reutiliza esas mismas listas. Hasta ahora solo lo
