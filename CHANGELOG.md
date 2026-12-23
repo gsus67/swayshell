@@ -9,6 +9,22 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **QML: un solo criterio para las firmas con valores por defecto y anotaciones de tipo (#350).**
+  Varias firmas mezclan ambas cosas (`Icons.batteryIcon(percent: real, charging: bool, status = ""): string`,
+  `Theme.controlFill`, `VpnService.run`, `PackageWindow.openCatalog`, `MaintenanceService.launch`,
+  `NetworkService.start`, `BarDrag`, `PowerProfilesService.read`…) y la prueba de `panelhost` solo
+  lo vigilaba en el menú de inicio, y con una regla más estricta de la necesaria. Lo que Qt rechaza
+  («Type annotations on default parameters are not supported») es anotar el propio parámetro que lleva
+  valor (`value: string = ""`); anotar los demás parámetros o el tipo devuelto es válido, y varias
+  pruebas dependen de ello al extraer los métodos con `): tipo {`. El criterio queda así para todo
+  el QML de `shell/` y de `tests/smoke/`: un parámetro con valor por defecto nunca se anota. Es una
+  prueba preventiva: ninguna firma actual lo incumple y no se ha cambiado ninguna firma QML ni el
+  comportamiento. La prueba de `panelhost` recorre todos los `.qml` (también las firmas de `function`
+  y las funciones flecha, en varias líneas, con valores con paréntesis, comas o cadenas, saltando
+  los comentarios, que se cierran en el primer `*/` posterior a la apertura, de modo que `/*/ x */`
+  no termina en su propia barra, y reconociendo los literales de expresión regular, de modo que una
+  comilla, un `/*` o una `/` dentro de `[...]` no abren una cadena ni un comentario) y otra comprueba
+  con ejemplos que distingue una forma de la otra.
 - **La prueba de lectura de sensores `hwmon` ya no falla al azar (#363).** La sonda de
   `test_hwmon_fileview_filter_reload_and_missing_sensor` escribía el archivo y pedía la recarga
   en el mismo instante, y muestreaba con un temporizador fijo de 250 ms, así que podía leer el

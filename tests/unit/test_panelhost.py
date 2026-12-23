@@ -16,6 +16,129 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import run_in_group
 
 
+REGEX_AFTER_WORDS = frozenset((
+    "return", "typeof", "case", "in", "of", "new", "delete", "void", "throw", "else", "do", "instanceof", "yield", "await",
+))
+REGEX_AFTER_CHARS = frozenset("(,=:[!&|?{};+-*%<>~^")
+
+
+def is_word_char(char):
+    return char.isalnum() or char in "_$"
+
+
+def regex_end(text, start):
+    """Index just past the regular expression literal that starts at `start` (a `/`), or 0 if there is none on this line."""
+    index, in_class = start + 1, False
+    while index < len(text):
+        char = text[index]
+        if char == "\n":
+            return 0
+        if char == "\\":
+            index += 2
+            continue
+        if char == "[":
+            in_class = True
+        elif char == "]":
+            in_class = False
+        elif char == "/" and not in_class:
+            return index + 1
+        index += 1
+    return 0
+
+
+def lex(text):
+    """(index, kind) of each character of a JavaScript/QML text; kind is `code`, `string`, `comment` or `regex`.
+
+    A `/` opens a regular expression literal (and not a division) when the token before it cannot end an operand:
+    no token, an operator or opening bracket, or a keyword such as `return`. A quote or a `/*` inside a literal is
+    then neither a string nor a comment, and a `/` inside a `[...]` class does not close it."""
+    index, last = 0, ""
+    while index < len(text):
+        char, pair = text[index], text[index:index + 2]
+        if char in "\"'`":
+            end = index + 1
+            while end < len(text) and text[end] != char:
+                end += 2 if text[end] == "\\" else 1
+            end, kind, last = min(end + 1, len(text)), "string", '"'
+        elif pair in ("//", "/*"):
+            end = text.find("\n" if pair == "//" else "*/", index + 2)
+            end, kind = len(text) if end < 0 else end + (0 if pair == "//" else 2), "comment"
+        elif char == "/" and (not last or last in REGEX_AFTER_CHARS or last in REGEX_AFTER_WORDS) and regex_end(text, index):
+            end, kind, last = regex_end(text, index), "regex", "0"
+        else:
+            if char.isspace():
+                pass
+            elif is_word_char(char):
+                joined = last and is_word_char(last[-1]) and is_word_char(text[index - 1])
+                last = last + char if joined else char
+            else:
+                last = char * 2 if char in "+-" and last == char else char
+            end, kind = index + 1, "code"
+        for position in range(index, end):
+            yield position, kind
+        index = end
+
+
+def outside_strings(text):
+    """(index, character, depth) of each character outside a string, comment or regular expression, with the bracket depth it sits at."""
+    depth = 0
+    for index, kind in lex(text):
+        if kind != "code":
+            continue
+        char = text[index]
+        if char in ")]}":
+            depth -= 1
+        yield index, char, depth
+        if char in "([{":
+            depth += 1
+
+
+def split_outside(text, separator):
+    """Splits at the separator characters that are outside strings and brackets."""
+    parts, start = [], 0
+    for index, char, depth in outside_strings(text):
+        if char == separator and depth == 0:
+            parts.append(text[start:index])
+            start = index + 1
+    parts.append(text[start:])
+    return parts
+
+
+def blank_comments(text):
+    """The text with the `//` and `/* */` comments replaced by spaces (newlines kept, so the lines do not move)."""
+    return "".join(
+        ("\n" if char == "\n" else " ") if kind == "comment" else char
+        for (_, kind), char in zip(lex(text), text)
+    )
+
+
+def parameter_lists(text):
+    """(start, end) of each `( ... )` outside strings that is the parameter list of a `function` or of an arrow function."""
+    pairs, stack = [], []
+    for index, char, _ in outside_strings(text):
+        if char == "(":
+            stack.append(index)
+        elif char == ")" and stack:
+            pairs.append((stack.pop(), index))
+    return sorted(
+        (start, end) for start, end in pairs
+        if re.search(r"\bfunction\b\s*\w*\s*$", text[:start])
+        or re.match(r"\s*(:\s*[\w.]+\s*)?=>", text[end + 1:])
+    )
+
+
+def annotated_defaults(text):
+    """(line, parameter) of each `name: type = value` parameter in the `function` and arrow-function signatures of a QML text."""
+    text = blank_comments(text)
+    found = []
+    for start, end in parameter_lists(text):
+        for parameter in split_outside(text[start + 1:end], ","):
+            head, *default = split_outside(parameter, "=")
+            if default and ":" in head:
+                found.append((text.count("\n", 0, start) + 1, " ".join(parameter.split())))
+    return found
+
+
 def probe_host():
     """PanelHost en una ventana normal de 800x600, con teclado y ratón de prueba."""
     host = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
@@ -556,12 +679,79 @@ ShellRoot {
                 with self.subTest(immediate=name):
                     self.assertEqual((report[name]["loaded"], report[name]["window"]), (False, False))
 
-    def test_startmenu_functions_with_defaults_have_no_type_annotations(self):
-        panel = (ROOT / "shell/modules/startmenu/Panel.qml").read_text(encoding="utf-8")
-        signatures = re.findall(r"\bfunction\s+\w+\s*\([^)]*\)\s*(?::\s*\w+)?", panel)
-        for signature in signatures:
-            if "=" in signature:
-                self.assertNotIn(":", signature)
+    def test_no_qml_parameter_with_a_default_value_has_a_type_annotation(self):
+        # One criterion for every QML file: Qt rejects `name: type = value` ("Type annotations on default
+        # parameters are not supported", also checked in the real-Theme probe below), so a parameter
+        # with a default is never annotated. The other parameters and the return type may be
+        # (`function run(action: string, value = ""): void`), which is what tests rely on when they
+        # extract methods with `): type {`.
+        files = sorted([*ROOT.glob("shell/**/*.qml"), *ROOT.glob("tests/smoke/**/*.qml")])
+        self.assertGreater(len(files), 50)
+        found = []
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            for line, parameter in annotated_defaults(text):
+                found.append(f"{path.relative_to(ROOT)}:{line}: {parameter}")
+        self.assertEqual(found, [])
+
+    def test_the_annotated_default_finder_tells_the_two_forms_apart(self):
+        text = (
+            "function a(x: int = 1) {}\n"
+            "function b(x, y: string = \")\") {}\n"
+            "function c(x: var, y = foo(1, 2)): void {}\n"
+            "function d(x = {a: 1}, y: bool = false): bool {}\n"
+            "function (z: real = 0.5) {}\n"
+            "function ok(x: var, y: bool, z = \"a: b\", w = null): string {}\n"
+            "function e(\n    x: int,\n    y: int = 2\n) {}\n"
+            "property var f: (b: string = \"\") => b\n"
+            "property var g: (a: int, b = 1): int => a\n"
+            "property var h: (a: int, b: int = 1): int => a\n"
+            "property var i: x => x\n"
+            "property var j: foo(a: int = 1)\n"
+            "// function k(x: int = 1) {}\n"
+            "/* function l(x: int = 1) {} */ function m(x = 1 /* y: int = 2 */) {}\n"
+            "function n(x = \"// y: int = 3\", y = 1) {} // it's a comment\n"
+            "function o(x: int = 1) {}\n"
+        )
+        self.assertEqual(annotated_defaults(text), [
+            (1, "x: int = 1"), (2, 'y: string = ")"'), (4, "y: bool = false"), (5, "z: real = 0.5"),
+            (7, "y: int = 2"), (11, 'b: string = ""'), (13, "b: int = 1"), (19, "x: int = 1"),
+        ])
+
+    def test_the_scanner_reads_regular_expression_literals_as_neither_strings_nor_comments(self):
+        # A quote or a `/*` inside a regex literal must not open a string or a comment (which would hide or
+        # invent the signatures after it), while a `/` that divides must not open a regex.
+        text = (
+            "function a(x = /'/, y: int = 1) {}\n"
+            "function b(x = /\\/\\*/, y: int = 2) {}\n"
+            "function c(x = /[/\"]/g, y: int = 3) {}\n"
+            "function d(x = \"s\".replace(/\"/g, ''), y: int = 4) {}\n"
+            "function e(x = 8 / 2, y = 4 / 2, z: int = 5) {}\n"
+            "function f(x = (1) / 2, y = a[0] / 2, z: int = 6) { return /'/.test(x) }\n"
+            "function g(x = /a/ /* y: int = 7 */, y: int = 8) {} // /'/\n"
+            "function h(x = 1, y = count++ / 2, z: int = 9) {}\n"
+            "function i(x = 1 / 2 // c'\n, y: int = 10) {}\n"
+            "function j(x = 1 /*/ y: int = 11 */, y: int = 12) {}\n"
+        )
+        self.assertEqual([parameter for _, parameter in annotated_defaults(text)], [
+            "y: int = 1", "y: int = 2", "y: int = 3", "y: int = 4", "z: int = 5", "z: int = 6", "y: int = 8",
+            "z: int = 9", "y: int = 10", "y: int = 12",
+        ])
+        self.assertEqual([line for line, _ in annotated_defaults(text)], [1, 2, 3, 4, 5, 6, 7, 8, 9, 11])
+
+    def test_the_scanner_blanks_comments_but_not_regular_expressions(self):
+        self.assertEqual(
+            blank_comments("a = /'/ // it's\nb = /\\/\\*/ /* c */ + 1\n"),
+            "a = /'/ " + " " * len("// it's") + "\nb = /\\/\\*/ " + " " * len("/* c */") + " + 1\n",
+        )
+        self.assertEqual(
+            blank_comments("x / 2 // c\ny = a / b / c"),
+            "x / 2 " + " " * len("// c") + "\ny = a / b / c",
+        )
+        # `/*/` opens a comment that its own `/` does not close: the `*/` must be searched after the opener.
+        self.assertEqual(blank_comments("a /*/ x */ b"), "a " + " " * len("/*/ x */") + " b")
+        self.assertEqual(split_outside("/,/, a, /[,]/, 2", ","), ["/,/", " a", " /[,]/", " 2"])
+        self.assertEqual([char for _, char, _ in outside_strings("a = /[(]/ b")], ["a", " ", "=", " ", " ", "b"])
 
     def test_panel_host_renders_panel_as_item_inside_backdrop_without_popup_window(self):
         source = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
