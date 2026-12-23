@@ -267,13 +267,14 @@ class FirewallTerminalCliTests(unittest.TestCase):
         cls.cli = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.cli)
 
-    def run_terminal(self, arguments, result=None, *, tty=True, euid=1000):
+    def run_terminal(self, arguments, result=None, *, tty=True, euid=1000, backend="none"):
         """Return (exit code, printed lines, the mocked `main`)."""
         printed = []
         result = {"ok": True, "messageKey": "firewall.rule_added"} if result is None else result
         with patch.object(self.cli.os, "geteuid", return_value=euid), \
                 patch.object(self.cli.sys, "stdin", Mock(isatty=lambda: tty)), \
                 patch.object(self.cli, "detect_binaries", return_value={"systemd_run": "/usr/bin/systemd-run"}), \
+                patch.object(self.cli, "detect_backend", return_value=backend) as self.detect, \
                 patch.object(self.cli, "main", return_value=result) as main, \
                 patch("builtins.print", side_effect=lambda *values: printed.append(" ".join(map(str, values)))):
             code = self.cli.terminal_main(arguments)
@@ -321,6 +322,42 @@ class FirewallTerminalCliTests(unittest.TestCase):
                 self.assertEqual(code, 2)
                 main.assert_not_called()
                 self.assertEqual(printed, ["The requested action is not valid."])
+
+    def test_each_backend_accepts_only_what_the_window_sends_to_it(self):
+        firewalld = (
+            ["set-enabled", "on"], ["set-zone", "home"], ["set-interface", "eth0", "home", "--permanent"],
+            ["add-port", "80", "tcp"], ["add-port", "80", "tcp", "home", "--runtime"],
+            ["add-service", "ssh", "home", "--permanent"], ["remove-port", "80/tcp", "home", "--permanent"],
+            ["remove-service", "ssh", "home"], ["save-permanent"],
+            # A zone or a scope without the other: the window leaves the zone out when it has none.
+            ["add-port", "80", "tcp", "home"], ["add-service", "ssh", "--runtime"], ["add-service", "ssh"],
+        )
+        ufw = (
+            ["set-enabled", "on"], ["set-policy", "incoming", "deny"], ["add-port", "80", "tcp"],
+            ["add-service", "ssh"], ["remove-rule", "allow", "in", "22/tcp"],
+        )
+        every = [list(action) for action in (*firewalld, *ufw)]
+        for backend, accepted in (("firewalld", firewalld), ("ufw", ufw)):
+            for action in every:
+                with self.subTest(backend=backend, action=action):
+                    code, printed, main = self.run_terminal(["en", *action], backend=backend)
+                    if action in accepted:
+                        self.assertEqual(code, 0)
+                        main.assert_called_once_with(action, binaries={"systemd_run": ""})
+                    else:
+                        self.assertEqual(code, 2)
+                        main.assert_not_called()
+                        self.assertEqual(printed, ["The requested action is not valid."])
+
+    def test_the_backend_is_not_asked_for_the_reading_and_none_leaves_the_message_to_the_backend(self):
+        code, _printed, main = self.run_terminal(
+            ["en", "status-auth"], {"ok": True, "messageKey": "", "rulesLoaded": True}, backend="ufw")
+        self.assertEqual(code, 0)
+        main.assert_called_once()
+        self.detect.assert_not_called()
+        code, _printed, main = self.run_terminal(["en", "add-port", "80", "tcp", "home", "--permanent"], backend="none")
+        self.assertEqual(code, 0)
+        main.assert_called_once()
 
     def test_unknown_language_is_rejected(self):
         code, printed, main = self.run_terminal(["fr", "set-zone", "home"])

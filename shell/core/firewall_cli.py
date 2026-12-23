@@ -15,6 +15,7 @@ from swayshell.firewall import (
     BACKENDS,
     FIREWALLD_RULE_ACTIONS,
     FirewallError,
+    detect_backend,
     detect_binaries,
     perform_action,
     preview_action,
@@ -37,6 +38,11 @@ TERMINAL_ACTIONS = {
 # The actions that may end with one scope flag.
 SCOPED_ACTIONS = (*FIREWALLD_RULE_ACTIONS, "set-interface")
 SCOPE_FLAGS = ("--runtime", "--permanent")
+# The two backends, by the order of BACKENDS: the one with zones and the one without them.
+ZONES_BACKEND, PLAIN_BACKEND = BACKENDS
+# What only one backend offers; the window sends the rest to both (without zone or scope to the plain one).
+ZONES_ONLY_ACTIONS = ("set-zone", "set-interface", "remove-port", "remove-service", "save-permanent")
+PLAIN_ONLY_ACTIONS = ("set-policy", "remove-rule")
 
 
 # Control, bidirectional and invisible characters: the same ones Theme.plainText removes.
@@ -80,18 +86,29 @@ def main(arguments, **options):
     return result
 
 
-def _arguments_fit(action):
-    """True when `action` is one the terminal may run, with a valid number of arguments."""
+def _arguments_fit(action, backend=""):
+    """True when `action` is one the terminal may run, with a valid number of arguments.
+
+    Once the backend is known, also only what the window sends to it: the actions of the other
+    backend are refused and the backend without zones takes neither a zone nor a scope flag.
+    """
     if not action or action[0] not in TERMINAL_ACTIONS:
         return False
     name, *values = action
-    if name in SCOPED_ACTIONS and values and values[-1] in SCOPE_FLAGS:
+    scoped = name in SCOPED_ACTIONS and bool(values) and values[-1] in SCOPE_FLAGS
+    if scoped:
         values.pop()
     fewest, most = TERMINAL_ACTIONS[name]
     if not fewest <= len(values) <= most or any(value.startswith("-") for value in values):
         return False
     # The firewall is only ever switched on.
-    return name != "set-enabled" or values == ["on"]
+    if name == "set-enabled" and values != ["on"]:
+        return False
+    if backend == ZONES_BACKEND:
+        return name not in PLAIN_ONLY_ACTIONS
+    if backend == PLAIN_BACKEND:
+        return name not in ZONES_ONLY_ACTIONS and not scoped and len(values) == fewest
+    return True
 
 
 def _split_detail(result):
@@ -142,6 +159,14 @@ def terminal_main(arguments):
     # This helper already runs in a terminal outside the hardened service.
     # Keep the controlling terminal available to pkexec's text agent.
     binaries["systemd_run"] = ""
+    # A change must also be one that the window sends to this backend. Without a backend the
+    # change itself says so; the reading of the rules needs no check.
+    if action != ["status-auth"]:
+        backend = detect_backend(binaries)
+        if backend in BACKENDS and not _arguments_fit(action, backend):
+            with using_language(language):
+                print(t("firewall.action_invalid"))
+            return 2
     result = main(action, binaries=binaries)
     # Rules that were asked for and could not be read are a failure, not an empty success.
     if action == ["status-auth"] and result.get("ok") and not result.get("rulesLoaded"):

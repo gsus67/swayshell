@@ -19,6 +19,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   palabra «timeout», ni una clave sin traducir, ni el texto fijo en inglés de D-Bus, ni el
   de un `OSError` cuando el comando no pudo arrancar; usa la salida de error y, si está
   vacía, la estándar.
+- **Cortafuegos: la terminal solo acepta lo que la ventana envía a su backend (#295).** Una
+  vez detectado el backend, `firewall_cli.py --terminal` rechaza con «La acción solicitada
+  no es válida» (código 2) las acciones del otro (`set-policy` y `remove-rule` solo con
+  `ufw`; `set-zone`, `set-interface`, `remove-port`, `remove-service` y `save-permanent` solo
+  con firewalld) y, con `ufw`, una zona o un `--runtime`/`--permanent` en `add-port` o
+  `add-service`. La lectura `status-auth` no necesita comprobarlo.
+- **Cortafuegos: Conexiones y Registros quitan más secuencias de terminal (#295).** Además de
+  las secuencias CSI (colores) que ya se quitaban, el texto de ambas listas pierde las
+  cadenas de control (OSC, DCS, SOS, PM y APC), la selección de juego de caracteres (como
+  `ESC ( B`) y la CSI y los introductores de 8 bits; antes su contenido llegaba a pantalla
+  como texto suelto.
+- **Cortafuegos: un comando terminado por la señal SIGHUP ya no se muestra como «tiempo
+  agotado» (#295).** El código de salida -1 de ese caso se confundía con un tiempo agotado en
+  las lecturas de Conexiones y Registros, en el clasificador de fallos con privilegios y en las
+  llamadas a firewalld por `gdbus`; ahora se informa como un fallo del comando.
 - **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al
   hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
   conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese

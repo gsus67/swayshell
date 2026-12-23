@@ -322,7 +322,13 @@ detectar o ejecutar nada comprueba el idioma (`es` o `en`), que la acción sea
 `status-auth` o uno de los cambios de la ventana (nunca una vista previa ni otra
 lectura), su número de argumentos, que ninguno sea una opción salvo el
 `--runtime`/`--permanent` final de las acciones que lo admiten y que
-`set-enabled` solo reciba `on`. Si algo no encaja, muestra «La acción solicitada
+`set-enabled` solo reciba `on`. Si el cambio no es la lectura `status-auth`, detecta
+después el backend y exige además lo que la ventana envía a ese backend:
+`set-policy` y `remove-rule` solo con `ufw`; `set-zone`, `set-interface`,
+`remove-port`, `remove-service` y `save-permanent` solo con firewalld, y con `ufw` ni
+zona ni `--runtime`/`--permanent` en `add-port` o `add-service`. Sin backend, el
+propio cambio informa de que no hay cortafuegos compatible. Si algo no encaja,
+muestra «La acción solicitada
 no es válida» y termina con código 2; sin terminal, como `root` o con menos de
 dos argumentos (idioma y acción) termina igual, sin mensaje. `remove-port` y
 `remove-service` exigen siempre la zona, como la ventana. Los valores (puerto,
