@@ -15,8 +15,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `XDG_CACHE_HOME` y `XDG_CONFIG_HOME`.
 
   Ahora las pruebas de Inicio que llegaban a ese programa lo simulan:
-  - El sondeo de capacidades, la lista de retiradas y las pruebas del panel de primeros pasos
-    ya no preguntan al `flatpak` real, y estas últimas comprueban que no deja nada.
+  - El sondeo de capacidades y las pruebas del panel de primeros pasos ya no preguntan al
+    `flatpak` real, y estas últimas comprueban que no deja nada.
   - La prueba de `probe` ejecuta el archivo como guion con todos los programas simulados,
     `git` incluido.
 
