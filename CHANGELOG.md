@@ -17,6 +17,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   avanza con el equipo suspendido: al reanudar queda por cumplir lo que faltaba de la espera. La
   confirmación de energía, además, no ejecuta nada si según el reloj ya pasaron sus
   5 segundos.
+- **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si
+  faltaba la primera vez, abría por su cuenta una terminal para instalarlo (en Fedora, desde
+  un repositorio de terceros). Ahora solo se ofrece cuando lo pides: desde el instalador
+  interactivo en una sesión de Sway o desde **Instalar → Desarrollo → mise**. El aviso del
+  instalador indica esa entrada del menú. **Primeros pasos**, que se abre al iniciar sesión,
+  tampoco comprueba ya la hibernación ni el mantenimiento hasta que pasas a otra sección,
+  buscas o eliges una fila que lo necesita (**Ver tus archivos** o la de una instalación de
+  Windows a medias); al abrirse sigue leyendo la configuración y las aplicaciones instaladas,
+  y mira `~/.local/state/swayshell/windows-vm.json` para saber si esa instalación quedó a
+  medias. Si existe `~/.local/state/swayshell/mise-offered`, ya no se usa y puedes borrarlo.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con
