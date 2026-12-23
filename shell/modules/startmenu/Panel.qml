@@ -99,7 +99,9 @@ FocusScope {
         item("energy", "module.power.name", "energy", "Power Energy", true, 8)
     ].sort((a, b) => a.order - b.order)
     // A short guide for someone new here: every step opens something that already exists.
-    readonly property var firstStepRows: {
+    readonly property var firstStepRows: firstStepList()
+    // A function too: the probe's answer can be handled before the property is rebuilt.
+    function firstStepList(): var {
         const step = (id, key, icon, english, description) => Object.assign(
             item(id, key, icon, english), {description, detail: ">"});
         const rows = [
@@ -118,7 +120,8 @@ FocusScope {
         ];
         // The Windows machine is only mentioned where there already is one.
         const launcher = catalogLauncher(windowsVmEntry("windows-vm"));
-        if (launcher || removals.windows_vm)
+        // An install that never finished only leaves its state file, which stands in until the probe answers.
+        if (launcher || removals.windows_vm || maintenance.loading && windowsState.present)
             rows.push(Object.assign(step("step-windows", "startmenu.first_steps_windows", "windows-vm",
                 "Open the Windows machine", I18n.t("startmenu.first_steps_windows_detail")),
                 launcher ? {catalogAction: "open", launcher} : {}));
@@ -129,6 +132,10 @@ FocusScope {
     }
     // Where a step led, so that Back returns to the guide.
     property var stepOrigin: null
+    // The system is asked once a section needs it: the guide that opens at login does not.
+    property bool probePending: true
+    // The guide step waiting for that answer.
+    property string pendingStep: ""
     readonly property var powerActions: [
         item("lock", "power.lock", "locked", "Lock"),
         item("suspend", "power.suspend", "suspend", "Suspend Sleep"),
@@ -703,15 +710,40 @@ FocusScope {
         searchPalette ? 440 : Theme.crystal ? 600 : elevenLayout ? 720 : Math.max(Theme.menuMinHeight, Theme.menuHeight))
 
     Component.onCompleted: {
-        power?.refreshHibernate();
         configuration.reload();
-        maintenance.refresh();
         search.forceActiveFocus();
+    }
+    // Deferred so that whoever opened the menu can name its page first. The timer
+    // goes away with the panel: a call queued with Qt.callLater would outlive a
+    // menu closed at once and run without its functions.
+    Timer {
+        interval: 1
+        running: true
+        onTriggered: panel.probeForPage()
+    }
+    onPageChanged: probeForPage()
+    // Searching leaves behind the step that was waiting for the probe.
+    onFilteringChanged: {
+        pendingStep = "";
+        probeForPage();
     }
     onVisibleChanged: if (visible) panel.apps.refresh()
     onConfirmingChanged: if (!confirming) search.forceActiveFocus()
     onShowingShortcutsChanged: if (showingShortcuts) shortcutPanel.item?.forceActiveFocus()
     Component.onDestruction: if (confirming && power?.armedAction) power.cancel()
+
+    function probeForPage(): void {
+        if (page !== "first-steps" || filtering)
+            probeSystem();
+    }
+
+    function probeSystem(): void {
+        if (!probePending)
+            return;
+        probePending = false;
+        power?.refreshHibernate();
+        maintenance.refresh();
+    }
 
     function webIcon(id: string): var {
         return WebIcon.select(webIcons[id] || maintenanceData.web_icons?.[id], Theme.light);
@@ -1077,6 +1109,7 @@ FocusScope {
     function setPage(target, selection = 0) {
         search.clear();
         armedLayout = "";
+        pendingStep = "";
         page = target;
         localMessage = "";
         // A disk error belongs to the disk that failed: another disk's page starts clean.
@@ -1272,8 +1305,12 @@ FocusScope {
                 return services?.settingsWriter && !services.settingsWriter.running ? "" : "settings.working";
             if (entry.id !== "step-files" && entry.id !== "step-windows")
                 return "";
-            if (maintenance.loading) return "startmenu.maintenance_loading";
             if (maintenance.launching) return "settings.working";
+            // Before the probe nothing is known against the step: choosing it asks first.
+            // The application list cannot tell, as it omits hidden launchers.
+            if (probePending)
+                return "";
+            if (maintenance.loading) return "startmenu.maintenance_loading";
             if (entry.id === "step-files")
                 return maintenanceData.thunar ? "" : "startmenu.thunar_missing";
             return maintenanceData.windows_vm_reason || Requirements.actionReason("windows-vm",
@@ -1440,6 +1477,8 @@ FocusScope {
             setPage(target);
             stepOrigin = {page: target, id: entry.id};
         };
+        // Choosing any step replaces the one that was waiting for the probe.
+        pendingStep = "";
         if (entry.id === "step-theme") {
             show("themes");
         } else if (entry.id === "step-apps") {
@@ -1455,10 +1494,13 @@ FocusScope {
             }
         } else if (entry.id === "step-dismiss") {
             services.settingsWriter.saveSetting("first-steps", "dismissed");
-        } else if (entry.id === "step-files") {
-            maintenance.openComputer();
         } else if (entry.launcher) {
             apps.launch(entry.launcher, panel);
+        } else if (probePending) {
+            pendingStep = entry.id;
+            probeSystem();
+        } else if (entry.id === "step-files") {
+            maintenance.openComputer();
         } else {
             maintenance.run("windows-vm", "");
         }
@@ -1771,8 +1813,23 @@ FocusScope {
         }
     }
 
+    WindowsVmState {
+        id: windowsState
+    }
+
     MaintenanceService {
         id: maintenance
+        probeOnStart: false
+        onLoadingChanged: {
+            if (loading)
+                return;
+            // One answer ends the wait, even if the row went away with it.
+            const step = panel.firstStepList().find(entry => entry.id === panel.pendingStep);
+            panel.pendingStep = "";
+            // Composing a search has not changed its text yet, but it has moved on too.
+            if (step && !search.preeditText)
+                panel.activate(Object.assign({page: "first-steps"}, step));
+        }
         onLaunchFinished: (success, files) => {
             if (success)
                 panel.close();
