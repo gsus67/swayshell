@@ -33,6 +33,41 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   habla de perfiles ni de Wi-Fi. Si un punto de acceso no se puede activar y el borrado de
   su perfil agota el tiempo límite o el tamaño, se conserva el aviso del primer fallo.
 
+- **Actualizar funciona con la instalación rápida (#245).** Con un clon `--depth 1` por
+  delante del último release, el canal estable decía que el historial se había desviado.
+  Ahora consulta también la historia completa de `main` en el repositorio temporal y avisa
+  de que ya vas por delante, sin modificar el checkout. La lista de cambios deja además de
+  contar como nuevos commits anteriores a lo instalado cuando entra una rama fusionada.
+- **GPU: NVIDIA se declara en los ajustes, sin sondear al arrancar (#248).** El módulo `gpu`
+  ya no ejecuta `test -x` ni `nvidia-smi` para averiguar qué hay instalado, algo que podía
+  despertar la GPU dedicada. **Si usas las lecturas de NVIDIA, actívalas** con
+  `bin/swayshellctl apply --setting gpu nvidia true`; el ajuste `nvidia` viene desactivado.
+  Las lecturas de `gpu_busy_percent` de `/sys/class/drm` no cambian. Si `nvidia-smi` no
+  puede arrancar, no se reintenta en bucle: queda un solo aviso en el registro. Para
+  reintentar, o para reiniciar la espera tras un fallo, hay que desactivar y volver a
+  activar `nvidia`: `bin/swayshellctl apply --setting gpu nvidia false` y después
+  `bin/swayshellctl apply --setting gpu nvidia true`; se respeta el mínimo de 5 segundos
+  entre consultas. Las esperas se miden con un reloj monótono: cambiar la hora del sistema
+  ya no detiene las consultas ni adelanta ninguna.
+- **El bloqueo de pantalla ya no sondea al arrancar (#247).** El shell ejecutaba al iniciarse
+  una comprobación de `systemd-run` y `unix_chkpwd`; ahora la hace en el primer bloqueo (la
+  única excepción es un arranque que recupera un bloqueo pendiente, porque bloquea
+  enseguida). Ese bloqueo espera la respuesta antes de tomar la sesión: si falta alguna
+  herramienta o no responde en 2 segundos, intenta `swaylock` (que también necesita `pgrep`
+  y `systemd-run`) y, si ese respaldo falla o no termina en 3 segundos, toma el bloqueo
+  nativo, aunque sin `systemd-run` o `unix_chkpwd` esa pantalla no puede verificar la
+  contraseña. La sesión solo queda sin bloquear si Sway rechaza también ese bloqueo nativo
+  y el respaldo vuelve a fallar. Un respaldo detenido no puede lanzar `swaylock` más tarde.
+- **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si
+  faltaba la primera vez, abría por su cuenta una terminal para instalarlo (en Fedora, desde
+  un repositorio de terceros). Ahora solo se ofrece cuando lo pides: desde el instalador
+  interactivo en una sesión de Sway o desde **Instalar → Desarrollo → mise**. El aviso del
+  instalador indica esa entrada del menú. **Primeros pasos**, que se abre al iniciar sesión,
+  tampoco comprueba ya la hibernación ni el mantenimiento hasta que pasas a otra sección,
+  buscas o eliges una fila que lo necesita (**Ver tus archivos** o la de una instalación de
+  Windows a medias); al abrirse sigue leyendo la configuración y las aplicaciones instaladas,
+  y mira `~/.local/state/swayshell/windows-vm.json` para saber si esa instalación quedó a
+  medias. Si existe `~/.local/state/swayshell/mise-offered`, ya no se usa y puedes borrarlo.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con
