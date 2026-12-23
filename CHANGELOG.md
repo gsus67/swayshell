@@ -219,6 +219,22 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Las pruebas de discos no dependen de la ruta temporal (#277).** Dan el mismo resultado
   aunque `TMPDIR` lleve puntos o espacios o pase por un enlace simbólico. No cambia el
   programa.
+- **La desinstalación ya no deja atrás unidades editadas o enlazadas (#249).**
+  `scripts/install.sh --uninstall` guarda una copia, deshabilita, quita y avisa también
+  cuando `swayshell-polkit.service` o `swayshell.service` están modificadas o son un
+  enlace y el enlace `app` apunta a este repositorio. Antes dejaba sin decir nada una
+  `swayshell-polkit.service` editada o enlazada, y una `swayshell.service` enlazada o no
+  reconocida, incluso tras retirar el enlace `app` del que dependen, y la reinstalación se
+  detenía por una unidad sin gestionar. En cambio, una `swayshell.service` editada pero
+  reconocida (conservaba las líneas `WorkingDirectory` y `ExecStart` del proyecto) ya se
+  deshabilitaba, se copiaba con un aviso y se quitaba, incluso con un enlace `app` ajeno;
+  ahora, en ese último caso, se conserva. Si el enlace `app` no es el de este repositorio,
+  las unidades editadas, enlazadas o no reconocidas se conservan con un aviso, y reintentar
+  no repite copias idénticas. La previsualización indica las unidades que quitaría, las que
+  conservaría, las copias que haría y las idénticas que ya existen. Los ajustes de
+  `swayshell.service.d/` y
+  `swayshell-polkit.service.d/` se conservan y se avisa de su ruta. Al instalar, de un
+  enlace roto `sway-bar.service` también se guarda una copia antes de retirarlo.
 - **«Ejecutar con Proton» ya no instala una copia sin uso del lanzador (#266).** El registro
   copiaba `run-exe.sh` como `swayshell-run-exe.sh`: desde v0.1.0-beta.1 hasta v0.1.26,
   siempre en `~/.local/share/swayshell/`, desde donde la ejecutaba el `.desktop`; desde

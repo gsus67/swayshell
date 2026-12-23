@@ -48,7 +48,8 @@ UMask=0077
 [Install]
 WantedBy=sway-session.target
 """
-LEGACY_FUNCTIONS = ("exists", "owns_unit", "matches_previous_unit", "known_unit", "backup_edited_unit")
+LEGACY_FUNCTIONS = ("exists", "owns_unit", "matches_previous_unit", "known_unit", "edited_unit", "same_copy",
+                    "existing_copy", "backup_edited_unit")
 
 
 class InstallOwnershipTests(unittest.TestCase):
