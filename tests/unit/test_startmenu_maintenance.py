@@ -803,10 +803,15 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
 
     def test_probe_cli_outputs_json_even_when_optional_tools_fail(self):
         dispatch = self.helper["dispatch"]
-        # The probe asks every program of the machine (flatpak, rpm, lspci...) and none of them answers:
-        # the real ones would make the result depend on, and write in, the profile of whoever runs the tests.
+        # The probe asks the programs it runs itself (flatpak, rpm, lspci...) and none of them answers: the
+        # real ones would make the result depend on, and write in, the profile of whoever runs the tests.
+        # The two helpers that run their own programs (lsblk for the disks, git for the update) are faked too;
+        # the files the probe reads (installed packages, desktop entries) still come from this machine.
         process = FakeRun()
-        with patch.dict(dispatch.__globals__, {"subprocess": process.module()}), \
+        scope = dispatch.__globals__
+        with patch.dict(scope, {"subprocess": process.module()}), \
+                patch.object(scope["disks"], "entries", return_value=[]), \
+                patch.object(scope["shell_update"], "available", return_value=False), \
                 patch("sys.stdout", new_callable=io.StringIO) as output:
             self.assertEqual(dispatch(["probe"]), 0)
         self.assertTrue(process.calls)  # the questions went to the fake

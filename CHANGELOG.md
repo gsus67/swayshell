@@ -12,13 +12,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Pruebas: ya no escriben en tu perfil (#318).** Alguna prueba de Inicio llegaba a ejecutar
   `flatpak`, que crea `flatpak/repo` dentro de `XDG_DATA_HOME`, y lo hacía en el perfil real de
   quien lanzaba las pruebas; las de QML escribían además en `XDG_CACHE_HOME` y `XDG_CONFIG_HOME`.
-  Ahora las pruebas de Inicio que llegaban a ese programa lo simulan (el sondeo de capacidades
-  y la lista de retiradas ya no preguntan al `flatpak` real) e importar el paquete `tests` da a la
+  Ahora las pruebas de Inicio que llegaban a ese programa lo simulan (el sondeo de capacidades,
+  la lista de retiradas y las pruebas del panel de primeros pasos ya no preguntan al `flatpak`
+  real, y estas últimas comprueban que no deja nada) e importar el paquete `tests` da a la
   ejecución su propio `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` y `XDG_CONFIG_HOME` en un
-  directorio temporal que se borra al terminar. Eso exige importarlo: las guías ejecutan la suite con
-  `discover -s tests/unit -t .`, y `tests/unit/test_profile_isolation.py` lo comprueba, además de
-  que un programa que escribe en esos cuatro directorios, lanzado desde un perfil ajeno por las
-  funciones reales del sondeo, no lo modifica.
+  directorio temporal que se borra al terminar, también si una señal (`SIGTERM`, `SIGHUP`) detiene
+  la ejecución; solo `SIGKILL` lo deja. Eso exige importarlo: un `discover` sin `-t .` o un solo
+  módulo no lo garantizan, las guías ejecutan la suite con `discover -s tests/unit -t .`, y
+  `tests/unit/test_profile_isolation.py` lo comprueba, además de que un programa que escribe en esos
+  cuatro directorios, lanzado desde un perfil ajeno por las funciones reales del sondeo, no lo modifica.
 - **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si
   faltaba la primera vez, abría por su cuenta una terminal para instalarlo (en Fedora, desde
   un repositorio de terceros). Ahora solo se ofrece cuando lo pides: desde el instalador

@@ -496,15 +496,23 @@ class MaintenanceTests(DisksLayout):
     def test_probe_lists_disks(self):
         caps = self.helper["capabilities"]
         # No program of this machine is asked anything: not even flatpak, whose answer depends on the profile.
-        asked = []
+        asked, looked_up = [], []
+
+        def available(path):
+            looked_up.append(path)
+            return False
+
         with patch.dict(caps.__globals__, {
-            "manager": lambda: "", "distribution": lambda: "", "available": lambda _path: False,
+            "manager": lambda: "", "distribution": lambda: "", "available": available,
             "probe": lambda *args, **_kwargs: asked.append(args) or "",
             "flathub_scope": lambda: None, "package_context": lambda _installing: None,
         }), patch.object(disks, "entries", return_value=[{"name": "sda1"}]) as entries:
             self.assertEqual(caps()["disks"], [{"name": "sda1"}])
             entries.assert_called_once()
-        self.assertNotIn("/usr/bin/flatpak", [args[0] for args in asked])
+        flatpak = caps.__globals__["FLATPAK"]
+        # The probe did look for flatpak, and was told it is not there: nothing asked it anything.
+        self.assertIn(flatpak, looked_up)
+        self.assertNotIn(flatpak, [args[0] for args in asked])
 
 
 class InteractiveDiskTests(unittest.TestCase):

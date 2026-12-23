@@ -9,20 +9,34 @@ import it.
 import json
 import os
 import re
+import signal
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from tests.unit.probe_process import run_in_group
+import tests
+from tests import XDG_DIRECTORIES
+from tests.unit.probe_process import popen_in_group, read_line, run_in_group
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "shell/modules/startmenu"
-# The base directories a program writes in, each in its own subdirectory of the throwaway root.
-XDG_DIRECTORIES = (
-    ("XDG_DATA_HOME", "data"), ("XDG_STATE_HOME", "state"), ("XDG_CACHE_HOME", "cache"),
-    ("XDG_CONFIG_HOME", "config"),
-)
+
+# A run that imports the tests and waits to be stopped, with the signal handlers the caller would have.
+WAITING = """
+import os
+import signal
+import sys
+import time
+
+signal.signal(getattr(signal, sys.argv[2]), signal.SIG_DFL)
+sys.path.insert(0, sys.argv[1])
+import tests
+
+print(os.environ["XDG_DATA_HOME"], flush=True)
+time.sleep(60)
+"""
 
 # A flatpak that writes where the real one does, whatever it is asked.
 FAKE_FLATPAK = """#!/bin/sh
@@ -94,8 +108,28 @@ class ProfileIsolationTests(unittest.TestCase):
             self.assertEqual(sorted(profile.rglob("*")), sorted(profile / name for _, name in XDG_DIRECTORIES))
             self.assertFalse(root.exists())
 
+    def test_a_signal_that_stops_the_run_still_removes_the_throwaway_profile(self):
+        for name in ("SIGTERM", "SIGHUP"):
+            with self.subTest(signal=name), popen_in_group(
+                    [sys.executable, "-c", WAITING, str(ROOT), name], stdout=subprocess.PIPE,
+                    cwd=tempfile.gettempdir()) as child:
+                data = Path(read_line(child.stdout, timeout=30).decode().strip())
+                self.assertTrue(data.is_dir(), data)
+                child.send_signal(getattr(signal, name))
+                self.assertEqual(child.wait(timeout=30), 128 + getattr(signal, name))
+                self.assertFalse(data.parent.exists())
+
+    def test_only_the_process_that_made_the_profile_removes_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tests.remove_profile(directory, os.getpid() + 1)  # as a forked child that inherited the exit hook
+            self.assertTrue(Path(directory).is_dir())
+            tests.remove_profile(directory, os.getpid())
+            self.assertFalse(Path(directory).exists())
+            Path(directory).mkdir()  # for the context manager
+
     def test_the_documented_commands_import_the_tests_package(self):
-        # Without `-t .` the discovery never imports `tests`, and the run would use the profile of the caller.
+        # Without `-t .` the discovery is not guaranteed to import `tests` (a single module does not), and the
+        # run would use the profile of the caller.
         command = re.compile(r"unittest discover\b[^`\n]*")
         found = []
         guides = [ROOT / "CONTRIBUTING.md", ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md"))]

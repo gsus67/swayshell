@@ -144,23 +144,30 @@ class SessionTests(unittest.TestCase):
 
 @unittest.skipUnless(QS, "Quickshell requerido")
 class PanelTests(unittest.TestCase):
-    def probe(self, config):
+    def probe(self, config, fake_helper=True):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             session = root / "shell"
             session.mkdir()
-            for name in ("core", "ui", "modules", "icons"):
+            for name in ("core", "ui", "icons"):
                 (session / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             for name in ("i18n", "themes", "bin", "lib", "config"):
                 (root / name).symlink_to(ROOT / name, target_is_directory=True)
+            shutil.copytree(ROOT / "shell/modules", session / "modules")
+            if fake_helper:  # the real helper asks this machine's flatpak, which writes in the profile
+                # With no removable tool: the page lists the six steps, and Windows only once its launcher exists.
+                (session / "modules/startmenu/maintenance.py").write_text(STUB_PANEL_HELPER, encoding="utf-8")
             (session / "shell.qml").write_text(PROBE, encoding="utf-8")
             home = root / "home-config"
             (home / "swayshell").mkdir(parents=True)
             (home / "swayshell/config.json").write_text(json.dumps(config))
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": str(home),
-                   "XDG_STATE_HOME": str(root / "state"),
+                   "XDG_STATE_HOME": str(root / "state"), "XDG_DATA_HOME": str(root / "data"),
+                   "XDG_CACHE_HOME": str(root / "cache"),
                    "FIRST_STEPS_DISMISSED": "1" if config.get("firstSteps", {}).get("dismissed") else ""}
+            for name in ("data", "cache"):
+                (root / name).mkdir()
             env.pop("WAYLAND_DISPLAY", None)
             result = run_in_group(
                 [QS, "-p", str(session / "shell.qml"), "--no-color"],
@@ -168,6 +175,9 @@ class PanelTests(unittest.TestCase):
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
             self.assertIn("FIRST_STEPS_OK", output)
+            # The flatpak of this machine would have left its repository and cache here.
+            self.assertEqual([path.name for path in (root / "data").rglob("flatpak")], [], output)
+            self.assertEqual([path.name for path in (root / "cache").rglob("flatpak")], [], output)
             self.assertNotIn("TypeError", output)
             self.assertNotIn("ReferenceError", output)
 
@@ -285,6 +295,15 @@ with open(os.environ["GUIDE_LOG"], "a", encoding="utf-8") as log:
 found = os.environ["GUIDE_SCENARIO"] != "gone"
 print(json.dumps({"foot": True, "terminal": True, "windows_vm": found, "removals": {"windows_vm": found},
                   "thunar": os.environ["GUIDE_SCENARIO"] != "no-thunar"}))
+'''
+
+
+STUB_PANEL_HELPER = r'''
+import json
+import sys
+
+print(json.dumps({} if sys.argv[1:2] == ["web-icons"] else {"foot": True, "terminal": True, "thunar": True,
+                                                            "removals": {}}))
 '''
 
 
