@@ -442,10 +442,10 @@ def ipc_is_locked():
     return result.returncode == 0 and result.stdout.strip().lower() == "true"
 
 
-# La ventana de confirmación debe superar lo que el shell puede tardar en bloquear la primera
-# vez: plazo de la comprobación de herramientas (PROBE_TIMEOUT_MS) más la espera al compositor
-# (LOCK_VERIFY_MS), ambos en shell/core/LockAuth.js. Si fuera menor, el shell y swaylock
-# bloquearían a la vez y el compositor rechazaría uno de ellos.
+# La ventana de confirmación debe superar el plazo de la comprobación de herramientas del
+# primer bloqueo (TOOLS_TIMEOUT_MS en shell/core/LockAuth.js): pasado ese plazo es el propio
+# shell quien lanza el respaldo. Si fuera menor, `swayshellctl` y el shell lanzarían swaylock
+# a la vez durante esa espera.
 LOCK_CONFIRM_DELAY = 0.15
 LOCK_CONFIRM_ATTEMPTS = 14
 
@@ -1030,8 +1030,10 @@ def lock_session_fallback(*, ipc_attempted=False):
         raise WallpaperError("wallpaper.lock_session_missing")
     if run_command([pgrep, "-u", str(os.geteuid()), "-x", "swaylock"]):
         return
+    # The unit outlives this process: lock_exec drops the request if this process is gone.
     if not run_command(session_command(
-        f"--unit=swayshell-session-lock-{uuid4().hex}", "--property=Type=forking", "--", locker, "-f",
+        f"--unit=swayshell-session-lock-{uuid4().hex}", "--property=Type=forking", "--",
+        sys.executable, "-I", "-B", str(ROOT / "lib/swayshell/lock_exec.py"), str(os.getpid()), locker, "-f",
     )):
         raise WallpaperError("wallpaper.lock_failed")
 

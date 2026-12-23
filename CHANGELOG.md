@@ -9,15 +9,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **La pantalla de bloqueo ya no ejecuta `/usr/bin/test -x` al arrancar el shell (#320).**
-  Al iniciar la sesión, el bloqueo comprobaba por su cuenta si existían `systemd-run` y
-  `unix_chkpwd`. Ahora esa comprobación se hace solo la primera vez que se bloquea la
-  pantalla (o al recuperar un bloqueo previo tras reiniciar el shell). El bloqueo espera ese
-  resultado con un plazo de 1 segundo: si falta una herramienta (sin esperar a la otra) o
-  alguna no responde a tiempo, usa el bloqueo de reserva (`swaylock`), así que la sesión
-  nunca queda sin bloquear. `swayshellctl lock` espera ahora unos 2 segundos a que el
-  shell confirme el bloqueo (antes 0,6), para que `swaylock` y el bloqueo nativo no se
-  lancen a la vez durante ese primer bloqueo.
+- **El bloqueo de pantalla ya no sondea al arrancar (#247, #320).** El shell ejecutaba al
+  iniciarse una comprobación (`/usr/bin/test -x`) de `systemd-run` y `unix_chkpwd`; ahora la
+  hace en el primer bloqueo (la única excepción es un arranque que recupera un bloqueo
+  pendiente, porque bloquea enseguida). Ese bloqueo espera la respuesta antes de tomar la
+  sesión: si ya consta que falta una herramienta no espera a la otra, y si falta alguna o no
+  responde en 2 segundos, intenta `swaylock` (que también necesita `pgrep` y `systemd-run`)
+  y, si ese respaldo falla o no termina en 3 segundos, toma el bloqueo nativo, aunque sin
+  `systemd-run` o `unix_chkpwd` esa pantalla no puede verificar la contraseña. La sesión solo
+  queda sin bloquear si Sway rechaza también ese bloqueo nativo y el respaldo vuelve a
+  fallar. Un respaldo detenido no puede lanzar `swaylock` más tarde. `swayshellctl lock`
+  espera ahora unos 2 segundos a que el shell confirme el bloqueo (antes 0,6), para que no
+  lance `swaylock` mientras el shell todavía comprueba las herramientas.
 - **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si
   faltaba la primera vez, abría por su cuenta una terminal para instalarlo (en Fedora, desde
   un repositorio de terceros). Ahora solo se ofrece cuando lo pides: desde el instalador

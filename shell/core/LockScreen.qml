@@ -27,7 +27,8 @@ Scope {
     property bool authStarting: false
     property bool authTimedOut: false
     property bool lockPending: false
-    property bool lockAfterProbe: false
+    property bool lockAwaitingTools: false
+    property bool nativeLastResort: false
     property bool unlocking: false
     property string pendingLockMarker: ""
     readonly property alias locked: sessionLock.locked
@@ -94,11 +95,13 @@ Scope {
         checkLockRecovery();
     }
 
+    onSystemdRunCheckedChanged: continueLock()
+    onHelperCheckedChanged: continueLock()
+
     Component.onDestruction: {
         cooldownTimer.stop();
         authTimeout.stop();
         lockVerifyTimer.stop();
-        probeDeadline.stop();
         LockAuth.clear();
         stopAuthProcess();
     }
@@ -117,21 +120,15 @@ Scope {
             systemdRunProbe.command = ["/usr/bin/test", "-x", LockAuth.SYSTEMD_RUN_PATH];
             systemdRunProbe.running = true;
         }
-        if (!helperChecked && !helperProbe.running) {
-            helperPath = "";
-            helperProbeIndex = 0;
+        // Con el índice avanzado, la siguiente ruta ya está en camino.
+        if (!helperChecked && !helperProbe.running && helperProbeIndex === 0)
             startNextHelperProbe();
-        }
     }
 
     function startNextHelperProbe(): void {
-        // Tras agotarse el plazo (expireProbes) el resultado ya está fijado.
-        if (helperChecked)
-            return;
         if (helperProbeIndex >= LockAuth.UNIX_CHKPWD_PATHS.length) {
             helperPath = "";
             helperChecked = true;
-            resumeLockAfterProbe();
             return;
         }
         helperProbe.starting = true;
@@ -173,12 +170,66 @@ Scope {
         }
     }
 
-    function triggerFallbackLock(): void {
+    // lastResort: aún no se ha pedido el bloqueo nativo; se toma si el respaldo
+    // no puede actuar o no termina a tiempo. Tras un rechazo de Sway no se reintenta.
+    function triggerFallbackLock(lastResort: bool): void {
+        lockAwaitingTools = false;
         lockPending = false;
+        nativeLastResort = lastResort;
         lockVerifyTimer.stop();
         lockRejected();
-        if (!fallbackProcess.running)
+        if (fallbackProcess.abandoned)
+            fallbackProcess.retry = true;
+        else
+            startFallback();
+    }
+
+    function startFallback(): void {
+        if (!fallbackProcess.running) {
+            fallbackProcess.starting = true;
             fallbackProcess.running = true;
+        }
+    }
+
+    // Detiene un respaldo pendiente. Basta con matar este proceso: la unidad que
+    // lanza swaylock comprueba antes que quien lo pidió siga vivo (lock_exec.py).
+    function stopFallback(): void {
+        fallbackProcess.retry = false;
+        if (!fallbackProcess.running)
+            return;
+        fallbackProcess.abandoned = true;
+        if (Number(fallbackProcess.processId) > 0)
+            fallbackProcess.signal(9);
+        else
+            fallbackProcess.running = false;
+    }
+
+    // El resultado de un respaldo detenido no cuenta; si entretanto hizo falta
+    // otro, se lanza al salir este.
+    function fallbackEnded(failure: string): void {
+        if (!fallbackProcess.abandoned) {
+            finishFallback(failure);
+            return;
+        }
+        fallbackProcess.abandoned = false;
+        if (fallbackProcess.retry) {
+            fallbackProcess.retry = false;
+            Qt.callLater(lockScreen.startFallback);
+        }
+    }
+
+    function finishFallback(failure: string): void {
+        const lastResort = nativeLastResort;
+        nativeLastResort = false;
+        // Ya bloqueada por otro intento: el fallo del respaldo no deja nada pendiente.
+        if (!failure || sessionLock.locked)
+            return;
+        if (!lastResort) {
+            fallbackFailed(failure);
+            return;
+        }
+        lockRequested();
+        takeNativeLock();
     }
 
     function isLocked(): bool {
@@ -194,60 +245,41 @@ Scope {
             refocusRequested();
             return;
         }
-        if (lockStep() === "wait") {
-            // Las herramientas de autenticación se comprueban solo al bloquear la primera vez
-            // (nunca al arrancar). El plazo garantiza que el bloqueo nunca queda sin hacer.
-            lockAfterProbe = true;
+        lockPending = true;
+        lockAwaitingTools = true;
+        if (!systemdRunChecked || !helperChecked)
             probeAuthTools();
-            if (!probeDeadline.running)
-                probeDeadline.restart();
+        continueLock();
+    }
+
+    // Sin las herramientas de autenticación el bloqueo nativo no se podría
+    // deshacer: la primera vez espera a comprobarlas antes de bloquear, con un
+    // plazo tras el que recurre al respaldo. Si ya consta que falta una, no
+    // espera a la otra (LockAuth.lockStep).
+    function continueLock(): void {
+        if (!lockAwaitingTools)
+            return;
+        const step = LockAuth.lockStep(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath);
+        if (step === "fallback") {
+            errorKey = "lock.auth_unavailable";
+            triggerFallbackLock(true);
             return;
         }
-        performLock();
+        if (step === "lock") {
+            stopFallback();
+            takeNativeLock();
+        }
     }
 
-    function lockStep(): string {
-        return LockAuth.lockStep(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath);
-    }
-
-    function resumeLockAfterProbe(): void {
-        if (lockAfterProbe && lockStep() !== "wait")
-            performLock();
-    }
-
-    // Se agotó el plazo de la comprobación: lo que no respondió cuenta como ausente y se
-    // usa el bloqueo de reserva (swaylock) en vez de quedarse sin bloquear.
-    function expireProbes(): void {
-        if (!lockAfterProbe)
-            return;
-        const settled = LockAuth.settleProbes(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath);
-        systemdRunProbe.starting = false;
-        helperProbe.starting = false;
-        systemdRunAvailable = settled.systemdRunAvailable;
-        systemdRunChecked = settled.systemdRunChecked;
-        helperPath = settled.helperPath;
-        helperChecked = settled.helperChecked;
-        if (systemdRunProbe.running)
-            systemdRunProbe.running = false;
-        if (helperProbe.running)
-            helperProbe.running = false;
-        performLock();
-    }
-
-    function performLock(): void {
-        lockAfterProbe = false;
-        probeDeadline.stop();
+    function takeNativeLock(): void {
+        lockAwaitingTools = false;
+        nativeLastResort = false;
         if (sessionLock.locked)
             return;
-        // Solo se abre la sesión nativa con las dos herramientas comprobadas y presentes.
-        if (lockStep() !== "lock") {
-            errorKey = "lock.auth_unavailable";
-            triggerFallbackLock();
-            return;
-        }
         const screens = Quickshell.screens;
         activeScreenName = focusedOutput || (screens.length > 0 ? screens[0].name : "");
-        errorKey = "";
+        errorKey = LockAuth.authToolsMissing(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath)
+            ? "lock.auth_unavailable" : "";
         authenticating = false;
         coolingDown = false;
         cooldownTimer.stop();
@@ -307,8 +339,11 @@ Scope {
             clearInputsRequested();
             return;
         }
-        // La sesión solo se abre con las herramientas ya comprobadas (performLock): sin ellas no hay orden.
-        const command = systemdRunAvailable ? LockAuth.buildCommand(helperPath, currentUsername) : null;
+        // Tras el último recurso puede seguir sin responder una comprobación: se prueba
+        // la ruta pendiente, para que la sesión se pueda desbloquear.
+        const effectiveHelper = helperPath || (!helperChecked ? LockAuth.UNIX_CHKPWD_PATHS[helperProbeIndex] : "");
+        const runnerReady = systemdRunAvailable || !systemdRunChecked;
+        const command = runnerReady ? LockAuth.buildCommand(effectiveHelper, currentUsername) : null;
         if (!command) {
             failAuthStart();
             return;
@@ -357,12 +392,25 @@ Scope {
         }
     }
 
+    // Repetir el bloqueo durante la espera no alarga el plazo.
     Timer {
-        id: probeDeadline
+        interval: LockAuth.TOOLS_TIMEOUT_MS
+        running: lockScreen.lockAwaitingTools
+        onTriggered: {
+            lockScreen.errorKey = "lock.auth_unavailable";
+            lockScreen.triggerFallbackLock(true);
+        }
+    }
 
-        interval: LockAuth.PROBE_TIMEOUT_MS
-        repeat: false
-        onTriggered: lockScreen.expireProbes()
+    // Un respaldo que no termina no deja la sesión abierta.
+    Timer {
+        interval: LockAuth.FALLBACK_TIMEOUT_MS
+        running: lockScreen.nativeLastResort
+        onTriggered: {
+            lockScreen.stopFallback();
+            lockScreen.lockRequested();
+            lockScreen.takeNativeLock();
+        }
     }
 
     Timer {
@@ -379,7 +427,7 @@ Scope {
                 return;
             }
             if (!sessionLock.secure)
-                lockScreen.triggerFallbackLock();
+                lockScreen.triggerFallbackLock(false);
         }
     }
 
@@ -394,14 +442,12 @@ Scope {
                 starting = false;
                 lockScreen.systemdRunAvailable = false;
                 lockScreen.systemdRunChecked = true;
-                lockScreen.resumeLockAfterProbe();
             }
         }
         onExited: (code, status) => {
             starting = false;
             lockScreen.systemdRunAvailable = status === 0 && code === 0;
             lockScreen.systemdRunChecked = true;
-            lockScreen.resumeLockAfterProbe();
         }
     }
 
@@ -416,7 +462,6 @@ Scope {
                 starting = false;
                 lockScreen.helperPath = "";
                 lockScreen.helperChecked = true;
-                lockScreen.resumeLockAfterProbe();
             }
         }
         onExited: (code, status) => {
@@ -424,7 +469,6 @@ Scope {
             if (status === 0 && code === 0) {
                 lockScreen.helperPath = LockAuth.UNIX_CHKPWD_PATHS[lockScreen.helperProbeIndex];
                 lockScreen.helperChecked = true;
-                lockScreen.resumeLockAfterProbe();
                 return;
             }
             lockScreen.helperProbeIndex++;
@@ -484,21 +528,34 @@ Scope {
     Process {
         id: fallbackProcess
 
-        command: ["/usr/bin/python3", "-B", lockScreen.helper, "session", "lock-fallback"]
+        property bool starting: false
+        property bool abandoned: false
+        property bool retry: false
+
+        // Sin "session": no escribe nada protegido y este es el proceso que se detiene.
+        command: ["/usr/bin/python3", "-B", lockScreen.helper, "lock-fallback"]
         stdinEnabled: false
         stdout: StdioCollector { id: fallbackOutput }
+        onStarted: starting = false
+        onRunningChanged: {
+            if (!running && starting) {
+                starting = false;
+                lockScreen.fallbackEnded("wallpaper.lock_failed");
+            }
+        }
         onExited: (code, status) => {
+            starting = false;
             if (code !== 0 || status !== 0) {
-                lockScreen.fallbackFailed("wallpaper.lock_failed");
+                lockScreen.fallbackEnded("wallpaper.lock_failed");
                 return;
             }
+            let failure = "wallpaper.lock_failed";
             try {
                 const parsed = JSON.parse(fallbackOutput.text);
-                if (parsed && parsed.message)
-                    lockScreen.fallbackFailed(parsed.message);
+                failure = parsed?.message ?? "";
             } catch (error) {
-                lockScreen.fallbackFailed("wallpaper.lock_failed");
             }
+            lockScreen.fallbackEnded(failure);
         }
     }
 
@@ -597,7 +654,7 @@ Scope {
                 lockScreen.clearInputsRequested();
                 lockScreen.stopAuthProcess();
                 if (rejected)
-                    lockScreen.triggerFallbackLock();
+                    lockScreen.triggerFallbackLock(false);
             }
         }
 

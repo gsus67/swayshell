@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -18,7 +19,13 @@ from swayshell import wallpapers as bg
 from swayshell.config import ConfigError, configured_lock_backend, validate_config
 from shell.modules.startmenu import wallpapers as wallpaper_cli
 sys.path.insert(0, str(ROOT))
-from tests.unit.probe_process import run_in_group
+from tests.unit.probe_process import popen_in_group, run_in_group
+
+
+def locker_call():
+    """What the locker's unit runs: the guard that checks the requester, then swaylock."""
+    return ["--", sys.executable, "-I", "-B", str(ROOT / "lib/swayshell/lock_exec.py"),
+            str(os.getpid()), "/usr/bin/swaylock", "-f"]
 
 
 class LockIntegrationTests(unittest.TestCase):
@@ -64,7 +71,7 @@ class LockIntegrationTests(unittest.TestCase):
         probe, launch = [call.args[0] for call in run.call_args_list]
         self.assertEqual(probe, ["/usr/bin/pgrep", "-u", str(os.geteuid()), "-x", "swaylock"])
         self.assertEqual(launch[0], "/usr/bin/systemd-run")
-        self.assertEqual(launch[-3:], ["--", "/usr/bin/swaylock", "-f"])
+        self.assertEqual(launch[-len(locker_call()):], locker_call())
 
     @patch("swayshell.wallpapers.confirm_shell_locked", return_value=True)
     @patch("swayshell.wallpapers.run_command", return_value=True)
@@ -114,7 +121,7 @@ class LockIntegrationTests(unittest.TestCase):
         self.assertEqual(ipc_call[-3:], ["call", "swayshell", "lock"])
         self.assertEqual(pgrep_call, ["/usr/bin/pgrep", "-u", str(os.geteuid()), "-x", "swaylock"])
         self.assertEqual(fallback_call[0], "/usr/bin/systemd-run")
-        self.assertEqual(fallback_call[-3:], ["--", "/usr/bin/swaylock", "-f"])
+        self.assertEqual(fallback_call[-len(locker_call()):], locker_call())
 
     @patch("swayshell.wallpapers.confirm_shell_locked", return_value=False)
     @patch("swayshell.wallpapers.run_command", return_value=True)
@@ -178,7 +185,7 @@ class LockIntegrationTests(unittest.TestCase):
         self.assertEqual(pgrep_call, ["/usr/bin/pgrep", "-u", str(os.geteuid()), "-x", "swaylock"])
         self.assertEqual(fallback_call[0], "/usr/bin/systemd-run")
         self.assertIn("--setenv=XDG_RUNTIME_DIR=/run/user/1000", fallback_call)
-        self.assertEqual(fallback_call[-3:], ["--", "/usr/bin/swaylock", "-f"])
+        self.assertEqual(fallback_call[-len(locker_call()):], locker_call())
 
     @patch("swayshell.wallpapers.run_command", return_value=False)
     @patch("swayshell.wallpapers.executable", side_effect=lambda name: "/usr/bin/quickshell" if name == "quickshell" else None)
@@ -357,68 +364,53 @@ class LockIntegrationTests(unittest.TestCase):
         self.assertIn(outside[0], range(source.index(lock_body), source.index(lock_body) + len(lock_body)))
 
     def test_lock_screen_first_lock_waits_but_is_bounded_and_never_left_unlocked(self):
-        # #320: esperar a la comprobación no puede dejar la sesión sin bloquear. Cada
-        # resultado reanuda el bloqueo y, si alguno no llega, un plazo cierra la espera.
+        # #320/#247: esperar a la comprobación no puede dejar la sesión sin bloquear. Cada
+        # resultado reanuda el bloqueo y, si alguno no llega, un plazo recurre al respaldo.
         source = (ROOT / "shell/core/LockScreen.qml").read_text(encoding="utf-8")
         lock_body = self._qml_function(source, "lock(): void")
-        self.assertIn('lockStep() === "wait"', lock_body)
-        wait = lock_body[lock_body.index('lockStep() === "wait"'):]
-        self.assertLess(wait.index("lockAfterProbe = true;"), wait.index("probeAuthTools();"))
-        self.assertLess(wait.index("probeAuthTools();"), wait.index("probeDeadline.restart();"))
-        self.assertLess(wait.index("probeDeadline.restart();"), wait.index("return;"))
-        # Si ya consta que falta una herramienta no se espera a la otra: lock() sigue a performLock().
-        self.assertTrue(lock_body.rstrip().endswith("performLock();"))
-        # Plazo: el temporizador usa la constante y al vencer fija el resultado y bloquea.
-        deadline = re.search(r"id:\s*probeDeadline\b(.*?)\n    \}", source, re.S)
+        self.assertLess(lock_body.index("lockAwaitingTools = true;"), lock_body.index("probeAuthTools();"))
+        self.assertLess(lock_body.index("probeAuthTools();"), lock_body.index("continueLock();"))
+        # Todo punto que da por comprobada una herramienta reanuda el bloqueo (por la señal).
+        self.assertIn("onSystemdRunCheckedChanged: continueLock()", source)
+        self.assertIn("onHelperCheckedChanged: continueLock()", source)
+        # Si ya consta que falta una herramienta no se espera a la otra: decide LockAuth.lockStep.
+        step = self._qml_function(source, "continueLock(): void")
+        self.assertIn("LockAuth.lockStep(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath)", step)
+        self.assertLess(step.index('step === "fallback"'), step.index('step === "lock"'))
+        self.assertIn("triggerFallbackLock(true);", step)
+        self.assertLess(step.index("stopFallback();"), step.index("takeNativeLock();"))
+        # Plazos: el temporizador usa la constante y al vencer recurre al respaldo.
+        deadline = re.search(r"interval: LockAuth\.TOOLS_TIMEOUT_MS(.*?)\n    \}", source, re.S)
         self.assertIsNotNone(deadline)
-        self.assertIn("interval: LockAuth.PROBE_TIMEOUT_MS", deadline.group(1))
-        self.assertIn("lockScreen.expireProbes()", deadline.group(1))
-        expire = self._qml_function(source, "expireProbes(): void")
-        self.assertIn("LockAuth.settleProbes(", expire)
-        for assigned in ("systemdRunChecked", "systemdRunAvailable", "helperChecked", "helperPath"):
-            self.assertRegex(expire, rf"\b{assigned} = settled\.{assigned};")
-        self.assertTrue(expire.rstrip().endswith("performLock();"))
-        # Todo punto que da por comprobada una herramienta reanuda el bloqueo.
-        for match in re.finditer(r"\b(?:systemdRunChecked|helperChecked) = true;", source):
-            self.assertIn("resumeLockAfterProbe();", source[match.end():match.end() + 80], match.group(0))
-        resume = self._qml_function(source, "resumeLockAfterProbe(): void")
-        self.assertIn('lockStep() !== "wait"', resume)
-        # La cadena de comprobación del ayudante no sigue tras fijarse el resultado por plazo.
-        nxt = self._qml_function(source, "startNextHelperProbe(): void")
-        self.assertLess(nxt.index("if (helperChecked)"), nxt.index("helperProbeIndex >="))
-        # El plazo y la espera al compositor salen de las mismas constantes que usa `swayshellctl`.
+        self.assertIn("running: lockScreen.lockAwaitingTools", deadline.group(1))
+        self.assertIn("lockScreen.triggerFallbackLock(true);", deadline.group(1))
+        # La espera al compositor sale de la misma constante que usa `swayshellctl`.
         self.assertIn("interval: LockAuth.LOCK_VERIFY_MS", source)
 
-    def test_lock_screen_perform_lock_fails_closed_before_opening_the_session(self):
+    def test_lock_screen_native_lock_is_the_only_way_to_open_the_session(self):
         source = (ROOT / "shell/core/LockScreen.qml").read_text(encoding="utf-8")
-        perform = self._qml_function(source, "performLock(): void")
-        # Sale de la espera y, si no hay herramientas comprobadas y presentes, usa swaylock.
-        self.assertLess(perform.index("lockAfterProbe = false;"), perform.index("sessionLock.locked = true;"))
-        self.assertLess(perform.index("probeDeadline.stop();"), perform.index("sessionLock.locked = true;"))
-        guard = re.search(r'if \(lockStep\(\) !== "lock"\) \{(.*?)\n        \}', perform, re.S)
-        self.assertIsNotNone(guard)
-        self.assertIn("triggerFallbackLock();", guard.group(1))
-        self.assertIn("return;", guard.group(1))
-        self.assertLess(guard.start(), perform.index("sessionLock.locked = true;"))
-        # El bloqueo nativo es la única vía que abre la sesión y solo se alcanza desde aquí.
+        # El bloqueo nativo es la única vía que abre la sesión y solo se alcanza desde
+        # continueLock (con las dos herramientas presentes) o desde el último recurso.
         self.assertEqual(source.count("sessionLock.locked = true;"), 1)
-        # authenticate() ya no improvisa herramientas sin comprobar: nunca se llega a él sin ellas.
+        take = self._qml_function(source, "takeNativeLock(): void")
+        self.assertIn("sessionLock.locked = true;", take)
+        self.assertEqual(len(re.findall(r"\btakeNativeLock\(\);", source)), 3)
+        # Sin herramientas comprobadas, tras el último recurso, authenticate() prueba la ruta
+        # pendiente aprobada para que la sesión se pueda desbloquear; nunca otra.
         authenticate = self._qml_function(source, "authenticate(secret: string): void")
-        self.assertNotIn("Checked", authenticate)
-        self.assertIn("systemdRunAvailable ? LockAuth.buildCommand(helperPath, currentUsername) : null", authenticate)
-        self.assertNotIn("UNIX_CHKPWD_PATHS", authenticate)
+        self.assertIn("LockAuth.UNIX_CHKPWD_PATHS[helperProbeIndex]", authenticate)
+        self.assertIn("LockAuth.buildCommand(effectiveHelper, currentUsername)", authenticate)
 
-    def test_lock_confirmation_window_outlasts_probe_deadline_and_compositor_wait(self):
-        # La confirmación de `swayshellctl lock` debe esperar más que el peor primer bloqueo
-        # del shell; si no, swaylock y el bloqueo nativo se lanzarían a la vez.
+    def test_lock_confirmation_window_outlasts_the_tools_deadline(self):
+        # La confirmación de `swayshellctl lock` debe esperar más que el plazo de la
+        # comprobación del primer bloqueo; pasado ese plazo el respaldo lo lanza el shell.
         auth = (ROOT / "shell/core/LockAuth.js").read_text(encoding="utf-8")
-        probe = int(re.search(r"PROBE_TIMEOUT_MS = (\d+);", auth).group(1))
-        verify = int(re.search(r"LOCK_VERIFY_MS = (\d+);", auth).group(1))
+        tools = int(re.search(r"TOOLS_TIMEOUT_MS = (\d+);", auth).group(1))
         with patch("swayshell.wallpapers.time.sleep") as sleep, \
                 patch("swayshell.wallpapers.ipc_is_locked", return_value=False):
             self.assertFalse(bg.confirm_shell_locked())
         waited_ms = sum(call.args[0] for call in sleep.call_args_list) * 1000
-        self.assertGreater(waited_ms, probe + verify)
+        self.assertGreater(waited_ms, tools)
         with patch("swayshell.wallpapers.time.sleep"), \
                 patch("swayshell.wallpapers.ipc_is_locked", side_effect=[False] * 9 + [True]) as check:
             self.assertTrue(bg.confirm_shell_locked())
@@ -458,7 +450,7 @@ class LockIntegrationTests(unittest.TestCase):
         )
         self.assertRegex(
             lock_screen,
-            r"id:\s*lockVerifyTimer[\s\S]*?if\s*\(sessionLock\.locked\)[\s\S]*?return;[\s\S]*?triggerFallbackLock\(\);",
+            r"id:\s*lockVerifyTimer[\s\S]*?if\s*\(sessionLock\.locked\)[\s\S]*?return;[\s\S]*?triggerFallbackLock\(false\);",
         )
         self.assertRegex(
             lock_screen,
@@ -466,13 +458,12 @@ class LockIntegrationTests(unittest.TestCase):
         )
         self.assertIn("if (!probedUsername && !userProbe.running)", lock_screen)
         # La decisión sobre las herramientas vive en LockAuth.lockStep (que usa authToolsMissing)
-        # y performLock() la consulta antes de abrir la sesión nativa.
-        self.assertIn("return LockAuth.lockStep(", self._qml_function(lock_screen, "lockStep(): string"))
+        # y continueLock() la consulta antes de abrir la sesión nativa.
         self.assertRegex(lock_auth, r"function lockStep\([^)]*\)\s*\{\s*if \(authToolsMissing\(")
-        perform_lock = self._qml_function(lock_screen, "performLock(): void")
+        continue_lock = self._qml_function(lock_screen, "continueLock(): void")
         self.assertLess(
-            perform_lock.index('lockStep() !== "lock"'),
-            perform_lock.index("sessionLock.locked = true;"),
+            continue_lock.index("LockAuth.lockStep("),
+            continue_lock.index("takeNativeLock();"),
         )
         self.assertIn("LockAuth.buildCommand", lock_screen)
         self.assertIn("LockAuth.takePayload", lock_screen)
@@ -486,6 +477,8 @@ class LockIntegrationTests(unittest.TestCase):
         self.assertIn('"/usr/bin/unix_chkpwd"', lock_auth)
         self.assertIn('"/usr/sbin/unix_chkpwd"', lock_auth)
         self.assertIn("RETRY_DELAY_MS = 2000", lock_auth)
+        self.assertIn("TOOLS_TIMEOUT_MS = 2000", lock_auth)
+        self.assertIn("FALLBACK_TIMEOUT_MS = 3000", lock_auth)
         self.assertIn(r"/^[a-z_][a-z0-9_-]*\$?$/", lock_auth)
         for token in ('"--user"', '"--pipe"', '"--quiet"', '"--collect"', '"--wait"', '"nonull"'):
             self.assertIn(token, lock_auth)
@@ -784,19 +777,7 @@ ShellRoot {
                 "        if (!check(LockAuth.lockStep(false, false, true, '') === 'fallback', 'known missing helper falls back without waiting for the runner probe')) return;\n"
                 "        if (!check(LockAuth.lockStep(true, true, true, '/tmp/unix_chkpwd') === 'fallback', 'invalid helper path falls back')) return;\n"
                 "        if (!check(LockAuth.lockStep(true, true, true, good) === 'lock', 'both tools present may open the native lock')) return;\n"
-                "        const lateRunner = LockAuth.settleProbes(false, false, true, good);\n"
-                "        if (!check(lateRunner.systemdRunChecked && !lateRunner.systemdRunAvailable && lateRunner.helperPath === good, 'unanswered runner probe becomes unavailable')) return;\n"
-                "        if (!check(LockAuth.lockStep(lateRunner.systemdRunChecked, lateRunner.systemdRunAvailable, lateRunner.helperChecked, lateRunner.helperPath) === 'fallback', 'deadline with a silent runner probe falls back')) return;\n"
-                "        const lateHelper = LockAuth.settleProbes(true, true, false, '');\n"
-                "        if (!check(lateHelper.helperChecked && lateHelper.helperPath === '' && lateHelper.systemdRunAvailable, 'unanswered helper probe becomes unavailable')) return;\n"
-                "        if (!check(LockAuth.lockStep(lateHelper.systemdRunChecked, lateHelper.systemdRunAvailable, lateHelper.helperChecked, lateHelper.helperPath) === 'fallback', 'deadline with a silent helper probe falls back')) return;\n"
-                "        const lateBoth = LockAuth.settleProbes(false, false, false, '');\n"
-                "        if (!check(LockAuth.lockStep(lateBoth.systemdRunChecked, lateBoth.systemdRunAvailable, lateBoth.helperChecked, lateBoth.helperPath) === 'fallback', 'deadline with no probe answered falls back')) return;\n"
-                "        const answered = LockAuth.settleProbes(true, true, true, good);\n"
-                "        if (!check(LockAuth.lockStep(answered.systemdRunChecked, answered.systemdRunAvailable, answered.helperChecked, answered.helperPath) === 'lock', 'the deadline never discards a probe that already answered')) return;\n"
-                "        const forged = LockAuth.settleProbes(true, true, true, '/tmp/unix_chkpwd');\n"
-                "        if (!check(forged.helperPath === '' && LockAuth.lockStep(forged.systemdRunChecked, forged.systemdRunAvailable, forged.helperChecked, forged.helperPath) === 'fallback', 'settling never keeps an unapproved helper path')) return;\n"
-                "        if (!check(LockAuth.PROBE_TIMEOUT_MS > 0 && LockAuth.PROBE_TIMEOUT_MS <= 2000 && LockAuth.LOCK_VERIFY_MS > 0, 'probe deadline must be short and bounded')) return;\n"
+                "        if (!check(LockAuth.TOOLS_TIMEOUT_MS > 0 && LockAuth.TOOLS_TIMEOUT_MS <= 2000 && LockAuth.FALLBACK_TIMEOUT_MS > 0 && LockAuth.LOCK_VERIFY_MS > 0, 'lock deadlines must be short and bounded')) return;\n"
                 "        LockAuth.begin('secret-once');\n"
                 "        const once = LockAuth.takePayload();\n"
                 "        if (!check(once === 'secret-once\\0' && once.length === 12 && once.charCodeAt(11) === 0, 'payload must end with NUL')) return;\n"
@@ -843,6 +824,458 @@ ShellRoot {
             self.assertEqual(bad_data["stdin_hex"], b"wrong-pass\x00".hex())
             self.assertFalse(bad_data["env_has_secret"])
             self.assertFalse(any("wrong-pass" in arg for arg in bad_data["argv"]))
+
+
+FAKE_PROCESS_QML = """
+import QtQuick
+
+QtObject {
+    id: process
+
+    property bool running: false
+    property var command: []
+    property bool stdinEnabled: false
+    property var processId: 0
+    property QtObject stdout
+
+    onCommandChanged: if (running) Spawned.relaunched++
+
+    signal started()
+    signal exited(int code, int status)
+
+    onRunningChanged: if (running) Spawned.add(process, command)
+
+    function write(data) {}
+
+    // Como en un proceso real, la salida llega después: la simula finish().
+    function signal(number) { Spawned.signals.push(number); }
+
+    function finish(code) {
+        started();
+        running = false;
+        exited(code, 0);
+    }
+}
+"""
+
+FAKE_SPAWNED_QML = """
+pragma Singleton
+import QtQuick
+import Quickshell
+
+Singleton {
+    property var list: []
+    property var signals: []
+    property int relaunched: 0
+    property QtObject sessionLock
+    function add(process, command) { list.push({process: process, command: command.join(" ")}); }
+}
+"""
+
+FAKE_COLLECTOR_QML = """
+import QtQuick
+
+QtObject {
+    property string text: ""
+}
+"""
+
+FAKE_SESSION_LOCK_QML = """
+import QtQuick
+
+QtObject {
+    id: fake
+
+    property bool locked: false
+    property bool secure: false
+
+    Component.onCompleted: Spawned.sessionLock = fake
+}
+"""
+
+LOCK_TOOLS_PROBE_QML = """
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    property var screen: null
+    property var steps: []
+    property int rejected: 0
+    property int failed: 0
+
+    Component {
+        id: factory
+        LockScreen {
+            onLockRejected: root.rejected++
+            onFallbackFailed: root.failed++
+        }
+    }
+
+    function matching(part) { return Spawned.list.filter(entry => entry.command.indexOf(part) !== -1); }
+    function probes() { return matching("/usr/bin/test "); }
+    function fallbacks() { return matching("lock-fallback").length; }
+    function last(part) { const found = matching(part); return found[found.length - 1].process; }
+    function check(condition, message) {
+        if (condition)
+            return true;
+        console.error("LOCKPROBE_FAILED:", message);
+        Qt.exit(1);
+        return false;
+    }
+    function fresh() {
+        if (screen)
+            screen.destroy();
+        Spawned.list.length = 0;
+        Spawned.signals.length = 0;
+        Spawned.relaunched = 0;
+        rejected = 0;
+        failed = 0;
+        screen = factory.createObject(root);
+    }
+    function fallbackAnswers(message) {
+        const process = last("lock-fallback");
+        process.stdout.text = JSON.stringify({message: message});
+        process.finish(0);
+    }
+    function hangFallback() {
+        const process = last("lock-fallback");
+        process.started();
+        process.processId = 4242;
+    }
+    function stopped() { return Spawned.signals.join() === "9"; }
+    function pause(milliseconds) { stepper.interval = milliseconds; }
+    function recover(state) {
+        const process = last("lock-state check");
+        process.stdout.text = state;
+        process.finish(0);
+    }
+
+    Component.onCompleted: {
+        steps = [
+            // Arrancar no ejecuta ninguna comprobación.
+            () => { fresh(); },
+            () => check(probes().length === 0, "tools probed at startup"),
+            // El primer bloqueo comprueba antes de bloquear; repetirlo no sondea de nuevo.
+            () => { screen.lock(); screen.lock(); },
+            () => check(probes().length === 2, "each tool must be probed once")
+                && check(!screen.isLocked() && screen.lockPending, "locked before the tools were checked"),
+            () => { last("systemd-run").finish(0); },
+            () => check(!screen.isLocked(), "locked with the helper still unchecked"),
+            () => { last("unix_chkpwd").finish(0); },
+            () => check(screen.isLocked(), "present tools must lock")
+                && check(rejected === 0 && fallbacks() === 0, "unexpected fallback"),
+            // Sin unix_chkpwd no se bloquea de entrada: se recurre una sola vez al respaldo.
+            () => { fresh(); },
+            () => { screen.lock(); screen.lock(); },
+            // Un lock() entre las dos rutas del ayudante no reinicia el sondeo.
+            () => { last("systemd-run").finish(0); last("unix_chkpwd").finish(1); screen.lock(); },
+            () => check(matching("/usr/bin/unix_chkpwd").length === 1
+                    && matching("/usr/sbin/unix_chkpwd").length === 1, "helper probe restarted")
+                && check(Spawned.relaunched === 0, "running helper probe relaunched"),
+            () => { last("unix_chkpwd").finish(1); },
+            () => check(!screen.isLocked() && !screen.lockPending, "locked without unix_chkpwd")
+                && check(rejected === 1 && fallbacks() === 1, "missing helper must fall back once"),
+            // Ya comprobado: el siguiente intento recurre al respaldo sin volver a sondear.
+            () => { fallbackAnswers(""); Spawned.list.length = 0; screen.lock(); },
+            () => check(!screen.isLocked() && probes().length === 0, "known missing tools probed again")
+                && check(fallbacks() === 1, "known missing tools must fall back"),
+            // Sin systemd-run no se espera al ayudante, y su respuesta tardía no bloquea.
+            () => { fresh(); },
+            () => { screen.lock(); },
+            () => { last("systemd-run").finish(1); },
+            () => check(rejected === 1 && fallbacks() === 1, "missing systemd-run must fall back"),
+            () => { last("unix_chkpwd").finish(0); },
+            () => check(!screen.isLocked() && !screen.lockPending, "late probe locked without systemd-run")
+                && check(rejected === 1 && fallbacks() === 1, "late probe repeated the fallback"),
+            // Una comprobación que no responde recurre al respaldo al vencer el plazo,
+            // y repetir lock() durante la espera no lo alarga.
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(0); pause(600); },
+            () => { screen.lock(); pause(700);
+                return check(screen.lockPending && fallbacks() === 0, "fallback before the deadline"); },
+            () => { pause(20);
+                return check(!screen.isLocked() && !screen.lockPending, "hung probe left the lock pending")
+                    && check(rejected === 1 && fallbacks() === 1, "hung probe must fall back once")
+                    && check(screen.errorKey === "lock.auth_unavailable", "hung probe without error"); },
+            // Con la comprobación aún colgada, otro intento vuelve a tener plazo.
+            () => { fallbackAnswers(""); screen.lock(); pause(1300); },
+            () => { pause(20);
+                return check(!screen.lockPending && fallbacks() === 2, "second wait without deadline")
+                    && check(probes().length === 2, "hung probe launched twice"); },
+            // La respuesta tardía no bloquea por sí sola, pero sirve al siguiente intento,
+            // y el plazo ya no actúa una vez bloqueado.
+            () => { last("unix_chkpwd").finish(0); },
+            () => check(!screen.isLocked() && fallbacks() === 2, "late probe locked after the deadline"),
+            () => { fallbackAnswers(""); screen.lock(); pause(1300); },
+            () => { pause(20);
+                return check(screen.isLocked(), "late answer must allow the next lock")
+                    && check(rejected === 2 && fallbacks() === 2, "deadline fired after locking"); },
+            // Si el respaldo no puede actuar, la sesión se bloquea de forma nativa.
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(0); last("unix_chkpwd").finish(1); },
+            () => { last("unix_chkpwd").finish(1); },
+            () => check(!screen.isLocked() && fallbacks() === 1, "fallback must be tried first"),
+            // Detener el respaldo solo cancela swaylock si el proceso detenido es el que
+            // lo pide: la capa "session" dejaría otro proceso vivo en su propia unidad.
+            () => check(matching("wallpapers.py lock-fallback").length === 1,
+                "stopping the fallback would not cancel its swaylock"),
+            () => { fallbackAnswers("wallpaper.lock_tools_missing"); },
+            () => check(screen.isLocked(), "failed fallback left the session unlocked")
+                && check(fallbacks() === 1 && failed === 0, "native lock reported as a failed lock")
+                && check(screen.errorKey === "lock.auth_unavailable", "native lock without a warning"),
+            // Igual si el proceso del respaldo termina con error o no llega a arrancar.
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(1); },
+            () => { last("lock-fallback").finish(1); },
+            () => check(screen.isLocked() && failed === 0, "crashed fallback left the session unlocked"),
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(1); },
+            () => { last("lock-fallback").running = false; },
+            () => check(screen.isLocked() && failed === 0, "unstarted fallback left the session unlocked"),
+            // Si Sway rechaza también ese bloqueo nativo, no se reintenta en bucle.
+            () => { Spawned.list.length = 0; Spawned.sessionLock.locked = false; },
+            () => { fallbackAnswers("wallpaper.lock_failed"); },
+            () => check(!screen.isLocked() && fallbacks() === 1, "rejected native lock retried")
+                && check(failed === 1, "rejected native lock not reported"),
+            // Con el plazo vencido y sin respaldo también se bloquea, y la contraseña se
+            // puede verificar aunque la comprobación siga sin responder.
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(0); last("unix_chkpwd").finish(1); pause(1300); },
+            () => { pause(20); fallbackAnswers("wallpaper.lock_tools_missing"); },
+            () => check(screen.isLocked(), "hung probe left the session unlocked")
+                && check(screen.errorKey === "", "tools not known to be missing reported as such"),
+            () => { screen.authenticate("secret"); },
+            () => check(matching("--pipe").length === 1, "cannot unlock after the deadline")
+                && check(matching("--pipe")[0].command.indexOf("/usr/sbin/unix_chkpwd lockprobe nonull") !== -1,
+                    "verifier must use the path still being checked"),
+            () => { matching("--pipe")[0].process.finish(0); },
+            () => check(!screen.isLocked(), "verified password did not unlock"),
+            // Un respaldo que no termina no deja la sesión abierta: al vencer su plazo se
+            // detiene y se bloquea de forma nativa. Repetir lock() no alarga el plazo.
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(1); hangFallback(); pause(600); },
+            () => { screen.lock(); pause(200);
+                return check(!screen.isLocked() && Spawned.signals.length === 0,
+                    "native lock before the fallback deadline"); },
+            () => { pause(400); },
+            () => { pause(20);
+                return check(screen.isLocked(), "hung fallback left the session unlocked")
+                    && check(stopped(), "hung fallback not stopped")
+                    && check(fallbacks() === 1 && failed === 0, "hung fallback reported or repeated")
+                    && check(screen.errorKey === "lock.auth_unavailable", "native lock without a warning"); },
+            () => { last("lock-fallback").finish(9); },
+            () => check(screen.isLocked() && fallbacks() === 1 && failed === 0,
+                "stopped fallback result was not ignored"),
+            // Si Sway rechaza el bloqueo mientras el respaldo detenido aún no ha salido,
+            // se relanza al salir. Ese intento es el único que queda: no tiene plazo.
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(1); hangFallback(); pause(1100); },
+            () => { pause(20); Spawned.sessionLock.locked = false;
+                return check(stopped(), "hung fallback not stopped")
+                    && check(fallbacks() === 1, "fallback relaunched before the stopped one left"); },
+            () => { last("lock-fallback").finish(9); },
+            () => check(fallbacks() === 2 && failed === 0, "rejected native lock lost the fallback"),
+            () => { hangFallback(); pause(1100); },
+            () => { pause(20);
+                return check(!screen.isLocked() && stopped() && fallbacks() === 2,
+                    "fallback after a rejected lock must not have a deadline"); },
+            () => { fallbackAnswers("wallpaper.lock_failed"); },
+            () => check(failed === 1, "failed retry not reported"),
+            // Un bloqueo nativo por otra vía detiene el respaldo pendiente: no debe
+            // lanzar swaylock después de desbloquear.
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(0); pause(1100); },
+            () => { pause(20); hangFallback(); last("unix_chkpwd").finish(0); screen.lock();
+                return check(screen.isLocked(), "late answer must allow the next lock")
+                    && check(stopped(), "pending fallback survived the native lock"); },
+            // Única excepción al arranque sin sondeos: recuperar un bloqueo pendiente.
+            () => { fresh(); },
+            () => { recover('{"locked": false}'); },
+            () => check(probes().length === 0 && !screen.lockPending, "probed without a pending lock"),
+            () => { fresh(); },
+            () => { recover('{"locked": true}'); },
+            () => check(probes().length === 2, "recovery must probe the tools")
+                && check(!screen.isLocked() && screen.lockPending, "recovery locked before the tools were checked"),
+            () => { last("systemd-run").finish(0); last("unix_chkpwd").finish(0); },
+            () => check(screen.isLocked() && fallbacks() === 0, "pending lock not recovered"),
+            () => { console.log("LOCKPROBE_QML_OK"); Qt.quit(); },
+        ];
+        stepper.start();
+    }
+
+    Timer {
+        id: stepper
+        interval: 20
+        repeat: true
+        onTriggered: {
+            const step = root.steps.shift();
+            if (!step || step() === false)
+                stop();
+        }
+    }
+}
+"""
+
+
+# Como el gestor de usuario: la unidad no depende de quien la pide, así que sigue adelante
+# aunque ese proceso muera; aquí no arranca su orden hasta que la prueba quiere. Se queda en
+# el grupo de procesos de la prueba, que lo termina entero al acabar o vencer un plazo.
+FAKE_SYSTEMD_RUN = """
+import os, subprocess, sys, time
+from pathlib import Path
+
+state = Path(os.environ["LOCKTEST_STATE"])
+if sys.argv[1] == "--unit-body":
+    (state / "queued").touch()
+    deadline = time.monotonic() + 30
+    while not (state / "start").exists():
+        if not state.exists() or time.monotonic() > deadline:
+            sys.exit(1)
+        time.sleep(0.01)
+    code = subprocess.run(sys.argv[2:], check=False, timeout=10).returncode
+    (state / "done.tmp").write_text(str(code))
+    (state / "done.tmp").rename(state / "done")
+    sys.exit(code)
+command = sys.argv[sys.argv.index("--") + 1:]
+sys.exit(subprocess.run([sys.executable, __file__, "--unit-body", *command],
+                        check=False, timeout=45).returncode)
+"""
+
+FAKE_SWAYLOCK = """
+import os
+from pathlib import Path
+
+(Path(os.environ["LOCKTEST_STATE"]) / "locked").touch()
+"""
+
+
+class CancelledFallbackTests(unittest.TestCase):
+    """The real helper, the real locker unit command and a real SIGKILL, as the shell sends it."""
+
+    def wait_for(self, path, timeout):
+        deadline = time.monotonic() + timeout
+        while not path.exists():
+            self.assertLess(time.monotonic(), deadline, f"{path.name} never appeared")
+            time.sleep(0.01)
+
+    def run_fallback(self, end_requester):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            programs = state / "bin"
+            programs.mkdir()
+            for name, body in (("systemd-run", FAKE_SYSTEMD_RUN), ("swaylock", FAKE_SWAYLOCK),
+                               ("pgrep", "raise SystemExit(1)")):
+                program = programs / name
+                program.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+                program.chmod(0o700)
+            env = {
+                "PATH": str(programs), "LOCKTEST_STATE": directory, "XDG_RUNTIME_DIR": directory,
+                "WAYLAND_DISPLAY": "locktest-none", "SWAYSOCK": str(state / "none.sock"),
+            }
+            helper = ROOT / "shell/modules/startmenu/wallpapers.py"
+            command = [sys.executable, "-B", str(helper), "lock-fallback"]
+            with popen_in_group(command, env=env, stdout=subprocess.PIPE, text=True) as requester:
+                self.wait_for(state / "queued", timeout=10)
+                end_requester(requester)
+                (state / "start").touch()
+                self.wait_for(state / "done", timeout=10)
+                output = requester.communicate(timeout=10)[0]
+            return (state / "locked").exists(), (state / "done").read_text(), output
+
+    def test_locker_runs_while_the_requester_waits(self):
+        locked, code, output = self.run_fallback(lambda requester: None)
+        self.assertTrue(locked)
+        self.assertEqual(code, "0")
+        self.assertEqual(json.loads(output), {"message": ""})
+
+    def test_locker_never_starts_once_the_requester_was_killed(self):
+        def kill_unreaped(requester):
+            # La shell aún no ha recogido el proceso: queda como zombi.
+            requester.kill()
+            deadline = time.monotonic() + 10
+            while not os.waitid(os.P_PID, requester.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG):
+                self.assertLess(time.monotonic(), deadline, "the requester survived SIGKILL")
+                time.sleep(0.01)
+
+        def kill_reaped(requester):
+            requester.kill()
+            requester.wait(timeout=10)
+
+        for end_requester in (kill_unreaped, kill_reaped):
+            with self.subTest(end_requester=end_requester.__name__):
+                locked, code, _output = self.run_fallback(end_requester)
+                self.assertFalse(locked, "swaylock started after the fallback was stopped")
+                self.assertNotEqual(code, "0")
+
+
+@unittest.skipUnless(QS, "quickshell requerido para probar LockScreen")
+class LockToolsProbeQmlTests(unittest.TestCase):
+    def test_tools_are_probed_on_first_lock_and_never_at_startup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            core = base / "shell/core"
+            core.mkdir(parents=True)
+            for source in (ROOT / "shell/core").iterdir():
+                if source.name not in ("LockScreen.qml", "qmldir"):
+                    (core / source.name).symlink_to(source)
+            (base / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (base / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+
+            # La lógica real de LockScreen con procesos y bloqueo de sesión simulados.
+            screen = (ROOT / "shell/core/LockScreen.qml").read_text(encoding="utf-8")
+            screen = screen[:screen.index("        surface: Component {")] + "    }\n}\n"
+            screen = screen.replace("import Quickshell.Wayland\n", "")
+            screen = screen.replace("WlSessionLock {", "FakeSessionLock {")
+            screen = re.sub(r"\bProcess \{", "FakeProcess {", screen)
+            screen = screen.replace("StdioCollector {", "FakeCollector {")
+            # Plazo más corto que el real para no alargar la prueba.
+            self.assertIn("interval: LockAuth.TOOLS_TIMEOUT_MS", screen)
+            screen = screen.replace("interval: LockAuth.TOOLS_TIMEOUT_MS", "interval: 1000")
+            self.assertIn("interval: LockAuth.FALLBACK_TIMEOUT_MS", screen)
+            screen = screen.replace("interval: LockAuth.FALLBACK_TIMEOUT_MS", "interval: 1000")
+            (core / "LockScreen.qml").write_text(screen, encoding="utf-8")
+
+            qmldir = (ROOT / "shell/core/qmldir").read_text(encoding="utf-8")
+            qmldir += (
+                "FakeCollector 1.0 FakeCollector.qml\n"
+                "FakeProcess 1.0 FakeProcess.qml\n"
+                "FakeSessionLock 1.0 FakeSessionLock.qml\n"
+                "singleton Spawned 1.0 Spawned.qml\n"
+            )
+            (core / "qmldir").write_text(qmldir, encoding="utf-8")
+            (core / "FakeCollector.qml").write_text(FAKE_COLLECTOR_QML, encoding="utf-8")
+            (core / "FakeProcess.qml").write_text(FAKE_PROCESS_QML, encoding="utf-8")
+            (core / "FakeSessionLock.qml").write_text(FAKE_SESSION_LOCK_QML, encoding="utf-8")
+            (core / "Spawned.qml").write_text(FAKE_SPAWNED_QML, encoding="utf-8")
+            (base / "shell/shell.qml").write_text(LOCK_TOOLS_PROBE_QML, encoding="utf-8")
+
+            env = {
+                **os.environ,
+                "QT_QPA_PLATFORM": "offscreen",
+                "QT_QPA_PLATFORMTHEME": "generic",
+                "QT_QUICK_BACKEND": "software",
+                "XDG_RUNTIME_DIR": directory,
+                "XDG_CACHE_HOME": directory,
+                "XDG_CONFIG_HOME": directory,
+                "XDG_STATE_HOME": directory,
+                # Sin nombre sondeado, el verificador usa el del entorno.
+                "USER": "lockprobe",
+                # Sesión ficticia: habilita la recuperación sin tocar la real.
+                "WAYLAND_DISPLAY": "lockprobe-none",
+                "SWAYSOCK": str(base / "none.sock"),
+            }
+            result = run_in_group(
+                [QS, "-p", str(base / "shell/shell.qml"), "--no-color"],
+                env=env, timeout=20,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn("LOCKPROBE_QML_OK", output)
+            for err in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign", "Cannot assign"):
+                self.assertNotIn(err, output)
 
 
 if __name__ == "__main__":

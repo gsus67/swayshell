@@ -214,23 +214,42 @@ reducida y ligeramente oscurecido, y muestra la caja de contraseña con el tema
 (`Theme.panelBackground`, `Theme.surfaceGlass`, borde y tipografía) y foco solo en
 la pantalla activa. El shell conserva `NoNewPrivileges=yes`; la clave se verifica
 en un ayudante aparte de una unidad transitoria del gestor de usuario
-(`systemd-run --user --pipe --quiet --collect --wait -- <unix_chkpwd> <usuario> nullok`,
+(`systemd-run --user --pipe --quiet --collect --wait -- <unix_chkpwd> <usuario> nonull`,
 buscando `unix_chkpwd` en `/usr/bin` y `/usr/sbin`); este diseño cubre solo cuentas
-locales (`pam_unix`). Esa búsqueda (`/usr/bin/test -x`) no se hace al arrancar el
-shell, sino la primera vez que se bloquea la pantalla (también al recuperar un
-bloqueo previo tras reiniciar el shell): el bloqueo espera el resultado, con un plazo
-de 1 segundo (`PROBE_TIMEOUT_MS` en `LockAuth.js`). Si ya consta que falta una
-herramienta no espera a la otra, y si alguna no responde a tiempo cuenta como ausente:
-en ambos casos recurre a `swaylock` y nunca deja la sesión sin bloquear. `IpcHandler`
-expone `lock()` e `isLocked()` (activo solo cuando el compositor confirma el bloqueo)
-en el destino `swayshell`. Cuando se usa el backend nativo, los puntos de entrada
-comprueban `isLocked()` durante unos 2 segundos (más que el plazo anterior sumado a la
-espera al compositor, para que `swaylock` y el bloqueo nativo no compitan) y recurren a
-`swaylock` cuando el shell no está disponible o Sway rechaza `WlSessionLock`. Si el shell cae o se
-reinicia con la sesión bloqueada, un marcador privado en `$XDG_RUNTIME_DIR`
-asociado a la sesión activa de Sway permite al nuevo shell detectar el bloqueo y
-volver a mostrarlo automáticamente (y, si el servicio está detenido, puede
-invocarse `swayshellctl lock` desde una TTY con `WAYLAND_DISPLAY` y `SWAYSOCK`).
+locales (`pam_unix`). Al arrancar el shell no se comprueba ninguna de las dos
+herramientas (`/usr/bin/test -x`): se hace en el primer bloqueo, que espera la
+respuesta antes de tomar `WlSessionLock`. La única excepción es un arranque con un
+bloqueo pendiente de recuperar (el marcador descrito más abajo): ese bloqueo se pide
+enseguida y comprueba las herramientas entonces. Si ya consta que falta una, no
+espera a la otra (`lockStep` en `LockAuth.js`).
+
+Si falta alguna de las dos o no responde en 2 segundos (`TOOLS_TIMEOUT_MS`), el shell intenta el
+respaldo con `swaylock`, que necesita `swaylock`, `pgrep`, `systemd-run` y el
+entorno de sesión (`WAYLAND_DISPLAY` y `SWAYSOCK`). Si el respaldo falla, sea por
+el motivo que sea, o no termina en 3 segundos, se detiene y el shell toma el
+bloqueo nativo. La única forma de que la sesión quede sin bloquear es que Sway
+rechace también ese bloqueo nativo y el respaldo, que se reintenta una vez, vuelva
+a fallar; el shell avisa entonces del fallo. Detener el respaldo es matar su
+proceso: la unidad transitoria que lanza `swaylock`, que le sobreviviría, comprueba
+antes con `lib/swayshell/lock_exec.py` que ese proceso siga vivo, así que no
+arranca `swaylock` tarde. Cuando de verdad falta `systemd-run` o
+`unix_chkpwd`, esa pantalla no puede verificar la contraseña y muestra un aviso;
+para salir, desde una TTY instala lo que falte y reinicia el servicio
+(`systemctl --user restart swayshell`), que recupera el bloqueo y vuelve a
+comprobar las herramientas.
+
+`IpcHandler` expone `lock()` e `isLocked()` en el destino `swayshell`.
+`isLocked()` es verdadero cuando el shell ha pedido el bloqueo nativo y Sway no lo
+ha rechazado; no espera a que el compositor lo confirme. Cuando se usa el backend
+nativo, los puntos de entrada comprueban `isLocked()` durante unos 2 segundos (más
+que el plazo de la comprobación de herramientas, para no lanzar `swaylock` mientras
+el shell todavía la espera) y recurren a `swaylock` cuando el shell no está
+disponible o sigue siendo falso. Si el shell
+cae o se reinicia con la sesión bloqueada, un marcador privado en
+`$XDG_RUNTIME_DIR` asociado a la sesión activa de Sway permite al nuevo shell
+detectar el bloqueo y volver a mostrarlo automáticamente (y, si el servicio está
+detenido, puede invocarse `swayshellctl lock` desde una TTY con `WAYLAND_DISPLAY`
+y `SWAYSOCK`).
 
 Importa `qs.core` y, si necesitas controles compartidos, `qs.ui`. Un widget que
 extiende `BarModule` hereda el estilo de la barra. Usa `IconButton` para botones,
@@ -295,7 +314,11 @@ está, a **Recargar**.
   entorno, archivos ni registros. El búfer se limpia en éxito, fallo y error de
   arranque; cada intento fallido impone una pausa de 2 segundos antes de aceptar
   otro intento y cualquier error o ausencia de `systemd-run`/`unix_chkpwd` muestra
-  un aviso sin desbloquear jamás la sesión. Tras una caída o reinicio del shell
+  un aviso sin desbloquear jamás la sesión. Si esa ausencia, o el plazo de
+  2 segundos de su comprobación, se detecta antes de bloquear, se intenta primero
+  `swaylock` y el bloqueo nativo queda como último recurso cuando el respaldo no
+  puede actuar: la sesión solo queda sin bloquear si Sway rechaza también ese
+  bloqueo nativo y el respaldo vuelve a fallar. Tras una caída o reinicio del shell
   con la sesión bloqueada, la nueva instancia detecta el marcador de sesión en
   `$XDG_RUNTIME_DIR` y vuelve a tomar el bloqueo (o puede ejecutarse
   `swayshellctl lock` desde una TTY si el servicio no se reinicia).
