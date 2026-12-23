@@ -18,7 +18,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "lib"))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from swayshell import firewall as fw
 from swayshell import firewalld_dbus
 from swayshell import privileged_unit
