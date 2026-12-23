@@ -83,7 +83,7 @@ class UnprivilegedFirewallTests(unittest.TestCase):
     def test_activity_never_constructs_a_firewalld_client(self):
         with patch.object(fw, "FirewalldClient", side_effect=AssertionError("Unexpected bus access")):
             for kind in ("logs", "connections"):
-                result = fw.read_activity(kind, which=lambda name: "/usr/bin/" + name,
+                result = fw.read_activity(kind, exists=lambda _path: True,
                                           runner=lambda *args, **kwargs: fw.CommandResult(0, ""))
                 self.assertTrue(result["ok"])
 
@@ -655,7 +655,7 @@ class FirewallActivityTests(unittest.TestCase):
         self.assertTrue(result["connectionsTruncated"])
         self.assertEqual(len(result["connections"]), 100)
         self.assertEqual(result["connections"][0]["state"], "ESTAB")
-        payload = fw.read_activity("connections", which=lambda _: "/usr/bin/ss",
+        payload = fw.read_activity("connections", exists=lambda _path: True,
                                    runner=lambda *args, **kwargs: fw.CommandResult(0, listen * 101, ""))
         self.assertTrue(payload["connectionsTruncated"])
 
@@ -713,31 +713,47 @@ class FirewallActivityTests(unittest.TestCase):
         self.assertEqual(fw.parse_firewall_logs(None), [])
 
     def test_fixed_absolute_commands_and_timeouts(self):
-        for kind, name, arguments, output in (
-            ("connections", "ss", ["-H", "-tunap"], self.SOCKETS),
-            ("logs", "journalctl", ["-u", "firewalld", "-n", "100", "--no-pager", "-o", "short"], "entry"),
+        for kind, paths, arguments, output in (
+            ("connections", ("/usr/bin/ss", "/usr/sbin/ss"), ["-H", "-tunap"], self.SOCKETS),
+            ("logs", ("/usr/bin/journalctl",), ["-u", "firewalld", "-n", "100", "--no-pager", "-o", "short"], "entry"),
         ):
-            with self.subTest(kind=kind), patch.object(fw.shutil, "which", return_value="/usr/bin/" + name) as which:
-                calls = []
+            self.assertEqual(paths, fw.SS_PATHS if kind == "connections" else fw.JOURNALCTL_PATHS)
+            for present in paths:
+                with self.subTest(kind=kind, present=present):
+                    calls = []
 
-                def runner(argv, timeout):
-                    calls.append((argv, timeout))
-                    return fw.CommandResult(0, output, "")
+                    def runner(argv, timeout):
+                        calls.append((argv, timeout))
+                        return fw.CommandResult(0, output, "")
 
-                result = fw.read_activity(kind, runner=runner)
-                which.assert_called_once_with(name)
-                self.assertEqual(calls, [(["/usr/bin/" + name, *arguments], 8)])
-                self.assertTrue(result[kind])
-                self.assertEqual(result[kind + "MessageKey"], "")
+                    result = fw.read_activity(kind, runner=runner, exists=lambda path: path == present)
+                    self.assertEqual(calls, [([present, *arguments], 8)])
+                    self.assertTrue(result[kind])
+                    self.assertEqual(result[kind + "MessageKey"], "")
 
-    def test_missing_or_relative_executables_never_run(self):
-        for kind in ("connections", "logs"):
-            for binary in (None, "relative/tool"):
-                with patch.object(fw, "run_argv") as runner:
-                    result = fw.read_activity(kind, which=lambda _: binary, runner=runner)
+    def test_activity_never_searches_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for name in ("ss", "journalctl"):
+                fake = Path(directory) / name
+                fake.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                fake.chmod(0o700)
+            for kind in ("connections", "logs"):
+                with self.subTest(kind=kind), patch.dict(os.environ, {"PATH": directory}), \
+                        patch.object(shutil, "which", side_effect=AssertionError("PATH searched")), \
+                        patch.object(fw, "run_argv") as runner:
+                    # Nothing exists at the fixed paths: a program found through PATH must not stand in for it.
+                    result = fw.read_activity(kind, exists=lambda _path: False)
                     self.assertEqual(result[kind], [])
                     self.assertEqual(result[kind + "MessageKey"], "firewall." + kind + "_missing")
                     runner.assert_not_called()
+
+    def test_missing_executables_never_run(self):
+        for kind in ("connections", "logs"):
+            with self.subTest(kind=kind), patch.object(fw, "run_argv") as runner:
+                result = fw.read_activity(kind, exists=lambda _path: False)
+                self.assertEqual(result[kind], [])
+                self.assertEqual(result[kind + "MessageKey"], "firewall." + kind + "_missing")
+                runner.assert_not_called()
 
     def test_permission_failures_partial_journal_and_other_errors(self):
         cases = (
@@ -753,13 +769,13 @@ class FirewallActivityTests(unittest.TestCase):
         )
         for code, stdout, stderr, key, rows, *expired in cases:
             with self.subTest(code=code, stderr=stderr):
-                result = fw.read_activity("logs", which=lambda _: "/usr/bin/journalctl",
+                result = fw.read_activity("logs", exists=lambda _path: True,
                                           runner=lambda argv, timeout, code=code, stdout=stdout, stderr=stderr,
                                           expired=expired: fw.CommandResult(
                                               code, stdout, stderr, timed_out=bool(expired)))
                 self.assertEqual(result["logs"], rows)
                 self.assertEqual(result["logsMessageKey"], "firewall." + key if key else "")
-        result = fw.read_activity("connections", which=lambda _: "/usr/bin/ss",
+        result = fw.read_activity("connections", exists=lambda _path: True,
                                   runner=lambda argv, timeout: fw.CommandResult(1, "", "Access denied"))
         self.assertEqual(result["connectionsMessageKey"], "firewall.connections_denied")
 

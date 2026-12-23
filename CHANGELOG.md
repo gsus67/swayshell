@@ -9,6 +9,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
+  pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
+  modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del
+  usuario podía ejecutarse en su lugar. Ahora solo se usan `/usr/bin/ss`, `/usr/sbin/ss` y
+  `/usr/bin/journalctl`, como el resto de herramientas del cortafuegos y como exige
+  `docs/DISENO-SELINUX-FIREWALL.md`; si ninguna existe, la pestaña indica que la herramienta
+  falta. Nuevas pruebas comprueban las rutas fijas y que un programa del mismo nombre en
+  `PATH` no las sustituye, y se retira la excepción de `shutil.which` de las reglas del
+  proyecto.
 - **CI: el job de pruebas unitarias admite hasta 60 minutos (#336).** La suite ya tarda entre
   26 y 30 minutos y el límite de 30 del job `unit` en `.github/workflows/unit.yml` la
   cancelaba al rozarlo. Se sube a 60 minutos, que sigue cortando un panel colgado mucho antes
