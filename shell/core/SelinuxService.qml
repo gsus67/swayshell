@@ -32,13 +32,30 @@ Scope {
     readonly property var errorKeys: ["selinux.read_failed", "selinux.timeout", "selinux.output_too_large",
         "selinux.root_unsupported", "selinux.action_invalid", "selinux.unavailable",
         "selinux.boolean_invalid", "selinux.boolean_unknown", "selinux.privilege_unavailable",
-        "selinux.apply_failed", "selinux.boolean_unchanged", "selinux.path_invalid", "selinux.type_invalid",
+        "selinux.apply_failed", "selinux.boolean_unchanged", "selinux.boolean_session_only",
+        "selinux.path_invalid", "selinux.type_invalid",
         "selinux.port_invalid", "selinux.home_type_refused", "selinux.context_failed", "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
         "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
         "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
         "selinux.preflight.read_failed", "selinux.preflight.ports_not_loaded", "selinux.alerts_missing",
         "selinux.alerts_unreadable",
         "selinux.alert_not_applicable", "selinux.enforcing_unchanged", "selinux.mode_failed"]
+    // The warning each delicate boolean carries when turned on (the same table as DELICATE_BOOLEANS in
+    // lib/swayshell/selinux.py); a preview may carry that warning and no other.
+    readonly property var warningByBoolean: ({
+        "secure_mode_policyload": "selinux.warn.policyload",
+        "secure_mode_insmod": "selinux.warn.insmod",
+        "secure_mode": "selinux.warn.secure_mode",
+        "deny_execmem": "selinux.warn.deny_execmem",
+        "domain_kernel_load_modules": "selinux.warn.kernel_modules",
+        "selinuxuser_execheap": "selinux.warn.exec_heap",
+        "selinuxuser_execmod": "selinux.warn.exec_memory",
+        "selinuxuser_execstack": "selinux.warn.exec_memory",
+        "deny_ptrace": "selinux.warn.ptrace",
+        "mmap_low_allowed": "selinux.warn.mmap_low",
+        "ssh_sysadm_login": "selinux.warn.ssh_sysadm_login",
+        "xdm_sysadm_login": "selinux.warn.xdm_sysadm_login"
+    })
     // The only message key of a boolean change that worked.
     readonly property string appliedKey: "selinux.boolean_applied"
 
@@ -82,6 +99,9 @@ Scope {
     readonly property bool previewReady: previewResult !== null && !previewLoading && !previewFailed
     readonly property var previewSteps: previewReady
         ? [{type: "argv", command: previewResult.command, copyable: true}] : []
+    // The warning of a delicate boolean (an i18n key), "" when the change needs none.
+    readonly property string previewWarningKey: previewReady && previewResult.warningKey
+        ? previewResult.warningKey : ""
 
     // The change in progress and the outcome of the last one.
     property bool applying: false
@@ -129,6 +149,8 @@ Scope {
     readonly property bool actionPreviewReady: actionPreview !== null && !actionPreviewLoading && !actionPreviewFailed
     readonly property var actionPreviewSteps: actionPreviewReady
         ? actionPreview.commands.map(command => ({type: "argv", command: command, copyable: true})) : []
+    readonly property string actionPreviewWarningKey: actionPreviewReady && actionPreview.warningKey
+        ? actionPreview.warningKey : ""
 
     // The fix in progress and the outcome of the last one. `actionPartial`: only part of it applied,
     // or it is not known whether it did. Then `actionRetry` and `actionRelabelRetry` are what can be
@@ -194,6 +216,20 @@ Scope {
 
     function validScope(value: var): bool {
         return value === "session" || value === "permanent";
+    }
+
+    // The warning that turning `name` to `value` must carry: its own when it is a delicate boolean
+    // turned on, "" otherwise.
+    function expectedWarning(name: var, value: var): string {
+        return value === "on" && typeof name === "string"
+            && Object.prototype.hasOwnProperty.call(warningByBoolean, name) ? warningByBoolean[name] : "";
+    }
+
+    // The warning key of a preview of `name` = `value`: exactly the expected one (a missing key counts
+    // as ""), null when it is any other (not believed).
+    function warningOf(received: var, name: var, value: var): var {
+        const expected = expectedWarning(name, value);
+        return (received === undefined ? "" : received) === expected ? expected : null;
     }
 
     function refresh(): bool {
@@ -455,10 +491,11 @@ Scope {
                         previewMessageKey = errorKey(parsed.messageKey);
                         return;
                     }
+                    const warning = warningOf(parsed.warningKey, previewName, previewValue);
                     if (commandMatches(parsed.command, previewName, previewValue, previewScope)
-                            && validValue(parsed.previousValue)) {
+                            && validValue(parsed.previousValue) && warning !== null) {
                         previewResult = {name: previewName, value: previewValue, scope: previewScope,
-                            command: parsed.command, previousValue: parsed.previousValue};
+                            command: parsed.command, previousValue: parsed.previousValue, warningKey: warning};
                         return;
                     }
                 }
@@ -526,8 +563,9 @@ Scope {
                     if (parsed.ok && parsed.messageKey === appliedKey && lastRequest !== null) {
                         applyOk = true;
                         applyMessageKey = appliedKey;
+                        const canRevert = validValue(parsed.previousValue) && parsed.canRevert !== false;
                         applied = {name: lastRequest.name, value: lastRequest.value, scope: lastRequest.scope,
-                            previousValue: validValue(parsed.previousValue) ? parsed.previousValue : ""};
+                            previousValue: canRevert ? parsed.previousValue : ""};
                     } else {
                         failApply(parsed.ok ? "selinux.apply_failed" : errorKey(parsed.messageKey));
                     }
@@ -760,7 +798,13 @@ Scope {
         if (!enforcing && (parsed.operation !== request.fields.operation
                 || !Alerts.revertMatches(parsed.revert, request.fields)))
             return null;
-        return {commands: commands.slice(), revert: enforcing ? null : parsed.revert ?? null};
+        // Only a boolean has a warning: the one of its name and value, as the request states them.
+        const boolean = request.fields.operation === "boolean";
+        const warning = warningOf(parsed.warningKey, boolean ? request.fields.name : undefined,
+                                  boolean ? request.fields.value : undefined);
+        if (warning === null)
+            return null;
+        return {commands: commands.slice(), revert: enforcing ? null : parsed.revert ?? null, warningKey: warning};
     }
 
     function completeActionPreview(code: int, exitStatus: int, response: string): void {

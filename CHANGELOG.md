@@ -152,6 +152,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   espera ahora hasta unos 3 segundos, medidos con un reloj, a que el shell confirme el bloqueo
   (antes, 0,6 segundos de pausas más hasta 4 consultas de 5 segundos cada una, unos 20,6 en el
   peor caso), para que no lance `swaylock` mientras el shell todavía comprueba las herramientas.
+- **Los booleanos delicados de SELinux avisan antes de activarse (#291).** La
+  confirmación dice qué puede dejar de funcionar. `secure_mode_policyload` y
+  `secure_mode_insmod` solo se pueden activar hasta reiniciar: no se guardan ni se
+  ofrecen como reversión permanente, y una sugerencia de un aviso que lo pida ni se
+  aplica ni se puede copiar. También avisan `deny_ptrace`, `mmap_low_allowed`,
+  `ssh_sysadm_login` y `xdm_sysadm_login`; el criterio de la lista está en
+  `docs/SELINUX.md`. La ventana solo admite la vista previa si lleva el aviso que
+  corresponde a ese booleano y a ese valor (ni otro, ni ninguno si debe llevarlo).
+  `ssh_sysadm_login` y `xdm_sysadm_login` tienen cada uno su aviso, que describe solo lo
+  que abre ese booleano.
 - **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al
   hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
   conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese
