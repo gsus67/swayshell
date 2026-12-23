@@ -741,7 +741,7 @@ Item {
                 // Holding Space or Enter must not tick and untick it again and again.
                 ignoreAutoRepeat: true
                 interactive: view.canMutateNow
-                onClicked: if (interactive) view.acknowledgedRisk =view.riskAcknowledged ? "" : view.riskKey
+                onClicked: if (interactive) view.acknowledgedRisk = view.riskAcknowledged ? "" : view.riskKey
             }
 
             Text {
