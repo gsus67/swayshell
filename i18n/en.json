@@ -1907,6 +1907,7 @@
   "selinux.warn.deny_execmem": "Careful: programs that generate code in memory, such as web browsers or Java, may stop working.",
   "selinux.warn.kernel_modules": "Careful: this relaxes protection and any confined program will be able to ask the kernel to load modules.",
   "selinux.warn.exec_memory": "Careful: this lets programs use executable memory, which relaxes memory protection and makes their flaws easier to exploit (some policies ship it on by default).",
+  "selinux.warn.exec_heap": "Careful: this lets programs run code from their heap memory, which relaxes memory protection and makes their flaws easier to exploit.",
   "selinux.warn.ptrace": "Careful: no program will be able to debug or trace another one, so debuggers and tracing tools such as gdb or strace will stop working.",
   "selinux.warn.mmap_low": "Careful: some confined programs will be able to map memory in the low range the kernel reserves (vm.mmap_min_addr), which relaxes a defence and makes kernel flaws easier to exploit.",
   "selinux.warn.ssh_sysadm_login": "Careful: logging in over SSH with the SELinux administration role (sysadm) will be allowed, which relaxes the confinement of those sessions.",

@@ -106,7 +106,8 @@ de inicio de sesión (`ssh_sysadm_login`, `xdm_sysadm_login`). Los booleanos de 
 | `secure_mode` | `secure_mode` | Sí |
 | `deny_execmem` | `deny_execmem` | Sí |
 | `domain_kernel_load_modules` | `kernel_modules` | Sí |
-| `selinuxuser_execheap`, `selinuxuser_execmod`, `selinuxuser_execstack` | `exec_memory` | Sí |
+| `selinuxuser_execheap` | `exec_heap` | Sí |
+| `selinuxuser_execmod`, `selinuxuser_execstack` | `exec_memory` | Sí |
 | `deny_ptrace` | `ptrace` | Sí |
 | `mmap_low_allowed` | `mmap_low` | Sí |
 | `ssh_sysadm_login` | `ssh_sysadm_login` | Sí |
@@ -114,13 +115,15 @@ de inicio de sesión (`ssh_sysadm_login`, `xdm_sysadm_login`). Los booleanos de 
 
 Cada aviso describe solo lo que permite ese booleano: `ssh_sysadm_login` abre únicamente
 SSH y `xdm_sysadm_login` únicamente el inicio de sesión gráfico, así que cada uno tiene su
-clave. El aviso `exec_memory` describe lo que permite el booleano al ponerlo en `on`,
-no el cambio respecto a lo que el sistema traía. Comprobado en una máquina virtual con
-Fedora 45 y `selinux-policy-targeted` 45.23-1.fc45: de serie `selinuxuser_execmod=on`,
-`selinuxuser_execstack=on` y `selinuxuser_execheap=off`. Con `execmod` y `execstack` el aviso
-también sale al volver a `on`, el valor que ya traían. El valor de serie depende de la versión
-de la política, y por eso el texto dice «algunas políticas lo traen activo de serie» y no
-afirma que ponerlo en `on` degrade un estado normal.
+clave. Los avisos `exec_memory` y `exec_heap` describen lo que permite el booleano al
+ponerlo en `on`, no el cambio respecto a lo que el sistema traía. Comprobado en una máquina
+virtual con Fedora 45 y `selinux-policy-targeted` 45.23-1.fc45: de serie
+`selinuxuser_execmod=on`, `selinuxuser_execstack=on` y `selinuxuser_execheap=off`. Con
+`execmod` y `execstack` el aviso también sale al volver a `on`, el valor que ya traían, y su
+texto («algunas políticas lo traen activo de serie») admite que depende de la versión de la
+política sin afirmar que ponerlo en `on` degrade un estado normal. `execheap` no consta activo
+en ninguna política de Fedora, así que tiene su propia clave y su texto no habla de un valor
+de serie.
 
 `preview-boolean` añade `warningKey` solo cuando corresponde (`boolean_warning`); el servicio
 QML no admite la vista previa si su clave no es exactamente la que corresponde al booleano y

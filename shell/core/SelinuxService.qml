@@ -46,7 +46,7 @@ Scope {
         "secure_mode": "selinux.warn.secure_mode",
         "deny_execmem": "selinux.warn.deny_execmem",
         "domain_kernel_load_modules": "selinux.warn.kernel_modules",
-        "selinuxuser_execheap": "selinux.warn.exec_memory",
+        "selinuxuser_execheap": "selinux.warn.exec_heap",
         "selinuxuser_execmod": "selinux.warn.exec_memory",
         "selinuxuser_execstack": "selinux.warn.exec_memory",
         "deny_ptrace": "selinux.warn.ptrace",

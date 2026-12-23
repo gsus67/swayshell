@@ -107,7 +107,7 @@ DELICATE_BOOLEANS = {
     "secure_mode": ("selinux.warn.secure_mode", True),
     "deny_execmem": ("selinux.warn.deny_execmem", True),
     "domain_kernel_load_modules": ("selinux.warn.kernel_modules", True),
-    "selinuxuser_execheap": ("selinux.warn.exec_memory", True),
+    "selinuxuser_execheap": ("selinux.warn.exec_heap", True),
     "selinuxuser_execmod": ("selinux.warn.exec_memory", True),
     "selinuxuser_execstack": ("selinux.warn.exec_memory", True),
     "deny_ptrace": ("selinux.warn.ptrace", True),

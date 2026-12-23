@@ -3558,7 +3558,7 @@ class DelicateBooleanTests(unittest.TestCase):
     WARNINGS = {"secure_mode_policyload": "selinux.warn.policyload", "secure_mode_insmod": "selinux.warn.insmod",
                 "secure_mode": "selinux.warn.secure_mode", "deny_execmem": "selinux.warn.deny_execmem",
                 "domain_kernel_load_modules": "selinux.warn.kernel_modules",
-                "selinuxuser_execheap": "selinux.warn.exec_memory", "selinuxuser_execmod": "selinux.warn.exec_memory",
+                "selinuxuser_execheap": "selinux.warn.exec_heap", "selinuxuser_execmod": "selinux.warn.exec_memory",
                 "selinuxuser_execstack": "selinux.warn.exec_memory", "deny_ptrace": "selinux.warn.ptrace",
                 "mmap_low_allowed": "selinux.warn.mmap_low", "ssh_sysadm_login": "selinux.warn.ssh_sysadm_login",
                 "xdm_sysadm_login": "selinux.warn.xdm_sysadm_login"}
