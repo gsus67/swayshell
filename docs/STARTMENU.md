@@ -384,7 +384,8 @@ que abre sus cuatro acciones: **Abrir**, **Desmontar**, **Montar al iniciar**
 (o quitarlo) y **Mostrar en el gestor de archivos**. Las que no se pueden usar
 aparecen desactivadas con el motivo.
 
-En equipos con SELinux (Fedora), un disco montado en `/mnt/<nombre>` puede
+En equipos con SELinux (Fedora), un disco montado en `/mnt/<nombre>` (con `/mnt`
+enlazado a `/var/mnt`, en la ruta real `/var/mnt/<nombre>`) puede
 quedar sin iconos de `.exe` ni miniaturas en Thunar. En ese caso aparece además
 **Reparar iconos y miniaturas**, solo si SELinux está en Enforcing o
 Permissive, existe `/usr/sbin/semanage` y la carpeta no tiene ya la etiqueta
@@ -396,6 +397,50 @@ sudo semanage fcontext -l -C -n   # consulta, antes de confirmar
 sudo semanage fcontext -a -t user_home_t "/mnt/<nombre>(/.*)?"
 sudo restorecon -R /mnt/<nombre>
 ```
+
+Esos comandos son los de un `/mnt` normal. Si `/mnt` es un enlace de root a
+`/var/mnt`, absoluto o relativo (`var/mnt`), se opera sobre la ruta real
+(`/var/mnt/<nombre>`), que es la que aparece en `restorecon` y en las
+comprobaciones; la regla de `semanage` se escribe con `/mnt/<nombre>` cuando la
+política de SELinux declara `/var/mnt` equivalente a `/mnt` (no al revés) y, si
+no, con `/var/mnt/<nombre>`. Se revisan las reglas y equivalencias locales
+escritas con cualquiera de las dos rutas. Una equivalencia local entre
+`/var/mnt` y `/mnt` detiene siempre la reparación.
+
+Ese mismo enlace cuenta para el resto de acciones: los discos montados en
+`/var/mnt` no figuran como partición del sistema, así que se pueden **Abrir** y
+**Desmontar**, y también **Montar al iniciar**, que reconoce como ocupado un
+punto escrito en `/etc/fstab` con la ruta real. **Montar al iniciar** usa la
+carpeta `/mnt/<nombre>` (la etiqueta del disco sin caracteres especiales o, sin
+etiqueta, un nombre derivado del UUID), que no debe existir o debe estar vacía:
+si el disco ya está montado justo en ella y tiene contenido, desmóntalo antes.
+Si no se puede leer su contenido, tampoco se usa: el aviso dice que no se sabe
+si está vacía. Con `/mnt` enlazado a `/var/mnt`, la línea de `/etc/fstab`, la
+creación de la carpeta y el montaje usan la ruta real `/var/mnt/<nombre>`:
+`findmnt --verify` avisa de «non-canonical target path» si una línea nombra un
+punto a través de un enlace.
+Solo se admite ese enlace con ese destino. Si `/mnt` es un enlace a otro
+destino, pasa por otro enlace o lleva a una carpeta que otros usuarios puedan
+modificar, **Montar al iniciar** y la reparación no cambian nada; el aviso de
+**Montar al iniciar** nombra el enlace de `/mnt` (quitar o corregir una línea ya
+escrita sigue siendo posible). El menú avisa del enlace también en un disco sin
+montar, en vez de ofrecer **Montar al iniciar**. Un disco que ya está montado
+detrás de ese enlace en la carpeta real que el enlace nombra (por ejemplo,
+`/var/mnt/<nombre>`) no figura como partición del sistema: el menú muestra ese
+mismo aviso del enlace y no deja **Abrir**, **Desmontar** ni activar **Montar al
+iniciar**. Si el enlace lleva a cualquier otra carpeta (`/var`, `/home`…), lo
+montado en rutas del sistema sigue figurando como «Partición del sistema».
+Tampoco se admiten enlaces dentro de `/mnt`. Si el enlace es el admitido pero
+falta la carpeta `/var/mnt`, tanto el menú como el aviso de **Montar al
+iniciar** lo dicen, sin culpar al enlace: se crea con
+`sudo mkdir -m 0755 /var/mnt` y se repite.
+
+El servicio de Swayshell corre aislado y desde dentro los archivos de `root` se
+ven con el UID de desbordamiento del sistema (normalmente 65534), igual que los
+de cualquier otro usuario sin correspondencia en ese espacio de usuarios. Ese
+UID se admite como dueño solo para mostrar el menú y para **Abrir** y
+**Desmontar**; **Montar al iniciar** y la reparación se ejecutan en el
+terminal, fuera del servicio, y exigen que el dueño sea `root`.
 
 Se detiene sin cambiar nada si la consulta falla o si alguna regla o
 equivalencia local puede afectar a `/mnt/<nombre>` o a algo dentro: `semanage`
@@ -420,7 +465,11 @@ acceso. El nombre solo admite letras, números, `_` y `-`, sin enlaces
 simbólicos. En exFAT, FAT y otros montajes que no guardan etiquetas (sin
 `seclabel`) la acción aparece desactivada. Para quitar la regla:
 `sudo semanage fcontext -d "/mnt/<nombre>(/.*)?"` y después
-`sudo restorecon -R /mnt/<nombre>`.
+`sudo restorecon -R /mnt/<nombre>`. Con `/mnt` enlazado a `/var/mnt`,
+`sudo semanage fcontext -l -C` muestra con qué ruta se creó la regla: si es
+`/var/mnt/<nombre>(/.*)?`, quítala con
+`sudo semanage fcontext -d "/var/mnt/<nombre>(/.*)?"`; en los dos casos aplica
+después `sudo restorecon -R /var/mnt/<nombre>`.
 
 Las preferencias se guardan en `${XDG_CONFIG_HOME:-$HOME/.config}`.
 Si el archivo está enlazado con Stow, se actualiza su destino y se conserva el enlace.
@@ -487,9 +536,9 @@ ayudante aparte de una unidad transitoria del gestor de usuario (`systemd-run` +
 `unix_chkpwd`, solo cuentas locales `pam_unix`), enviando la contraseña
 únicamente por `stdin` y aplicando una pausa de 2 segundos tras cada intento
 fallido. `swayshellctl lock` respeta `lock.backend`; con el nativo verifica
-`isLocked` tras un breve retardo y, si el shell no está disponible o no ha
-llegado a pedir el bloqueo, recurre a swaylock si están disponibles sus
-requisitos. La llamada directa
+`isLocked` hasta unos 3 segundos (deja de esperar en cuanto el shell lo
+confirma) y, si el shell no está disponible o no ha llegado a pedir el bloqueo,
+recurre a swaylock si están disponibles sus requisitos. La llamada directa
 `quickshell ipc -p …/shell/shell.qml call swayshell lock` activa el nativo.
 
 En su primer bloqueo, el nativo comprueba `systemd-run` y `unix_chkpwd`. Si falta

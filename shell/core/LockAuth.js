@@ -5,8 +5,12 @@ var UNIX_CHKPWD_PATHS = ["/usr/bin/unix_chkpwd", "/usr/sbin/unix_chkpwd"];
 var USERNAME_RE = /^[a-z_][a-z0-9_-]*\$?$/;
 var RETRY_DELAY_MS = 2000;
 var AUTH_TIMEOUT_MS = 10000;
+// Plazo de la comprobación de herramientas al bloquear (pasado el cual se recurre al respaldo),
+// plazo del respaldo (pasado el cual se toma el bloqueo nativo) y espera del compositor tras
+// tomar el bloqueo nativo. `swayshellctl lock` espera más que TOOLS_TIMEOUT_MS (lib/swayshell/wallpapers.py).
 var TOOLS_TIMEOUT_MS = 2000;
 var FALLBACK_TIMEOUT_MS = 3000;
+var LOCK_VERIFY_MS = 500;
 
 var _pending = "";
 var _sent = false;
@@ -28,6 +32,15 @@ function resolveUsername(probedUser, userEnv, lognameEnv) {
 function authToolsMissing(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath) {
     return (Boolean(systemdRunChecked) && !systemdRunAvailable)
         || (Boolean(helperChecked) && !validHelperPath(helperPath));
+}
+
+// Qué debe hacer el bloqueo según las comprobaciones hechas hasta ahora:
+// "fallback" si ya falta una herramienta (sin esperar a la otra), "lock" si las dos están
+// comprobadas y presentes, "wait" si aún falta alguna comprobación.
+function lockStep(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath) {
+    if (authToolsMissing(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath))
+        return "fallback";
+    return Boolean(systemdRunChecked) && Boolean(helperChecked) ? "lock" : "wait";
 }
 
 function validHelperPath(path) {
