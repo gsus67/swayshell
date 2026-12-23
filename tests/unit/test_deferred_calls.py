@@ -18,7 +18,8 @@ NODE = shutil.which("node")
 # Objects that live as long as the shell process: nothing can be destroyed before the call runs.
 PROCESS_LIFETIME = {
     "shell.qml": 3,
-    "core/LockScreen.qml": 2,
+    # The root Scope, declared once in shell.qml: the fallback retry, the helper probe and the lock-state write.
+    "core/LockScreen.qml": 3,
     "core/PanelHost.qml": 1,
     "core/PackageWindow.qml": 1,
     "core/ExeSavesWindow.qml": 1,
