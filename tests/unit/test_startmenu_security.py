@@ -415,6 +415,9 @@ Item {
 Item {
     property string label: ""
     property bool highlighted: false
+    property bool checkable: false
+    property bool checked: false
+    property bool groupChoice: false
     property bool interactive: true
     implicitWidth: 100; implicitHeight: 30
     signal clicked()

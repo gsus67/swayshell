@@ -337,7 +337,6 @@ Item {
                         icon: Icons.glyph("wifi-high")
                         description: I18n.t("network.refresh")
                         interactive: !panel.network?.busy
-                        opacity: interactive ? 1 : Theme.disabledControlOpacity
                         onClicked: panel.network?.refresh(true)
                     }
                 }

@@ -363,7 +363,6 @@ Item {
                     interactive: Boolean(view.speedTest && view.speedTest.canStart && !view.speedTest.running)
                     highlighted: interactive
                     color: highlighted ? Core.Theme.accentGlass : Core.Theme.surfaceGlass
-                    opacity: interactive ? 1 : Core.Theme.disabledControlOpacity
                     onClicked: if (view.speedTest) view.speedTest.start()
                 }
                 IconButton {

@@ -105,7 +105,6 @@ Column {
             height: implicitHeight
             label: I18n.t("notifications.clear_all")
             interactive: center.count > 0
-            opacity: interactive ? 1 : Theme.disabledControlOpacity
             onClicked: {
                 // With nothing left to clear it leaves the tab order: move the keyboard first.
                 if (activeFocus)

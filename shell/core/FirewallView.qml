@@ -460,10 +460,10 @@ Item {
                     highlighted: policyRow.currentPolicy === modelData
                     color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                     interactive: view.readyToMutate && policyRow.currentPolicy !== modelData
-                    opacity: interactive || highlighted ? 1 : Theme.disabledControlOpacity
+                    checkable: true
+                    checked: highlighted
+                    groupChoice: true
                     Accessible.role: Accessible.RadioButton
-                    Accessible.checkable: true
-                    Accessible.checked: highlighted
                     onClicked: if (policyButton.interactive) {
                         view.armConfirmation({
                             kind: "policy",
@@ -575,7 +575,6 @@ Item {
                     label: I18n.t("firewall.reload")
                     interactive: Boolean(view.firewall && !view.firewall.busy)
                     color: Theme.surfaceGlass
-                    opacity: interactive ? 1 : Theme.disabledControlOpacity
                     onClicked: {
                         if (view.currentTab >= 2) {
                             view.activityPending = true;
@@ -719,6 +718,7 @@ Item {
                         highlighted: Boolean(view.pendingConfirmation && view.pendingConfirmation.permanent) === (index === 1)
                         checkable: true
                         checked: highlighted
+                        groupChoice: true
                         interactive: view.canMutateNow && (index === 0 || view.firewall.canSavePermanent !== false)
                         onClicked: if (interactive) view.pendingConfirmation = Object.assign({}, view.pendingConfirmation, {permanent: index === 1})
                     }
@@ -734,6 +734,7 @@ Item {
                 KeyNavigation.tab: confirmationCard.cancelItem
                 KeyNavigation.backtab: confirmationCard.confirmItem
                 KeyNavigation.down: confirmationCard.cancelItem
+                icon: Icons.glyph(view.riskAcknowledged ? "checkbox-on" : "checkbox-off")
                 label: I18n.t("firewall.risk_acknowledge")
                 highlighted: view.riskAcknowledged
                 checkable: true
@@ -815,6 +816,7 @@ Item {
                     highlighted: view.currentTab === index
                     checkable: true
                     checked: highlighted
+                    groupChoice: true
                     Accessible.role: Accessible.PageTab
                     onClicked: view.currentTab = index
                 }
@@ -882,9 +884,9 @@ Item {
                                 highlighted: view.firewall && view.firewall.zone === modelData
                                 checkable: true
                                 checked: highlighted
+                                groupChoice: true
                                 color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                                 interactive: view.readyToMutate && view.firewall.canSetZone !== false && !highlighted
-                                opacity: interactive || highlighted ? 1 : Theme.disabledControlOpacity
                                 onClicked: view.armConfirmation({kind: "zone", zone: modelData})
                             }
                         }
@@ -928,6 +930,7 @@ Item {
                                 highlighted: Boolean(view.currentInterface && view.currentInterface.name === modelData.name)
                                 checkable: true
                                 checked: highlighted
+                                groupChoice: true
                                 color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                                 onClicked: view.selectedInterface = modelData.name
                             }
@@ -966,11 +969,11 @@ Item {
                                 highlighted: Boolean(view.currentInterface && view.currentInterface.zone === modelData)
                                 checkable: true
                                 checked: highlighted
+                                groupChoice: true
                                 color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                                 // The current zone stays available: after a partial change it
                                 // is the only way to retry saving it from here.
                                 interactive: view.readyToMutate && view.firewall.canSetZone !== false
-                                opacity: interactive || highlighted ? 1 : Theme.disabledControlOpacity
                                 onClicked: if (interactive && view.currentInterface) view.armConfirmation(
                                     {kind: "interface", name: view.currentInterface.name, zone: modelData})
                             }
@@ -1166,6 +1169,7 @@ Item {
                                 highlighted: view.addMode === 0
                                 checkable: true
                                 checked: highlighted
+                                groupChoice: true
                                 color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                                 onClicked: view.addMode = 0
                             }
@@ -1175,6 +1179,7 @@ Item {
                                 highlighted: view.addMode === 1
                                 checkable: true
                                 checked: highlighted
+                                groupChoice: true
                                 color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                                 onClicked: view.addMode = 1
                             }
@@ -1218,6 +1223,7 @@ Item {
                                             highlighted: view.protocol === modelData
                                             checkable: true
                                             checked: highlighted
+                                            groupChoice: true
                                             color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                                             onClicked: view.protocol = modelData
                                         }
@@ -1232,7 +1238,6 @@ Item {
                                     interactive: view.rulesEditable && view.portValid
                                     highlighted: interactive
                                     color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
-                                    opacity: interactive ? 1 : Theme.disabledControlOpacity
                                     onClicked: view.submitPort()
                                 }
                             }
@@ -1270,6 +1275,7 @@ Item {
                                         highlighted: view.selectedService === modelData.id
                                         checkable: true
                                         checked: highlighted
+                                        groupChoice: true
                                         color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                                         onClicked: view.selectedService = modelData.id
                                     }
@@ -1283,7 +1289,6 @@ Item {
                                 interactive: view.rulesEditable && view.selectedService !== ""
                                 highlighted: interactive
                                 color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
-                                opacity: interactive ? 1 : Theme.disabledControlOpacity
                                 onClicked: if (interactive) view.armConfirmation({kind: "service", service: view.selectedService, label: view.selectedService})
                             }
                         }
@@ -1333,6 +1338,7 @@ Item {
                             highlighted: view.firewall.ruleZone === modelData
                             checkable: true
                             checked: highlighted
+                            groupChoice: true
                             interactive: view.rulesEditable && !highlighted
                             onClicked: view.firewall.ruleZone = modelData
                         }
@@ -1356,7 +1362,6 @@ Item {
                     label: I18n.t("firewall.save_permanent")
                     interactive: view.readyToMutate && view.firewall.canSavePermanent !== false
                     color: Theme.surfaceGlass
-                    opacity: interactive ? 1 : Theme.disabledControlOpacity
                     onClicked: view.armConfirmation({kind: "save-permanent"})
                 }
                 Repeater {
@@ -1457,7 +1462,6 @@ Item {
                         interactive: view.readyToMutate
                         highlighted: interactive
                         color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
-                        opacity: interactive ? 1 : Theme.disabledControlOpacity
                         onClicked: view.firewall.refreshPrivileged()
                     }
                 }
@@ -1586,7 +1590,6 @@ Item {
                                 labelFontSize: Theme.labelFontSize
                                 interactive: view.rulesEditable
                                 color: Theme.surfaceGlass
-                                opacity: interactive ? 1 : Theme.disabledControlOpacity
                                 onClicked: if (removeButton.interactive) {
                                     view.armConfirmation({kind: "remove", rule: ruleCard.modelData});
                                 }

@@ -144,7 +144,6 @@ Item {
                 label: I18n.t("selinux.reload")
                 interactive: view.canReload
                 color: Theme.surfaceGlass
-                opacity: interactive ? 1 : Theme.disabledControlOpacity
                 onClicked: view.selinux.refresh()
             }
         }
@@ -362,7 +361,6 @@ Item {
             label: I18n.t("selinux.return_enforcing")
             interactive: !view.busy && !view.confirming
             color: Theme.surfaceGlass
-            opacity: interactive ? 1 : Theme.disabledControlOpacity
             onClicked: if (interactive) view.armEnforcing()
             // Owned by the button, so the call is dropped with it.
             property Timer keepFocusLater: Timer {

@@ -388,10 +388,10 @@ FocusScope {
                     highlighted: current
                     checkable: true
                     checked: current
+                    groupChoice: true
                     Accessible.role: Accessible.PageTab
                     // While the Firewall page is working the other sections wait.
                     interactive: current || !rootItem.controller.pageLocked
-                    opacity: interactive ? 1 : Theme.disabledControlOpacity
                     onClicked: rootItem.chooseEntry(modelData.id)
 
                     Keys.onUpPressed: event => {

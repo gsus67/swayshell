@@ -1011,6 +1011,7 @@ Item {
                             highlighted: panel.angle(entry.modelData.transform) === modelData
                             checkable: true
                             checked: highlighted
+                            groupChoice: true
                             interactive: !panel.busy && !panel.unsettled
                             onClicked: panel.arrange("rotate", entry.modelData, modelData)
                         }

@@ -289,7 +289,6 @@ Item {
                 label: I18n.t("selinux.reload")
                 interactive: view.canReload
                 color: Theme.surfaceGlass
-                opacity: interactive ? 1 : Theme.disabledControlOpacity
                 onClicked: view.selinux.loadBooleans()
             }
         }
@@ -327,6 +326,7 @@ Item {
                         highlighted: Boolean(view.pendingConfirmation) && view.pendingConfirmation.scope === modelData
                         checkable: true
                         checked: highlighted
+                        groupChoice: true
                         interactive: !view.busy
                         onClicked: if (interactive) view.setScope(modelData)
                     }
@@ -481,6 +481,7 @@ Item {
                             highlighted: view.category === modelData
                             checkable: true
                             checked: highlighted
+                            groupChoice: true
                             color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                             onClicked: view.category = modelData
                         }

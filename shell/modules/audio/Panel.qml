@@ -241,7 +241,6 @@ Item {
                 description: !control.ready ? I18n.t(control.input ? "audio.no_microphone" : "audio.no_device")
                     : I18n.t(control.node.audio.muted ? "audio.unmute" : "audio.mute")
                 interactive: control.ready
-                opacity: control.ready ? 1 : Theme.disabledControlOpacity
                 highlighted: control.ready && control.node.audio.muted
                 onClicked: if (control.audio) control.audio.toggleMute(control.node)
             }
@@ -428,7 +427,6 @@ Item {
                     description: !stream.ready ? I18n.t("audio.no_device")
                         : I18n.t(stream.node.audio.muted ? "audio.unmute" : "audio.mute")
                     interactive: stream.ready
-                    opacity: stream.ready ? 1 : Theme.disabledControlOpacity
                     highlighted: stream.ready && stream.node.audio.muted
                     onClicked: if (stream.audio) stream.audio.toggleMute(stream.node)
                 }
