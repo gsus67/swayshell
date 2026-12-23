@@ -19,7 +19,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `systemd-run` o `unix_chkpwd` esa pantalla no puede verificar la contraseña. La sesión solo
   queda sin bloquear si Sway rechaza también ese bloqueo nativo y el respaldo vuelve a
   fallar. Un respaldo detenido no puede lanzar `swaylock` más tarde. `swayshellctl lock`
-  espera ahora unos 2 segundos a que el shell confirme el bloqueo (antes 0,6), para que no
+  espera ahora unos 3 segundos a que el shell confirme el bloqueo (antes 0,6), para que no
   lance `swaylock` mientras el shell todavía comprueba las herramientas.
 - **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si
   faltaba la primera vez, abría por su cuenta una terminal para instalarlo (en Fedora, desde

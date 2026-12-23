@@ -223,9 +223,10 @@ de Quickshell con `WlSessionLock` y, para autenticar, `systemd-run` y `unix_chkp
 termina en 3 segundos, bloquea igualmente sin poder verificar la contraseña. Solo
 queda sin bloquear si Sway rechaza además ese bloqueo y swaylock vuelve a fallar.
 Cuando `swayshellctl lock` pide el bloqueo al shell, solo espera su confirmación
-3 segundos como máximo (el plazo de la comprobación de herramientas del primer
-bloqueo, 2, más 1 de margen; ninguna consulta lenta lo alarga); si esta y el respaldo agotan sus plazos, ese primer
-bloqueo puede tardar 5 segundos (2 de comprobación y 3 de respaldo). Si entretanto swaylock
+unos 3 segundos (el plazo de la comprobación de herramientas del primer bloqueo,
+2, más 1 de margen; la espera apenas lo supera). Si la comprobación y el respaldo
+agotan sus plazos, ese primer bloqueo puede tardar 5 segundos (2 de comprobación y
+3 de respaldo). Si entretanto swaylock
 tampoco puede actuar, la orden devuelve un error aunque el shell bloquee la sesión
 después. Consulta [Energía](STARTMENU.md#energía).
 

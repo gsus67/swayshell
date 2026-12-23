@@ -223,8 +223,8 @@ bloqueo pendiente de recuperar (el marcador descrito más abajo): ese bloqueo se
 enseguida y comprueba las herramientas entonces. Si ya consta que falta una, no
 espera a la otra (`lockStep` en `LockAuth.js`).
 
-Si falta alguna de las dos o no responde en 2 segundos (`TOOLS_TIMEOUT_MS`), el shell intenta el
-respaldo con `swaylock`, que necesita `swaylock`, `pgrep`, `systemd-run` y el
+Si falta alguna de las dos o no responde en 2 segundos (`TOOLS_TIMEOUT_MS`), el shell
+intenta el respaldo con `swaylock`, que necesita `swaylock`, `pgrep`, `systemd-run` y el
 entorno de sesión (`WAYLAND_DISPLAY` y `SWAYSOCK`). Si el respaldo falla, sea por
 el motivo que sea, o no termina en 3 segundos, se detiene y el shell toma el
 bloqueo nativo. La única forma de que la sesión quede sin bloquear es que Sway
@@ -241,10 +241,11 @@ comprobar las herramientas.
 `IpcHandler` expone `lock()` e `isLocked()` en el destino `swayshell`.
 `isLocked()` es verdadero cuando el shell ha pedido el bloqueo nativo y Sway no lo
 ha rechazado; no espera a que el compositor lo confirme. Cuando se usa el backend
-nativo, los puntos de entrada comprueban `isLocked()` durante 3 segundos como máximo,
-medidos con un reloj (ninguna consulta lenta los alarga: 2 del plazo de la comprobación
-de herramientas y 1 de margen, para no lanzar `swaylock` mientras el shell todavía la
-espera o lanza su respaldo) y recurren a `swaylock` cuando el shell no está
+nativo, los puntos de entrada comprueban `isLocked()` durante unos 3 segundos,
+medidos con un reloj (2 del plazo de la comprobación de herramientas y 1 de margen,
+para no lanzar `swaylock` mientras el shell todavía la espera o lanza su respaldo).
+Cada consulta se acota a lo que queda del plazo, con un mínimo de 0,1 segundos, así
+que el total apenas lo supera. Recurren a `swaylock` cuando el shell no está
 disponible o sigue siendo falso. Si el shell
 cae o se reinicia con la sesión bloqueada, un marcador privado en
 `$XDG_RUNTIME_DIR` asociado a la sesión activa de Sway permite al nuevo shell
