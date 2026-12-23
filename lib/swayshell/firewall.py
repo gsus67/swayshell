@@ -143,6 +143,7 @@ class CommandResult:
     stdout: str = ""
     stderr: str = ""
     os_error: bool = False
+    timed_out: bool = False
 
 
 def available(path):
@@ -181,10 +182,11 @@ def sanitize_text(value, limit=120):
 def _failure_detail(result):
     """What a failed command said, on one line; empty when we have no output of its own.
 
-    A timeout (-1) and a command that could not start (`os_error`, whose text is Python's
-    English OSError message with a path) are ours, not the command's.
+    A timeout (`timed_out`) and a command that could not start (`os_error`, whose text is
+    Python's English OSError message with a path) are ours, not the command's. A -1 return
+    code alone is not a timeout: a process killed by SIGHUP also gives -1 and its output is real.
     """
-    if result.returncode == -1 or result.os_error:
+    if result.timed_out or result.os_error:
         return ""
     return sanitize_activity_text(" ".join((result.stderr or result.stdout).split()), 140)
 
@@ -856,7 +858,7 @@ def run_argv(argv, *, timeout=15):
         )
         return CommandResult(completed.returncode, completed.stdout, completed.stderr)
     except subprocess.TimeoutExpired:
-        return CommandResult(-1, "", "timeout")
+        return CommandResult(-1, "", "timeout", timed_out=True)
     except OSError as error:
         return CommandResult(-2, "", str(error), os_error=True)
 

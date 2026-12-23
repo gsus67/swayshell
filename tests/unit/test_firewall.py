@@ -361,7 +361,9 @@ class FirewallTerminalCliTests(unittest.TestCase):
         self.assertEqual(len(fw._failure_detail(fw.CommandResult(1, said * 20, ""))), 140)
 
     def test_our_own_markers_and_dbus_texts_are_not_shown_as_command_output(self):
-        self.assertEqual(fw._failure_detail(fw.CommandResult(-1, "", "timeout")), "")
+        self.assertEqual(fw._failure_detail(fw.CommandResult(-1, "", "timeout", timed_out=True)), "")
+        # A process killed by SIGHUP also gives -1, but what it said is its own output.
+        self.assertEqual(fw._failure_detail(fw.CommandResult(-1, "", "said")), "said")
         # A command that could not start has only Python's English OSError text, with a path.
         self.assertEqual(fw._failure_detail(fw.CommandResult(
             -2, "", "[Errno 2] No such file or directory: '/usr/bin/pkexec'", os_error=True)), "")
