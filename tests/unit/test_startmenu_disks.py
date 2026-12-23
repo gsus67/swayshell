@@ -79,11 +79,27 @@ class FakeRunner:
         raise AssertionError(f"unexpected command: {args}")
 
 
+def layout_base():
+    """Carpeta donde crear los árboles de prueba: real y sin espacios, como /mnt.
+
+    TMPDIR puede pasar por un enlace (el producto rechaza un punto de montaje así) o llevar espacios
+    (fstab, /proc/self/mounts y semanage separan los campos con ellos). Las rutas que admite el
+    producto, /mnt/<nombre>, no tienen ninguna de las dos cosas.
+    """
+    base = os.path.realpath(tempfile.gettempdir())
+    if any(map(str.isspace, base)):
+        return os.path.realpath("/tmp")  # noqa: S108 - dentro se crea una carpeta privada (0700)
+    return base
+
+
 class DisksLayout(unittest.TestCase):
+    temporary_suffix = ""
+
     def setUp(self):
         self.enterContext(patch("sys.stdin.isatty", return_value=True))
         self.enterContext(patch("sys.stdout", new_callable=io.StringIO))
-        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.directory = Path(self.enterContext(
+            tempfile.TemporaryDirectory(suffix=self.temporary_suffix, dir=layout_base())))
         self.fstab = self.directory / "fstab"
         self.backup = self.directory / "fstab.swayshell.bak"
         self.staged = self.directory / "fstab.new"
@@ -885,6 +901,15 @@ class IconRepairTests(DisksLayout):
     def local_rule(self, spec, kind="all files", label="user_home_t"):
         return f"{spec:<50} {kind:<18} system_u:object_r:{label}:s0 \n"
 
+    @staticmethod
+    def pattern(path):
+        """La ruta como texto literal en una expresión de semanage.
+
+        Sin escapar, literal_prefix corta el texto fijo en el primer metacarácter (un «.», por
+        ejemplo) y rule_covers, ante la duda, da la regla por conflictiva.
+        """
+        return re.escape(str(path))
+
     def unmount(self):
         self.mounts.write_text("/dev/sda2 / ext4 rw,seclabel 0 0\n")
 
@@ -1023,8 +1048,8 @@ class IconRepairTests(DisksLayout):
         real = self.link_mount_root()
         for equivalent in (False, True):
             self.equivalences = f"{real} {self.mount_root}\n" if equivalent else ""
-            for line in (self.local_rule(f"{self.point}/web(/.*)?"),
-                         self.local_rule(f"{self.real_point}/web(/.*)?"),
+            for line in (self.local_rule(f"{self.pattern(self.point)}/web(/.*)?"),
+                         self.local_rule(f"{self.pattern(self.real_point)}/web(/.*)?"),
                          f"{self.mount_root} = /home\n", f"{real} = /home\n"):
                 with self.subTest(equivalent=equivalent, line=line):
                     self.local, self.calls = line, []
@@ -1526,18 +1551,22 @@ class IconRepairTests(DisksLayout):
 
     def test_a_previous_local_rule_or_subrule_stops_before_any_change(self):
         point = str(self.point)
+        # Las dos primeras repiten la expresión del producto; en las demás expresiones la ruta temporal va
+        # escapada, o un «.» en ella haría que chocaran por la duda y no por lo que se prueba. Las
+        # equivalencias («=») son rutas, no expresiones.
+        root, literal = self.pattern(self.mount_root), self.pattern(point)
         for line in (
                 self.local_rule(f"{point}(/.*)?", label="httpd_sys_content_t"),
                 self.local_rule(f"{point}(/.*)?", kind="regular file"),
-                self.local_rule(point, label="samba_share_t"),
-                self.local_rule(f"{point}/web(/.*)?", label="httpd_sys_content_t"),
-                self.local_rule(f"{point}/a.txt"),
-                self.local_rule(f"{self.mount_root}(/.*)?"),
-                self.local_rule(f"{self.mount_root}/[^/]+/cache(/.*)?"),
-                self.local_rule(f"{self.mount_root}/(datos|otro)(/.*)?"),
-                self.local_rule(f"{self.mount_root}/datosx?"),
-                self.local_rule(f"/srv/a|{self.mount_root}/[^/]+/web(/.*)?"),
-                self.local_rule(f"{self.mount_root}/foo|{self.mount_root}/dat[o]s/x"),
+                self.local_rule(literal, label="samba_share_t"),
+                self.local_rule(f"{literal}/web(/.*)?", label="httpd_sys_content_t"),
+                self.local_rule(f"{literal}/a.txt"),
+                self.local_rule(f"{root}(/.*)?"),
+                self.local_rule(f"{root}/[^/]+/cache(/.*)?"),
+                self.local_rule(f"{root}/(datos|otro)(/.*)?"),
+                self.local_rule(f"{root}/datosx?"),
+                self.local_rule(f"/srv/a|{root}/[^/]+/web(/.*)?"),
+                self.local_rule(f"{root}/foo|{root}/dat[o]s/x"),
                 f"{point} = /home\n",
                 f"{point}/sub = /var/www\n",
                 f"/srv/copia = {point}\n",
@@ -1551,11 +1580,11 @@ class IconRepairTests(DisksLayout):
                 self.assertIn(" ".join(line.split()), out)
 
     def test_rules_for_other_paths_do_not_block_the_repair(self):
-        root = self.mount_root
+        root = self.pattern(self.mount_root)
         self.local = "".join(self.local_rule(spec) for spec in (
             f"{root}/datos2(/.*)?", f"{root}/dat(/.*)?", f"{root}/otro/datos(/.*)?", f"{root}/datos-viejos",
             "/srv/web(/.*)?", "/srv/(a|b)(/.*)?", "/srv/[]|]x", "/srv/a\\|b")) + (
-            f"/srv/a = /var/www\n{root}/datos2 = /home\n")
+            f"/srv/a = /var/www\n{self.mount_root}/datos2 = /home\n")
         self.assertEqual(self.repair()[0], 0)
         self.assertEqual(self.calls, [self.query(), self.add(), self.relabel()])
 
@@ -1771,6 +1800,56 @@ class UserNamespaceTests(unittest.TestCase):
         if result.returncode == 77:
             self.skipTest("no se permiten espacios de usuarios")
         self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class DottedPathIconRepairTests(IconRepairTests):
+    """Las mismas reparaciones con un punto en la ruta temporal, como con un TMPDIR que lo lleve."""
+
+    temporary_suffix = ".punto"
+
+
+class HostileTmpdir:
+    """Sustituye el TMPDIR del entorno por target, o por un enlace a él llamado link."""
+
+    target = ""
+    link = ""
+
+    def setUp(self):
+        base = Path(self.enterContext(tempfile.TemporaryDirectory(dir=layout_base())))
+        temporary = base / self.target
+        temporary.mkdir()
+        if self.link:
+            (base / self.link).symlink_to(temporary, target_is_directory=True)
+            temporary = base / self.link
+        self.enterContext(patch.object(tempfile, "tempdir", str(temporary)))
+        super().setUp()
+
+
+class SpacedTmpdirIconRepairTests(HostileTmpdir, IconRepairTests):
+    """Las mismas reparaciones con un TMPDIR que lleva espacios."""
+
+    target = "con espacio"
+
+
+class SymlinkedTmpdirIconRepairTests(HostileTmpdir, IconRepairTests):
+    """Las mismas reparaciones con un TMPDIR que pasa por un enlace simbólico."""
+
+    target = "real"
+    link = "enlace"
+
+
+class LayoutBaseTests(unittest.TestCase):
+    def test_the_base_is_real_and_has_no_spaces_whatever_the_tmpdir(self):
+        base = Path(self.enterContext(tempfile.TemporaryDirectory(dir=layout_base())))
+        for name in ("real", "con espacio"):
+            (base / name).mkdir()
+        (base / "enlace").symlink_to(base / "real", target_is_directory=True)
+        (base / "alias").symlink_to(base / "con espacio", target_is_directory=True)
+        fallback = os.path.realpath("/tmp")  # noqa: S108 - solo se compara
+        for name, expected in (("real", str(base / "real")), ("enlace", str(base / "real")),
+                               ("con espacio", fallback), ("alias", fallback)):
+            with self.subTest(name=name), patch.object(tempfile, "tempdir", str(base / name)):
+                self.assertEqual(layout_base(), expected)
 
 
 if __name__ == "__main__":

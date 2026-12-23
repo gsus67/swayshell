@@ -2327,7 +2327,7 @@ def configure_exe_thumbnail(enable):
 def configure_exe_handler(enable):
     env = xdg_environment()
     current = None
-    _, desktop = exe_handler.paths()
+    desktop = exe_handler.desktop_path()
     if enable:
         for component in ("umu", "exe-desktop"):
             if (result := ensure_component(component)) != 0:
