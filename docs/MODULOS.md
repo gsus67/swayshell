@@ -722,7 +722,7 @@ Sin fuente válida, por ejemplo una VM sin GPU ni sensores CPU, el módulo
 queda `available=false` y se oculta sin afectar a los demás. Las cadenas
 externas se muestran como texto plano con `Theme.plainText`.
 Los parsers puros están en `shell/core/MonitorModel.js`; sus fixtures y
-pruebas Node se ejecutan también desde `python3 -m unittest discover -s tests/unit`.
+pruebas Node se ejecutan también desde `python3 -m unittest discover -s tests/unit -t .`.
 
 ### Batería, brillo, Bluetooth, luz nocturna y energía (opcionales)
 

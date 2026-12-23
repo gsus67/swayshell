@@ -568,9 +568,27 @@ class MaintenanceTests(DisksLayout):
 
     def test_probe_lists_disks(self):
         caps = self.helper["capabilities"]
-        with patch.object(disks, "entries", return_value=[{"name": "sda1"}]) as entries:
+        # No program of this machine is asked anything: not flatpak, whose answer depends on the profile, and
+        # not git, which the update check runs through shell_update.available (faked below).
+        asked, looked_up = [], []
+
+        def available(path):
+            looked_up.append(path)
+            return False
+
+        with patch.dict(caps.__globals__, {
+            "manager": lambda: "", "distribution": lambda: "", "available": available,
+            "probe": lambda *args, **_kwargs: asked.append(args) or "",
+            "flathub_scope": lambda: None, "package_context": lambda _installing: None,
+        }), patch.object(disks, "entries", return_value=[{"name": "sda1"}]) as entries, \
+                patch.object(caps.__globals__["shell_update"], "available", return_value=False) as update:
             self.assertEqual(caps()["disks"], [{"name": "sda1"}])
             entries.assert_called_once()
+            update.assert_called_once()
+        flatpak = caps.__globals__["FLATPAK"]
+        # The probe did look for flatpak, and was told it is not there: nothing asked it anything.
+        self.assertIn(flatpak, looked_up)
+        self.assertNotIn(flatpak, [args[0] for args in asked])
 
 
 class InteractiveDiskTests(unittest.TestCase):
