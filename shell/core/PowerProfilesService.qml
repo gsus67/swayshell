@@ -52,7 +52,7 @@ Item {
 
     // A reading asked for from outside (the panel opening) drops the old notice, and the change it
     // was about, with the mode read before, unless that change is still running.
-    function refresh(force = false) {
+    function refresh(force = false): void {
         messageKey = "";
         if (stage !== "set" && stage !== "confirm") {
             requested = "";
@@ -61,7 +61,7 @@ Item {
         read(force);
     }
 
-    function read(force, confirming = false) {
+    function read(force: bool, confirming = false): void {
         wanted = true;
         const command = source();
         if (command === null || !command.exists || busy)

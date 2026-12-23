@@ -50,7 +50,7 @@ Item {
         return Qt.point(local.x, local.y);
     }
 
-    function press(moduleId, item, scene, group = false) {
+    function press(moduleId, item, scene, group = false): void {
         if (!allowed || mover.running || phase !== "idle" || !item)
             return;
         if (!DragModel.knownModule(runtime.modules, moduleId))
@@ -77,7 +77,7 @@ Item {
         target = locate(cursor);
     }
 
-    function release(scene = null) {
+    function release(scene = null): void {
         if (phase === "idle")
             return;
         const wasDrag = phase === "dragging" || phase === "cancelled";
@@ -91,7 +91,7 @@ Item {
     }
 
     // Escape keeps the click blocked until release. Qt cancels the grab and tap together.
-    function cancel(grabLost = false) {
+    function cancel(grabLost = false): void {
         if (grabLost) {
             reset();
             return;
