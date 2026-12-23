@@ -16,7 +16,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   usa `dnf_install_context()`, añade ambas opciones y `--` antes de la ruta, y rechaza la
   instalación si los repositorios oficiales cambian tras la confirmación. Esa comprobación
   se hace también antes de descargar el RPM (hasta 512 MiB): si no hay ningún repositorio
-  oficial de Fedora, muestra un aviso específico (es/en) y no descarga ni instala. Nuevas
+  oficial de Fedora, muestra un aviso específico (es/en) y no descarga ni instala; si
+  cambian tras la confirmación, el aviso también dice ese motivo. Nuevas
   pruebas que lo fijan y actualización de `docs/STARTMENU.md`.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de

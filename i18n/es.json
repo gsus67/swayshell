@@ -1528,6 +1528,7 @@
   "startmenu.ai_rpm_signature_failed": "Falló la verificación de firma RPM; instalación cancelada.",
   "startmenu.ai_rpm_unsigned": "El RPM no está firmado con una clave de confianza (solo se verificaron los resúmenes); instalación cancelada.",
   "startmenu.ai_no_official_repos": "No se encontró ningún repositorio oficial de Fedora; instalación cancelada.",
+  "startmenu.ai_repos_changed": "Los repositorios oficiales de Fedora cambiaron tras la confirmación; instalación cancelada.",
   "startmenu.ai_rpm_tools_missing": "Se requieren curl y sudo",
   "startmenu.ai_package_install": "El gestor de paquetes instalará el paquete y sudo solicitará permisos en esta terminal.",
   "startmenu.ai_hermes_desktop": "Ejecuta: hermes desktop",

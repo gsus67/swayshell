@@ -2653,8 +2653,11 @@ def install_chatgpt_rpm(args, target):
                 return None
             current = path.lstat()
             if (not stat.S_ISREG(current.st_mode) or not os.path.samestat(verified, current)
-                    or verified.st_ctime_ns != current.st_ctime_ns or dnf_install_context() != context):
+                    or verified.st_ctime_ns != current.st_ctime_ns):
                 print(t("startmenu.maintenance_exec_failed"))
+                return 1
+            if dnf_install_context() != context:
+                print(t("startmenu.ai_repos_changed"))
                 return 1
             return subprocess.run(  # noqa: S603 - confirmed RPM in private directory
                 [SUDO, "--", DNF5, *DNF_OPTIONS, f"--repo={','.join(context[1])}", "--exclude=kernel,kernel-*",

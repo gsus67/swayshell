@@ -1885,9 +1885,12 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         with patch.dict(install.__globals__, {
             "available": lambda _: True, "confirm_ai_install": confirm,
             "dnf_install_context": lambda: next(changed),
-        }), patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()):
+        }), patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()) as out:
             self.assertEqual(install(["download"], "https://example.invalid/test.rpm"), 1)
         confirm.assert_called_once()
+        # El aviso dice el motivo: los repositorios cambiaron, no un fallo genérico.
+        self.assertIn(install.__globals__["t"]("startmenu.ai_repos_changed"), out.getvalue())
+        self.assertNotIn(install.__globals__["t"]("startmenu.maintenance_exec_failed"), out.getvalue())
         self.assertEqual(installs, [])
 
     def test_terminal_requires_confirmation_and_rechecks_the_timezone(self):
