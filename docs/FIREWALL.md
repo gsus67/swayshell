@@ -104,14 +104,26 @@ entender, o `/etc/default/ufw` está vacío, `bootConfOff` es falso y con la uni
 habilitada `bootState` es `unknown`. Las políticas predeterminadas tampoco se
 toman de un `/etc/default/ufw` que no se entienda.
 
+Que no se sepa si arranca con el equipo no es que esté apagado: `active` (si
+está encendido ahora) y la elección del motor no dependen de esa lectura
+estricta. Si los dos archivos se entienden, `active` es lo que carga `ufw-init`.
+Si no, es lo que lee UFW por su cuenta: de `/etc/default/ufw` y después de
+`/etc/ufw/ufw.conf`, las líneas que empiezan por `NOMBRE=valor` o
+`NOMBRE="valor"` (no con comillas simples), con el nombre y el valor en
+minúsculas, y manda la última. Con `ufw.conf` ilegible, `active` es falso.
+
 La tarjeta de estado muestra el resultado; salvo con `enabled`, la tarjeta y la
 salida de la terminal advierten de que el cortafuegos puede quedar apagado tras
 reiniciar. Con UFW, si además de la unidad falla `ENABLED=yes`, se muestran los
 dos avisos. La confirmación de activar los repite, salvo el de `ufw.conf`
-cuando activar ya reescribe la línea (`bootConfFixable`): `ufw.conf` tiene una
-línea `ENABLED` que UFW no lee como `yes`, por ejemplo `ENABLED=no`. En los
-demás casos el aviso pide editar la línea a `ENABLED=yes`; UFW da por habilitado
-un `ENABLED=Yes`, así que `sudo ufw enable` no lo reescribe.
+cuando activar ya escribe `ENABLED=yes` (`bootConfFixable`): `ufw enable` lo
+escribe si UFW, con la lectura de arriba de los dos archivos, no lee `yes`, y
+solo entonces. Es el caso de un `ENABLED=no`, de un `ENABLED='Yes'` (con comillas
+simples UFW no lo lee), de una línea `ENABLED=` vacía, de un `ufw.conf` vacío o
+sin línea `ENABLED`. En los demás casos el aviso pide editar la línea a
+`ENABLED=yes`: UFW da por habilitado un `ENABLED=Yes`, o un `yes` de
+`/etc/default/ufw` que un `ENABLED='no'` de `ufw.conf` no tapa para UFW, así que
+`sudo ufw enable` no escribe nada.
 Con `disabled` y `masked` se indica la orden para la unidad. SwayShell no
 ejecuta ninguna de esas órdenes ni edita el archivo. Con `firewalld`
 enmascarado y detenido el aviso dice además que no se puede activar, porque

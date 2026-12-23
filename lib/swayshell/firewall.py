@@ -824,14 +824,37 @@ def ufw_files_enabled(ufw_conf_text, default_ufw_text):
     return dict(defaults + conf).get("ENABLED") in ("yes", "YES")
 
 
-def ufw_enable_rewrites(ufw_conf_text):
-    """Whether "ufw enable" rewrites the ENABLED line: ufw takes "Yes" as already enabled."""
-    conf = dict(_ufw_assignments(ufw_conf_text) or ())
-    return "ENABLED" in conf and conf["ENABLED"].lower() != "yes"
+# ufw reads ENABLED on its own, apart from the shell: the lines of /etc/default/ufw and then of
+# ufw.conf that start NAME=value or NAME="value" (a value in single quotes is not one), the
+# name and the value in lower case, the last one winning. It writes ENABLED=yes unless that says yes.
+UFW_OWN_LINE_RE = re.compile(r'\w+="?\w+"?')
+
+
+def ufw_reads_enabled(ufw_conf_text, default_ufw_text):
+    """Whether ufw itself reads ENABLED as yes in these two files (what "ufw status" goes by)."""
+    enabled = ""
+    for text in (default_ufw_text, ufw_conf_text):
+        for line in (text or "").split("\n"):
+            if UFW_OWN_LINE_RE.match(line):
+                name, value = line.strip().split("=")[:2]
+                if name.lower() == "enabled":
+                    enabled = value.lower().strip('"')
+    return enabled == "yes"
+
+
+def ufw_enable_rewrites(ufw_conf_text, default_ufw_text):
+    """Whether "ufw enable" writes ENABLED=yes: ufw does not read the line as yes."""
+    return not ufw_reads_enabled(ufw_conf_text, default_ufw_text)
 
 
 def parse_ufw_config_files(ufw_conf_text, default_ufw_text, *, include_routed=False):
-    active = ufw_files_enabled(ufw_conf_text, default_ufw_text) is True
+    # Whether it starts at boot is one question and whether it is on now another: files beyond
+    # the strict reading leave the first untold, and the second is ufw's own reading of them.
+    boot = ufw_files_enabled(ufw_conf_text, default_ufw_text)
+    if boot is None and ufw_conf_text is not None:
+        active = ufw_reads_enabled(ufw_conf_text, default_ufw_text)
+    else:
+        active = boot is True
     incoming = ""
     outgoing = ""
     routed = ""
@@ -1045,8 +1068,9 @@ def read_boot_state(backend, binaries, runner, ufw_conf_path, ufw_default_path):
     enabled, fixable = None, False
     if backend == "ufw":
         conf_text = _read_text_file(ufw_conf_path, None)
-        enabled = ufw_files_enabled(conf_text, _read_text_file(ufw_default_path, None))
-        fixable = enabled is False and ufw_enable_rewrites(conf_text)
+        default_text = _read_text_file(ufw_default_path, None)
+        enabled = ufw_files_enabled(conf_text, default_text)
+        fixable = enabled is False and ufw_enable_rewrites(conf_text, default_text)
     conf_off = enabled is False
     if not binaries.get("systemctl"):
         return "unknown", conf_off, fixable

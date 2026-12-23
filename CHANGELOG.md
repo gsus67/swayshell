@@ -16,10 +16,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   terminal, con la orden para habilitarlo cuando corresponde. Con `ufw` se comprueba además
   que quede `ENABLED=yes` tras leer `/etc/default/ufw` y `/etc/ufw/ufw.conf`, sin el cual no
   carga reglas (también si el servicio no está habilitado), y se pide editar la línea, salvo
-  en la confirmación cuando activar ya la reescribe. Solo se interpretan líneas vacías,
-  comentarios y `NOMBRE=valor` sin nada que la shell pueda expandir o ejecutar; con
-  cualquier otra cosa (también finales de línea CRLF o bytes nulos) el resultado queda sin
-  comprobar. Con `firewalld` enmascarado y detenido se avisa de que no se puede activar.
+  en la confirmación cuando `ufw enable` ya escribe `ENABLED=yes` (según la lectura que hace
+  UFW de los dos archivos). Solo se interpretan líneas vacías, comentarios y `NOMBRE=valor`
+  sin nada que la shell pueda expandir o ejecutar; con cualquier otra cosa (también finales
+  de línea CRLF o bytes nulos) el arranque queda sin comprobar, pero no el estado actual ni
+  la elección del motor, que siguen la lectura propia de UFW. Con `firewalld` enmascarado y
+  detenido se avisa de que no se puede activar.
   SwayShell no cambia la habilitación.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
