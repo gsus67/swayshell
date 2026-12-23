@@ -612,7 +612,7 @@ FocusScope {
         : page === "all-apps" ? allAppsRows
         : searchPalette && page === "root" ? elevenPinned.concat(elevenRecommended)
         : (page === "remove" ? removeSections : pages[page] ?? [])
-            .map(entry => installGameRow(Object.assign({page}, entry)))
+            .map(entry => catalogPageRow(Object.assign({page}, entry)))
     // Remove only offers the sections that hold something, so they show up as things get installed.
     readonly property var removeSections: removalEntries((pages.remove ?? []).filter(section => hasRemovals(section.id)))
 
@@ -638,8 +638,8 @@ FocusScope {
                 install: I18n.t("startmenu.install"), open: I18n.t("taskbar.open"),
                 remove: I18n.t("startmenu.remove"),
                 loading: I18n.t(maintenance.loading ? "startmenu.maintenance_loading" : "startmenu.loading"),
-                installed: I18n.t("startmenu.ai_installed")
-            })).map(entry => installGameRow(entry))
+                installed: I18n.t("startmenu.ai_installed"), unknown: I18n.t("startmenu.state_unknown")
+            })).map(entry => catalogPageRow(entry))
     readonly property var visibleEntries: !filtering || wallpaperInput ? menuEntries
         : calculationRows.concat(customEntries, matches)
     readonly property string armedAction: power?.armedAction ?? ""
@@ -690,6 +690,9 @@ FocusScope {
                 return maintenanceData.gpus?.length ? I18n.t("startmenu.drivers_unavailable")
                     : I18n.t("startmenu.gpus_unavailable");
         }
+        // Search rows of unknown state are inert: the footer is what says the list could not be read.
+        if (listFailed && visibleEntries.some(entry => applicationsReason(entry) === "startmenu.apps_unknown"))
+            return I18n.t("startmenu.apps_unknown");
         if (page === "autologin") return "";
         if (page === "disks") {
             if (maintenance.loading) return I18n.t("startmenu.maintenance_loading");
@@ -737,8 +740,9 @@ FocusScope {
     }
     // An opening is an instance of this panel, which PanelHost loads anew each time. Visibility plays no part:
     // the panel hidden behind a file picker and shown again is still the same opening.
-    function requestCatalogue(): void {
-        if (page === "first-steps" && !filtering)
+    // wanted: a step of the guide that cannot be decided without the list.
+    function requestCatalogue(wanted = false) {
+        if (page === "first-steps" && !filtering && !wanted)
             return;
         // Our own list may still be unread: the taskbar went away while the menu was open.
         if (catalogueRequested && !(apps === localApps && localApps.loading))
@@ -1229,19 +1233,66 @@ FocusScope {
         setPage(parent, Math.max(0, rows.findIndex(entry => entry.id === page)));
     }
 
-    // Installed apps are opened, never reinstalled; nothing is offered until the system probe has finished.
+    // Installed apps are opened, never reinstalled; nothing is offered until the system probe has finished, nor
+    // what only the application list can tell while that list has not been read or could not be.
     function catalogState(entry: var): string {
         // Where the probe saw nothing in place of the Windows shortcut, that row does not wait for the list.
         const probed = entry.app === "tools:windows_vm" && Boolean(maintenanceData.windows_vm_launcher_gone);
         return Search.catalogState(entry, {
-            loading: maintenance.loading, listing: unlisted && !probed,
-            ai: maintenanceData.ai, removals, launcher: catalogLauncher
+            loading: maintenance.loading
+                || !!entry.launchIds?.length && !apps.loaded && apps.loading && !probed && !windowsVmBlocked(entry),
+            listing: unlisted && !probed && !windowsVmBlocked(entry),
+            appsFailed: listFailed && !probed && !windowsVmBlocked(entry), ai: maintenanceData.ai, removals, launcher: catalogLauncher
         });
     }
+
+    // The application list could not be read the last time and has not been read well since.
+    readonly property bool listFailed: Boolean(apps.failed)
 
     // The list of this opening is not read yet: the one in hand, if any, may predate an install. Installed apps
     // keep their row through a rescan; the others wait, as they already do for the system probe.
     readonly property bool unlisted: !catalogueRequested || Boolean(apps.loading)
+
+    // A missing /dev/kvm explains the Windows machine by itself: it is said before an unknown application list,
+    // and nothing installs the machine anyway.
+    function windowsVmBlocked(entry: var): bool {
+        return (entry.id === "windows-vm" || entry.id === "repair-windows-vm")
+            && !maintenance.loading && !!maintenanceData.windows_vm_reason;
+    }
+
+    // The probe has answered without finding the shortcut of the Windows machine or knowing that it is gone (somebody
+    // else's file has its name), and the list of this opening has not been asked for: only that list can say what
+    // the file is. The step asks for it when it is chosen, in whichever order the guide's probe came.
+    function stepNeedsList(entry: var): bool {
+        return entry.id === "step-windows" && !entry.launcher && !probePending && !maintenance.loading
+            && !catalogueRequested && !maintenanceData.windows_vm_launcher && !maintenanceData.windows_vm_launcher_gone
+            && !maintenanceData.windows_vm_reason;
+    }
+
+    // Why the application list or the probe leave a row that installs or opens an app without a known state.
+    // Removing does not depend on it, and Battle.net is found by its launcher although it is not a catalog app.
+    // The first-steps step of the Windows machine is the machine row of Tools, so it has the same states.
+    function applicationsReason(entry: var): string {
+        if (entry.id === "step-windows" && !entry.catalogAction) {
+            // Before the probe the guide has not asked anything: it would only say "loading" about a probe that
+            // choosing the step starts. Once asked, the machine row's states apply, except while the list that
+            // the probe left open is not requested: choosing the step requests it.
+            if (probePending || stepNeedsList(entry))
+                return "";
+            return applicationsReason(Object.assign({}, windowsVmEntry("windows-vm"), {page: entry.page ?? page}));
+        }
+        if (isRemovalRow({page: entry.page ?? page}) || !(entry.app || entry.id === "battlenet"))
+            return "";
+        const state = catalogState(entry);
+        if (state === "unknown")
+            return "startmenu.apps_unknown";
+        return state !== "loading" ? "" : loadingReason();
+    }
+
+    // What a catalog row waits for: the system probe first, then the application list. Rows and page say the same.
+    function loadingReason(): string {
+        return maintenance.loading ? "startmenu.maintenance_loading" : "startmenu.loading";
+    }
 
     function catalogLauncher(entry: var): var {
         const windows = entry.app === "tools:windows_vm";
@@ -1274,7 +1325,8 @@ FocusScope {
     }
 
     function catalogContext(removing, labels) {
-        return {removing, labels, isRemoval: isRemovalRow, state: catalogState, catalogRow: catalogRowFor};
+        return {removing, labels, isRemoval: isRemovalRow, state: catalogState, catalogRow: catalogRowFor,
+            loadingLabel: () => I18n.t(loadingReason())};
     }
 
     // The uninstall row of the same catalog app. Apps without a supported uninstaller have none.
@@ -1302,9 +1354,13 @@ FocusScope {
         }
     }
 
-    function installGameRow(entry: var): var {
-        return installedGame(entry)
-            ? Object.assign({}, entry, {installedGame: true, detail: I18n.t("startmenu.app_installed")}) : entry;
+    // A catalog row of a page: it says Installed when it is, or that its state is unknown (Games, Messaging, AI…).
+    function catalogPageRow(entry: var): var {
+        if (installedGame(entry))
+            return Object.assign({}, entry, {installedGame: true, detail: I18n.t("startmenu.app_installed")});
+        // A page row says its state is unknown; search rows already carry it from contextual().
+        return entry.catalogAction === undefined && applicationsReason(entry) === "startmenu.apps_unknown"
+            ? Object.assign({}, entry, {unknownState: true, detail: I18n.t("startmenu.state_unknown")}) : entry;
     }
 
     // Install only installs what is missing: an installed game, or Proton-GE (also listed in Compatibility), stays
@@ -1366,6 +1422,13 @@ FocusScope {
                 return "";
             return maintenance.launching ? "settings.working" : maintenanceData.foot ? "" : "startmenu.foot_missing";
         }
+        // A missing /dev/kvm explains itself before an unknown state and before the generic terminal checks.
+        if (windowsVmBlocked(entry))
+            return maintenanceData.windows_vm_reason;
+        // A running action is said before what the list or the probe leave unknown: nothing starts meanwhile.
+        const applications = applicationsReason(entry);
+        if (applications)
+            return maintenance.launching ? "settings.working" : applications;
         if (level === "first-steps") {
             if (entry.id === "step-dismiss")
                 return services?.settingsWriter && !services.settingsWriter.running ? "" : "settings.working";
@@ -1379,7 +1442,11 @@ FocusScope {
             if (maintenance.loading) return "startmenu.maintenance_loading";
             if (entry.id === "step-files")
                 return maintenanceData.thunar ? "" : "startmenu.thunar_missing";
-            return maintenanceData.windows_vm_reason || Requirements.actionReason("windows-vm",
+            // Without /dev/kvm nothing is installed. Without a launcher the step installs: only a list that was
+            // read can say there is none.
+            if (maintenanceData.windows_vm_reason)
+                return maintenanceData.windows_vm_reason;
+            return Requirements.actionReason("windows-vm",
                 {loading: false, launching: false, foot: maintenanceData.foot,
                     terminal: maintenanceData.terminal}) || "";
         }
@@ -1422,21 +1489,11 @@ FocusScope {
             return "settings.working";
         if (entry.id === "cleanup-clean-cache" && markedCaches.length === 0)
             return "cleanup.mark_first";
-        // While the application list is being read, an installed app would look missing. The rows of these pages
-        // carry no catalog action, so they wait here; search rows already wait through their catalog state.
-        if (["install-gaming", "install-messaging", "creation", "tools"].includes(level)
-                && (entry.id === "battlenet" ? unlisted && !catalogLauncher(entry)
-                    : entry.app && catalogState(entry) === "loading"))
-            return maintenance.loading ? "startmenu.maintenance_loading" : "startmenu.loading";
         if (entry.id === "battlenet" && level === "install-gaming") {
             if (maintenance.loading) return "startmenu.maintenance_loading";
             if (!maintenanceData.lutris) return "startmenu.lutris_missing";
             return maintenanceData.foot ? "" : "startmenu.foot_missing";
         }
-        // A missing /dev/kvm explains itself before the generic terminal checks.
-        if ((entry.id === "windows-vm" || entry.id === "repair-windows-vm")
-                && !maintenance.loading && maintenanceData.windows_vm_reason)
-            return maintenanceData.windows_vm_reason;
         const actionReason = Requirements.actionReason(entry.id,
             {loading: maintenance.loading, launching: maintenance.launching,
                 foot: maintenanceData.foot, terminal: maintenanceData.terminal});
@@ -1572,11 +1629,40 @@ FocusScope {
         } else if (probePending) {
             pendingStep = entry.id;
             probeSystem();
+        } else if (stepNeedsList(entry)) {
+            // The probe answered earlier in this guide: the list is read now, and resumeStep goes on when it ends.
+            pendingStep = entry.id;
+            requestCatalogue(true);
         } else if (entry.id === "step-files") {
             maintenance.openComputer();
         } else {
             maintenance.run("windows-vm", "");
         }
+    }
+
+    // The probe has answered, or the list a step waited for has been read: the step runs. One answer ends the
+    // wait, even if the row went away with it.
+    function resumeStep(): void {
+        const step = firstStepList().find(entry => entry.id === pendingStep);
+        if (!step) {
+            pendingStep = "";
+            return;
+        }
+        // The guide reads no application list. The Windows machine needs it only when the probe found a file under
+        // the name of its shortcut that is not ours: that is an application like any other, so it is read now and
+        // the step waits for it. A list of the taskbar read earlier may predate that file: it is read once per
+        // opening too, even though it already names the file.
+        const probeSilent = !maintenanceData.windows_vm_launcher && !maintenanceData.windows_vm_launcher_gone;
+        if (step.id === "step-windows" && !step.launcher
+                && (catalogState(windowsVmEntry("windows-vm")) === "loading" || probeSilent && !catalogueRequested)) {
+            requestCatalogue(true);
+            if (apps.busy())
+                return;
+        }
+        pendingStep = "";
+        // Composing a search has not changed its text yet, but it has moved on too.
+        if (!search.preeditText)
+            activate(Object.assign({page: "first-steps"}, step));
     }
 
     function activate(entry: var): void {
@@ -1848,6 +1934,11 @@ FocusScope {
 
     Connections {
         target: panel.apps
+        // The list read for a step of the guide ends: the step goes on, if the probe has answered.
+        function onLoadingChanged(): void {
+            if (!panel.apps.loading && panel.pendingStep && !maintenance.loading)
+                panel.resumeStep();
+        }
         function onLaunchFinished(success: bool, origin: var): void {
             if (origin !== panel)
                 return;
@@ -1898,12 +1989,7 @@ FocusScope {
         onLoadingChanged: {
             if (loading)
                 return;
-            // One answer ends the wait, even if the row went away with it.
-            const step = panel.firstStepList().find(entry => entry.id === panel.pendingStep);
-            panel.pendingStep = "";
-            // Composing a search has not changed its text yet, but it has moved on too.
-            if (step && !search.preeditText)
-                panel.activate(Object.assign({page: "first-steps"}, step));
+            panel.resumeStep();
         }
         onLaunchFinished: (success, files) => {
             if (success)
@@ -2331,7 +2417,7 @@ FocusScope {
                         || (!entry.current && !entry.displayOnly ? entry.description ?? "" : "")
                     unavailable: !entry.displayOnly && (!!reason && reason !== "startmenu.ai_installed"
                         || panel.installedGame(entry))
-                    showDetailWhenUnavailable: !!entry.installedGame
+                    showDetailWhenUnavailable: !!entry.installedGame || !!entry.unknownState
                     switchVisible: !!entry.cacheFolder || !!entry.dockKey || typeof entry.module?.enabled === "boolean"
                     switchChecked: entry.cacheFolder?.marked ?? entry.switchOn
                         ?? (entry.module ? configuration.checked(entry.module) : false)

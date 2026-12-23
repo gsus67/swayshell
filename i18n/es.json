@@ -870,6 +870,8 @@
   "startmenu.empty": "No hay aplicaciones.",
   "startmenu.load_failed": "No se pudieron cargar las aplicaciones.",
   "startmenu.loading": "Cargando aplicaciones…",
+  "startmenu.state_unknown": "Desconocido",
+  "startmenu.apps_unknown": "No se pudieron cargar las aplicaciones: no se sabe qué está instalado.",
   "startmenu.no_results": "No hay resultados.",
   "startmenu.nothing_to_remove": "Nada que eliminar",
   "startmenu.remove_select": "Elegir qué eliminar",

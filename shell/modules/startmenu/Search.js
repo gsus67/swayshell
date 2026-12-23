@@ -62,11 +62,14 @@ function search(index, page, query, enabled = entry => !entry.disabled, locale) 
 }
 
 // Adapts global results to what the user can do with each catalog app (entries carrying `app`).
-// context: {removing, isRemoval(row), state(row) -> "installed" | "present" | "missing" | "loading",
-//           labels: {install, open, remove, loading, installed}, catalogRow(row) -> catalog row of the same app | null}.
+// context: {removing, isRemoval(row), state(row) -> "installed" | "present" | "missing" | "loading" | "unknown",
+//           labels: {install, open, remove, loading, installed, unknown},
+//           catalogRow(row) -> catalog row of the same app | null,
+//           loadingLabel(row) -> what a loading row waits for, when that is not always labels.loading (optional)}.
 // Inside Remove only removal rows survive. Elsewhere one row per app offers install, open or nothing while the
-// state is unknown; its removal twin is dropped. A plain application row that belongs to a catalog app is replaced
-// by that app's row (keeping the application id in `appId` for pinning), so each app shows once. Other rows without `app` are left untouched.
+// state is loading or unknown; its removal twin is dropped. A plain application row that belongs to a catalog app
+// is replaced by that app's row (keeping the application id in `appId` for pinning), so each app shows once.
+// Other rows without `app` are left untouched.
 function contextual(rows, context) {
     const seen = new Set();
     const result = [];
@@ -92,10 +95,11 @@ function contextual(rows, context) {
             next = row;
         } else if (!context.isRemoval(entry)) {
             const state = context.state(entry);
+            const detail = state === "present" ? context.labels.installed
+                : state === "loading" && context.loadingLabel ? context.loadingLabel(entry) : context.labels[state];
             // "present" means installed but with nothing to open: shown, never offered again.
-            next = state === "loading" || state === "present"
-                ? Object.assign({}, entry, {catalogAction: "", displayOnly: true,
-                    detail: state === "loading" ? context.labels.loading : context.labels.installed})
+            next = ["loading", "present", "unknown"].includes(state)
+                ? Object.assign({}, entry, {catalogAction: "", displayOnly: true, detail})
                 : Object.assign({}, entry, state === "installed"
                     ? {catalogAction: "open", detail: context.labels.open}
                     : {catalogAction: "install", detail: context.labels.install});
@@ -140,16 +144,19 @@ function filterRows(rows, query, locale) {
 
 // State of a catalog app. An installed launcher always wins, even while the system probe is still loading:
 // native packages are not in the removal lists. "loading" only when there is no launcher to decide with.
-// env: {loading, listing: the application list is still to be read, ai: {id: status}, removals,
-// launcher(entry) -> truthy when an installed .desktop matches}.
+// "unknown" instead of "missing" when the application list failed and the entry has launchers to look for.
+// env: {loading, listing: the application list is still to be read, appsFailed, ai: {id: status}, removals,
+//       launcher(entry) -> truthy when an installed .desktop matches}.
 function catalogState(entry, env) {
     if (env.launcher(entry))
         return "installed";
     if (env.loading)
         return "loading";
     const [group, id] = String(entry.app).split(":");
+    // Not listed elsewhere either: only a list that was read can say it is missing.
+    const absent = env.appsFailed && entry.launchIds?.length ? "unknown" : "missing";
     if (group === "ai")
-        return env.ai?.[id] === "installed" ? "installed" : "missing";
+        return env.ai?.[id] === "installed" ? "installed" : absent;
     const removals = env.removals ?? {};
     // The Windows VM state only means there is something to remove: without our launcher the install
     // action stays offered, since repeating it resumes a cut setup or reuses the kept data.
@@ -158,7 +165,7 @@ function catalogState(entry, env) {
     if (listed)
         return "present";
     // "missing" needs an up to date application list, or an installed app would look installable.
-    return env.listing ? "loading" : "missing";
+    return env.listing ? "loading" : absent;
 }
 
 // Simple calculations: + - * / ^ and parentheses, with "." or "," decimals. Parsed by hand, never evaluated

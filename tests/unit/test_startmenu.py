@@ -505,6 +505,104 @@ ShellRoot {
 """
 
 
+# The guide opens and nothing reads the application list; choosing the step of the Windows machine, when the
+# probe finds somebody else's file under the name of its shortcut, makes the list the only thing that can say
+# what that file is: it is read then, and the step goes on when it ends.
+GUIDE_STEP_PROBE = """
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.core
+ShellRoot {
+    id: root
+    QtObject {
+        id: power
+        property string armedAction: ""
+        property bool busy: false
+        property string message: ""
+        property string lockReason: ""
+        function refreshHibernate() {}
+        function can(action) { return true; }
+        function cancel() {}
+    }
+    readonly property bool shared: Quickshell.env("WITH_TASKBAR") === "1"
+    Loader {
+        id: taskbar
+        active: root.shared
+        sourceComponent: ApplicationService {}
+    }
+    ProbeHost {
+        id: host
+        services: root.shared ? {power: power, taskbar: {applications: taskbar.item}} : {power: power}
+    }
+    FileView { id: marker; path: Quickshell.env("SCAN_MARKER"); blockAllReads: true; printErrors: false }
+    function scans() {
+        marker.reload();
+        return marker.text().split("\\n").filter(line => line !== "").length;
+    }
+    Timer {
+        running: true; interval: 100; repeat: true
+        property int phase: 0
+        property int ticks: 0
+        property int quiet: 0
+        property int seen: -1
+        property var report: ({})
+        onTriggered: {
+            if (++ticks > 300) { console.error("GUIDE_TIMEOUT", phase); Qt.exit(1); return; }
+            try {
+                if (phase === 0) {
+                    if (root.shared && taskbar.item?.loading !== false)
+                        return;
+                    host.toggle({id: "startmenu", panel: PANEL_URL, settings: {}}, Quickshell.screens[0], 40, 60, "top");
+                    host.panelItem.setPage("first-steps");
+                    phase = 1;
+                    return;
+                }
+                const panel = host.panelItem;
+                const count = root.scans();
+                // Idle: no scan under way, and the probe, once asked, has answered.
+                const busy = taskbar.item?.busy() === true || panel.applications.busy() === true
+                    || (!panel.probePending && panel.maintenanceData.terminal === undefined);
+                quiet = !busy && count === seen ? quiet + 1 : 0;
+                seen = count;
+                if (quiet < 15)
+                    return;
+                quiet = 0;
+                const row = panel.visibleEntries.find(entry => entry.id === "step-windows");
+                if (phase === 1) {
+                    report.opened = {scans: count, row: row !== undefined, pending: panel.pendingStep,
+                        probePending: panel.probePending};
+                    // Another step may ask the probe first: by then it has answered, and the list was not read.
+                    const first = panel.visibleEntries.find(entry => entry.id === FIRST_STEP);
+                    if (first) {
+                        panel.activate(first);
+                        phase = 2;
+                    } else {
+                        panel.activate(row);
+                        phase = 3;
+                    }
+                } else if (phase === 2) {
+                    report.answered = {scans: count, pending: panel.pendingStep, probePending: panel.probePending,
+                        reason: panel.unavailableReason(row), interactive: panel.interactive(row)};
+                    panel.activate(row);
+                    phase = 3;
+                } else {
+                    report.chosen = {scans: count, pending: panel.pendingStep, loading: panel.applications.loading,
+                        reason: panel.unavailableReason(row), interactive: panel.interactive(row)};
+                    stop();
+                    console.log("GUIDE_REPORT " + JSON.stringify(report));
+                    Qt.quit();
+                }
+            } catch (error) {
+                console.error("GUIDE_FAIL", phase, error);
+                Qt.exit(1);
+            }
+        }
+    }
+}
+"""
+
+
 # Leaving the guide while apps.py runs (held by the gate), after something was installed: without a taskbar the
 # list is still unread; with one, the list in hand predates the install.
 PENDING_LIST_PROBE = """
@@ -921,9 +1019,37 @@ class CatalogueScanTests(unittest.TestCase):
         report = json.loads(output.split("ABANDONED_REPORT ", 1)[1].splitlines()[0])
         # The abandoned run is not one to wait for, and what is asked after it counts as being read.
         self.assertEqual(report["expired"], {"busy": False, "loading": False, "failed": True})
-        self.assertEqual(report["asked"], {"busy": True, "loading": True, "failed": False})
+        # The failure stays, as after any other: only a list that was read ends it.
+        self.assertEqual(report["asked"], {"busy": True, "loading": True, "failed": True})
         self.assertEqual(report["done"], {"busy": False, "loading": False, "failed": False})
         self.assertEqual((report["scans"], report["entries"]), (2, 1))
+
+    def test_the_windows_step_reads_the_list_when_a_foreign_file_has_the_name_of_its_shortcut(self):
+        foreign = [("swayshell-windows-vm.desktop", None)]
+        # "step-files": that step asked the probe first, so it had answered when the Windows step was chosen.
+        for first in ("", "step-files"):
+            for with_taskbar in (False, True):
+                with self.subTest(first=first, with_taskbar=with_taskbar):
+                    output, _, _ = self.session(
+                        GUIDE_STEP_PROBE.replace("FIRST_STEP", json.dumps(first)), with_taskbar, "foreign", foreign)
+                    report = json.loads(output.split("GUIDE_REPORT ", 1)[1].splitlines()[0])
+                    commands = [line.split("MAINTENANCE ", 1)[1].strip() for line in output.splitlines()
+                                if "MAINTENANCE " in line]
+                    # Opening the guide reads nothing: the taskbar's own scan is the only one there is.
+                    self.assertEqual(report["opened"], {"scans": 1 if with_taskbar else 0, "row": True,
+                                                        "pending": "", "probePending": True})
+                    if first:
+                        # The probe answered and nothing read the list: the row is not left waiting for it.
+                        self.assertEqual(report["answered"], {
+                            "scans": 1 if with_taskbar else 0, "pending": "", "probePending": False,
+                            "reason": "", "interactive": True})
+                    else:
+                        self.assertNotIn("answered", report)
+                    # Choosing the step asks the probe, which cannot tell: the list is read, once, and not waited
+                    # for forever. Somebody else's file is an application, and the guide creates its own machine.
+                    self.assertEqual(report["chosen"], {"scans": 2 if with_taskbar else 1, "pending": "",
+                                                        "loading": False, "reason": "", "interactive": True})
+                    self.assertEqual(commands, ["windows-vm"])
 
     def test_the_guide_does_not_mention_an_absent_windows_machine(self):
         report, windows = self.scans(with_taskbar=False, windows="absent")
@@ -1156,7 +1282,9 @@ class DesktopEntryTests(unittest.TestCase):
         )
         test_terminal.chmod(0o700)
         service = core / "MaintenanceService.qml"
-        service.write_text(service.read_text().replace('"/usr/bin/systemd-run"', json.dumps(str(test_terminal))))
+        service.write_text(service.read_text().replace('"/usr/bin/systemd-run"', json.dumps(str(test_terminal)))
+            .replace("readonly property bool launching: terminal.running",
+                "property bool testLaunching: false\n    readonly property bool launching: terminal.running || testLaunching"))
         settings_unit = self.root / "settings-unit"
         settings_unit.write_text(
             "#!/usr/bin/python3\n"
@@ -1583,8 +1711,207 @@ ShellRoot {
         rows = panel.visibleEntries.filter(entry => entry.app === "ai:codex");
         require(rows.length === 1 && rows[0].displayOnly && !rows[0].catalogAction && !panel.interactive(rows[0]),
             "Nothing must be offered before the installation state is known");
+        // The rows of the catalog pages wait for the probe too: inactive, saying so, as search does.
+        for (const [group, id] of [["install-messaging", "element"], ["install-gaming", "battlenet"],
+                ["ai", "codex"]]) {
+            panel.setPage(group);
+            const waitingRow = panel.menuEntries.find(entry => entry.id === id);
+            require(waitingRow && !panel.interactive(waitingRow)
+                && panel.reasonText(waitingRow) === I18n.t("startmenu.maintenance_loading"),
+                "A catalog page row must wait for the system probe: " + group + "/" + id);
+        }
+        panel.setPage("root");
         panel.testMaintenance.loading = probe;
+        // apps.py failed: an app listed nowhere is unknown, in search and in its page, and nothing installs it.
+        const read = panel.apps.failed;
+        panel.apps.failed = true;
+        search.text = "element";
+        rows = panel.visibleEntries.filter(entry => entry.app === "messaging:element");
+        require(rows.length === 1 && rows[0].displayOnly && !rows[0].catalogAction && !panel.interactive(rows[0])
+            && rows[0].detail === I18n.t("startmenu.state_unknown"),
+            "A failed application list must show the app as unknown, not offer to install it");
+        require(panel.statusMessage === I18n.t("startmenu.apps_unknown"),
+            "Search must warn that the application list failed: " + panel.statusMessage);
         search.clear();
+        panel.setPage("install-messaging");
+        const unknown = panel.menuEntries.find(entry => entry.id === "element");
+        require(unknown && unknown.detail === I18n.t("startmenu.state_unknown") && !panel.interactive(unknown)
+            && panel.reasonText(unknown) === I18n.t("startmenu.apps_unknown"),
+            "A page row of unknown state must say so and install nothing");
+        // Battle.net is found by its launcher, not by the catalog: it is unknown too.
+        panel.setPage("install-gaming");
+        const battle = panel.menuEntries.find(entry => entry.id === "battlenet");
+        require(battle && battle.unknownState && battle.detail === I18n.t("startmenu.state_unknown")
+            && !panel.interactive(battle) && panel.reasonText(battle) === I18n.t("startmenu.apps_unknown"),
+            "Battle.net must be unknown, not installable, when the application list failed");
+        panel.apps.failed = read;
+        // Until apps.py has answered once nothing is offered to install: not Battle.net, not an app of the catalog.
+        const readLoaded = panel.apps.loaded;
+        const readLoading = panel.apps.loading;
+        panel.apps.loaded = false;
+        panel.apps.loading = true;
+        const waiting = panel.menuEntries.find(entry => entry.id === "battlenet");
+        require(waiting && !panel.interactive(waiting) && panel.reasonText(waiting) === I18n.t("startmenu.loading"),
+            "Battle.net must not offer installing before the first answer");
+        panel.setPage("install-messaging");
+        const pending = panel.menuEntries.find(entry => entry.id === "element");
+        require(pending && !panel.interactive(pending) && panel.reasonText(pending) === I18n.t("startmenu.loading"),
+            "A catalog app must not offer installing before the first answer");
+        search.text = "element";
+        rows = panel.visibleEntries.filter(entry => entry.app === "messaging:element");
+        require(rows.length === 1 && rows[0].displayOnly && !rows[0].catalogAction && !panel.interactive(rows[0]),
+            "Search must not offer installing before the first answer");
+        search.clear();
+        panel.apps.loaded = readLoaded;
+        panel.apps.loading = readLoading;
+        panel.apps.failed = true;
+        const data = panel.testMaintenance.data;
+        const withMachine = Object.assign({}, data,
+            {removals: Object.assign({}, data.removals, {windows_vm: true})});
+        panel.testMaintenance.data = withMachine;
+        // Before the probe the guide has asked nothing: the step can be chosen, with no state and no warning,
+        // whether the list failed or is still loading. Choosing it asks, and only then is the machine Unknown.
+        const wasPending = panel.probePending;
+        panel.probePending = true;
+        panel.setPage("first-steps");
+        for (const [failed, loading] of [[true, false], [false, true]]) {
+            panel.apps.loaded = false;
+            panel.apps.failed = failed;
+            panel.apps.loading = loading;
+            const early = panel.menuEntries.find(entry => entry.id === "step-windows");
+            require(early && panel.interactive(early) && !early.unknownState
+                && early.detail !== I18n.t("startmenu.state_unknown")
+                && panel.applicationsReason(early) === "" && panel.unavailableReason(early) === ""
+                && panel.statusMessage !== I18n.t("startmenu.apps_unknown")
+                && panel.statusMessage !== I18n.t("startmenu.loading"),
+                "Before the probe the guide step must be offered without state or warning: " + failed + "/"
+                + loading);
+        }
+        panel.apps.failed = true;
+        panel.apps.loading = readLoading;
+        panel.probePending = false;
+        panel.setPage("tools");
+        panel.setPage("first-steps");
+        const machine = panel.menuEntries.find(entry => entry.id === "step-windows");
+        require(machine && !panel.interactive(machine)
+            && panel.unavailableReason(machine) === "startmenu.apps_unknown",
+            "The guide must not install a machine of unknown state");
+        // The step says Unknown on its row and the footer warns about the list, as the machine row of Tools does.
+        require(machine.unknownState && machine.detail === I18n.t("startmenu.state_unknown")
+            && panel.statusMessage === I18n.t("startmenu.apps_unknown"),
+            "The guide step of an unknown machine must say Unknown and the footer must warn: " + machine.detail
+            + " / " + panel.statusMessage);
+        // A running action is said before the unknown state of the list: nothing starts meanwhile.
+        panel.testMaintenance.testLaunching = true;
+        const busyStep = panel.menuEntries.find(entry => entry.id === "step-windows");
+        require(busyStep && panel.applicationsReason(busyStep) === "startmenu.apps_unknown"
+            && panel.unavailableReason(busyStep) === "settings.working",
+            "A running action must be said before an unknown list on the guide step: "
+            + (busyStep && panel.unavailableReason(busyStep)));
+        panel.setPage("tools");
+        const busyRow = panel.menuEntries.find(entry => entry.id === "windows-vm");
+        require(busyRow && panel.applicationsReason(busyRow) === "startmenu.apps_unknown"
+            && panel.unavailableReason(busyRow) === "settings.working",
+            "A running action must be said before an unknown list on a catalog row: "
+            + (busyRow && panel.unavailableReason(busyRow)));
+        panel.testMaintenance.testLaunching = false;
+        require(panel.unavailableReason(busyRow) === "startmenu.apps_unknown",
+            "Without a running action the unknown state must be said again");
+        // The probe saw the shortcut of the machine gone: that row does not wait for the list, so a list that
+        // failed does not make it Unknown, in Tools and in the guide; the other apps stay Unknown.
+        panel.testMaintenance.data = Object.assign({}, withMachine, {windows_vm_launcher_gone: "/tmp/gone.desktop"});
+        for (const id of ["windows-vm", "repair-windows-vm"]) {
+            const goneRow = panel.menuEntries.find(entry => entry.id === id);
+            require(goneRow && !goneRow.unknownState && goneRow.detail !== I18n.t("startmenu.state_unknown")
+                && panel.applicationsReason(goneRow) === "",
+                "A machine whose shortcut is gone must not be Unknown when the list failed: " + id);
+        }
+        panel.setPage("first-steps");
+        const goneStep = panel.menuEntries.find(entry => entry.id === "step-windows");
+        require(goneStep && !goneStep.unknownState && goneStep.detail !== I18n.t("startmenu.state_unknown")
+            && panel.applicationsReason(goneStep) === ""
+            && panel.statusMessage !== I18n.t("startmenu.apps_unknown"),
+            "The guide step of a machine whose shortcut is gone must not be Unknown when the list failed: "
+            + (goneStep && goneStep.detail));
+        panel.setPage("install-messaging");
+        const stillUnknown = panel.menuEntries.find(entry => entry.id === "element");
+        require(stillUnknown && stillUnknown.unknownState
+            && panel.applicationsReason(stillUnknown) === "startmenu.apps_unknown",
+            "The other apps must stay Unknown when the list failed, whatever the probe saw of the machine");
+        // The same when the machine was never created: nothing in place of the shortcut either, so the row
+        // does not wait for the list and offers creating it instead of saying Unknown.
+        // The guide has no step for a machine that does not exist, so only the row of Tools is checked.
+        panel.testMaintenance.data = Object.assign({}, data,
+            {native_installer: true, windows_vm_launcher_gone: "/tmp/gone.desktop"});
+        panel.setPage("tools");
+        const newRow = panel.menuEntries.find(entry => entry.id === "windows-vm");
+        require(newRow && !newRow.unknownState && newRow.detail !== I18n.t("startmenu.state_unknown")
+            && panel.applicationsReason(newRow) === "",
+            "A machine never created must not be Unknown when the list failed");
+        panel.testMaintenance.data = withMachine;
+        panel.setPage("first-steps");
+        // Without /dev/kvm that is what the machine says, before the unknown state of the list.
+        // The machine is still there: only /dev/kvm is missing, so the guide still lists its step.
+        panel.testMaintenance.data = Object.assign({}, withMachine, {windows_vm_reason: "startmenu.windows_vm_kvm"});
+        require(panel.unavailableReason(machine) === "startmenu.windows_vm_kvm"
+            && panel.unavailableReason(panel.windowsVmEntry("windows-vm")) === "startmenu.windows_vm_kvm"
+            && panel.unavailableReason(panel.windowsVmEntry("repair-windows-vm")) === "startmenu.windows_vm_kvm",
+            "A missing /dev/kvm must be said before an unknown application list");
+        const blockedStep = panel.menuEntries.find(entry => entry.id === "step-windows");
+        require(!blockedStep.unknownState && blockedStep.detail !== I18n.t("startmenu.state_unknown")
+            && panel.reasonText(blockedStep) === I18n.t("startmenu.windows_vm_kvm")
+            && panel.statusMessage !== I18n.t("startmenu.apps_unknown"),
+            "Without /dev/kvm the guide step must give that reason, not Unknown nor the list warning: "
+            + blockedStep.detail + " / " + panel.statusMessage);
+        // The same on the row of Tools and in search: the reason of /dev/kvm, never Unknown.
+        panel.setPage("tools");
+        for (const id of ["windows-vm", "repair-windows-vm"]) {
+            const vmRow = panel.menuEntries.find(entry => entry.id === id);
+            require(vmRow && !vmRow.unknownState && vmRow.detail !== I18n.t("startmenu.state_unknown")
+                && panel.reasonText(vmRow) === I18n.t("startmenu.windows_vm_kvm"),
+                "Without /dev/kvm the machine row must give that reason, not Unknown: " + id);
+            // The list warning of the footer belongs to the other rows of Tools (LocalSend, Bitwarden...), which
+            // are of unknown state; the machine rows themselves must not contribute to it.
+            require(panel.applicationsReason(vmRow) === "",
+                "Without /dev/kvm the machine row must not ask for the list warning: " + id);
+        }
+        search.text = "windows virtual machine";
+        const searched = panel.visibleEntries.find(entry => entry.id === "windows-vm");
+        require(searched && searched.detail !== I18n.t("startmenu.state_unknown")
+            && panel.reasonText(searched) === I18n.t("startmenu.windows_vm_kvm"),
+            "Search must give the reason of /dev/kvm for the machine, not Unknown");
+        require(!panel.visibleEntries.some(entry => entry.app === "tools:windows_vm"
+                && panel.applicationsReason(entry) === "startmenu.apps_unknown"),
+            "Without /dev/kvm the machine rows of search must not warn about the list");
+        // The same while apps.py has not answered yet: the reason of /dev/kvm, never "Loading applications".
+        panel.apps.loaded = false;
+        panel.apps.loading = true;
+        panel.apps.failed = false;
+        const waitingVm = panel.visibleEntries.find(entry => entry.id === "windows-vm");
+        require(waitingVm && panel.reasonText(waitingVm) === I18n.t("startmenu.windows_vm_kvm")
+            && panel.unavailableReason(waitingVm) === "startmenu.windows_vm_kvm"
+            && panel.applicationsReason(waitingVm) === "",
+            "Search must give the reason of /dev/kvm for the machine while the list is loading");
+        panel.setPage("tools");
+        for (const id of ["windows-vm", "repair-windows-vm"]) {
+            const toolsVm = panel.menuEntries.find(entry => entry.id === id);
+            require(toolsVm && panel.unavailableReason(toolsVm) === "startmenu.windows_vm_kvm",
+                "Tools must give the reason of /dev/kvm while the list is loading: " + id);
+        }
+        panel.setPage("first-steps");
+        const waitingStep = panel.menuEntries.find(entry => entry.id === "step-windows");
+        require(waitingStep && panel.unavailableReason(waitingStep) === "startmenu.windows_vm_kvm"
+            && panel.reasonText(waitingStep) === I18n.t("startmenu.windows_vm_kvm"),
+            "The guide step must give the reason of /dev/kvm while the list is loading, not Loading");
+        panel.apps.loaded = readLoaded;
+        panel.apps.loading = readLoading;
+        panel.apps.failed = true;
+        search.clear();
+        panel.testMaintenance.data = data;
+        panel.probePending = wasPending;
+        panel.setPage("first-steps");
+        panel.setPage("root");
+        panel.apps.failed = read;
     }
 
     function checkMouseBack(panel) {
@@ -1873,6 +2200,9 @@ ShellRoot {
             if (++ticks > 450)
                 throw new Error("timed out, menu " + host.isOpen + ", catalog " + catalog.visible
                     + " (" + catalog.catalog + ", " + catalog.entries.length + " entries, " + catalog.message + ")");
+            // Catalog rows offer nothing until apps.py has answered once.
+            if (host.isOpen && panel && panel.apps.loading && !panel.apps.loaded)
+                return;
             if (phase === 0 && widget.contractValid && widget.widget.tooltip === "Menú de inicio") {
                 widget.widget.togglePanel();
                 phase++;
