@@ -1205,8 +1205,13 @@ FocusScope {
     // Removing does not depend on it, and Battle.net is found by its launcher although it is not a catalog app.
     // The first-steps step of the Windows machine is the machine row of Tools, so it has the same states.
     function applicationsReason(entry: var): string {
-        if (entry.id === "step-windows" && !entry.catalogAction)
+        if (entry.id === "step-windows" && !entry.catalogAction) {
+            // Before the probe the guide has not asked anything: it would only say "loading" about a probe that
+            // choosing the step starts. Once asked, the machine row's states apply.
+            if (probePending)
+                return "";
             return applicationsReason(Object.assign({}, windowsVmEntry("windows-vm"), {page: entry.page ?? page}));
+        }
         if (isRemovalRow({page: entry.page ?? page}) || !(entry.app || entry.id === "battlenet"))
             return "";
         const state = catalogState(entry);
