@@ -795,6 +795,25 @@ class StagedVerificationTests(DisksLayout):
                 self.assertNotIn(disks.t("startmenu.disks_restore_failed"), out.getvalue())
             self.assertNotIn(disks.t("startmenu.disks_rolled_back"), out.getvalue())
 
+    def test_fstab_changed_while_waiting_for_confirmation_is_kept(self):
+        for action in disks.ACTIONS:
+            self.fstab.write_text("" if action == disks.MOUNT_AT_BOOT else
+                                  disks.fstab_line("1234-ABCD", "/mnt/data", "exfat", 1000, 1000) + "\n")
+            runner = FakeRunner()
+
+            def edit_during_wait(*args):
+                self.fstab.write_text(self.fstab.read_text() + "# editado a mano\n")
+                return ""
+
+            with patch("builtins.input", side_effect=edit_during_wait), \
+                    patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(disks.run(action, "1234-ABCD", 1000, 1000, rows=[self.row()],
+                                           runner=runner, **self.paths()), 6)
+            self.assertIn("# editado a mano", self.fstab.read_text())
+            self.assertFalse(any("/usr/bin/mv" in call for call in runner.calls))
+            self.assertIn(disks.t("startmenu.disks_fstab_changed"), out.getvalue())
+            self.assertNotIn(disks.t("startmenu.disks_rolled_back"), out.getvalue())
+
     def test_both_actions_verify_before_replacing_fstab(self):
         for action in disks.ACTIONS:
             self.fstab.write_text("" if action == disks.MOUNT_AT_BOOT else

@@ -1832,6 +1832,7 @@
   "security.retry": "Volver a leer el estado",
   "startmenu.disks_restore_failed": "La operación falló y no se pudo confirmar la restauración de /etc/fstab. Revisa el archivo y su copia antes de reiniciar.",
   "startmenu.disks_backup_failed": "No se pudo crear la copia de /etc/fstab. No se modificó el archivo.",
+  "startmenu.disks_fstab_changed": "/etc/fstab cambió mientras se esperaba la confirmación. No se modificó el archivo; vuelve a intentarlo.",
   "install.optional_disks": "Permite consultar, montar y abrir discos.",
   "firewall.security_title": "SwayShell Security",
   "firewall.engine": "Motor: {backend}",

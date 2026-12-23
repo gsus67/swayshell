@@ -468,6 +468,8 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
         "created": created,
         "name": str(point),
         "media": row["fstype"] in MEDIA_FSTYPES,
+        "original": text,
+        "backup": backup,
     }
 
 
@@ -491,6 +493,8 @@ def build_repair(uuid, text, *, fstab=FSTAB, backup=BACKUP, staged=STAGED):
         "name": name,
         "media": True,
         "repair": True,
+        "original": text,
+        "backup": backup,
     }
 
 
@@ -520,6 +524,8 @@ def build_disable(uuid, *, fstab=FSTAB, backup=BACKUP, staged=STAGED):
         "created": False,
         "name": name,
         "media": True,
+        "original": text,
+        "backup": backup,
     }
 
 
@@ -552,6 +558,9 @@ def apply(plan, runner):
         if not succeeded(run_step(runner, args, data)):
             return rollback()
         backed_up = backed_up or index == 0
+        if index == 0 and read_fstab(plan["backup"]) != plan["original"]:
+            # Cambió mientras se esperaba la confirmación: instalar la versión preparada lo perdería.
+            return 6
         if MKDIR in args and plan.get("created"):
             point_created = True
     for args in (plan["verify"], plan.get("mount")):
@@ -911,7 +920,8 @@ def run(action, value, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
     if not confirm("startmenu.terminal_confirm"):
         return None
     result = apply(plan, runner)
-    print(t({4: "startmenu.disks_restore_failed", 5: "startmenu.disks_backup_failed"}.get(
+    print(t({4: "startmenu.disks_restore_failed", 5: "startmenu.disks_backup_failed",
+             6: "startmenu.disks_fstab_changed"}.get(
         result, "startmenu.disks_rolled_back")) if result else
           t("startmenu.disks_repaired" if plan.get("repair") else "startmenu.disks_enabled"
             if action == MOUNT_AT_BOOT else "startmenu.disks_disabled", name=plan["name"]))

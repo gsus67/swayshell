@@ -43,6 +43,8 @@ preparado con `findmnt --verify` antes de reemplazar fstab y vuelve a verificar
 el resultado. El punto de montaje se crea antes de verificar. Los fallos eliminan
 el archivo preparado y el directorio creado, conservando directorios previos.
 Si falla la copia inicial, se informa del fallo sin intentar restaurar fstab.
+Tras la copia se compara con el texto que se mostró para confirmar: si `/etc/fstab`
+cambió mientras se esperaba, se aborta sin instalar la versión preparada y se avisa.
 Si falla el montaje, restaura la copia. Solo retira entradas marcadas como propias; los sistemas Linux conservan sus permisos originales.
 Las líneas llevan `x-gvfs-show` para que gvfs muestre el disco en el gestor de
 archivos. Si una línea propia escrita antes no la tiene, «Mostrar en el gestor
