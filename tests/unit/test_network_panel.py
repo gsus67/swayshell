@@ -596,7 +596,31 @@ class NetworkServiceTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, output)
             for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
                 self.assertNotIn(error, output)
-            self.assertEqual((root / "calls").read_text().splitlines(), ["delete"])
+            # The stale profile is deleted detached, which may outlive the shell by a moment.
+            calls = root / "calls"
+            deadline = time.monotonic() + 5
+            while (not calls.exists() or not calls.read_text()) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertEqual(calls.read_text().splitlines(), ["delete"])
+
+    def test_the_fake_nmcli_never_exposes_a_half_written_store(self):
+        # A detached delete runs next to the service's reads: a store rewritten in place could be
+        # read empty, and the failed read left the panel on «nmcli unavailable».
+        uuid = "00000001-1111-2222-3333-444444444444"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "nmcli").write_text(JOIN_PROCESS)
+            # The newline tells a rewrite of the same data apart, so ssids.json written in place shows.
+            before = json.dumps({uuid: "Old"}) + "\n"
+            for name in ("profiles.json", "ssids.json"):
+                (root / name).write_text(before)
+                # A second name for the file a reader already has open.
+                os.link(root / name, root / f"{name}.seen")
+            subprocess.run([sys.executable, str(root / "nmcli"), "connection", "delete", "uuid", uuid],  # noqa: S603 - this interpreter and the test's fake nmcli, no shell
+                           check=True, timeout=10)
+            for name in ("profiles.json", "ssids.json"):
+                self.assertEqual((root / f"{name}.seen").read_text(), before, name)
+            self.assertEqual(json.loads((root / "profiles.json").read_text()), {})
 
     def test_rebuilt_rows_keep_the_focus_between_saved_networks_of_the_same_name(self):
         uuid = "{:08d}-1111-2222-3333-444444444444"
@@ -1214,9 +1238,15 @@ def called(action):
 names = root / "ssids.json"
 ssids = json.loads(names.read_text()) if names.exists() else {}
 
+def replace(path, data):
+    # A detached delete runs next to the service's reads: never expose a half-written file.
+    temporary = path.with_name(f"{path.name}.{os.getpid()}")
+    temporary.write_text(json.dumps(data))
+    temporary.replace(path)
+
 def save():
-    store.write_text(json.dumps(profiles))
-    names.write_text(json.dumps(ssids))
+    replace(store, profiles)
+    replace(names, ssids)
 
 if args == ["--fields", "STATE", "general", "status"]:
     print("connected")
