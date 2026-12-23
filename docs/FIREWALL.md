@@ -146,6 +146,30 @@ en la configuración permanente: servicios, puertos y entradas no reconocidas. E
 listado de la terminal muestra además el comentario de las reglas de UFW y quita
 los mismos caracteres invisibles que el panel.
 
+## Cambios que dejan de filtrar el tráfico entrante
+
+Dos cambios dejan una red sin filtrado de entrada y por eso tienen una confirmación
+reforzada: poner en `Permitir` la política por defecto del tráfico **entrante** de `ufw`
+(`ufw default allow incoming`) y elegir la zona `trusted` de firewalld, que acepta todo el
+tráfico entrante, como zona predeterminada o para una interfaz. (Permitir el tráfico
+saliente, que es el valor habitual, no se considera un riesgo.) La confirmación:
+
+- añade a la pregunta un texto explícito que empieza por «PELIGRO» (`firewall.warn_allow_incoming`,
+  `firewall.warn_trusted_zone` o `firewall.warn_trusted_interface`, con el nombre de la interfaz)
+  y que dice qué se abre: todos los puertos y servicios a la escucha, aunque no se hayan
+  abierto, y a qué se aplica;
+- muestra una casilla «Entiendo el riesgo y quiero continuar» (`firewall.risk_acknowledge`).
+  Mientras no se marque, `Confirmar` no hace nada. La marca vale solo para esa acción
+  concreta (política entrante, zona predeterminada o la interfaz elegida): cambiar la
+  duración no la quita, pero cancelar, confirmar o elegir otra acción la borra y la siguiente
+  vez se vuelve a pedir. Con el teclado, la casilla entra en el ciclo de `Tab`
+  (`Cancelar`, `Confirmar`, casilla), `Mayús+Tab` lo recorre al revés, `↑` llega a ella desde
+  los botones y `Espacio` o `Intro` (también el del teclado numérico) la marcan o la desmarcan
+  (mantener la tecla pulsada no la cambia una y otra vez).
+
+Siguen valiendo la vista previa del comando exacto y Polkit. Solo se reconoce la zona por su
+nombre `trusted`: una zona propia con `target` `ACCEPT` no se avisa.
+
 ## Zona predeterminada y encendido de firewalld
 
 La confirmación de cambio de zona advierte en español e inglés de que puede
