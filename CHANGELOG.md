@@ -27,6 +27,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   limpieza se hace al volver a registrarla (el menú solo ofrece quitarla mientras sigue
   registrada). Además, una salida no UTF-8 de las herramientas XDG (por ejemplo, el nombre
   de un archivo) ya no interrumpe la operación.
+- **GPU: NVIDIA se declara en los ajustes, sin sondear al arrancar (#248).** El módulo `gpu`
+  ya no ejecuta `test -x` ni `nvidia-smi` para averiguar qué hay instalado, algo que podía
+  despertar la GPU dedicada. **Si usas las lecturas de NVIDIA, actívalas** con
+  `bin/swayshellctl apply --setting gpu nvidia true`; el ajuste `nvidia` viene desactivado.
+  Las lecturas de `gpu_busy_percent` de `/sys/class/drm` no cambian. Si `nvidia-smi` no
+  puede arrancar, no se reintenta en bucle: queda un solo aviso en el registro. Para
+  reintentar, o para reiniciar la espera tras un fallo, hay que desactivar y volver a
+  activar `nvidia`: `bin/swayshellctl apply --setting gpu nvidia false` y después
+  `bin/swayshellctl apply --setting gpu nvidia true`; se respeta el mínimo de 5 segundos
+  entre consultas. Las esperas se miden con un reloj monótono: cambiar la hora del sistema
+  ya no detiene las consultas ni adelanta ninguna.
 - **El bloqueo de pantalla ya no sondea al arrancar (#247).** El shell ejecutaba al iniciarse
   una comprobación de `systemd-run` y `unix_chkpwd`; ahora la hace en el primer bloqueo (la
   única excepción es un arranque que recupera un bloqueo pendiente, porque bloquea
