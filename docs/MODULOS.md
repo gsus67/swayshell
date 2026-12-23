@@ -1378,8 +1378,10 @@ resultado. El aviso que deja una acción (por ejemplo, `network.action_failed`,
 el IPv4 sin guardar o sin reaplicar, el de un alta Wi-Fi o el de su propio tiempo
 límite o tamaño) no lo cambia ninguna consulta posterior que falle, ya sea por un
 código de error, por el tiempo límite o por una respuesta demasiado grande, para
-que no se pierda el resultado de la acción: dura hasta el siguiente refresco o la
-siguiente acción. Tampoco lo cambia la limpieza que sigue a un hotspot que no
+que no se pierda el resultado de la acción: dura hasta la siguiente acción o
+hasta el siguiente refresco, que lo retira al empezar; el refresco inmediato que
+sigue a un fallo de DNS global o de IPv4 lo conserva. Tampoco lo cambia la
+limpieza que sigue a un hotspot que no
 se pudo activar (el borrado de su perfil), aunque agote el tiempo límite o el
 tamaño. La ausencia, la descubra la consulta que la descubra,
 sustituye al aviso que hubiera, salvo al de que no se pudo reaplicar el IPv4 y

@@ -18,7 +18,8 @@ Scope {
     property string joinLeftover: ""
     // The error, when a join reported it: a panel shows it even if Wi-Fi went away meanwhile.
     property string joinFailureKey: ""
-    // The error, when an action left it: a later read that fails does not replace it.
+    // The error, when an action left it: a later read that fails does not replace it, unless it
+    // finds nmcli or NetworkManager absent (codes 8 and 127), which does (see replaceWarning).
     property string actionFailureKey: ""
     onErrorKeyChanged: joinFailureKey = actionFailureKey = ""
     property var devices: []

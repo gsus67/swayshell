@@ -9,29 +9,29 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Red: una lectura fallida ya no dice que falta nmcli o NetworkManager (#272, #301).** Si falla
-  una consulta del estado de la red, o la respuesta de estado o de radio no se entiende, el
-  panel avisa, conserva lo que ya sabía y lo vuelve a intentar en el siguiente refresco
-  periódico; las consultas de los SSID de las redes guardadas y de los detalles de la
-  conexión, si fallan, no detienen el refresco (la de la lista de perfiles guardados sí).
-  «nmcli o NetworkManager no disponible» queda para cuando no hay nmcli o el
-  servicio no está en marcha, también si eso se descubre en esas consultas, al cambiar Wi-Fi
-  o al guardar un perfil. Si el IPv4 ya se había guardado, el aviso es que no se pudo
-  reaplicar. Al empezar una acción se retira el aviso anterior, para que se vea lo que
-  pasa con ella. Las lecturas que la siguen ya no sustituyen lo que dejó, fallen como
-  fallen (tampoco si agotan el tiempo límite o el tamaño). Un aviso de tiempo límite o de
-  tamaño que dejó una lectura no oculta que falta nmcli o NetworkManager ni que no se pudo
-  leer el IPv4; el que dejó una acción solo cede ante la ausencia, salvo el de que no se pudo
-  reaplicar el IPv4 guardado, que tampoco cede. Lo que dice un alta
-  Wi-Fi (contraseña errónea, perfil temporal sin borrar…) se conserva incluso entonces,
-  también en los ajustes rápidos. Estos muestran ahora el aviso de la red tal cual, en vez
-  de decir que no se pudo cambiar el estado de Wi-Fi ante cualquier fallo, también cuando
-  solo había fallado una lectura; lo muestran con NetworkManager disponible y un adaptador
-  Wi-Fi leído, o si lo dejó un alta Wi-Fi (en los demás casos se ve en el panel de red).
-  Si no se puede leer el punto de acceso activo para mostrar el
-  QR o copiar la contraseña, el aviso lo dice así y no habla de perfiles ni de Wi-Fi.
-  Si un punto de acceso no se puede activar y el borrado de su perfil agota el tiempo
-  límite o el tamaño, se conserva el aviso del primer fallo.
+- **Red: una lectura fallida ya no dice que falta nmcli o NetworkManager (#272, #301).**
+  Si falla una consulta del estado de la red, o la respuesta de estado o de radio no se
+  entiende, el panel avisa, conserva lo que ya sabía y lo vuelve a intentar en el
+  siguiente refresco periódico; las consultas de los SSID de las redes guardadas y de los
+  detalles de la conexión, si fallan, no detienen el refresco (la de la lista de perfiles
+  guardados sí). «nmcli o NetworkManager no disponible» queda para cuando no hay nmcli o
+  el servicio no está en marcha, también si eso se descubre en esas consultas, al cambiar
+  Wi-Fi o al guardar un perfil. Si el IPv4 ya se había guardado, el aviso es que no se
+  pudo reaplicar. Al empezar una acción se retira el aviso anterior, para que se vea lo
+  que pasa con ella. Las lecturas que la siguen que fallan ya no sustituyen lo que dejó
+  (tampoco si agotan el tiempo límite o el tamaño), salvo que descubran la ausencia de
+  nmcli o NetworkManager. Un aviso de tiempo límite o de tamaño que dejó una lectura no
+  oculta que falta nmcli o NetworkManager ni que no se pudo leer el IPv4; el que dejó una
+  acción solo cede ante la ausencia, salvo el de que no se pudo reaplicar el IPv4
+  guardado, que tampoco cede. Lo que dice un alta Wi-Fi (contraseña errónea, perfil
+  temporal sin borrar…) se conserva incluso entonces, también en los ajustes rápidos.
+  Estos muestran ahora el aviso de la red tal cual, en vez de decir que no se pudo cambiar
+  el estado de Wi-Fi ante cualquier fallo, también cuando solo había fallado una lectura;
+  lo muestran con NetworkManager disponible y un adaptador Wi-Fi leído, o si lo dejó un
+  alta Wi-Fi (en los demás casos se ve en el panel de red). Si no se puede leer el punto
+  de acceso activo para mostrar el QR o copiar la contraseña, el aviso lo dice así y no
+  habla de perfiles ni de Wi-Fi. Si un punto de acceso no se puede activar y el borrado de
+  su perfil agota el tiempo límite o el tamaño, se conserva el aviso del primer fallo.
 
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
