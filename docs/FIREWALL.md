@@ -128,7 +128,9 @@ saliente, que es el valor habitual, no se considera un riesgo.) La confirmación
   Mientras no se marque, `Confirmar` no hace nada. La marca vale solo para esa acción
   concreta (política entrante, zona predeterminada o la interfaz elegida): cambiar la
   duración no la quita, pero cancelar, confirmar o elegir otra acción la borra y la siguiente
-  vez se vuelve a pedir.
+  vez se vuelve a pedir. Con el teclado, la casilla entra en el ciclo de `Tab`
+  (`Cancelar`, `Confirmar`, casilla), `Mayús+Tab` lo recorre al revés, `↑` llega a ella desde
+  los botones y `Espacio` la marca o la desmarca.
 
 Siguen valiendo la vista previa del comando exacto y Polkit. Solo se reconoce la zona por su
 nombre `trusted`: una zona propia con `target` `ACCEPT` no se avisa.

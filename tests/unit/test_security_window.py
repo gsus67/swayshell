@@ -6384,6 +6384,155 @@ ShellRoot {
      "confirmed=false,set-interface wlp2s0 trusted --permanent | "
      "zone=true,true,false,false | again=true,false,false")
 
+    @unittest.skipUnless(QS, "quickshell requerido para probar el teclado del aviso")
+    def test_the_acknowledgement_is_reached_and_ticked_with_the_keyboard_and_only_where_asked(self):
+        self.run_qml("""
+import QtQuick
+import QtTest
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    FirewallService {
+        id: svc
+        property var calls: []
+        function run(args, privileged) { calls = calls.concat([args]); busy = true; return true; }
+        function previewStart() {
+            previewStarting = false;
+            previewLoading = false;
+            previewResult = {ok: true, steps: [{type: "argv", command: "pkexec " + previewArgs.join(" "),
+                details: "", copyable: true}]};
+        }
+    }
+
+    Window {
+        id: window
+        visible: true
+        width: 760
+        height: 900
+        FocusScope {
+            anchors.fill: parent
+            focus: true
+            FirewallView {
+                id: view
+                width: 720
+                firewall: svc
+            }
+        }
+    }
+
+    TestEvent { id: events }
+
+    function find(item, predicate) {
+        if (!item) return null;
+        if (predicate(item)) return item;
+        for (const child of item.children || []) {
+            const found = find(child, predicate);
+            if (found) return found;
+        }
+        return null;
+    }
+    function named(name) { return find(view, item => item.objectName === name); }
+    function button(key) {
+        return find(named("firewallConfirmationButtons"), item => item.label === I18n.t(key));
+    }
+    function ack() { return named("firewallRiskAcknowledge"); }
+    function at() {
+        const item = window.activeFocusItem;
+        return !item ? "none" : item.objectName !== "" ? item.objectName : (item.label || "other");
+    }
+    function ask(name) { named(name).clicked(); }
+    function cancelFocused() { button("common.cancel").forceActiveFocus(Qt.TabFocusReason); }
+    function tab() { events.keyClick(Qt.Key_Tab, Qt.NoModifier, 0); }
+    function backtab() { events.keyClick(Qt.Key_Backtab, Qt.ShiftModifier, 0); }
+    // With the keyboard on Cancel: the order Tab goes through, and whether the box is in it.
+    function ring() {
+        cancelFocused();
+        const order = [];
+        for (let i = 0; i < 4; ++i) {
+            tab();
+            order.push(at() === button("common.confirm").label ? "confirm"
+                : at() === button("common.cancel").label ? "cancel"
+                : at() === "firewallRiskAcknowledge" ? "box" : at());
+        }
+        return order.join(">");
+    }
+    function answer(name) {
+        svc.busy = false;
+        ask(name);
+    }
+
+    property var seen: []
+    property var steps: [
+        () => {
+            svc.applyResponse({ok: true, backend: "ufw", available: true, active: true, incoming: "deny",
+                outgoing: "reject", canMutate: true, rulesLoaded: true, rules: []});
+            view.advancedOpen = true;
+            window.requestActivate();
+        },
+        // Allowing everything incoming: the box is in the Tab cycle and Space ticks it.
+        () => ask("firewallPolicy_incoming_allow"),
+        () => { cancelFocused(); },
+        () => { seen.push("start=" + (at() === button("common.cancel").label) + "," + ack().visible); tab(); },
+        () => { seen.push("tab1=" + (at() === button("common.confirm").label)); tab(); },
+        () => { seen.push("tab2=" + at()); events.keyClick(Qt.Key_Space, Qt.NoModifier, 0); },
+        () => { seen.push("space=" + ack().checked + "," + view.canConfirmPending + "," + svc.calls.length); tab(); },
+        () => { seen.push("tab3=" + (at() === button("common.cancel").label)); backtab(); },
+        () => { seen.push("back1=" + at()); events.keyClick(Qt.Key_Space, Qt.NoModifier, 0); },
+        () => { seen.push("untick=" + ack().checked + "," + view.canConfirmPending); events.keyClick(Qt.Key_Space, Qt.NoModifier, 0); },
+        () => { seen.push("retick=" + ack().checked + "," + view.canConfirmPending); backtab(); },
+        () => { seen.push("back2=" + (at() === button("common.confirm").label)); events.keyClick(Qt.Key_Return, Qt.NoModifier, 0); },
+        () => {},
+        () => { seen.push("confirmed=" + view.confirming + "," + JSON.stringify(svc.calls)); },
+        // Up reaches the box from the buttons, Down goes back to them.
+        () => { svc.busy = false; ask("firewallPolicy_incoming_allow"); },
+        () => { cancelFocused(); events.keyClick(Qt.Key_Up, Qt.NoModifier, 0); },
+        () => { seen.push("up=" + at()); events.keyClick(Qt.Key_Down, Qt.NoModifier, 0); },
+        () => { seen.push("down=" + (at() === button("common.cancel").label)); events.keyClick(Qt.Key_Escape, Qt.NoModifier, 0); },
+        () => { seen.push("escape=" + view.confirming); },
+        // Changes that filter, and every outgoing policy, show no box and keep the two buttons.
+        () => { svc.busy = false; ask("firewallPolicy_incoming_reject"); },
+        () => { seen.push("reject=" + ack().visible + "," + view.riskKey + "," + view.canConfirmPending + "," + ring()); },
+        () => { button("common.cancel").clicked(); },
+        () => { svc.busy = false; ask("firewallPolicy_outgoing_allow"); },
+        () => { seen.push("outAllow=" + ack().visible + "," + view.riskKey + "," + view.canConfirmPending + "," + ring()); },
+        () => { button("common.cancel").clicked(); },
+        () => { svc.busy = false; ask("firewallPolicy_outgoing_deny"); },
+        () => { seen.push("outDeny=" + ack().visible + "," + view.riskKey + "," + view.canConfirmPending); },
+        () => { button("common.cancel").clicked(); },
+        () => { svc.applyResponse({ok: true, backend: "ufw", available: true, active: true, incoming: "allow",
+            outgoing: "allow", canMutate: true, rulesLoaded: true, rules: []}); },
+        () => { svc.busy = false; ask("firewallPolicy_incoming_deny"); },
+        () => { seen.push("inDeny=" + ack().visible + "," + view.riskKey + "," + view.canConfirmPending + "," + ring()); },
+        () => { button("common.cancel").clicked(); },
+        () => {}
+    ]
+    property int step: 0
+
+    Timer {
+        interval: 60
+        running: true
+        repeat: true
+        onTriggered: {
+            if (root.step < root.steps.length) {
+                root.steps[root.step++]();
+                return;
+            }
+            console.log("ACKKEYS " + root.seen.join(" | "));
+            Qt.quit();
+        }
+    }
+}
+""", "ACKKEYS start=true,true | tab1=true | tab2=firewallRiskAcknowledge | space=true,true,0 | "
+     "tab3=true | back1=firewallRiskAcknowledge | untick=false,false | retick=true,true | back2=true | "
+     "confirmed=false,[[\"set-policy\",\"incoming\",\"allow\"]] | up=firewallRiskAcknowledge | down=true | "
+     "escape=false | "
+     "reject=false,,true,confirm>cancel>confirm>cancel | "
+     "outAllow=false,,true,confirm>cancel>confirm>cancel | outDeny=false,,true | "
+     "inDeny=false,,true,confirm>cancel>confirm>cancel")
+
     def test_dangerous_firewall_changes_are_gated_in_the_view(self):
         view = (CORE / "FirewallView.qml").read_text(encoding="utf-8")
         # Both dangers (incoming "allow" policy, trusted zone) are recognized in one place,

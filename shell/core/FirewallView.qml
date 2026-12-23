@@ -697,6 +697,7 @@ Item {
             loading: Boolean(view.firewall && view.firewall.previewLoading)
             unavailable: Boolean(view.firewall && view.firewall.previewFailed)
             active: view.confirming
+            extraStop: riskAcknowledge
             canConfirm: view.canConfirmPending
             onCanceled: view.cancelConfirmation()
             onConfirmed: view.confirmPending()
@@ -726,8 +727,13 @@ Item {
 
             // Reinforced confirmation: Confirm stays disabled until this is ticked.
             IconButton {
+                id: riskAcknowledge
                 objectName: "firewallRiskAcknowledge"
                 visible: view.riskKey !== ""
+                // In the keyboard cycle of the buttons: Tab goes on to Cancel, Shift+Tab back to Confirm.
+                KeyNavigation.tab: confirmationCard.cancelItem
+                KeyNavigation.backtab: confirmationCard.confirmItem
+                KeyNavigation.down: confirmationCard.cancelItem
                 label: I18n.t("firewall.risk_acknowledge")
                 highlighted: view.riskAcknowledged
                 checkable: true
