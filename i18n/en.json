@@ -1989,6 +1989,7 @@
   "selinux.ctx_file_add_title": "Add a file context rule",
   "selinux.ctx_file_path": "Folder or file, for example /srv/web",
   "selinux.ctx_file_subfolders": "Include everything inside",
+  "selinux.ctx_file_suffix_typed": "The path already ends in (/.*)?, so it already includes everything inside: it is used as typed and the suffix is not added again.",
   "selinux.ctx_file_relabel": "Relabel existing files after saving the rule",
   "selinux.ctx_file_relabel_path": "Path to relabel (empty: the same folder)",
   "selinux.ctx_file_remove_title": "Remove a file context rule",

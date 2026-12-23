@@ -99,12 +99,18 @@ Item {
         : labelResult ? I18n.t("selinux.ctx_label_" + labelResult.status) : ""
 
     // The requests of the forms, as the helper takes them.
+    // A path typed with the subfolders suffix already (/srv/web(/.*)?) is used as it is: the suffix is
+    // not added a second time, whatever the option says, and the note under the field says so.
+    readonly property bool fileTypedSuffix: Contexts.splitPattern(filePath.trim()).suffix
+    // The suffix fixes the option (checked, locked, with its note) only while the path is valid: an invalid
+    // path shows the field error, and the option goes back to what the user chose, free and without note.
+    readonly property bool fileSuffixFixed: fileTypedSuffix && !filePathInvalid
     readonly property var fileRequest: ({
         action: "set-context",
         pattern: Contexts.rulePattern(filePath.trim(), fileSubfolders),
         type: fileType,
         // Without its own path, the one of the rule: its base, since a path to relabel has no suffix.
-        relabelPath: fileRelabel ? (fileRelabelPath.trim() || Contexts.splitPattern(filePath.trim()).base) : null
+        relabelPath: fileRelabel ? (fileRelabelPath.trim() || Contexts.patternBase(filePath.trim())) : null
     })
     readonly property var removeRequest: ({action: "remove-context", pattern: removePattern.trim()})
     readonly property var relabelRequest: ({action: "relabel", path: relabelPath.trim(), scope: relabelScope})
@@ -383,6 +389,8 @@ Item {
         property var entries: []
         property string current: ""
         property string prefix: ""
+        // A locked group keeps showing its choice but cannot be changed now.
+        property bool locked: false
         signal chosen(string value)
 
         width: parent.width
@@ -399,7 +407,7 @@ Item {
                 highlighted: choices.current === modelData.value
                 checkable: true
                 checked: highlighted
-                interactive: view.idle
+                interactive: view.idle && !choices.locked
                 color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                 opacity: interactive ? 1 : Theme.disabledControlOpacity
                 onClicked: if (interactive) choices.chosen(modelData.value)
@@ -660,9 +668,16 @@ Item {
                     objectName: "selinuxCtxFileSubfolders"
                     Accessible.name: I18n.t("selinux.ctx_file_subfolders")
                     entries: [{value: "yes", label: I18n.t("selinux.ctx_file_subfolders")}]
-                    current: view.fileSubfolders ? "yes" : ""
+                    current: view.fileSubfolders || view.fileSuffixFixed ? "yes" : ""
                     prefix: "selinuxCtxFileSubfolders_"
+                    locked: view.fileSuffixFixed
                     onChosen: view.fileSubfolders = !view.fileSubfolders
+                }
+
+                SectionNote {
+                    objectName: "selinuxCtxFileSuffixNote"
+                    visible: view.fileSuffixFixed
+                    text: I18n.t("selinux.ctx_file_suffix_typed")
                 }
 
                 SectionNote {
