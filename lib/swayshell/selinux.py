@@ -102,6 +102,9 @@ FILE_CONTEXT_TYPES = (
     "public_content_t", "public_content_rw_t", "user_home_t", "container_file_t", "virt_image_t",
 )
 PORT_TYPES = ("ssh_port_t", "http_port_t", "dns_port_t", "smtp_port_t", "vnc_port_t", "syncthing_port_t")
+# The one type of FILE_CONTEXT_TYPES that is the ordinary label of a home. Every other one lets a
+# service into the files, so none may cover a whole home of /home or anything hidden in one.
+HOME_FILE_TYPE = "user_home_t"
 PORT_PROTOCOLS = ("tcp", "udp")
 # Roots a path must be strictly below, compared by components (never by text prefix).
 ALLOWED_ROOTS = (("srv",), ("mnt",), ("media",), ("var", "www"), ("home",))
@@ -143,7 +146,8 @@ ERROR_KEYS = frozenset({
     "selinux.root_unsupported", "selinux.action_invalid", "selinux.unavailable",
     "selinux.boolean_invalid", "selinux.boolean_unknown", "selinux.privilege_unavailable",
     "selinux.apply_failed", "selinux.boolean_unchanged",
-    "selinux.path_invalid", "selinux.type_invalid", "selinux.port_invalid", "selinux.context_failed",
+    "selinux.path_invalid", "selinux.type_invalid", "selinux.port_invalid", "selinux.home_type_refused",
+    "selinux.context_failed",
     "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
     # The checks that observe the system (selinux_preflight.PREFLIGHT_KEYS is exactly these eight).
     "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
@@ -527,9 +531,25 @@ def validate_file_type(file_type):
     return file_type
 
 
+def _exposes_home(pattern, file_type):
+    """Whether the rule would let a service into a whole home, or into something hidden in /home.
+
+    Pure; `pattern` is already validated. Hidden folders of a home hold keys, sessions and settings.
+    """
+    root, *below = _checked_components(_pattern_base(pattern))
+    return (file_type != HOME_FILE_TYPE and root == "home"
+            and (len(below) == 1 or any(name.startswith(".") for name in below)))
+
+
 def validate_file_context(pattern, file_type):
-    """(pattern, type) for `semanage fcontext -a -t`. Pure; the path is judged before the type."""
-    return validate_file_pattern(pattern), validate_file_type(file_type)
+    """(pattern, type) for `semanage fcontext -a -t`.
+
+    Pure; the path is judged first, then the type, then the two together (`_exposes_home`).
+    """
+    pattern, file_type = validate_file_pattern(pattern), validate_file_type(file_type)
+    if _exposes_home(pattern, file_type):
+        raise SelinuxError("selinux.home_type_refused")
+    return pattern, file_type
 
 
 def validate_remove_file_context(pattern):
@@ -940,7 +960,8 @@ def _remove_context_plan(pattern, binaries, run, euid, readers):
     else:
         steps.append(build_restorecon(base, True, binaries))
     revert, revert_argvs = None, []
-    if seen["type"] in FILE_CONTEXT_TYPES:  # a type that left the closed list is not offered back
+    # A type that left the closed list, or that would open a home again, is not offered back.
+    if seen["type"] in FILE_CONTEXT_TYPES and not _exposes_home(pattern, seen["type"]):
         # Putting the rule back relabels the folder as the removal did (2.3), when it exists.
         relabel = base if len(steps) > 1 else None
         revert = {"action": "set-context", "pattern": pattern, "type": seen["type"], "relabelPath": relabel}
