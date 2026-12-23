@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Docs: referencias de línea actualizadas en `docs/DISENO-SELINUX-FIREWALL.md` (#349).**
+  Los rangos citados de `firewall.py`, `firewalld_dbus.py`, `FirewallView.qml` y
+  `FirewallService.qml` (activación, envoltorio privilegiado, órdenes `argv`, llamadas D-Bus y
+  lecturas de `systemctl`) habían derivado del código; ahora apuntan a las líneas actuales. Una
+  prueba (`test_design_line_references_point_at_the_code_they_name`) comprueba que cada rango
+  citado contiene la función o el objeto que nombra.
 - **CI: las pruebas unitarias se reparten en 3 shards en paralelo (#338, #339).** La suite
   tardaba 26-30 minutos en un solo job. Ahora `.github/workflows/unit.yml` ejecuta una matriz
   de 3 shards (`unit-shard`) con la misma imagen de Fedora, los mismos repositorios oficiales,

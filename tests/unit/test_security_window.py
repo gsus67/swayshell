@@ -7767,6 +7767,39 @@ class SecurityWindowSourceTests(unittest.TestCase):
                        "list-policy-ports", "list-file-rules", "check-label"):
             self.assertIn(f"`{action}`", bridge)
 
+    def test_design_line_references_point_at_the_code_they_name(self):
+        # #349: the cited ranges of the design document drifted from the code they name.
+        design = self.read("docs/DISENO-SELINUX-FIREWALL.md")
+        anchors = (
+            ("lib/swayshell/firewall.py", "395-403", ("def argv_set_enabled",)),
+            ("lib/swayshell/firewalld_dbus.py", "319-324", ("def set_enabled", '"StartUnit"')),
+            ("lib/swayshell/firewalld_dbus.py", "24-42", ("METHODS = {", "WRITE_METHODS = ")),
+            ("shell/core/FirewallView.qml", "1143-1150", ('objectName: "firewallActivate"',)),
+            ("shell/core/FirewallService.qml", "198-202", ("function activate()", '"set-enabled", "on"')),
+            ("lib/swayshell/firewall.py", "533-563", ("def wrap_privileged_argv",)),
+            ("lib/swayshell/firewall.py", "566-584", ("def _run_privileged", "stop_argv")),
+            ("lib/swayshell/firewall.py", "406-411", ("def argv_set_policy",)),
+            ("lib/swayshell/firewall.py", "472-479", ("def argv_remove_ufw_rule",)),
+            ("lib/swayshell/firewall.py", "481-491", ("def argv_firewalld_permanent",)),
+            ("lib/swayshell/firewall.py", "493-500", ("def argv_firewalld_interface_permanent",)),
+            ("lib/swayshell/firewall.py", "502-506", ("def argv_firewalld_runtime_to_permanent",)),
+            ("lib/swayshell/privileged_unit.py", "36-45", ("def stop_argv",)),
+            ("lib/swayshell/privileged_unit.py", "29-33", ("def unit_flags",)),
+            ("lib/swayshell/firewalld_dbus.py", "241-310", ("def _call",)),
+        )
+        for path, span, needles in anchors:
+            first, last = (int(number) for number in span.split("-"))
+            lines = self.read(path).splitlines()
+            self.assertLessEqual(last, len(lines), path)
+            cited = "\n".join(lines[first - 1:last])
+            for needle in needles:
+                self.assertIn(needle, cited, f"{path}:{span}")
+            self.assertRegex(design, re.escape(Path(path).name + ":" + span) + r"|" + re.escape(path + ":" + span),
+                             f"{path}:{span} is no longer cited")
+        # The ranges that used to be cited for the same code must not come back.
+        for stale in ("firewall.py:343-351", "firewalld_dbus.py:312-317", "FirewallView.qml:1053-1060"):
+            self.assertNotIn(stale, design)
+
     def test_documentation_tables_are_not_split(self):
         # A paragraph in the middle of a table leaves the rows after it as plain text.
         blocks = re.findall(r"(?:^\|.*\n)+", self.read("docs/SELINUX.md"), re.MULTILINE)
