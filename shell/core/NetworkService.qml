@@ -18,7 +18,10 @@ Scope {
     property string joinLeftover: ""
     // The error, when a join reported it: a panel shows it even if Wi-Fi went away meanwhile.
     property string joinFailureKey: ""
-    onErrorKeyChanged: joinFailureKey = ""
+    // The error, when an action left it: a later read that fails does not replace it, unless it
+    // finds nmcli or NetworkManager absent (codes 8 and 127), which does (see replaceWarning).
+    property string actionFailureKey: ""
+    onErrorKeyChanged: joinFailureKey = actionFailureKey = ""
     property var devices: []
     property var networks: []
     property var profiles: []
@@ -139,15 +142,17 @@ Scope {
     }
 
     function setWifi(value: bool): void {
-        if (available)
-            start("action", ["radio", "wifi", value ? "on" : "off"]);
+        // An action that starts drops the previous warning, to show its own outcome.
+        if (available && start("action", ["radio", "wifi", value ? "on" : "off"]))
+            errorKey = "";
     }
 
     function connectProfile(uuid: string): void {
         // Only UUIDs from the current saved-profile snapshot are accepted.
         const args = Model.connectionArgs(uuid);
-        if (available && args.length && profiles.some(profile => profile.uuid === uuid))
-            start("action", args);
+        if (available && args.length && profiles.some(profile => profile.uuid === uuid)
+                && start("action", args))
+            errorKey = "";
     }
 
     function joinSupported(ssid: string, security: string): bool {
@@ -191,6 +196,30 @@ Scope {
         if (code === 8 || code === 127)
             return "network.nmcli_unavailable";
         return errorKey === "network.output_limit" ? errorKey : "network.join_autoconnect_failed";
+    }
+
+    // For what a later nmcli run finds. That a saved IPv4 was not applied, and what a join had to
+    // say, stay until the next refresh or action.
+    function replaceWarning(key: string): void {
+        if (errorKey !== "network.ipv4_reapply_failed" && !joinFailureKey)
+            errorKey = key;
+    }
+
+    // For a read that fails: it does not take the place of what an action had to say either.
+    function replaceReadWarning(key: string): void {
+        if (!actionFailureKey)
+            replaceWarning(key);
+    }
+
+    // The queries that only tell what there is; every other task is a step of an action.
+    function isReadTask(kind: string): bool {
+        return ["status", "radio", "devices", "profiles", "ssids", "active", "networks", "details",
+                "ipv4Read"].includes(kind);
+    }
+
+    function setActionError(key: string): void {
+        errorKey = key;
+        actionFailureKey = key;
     }
 
     function setJoinError(key: string): void {
@@ -349,6 +378,7 @@ Scope {
         const plan = Model.hotspotPlan(wifiName, ssid, password);
         if (!available || !wifiEnabled || hotspotActive || !plan.length || !start("hotspotAdd", plan[0]))
             return false;
+        errorKey = "";
         startingHotspot = {ssid, password, uuid: ""};
         return true;
     }
@@ -364,20 +394,23 @@ Scope {
     }
 
     function stopHotspot(): void {
-        if (hotspotActive)
-            start("action", Model.hotspotStopArgs(activeHotspot.uuid));
+        if (hotspotActive && start("action", Model.hotspotStopArgs(activeHotspot.uuid)))
+            errorKey = "";
     }
 
     function showQr(): void {
         if (hotspotShareable && !qrProcess.running && start("shareQr", activeQuery)) {
+            errorKey = "";
             qrSvg = "";
             qrMissing = false;
         }
     }
 
     function copyPassword(): void {
-        if (hotspotShareable && !copyProcess.running && start("shareCopy", activeQuery))
+        if (hotspotShareable && !copyProcess.running && start("shareCopy", activeQuery)) {
+            errorKey = "";
             copyStatusKey = "";
+        }
     }
 
     function shareHotspot(kind: string): void {
@@ -402,7 +435,13 @@ Scope {
     function abort(key: string): void {
         failed = true;
         output = "";
-        errorKey = key;
+        if (isReadTask(task)) {
+            replaceReadWarning(key);
+        } else if (!actionFailureKey) {
+            // Otherwise this step only cleans up after a failed action, whose warning stays.
+            replaceWarning(key);
+            actionFailureKey = errorKey;
+        }
         if (process.running && Number(process.processId) > 0)
             process.signal(9);
         else {
@@ -472,28 +511,35 @@ Scope {
             readingIpv4 = "";
             if (code === 8 || code === 127) {
                 resetUnavailable();
-            } else if (!failed && code === 0) {
+                replaceWarning("network.nmcli_unavailable");
+                return;
+            }
+            if (!failed && code === 0) {
                 ipv4Reads = Object.assign({}, ipv4Reads, {[uuid]: "done"});
                 updateSnapshot("ipv4Profiles", Object.assign({}, ipv4Profiles, {[uuid]: Model.profileIpv4(data)}));
-            } else if (!failed && !ipv4Reads[uuid] && available && knownProfile(uuid)) {
-                ipv4Reads = Object.assign({}, ipv4Reads, {[uuid]: "retry"});
-                if (!startIpv4Read(uuid)) {
-                    ipv4Reads = Object.assign({}, ipv4Reads, {[uuid]: "done"});
-                    if (!errorKey)
-                        errorKey = "network.ipv4_read_failed";
-                }
-            } else {
-                ipv4Reads = Object.assign({}, ipv4Reads, {[uuid]: "done"});
-                if (!errorKey)
-                    errorKey = "network.ipv4_read_failed";
+                return;
             }
+            if (!failed && !ipv4Reads[uuid] && available && knownProfile(uuid)) {
+                ipv4Reads = Object.assign({}, ipv4Reads, {[uuid]: "retry"});
+                if (startIpv4Read(uuid))
+                    return;
+            }
+            ipv4Reads = Object.assign({}, ipv4Reads, {[uuid]: "done"});
+            // It replaces the warnings of earlier reads, not those of an action or a join. When this
+            // read itself ran out of time or space, its own warning stays.
+            if (!failed)
+                replaceReadWarning("network.ipv4_read_failed");
             return;
         }
         if (kind.startsWith("join")) {
             completeJoin(kind, !failed && code === 0, code, data);
             return;
         }
-        if (failed || code !== 0) {
+        // A status or radio reply that cannot be understood is a failed read as well.
+        const states = kind === "status" ? Model.rows(data, 1) : [];
+        const unreadable = kind === "status" ? states.length !== 1
+            : kind === "radio" && !["enabled", "disabled"].includes(data.trim());
+        if (failed || code !== 0 || unreadable) {
             if (kind === "ipv4Reapply" && !failed && code !== 8 && code !== 127) {
                 start("ipv4FallbackCheck", activeLinkQuery);
                 return;
@@ -511,32 +557,38 @@ Scope {
             pendingGlobalDns = null;
             const failedHotspot = startingHotspot;
             startingHotspot = null;
-            if (kind === "status" || code === 8 || code === 127)
+            // Only these mean there is nothing to talk to (see joinErrorKey). Anything else
+            // is a one-off failure: what is already known stays until a refresh succeeds.
+            const absent = code === 8 || code === 127;
+            if (absent)
                 resetUnavailable();
+            else if (kind === "status" && !available)
+                statusKey = "common.unknown";
             if (["ipv4After", "ipv4Reapply", "ipv4FallbackCheck", "ipv4Up"].includes(kind))
                 errorKey = "network.ipv4_reapply_failed";
-            else if (!errorKey && kind.startsWith("ipv4"))
-                errorKey = "network.ipv4_save_failed";
-            if (!errorKey)
-                errorKey = ["status", "radio", "devices", "profiles", "active", "networks"].includes(kind)
-                    ? "network.nmcli_unavailable" : "network.action_failed";
+            else if (absent)
+                replaceWarning("network.nmcli_unavailable");
+            else if (!errorKey) {
+                if (isReadTask(kind))
+                    errorKey = "network.read_failed";
+                else if (kind.startsWith("share"))
+                    setActionError("network.hotspot_share_failed");
+                else
+                    setActionError(kind.startsWith("ipv4") ? "network.ipv4_save_failed" : "network.action_failed");
+            }
             if (kind === "hotspotActivate" && failedHotspot?.uuid && available)
                 start("hotspotCleanup", Model.hotspotStopArgs(failedHotspot.uuid));
             else if (["globalDnsStep", "ipv4After", "ipv4Reapply", "ipv4FallbackCheck", "ipv4Up"].includes(kind) && available) {
-                const keptError = errorKey;
+                const keptError = errorKey, keptActionKey = actionFailureKey;
                 refresh(false);
                 errorKey = keptError;
+                actionFailureKey = keptActionKey;
             }
             return;
         }
         if (kind === "status") {
-            const parsed = Model.rows(data, 1);
-            if (parsed.length !== 1) {
-                resetUnavailable();
-                return;
-            }
             available = true;
-            reportedState = parsed[0][0];
+            reportedState = states[0][0];
             switch (reportedState) {
             case "unknown": statusKey = "common.unknown"; break;
             case "asleep": statusKey = "network.asleep"; break;
@@ -651,7 +703,7 @@ Scope {
             const uuid = Model.addedHotspotUuid(data);
             if (!uuid) {
                 startingHotspot = null;
-                errorKey = "network.action_failed";
+                setActionError("network.action_failed");
                 return;
             }
             startingHotspot.uuid = uuid;

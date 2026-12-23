@@ -797,22 +797,21 @@ Item {
 
             ListRow {
                 objectName: "quickMessage"
-                readonly property string message: panel.brightness?.message
-                    || panel.bluetooth?.message || (panel.network?.error && panel.controls.wifiReady
-                        && !joinForm.showsError && !joinNotice.text ? I18n.t("quicksettings.wifi_error") : "")
+                readonly property string message: panel.brightness?.message || panel.bluetooth?.message || ""
                 visible: message !== ""
                 width: parent.width
                 label: message
             }
 
-            // What a join has to say once no form shows it, even if Wi-Fi went away during it. Wrapped: a
-            // row would cut off the name of the temporary profile.
+            // The network's own warning, unless the join form already shows it: a failed read must not be
+            // told as a failed Wi-Fi change. What a join has to say stays even if Wi-Fi went away during
+            // it. Wrapped: a row would cut off the name of the temporary profile.
             Text {
-                id: joinNotice
-                objectName: "quickJoinError"
+                objectName: "quickNetworkError"
                 width: parent.width
                 visible: text !== ""
-                text: !joinForm.showsError && String(panel.network?.joinFailureKey ?? "") !== ""
+                text: !joinForm.showsError && (panel.controls.wifiReady
+                        || String(panel.network?.joinFailureKey ?? "") !== "")
                     ? Theme.plainText(panel.network.error, 256) : ""
                 Accessible.role: Accessible.AlertMessage
                 Accessible.name: text
