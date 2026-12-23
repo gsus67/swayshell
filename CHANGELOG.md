@@ -22,14 +22,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   decidido. Además, el cierre confirmado por la terminal colgada cuenta como la primera señal (un
   segundo cierre ya no lanza otra interrupción mientras se escribe el aviso) y cualquier primera
   señal que llegue fuera de los pasos protegidos de `main` (al salir del contexto de idioma, al
-  escribir un mensaje) sale como código, 130 si ya había empezado algún comando y 125 si no, en
-  vez de matar el programa con `SIGINT`. El manejador del cierre solo toca una bandera simple y no
-  espera ningún cerrojo, y el hilo auxiliar termina si la tubería se cierra. Nueve pruebas nuevas:
+  escribir un mensaje) sale como código en vez de matar el programa con `SIGINT`: el que ya
+  estaba decidido (una instalación terminada sigue siendo un 0, no pasa a 130) o, si aún no lo
+  estaba, 130 si ya había empezado algún comando y 125 si no. Una parada que llega mientras se
+  lanza `sudo` (dentro de `Popen`) se anota y se cuenta cuando el proceso ya existe, en vez de
+  dejarlo sin esperar. El manejador del cierre solo toca una bandera simple y no
+  espera ningún cerrojo, y el hilo auxiliar termina si la tubería se cierra. Diez pruebas nuevas:
   tres fuerzan cada orden de las señales (retenidas, dirigidas a otro hilo, sin pausa durante la
   salida con el emisor fuera del grupo de la ventana), una comprueba qué es una terminal colgada,
   una cierra la ventana cuando solo la terminal lo dice y manda otro cierre mientras se escribe
   el aviso, otra comprueba que esa confirmación cuenta como respuesta, otra provoca la primera
-  señal en los huecos de `main`, una vigila que el manejador no dependa de `Event`, `Condition` ni
+  señal en los huecos de `main` (y comprueba que el código decidido se conserva), otra manda la
+  parada durante `Popen`, una vigila que el manejador no dependa de `Event`, `Condition` ni
   `Semaphore` con un cerrojo tomado y otra comprueba el fin de la tubería.
 - **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si
   faltaba la primera vez, abría por su cuenta una terminal para instalarlo (en Fedora, desde

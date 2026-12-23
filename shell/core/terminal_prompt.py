@@ -54,6 +54,9 @@ answered = False
 # Set once the confirmed commands may have started: a stop from then on says "interrupted", while
 # one before it says "cancelled, nothing ran".
 started = False
+# The exit code once it is known, which may be before the program returns it: a first signal that
+# lands after that (leaving the language context) must not turn it into another one.
+decided = None
 # Only to interrupt a wait that has missed a signal of the window (see wake_up_on_window_close).
 WAKE = signal.SIGUSR1
 POKE_EVERY = 0.05
@@ -133,17 +136,49 @@ def window_gone():
         return False
 
 
+def defer_stops(deferred):
+    """Makes the stops (Ctrl+C, the signals of a closed window) only be noted in `deferred`, and
+    returns the handlers to put back. Python raises a stop wherever it lands, also inside Popen,
+    which would leave the sudo it has just started without anyone waiting for it."""
+    previous = {}
+    for number in (signal.SIGINT, *WINDOW_CLOSED):
+        previous[number] = signal.signal(number, lambda received, _frame: deferred.append(received))
+    return previous
+
+
+def restore_stops(previous):
+    """Puts the handlers back. Safe to repeat: what a stop that cut it short left is done the
+    next time."""
+    for number in list(previous):
+        signal.signal(number, signal.SIG_DFL if previous[number] is None else previous[number])
+        del previous[number]
+
+
 def run_sudo(*arguments):
     """(status, interrupted) of sudo, which is always waited for and never killed: it gets the
-    Ctrl+C itself, and killing it could cut a package transaction (or is refused)."""
-    process = subprocess.Popen(["/usr/bin/sudo", *arguments])  # noqa: S603 - fixed argv confirmed on the terminal
+    Ctrl+C itself, and killing it could cut a package transaction (or is refused). A stop that
+    lands while it is being started is noted and counted once it exists."""
+    deferred = []
+    process = None
+    previous = defer_stops(deferred)
     interrupted = False
-    while True:
-        try:
-            status = process.wait()
-            break
-        except KeyboardInterrupt:
-            interrupted = True
+    try:
+        while True:
+            try:
+                if process is None:
+                    process = subprocess.Popen(["/usr/bin/sudo", *arguments])  # noqa: S603 - fixed argv confirmed on the terminal
+                restore_stops(previous)
+                if deferred:
+                    interrupted = True
+                    if any(number in WINDOW_CLOSED for number in deferred):
+                        close_answered()  # the first signal of the window, as its handler would
+                    deferred.clear()
+                status = process.wait()
+                break
+            except KeyboardInterrupt:
+                interrupted = True
+    finally:
+        restore_stops(previous)
     # The signal of the closed window and the end of sudo (which also loses its terminal) race:
     # when sudo ends first, the hung up terminal is what says the window was closed. That is an
     # answer like the first signal's: a hang up arriving later must not raise a second time.
@@ -194,46 +229,57 @@ def confirm(suggestion):
     return 1 if status else None  # sudo has said why
 
 
-def decide(arguments):
+def choose(suggestion):
+    """The exit code for the suggestion, inside the language context `decide` has opened."""
     global started
+    commands = INSTALL_COMMANDS.get(suggestion)
+    if commands is None:
+        print(t("startmenu.maintenance_unavailable"))
+        return 1
+    try:
+        try:
+            code = confirm(suggestion)
+            if code is not None:
+                return code
+        except KeyboardInterrupt:
+            return cancel()  # wherever it lands up to here, nothing has run
+        started = True
+        try:
+            return run_confirmed(commands)
+        except KeyboardInterrupt:
+            say("startmenu.terminal_interrupted")
+            return INTERRUPTED
+    except OSError:
+        say("startmenu.maintenance_exec_failed")
+        return 1
+
+
+def decide(arguments):
+    global decided
     if len(arguments) != 2 or os.geteuid() == 0 or not sys.stdin.isatty() or not has_foot_parent():
         return 2
     language, suggestion = arguments
     with using_language(language):
-        commands = INSTALL_COMMANDS.get(suggestion)
-        if commands is None:
-            print(t("startmenu.maintenance_unavailable"))
-            return 1
-        try:
-            try:
-                code = confirm(suggestion)
-                if code is not None:
-                    return code
-            except KeyboardInterrupt:
-                return cancel()  # wherever it lands up to here, nothing has run
-            started = True
-            try:
-                return run_confirmed(commands)
-            except KeyboardInterrupt:
-                say("startmenu.terminal_interrupted")
-                return INTERRUPTED
-        except OSError:
-            say("startmenu.maintenance_exec_failed")
-            return 1
+        decided = choose(suggestion)
+        return decided  # leaving the context may still be cut by a signal: `decided` is what counts
 
 
 def main(arguments):
-    global started
+    global started, decided
     started = False
+    decided = None
     try:
         try:
             return decide(arguments)
         except KeyboardInterrupt:
             # The first signal of the window landed where no step above guards it (leaving the
-            # language context, a message being printed, the gap before the final return): the
-            # code still says whether anything may have run. No message: the language context is
+            # language context, a message being printed, the gap before the final return). Once
+            # the code was decided it stays: a finished installation is still a success. Before
+            # that it says whether anything may have run. No message: the language context is
             # already gone, and the interface reads the code.
             close_answered()
+            if decided is not None:
+                return decided
             return INTERRUPTED if started else CANCELLED
     finally:
         close_answered()  # the code is decided: no signal of the window may change it now

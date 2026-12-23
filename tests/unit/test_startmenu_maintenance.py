@@ -2058,7 +2058,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         # The signal lands once confirm() has returned, before any command starts.
         line = next(number for number, text in enumerate(helper.read_text(encoding="utf-8").splitlines(), 1)
                     if text.strip() == "if code is not None:")
-        code = module["decide"].__code__
+        code = module["choose"].__code__
 
         def trace(frame, event, _argument):
             if frame.f_code is not code:
@@ -2287,10 +2287,11 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
     def test_terminal_prompt_a_first_signal_outside_the_guarded_steps_still_gives_the_code(self):
         """The first signal can land between the inner `return` and the final answer: leaving
         the language context, a message being printed. It must come out as a code, never as a
-        KeyboardInterrupt that ends the program with the signal."""
+        KeyboardInterrupt that ends the program with the signal. Once the code is decided it is
+        that code that comes out: a signal after a finished installation does not undo it."""
         module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
         scope = module["main"].__globals__
-        interrupted, cancelled = module["INTERRUPTED"], module["CANCELLED"]
+        cancelled = module["CANCELLED"]
 
         class Leaving:
             def __init__(self, _language):
@@ -2305,9 +2306,9 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         install = "sudo dnf install setroubleshoot-server"
         # (waits of the commands started, input, code)
         for waits, typed, code in (
-            ([0, 0], install, interrupted),  # the packages were installed: it may have run
+            ([0, 0], install, 0),  # the packages were installed: that success stands
             ([0], "", cancelled),  # said no at the prompt
-            ([1], install, cancelled),  # wrong password: nothing ran either
+            ([1], install, 1),  # wrong password: sudo said why, nothing ran
         ):
             with (
                 self.subTest(waits=waits, typed=typed),
@@ -2325,7 +2326,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     result = module["main"](["en", install])
                 except KeyboardInterrupt:
                     result = "uncaught"  # unittest would stop the whole run on it
-                # Only a stop that lands after the commands began says "interrupted".
+                # The code decided before the signal is the one that comes out.
                 self.assertEqual(result, code)
                 self.assertTrue(scope["answered"])
         with (
@@ -2335,8 +2336,52 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             patch("sys.stdin.isatty", return_value=True),
             patch("builtins.print", side_effect=KeyboardInterrupt),
         ):
-            # The signal lands on the message of an unknown suggestion: nothing ran.
-            self.assertEqual(module["main"](["en", "sudo dnf install nothing"]), cancelled)
+            # The signal lands on the message of an unknown suggestion, before any code is
+            # decided: nothing ran. (Not guarded: unittest would stop the whole run on it.)
+            try:
+                result = module["main"](["en", "sudo dnf install nothing"])
+            except KeyboardInterrupt:
+                self.fail("the first signal must come out as an exit code")
+            self.assertEqual(result, cancelled)
+
+    def test_terminal_prompt_a_stop_while_sudo_starts_is_still_waited_for(self):
+        """Python raises a stop wherever it lands, also inside Popen, which would leave the sudo
+        it has just started without anyone waiting for it. It is noted and counted instead."""
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        scope = module["run_sudo"].__globals__
+
+        def raising(_number, _frame):
+            raise KeyboardInterrupt
+
+        for number, window in ((signal.SIGINT, False), (signal.SIGTERM, True), (signal.SIGHUP, True)):
+            process = Mock(wait=Mock(return_value=0))
+
+            def start(*_arguments, number=number, process=process):
+                os.kill(os.getpid(), number)  # delivered to this thread before it goes on
+                return process
+
+            saved = {each: signal.getsignal(each) for each in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+            try:
+                for each in saved:
+                    signal.signal(each, raising)
+                with (
+                    self.subTest(signal=number),
+                    patch.dict(scope, {"answered": False}),
+                    patch("subprocess.Popen", side_effect=start),
+                ):
+                    try:
+                        result = module["run_sudo"]("-v")
+                    except KeyboardInterrupt:
+                        self.fail("the stop must not leave the sudo that was started unwaited")
+                    self.assertEqual(result, (0, True))
+                    process.wait.assert_called_once_with()
+                    self.assertEqual(scope["answered"], window)
+                    # The handlers of the program are back.
+                    for each in saved:
+                        self.assertIs(signal.getsignal(each), raising)
+            finally:
+                for each, handler in saved.items():
+                    signal.signal(each, handler)
 
     def close_the_window_on_the_prompt(self, cases):
         """The real program on a real pty, closed as a terminal window closes it. No sudo runs: a
