@@ -23,13 +23,23 @@ python3 -m unittest discover -s tests/unit -t .
 Importar el paquete `tests` da a la ejecución su propio `XDG_DATA_HOME`, `XDG_STATE_HOME`,
 `XDG_CACHE_HOME` y `XDG_CONFIG_HOME` en un directorio temporal que se borra al terminar (también
 con `SIGTERM`, `SIGHUP` o `SIGQUIT`; lo dejan `SIGKILL`, un fallo como `SIGSEGV` o `SIGABRT` y
-`os._exit`), de modo que ninguna prueba escribe en tu perfil (#318). Por eso el comando lleva
-`-t .`: sin él, o al lanzar un módulo por su ruta, el paquete puede no importarse y la ejecución
-usaría tu perfil. Para un módulo concreto usa
-`python3 -m unittest tests.unit.<módulo>`, que sí lo importa. Si ejecutas la suite a través de un
-shim de mise, `MISE_DATA_DIR` y `MISE_CONFIG_DIR` siguen apuntando a tu perfil para que encuentre
-su intérprete. Las pruebas no deben apoyarse en este aislamiento para ejecutar un `flatpak` real:
-simulan el programa.
+`os._exit`) (#318). Eso es todo lo que se garantiza: solo cambian esas cuatro variables, en el
+entorno de la ejecución y en el de lo que ella lance. No se garantiza que ninguna prueba escriba
+en tu perfil:
+- `HOME` y `XDG_RUNTIME_DIR` no cambian, así que una ruta fija bajo `$HOME` sigue siendo la de tu
+  perfil.
+- Una prueba que vacía el entorno (`patch.dict(os.environ, {}, clear=True)`) deja de ver la
+  redirección mientras dura.
+- `MISE_DATA_DIR` y `MISE_CONFIG_DIR` siguen apuntando a tu perfil para que una ejecución lanzada
+  desde un shim de mise encuentre su intérprete, y mise puede escribir ahí (por ejemplo, al
+  instalar una herramienta o al marcar como de confianza un `mise.toml`).
+
+Por eso el comando lleva `-t .`: sin él el paquete puede no importarse y la ejecución usaría tu
+perfil. Para un módulo concreto, desde la raíz del repositorio, usa
+`python3 -m unittest tests.unit.<módulo>` o `python3 -m unittest tests/unit/<módulo>.py` (unittest
+convierte esa ruta relativa en el nombre con puntos): ambos importan el paquete.
+`python3 tests/unit/<módulo>.py` ejecuta el archivo como guion y no lo garantiza. Las pruebas no
+deben apoyarse en este aislamiento para ejecutar un `flatpak` real: simulan el programa.
 
 Las pruebas de la lógica de la barra en JavaScript se ejecutan con Node.js:
 

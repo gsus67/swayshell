@@ -9,9 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Pruebas: ya no escriben en tu perfil (#318).** Alguna prueba de Inicio llegaba a ejecutar
-  `flatpak`, que crea `flatpak/repo` dentro de `XDG_DATA_HOME`, y lo hacía en el perfil real de
-  quien lanzaba las pruebas; las de QML escribían además en `XDG_CACHE_HOME` y `XDG_CONFIG_HOME`.
+- **Pruebas: las carpetas XDG de la ejecución ya no son las de tu perfil (#318).** Alguna prueba
+  de Inicio llegaba a ejecutar `flatpak`, que crea `flatpak/repo` dentro de `XDG_DATA_HOME`, y lo
+  hacía en el perfil real de quien lanzaba las pruebas; las de QML escribían además en
+  `XDG_CACHE_HOME` y `XDG_CONFIG_HOME`.
 
   Ahora las pruebas de Inicio que llegaban a ese programa lo simulan:
   - El sondeo de capacidades, la lista de retiradas y las pruebas del panel de primeros pasos
@@ -28,12 +29,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   - Lo dejan `SIGKILL`, un fallo como `SIGSEGV` o `SIGABRT` y `os._exit`.
   - Las pruebas del sondeo de procesos comprueban que las ejecuciones hijas, detenidas por
     señal, no dejan ningún directorio.
-  - `MISE_DATA_DIR` y `MISE_CONFIG_DIR` siguen apuntando a tu perfil, para que una ejecución
-    lanzada desde un shim de mise encuentre su intérprete.
 
-  Eso exige importar el paquete: un `discover` sin `-t .` o un módulo lanzado por su ruta no lo
-  garantizan (por su nombre con puntos, `tests.unit.<módulo>`, sí se importa). Las guías ejecutan
-  la suite con `discover -s tests/unit -t .` (`CONTRIBUTING.md` lo explica).
+  Es lo único que se garantiza: solo cambian esas cuatro variables, en el entorno de la ejecución
+  y en el de lo que ella lance. No se garantiza que ninguna prueba escriba en tu perfil:
+  - `HOME` y `XDG_RUNTIME_DIR` no cambian: una ruta fija bajo `$HOME` sigue siendo la de tu perfil.
+  - Una prueba que vacía el entorno (`patch.dict(os.environ, {}, clear=True)`) deja de ver la
+    redirección mientras dura.
+  - `MISE_DATA_DIR` y `MISE_CONFIG_DIR` siguen apuntando a tu perfil, para que una ejecución
+    lanzada desde un shim de mise encuentre su intérprete, y mise puede escribir ahí (por ejemplo,
+    al instalar una herramienta o al marcar como de confianza un `mise.toml`).
+
+  Eso exige importar el paquete: un `discover` sin `-t .` o `python3 tests/unit/<módulo>.py`
+  (que ejecuta el archivo como guion) no lo garantizan. Desde la raíz del repositorio sí lo
+  importan `python3 -m unittest tests.unit.<módulo>` y `python3 -m unittest tests/unit/<módulo>.py`
+  (unittest convierte esa ruta relativa en el nombre con puntos). Las guías ejecutan la suite con
+  `discover -s tests/unit -t .` (`CONTRIBUTING.md` lo explica).
   `tests/unit/test_profile_isolation.py` lo comprueba, además de que un programa que escribe en
   esos cuatro directorios, lanzado desde un perfil ajeno por las funciones reales del sondeo, no
   lo modifica.

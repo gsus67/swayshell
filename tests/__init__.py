@@ -5,19 +5,26 @@ standard input is /dev/null and they have no /dev/tty to ask at.
 
 It also gives the run its own XDG_DATA_HOME, XDG_STATE_HOME, XDG_CACHE_HOME and XDG_CONFIG_HOME (#318): a
 program a test starts, such as flatpak (`flatpak/repo`) or the QML test runner (`qmlcache`, input method
-settings), writes in a throwaway directory and not in the profile of whoever runs the tests.
+settings), writes in a throwaway directory and not in the XDG directories of whoever runs the tests.
 
 The directory is removed when the run ends, also when a signal stops it: SIGTERM, SIGHUP and SIGQUIT remove it,
 restore their default action and are raised again, so the run stops at once, ends by the signal and runs no more
 tests. What nothing can clean up leaves the directory: SIGKILL, a crash (SIGSEGV, SIGABRT) and os._exit.
 
-MISE_DATA_DIR and MISE_CONFIG_DIR keep pointing at the profile of the caller (set to where mise looks by default
-when they are unset), so a run started through a mise shim still finds its interpreter.
+That is all it guarantees: only those four variables change, in the environment of the run and of what it starts.
+It does not guarantee that no test writes in the profile of the caller:
+- HOME and XDG_RUNTIME_DIR do not change, so a path fixed under $HOME is still in the profile.
+- A test that empties the environment (`patch.dict(os.environ, {}, clear=True)`) does not see the redirection
+  while it lasts.
+- MISE_DATA_DIR and MISE_CONFIG_DIR keep pointing at the profile of the caller (set to where mise looks by default
+  when they are unset), so a run started through a mise shim still finds its interpreter; mise may write there
+  (installing a tool, trusting a mise.toml).
 
 The package must be imported: run the suite from the repository root with `discover -s tests/unit -t .`
-(a bare `-s tests/unit`, or a module run by its file path, is not guaranteed to import it; a module run by
-its dotted name, `tests.unit.<module>`, does). The tests themselves must not rely on this to run a real
-flatpak: they fake the program.
+(a bare `-s tests/unit`, or `python3 tests/unit/<module>.py`, which runs the file as a script, is not guaranteed
+to import it; from the root, `python3 -m unittest tests.unit.<module>` and `python3 -m unittest
+tests/unit/<module>.py` do, as unittest turns the relative path into the dotted name). The tests themselves must
+not rely on this to run a real flatpak: they fake the program.
 """
 
 import atexit
@@ -89,7 +96,8 @@ def keep_mise_directories():
 
     A run started through a mise shim finds its Python in `<XDG_DATA_HOME>/mise` and its settings in
     `<XDG_CONFIG_HOME>/mise`: with those moved, the shim would lose them. A directory that the caller already set
-    is kept as it is; the cache and the state of mise do move, so nothing is written in the profile.
+    is kept as it is; the cache and the state of mise do move, but its data and configuration directories stay in
+    the profile of the caller, where mise may write.
     """
     for variable, base, default in (("MISE_DATA_DIR", "XDG_DATA_HOME", ".local/share"),
                                     ("MISE_CONFIG_DIR", "XDG_CONFIG_HOME", ".config")):

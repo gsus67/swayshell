@@ -1,9 +1,10 @@
-"""The test run does not write in the profile of whoever runs it (#318).
+"""The XDG directories of the test run are not those of the profile of whoever runs it (#318).
 
 A program a test starts (flatpak creates `flatpak/repo`, the QML test runner `qmlcache`, the input method
 settings) writes in the XDG directories. Importing the `tests` package gives the run its own XDG_DATA_HOME,
 XDG_STATE_HOME, XDG_CACHE_HOME and XDG_CONFIG_HOME, and the commands that document how to run the suite
-import it.
+import it. Nothing more is guaranteed: HOME, XDG_RUNTIME_DIR, and the data and configuration directories of mise
+stay as the caller has them.
 """
 
 import json
@@ -203,8 +204,8 @@ class ProfileIsolationTests(unittest.TestCase):
         )
 
     def test_the_documented_commands_import_the_tests_package(self):
-        # Without `-t .` the discovery is not guaranteed to import `tests` (nor does a module run by its file
-        # path), and the run would use the profile of the caller.
+        # Without `-t .` the discovery is not guaranteed to import `tests` (nor is `python3 tests/unit/x.py`,
+        # which runs the file as a script), and the run would use the XDG directories of the caller.
         found = []
         guides = [
             *(ROOT / name for name in ("AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md")),
