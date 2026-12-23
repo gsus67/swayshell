@@ -7770,8 +7770,9 @@ class SecurityWindowSourceTests(unittest.TestCase):
     def test_design_line_references_point_at_the_code_they_name(self):
         # #349: the cited ranges of the design document drifted from the code they name.
         # Every `file:N`, `file:N-M` and `file:N,M-K` citation of the design document is
-        # checked against the code, and so is the short form (`:N-M`, with no file name)
-        # that continues the file of the previous full citation. Each citation must have
+        # checked against the code, and so is the short form (`:N-M`, with no file name),
+        # which takes the file of the nearest citation before it (full or short, so short
+        # forms chain) when that one is on the same line or the line just above. Each citation must have
         # an entry below, so none can be added without checking where it points; each
         # entry gives the first and the last line of the cited range (so a range that
         # ends in the middle of a block, or keeps a blank line, is found) and the text
@@ -7864,7 +7865,8 @@ class SecurityWindowSourceTests(unittest.TestCase):
     @staticmethod
     def design_line_citations(design, paths):
         """(document line, (file, one line or `N-M` range)) for each citation, with `:N-M` read as the
-        file of the nearest full citation before it, which must be on the same or the two lines above."""
+        file of the nearest citation before it (full or short, so short forms chain), which must be on
+        the same line or the line just above; any other distance raises AssertionError."""
         pattern = re.compile(r"(?<![\w/.-])(?P<file>(?:[\w.-]+/)*[\w.-]+\.(?:py|qml))?:(?P<spec>\d+(?:-\d+)?"
                              r"(?:,\d+(?:-\d+)?)*)(?!\d)")
         found, previous = [], None
@@ -7886,6 +7888,12 @@ class SecurityWindowSourceTests(unittest.TestCase):
         self.assertEqual(self.design_line_citations(text, paths),
                          [(1, ("lib/a.py", "1")), (1, ("lib/a.py", "2-3")), (1, ("lib/a.py", "4")),
                           (1, ("shell/b.qml", "5")), (2, ("shell/b.qml", "6-7")), (2, ("lib/a.py", "8-9"))])
+        # The line just above is the limit: a distance of 2 is already too far, and a chain
+        # of short forms on consecutive lines keeps the file.
+        self.assertEqual(self.design_line_citations("`a.py:1`\n`:2`\n`:3`\n", paths),
+                         [(1, ("lib/a.py", "1")), (2, ("lib/a.py", "2")), (3, ("lib/a.py", "3"))])
+        with self.assertRaises(AssertionError):
+            self.design_line_citations("`a.py:1`\n\n`:2`\n", paths)
         with self.assertRaises(AssertionError):
             self.design_line_citations("one\n\n\ntwo `a.py:1` and\n\n\n`:4`\n", paths)
         with self.assertRaises(AssertionError):
