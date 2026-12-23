@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -323,6 +324,17 @@ fixture = Path(os.environ["DISPLAY_FIXTURE"])
 args = sys.argv[1:]
 behaviour = "ok"
 gated = False
+
+
+def store(state):
+    # Atómica: el panel mata al CLI con SIGTERM al cerrarse, y un `write_text` interrumpido tras
+    # truncar dejaba `state.json` vacío; la siguiente orden (la que el panel relanza al cerrar)
+    # moría al leerlo y no anotaba su escritura (#368).
+    temporary = fixture / f"state.json.{os.getpid()}"
+    temporary.write_text(json.dumps(state))
+    os.replace(temporary, fixture / "state.json")
+
+
 with (fixture / "lock").open("w") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     state = json.loads((fixture / "state.json").read_text())
@@ -330,8 +342,6 @@ with (fixture / "lock").open("w") as lock:
         with (fixture / "reads.log").open("a") as log:
             log.write("status\\n")
     if args != ["status"]:
-        with (fixture / "writes.log").open("a") as log:
-            log.write(json.dumps(args) + "\\n")
         if state["plan"]:
             behaviour = state["plan"].pop(0)
         # «gate:X»: la orden sigue en marcha hasta que exista «go» y entonces acaba como X.
@@ -362,10 +372,14 @@ with (fixture / "lock").open("w") as lock:
                     if output["name"] == entry["name"] and all(
                             entry.get(key, output[key]) == output[key] for key in ("make", "model", "serial")):
                         output.update(entry)
-        (fixture / "state.json").write_text(json.dumps(state))
+        store(state)
+        # La escritura se anota al final: quien la ve en el registro (el guion del panel espera a
+        # ella y cierra el panel, que mata al CLI) ya encuentra el estado guardado.
+        with (fixture / "writes.log").open("a") as log:
+            log.write(json.dumps(args) + "\\n")
     elif state.pop("blind", False):
         behaviour = "blind"
-        (fixture / "state.json").write_text(json.dumps(state))
+        store(state)
 deadline = time.monotonic() + 10
 while gated and not (fixture / "go").exists() and time.monotonic() < deadline:
     time.sleep(0.02)
@@ -863,6 +877,29 @@ class FakeCliHangTests(unittest.TestCase):
                     patch.object(time, "sleep", sleep):
                 exec(compile(FAKE_CLI, "display_cli.py", "exec"), {"__name__": "__main__"})  # noqa: S102 - su propio texto
             self.assertGreaterEqual(sum(slept), 60, slept)
+
+
+class FakeCliStateTests(unittest.TestCase):
+    def test_a_command_killed_while_saving_its_state_leaves_it_whole_and_its_write_unlogged(self):
+        # El panel mata al CLI con SIGTERM al cerrarse. Si lo hacía entre truncar `state.json` y
+        # escribirlo, la orden que el panel relanza moría al leerlo y su escritura no constaba (#368);
+        # y si la escritura constaba ya antes de guardar el estado, la prueba cerraba el panel justo ahí.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original = json.dumps({"plan": ["ok"], "outputs": []})
+            (root / "state.json").write_text(original, encoding="utf-8")
+            (root / "writes.log").touch()
+
+            def killed(*_):
+                raise SystemExit(-signal.SIGTERM)
+
+            with patch.object(sys, "argv", ["display_cli.py", "save"]), \
+                    patch.dict(os.environ, {"DISPLAY_FIXTURE": str(root)}), \
+                    patch.object(os, "replace", killed), \
+                    self.assertRaises(SystemExit):
+                exec(compile(FAKE_CLI, "display_cli.py", "exec"), {"__name__": "__main__"})  # noqa: S102 - su propio texto
+            self.assertEqual((root / "state.json").read_text(encoding="utf-8"), original)
+            self.assertEqual((root / "writes.log").read_text(encoding="utf-8"), "")
 
 
 @unittest.skipUnless(QS, "quickshell requerido para probar el comportamiento del panel")
