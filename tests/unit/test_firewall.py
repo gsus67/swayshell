@@ -1561,6 +1561,54 @@ class FirewallParsingTests(unittest.TestCase):
         unknown = [r["target"] for r in status["rules"] if r.get("unrecognized")]
         self.assertEqual(unknown, ["some thing else"])
 
+    def test_a_ufw_comment_that_shows_empty_still_counts_as_a_comment(self):
+        # A comment made only of invisible characters or an unterminated escape shows as "", but it exists: its
+        # rule is not removable and it is not the same rule as the one without a comment.
+        for comment in ("\u200b\u202e", "\x1b]0;text", "\ufeff", "\U000e0041"):
+            with self.subTest(comment=comment):
+                status = fw.parse_ufw_status(UFW_VERBOSE_SAMPLE + (
+                    "22/tcp                     ALLOW IN    Anywhere                   # " + comment + "\n"))
+                rules = [r for r in status["rules"] if r["target"] == "22/tcp" and r["from"] == "Anywhere"
+                         and r["direction"] == "in" and r["families"] != "IPv6"]
+                self.assertEqual(len(rules), 2)
+                plain, hidden = rules
+                self.assertEqual((plain["comment"], plain["removable"]), ("", True))
+                self.assertEqual((hidden["comment"], hidden["removable"]), ("", False))
+                self.assertNotEqual(plain["id"], hidden["id"])
+                self.assertEqual(len({r["id"] for r in status["rules"]}), len(status["rules"]))
+                self.assertFalse(re.search(r"[\u200b-\u200f\u202a-\u202e\ufeff\x1b\x07]", hidden["id"]))
+
+    def test_ufw_comments_that_differ_only_in_hidden_characters_stay_two_rules(self):
+        status = fw.parse_ufw_status(
+            "Status: active\n\nTo                         Action      From\n"
+            "--                         ------      ----\n"
+            "22/tcp                     ALLOW IN    Anywhere                   # ab\n"
+            "22/tcp                     ALLOW IN    Anywhere                   # a\u200bb\n"
+            "22/tcp (v6)                ALLOW IN    Anywhere (v6)              # ab\n")
+        rules = status["rules"]
+        self.assertEqual([(r["comment"], r["families"], r["removable"]) for r in rules],
+                         [("ab", "IPv4/IPv6", False), ("ab", "IPv4", False)])
+        self.assertEqual(len({r["id"] for r in rules}), 2)
+
+    def test_an_unterminated_escape_string_marks_the_field_as_cut(self):
+        status = fw.parse_ufw_status(UFW_VERBOSE_SAMPLE + (
+            "22/tcp                     ALLOW IN    Anywhere                   # seen \x1b]0;lost\n"))
+        rule = [r for r in status["rules"] if r.get("comment") == "seen"][0]
+        self.assertTrue(rule["truncated"])
+        self.assertFalse(rule["removable"])
+        for raw in ("a\x1b]0;x", "a\x1bPdata", "a\x1b_app", "a\x1bXs", "a\x1b^p", "a\x90d", "a\x9d0;t"):
+            with self.subTest(raw=raw):
+                self.assertEqual(fw._read_text(raw), ("a", True))
+        for raw in ("a\x1b]0;x\x07b", "a\x1b]0;x\x1b\\b", "a\x1b[31", "a\x1b]0;x\x18b", "plain"):
+            with self.subTest(raw=raw):
+                self.assertFalse(fw._read_text(raw)[1])
+
+    def test_private_use_unassigned_and_surrogate_characters_are_removed(self):
+        for char in ("\ue000", "\U000f0000", "\U0010ffff", "\u0378", "\ud800", "\u2028", "\u2029"):
+            with self.subTest(char=hex(ord(char))):
+                self.assertEqual(fw.sanitize_text("ab" + char + "cd"), "abcd")
+                self.assertEqual(fw.sanitize_activity_text("ab" + char + "cd"), "abcd")
+
     def test_a_firewalld_target_and_rich_rule_are_shown_without_hidden_characters(self):
         parsed = fw.parse_firewalld_list_all(
             "public (active)\n  target: default\n  services: ssh\n"

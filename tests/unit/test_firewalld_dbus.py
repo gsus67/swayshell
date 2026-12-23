@@ -721,6 +721,12 @@ class StatusTests(unittest.TestCase):
         self.assertEqual({rule["removable"] for rule in unknown}, {False})
         self.assertEqual({rule["kind"] for rule in rules}, {"target", "rule"})
 
+    def test_unknown_dbus_values_are_shown_without_escapes_or_hidden_characters(self):
+        self.client.get_zone_settings.return_value = zone_settings(
+            new_text="a\x1b[31mb\x1b]0;title\x07c\u202ed\u200be\u2028f\ue000g", new_list=["x\u2066", "\x1b[0my"])
+        unknown = sorted(rule["target"] for rule in self.public_rules() if rule.get("unrecognized"))
+        self.assertEqual(unknown, ["new-list: x y", "new-text: abcdefg"])
+
     def test_an_unknown_dbus_key_never_passes_for_a_known_one(self):
         self.client.get_zone_settings.return_value = zone_settings(**{"icmp-blocks": ["echo-request"]})
         rules = self.public_rules()

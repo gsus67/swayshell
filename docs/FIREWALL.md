@@ -105,7 +105,16 @@ Los textos leídos se muestran sin secuencias de escape de terminal (con lo que
 llevan dentro, como el título de una secuencia OSC), sin caracteres de control y
 sin caracteres invisibles (controles bidireccionales, de ancho cero y de formato,
 y separadores de línea y de párrafo), que podrían hacer que una regla se lea
-distinta de lo que es. Cada campo admite hasta
+distinta de lo que es. También se quitan los caracteres de uso privado (como el
+icono de una fuente), los sin asignar y los sustitutos (categorías Unicode `Co`,
+`Cn` y `Cs`). Lo mismo vale para el texto de la actividad (conexiones y
+registros), donde además se quitan U+2028 y U+2029. Un comentario de UFW que
+solo tiene caracteres invisibles o una secuencia de escape sin terminar se
+muestra vacío, pero sigue contando como comentario: su regla no se puede quitar
+ni se funde con la misma regla sin comentario, y dos comentarios que solo se
+distinguen por esos caracteres siguen siendo dos reglas. Una secuencia de cadena
+(OSC, DCS, APC…) sin terminar se lleva el resto del campo; ese campo lleva la
+marca «Recortada». Cada campo admite hasta
 2048 caracteres; uno más largo se corta, termina en «…», lleva la marca
 «Recortada» y no se puede quitar. Las dos configuraciones se comparan con el
 texto completo, no con el recortado.

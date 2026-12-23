@@ -15,9 +15,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   de ancho cero y de formato (U+202E, U+200B, U+FEFF…) y los separadores de línea y de párrafo
   (U+2028, U+2029) pasaban a las reglas, los comentarios de UFW y las líneas no reconocidas, donde
   podían hacer que una regla se leyera distinta de lo que es. Ahora quita primero las secuencias de
-  escape con lo que llevan dentro y después todos esos caracteres, sin recortar antes el texto
-  cuando no hay límite, para que el aviso de «Recortada» siga siendo fiable. Las líneas de
-  ajustes desconocidos que da D-Bus pasan por la misma limpieza.
+  escape con lo que llevan dentro y después todos esos caracteres, además de los de uso privado
+  (`Co`, p. ej. un icono de fuente), los sin asignar (`Cn`) y los sustitutos (`Cs`), sin recortar
+  antes el texto cuando no hay límite, para que el aviso de «Recortada» siga siendo fiable. El
+  texto de la actividad (conexiones y registros) también pierde ya U+2028 y U+2029. Una secuencia
+  de cadena (OSC, DCS, APC…) sin terminar se lleva el resto del campo y ahora lo marca como
+  «Recortada». Un comentario de UFW que solo tiene caracteres invisibles o una secuencia sin
+  terminar sigue contando como comentario: su regla no se puede quitar ni se funde con la misma
+  regla sin comentario, ni con otra cuyo comentario solo se distinga por esos caracteres. Las
+  líneas de ajustes desconocidos que da D-Bus pasan por la misma limpieza.
 - **CI: el job de pruebas unitarias admite hasta 60 minutos (#336).** La suite ya tarda entre
   26 y 30 minutos y el límite de 30 del job `unit` en `.github/workflows/unit.yml` la
   cancelaba al rozarlo. Se sube a 60 minutos, que sigue cortando un panel colgado mucho antes
