@@ -276,11 +276,14 @@ zona, servicio, interfaz) los valida después el backend, como desde la ventana.
 Cuando falla, la terminal muestra el mensaje traducido, la segunda causa si la
 hay (por ejemplo, al guardar la parte permanente) y la salida del comando que
 falló, en una sola línea, sin caracteres de control y recortada a 140 caracteres.
-Los textos fijos en inglés del cliente D-Bus no se imprimen. Ese mismo detalle es el
-que muestra la ventana en una línea bajo el mensaje de error (también al fallar la lectura privilegiada de `ufw`): es la
-salida de error del comando o, si está vacía, la estándar; no incluye «timeout» ni el
-texto en inglés de un `OSError` cuando el comando no pudo arrancar. Si `status-auth` no
-llega a leer las reglas, termina con código 1 y lo dice.
+Los textos fijos en inglés del cliente D-Bus no se imprimen. La ventana muestra lo
+mismo bajo el mensaje de error (también al fallar la lectura privilegiada de `ufw`),
+porque el puente `firewall_cli.py` le entrega la segunda causa aparte (`causeKey`, una
+clave del catálogo que la ventana traduce) y en `detail` solo lo que dijo el comando,
+sin esa clave ni los textos fijos en inglés de D-Bus. Ese texto es la salida de error
+del comando o, si está vacía, la estándar; no incluye «timeout» ni el texto en inglés
+de un `OSError` cuando el comando no pudo arrancar. Si `status-auth` no llega a leer
+las reglas, termina con código 1 y lo dice.
 
 ## Conexiones y registros
 

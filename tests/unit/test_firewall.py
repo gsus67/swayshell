@@ -318,6 +318,36 @@ class FirewallTerminalCliTests(unittest.TestCase):
                     expected = [t(item) for item in keys] + plain
                 self.assertEqual((code, printed), (1, expected))
 
+    def test_the_window_gets_the_cause_apart_and_no_fixed_english_text(self):
+        dbus = next(iter(self.cli.ERROR_MESSAGES.values()))
+        cases = (
+            # (messageKey, detail the backend built, causeKey and detail the window must get)
+            ("firewall.interface_partial", "firewall.auth_failed: Not authorized",
+             "firewall.auth_failed", "Not authorized"),
+            ("firewall.rule_partial", "firewall.timeout", "firewall.timeout", ""),
+            ("firewall.auth_cancelled", "firewall.auth_cancelled", "", ""),
+            ("firewall.runtime_denied", dbus, "", ""),
+            ("firewall.runtime_uncertain", dbus + "; ERROR: Bad port", "", "ERROR: Bad port"),
+            ("firewall.action_failed", "firewall.no_such_key: boom", "", "firewall.no_such_key: boom"),
+            ("firewall.action_failed", "ERROR: Bad port", "", "ERROR: Bad port"),
+        )
+        for key, detail, cause, said in cases:
+            with self.subTest(detail=detail):
+                result = self.cli.window_result({"ok": False, "messageKey": key, "detail": detail})
+                self.assertEqual((result["causeKey"], result["detail"]), (cause, said))
+                self.assertEqual(result["messageKey"], key)
+                # The terminal prints the same two parts.
+                _code, printed, _main = self.run_terminal(
+                    ["en", "set-zone", "home"], {"ok": False, "messageKey": key, "detail": detail})
+                with using_language("en"):
+                    self.assertEqual(printed[1:], ([t(cause)] if cause else []) + ([said] if said else []))
+
+    def test_the_window_result_leaves_successes_and_results_without_detail_alone(self):
+        for result in ({"ok": True, "messageKey": "firewall.rule_added", "detail": "x"},
+                       {"ok": False, "messageKey": "firewall.action_failed"}):
+            with self.subTest(result=result):
+                self.assertEqual(self.cli.window_result(result), result)
+
     def test_a_detail_that_only_looks_like_a_key_is_what_the_command_said(self):
         for detail in ("firewall.no_such_key: boom", "firewall.: boom", "firewall.no such key: boom", "firewall.no_such_key"):
             with self.subTest(detail=detail):
@@ -522,7 +552,8 @@ class FirewallActivityTests(unittest.TestCase):
         for code, stdout, stderr, key, rows, *expired in cases:
             with self.subTest(code=code, stderr=stderr):
                 result = fw.read_activity("logs", which=lambda _: "/usr/bin/journalctl",
-                                          runner=lambda argv, timeout: fw.CommandResult(
+                                          runner=lambda argv, timeout, code=code, stdout=stdout, stderr=stderr,
+                                          expired=expired: fw.CommandResult(
                                               code, stdout, stderr, timed_out=bool(expired)))
                 self.assertEqual(result["logs"], rows)
                 self.assertEqual(result["logsMessageKey"], "firewall." + key if key else "")
@@ -1539,6 +1570,7 @@ ShellRoot {
         property bool busy: false
         property string messageKey: ""
         property bool messageIsError: false
+        property string causeKey: ""
         property string detail: ""
         property var calls: []
         property var previews: []
@@ -1736,6 +1768,15 @@ ShellRoot {
             mockSvc.detail = "ERROR: <b>said</b>";
             const detailShownOnFailure = failureDetail.visible && failureDetail.text === "ERROR: <b>said</b>"
                 && failureDetail.textFormat === Text.PlainText;
+            // The cause arrives apart as a catalog key and is translated here, before what the command said.
+            mockSvc.causeKey = "firewall.auth_failed";
+            mockSvc.detail = "Not authorized";
+            const causeTranslatedBeforeDetail = failureDetail.visible
+                && failureDetail.text === I18n.t("firewall.auth_failed") + "\nNot authorized";
+            mockSvc.detail = "";
+            const causeShownAlone = failureDetail.visible && failureDetail.text === I18n.t("firewall.auth_failed");
+            mockSvc.causeKey = "";
+            mockSvc.detail = "ERROR: <b>said</b>";
             mockSvc.busy = true;
             const detailHiddenWhileBusy = !failureDetail.visible;
             mockSvc.busy = false;
@@ -1744,6 +1785,11 @@ ShellRoot {
             mockSvc.messageIsError = false;
 
             svc.pendingRequest = ["add-port", "8080", "tcp"];
+            svc.applyResponse({ok: false, messageKey: "firewall.rule_partial",
+                               causeKey: "firewall.timeout", detail: "said"});
+            const serviceKeepsCauseApart = svc.causeKey === "firewall.timeout" && svc.detail === "said";
+            svc.applyResponse({ok: false, messageKey: "firewall.rule_partial", causeKey: 7, detail: 7});
+            const serviceIgnoresNonTextCause = svc.causeKey === "" && svc.detail === "";
             svc.applyResponse({ok: false, messageKey: "firewall.polkit_agent_missing"});
             const authRetryOffersOriginalRequest = svc.authRetry.join(" ") === "add-port 8080 tcp";
             view.portText = "8080";
@@ -2049,6 +2095,8 @@ ShellRoot {
                 activateHiddenWhenActive,
                 detailHiddenWithoutFailure,
                 detailShownOnFailure,
+                causeTranslatedBeforeDetail,
+                causeShownAlone,
                 detailHiddenWhileBusy,
                 detailHiddenWhenEmpty,
                 previewShown,
@@ -2056,6 +2104,8 @@ ShellRoot {
                 previewBlocksConfirmUntilLoaded,
                 previewArgsMatchRun,
                 previewMatchGuard,
+                serviceKeepsCauseApart,
+                serviceIgnoresNonTextCause,
                 authRetryOffersOriginalRequest,
                 successfulPortClearsField
             ];

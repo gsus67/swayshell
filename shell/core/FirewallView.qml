@@ -468,8 +468,10 @@ Item {
                         objectName: "firewallFailureDetail"
                         width: parent.width
                         visible: Boolean(view.firewall && view.firewall.messageIsError && !view.firewall.busy
-                                         && view.firewall.detail)
-                        text: view.firewall ? Theme.plainText(view.firewall.detail, 140) : ""
+                                         && (view.firewall.causeKey || view.firewall.detail))
+                        text: view.firewall ? [view.firewall.causeKey ? I18n.t(view.firewall.causeKey) : "",
+                                               Theme.plainText(view.firewall.detail, 140)]
+                                                  .filter(line => line).join("\n") : ""
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         color: Theme.muted

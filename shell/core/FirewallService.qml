@@ -44,6 +44,8 @@ Scope {
     property bool busy: false
     property string messageKey: ""
     property bool messageIsError: false
+    // A second cause (a catalog key) and what the failed command said; both show under the message.
+    property string causeKey: ""
     property string detail: ""
 
     property var pendingRequest: []
@@ -128,6 +130,7 @@ Scope {
         loading = args[0] === "status" || args[0] === "status-auth";
         messageKey = "";
         messageIsError = false;
+        causeKey = "";
         detail = "";
         timedOut = false;
         pendingRequest = args;
@@ -454,6 +457,7 @@ Scope {
         messageIsError = data.ok === false;
         if (messageIsError)
             failRequest(messageKey || "firewall.action_failed");
+        causeKey = typeof data.causeKey === "string" ? data.causeKey : "";
         detail = typeof data.detail === "string" ? data.detail : "";
         if (messageKey === "firewall.polkit_agent_missing")
             authRetry = pendingRequest;

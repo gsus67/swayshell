@@ -11,8 +11,14 @@ if LIB_DIR.is_dir():
     sys.path.insert(0, str(LIB_DIR))
 
 from swayshell.firewall import (
-    BACKENDS, FIREWALLD_RULE_ACTIONS, FirewallError, detect_binaries, perform_action, preview_action,
-    read_activity, read_status,
+    BACKENDS,
+    FIREWALLD_RULE_ACTIONS,
+    FirewallError,
+    detect_binaries,
+    perform_action,
+    preview_action,
+    read_activity,
+    read_status,
 )
 from swayshell.firewalld_dbus import ERROR_MESSAGES
 from swayshell.i18n import LANGUAGES, t, using_language
@@ -83,21 +89,35 @@ def _arguments_fit(action):
     return name != "set-enabled" or values == ["on"]
 
 
-def _error_lines(result):
-    """Why it failed, beyond its message: a second cause (translated) and what the command said."""
+def _split_detail(result):
+    """The failure detail as (second cause key, what the command said); either may be empty."""
     detail = result.get("detail") or ""
     cause, _, said = detail.partition(": ")
-    lines = []
     # Only a key of the catalog is a cause; anything else that starts like one is what the command said.
-    translated = t(cause, default="") if cause.startswith("firewall.") else ""
-    if translated:
-        if cause != result.get("messageKey"):
-            lines.append(translated)
-    else:
-        said = detail
+    if not (cause.startswith("firewall.") and t(cause, default="")):
+        cause, said = "", detail
+    elif cause == result.get("messageKey"):
+        cause = ""
     # The D-Bus texts are fixed English ones that the translated message already covers.
     said = "; ".join(part for part in said.split("; ") if part not in ERROR_MESSAGES.values())
-    return [*lines, said] if said else lines
+    return cause, said
+
+
+def _error_lines(result):
+    """Why it failed, beyond its message: a second cause (translated) and what the command said."""
+    cause, said = _split_detail(result)
+    return [*([t(cause)] if cause else []), *([said] if said else [])]
+
+
+def window_result(result):
+    """The result for the window: `detail` is only what the command said, the cause is apart.
+
+    The window translates `causeKey` itself; the terminal prints the same two parts.
+    """
+    if result.get("ok") is False and "detail" in result:
+        cause, said = _split_detail(result)
+        result = {**result, "detail": said, "causeKey": cause}
+    return result
 
 
 def terminal_main(arguments):
@@ -140,4 +160,4 @@ def terminal_main(arguments):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--terminal"]:
         sys.exit(terminal_main(sys.argv[2:]))
-    print(json.dumps(main(sys.argv[1:])))
+    print(json.dumps(window_result(main(sys.argv[1:]))))
