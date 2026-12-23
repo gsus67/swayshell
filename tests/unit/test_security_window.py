@@ -6412,6 +6412,325 @@ ShellRoot {
      "refreshed=firewallInterfaceZone_home,true | again=true | kept=firewallInterfaceZone_home | "
      "rebuilt=firewallReload | unknown=true")
 
+    @unittest.skipUnless(QS, "quickshell requerido para probar la zona trusted")
+    def test_the_trusted_zone_needs_a_warning_and_an_explicit_acknowledgement(self):
+        self.run_qml("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    FirewallService {
+        id: svc
+        property var calls: []
+        function run(args, privileged) { calls = calls.concat([args]); busy = true; return true; }
+        function previewStart() {
+            previewStarting = false;
+            previewLoading = false;
+            previewResult = {ok: true, steps: [{type: "argv", command: previewArgs.join(" "),
+                details: "", copyable: true}]};
+        }
+        function answer(zoneNames, zoneOfWifi) {
+            busy = false;
+            applyResponse({ok: true, backend: "firewalld", available: true, active: true, zone: "public",
+                zones: zoneNames, ruleZones: ["public"], canMutate: true, canSetZone: true,
+                canSavePermanent: true, rulesLoaded: true, rules: [], interfaces: [
+                    {name: "enp1s0", zone: "public", assigned: true},
+                    {name: "wlp2s0", zone: zoneOfWifi, assigned: zoneOfWifi !== "public"}]});
+        }
+    }
+
+    Window {
+        id: window
+        visible: true
+        width: 760
+        height: 900
+        FocusScope {
+            anchors.fill: parent
+            focus: true
+            FirewallView {
+                id: view
+                width: 720
+                firewall: svc
+            }
+        }
+    }
+
+    function find(item, predicate) {
+        if (!item) return null;
+        if (predicate(item)) return item;
+        for (const child of item.children || []) {
+            const found = find(child, predicate);
+            if (found) return found;
+        }
+        return null;
+    }
+    function named(name) { return find(view, item => item.objectName === name); }
+    function press(target) {
+        target.forceActiveFocus(Qt.TabFocusReason);
+        target.clicked();
+    }
+    function ack() { return named("firewallRiskAcknowledge"); }
+    function answerButton(key) {
+        press(find(named("firewallConfirmationButtons"), item => item.label === I18n.t(key)));
+    }
+    function permanent() {
+        press(find(named("firewallConfirmation"), item => item.label === I18n.t("firewall.per_rule_permanent")));
+    }
+    function assign(zoneName) { press(named("firewallInterfaceZone_" + zoneName)); }
+
+    property var seen: []
+    property var steps: [
+        () => { svc.answer(["home", "public", "trusted"], "public"); view.currentTab = 1; },
+        () => press(named("firewallInterface_wlp2s0")),
+        // A zone that filters asks as before: no acknowledgement.
+        () => assign("home"),
+        () => { seen.push("plain=" + !ack().visible + "," + view.canConfirmPending + ","
+            + (view.confirmationText === I18n.t("firewall.confirm_interface", {name: "wlp2s0", zone: "home"}))); },
+        () => answerButton("common.cancel"),
+        () => {},
+        // The trusted zone accepts everything: the danger is in the question and Confirm waits.
+        () => assign("trusted"),
+        () => { seen.push("warned=" + (view.confirmationText
+            === I18n.t("firewall.confirm_interface", {name: "wlp2s0", zone: "trusted"}) + " "
+            + I18n.t("firewall.warn_trusted_interface", {name: "wlp2s0"})) + "," + ack().visible
+            + "," + ack().checked + "," + view.canConfirmPending); },
+        () => answerButton("common.confirm"),
+        () => {},
+        () => { seen.push("blocked=" + view.confirming + "," + svc.calls.length); },
+        () => press(ack()),
+        // Changing the duration keeps the acknowledgement: it is for this interface and zone.
+        () => permanent(),
+        () => { seen.push("acknowledged=" + ack().checked + "," + view.canConfirmPending + ","
+            + svc.previewArgs.join(" ")); },
+        () => answerButton("common.confirm"),
+        () => {},
+        () => { seen.push("confirmed=" + view.confirming + "," + svc.calls.map(args => args.join(" ")).join(";")); },
+        // The default zone has its own warning.
+        () => svc.answer(["home", "public", "trusted"], "trusted"),
+        () => { view.armConfirmation({kind: "zone", zone: "trusted"}); },
+        () => { seen.push("zone=" + (view.confirmationText
+            === I18n.t("firewall.confirm_zone", {zone: "trusted"}) + " " + I18n.t("firewall.warn_trusted_zone"))
+            + "," + ack().visible + "," + ack().checked + "," + view.canConfirmPending); },
+        // Cancelling forgets it: the next time asks again.
+        () => press(ack()),
+        () => answerButton("common.cancel"),
+        () => {},
+        () => { view.armConfirmation({kind: "zone", zone: "trusted"}); },
+        () => { seen.push("again=" + ack().visible + "," + ack().checked + "," + view.canConfirmPending); },
+        () => answerButton("common.cancel"),
+        () => {}
+    ]
+    property int step: 0
+
+    Timer {
+        interval: 60
+        running: true
+        repeat: true
+        onTriggered: {
+            if (root.step < root.steps.length) {
+                root.steps[root.step++]();
+                return;
+            }
+            console.log("TRUSTED " + root.seen.join(" | "));
+            Qt.quit();
+        }
+    }
+}
+""", "TRUSTED plain=true,true,true | warned=true,true,false,false | blocked=true,0 | "
+     "acknowledged=true,true,set-interface wlp2s0 trusted --permanent | "
+     "confirmed=false,set-interface wlp2s0 trusted --permanent | "
+     "zone=true,true,false,false | again=true,false,false")
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar el teclado del aviso")
+    def test_the_acknowledgement_is_reached_and_ticked_with_the_keyboard_and_only_where_asked(self):
+        self.run_qml("""
+import QtQuick
+import QtTest
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    FirewallService {
+        id: svc
+        property var calls: []
+        function run(args, privileged) { calls = calls.concat([args]); busy = true; return true; }
+        function previewStart() {
+            previewStarting = false;
+            previewLoading = false;
+            previewResult = {ok: true, steps: [{type: "argv", command: "pkexec " + previewArgs.join(" "),
+                details: "", copyable: true}]};
+        }
+    }
+
+    Window {
+        id: window
+        visible: true
+        width: 760
+        height: 900
+        FocusScope {
+            anchors.fill: parent
+            focus: true
+            FirewallView {
+                id: view
+                width: 720
+                firewall: svc
+            }
+        }
+    }
+
+    TestEvent { id: events }
+
+    function find(item, predicate) {
+        if (!item) return null;
+        if (predicate(item)) return item;
+        for (const child of item.children || []) {
+            const found = find(child, predicate);
+            if (found) return found;
+        }
+        return null;
+    }
+    function named(name) { return find(view, item => item.objectName === name); }
+    function button(key) {
+        return find(named("firewallConfirmationButtons"), item => item.label === I18n.t(key));
+    }
+    function ack() { return named("firewallRiskAcknowledge"); }
+    function at() {
+        const item = window.activeFocusItem;
+        return !item ? "none" : item.objectName !== "" ? item.objectName : (item.label || "other");
+    }
+    function ask(name) { named(name).clicked(); }
+    function cancelFocused() { button("common.cancel").forceActiveFocus(Qt.TabFocusReason); }
+    function tab() { events.keyClick(Qt.Key_Tab, Qt.NoModifier, 0); }
+    function backtab() { events.keyClick(Qt.Key_Backtab, Qt.ShiftModifier, 0); }
+    // With the keyboard on Cancel: the order Tab goes through, and whether the box is in it.
+    function ring() {
+        cancelFocused();
+        const order = [];
+        for (let i = 0; i < 4; ++i) {
+            tab();
+            order.push(at() === button("common.confirm").label ? "confirm"
+                : at() === button("common.cancel").label ? "cancel"
+                : at() === "firewallRiskAcknowledge" ? "box" : at());
+        }
+        return order.join(">");
+    }
+    function answer(name) {
+        svc.busy = false;
+        ask(name);
+    }
+
+    property var seen: []
+    property var steps: [
+        () => {
+            svc.applyResponse({ok: true, backend: "ufw", available: true, active: true, incoming: "deny",
+                outgoing: "reject", canMutate: true, rulesLoaded: true, rules: []});
+            view.advancedOpen = true;
+            window.requestActivate();
+        },
+        // Allowing everything incoming: the box is in the Tab cycle and Space ticks it.
+        () => ask("firewallPolicy_incoming_allow"),
+        () => { cancelFocused(); },
+        () => { seen.push("start=" + (at() === button("common.cancel").label) + "," + ack().visible); tab(); },
+        () => { seen.push("tab1=" + (at() === button("common.confirm").label)); tab(); },
+        () => { seen.push("tab2=" + at()); events.keyClick(Qt.Key_Space, Qt.NoModifier, 0); },
+        () => { seen.push("space=" + ack().checked + "," + view.canConfirmPending + "," + svc.calls.length); tab(); },
+        () => { seen.push("tab3=" + (at() === button("common.cancel").label)); backtab(); },
+        () => { seen.push("back1=" + at()); events.keyClick(Qt.Key_Space, Qt.NoModifier, 0); },
+        () => { seen.push("untick=" + ack().checked + "," + view.canConfirmPending); events.keyClick(Qt.Key_Space, Qt.NoModifier, 0); },
+        () => { seen.push("retick=" + ack().checked + "," + view.canConfirmPending);
+            // A held key repeats: the repeats leave the box as it is, a new press changes it.
+            for (let i = 0; i < 3; ++i) ack().pressKey({isAutoRepeat: true});
+            seen.push("held=" + ack().checked + "," + view.canConfirmPending);
+            ack().pressKey({isAutoRepeat: false});
+            seen.push("pressed=" + ack().checked);
+            ack().pressKey({isAutoRepeat: false});
+            seen.push("again=" + ack().checked + "," + view.canConfirmPending);
+            events.keyClick(Qt.Key_Enter, Qt.NoModifier, 0); },
+        // The Enter of the keypad ticks and unticks it like Return and Space do.
+        () => { seen.push("padOff=" + ack().checked + "," + view.canConfirmPending); events.keyClick(Qt.Key_Enter, Qt.NoModifier, 0); },
+        () => { seen.push("padOn=" + ack().checked + "," + view.canConfirmPending); events.keyClick(Qt.Key_Return, Qt.NoModifier, 0); },
+        () => { seen.push("retOff=" + ack().checked + "," + view.canConfirmPending); events.keyClick(Qt.Key_Return, Qt.NoModifier, 0); },
+        () => { seen.push("retOn=" + ack().checked + "," + view.canConfirmPending + "," + svc.calls.length);
+            backtab(); },
+        () => { seen.push("back2=" + (at() === button("common.confirm").label)); events.keyClick(Qt.Key_Return, Qt.NoModifier, 0); },
+        () => {},
+        () => { seen.push("confirmed=" + view.confirming + "," + JSON.stringify(svc.calls)); },
+        // Up reaches the box from the buttons, Down goes back to them.
+        () => { svc.busy = false; ask("firewallPolicy_incoming_allow"); },
+        () => { cancelFocused(); events.keyClick(Qt.Key_Up, Qt.NoModifier, 0); },
+        () => { seen.push("up=" + at()); events.keyClick(Qt.Key_Down, Qt.NoModifier, 0); },
+        () => { seen.push("down=" + (at() === button("common.cancel").label)); events.keyClick(Qt.Key_Escape, Qt.NoModifier, 0); },
+        () => { seen.push("escape=" + view.confirming); },
+        // Changes that filter, and every outgoing policy, show no box and keep the two buttons.
+        () => { svc.busy = false; ask("firewallPolicy_incoming_reject"); },
+        () => { seen.push("reject=" + ack().visible + "," + view.riskKey + "," + view.canConfirmPending + "," + ring()); },
+        () => { button("common.cancel").clicked(); },
+        () => { svc.busy = false; ask("firewallPolicy_outgoing_allow"); },
+        () => { seen.push("outAllow=" + ack().visible + "," + view.riskKey + "," + view.canConfirmPending + "," + ring()); },
+        () => { button("common.cancel").clicked(); },
+        () => { svc.busy = false; ask("firewallPolicy_outgoing_deny"); },
+        () => { seen.push("outDeny=" + ack().visible + "," + view.riskKey + "," + view.canConfirmPending); },
+        () => { button("common.cancel").clicked(); },
+        () => { svc.applyResponse({ok: true, backend: "ufw", available: true, active: true, incoming: "allow",
+            outgoing: "allow", canMutate: true, rulesLoaded: true, rules: []}); },
+        () => { svc.busy = false; ask("firewallPolicy_incoming_deny"); },
+        () => { seen.push("inDeny=" + ack().visible + "," + view.riskKey + "," + view.canConfirmPending + "," + ring()); },
+        () => { button("common.cancel").clicked(); },
+        () => {}
+    ]
+    property int step: 0
+
+    Timer {
+        interval: 60
+        running: true
+        repeat: true
+        onTriggered: {
+            if (root.step < root.steps.length) {
+                root.steps[root.step++]();
+                return;
+            }
+            console.log("ACKKEYS " + root.seen.join(" | "));
+            Qt.quit();
+        }
+    }
+}
+""", "ACKKEYS start=true,true | tab1=true | tab2=firewallRiskAcknowledge | space=true,true,0 | "
+     "tab3=true | back1=firewallRiskAcknowledge | untick=false,false | retick=true,true | held=true,true | pressed=false | again=true,true | padOff=false,false | padOn=true,true | retOff=false,false | retOn=true,true,0 | back2=true | "
+     "confirmed=false,[[\"set-policy\",\"incoming\",\"allow\"]] | up=firewallRiskAcknowledge | down=true | "
+     "escape=false | "
+     "reject=false,,true,confirm>cancel>confirm>cancel | "
+     "outAllow=false,,true,confirm>cancel>confirm>cancel | outDeny=false,,true | "
+     "inDeny=false,,true,confirm>cancel>confirm>cancel")
+
+    def test_dangerous_firewall_changes_are_gated_in_the_view(self):
+        view = (CORE / "FirewallView.qml").read_text(encoding="utf-8")
+        # Both dangers (incoming "allow" policy, trusted zone) are recognized in one place,
+        # and Confirm cannot work until the acknowledgement of this very action is given.
+        self.assertRegex(view, r'action\.policy === "allow"')
+        self.assertRegex(view, r'action\.zone === "trusted"')
+        self.assertRegex(view, r"if \(!confirming \|\| !canMutateNow \|\| !riskAcknowledged\)")
+        self.assertIn('objectName: "firewallRiskAcknowledge"', view)
+        for key in ("firewall.warn_allow_incoming", "firewall.warn_trusted_zone",
+                    "firewall.warn_trusted_interface", "firewall.risk_acknowledge"):
+            with self.subTest(key=key):
+                self.assertIn(key, view)
+                for language in ("es", "en"):
+                    messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+                    self.assertIn(key, messages)
+        for language, word in (("es", "PELIGRO"), ("en", "DANGER")):
+            messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            for key in ("firewall.warn_allow_incoming", "firewall.warn_trusted_zone",
+                        "firewall.warn_trusted_interface"):
+                with self.subTest(language=language, key=key):
+                    self.assertTrue(messages[key].startswith(word))
+            self.assertIn("{name}", messages["firewall.warn_trusted_interface"])
+            self.assertIn("trusted", messages["firewall.warn_trusted_zone"])
+
     @unittest.skipUnless(QS, "quickshell requerido para probar el aviso de arranque")
     def test_activating_warns_when_the_firewall_does_not_start_at_boot(self):
         self.run_qml("""
