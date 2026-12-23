@@ -66,9 +66,13 @@ por defecto. Si `swayshell-src` ya contiene `.git`, se conserva y se actualiza
 por avance rápido desde el origen oficial, con la copia limpia. Solo ese flujo
 requiere Git y mantiene disponible la actualización desde el menú.
 La actualización de una copia Git existente no verifica el digest SHA-256 ni
-firmas de releases o commits, incluso con `--require-signature`: confía en la
-copia Git local y en el remoto oficial mediante TLS. Las comprobaciones de
-checksum y firma descritas aquí se aplican solo al flujo de releases.
+firmas de releases o commits: confía en la copia Git local y en el remoto
+oficial mediante TLS. Por eso, con una copia Git el bootstrap rechaza
+`--release` (y la variable `SWAYSHELL_RELEASE`), `--require-signature` y
+`--allow-unsigned` sin tocar nada: ejecútalo sin ellos para actualizarla. Las
+comprobaciones de checksum y firma descritas aquí se aplican solo al flujo de
+releases; para pasar de una copia Git a un release, consulta
+[Volver a un release anterior](#volver-a-un-release-anterior).
 Para actualizar una instalación de release, repite el procedimiento con la
 nueva etiqueta. La actualización del menú requiere una copia Git y no se
 aplica al árbol extraído de un release.
@@ -79,6 +83,50 @@ omitir explícitamente ese caso; no permite firmas inválidas ni errores de red.
 `--require-signature` exige una firma verificada incluso ante un 404 y tiene
 prioridad sobre `--allow-unsigned`. SHA256SUMS del mismo origen solo detecta
 corrupción; no autentica el release.
+
+## Volver a un release anterior
+
+Este procedimiento solo sirve desde `v0.1.16`: los releases anteriores
+(`v0.1.0-beta.1` a `v0.1.15`) no tienen tarball ni `SHA256SUMS`.
+
+Si `swayshell-src` es el árbol extraído de un release (no contiene `.git`),
+repite la [instalación verificada](#instalación-verificada-firmas) con la
+etiqueta anterior.
+
+Si es una copia Git, el bootstrap no retrocede ni acepta `--release`: hay que
+apartar la copia, que se conserva con tus cambios locales. Sustituye `vX.Y.Z` y
+ejecuta esto en una carpeta vacía. Primero descarga y comprueba el release; la
+copia solo se aparta si todo lo anterior termina bien, justo antes del
+bootstrap:
+
+```sh
+release=vX.Y.Z
+base=https://github.com/gsus67/swayshell/releases/download/$release
+curl --fail --location --proto '=https' --proto-redir '=https' -o "swayshell-$release.tar.gz" "$base/swayshell-$release.tar.gz" &&
+  curl --fail --location --proto '=https' --proto-redir '=https' -o SHA256SUMS "$base/SHA256SUMS" &&
+  sha256sum --check SHA256SUMS &&
+  tar --extract --gzip --file "swayshell-$release.tar.gz" &&
+  mv -T ~/.local/share/swayshell-src ~/.local/share/swayshell-src.git-copy &&
+  bash swayshell/scripts/bootstrap.sh --release "$release"
+```
+
+Si falla la descarga, la comprobación, la extracción o el propio `mv`, la copia
+sigue en su ruta. Si falla el bootstrap, devuélvela; cuando ya haya creado
+`swayshell-src` (por ejemplo, si falla el instalador), estas órdenes apartan
+antes ese árbol:
+
+```sh
+src=~/.local/share/swayshell-src
+[ ! -e "$src" ] || mv -T "$src" "$src.failed-release"
+[ -e "$src" ] || mv -T "$src.git-copy" "$src"
+```
+
+Si el instalador del release llegó a ejecutarse, ejecuta después
+`~/.local/share/swayshell-src/scripts/install.sh` desde la copia recuperada.
+
+El release instalado no se actualiza desde el menú. Para deshacer solo la última
+actualización hecha desde el menú sin dejar de usar Git, consulta la
+[Política de actualizaciones y rollback](ACTUALIZACIONES.md).
 
 ## Checksums y firmas de releases
 
@@ -120,7 +168,7 @@ Las instalaciones idénticas conservan el árbol; las copias Git existentes se a
 HOME vacío, inexistente o raíz (`/`) se rechaza antes de resolver destinos.
 Los enlaces de configuración dentro de HOME están permitidos: se muestra su
 destino resuelto. Los padres que redirigen fuera de HOME se rechazan antes
-de escribir. Para volver a un release anterior, repite el bootstrap con su etiqueta.
+de escribir.
 
 El instalador comprueba `quickshell`, `sway`, `swaybg`, `foot`, `python3`,
 `python3-gobject-base` y `glib2`. En Arch los tres últimos son los paquetes
@@ -217,9 +265,16 @@ Aplica el cambio con `swayshellctl apply`. `swayshellctl lock` usa swaylock
 con `pgrep`, `systemd-run` y el entorno de sesión (`WAYLAND_DISPLAY` y
 `SWAYSOCK`). Si falta alguno de esos requisitos, intenta el bloqueo nativo
 si está disponible. Con `"quickshell"`, intenta primero el nativo y recurre a
-swaylock si no confirma el bloqueo. El nativo requiere una instancia de
-Quickshell con `WlSessionLock` y, para autenticar, `systemd-run` y `unix_chkpwd`
-(cuentas locales `pam_unix`). Consulta [Energía](STARTMENU.md#energía).
+swaylock si el shell no llega a pedir el bloqueo. El nativo requiere una instancia
+de Quickshell con `WlSessionLock` y, para autenticar, `systemd-run` y `unix_chkpwd`
+(cuentas locales `pam_unix`); si faltan, intenta swaylock y, cuando este falla o no
+termina en 3 segundos, bloquea igualmente sin poder verificar la contraseña. Solo
+queda sin bloquear si Sway rechaza además ese bloqueo y swaylock vuelve a fallar.
+Cuando `swayshellctl lock` pide el bloqueo al shell, solo espera su confirmación
+unos 0,6 segundos (más lo que tarden las consultas), pero el primer bloqueo del
+shell puede tardar 5 (2 de comprobación y 3 de respaldo). Si entretanto swaylock
+tampoco puede actuar, la orden devuelve un error aunque el shell bloquee la sesión
+después. Consulta [Energía](STARTMENU.md#energía).
 
 El instalador no activa ni inicia servicios del sistema (NetworkManager,
 firewalld, fwupd, power-profiles-daemon): solo instala los paquetes. Si un
@@ -237,9 +292,12 @@ ejecutarlo y usa los repositorios verificados del sistema. Para registrar
 las aplicaciones predeterminadas usa el idioma configurado en swayshell,
 luego `LANG` y, si ese idioma no está disponible, español.
 
-**mise** es una dependencia. Si falta, la instalación se ofrece en una
-terminal flotante durante la instalación en Sway o al iniciar swayshell por
-primera vez. La terminal muestra los comandos y espera confirmación.
+**mise** es una dependencia. Si falta, el instalador interactivo de terminal la
+ofrece en una terminal flotante cuando hay una sesión de Sway. En los demás
+casos (fuera de Sway, con `--yes` o desde la ventana del instalador) solo avisa:
+instálala desde **Instalar → Desarrollo → mise**. La terminal muestra los
+comandos y espera confirmación. swayshell no la busca ni la propone al
+arrancar.
 
 Las entradas de **Instalar** ofrecen las dependencias que falten. Si hace
 falta preparar Flatpak o Flathub, pulsa **Actualizar** en su ventana para ver
@@ -266,8 +324,9 @@ También puedes indicar la ruta de otra copia como argumento. `--yes` aplica la 
 la lista de cambios. Un fallo o una cancelación devuelve un código distinto de cero.
 
 Para automatizar la instalación, pasa `--yes`. Para previsualizar el bootstrap
-sin actualizar ni descargar la copia, pasa `--dry-run`, por ejemplo
-`bash scripts/bootstrap.sh --release vX.Y.Z --dry-run`.
+sin actualizar ni descargar la copia, pasa `--dry-run`: sin copia Git,
+`bash scripts/bootstrap.sh --release vX.Y.Z --dry-run`; con una copia Git,
+`bash scripts/bootstrap.sh --dry-run`.
 Desde una copia local, `scripts/install.sh --dry-run` muestra los paquetes
 faltantes y los cambios de configuración previstos.
 

@@ -1022,8 +1022,10 @@ def lock_session_fallback(*, ipc_attempted=False):
         raise WallpaperError("wallpaper.lock_session_missing")
     if run_command([pgrep, "-u", str(os.geteuid()), "-x", "swaylock"]):
         return
+    # The unit outlives this process: lock_exec drops the request if this process is gone.
     if not run_command(session_command(
-        f"--unit=swayshell-session-lock-{uuid4().hex}", "--property=Type=forking", "--", locker, "-f",
+        f"--unit=swayshell-session-lock-{uuid4().hex}", "--property=Type=forking", "--",
+        sys.executable, "-I", "-B", str(ROOT / "lib/swayshell/lock_exec.py"), str(os.getpid()), locker, "-f",
     )):
         raise WallpaperError("wallpaper.lock_failed")
 
