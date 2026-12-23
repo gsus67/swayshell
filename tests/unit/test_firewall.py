@@ -885,17 +885,19 @@ class FirewallBootStateTests(unittest.TestCase):
         return run
 
     def status(self, backend, answer, returncode=0, calls=None, ufw_conf="ENABLED=yes\n",
-               ufw_default=STOCK_UFW_DEFAULT):
+               ufw_default=STOCK_UFW_DEFAULT, pkexec=False):
         """read_status with private ufw files; None leaves that file unreadable."""
         binary = "firewall_cmd" if backend == "firewalld" else "ufw"
+        binaries = {binary: "/usr/bin/x", "systemctl": self.SYSTEMCTL}
+        if pkexec:
+            binaries["pkexec"] = "/usr/bin/pkexec"
         with tempfile.TemporaryDirectory() as directory:
             conf = Path(directory) / "ufw.conf"
             default = Path(directory) / "ufw"
             for path, text in ((conf, ufw_conf), (default, ufw_default)):
                 if text is not None:
                     path.write_bytes(text.encode("utf-8"))
-            return fw.read_status(binaries={binary: "/usr/bin/x", "systemctl": self.SYSTEMCTL},
-                                  runner=self.runner(answer, returncode, calls),
+            return fw.read_status(binaries=binaries, runner=self.runner(answer, returncode, calls),
                                   ufw_conf_path=conf, ufw_default_path=default)
 
     def test_an_enabled_ufw_unit_is_not_enough_without_enabled_yes(self):
@@ -1012,6 +1014,15 @@ class FirewallBootStateTests(unittest.TestCase):
         self.assertEqual((masked["bootState"], masked["canSetEnabled"]), ("masked", False))
         for answer in ("enabled\n", "disabled\n"):
             self.assertTrue(self.status("firewalld", answer)["canSetEnabled"])
+
+    def test_a_firewalld_masked_until_the_next_boot_cannot_be_activated_either(self):
+        # systemd refuses to start a unit with a mask in /run too: offering to activate it fails.
+        masked = self.status("firewalld", "masked-runtime\n")
+        self.assertEqual((masked["bootState"], masked["canSetEnabled"]), ("masked_runtime", False))
+        # ufw is turned on without its unit: the offer stays.
+        # (ufw is turned on through pkexec, firewalld without it.)
+        ufw = self.status("ufw", "masked-runtime\n", pkexec=True)
+        self.assertEqual((ufw["bootState"], ufw["canSetEnabled"]), ("unknown", True))
 
     def test_ufw_enable_rewrites_the_line_only_when_ufw_reads_it_as_not_yes(self):
         # ufw reads /etc/default/ufw and then ufw.conf for lines NAME=value or NAME="value" (not
@@ -1210,10 +1221,12 @@ class FirewallBootStateTests(unittest.TestCase):
         cases = (("enabled\n", 0, "enabled"), ("disabled\n", 1, "disabled"),
                  ("enabled-runtime\n", 0, "disabled"), ("linked\n", 1, "disabled"),
                  ("linked-runtime\n", 1, "disabled"), ("masked\n", 1, "masked"),
-                 ("masked-runtime\n", 1, "unknown"), ("not-found\n", 4, "unknown"),
-                 ("static\n", 0, "unknown"), ("", 1, "unknown"))
+                 ("not-found\n", 4, "unknown"), ("static\n", 0, "unknown"), ("", 1, "unknown"))
+        # A mask in /run keeps systemd from starting firewalld until the next boot. ufw is not
+        # activated through its unit, and that boot lifts the mask: nothing is told of it.
+        runtime = {"firewalld": "masked_runtime", "ufw": "unknown"}
         for backend in ("firewalld", "ufw"):
-            for answer, code, expected in cases:
+            for answer, code, expected in cases + (("masked-runtime\n", 1, runtime[backend]),):
                 with self.subTest(backend=backend, answer=answer):
                     calls = []
                     self.assertEqual(self.status(backend, answer, code, calls)["bootState"], expected)
@@ -1250,6 +1263,32 @@ class FirewallBootStateTests(unittest.TestCase):
                          (True, "firewall.enabled_saved", "disabled"))
         self.assertFalse([argv for argv in calls if "enable" in argv])
 
+    def test_each_ufw_file_is_read_once_per_query(self):
+        # One read of each: a change between two reads must not mix two versions of the files.
+        def run(argv, timeout=15):
+            if argv[:2] == [self.SYSTEMCTL, "is-enabled"]:
+                return fw.CommandResult(0, "enabled\n")
+            return fw.CommandResult(3, "inactive\n")
+
+        for binaries in ({"firewall_cmd": "/usr/bin/x", "ufw": "/usr/sbin/ufw"}, {"ufw": "/usr/sbin/ufw"}):
+            with self.subTest(binaries=sorted(binaries)), tempfile.TemporaryDirectory() as directory:
+                conf = Path(directory) / "ufw.conf"
+                default = Path(directory) / "ufw"
+                conf.write_text("ENABLED=yes\n", encoding="utf-8")
+                default.write_text(STOCK_UFW_DEFAULT, encoding="utf-8")
+                reads = []
+                real_read = fw._read_text_file
+
+                def counting(path, *args, **kwargs):
+                    reads.append(Path(path))
+                    return real_read(path, *args, **kwargs)
+
+                with patch.object(fw, "_read_text_file", counting):
+                    result = fw.read_status(binaries={**binaries, "systemctl": self.SYSTEMCTL}, runner=run,
+                                            ufw_conf_path=conf, ufw_default_path=default)
+                self.assertEqual(result["backend"], "ufw")
+                self.assertEqual(sorted(reads), sorted([conf, default]))
+
     def terminal_lines(self, answer):
         """What the terminal activation prints, in Spanish, for a backend answer."""
         spec = importlib.util.spec_from_file_location("firewall_cli", ROOT / "shell/core/firewall_cli.py")
@@ -1277,6 +1316,33 @@ class FirewallBootStateTests(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertIn("systemctl unmask firewalld", lines[1])
         self.assertNotIn("no se puede activar", lines[1])
+
+    def test_terminal_says_a_runtime_masked_firewalld_cannot_be_activated(self):
+        lines = self.terminal_lines({"ok": True, "messageKey": "firewall.enabled_saved", "backend": "firewalld",
+                                     "bootState": "masked_runtime", "active": False})
+        self.assertEqual(len(lines), 2)
+        self.assertIn("no se puede activar", lines[1])
+        self.assertIn("systemctl unmask --runtime firewalld", lines[1])
+        self.assertNotIn("{unit}", lines[1])
+        # Already running, nothing is left to activate: the boot cannot be told.
+        running = self.terminal_lines({"ok": True, "messageKey": "firewall.enabled_saved", "backend": "firewalld",
+                                       "bootState": "masked_runtime", "active": True})
+        self.assertNotIn("no se puede activar", running[1])
+
+    def test_the_masked_notices_say_it_will_not_start_and_only_firewalld_cannot_be_activated(self):
+        for language in ("en", "es"):
+            catalog = json.loads((ROOT / "i18n" / (language + ".json")).read_text(encoding="utf-8"))
+            with self.subTest(language=language):
+                for key in ("firewall.boot_masked", "firewall.boot_masked_firewalld"):
+                    # A masked unit never starts: neither "may" nor "puede" is true of it.
+                    self.assertNotRegex(catalog[key], r"\bmay\b|puede quedar")
+                    self.assertIn("{unit}", catalog[key])
+                self.assertRegex(catalog["firewall.boot_masked"], r"will not start|no se iniciará")
+                self.assertRegex(catalog["firewall.boot_masked_firewalld"], r"cannot be activated|no se puede activar")
+                self.assertNotRegex(catalog["firewall.boot_masked"], r"cannot be activated|no se puede activar")
+                runtime = catalog["firewall.boot_masked_runtime_firewalld"]
+                self.assertIn("unmask --runtime {unit}", runtime)
+                self.assertRegex(runtime, r"cannot be activated now|no se puede activar ahora")
 
     def test_terminal_activation_prints_the_boot_warning(self):
         for state, unit in (("disabled", "firewalld"), ("masked", "ufw"), ("masked", "firewalld"),

@@ -5791,6 +5791,8 @@ ShellRoot {
                 ["disabled", "firewalld", "disabled", false, true, false],
                 ["masked", "firewalld", "masked_firewalld", false, true, false],
                 ["masked", "firewalld", "masked", true, true, false],
+                ["masked_runtime", "firewalld", "masked_runtime_firewalld", false, true, false],
+                ["masked_runtime", "firewalld", "unknown", true, true, false],
                 ["masked", "ufw", "masked", false, true, false],
                 ["conf_disabled", "ufw", "conf_disabled", false, true, true],
                 ["conf_disabled", "ufw", "conf_active", true, true, true],
@@ -5807,6 +5809,7 @@ ShellRoot {
     }
 }
 """, "BOOT enabled=true,true | disabled=true,true | masked_firewalld=true,true | masked=true,true | "
+     "masked_runtime_firewalld=true,true | unknown=true,true | "
      "masked=true,true | conf_disabled=true,true | conf_active=true,true | conf_no_button=true,true | "
      "disabled=true,true | masked=true,true | unknown=true,true | conf_fixable=true,true | disabled=true,true")
 

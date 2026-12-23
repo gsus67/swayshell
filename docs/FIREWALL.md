@@ -83,8 +83,11 @@ Como el encendido no habilita el servicio, cada lectura de estado consulta sin
 privilegios `systemctl is-enabled firewalld.service` (o `ufw.service`), solo al
 usar la ventana, nunca al arrancar el escritorio, y la devuelve en `bootState`:
 `enabled`; `disabled` (incluye `enabled-runtime`, `linked` y `linked-runtime`,
-que el siguiente arranque no inicia); `masked`; `conf_disabled`; o `unknown` si
-no hay `systemctl` o la respuesta es otra. Con UFW no basta con la unidad:
+que el siguiente arranque no inicia); `masked`; `masked_runtime` (solo
+firewalld: `masked-runtime`, enmascarada hasta reiniciar); `conf_disabled`; o
+`unknown` si no hay `systemctl` o la respuesta es otra (con UFW, también
+`masked-runtime`: `ufw enable` no pasa por la unidad y el reinicio quita esa
+máscara). Con UFW no basta con la unidad:
 `ufw.service` no carga reglas si no queda `ENABLED=yes` (o `YES`). `ufw-init`
 carga con la shell, con `set -e`, primero `/etc/default/ufw` y después
 `/etc/ufw/ufw.conf`, así que cuentan los dos (manda el segundo) y una línea que
@@ -125,11 +128,16 @@ extremos del valor (`ENABLED=yes'` y `ENABLED="yes'` valen `yes`), y manda la
 última. UFW lee los archivos como texto con saltos de línea universales: acaban
 una línea el salto de línea, CRLF y un retorno de carro suelto (`ENABLED=no`
 seguido de un CR y de `ENABLED=yes` son dos líneas, y vale `yes`); el salto de
-página, el tabulador vertical y los separadores Unicode no la acaban. Con `ufw.conf` ilegible, la lectura no dice nada y `active` es falso, salvo que
-`ufw status` no responda sin privilegios y `systemctl is-active ufw.service` diga `active`
-(solo al usar la ventana). Con `ufw.conf` legible, aunque la lectura estricta no lo entienda,
-la unidad no se consulta: `ufw.service` sigue activa (`RemainAfterExit`) con `ENABLED=no` y
-no dice si el cortafuegos está encendido.
+página, el tabulador vertical y los separadores Unicode no la acaban.
+
+Con `ufw.conf` ilegible, la lectura no dice nada y `active` es falso, salvo que
+`ufw status` no responda sin privilegios y `systemctl is-active ufw.service`
+diga `active` (solo al usar la ventana). Con `ufw.conf` legible, aunque la
+lectura estricta no lo entienda, la unidad no se consulta: `ufw.service` sigue
+activa (`RemainAfterExit`) con `ENABLED=no` y no dice si el cortafuegos está
+encendido. Cada consulta lee `/etc/ufw/ufw.conf` y `/etc/default/ufw` una sola
+vez, a lo sumo: el motor, `bootState`, `bootConfOff` y `active` salen de la
+misma copia, aunque los archivos cambien mientras tanto.
 
 La tarjeta de estado muestra el resultado; salvo con `enabled`, la tarjeta y la
 salida de la terminal advierten de que el cortafuegos puede quedar apagado tras
@@ -148,11 +156,14 @@ falso). En los demás casos el aviso pide editar la línea a
 `ENABLED=yes`: UFW da por habilitado un `ENABLED=Yes`, o un `yes` de
 `/etc/default/ufw` que un `ENABLED='no'` de `ufw.conf` no tapa para UFW, así que
 `sudo ufw enable` no escribe nada.
-Con `disabled` y `masked` se indica la orden para la unidad. SwayShell no
-ejecuta ninguna de esas órdenes ni edita el archivo. Con `firewalld`
-enmascarado y detenido el aviso dice además que no se puede activar, porque
-systemd rechaza arrancar una unidad enmascarada: `canSetEnabled` es falso y la
-ventana no ofrece activar hasta que se desenmascare.
+Con `disabled`, `masked` y `masked_runtime` se indica la orden para la unidad.
+SwayShell no ejecuta ninguna de esas órdenes ni edita el archivo. Una unidad
+enmascarada no se inicia nunca (con `masked_runtime`, hasta reiniciar), y el
+aviso lo dice así, no como una posibilidad. Con `firewalld` enmascarado
+(`masked` o `masked_runtime`) y detenido el aviso dice además que no se puede
+activar, porque systemd rechaza arrancar una unidad enmascarada: `canSetEnabled`
+es falso y la ventana no ofrece activar hasta que se desenmascare (con
+`masked_runtime`, `systemctl unmask --runtime`).
 
 Después de cada intento de cambio de zona o encendido se relee el estado básico
 sin privilegios, sin cargar reglas ni exigirlas para verificar el cambio. Para el

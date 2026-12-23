@@ -1045,8 +1045,24 @@ def _read_text_file(path, unreadable=""):
         return unreadable
 
 
+def _ufw_file_reader(ufw_conf_path, ufw_default_path):
+    """A function giving (ufw.conf, /etc/default/ufw) as text, None when unreadable.
+
+    The files are read the first time it is called and never again: one query sees one version
+    of them, even if they change meanwhile.
+    """
+    cache = []
+
+    def read():
+        if not cache:
+            cache.append((_read_text_file(ufw_conf_path, None), _read_text_file(ufw_default_path, None)))
+        return cache[0]
+
+    return read
+
+
 def detect_backend(binaries=None, *, runner=run_argv, ufw_conf_path=UFW_CONF_PATH,
-                   ufw_default_path=UFW_DEFAULT_PATH):
+                   ufw_default_path=UFW_DEFAULT_PATH, ufw_files=None):
     bins = detect_binaries() if binaries is None else binaries
     has_fwd = bool(bins.get("firewall_cmd"))
     has_ufw = bool(bins.get("ufw"))
@@ -1070,25 +1086,25 @@ def detect_backend(binaries=None, *, runner=run_argv, ufw_conf_path=UFW_CONF_PAT
         if ufw_unit.returncode == 0 and ufw_unit.stdout.strip() == "active":
             return "ufw"
 
-    conf = parse_ufw_config_files(_read_text_file(ufw_conf_path, None), _read_text_file(ufw_default_path, None))
+    read_files = ufw_files or _ufw_file_reader(ufw_conf_path, ufw_default_path)
+    conf = parse_ufw_config_files(*read_files())
     if conf["active"]:
         return "ufw"
     return "firewalld"
 
 
-def read_boot_state(backend, binaries, runner, ufw_conf_path, ufw_default_path):
+def read_boot_state(backend, binaries, runner, ufw_files):
     """Whether the engine comes up at boot, as (state, conf_off, conf_fixable).
 
-    State is enabled, disabled, masked, conf_disabled or unknown. Activating does not enable
-    the unit, so this says what a restart will do. ufw.service loads no rules unless ufw's
-    files leave ENABLED=yes: conf_off reports that whatever the unit says, and an enabled
+    State is enabled, disabled, masked, masked_runtime (firewalld only), conf_disabled or
+    unknown. Activating does not enable the unit, so this says what a restart will do.
+    ufw.service loads no rules unless ufw's files leave ENABLED=yes: conf_off reports that whatever the unit says, and an enabled
     unit then reads as conf_disabled. conf_fixable says that activating rewrites the line.
     Read-only and unprivileged: nothing is ever enabled from here.
     """
     enabled, fixable = None, False
     if backend == "ufw":
-        conf_text = _read_text_file(ufw_conf_path, None)
-        default_text = _read_text_file(ufw_default_path, None)
+        conf_text, default_text = ufw_files()
         enabled = ufw_files_enabled(conf_text, default_text)
         # An empty /etc/default/ufw stops ufw-init whatever ufw.conf says: writing the line fixes nothing.
         # Nor does it when the line is glued to a last line of ufw.conf that has no line break.
@@ -1104,6 +1120,10 @@ def read_boot_state(backend, binaries, runner, ufw_conf_path, ufw_default_path):
         return ("conf_disabled" if conf_off else state), conf_off, fixable
     if state in {"enabled", "masked"}:
         return state, conf_off, fixable
+    # A mask in /run is lifted by the next boot, but until then systemd refuses to start the unit.
+    # ufw is activated without going through its unit, so for it the answer stays unknown.
+    if state == "masked-runtime" and backend == "firewalld":
+        return "masked_runtime", conf_off, fixable
     # "enabled-runtime" and "linked" units are not started by the next boot.
     disabled = state in {"disabled", "enabled-runtime", "linked", "linked-runtime"}
     return ("disabled" if disabled else "unknown"), conf_off, fixable
@@ -1474,14 +1494,16 @@ def read_status(
     if firewalld_zone:
         validate_zone(firewalld_zone)
     bins = detect_binaries(exists) if binaries is None else binaries
-    backend = detect_backend(bins, runner=runner, ufw_conf_path=ufw_conf_path, ufw_default_path=ufw_default_path)
+    ufw_files = _ufw_file_reader(ufw_conf_path, ufw_default_path)
+    backend = detect_backend(bins, runner=runner, ufw_files=ufw_files)
     payload = _base_payload(backend, bins, exists=exists)
     if backend == "none":
         return payload
     payload["bootState"], payload["bootConfOff"], payload["bootConfFixable"] = read_boot_state(
-        backend, bins, runner, ufw_conf_path, ufw_default_path)
-    if backend == "firewalld" and payload["bootState"] == "masked":
-        # systemd refuses to start a masked unit: activating cannot work until it is unmasked.
+        backend, bins, runner, ufw_files)
+    if backend == "firewalld" and payload["bootState"] in {"masked", "masked_runtime"}:
+        # systemd refuses to start a masked unit, also one masked only until the next boot:
+        # activating cannot work until it is unmasked.
         payload["canSetEnabled"] = False
 
     if backend == "firewalld":
@@ -1498,8 +1520,7 @@ def read_status(
     # backend == "ufw"
     ufw = bins["ufw"]
     # None when unreadable: an empty file is read.
-    ufw_conf_text = _read_text_file(ufw_conf_path, None)
-    ufw_default_text = _read_text_file(ufw_default_path, None)
+    ufw_conf_text, ufw_default_text = ufw_files()
     # Unreadable, or beyond what is read of them: the files do not say whether ufw is on.
     conf_unknown = ufw_files_enabled(ufw_conf_text, ufw_default_text) is None
     conf = parse_ufw_config_files(ufw_conf_text, ufw_default_text, include_routed=True)

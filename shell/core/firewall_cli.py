@@ -73,8 +73,10 @@ def terminal_main(arguments):
                 masked = (t("firewall.boot_masked_firewalld", unit=unit)
                           if unit == "firewalld" and not result.get("active")
                           else t("firewall.boot_masked", unit=unit))
-                print({"disabled": t("firewall.boot_disabled", unit=unit), "masked": masked}.get(
-                    state, t("firewall.boot_unknown")))
+                runtime = (t("firewall.boot_masked_runtime_firewalld", unit=unit)
+                           if not result.get("active") else t("firewall.boot_unknown"))
+                print({"disabled": t("firewall.boot_disabled", unit=unit), "masked": masked,
+                       "masked_runtime": runtime}.get(state, t("firewall.boot_unknown")))
             if state == "conf_disabled" or result.get("bootConfOff"):
                 print(t("firewall.boot_conf_disabled"))
         if action == ["status-auth"] and result.get("rulesLoaded"):

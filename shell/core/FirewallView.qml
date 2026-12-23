@@ -75,6 +75,10 @@ Item {
             return firewall.backend === "firewalld" && !firewall.active
                 ? I18n.t("firewall.boot_masked_firewalld", {unit: firewall.backend})
                 : I18n.t("firewall.boot_masked", {unit: firewall.backend});
+        // Masked until the next boot (firewalld only): it cannot be started now.
+        if (state === "masked_runtime")
+            return firewall.active ? I18n.t("firewall.boot_unknown")
+                : I18n.t("firewall.boot_masked_runtime_firewalld", {unit: firewall.backend});
         return state === "unknown" ? I18n.t("firewall.boot_unknown") : "";
     }
     // ufw's files without ENABLED=yes, whatever the unit says. The advice is to edit
