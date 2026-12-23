@@ -28,6 +28,37 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   continuar» del cortafuegos muestra ahora un icono de casilla vacía o marcada
   (`checkbox-off` y `checkbox-on`, con su glifo Unicode y el de Nerd Font), no
   solo el cambio de color.
+- **Cortafuegos: el identificador de una regla de `ufw` ya no colisiona ni lleva caracteres
+  invisibles (#351).** El id unía destino y origen con `:` tal cual, de modo que `2001:db8::1`
+  con origen `2` y `2001:db8::1:2` daban el mismo id, y los caracteres invisibles o secuencias
+  de escape de esos campos entraban en él. Ahora un campo con `:` (una dirección IPv6), con
+  caracteres sin limpiar o que empiece por `~` se sustituye por un resumen (digest) del original,
+  como ya se hacía con el comentario. Esto cambia también el id de los rangos de puertos
+  (`1000:2000/tcp`, que llevan `:`) y de las direcciones IPv6; los ids de las reglas normales
+  (`22/tcp`, `Anywhere`) no cambian. Pruebas cubren la colisión, los rangos de puertos y los
+  caracteres invisibles.
+- **QML: un solo criterio para las firmas con valores por defecto y anotaciones de tipo (#350).**
+  Varias firmas mezclan ambas cosas (`Icons.batteryIcon(percent: real, charging: bool, status = ""): string`,
+  `Theme.controlFill`, `VpnService.run`, `PackageWindow.openCatalog`, `MaintenanceService.launch`,
+  `NetworkService.start`, `BarDrag`, `PowerProfilesService.read`…) y la prueba de `panelhost` solo
+  lo vigilaba en el menú de inicio, y con una regla más estricta de la necesaria. Lo que Qt rechaza
+  («Type annotations on default parameters are not supported») es anotar el propio parámetro que lleva
+  valor (`value: string = ""`); anotar los demás parámetros o el tipo devuelto es válido, y varias
+  pruebas dependen de ello al extraer los métodos con `): tipo {`. El criterio queda así para todo
+  el QML de `shell/` y de `tests/smoke/`: un parámetro con valor por defecto nunca se anota. Es una
+  prueba preventiva: ninguna firma actual lo incumple y no se ha cambiado ninguna firma QML ni el
+  comportamiento. La prueba de `panelhost` recorre todos los `.qml` (también las firmas de `function`
+  y las funciones flecha, en varias líneas, con valores con paréntesis, comas o cadenas, saltando
+  los comentarios, que se cierran en el primer `*/` posterior a la apertura, de modo que `/*/ x */`
+  no termina en su propia barra, y reconociendo los literales de expresión regular, de modo que una
+  comilla, un `/*` o una `/` dentro de `[...]` no abren una cadena ni un comentario) y otra comprueba
+  con ejemplos que distingue una forma de la otra.
+- **La prueba de lectura de sensores `hwmon` ya no falla al azar (#363).** La sonda de
+  `test_hwmon_fileview_filter_reload_and_missing_sensor` escribía el archivo y pedía la recarga
+  en el mismo instante, y muestreaba con un temporizador fijo de 250 ms, así que podía leer el
+  valor viejo. Ahora la recarga se pide al terminar de guardar (`onSaved`) y cada fase espera a que
+  `source.readings` refleje el valor esperado, con un número máximo de comprobaciones por fase que, si
+  se agota, falla de inmediato e informa de lo que se leyó. No cambia el producto.
 - **SELinux: la ventana entre la comprobación previa y `restorecon` queda fijada por una
   prueba y su riesgo residual, documentado (#292).** Entre la comprobación de la ruta
   (enlaces y montajes) y el arranque de `restorecon` siempre queda un hueco: el de `pkexec`
