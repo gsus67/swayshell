@@ -188,7 +188,8 @@ def _failure_detail(result):
     """
     if result.timed_out or result.os_error:
         return ""
-    return sanitize_activity_text(" ".join((result.stderr or result.stdout).split()), 140)
+    said = result.stderr if (result.stderr or "").strip() else result.stdout
+    return sanitize_activity_text(" ".join((said or "").split()), 140)
 
 
 def _check_port_number(text):

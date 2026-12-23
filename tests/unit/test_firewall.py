@@ -359,6 +359,11 @@ class FirewallTerminalCliTests(unittest.TestCase):
         said = "ERROR: \u202egnorw\u200b \x1b[31mred\x1b[0m \ufeffend"
         self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", said)), "ERROR: gnorw red end")
         self.assertEqual(len(fw._failure_detail(fw.CommandResult(1, said * 20, ""))), 140)
+        # A stderr with only whitespace must not hide the real error printed on stdout.
+        self.assertEqual(
+            fw._failure_detail(fw.CommandResult(1, "ERROR: real cause", "\n")), "ERROR: real cause")
+        self.assertEqual(
+            fw._failure_detail(fw.CommandResult(1, "ignored", "stderr cause\n")), "stderr cause")
 
     def test_our_own_markers_and_dbus_texts_are_not_shown_as_command_output(self):
         self.assertEqual(fw._failure_detail(fw.CommandResult(-1, "", "timeout", timed_out=True)), "")
