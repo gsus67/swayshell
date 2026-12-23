@@ -9,6 +9,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Inicio automático: se rechaza root y los fallos se explican (#296).** El programa del
+  panel no consulta ni cambia nada si se ejecuta con UID 0, y cualquier error inesperado
+  devuelve una respuesta JSON con `security.failed` en lugar de cortarse. Un archivo de
+  inicio automático ilegible, enlazado o ajeno ya no se muestra como desactivado, y
+  desactivar no depende de poder leer el estado. Si el panel no puede leerlo, o la
+  respuesta está incompleta, lo dice con un mensaje propio, sin borrar el resultado del
+  último cambio, y no muestra estado, motivo ni sesiones ni ofrece activar. Permite volver
+  a leerlo y, salvo que el programa rechace la cuenta, desactivar. Una nueva lectura
+  retira la confirmación pendiente.
 - **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al
   hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
   conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese
