@@ -13,6 +13,7 @@ Item {
     property bool launched: false // The first query has no previous launch to wait for.
     property int backoff: 0 // Failure wait, counted by sinceFailure.
     property int retryDelay: 30000
+    property int tickTolerancePercent: 10 // A timer tick may come this much of the wait before it.
     property var nvidiaCards: []
     // Declared in the module settings: nothing is executed to find out what is installed.
     readonly property bool nvidiaEnabled: settings.nvidia === true
@@ -37,11 +38,17 @@ Item {
     readonly property bool available: cards.length > 0
     readonly property real percent: available ? cards.reduce((maximum, card) => Math.max(maximum, card.percent), 0) : 0
 
-    function refresh(): void {
+    function refresh(tick: bool): void {
         generation++;
         if (!nvidiaEnabled || startFailed || pending || process.running || sinceFailure.elapsedMs() < backoff) return;
         // NVIDIA queries can wake a suspended dGPU, even when sysfs is available.
-        if (launched && sinceLaunch.elapsedMs() < Math.max(5, Model.interval(settings.interval)) * 1000) return;
+        // Timer ticks drift (coarse timers up to 5 %, and each tick is served late by a different
+        // amount): without a tolerance larger than that, a tick that lands just short of the wait
+        // is skipped and the query waits for the next one (5 s become 10 s).
+        // Only ticks get it; any other request keeps the full wait.
+        const wait = Math.max(5, Model.interval(settings.interval)) * 1000;
+        const slack = tick === true ? wait * tickTolerancePercent / 100 : 0;
+        if (launched && sinceLaunch.elapsedMs() + slack < wait) return;
         launched = true;
         sinceLaunch.restartMs();
         pending = true;
@@ -109,7 +116,7 @@ Item {
         interval: Model.interval(service.settings.interval) * 1000
         running: true
         repeat: true
-        onTriggered: service.refresh()
+        onTriggered: service.refresh(true)
     }
     Timer { id: deadline; interval: 1500; onTriggered: service.abort() }
     Process {
