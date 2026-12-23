@@ -375,7 +375,11 @@ if behaviour == "blind":
 elif args == ["status"]:
     print(json.dumps({"ok": True, "keyboard": state.get("keyboard"), "outputs": state["outputs"]}))
 elif behaviour == "hang":
-    time.sleep(5)
+    # Sigue en marcha hasta que el panel o la prueba la matan, o desaparece el caso: un plazo fijo
+    # permitía que, con la máquina cargada, acabase antes de cerrar el panel y dejase de deber el
+    # guardado que la prueba espera ver relanzado.
+    while fixture.exists():
+        time.sleep(0.05)
 elif behaviour == "kill":
     os.kill(os.getpid(), signal.SIGKILL)
 elif behaviour == "fail":
@@ -836,6 +840,29 @@ def cli_running(root):
 
 # Casos a la vez: casi todo su tiempo es esperar, pero hay pasos con margen fijo, así que no más que CPU.
 WORKERS = min(8, os.cpu_count() or 1)
+
+
+class FakeCliHangTests(unittest.TestCase):
+    def test_a_hanging_command_does_not_end_by_itself(self):
+        # Con un plazo fijo, una máquina cargada lo acababa antes de que la prueba cerrase el panel
+        # y el guardado en marcha dejaba de deberse (#361): solo acaba si lo matan o desaparece el caso.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "state.json").write_text(json.dumps({"plan": ["hang"], "outputs": []}), encoding="utf-8")
+            slept = []
+
+            def sleep(seconds):
+                # Reloj simulado: pasado un minuto sin acabar, desaparece el caso.
+                slept.append(seconds)
+                if sum(slept) >= 60:
+                    shutil.rmtree(root)
+
+            # En este proceso y sin esperar de verdad: el CLI falso es solo su texto.
+            with patch.object(sys, "argv", ["display_cli.py", "save"]), \
+                    patch.dict(os.environ, {"DISPLAY_FIXTURE": str(root)}), \
+                    patch.object(time, "sleep", sleep):
+                exec(compile(FAKE_CLI, "display_cli.py", "exec"), {"__name__": "__main__"})  # noqa: S102 - su propio texto
+            self.assertGreaterEqual(sum(slept), 60, slept)
 
 
 @unittest.skipUnless(QS, "quickshell requerido para probar el comportamiento del panel")
