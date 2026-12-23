@@ -1030,6 +1030,7 @@ ShellRoot {
         panel.probePending = true;
         panel.setPage("first-steps");
         for (const [failed, loading] of [[true, false], [false, true]]) {
+            panel.apps.loaded = false;
             panel.apps.failed = failed;
             panel.apps.loading = loading;
             const early = panel.menuEntries.find(entry => entry.id === "step-windows");

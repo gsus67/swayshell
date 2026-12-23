@@ -248,6 +248,12 @@ class LoginQueryTests(unittest.TestCase):
         self.assertEqual([line.split()[0] for line in queries[:2]], ["probe", "launch"], queries)
         self.assertIn("windows-vm", queries[1])
 
+    def test_a_windows_step_chosen_before_the_probe_runs_nothing_if_the_list_is_unread(self):
+        # The list failed, or its first read is pending: choosing asks the probe, then the step stays inactive.
+        for scenario in ("windows-failed", "windows-loading"):
+            with self.subTest(scenario=scenario):
+                self.assertEqual(self.run_guide(scenario), ["probe"])
+
     def test_the_files_step_asks_first_and_then_opens(self):
         # No Thunar launcher in the catalog, as when the user hid it: the probe decides.
         queries = self.run_guide("files")
@@ -326,8 +332,10 @@ ShellRoot {
         property var recentIds: []
         property bool moreOpen: false
         property bool preferencesFailed: false
-        property bool loading: false
-        property bool failed: false
+        // The list the catalog reads: failed, or still waiting for its first answer, in these scenarios.
+        property bool loaded: false
+        property bool loading: root.scenario === "windows-loading"
+        property bool failed: root.scenario === "windows-failed"
         signal launchFinished(bool success, var origin)
         function appIcon(ids, candidates, generic, themeFirst) { return ""; }
         function refresh() {}
@@ -384,6 +392,13 @@ ShellRoot {
                             root.check(panel.interactive(root.row("step-windows")), "The row can be chosen");
                             panel.activate(root.row("step-windows"));
                             root.check(panel.pendingStep === "step-windows", "The step waits for the probe");
+                            if (root.scenario.startsWith("windows-")) {
+                                // Before the probe the unread list is not said: neither Unknown nor Loading.
+                                root.check(!root.row("step-windows").unknownState
+                                    && panel.statusMessage !== I18n.t("startmenu.apps_unknown")
+                                    && panel.statusMessage !== I18n.t("startmenu.loading"),
+                                    "The step says nothing about the list before the probe");
+                            }
                             if (root.scenario === "typed" || root.scenario === "erased")
                                 panel.searchField.text = "firefox";
                             if (root.scenario === "erased")
@@ -400,6 +415,15 @@ ShellRoot {
                     root.check(loader.item.pendingStep === "", "Nothing is left waiting");
                     if (["typed", "erased", "gone", "no-thunar", "replaced"].includes(root.scenario))
                         root.check(!loader.item.closing, "The dropped step does not open anything");
+                    if (root.scenario.startsWith("windows-")) {
+                        // Once asked the step is the machine row: with no answer about the list, it runs nothing.
+                        const step = root.row("step-windows");
+                        root.check(step && !loader.item.interactive(step), "An unread list leaves the step inactive");
+                        root.check(loader.item.unavailableReason(step) === (root.scenario === "windows-failed"
+                            ? "startmenu.apps_unknown" : "startmenu.loading"),
+                            "Why: " + loader.item.unavailableReason(step));
+                        root.check(!loader.item.closing, "The step opens nothing");
+                    }
                     if (root.scenario === "no-thunar")
                         root.check(loader.item.unavailableReason(root.row("step-files")) === "startmenu.thunar_missing",
                             "Once asked, a missing Thunar dims the files step");

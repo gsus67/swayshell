@@ -83,10 +83,10 @@ juegos y herramientas) y muestra una sola fila por aplicación:
   se ofrece sin estado ni aviso; solo al elegirlo se consulta y queda como
   **Desconocido** o **Cargando aplicaciones…**, sin ejecutar nada. Si /dev/kvm
   falta, el motivo de la máquina Windows se muestra antes que el aviso de lista no
-  leída. Inicio vuelve a leer la lista cada vez que se abre. Si una lectura falla, el aviso se mantiene
-  hasta que otra termina bien. Mientras ninguna lo haya hecho, cada apertura
-  muestra **Cargando aplicaciones…** en esas filas hasta que la lectura responde o
-  vence su plazo de 5 s.
+  leída. Inicio vuelve a leer la lista cada vez que se abre. Si una lectura falla,
+  el aviso se mantiene hasta que otra termina bien. Mientras ninguna lo haya hecho,
+  cada apertura muestra **Cargando aplicaciones…** en esas filas hasta que la
+  lectura responde o vence su plazo de 5 s.
 
 **Todas las aplicaciones**, la primera fila de **Aplicaciones**, junta las
 aplicaciones instaladas, incluidas las del catálogo que no tienen acceso directo

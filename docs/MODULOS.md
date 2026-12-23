@@ -1725,7 +1725,8 @@ señales mediante `qs.core` o `services`.
   `NetworkService.qml`, `NightlightService.qml`, `PowerProfilesService.qml`,
   `SensorSource.qml` y
   `SysfsService.qml` integran los dispositivos y las lecturas del sistema.
-- `ApplicationService.qml` consulta el catálogo y lanza aplicaciones. Un
+- `ApplicationService.qml` consulta el catálogo, lanza aplicaciones y guarda las
+  preferencias de Inicio y del Dock de una en una, en el orden en que se piden. Un
   refresco pedido mientras otro lee se hace al terminar ese, también si vence el
   plazo; tras un error, `failed` se mantiene hasta que una lectura termina bien.
   `loaded` pasa a verdadero con la primera lectura correcta y ya no vuelve a

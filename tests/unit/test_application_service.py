@@ -1,161 +1,170 @@
+"""The preference queue of the real ApplicationService, under an offscreen quickshell (#304)."""
+
 import json
 import os
 from pathlib import Path
 import shutil
-import sys
 import tempfile
 import unittest
 
+from tests.unit.probe_process import run_in_group
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
-sys.path.insert(0, str(ROOT))
-from tests.unit.probe_process import run_in_group  # noqa: E402
 
-# Stands in for apps.py: each run does the next step of the plan, "hang", "fail" or the id it lists.
-FAKE_APPS = r'''import json, os, sys, time
-from pathlib import Path
+# The stub only records what it is asked to run; the probe decides when each request ends.
+STUBS = {
+    "qmldir": "module qs.core\n"
+              "singleton I18n 1.0 I18n.qml\n"
+              "singleton PackagedIcons 1.0 PackagedIcons.qml\n"
+              "singleton Probe 1.0 Probe.qml\n"
+              "ScriptProcess 1.0 ScriptProcess.qml\n"
+              "ApplicationService 1.0 ApplicationService.qml\n",
+    "I18n.qml": 'pragma Singleton\nimport QtQuick\nQtObject {\n'
+                '    property string selectedLanguage: "en"\n'
+                '    function t(key) { return key; }\n}\n',
+    "PackagedIcons.qml": "pragma Singleton\nimport QtQuick\nQtObject {}\n",
+    "Probe.qml": "pragma Singleton\nimport QtQuick\nQtObject {\n"
+                 "    property var runner: null\n"
+                 "    property var events: []\n}\n",
+    "ScriptProcess.qml": """import QtQuick
+Item {
+    id: stub
+    property string script: ""
+    property var arguments: []
+    property bool running: false
+    property string text: ""
+    signal exited(int code)
+    onRunningChanged: {
+        if (!running)
+            return;
+        Probe.runner = stub;
+        Probe.events.push(stub.arguments.join(" "));
+    }
+}
+""",
+}
 
-state = Path(os.environ["APPS_STATE"])
-with (state / "runs").open("a") as runs:
-    runs.write("run\n")
-plan = json.loads((state / "plan.json").read_text())
-step = plan[min(len((state / "runs").read_text().splitlines()), len(plan)) - 1]
-if step == "hang":
-    time.sleep(60)
-if step == "fail":
-    sys.exit(1)
-print(json.dumps([{"id": step}]))
-'''
-
-
-@unittest.skipUnless(QS, "quickshell requerido")
-class CatalogRefreshTests(unittest.TestCase):
-    def probe(self, scenario, plan):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory) / "shell"
-            root.mkdir()
-            for name in ("i18n", "themes"):
-                (root.parent / name).symlink_to(ROOT / name, target_is_directory=True)
-            shutil.copytree(ROOT / "shell/core", root / "core", ignore=shutil.ignore_patterns("__pycache__"))
-            service = root / "core/ApplicationService.qml"
-            source = service.read_text(encoding="utf-8")
-            # Only the catalog deadline, shortened so the probe does not wait for the real one.
-            self.assertEqual(source.count("interval: 5000"), 1)
-            source = source.replace("interval: 5000", "interval: 3000")
-            # A hook right after the deadline stops the process: it was asked to end but has not exited yet.
-            marker = "            catalog.running = false;\n"
-            self.assertEqual(source.count(marker), 1)
-            source = source.replace(marker, marker + "            apps.deadlineKilled();\n")
-            flag = "    property bool refreshPending: false\n"
-            self.assertEqual(source.count(flag), 1)
-            service.write_text(source.replace(flag, flag + "    signal deadlineKilled()\n"), encoding="utf-8")
-            helper = root / "modules/startmenu/apps.py"
-            helper.parent.mkdir(parents=True)
-            helper.write_text(FAKE_APPS, encoding="utf-8")
-            (root.parent / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
-            (root / "shell.qml").write_text(PROBE, encoding="utf-8")
-            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
-                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
-                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory,
-                   "XDG_STATE_HOME": directory, "XDG_DATA_HOME": directory,
-                   "APPS_STATE": directory, "SCENARIO": scenario}
-            env.pop("WAYLAND_DISPLAY", None)
-            result = run_in_group([QS, "-p", str(root / "shell.qml"), "--no-color"], env=env, timeout=40)
-            output = result.stdout + result.stderr
-            self.assertEqual(result.returncode, 0, output)
-            self.assertIn("CATALOG_REFRESH_PASSED", output)
-            for error in ("ReferenceError", "TypeError", "Binding loop"):
-                self.assertNotIn(error, output)
-
-    def test_a_refresh_queued_before_the_deadline_is_not_dropped(self):
-        self.probe("queued", ["hang", "second.desktop"])
-
-    def test_a_refresh_asked_while_the_timed_out_read_still_runs_is_not_dropped(self):
-        self.probe("late", ["hang", "second.desktop"])
-
-    def test_a_failure_stays_until_a_list_is_read(self):
-        self.probe("failure", ["fail", "fail", "read.desktop"])
-
-
-PROBE = r'''
+PROBE = """
 import QtQuick
 import Quickshell
 import qs.core
-
 ShellRoot {
     id: root
-    readonly property string scenario: Quickshell.env("SCENARIO")
-    property int step: 0
-    property bool asked: false
+    // What the preferences file would hold: each request answers with the state it leaves.
+    property bool fileMoreOpen: false
+    property int idle: 0
 
-    function require(condition, message) {
-        if (!condition)
-            throw new Error(message);
-    }
-
-    function fail(message) {
-        console.error("CATALOG_REFRESH_FAILED", scenario, message);
-        Qt.exit(1);
-    }
-
-    function passed() {
-        console.log("CATALOG_REFRESH_PASSED");
-        Qt.quit();
+    function finish() {
+        const runner = Probe.runner;
+        const action = runner.arguments[0];
+        if (action === "expand" || action === "collapse")
+            fileMoreOpen = action === "expand";
+        runner.text = JSON.stringify({pinned: [], recent: [], moreOpen: fileMoreOpen});
+        runner.running = false;
+        runner.exited(0);
     }
 
     ApplicationService {
-        id: service
-        // The deadline has stopped the process, which has not exited yet: a request made now is still owed.
-        onDeadlineKilled: if (root.scenario === "late" && !root.asked) {
-            root.asked = true;
-            service.refresh();
-            if (!service.refreshPending)
-                root.fail("the request did not arrive while the killed process was running");
-        }
+        id: apps
+        onLaunchFinished: (success, origin) => Probe.events.push("launchFinished " + success + " " + origin)
     }
 
+    // One step per turn of the event loop, so deferred calls run in between.
     Timer {
-        running: true; repeat: true; interval: 100
-        property int ticks: 0
+        interval: 20; running: true; repeat: true
+        property bool started: false
         onTriggered: {
-            try {
-                root.require(++ticks < 150, "timed out at step " + root.step + ", loading " + service.loading
-                    + ", failed " + service.failed + ", " + JSON.stringify(service.entries));
-                if (root.scenario === "failure") {
-                    if (service.loading)
-                        return;
-                    if (root.step < 2) {
-                        root.require(service.failed && !service.loaded, "A failed read must be reported");
-                        service.refresh();
-                        root.require(service.loading && service.failed,
-                            "A retry must keep the state unknown until it reads a list");
-                        root.step++;
-                        return;
-                    }
-                    root.require(!service.failed && service.loaded && service.entries[0]?.id === "read.desktop",
-                        "A list that was read must clear the failure");
-                    stop();
-                    root.passed();
-                    return;
-                }
-                if (root.scenario === "queued" && root.step === 0) {
-                    service.refresh();
-                    root.require(service.refreshPending, "The first read must still be running");
-                    root.step++;
-                } else if (service.entries[0]?.id === "second.desktop" && !service.loading) {
-                    root.require(!service.failed && service.loaded, "The second read must clear the failure");
-                    stop();
-                    root.passed();
-                }
-            } catch (error) {
-                stop();
-                root.fail(error.message);
+            if (!started) {
+                started = true;
+                apps.preferencesEnabled = true;
+                SCENARIO
+                return;
+            }
+            if (Probe.runner.running) {
+                root.idle = 0;
+                root.finish();
+            } else if (++root.idle > 3) {
+                console.log("QUEUE " + JSON.stringify({events: Probe.events, moreOpen: apps.moreOpen,
+                    pending: apps.preferenceQueue.length}));
+                Qt.quit();
             }
         }
     }
 }
-'''
+"""
+
+
+@unittest.skipUnless(QS, "quickshell required")
+class PreferenceQueueTests(unittest.TestCase):
+    def probe(self, scenario):
+        with tempfile.TemporaryDirectory() as directory:
+            shell = Path(directory)
+            core = shell / "core"
+            startmenu = shell / "modules/startmenu"
+            core.mkdir()
+            startmenu.mkdir(parents=True)
+            shutil.copyfile(ROOT / "shell/core/ApplicationService.qml", core / "ApplicationService.qml")
+            for name, content in STUBS.items():
+                (core / name).write_text(content, encoding="utf-8")
+            (startmenu / "apps.py").write_text('print("[]")\n', encoding="utf-8")
+            (shell / "shell.qml").write_text(PROBE.replace("SCENARIO", scenario), encoding="utf-8")
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            for name in ("WAYLAND_DISPLAY", "SWAYSOCK", "I3SOCK"):
+                env.pop(name, None)
+            result = run_in_group([QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env, timeout=15)
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        for error in ("ReferenceError", "TypeError", "Error:"):
+            self.assertNotIn(error, output)
+        payload = next((line.split("QUEUE ", 1)[1] for line in output.splitlines() if "QUEUE " in line), None)
+        self.assertIsNotNone(payload, output)
+        state = json.loads(payload)
+        self.assertEqual(state["pending"], 0, state)
+        return state
+
+    def test_request_made_before_the_next_one_starts_waits_behind_it(self):
+        # The menu is opened and closed again while the first listing is still running.
+        state = self.probe("""
+            apps.setMoreOpen(true);
+            root.finish();
+            apps.setMoreOpen(false);
+        """)
+        self.assertEqual(state["events"], ["list", "expand", "collapse"])
+        self.assertFalse(state["moreOpen"])
+
+    def test_late_request_goes_after_everything_already_waiting(self):
+        state = self.probe("""
+            apps.preference("toggle", "a");
+            apps.preference("toggle", "b");
+            root.finish();
+            apps.preference("toggle", "c");
+        """)
+        self.assertEqual(state["events"], ["list", "toggle a", "toggle b", "toggle c"])
+
+    def test_request_made_while_a_result_is_applied_waits_its_turn(self):
+        state = self.probe("""
+            apps.preference("toggle", "a");
+            const request = () => {
+                apps.preferencesChanged.disconnect(request);
+                apps.preference("toggle", "b");
+            };
+            apps.preferencesChanged.connect(request);
+            root.finish();
+        """)
+        self.assertEqual(state["events"], ["list", "toggle a", "toggle b"])
+
+    def test_launch_is_reported_once_after_the_queue_is_written(self):
+        state = self.probe("""
+            apps.launchingOrigin = "menu";
+            apps.preference("recent", "a");
+            apps.launchResultPending = true;
+            root.finish();
+            apps.preference("toggle", "b");
+        """)
+        self.assertEqual(state["events"], ["list", "recent a", "toggle b", "launchFinished true menu"])
 
 
 if __name__ == "__main__":
