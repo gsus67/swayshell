@@ -25,6 +25,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   la elección del motor, que siguen la lectura propia de UFW. Con `firewalld` enmascarado y
   detenido se avisa de que no se puede activar.
   SwayShell no cambia la habilitación.
+- **Las esperas ya no se alargan si el reloj retrocede (#268).** Los reintentos de Bluetooth,
+  luz nocturna, perfiles de energía y brillo y la protección de 400 ms contra el doble clic
+  al confirmar apagar, reiniciar y demás acciones de energía ya no comparan horas del
+  sistema: los miden temporizadores monótonos, así que atrasar el reloj, poco o mucho, no
+  los alarga. Ninguno avanza con el equipo suspendido: al reanudar queda por cumplir lo que
+  faltaba de la espera. La confirmación de energía, además, no ejecuta nada si según el
+  reloj ya pasaron sus 5 segundos.
 - **Red: una lectura fallida ya no dice que falta nmcli o NetworkManager (#272, #301).**
   Si falla una consulta del estado de la red, o la respuesta de estado o de radio no se
   entiende, el panel avisa, conserva lo que ya sabía y lo vuelve a intentar en el
