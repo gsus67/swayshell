@@ -184,8 +184,19 @@ ShellRoot {
         property bool busy: false
         property string message: ""
         property string lockReason: ""
-        function refreshHibernate() {}
+        property int refreshes: 0
+        // Like the service: Suspend is checked once (the tool's presence, never asked again) and
+        // Hibernate each time the button is pressed: asking again leaves its answer pending
+        // (unchecked) until `answer()` settles both.
+        property bool checked: false
+        property bool suspendChecked: false
+        function refreshHibernate() { refreshes++; checked = false; }
+        function answer() { checked = true; suspendChecked = true; }
         function can(action) { return action !== "hibernate" && action !== "suspend"; }
+        function offered(action) {
+            if (action === "suspend") return !suspendChecked || can(action);
+            return !checked && action === "hibernate" || can(action);
+        }
         function needsConfirmation(action) { return action !== "lock"; }
         function arm(action) { armedAction = action; }
         function cancel() { armedAction = ""; }
@@ -276,8 +287,19 @@ ShellRoot {
         property bool busy: false
         property string message: ""
         property string lockReason: ""
-        function refreshHibernate() {}
+        property int refreshes: 0
+        // Like the service: Suspend is checked once (the tool's presence, never asked again) and
+        // Hibernate each time the button is pressed: asking again leaves its answer pending
+        // (unchecked) until `answer()` settles both.
+        property bool checked: false
+        property bool suspendChecked: false
+        function refreshHibernate() { refreshes++; checked = false; }
+        function answer() { checked = true; suspendChecked = true; }
         function can(action) { return action !== "hibernate" && action !== "suspend"; }
+        function offered(action) {
+            if (action === "suspend") return !suspendChecked || can(action);
+            return !checked && action === "hibernate" || can(action);
+        }
         function needsConfirmation(action) { return action !== "lock"; }
         function arm(action) { armedAction = action; }
         function cancel() { armedAction = ""; }
@@ -329,11 +351,40 @@ ShellRoot {
                     root.check(widget.implicitWidth >= 44 && widget.contentColor === Theme.accent, "Accent and click width");
                     const powerButton = loader.item.controls().slice(-1)[0];
                     powerButton.forceActiveFocus();
+                    // The panel's own deferred probe may already have checked once.
+                    const before = power.refreshes;
                     keys.keyClick(Qt.Key_Return);
                     root.check(loader.item.energyMenu.visible, "Keyboard opens power menu");
-                    root.check(loader.item.energyMenu.count === 4, "Unavailable sleep actions hidden");
+                    root.check(power.refreshes === before + 1, "Opening the menu checks hibernation once");
+                    const powerList = loader.item.energyMenu;
+                    const entry = id => { for (let i = 0; i < powerList.count; i++) if (powerList.itemAt(i).modelData.id === id) return powerList.itemAt(i); return null; };
+                    root.check(powerList.count === 6, "The menu always holds the six actions");
+                    // Not checked yet: Suspend and Hibernate are listed but dimmed (the mock cannot do either).
+                    root.check(entry("suspend").visible && entry("hibernate").visible, "Sleep actions are listed until checked");
+                    root.check(!entry("suspend").enabled && !entry("hibernate").enabled, "Unchecked sleep actions are dimmed");
+                    root.check(entry("lock").enabled && entry("reboot").enabled, "The other actions stay enabled");
+                    keys.keyClick(Qt.Key_Down);
+                    const highlighted = powerList.currentIndex;
+                    const hibernate = entry("hibernate");
+                    root.check(highlighted >= 0, "The keyboard highlights an action");
+                    power.answer();
+                    // The check ends with the menu open: the same items stay (and the highlight), two hide.
+                    root.check(!entry("suspend").visible && !hibernate.visible, "Unavailable sleep actions hidden once checked");
+                    root.check(entry("hibernate") === hibernate && powerList.count === 6, "The open menu keeps its items");
+                    root.check(powerList.currentIndex === highlighted, "The keyboard highlight survives the check");
+                    root.check(entry("lock").visible && entry("logout").visible && entry("poweroff").visible, "The rest stays listed");
                     keys.keyClick(Qt.Key_Escape);
                     root.check(!loader.item.energyMenu.visible, "Escape closes power menu");
+                    keys.keyClick(Qt.Key_Return);
+                    root.check(power.refreshes === before + 2, "Each opening checks hibernation again");
+                    // Only Hibernate is asked again; Suspend was settled by the first answer and stays hidden.
+                    root.check(!entry("suspend").visible, "Suspend is not asked again once its check concluded");
+                    root.check(entry("hibernate").visible && !entry("hibernate").enabled,
+                        "Asking again counts Hibernate as unchecked: listed and dimmed until the answer");
+                    power.answer();
+                    root.check(!entry("suspend").visible && !entry("hibernate").visible, "Hibernate hidden again by the new answer");
+                    keys.keyClick(Qt.Key_Escape);
+                    root.check(!loader.item.energyMenu.visible, "Escape closes power menu again");
                     root.check(panel.categories.some(c => c.id === "update"), "Update category retained");
                     root.check(panel.pages.system.some(c => c.id === "security" && c.submenu), "Security submenu retained in System");
                     root.check(["firewall", "disks", "autologin"].every(id =>

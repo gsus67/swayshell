@@ -143,6 +143,7 @@ FocusScope {
     property var stepOrigin: null
     // The system is asked once a section needs it: the guide that opens at login does not.
     property bool probePending: true
+    property bool powerProbed: false
     // The guide step waiting for that answer.
     property string pendingStep: ""
     readonly property var powerActions: [
@@ -780,8 +781,16 @@ FocusScope {
         if (!probePending)
             return;
         probePending = false;
-        power?.refreshHibernate();
+        if (!powerProbed)
+            checkPower();
         maintenance.refresh();
+    }
+
+    // The power dropdown of the Eleven and Crystal layouts asks on its own button press, so the
+    // first-open check that follows does not repeat the query.
+    function checkPower(): void {
+        powerProbed = true;
+        power?.refreshHibernate();
     }
 
     function webIcon(id: string): var {

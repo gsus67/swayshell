@@ -738,6 +738,187 @@ ShellRoot {
         self.assertIn("STEP 1 -1 0", output)
         self.assertIn("STEP 2 -1 0", output)
 
+    def power_offered_mock(self, run_body, check_body):
+        # PowerService with a scripted LocalRunner: only the bodies of check() and run() change.
+        def prepare(root):
+            mock = root / "mock"
+            mock.mkdir()
+            (mock / "HardwareModel.js").symlink_to(ROOT / "shell/core/HardwareModel.js")
+            service = (ROOT / "shell/core/PowerService.qml").read_text()
+            service = service.replace("import Quickshell.I3\n", "").replace("I3.", "fakeI3.")
+            service = service.replace("Core.WallpaperService", "WallpaperService")
+            (mock / "PowerService.qml").write_text(service[:service.rindex("}")] + '''
+    QtObject { id: fakeI3; readonly property string socketPath: "fake-sway.sock" }
+    function release(code, data): void { hibernateProbe.release(code, data); }
+}
+''')
+            (mock / "WallpaperService.qml").write_text('''import QtQuick
+QtObject {
+    property string lockReason: ""
+    property bool probeLock: true
+    readonly property bool running: false
+    signal finished(string action, string message)
+}
+''')
+            (mock / "LocalRunner.qml").write_text(r'''import QtQuick
+Item {
+    required property string executable
+    property bool exists: false
+    property bool checked: false
+    readonly property bool missing: checked && !exists
+    property bool busy: false
+    property int probes: 0
+    signal finished(int code, string data)
+    function release(code, data) { busy = false; finished(code, data); }
+    function check() { CHECK_BODY checked = true; }
+    function run(args) {
+        if (args[5] !== "CanHibernate") return true;
+        const step = probes++;
+        RUN_BODY
+        return true;
+    }
+}
+'''.replace("CHECK_BODY", check_body).replace("RUN_BODY", run_body))
+        return prepare
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_power_menus_hide_hibernate_when_its_check_fails_and_keep_it_while_running(self):
+        # La primera consulta sigue en curso (busy): no es un «no», así que se ofrece aunque can() sea false.
+        # Una consulta que falla o agota el tiempo (finished(-1, "")) cuenta como no disponible, incluso
+        # después de un «yes».
+        prepare = self.power_offered_mock(
+            'if (step === 0) busy = true; else finished(step === 1 ? -1 : 0, step === 1 ? "" : \'s "yes"\');',
+            "exists = true;")
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock" as Mock
+ShellRoot {
+    Mock.PowerService { id: power }
+    function state(): string {
+        return [power.can("suspend"), power.offered("suspend"), power.can("hibernate"), power.offered("hibernate")].join(",");
+    }
+    Timer {
+        interval: 100; running: true
+        onTriggered: {
+            power.refreshHibernate();
+            console.log("RUNNING " + state());  // first check in progress
+            power.release(0, 's "yes"');
+            console.log("YES " + state());
+            power.refreshHibernate();
+            console.log("FAILED " + state());   // finished(-1, "") after a yes
+            power.refreshHibernate();
+            console.log("RECOVERED " + state());
+            Qt.quit();
+        }
+    }
+}
+''', prepare)
+        self.assertIn("RUNNING true,true,false,true", output)
+        self.assertIn("YES true,true,true,true", output)
+        self.assertIn("FAILED true,true,false,false", output)
+        self.assertIn("RECOVERED true,true,true,true", output)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_power_menus_offer_sleep_actions_until_checked_unavailable(self):
+        # «Sin comprobar» no es «no disponible»: can() es false sin comprobar, offered() no oculta hasta saberlo.
+        prepare = self.power_offered_mock(
+            """finished(0, step === 0 ? 's "no"' : 's "yes"');""",
+            'exists = executable === "/usr/bin/busctl";')
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock" as Mock
+ShellRoot {
+    Mock.PowerService { id: power }
+    function state(): string {
+        return [power.can("suspend"), power.offered("suspend"), power.can("hibernate"), power.offered("hibernate")].join(",");
+    }
+    Timer {
+        interval: 100; running: true
+        onTriggered: {
+            console.log("BEFORE " + state());  // created, nothing checked
+            power.refreshHibernate();
+            console.log("DENIED " + state());  // systemctl missing, hibernate answered "no"
+            power.refreshHibernate();
+            console.log("ALLOWED " + state()); // hibernate answered "yes"
+            Qt.quit();
+        }
+    }
+}
+''', prepare)
+        self.assertIn("BEFORE false,true,false,true", output)
+        self.assertIn("DENIED false,false,false,false", output)
+        self.assertIn("ALLOWED false,false,true,true", output)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_power_menus_offer_hibernate_again_while_a_new_check_runs_after_a_no(self):
+        # Un «no» anterior no deja Hibernar oculto al volver a consultar: mientras la nueva consulta
+        # sigue en curso cuenta como sin comprobar, y solo su respuesta lo decide (sin esto, reaparecería
+        # con el menú abierto al llegar un «yes»).
+        prepare = self.power_offered_mock(
+            """if (step === 1) busy = true; else finished(0, 's "no"');""",
+            "exists = true;")
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock" as Mock
+ShellRoot {
+    Mock.PowerService { id: power }
+    function state(): string {
+        return [power.can("hibernate"), power.offered("hibernate")].join(",");
+    }
+    Timer {
+        interval: 100; running: true
+        onTriggered: {
+            power.refreshHibernate();
+            console.log("NO " + state());          // answered "no": hidden
+            power.refreshHibernate();
+            console.log("RECHECK " + state());     // second query pending: unchecked again
+            power.release(0, 's "yes"');
+            console.log("YES " + state());
+            power.refreshHibernate();
+            console.log("NO_AGAIN " + state());
+            Qt.quit();
+        }
+    }
+}
+''', prepare)
+        self.assertIn("NO false,false", output)
+        self.assertIn("RECHECK false,true", output)
+        self.assertIn("YES true,true", output)
+        self.assertIn("NO_AGAIN false,false", output)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_power_menus_hide_hibernate_when_busctl_is_missing_while_the_check_runs(self):
+        # Sin /usr/bin/busctl Hibernar se oculta en cuanto se sabe, aunque la consulta de CanHibernate
+        # siga en curso (nunca termina aquí); Suspender, con systemctl presente, se sigue ofreciendo.
+        prepare = self.power_offered_mock(
+            "busy = true;",
+            'exists = executable === "/usr/bin/systemctl";')
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock" as Mock
+ShellRoot {
+    Mock.PowerService { id: power }
+    function state(): string {
+        return [power.offered("suspend"), power.offered("hibernate")].join(",");
+    }
+    Timer {
+        interval: 100; running: true
+        onTriggered: {
+            console.log("BEFORE " + state());   // nothing checked yet
+            power.refreshHibernate();
+            console.log("MISSING " + state());  // busctl probed absent, CanHibernate still running
+            Qt.quit();
+        }
+    }
+}
+''', prepare)
+        self.assertIn("BEFORE true,true", output)
+        self.assertIn("MISSING true,false", output)
+
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_power_confirmation_without_real_commands(self):
         def prepare(root):

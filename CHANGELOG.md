@@ -231,6 +231,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Las pruebas de discos no dependen de la ruta temporal (#277).** Dan el mismo resultado
   aunque `TMPDIR` lleve puntos o espacios o pase por un enlace simbólico. No cambia el
   programa.
+- **El desplegable de energía de Eleven y Crystal ya no oculta Suspender e
+  Hibernar sin haberlas comprobado (#328).** Hibernar se consulta cada vez que se
+  pulsa el botón de energía (nunca al arrancar; en Primeros pasos, esa consulta
+  evita repetir la de la primera apertura del menú); la presencia de `systemctl`,
+  de la que depende Suspender, se comprueba una sola vez. Mientras no se han
+  comprobado salen atenuadas, y Hibernar también mientras dura cada nueva
+  consulta aunque una anterior dijera que no; solo se ocultan si el equipo no las
+  permite o la comprobación falla. La lista de acciones es fija: la respuesta
+  solo muestra u oculta esas dos, sin recrear el menú abierto ni perder la
+  selección del teclado.
 - **La desinstalación ya no deja atrás unidades editadas o enlazadas (#249).**
   `scripts/install.sh --uninstall` guarda una copia, deshabilita, quita y avisa también
   cuando `swayshell-polkit.service` o `swayshell.service` están modificadas o son un
