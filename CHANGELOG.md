@@ -35,8 +35,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   las del nivel de módulo anteriores a `if __name__`), en seis escenarios (6×3 casos de señal en
   cada línea), y comprueba que el código es siempre uno de los esperados; otras cierran la
   ventana de una terminal real con la señal libre, retenida (nunca llega), perdida (dirigida a
-  otro hilo) y en inundación de cuelgues (sin pausa durante la salida, con el emisor fuera del
-  grupo de la ventana), y con una cadena de dos órdenes de las que la primera termina bien; otras
+  otro hilo) y en inundación de cuelgues (sin pausa durante la salida; la prueba exige que algún
+  cuelgue se enviara al programa estando vivo, no ya zombi, y el emisor queda fuera del grupo de
+  la ventana), y con una cadena de dos órdenes de las que la primera termina bien; otras
   comprueban qué es una terminal colgada, que un cierre confirmado solo por la terminal cuenta
   como respuesta y que el manejador de la ventana no espera ningún cerrojo.
 - **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al

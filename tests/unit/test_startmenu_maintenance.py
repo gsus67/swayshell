@@ -2682,7 +2682,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             sys.exit(0 if sys.argv[1] == 'chain' else 1)  # chain: the first of two ends well
         """)
         program = textwrap.dedent("""
-            import os, runpy, signal, subprocess, sys, threading, time
+            import atexit, os, runpy, signal, subprocess, sys, threading, time
             os.path.samefile = lambda first, second: True
             # A signal taken by another thread does not interrupt the read of readline: what happens
             # to one that lands just before readline blocks, and here every time.
@@ -2707,16 +2707,27 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 # Hang ups without pause, from the moment the program leaves with its code. The
                 # flooder lives in a session of its own: in the group of the window it would die
                 # with the first hang up of the close, and the flood would never come. The file
-                # `sent` says that a hang up really reached the program. The test ends it (the
-                # file `sent.stop`, then waits for the pid in `sent.pid` to go) before it reaps
-                # the program, so that no hang up can reach whatever gets the pid it leaves.
+                # The file `sent` says that a hang up was sent to the program while it was alive:
+                # the flooder writes it only if, right after a `kill` that succeeded, the program
+                # is not a zombie (`kill` also succeeds on a zombie, which never gets anything).
+                # The program waits for that file at exit (up to 5 s) so that it is alive when the
+                # first hang up is sent, however loaded the machine is. The test ends the flooder
+                # (the file `sent.stop`, then waits for the pid in `sent.pid` to go) before it
+                # reaps the program, so that no hang up can reach whatever gets the pid it leaves.
                 gate, release = os.pipe()
                 popen(["/bin/sh", "-c",
                        'echo $$ > "$2.pid"; read -r _;'
-                       'while [ ! -e "$2.stop" ] && kill -HUP "$1" 2>/dev/null; '
-                       'do [ -e "$2" ] || : > "$2"; done',
+                       'while [ ! -e "$2.stop" ] && kill -HUP "$1" 2>/dev/null; do '
+                       '[ -e "$2" ] || { if read -r line < "/proc/$1/stat"; then '
+                       'case "$line" in *") Z "*) ;; *) : > "$2";; esac; fi; } 2>/dev/null; done',
                        "sh", str(os.getpid()), sent], stdin=gate, stdout=subprocess.DEVNULL,
                       stderr=subprocess.DEVNULL, start_new_session=True)
+                def wait_for_the_flood():
+                    # At exit, in the shutdown of Python: alive until a hang up has been sent.
+                    deadline = time.monotonic() + 5
+                    while not os.path.exists(sent) and time.monotonic() < deadline:
+                        time.sleep(0.005)
+                atexit.register(wait_for_the_flood)
                 leave = sys.exit
                 def exit_flooded(code=None):
                     os.write(release, b"\\n")
@@ -2816,7 +2827,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 self.assertIsNotNone(status)
                 self.assertEqual(os.waitstatus_to_exitcode(status), code)
                 if mode == "flood":
-                    self.assertTrue(sent.exists(), "the flood of hang ups was never sent")
+                    self.assertTrue(sent.exists(), "no hang up was sent to the program while it was alive")
 
     def test_terminal_prompt_only_admits_the_fedora_commands(self):
         helper = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
