@@ -37,6 +37,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   una señal anotada no pasa la comprobación ninguna otra orden. Una señal para terminar el
   programa que llegue justo antes de que la terminal se ponga a esperar la respuesta ya se
   atiende sin necesidad de pulsar una tecla.
+- **Las pruebas de discos no dependen de la ruta temporal (#277).** Dan el mismo resultado
+  aunque `TMPDIR` lleve puntos o espacios o pase por un enlace simbólico. No cambia el
+  programa.
 - **«Ejecutar con Proton» ya no instala una copia sin uso del lanzador (#266).** El registro
   copiaba `run-exe.sh` como `swayshell-run-exe.sh`: desde v0.1.0-beta.1 hasta v0.1.26,
   siempre en `~/.local/share/swayshell/`, desde donde la ejecutaba el `.desktop`; desde
