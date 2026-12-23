@@ -14,12 +14,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   quien lanzaba las pruebas; las de QML escribían además en `XDG_CACHE_HOME` y `XDG_CONFIG_HOME`.
   Ahora las pruebas de Inicio que llegaban a ese programa lo simulan (el sondeo de capacidades,
   la lista de retiradas y las pruebas del panel de primeros pasos ya no preguntan al `flatpak`
-  real, y estas últimas comprueban que no deja nada) e importar el paquete `tests` da a la
+  real, y estas últimas comprueban que no deja nada; la prueba de `probe` ejecuta el archivo como
+  guion con todos los programas simulados, `git` incluido) e importar el paquete `tests` da a la
   ejecución su propio `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` y `XDG_CONFIG_HOME` en un
   directorio temporal que se borra al terminar, también si una señal (`SIGTERM`, `SIGHUP`) detiene
   la ejecución (se borra y la señal sigue su curso: la ejecución se detiene al momento, sin que la
-  prueba en curso la tome por un error ni se lancen las siguientes); solo `SIGKILL` lo deja. Eso exige importarlo: un `discover` sin `-t .` o un solo
-  módulo no lo garantizan, las guías ejecutan la suite con `discover -s tests/unit -t .`, y
+  prueba en curso la tome por un error ni se lancen las siguientes); solo `SIGKILL` lo deja.
+  `MISE_DATA_DIR` y `MISE_CONFIG_DIR` siguen apuntando a tu perfil, para que una ejecución lanzada
+  desde un shim de mise encuentre su intérprete. Eso exige importar el paquete: un `discover` sin
+  `-t .` o un solo módulo no lo garantizan, las guías ejecutan la suite con
+  `discover -s tests/unit -t .` (`CONTRIBUTING.md` lo explica), y
   `tests/unit/test_profile_isolation.py` lo comprueba, además de que un programa que escribe en esos
   cuatro directorios, lanzado desde un perfil ajeno por las funciones reales del sondeo, no lo modifica.
 - **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si

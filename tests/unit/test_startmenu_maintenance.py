@@ -803,18 +803,17 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                         self.assertEqual(argv[4], f"{update} · {'Herramientas' if lang == 'es' else 'Tools'}")
 
     def test_probe_cli_outputs_json_even_when_optional_tools_fail(self):
-        dispatch = self.helper["dispatch"]
-        # The probe asks the programs it runs itself (flatpak, rpm, lspci...) and every one of them fails: the
-        # real ones would make the result depend on, and write in, the profile of whoever runs the tests.
-        # The two helpers that run their own programs (lsblk for the disks, git for the update) are faked too;
-        # the files the probe reads (installed packages, desktop entries) still come from this machine.
+        # The file runs as a script (its __main__ entry, main() and the SIGTERM handler included) and every
+        # program it asks, including the lsblk of the disks and the git of the update, fails: the real ones
+        # would make the result depend on, and write in, the profile of whoever runs the tests. The files the
+        # probe reads (installed packages, desktop entries) still come from this machine.
         process = FakeRun(default=(1, ""))
-        scope = dispatch.__globals__
-        with patch.dict(scope, {"subprocess": process.module()}), \
-                patch.object(scope["disks"], "entries", return_value=[]), \
-                patch.object(scope["shell_update"], "available", return_value=False), \
-                patch("sys.stdout", new_callable=io.StringIO) as output:
-            self.assertEqual(dispatch(["probe"]), 0)
+        script = str(MODULE / "maintenance.py")
+        with patch.object(subprocess, "run", process), patch.object(sys, "argv", [script, "probe"]), \
+                patch("sys.stdout", new_callable=io.StringIO) as output, \
+                self.assertRaises(SystemExit) as leaving:
+            runpy.run_path(script, run_name="__main__")
+        self.assertEqual(leaving.exception.code, 0)
         self.assertTrue(process.calls)  # the questions went to the fake
         capabilities = json.loads(output.getvalue())
         self.assertIsInstance(capabilities["zones"], list)

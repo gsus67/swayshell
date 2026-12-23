@@ -20,6 +20,16 @@ Desde la raíz del repositorio, ejecuta la suite con la biblioteca estándar:
 python3 -m unittest discover -s tests/unit -t .
 ```
 
+Importar el paquete `tests` da a la ejecución su propio `XDG_DATA_HOME`, `XDG_STATE_HOME`,
+`XDG_CACHE_HOME` y `XDG_CONFIG_HOME` en un directorio temporal que se borra al terminar (también
+con `SIGTERM` o `SIGHUP`; solo `SIGKILL` lo deja), de modo que ninguna prueba escribe en tu perfil
+(#318). Por eso el comando lleva `-t .`: sin él, o al lanzar un solo módulo, el paquete puede no
+importarse y la ejecución usaría tu perfil. Para un módulo concreto usa
+`python3 -m unittest tests.unit.<módulo>`, que sí lo importa. Si ejecutas la suite a través de un
+shim de mise, `MISE_DATA_DIR` y `MISE_CONFIG_DIR` siguen apuntando a tu perfil para que encuentre
+su intérprete. Las pruebas no deben apoyarse en este aislamiento para ejecutar un `flatpak` real:
+simulan el programa.
+
 Las pruebas de la lógica de la barra en JavaScript se ejecutan con Node.js:
 
 ```sh

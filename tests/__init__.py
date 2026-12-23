@@ -11,6 +11,9 @@ The directory is removed when the run ends, also when a signal stops it: SIGTERM
 their default action and are raised again, so the run stops at once, ends by the signal and runs no more tests.
 Only SIGKILL leaves the directory.
 
+MISE_DATA_DIR and MISE_CONFIG_DIR keep pointing at the profile of the caller (set to where mise looks by default
+when they are unset), so a run started through a mise shim still finds its interpreter.
+
 The package must be imported: run the suite from the repository root with `discover -s tests/unit -t .`
 (a bare `-s tests/unit`, or a single module, is not guaranteed to import it). The tests themselves must not
 rely on this to run a real flatpak: they fake the program.
@@ -77,8 +80,24 @@ def stop_cleanly(root, owner, number, _frame):
     signal.raise_signal(number)
 
 
+def keep_mise_directories():
+    """Pin where mise keeps its installed tools and configuration before the XDG directories move.
+
+    A run started through a mise shim finds its Python in `<XDG_DATA_HOME>/mise` and its settings in
+    `<XDG_CONFIG_HOME>/mise`: with those moved, the shim would lose them. A directory that the caller already set
+    is kept as it is; the cache and the state of mise do move, so nothing is written in the profile.
+    """
+    for variable, base, default in (("MISE_DATA_DIR", "XDG_DATA_HOME", ".local/share"),
+                                    ("MISE_CONFIG_DIR", "XDG_CONFIG_HOME", ".config")):
+        if variable not in os.environ:
+            configured = Path(os.environ.get(base, ""))  # a relative one is not valid for XDG
+            directory = configured if configured.is_absolute() else Path.home() / default
+            os.environ[variable] = str(directory / "mise")
+
+
 def isolate_profile():
     """Point the four XDG base directories at a directory that is removed when the run ends."""
+    keep_mise_directories()
     root = Path(tempfile.mkdtemp(prefix="swayshell-tests-"))
     atexit.register(remove_profile, root, os.getpid())
     for number in (signal.SIGTERM, signal.SIGHUP):

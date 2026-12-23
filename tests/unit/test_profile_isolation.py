@@ -124,6 +124,35 @@ class ProfileIsolationTests(unittest.TestCase):
             self.assertEqual(sorted(profile.rglob("*")), sorted(profile / name for _, name in XDG_DIRECTORIES))
             self.assertFalse(root.exists())
 
+    def test_mise_keeps_looking_in_the_profile_of_the_caller(self):
+        # A run started through a mise shim finds its interpreter in the data directory of mise: moving
+        # XDG_DATA_HOME must not take it away. What the caller already set for mise is not touched.
+        code = ("import json, os, sys\nsys.path.insert(0, sys.argv[1])\nimport tests\n"
+                "print('mise:' + json.dumps({n: os.environ.get(n) for n in ('MISE_DATA_DIR', 'MISE_CONFIG_DIR')}))")
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory) / "profile"
+            environment = {name: value for name, value in os.environ.items() if not name.startswith("MISE_")}
+            environment.update({"XDG_DATA_HOME": str(profile / "data"), "XDG_CONFIG_HOME": str(profile / "config"),
+                                "HOME": str(Path(directory) / "home")})
+            for label, extra, expected in (
+                    ("derived", {}, {"MISE_DATA_DIR": str(profile / "data/mise"),
+                                     "MISE_CONFIG_DIR": str(profile / "config/mise")}),
+                    ("relative", {"XDG_DATA_HOME": "relative", "XDG_CONFIG_HOME": ""},
+                     {"MISE_DATA_DIR": str(Path(directory) / "home/.local/share/mise"),
+                      "MISE_CONFIG_DIR": str(Path(directory) / "home/.config/mise")}),
+                    ("preset", {"MISE_DATA_DIR": "/kept/data", "MISE_CONFIG_DIR": "/kept/config"},
+                     {"MISE_DATA_DIR": "/kept/data", "MISE_CONFIG_DIR": "/kept/config"}),
+            ):
+                with self.subTest(case=label):
+                    result = run_in_group([sys.executable, "-c", code, str(ROOT)], timeout=60,
+                                          env={**environment, **extra}, cwd=directory)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    line, = (line for line in result.stdout.splitlines() if line.startswith("mise:"))
+                    printed = json.loads(line.removeprefix("mise:"))
+                    self.assertEqual(printed, expected)
+                    # Neither one is inside the throwaway profile that replaced the XDG directories.
+                    self.assertFalse(any("swayshell-tests-" in value for value in printed.values()))
+
     def test_a_signal_stops_the_run_and_removes_the_throwaway_profile(self):
         for name in ("SIGTERM", "SIGHUP"):
             with self.subTest(signal=name), tempfile.TemporaryDirectory() as directory:
