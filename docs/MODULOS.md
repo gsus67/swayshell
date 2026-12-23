@@ -187,12 +187,14 @@ Cada submenú de [Inicio](STARTMENU.md) muestra su título y, al escribir, la b�
 
 Con el tema `eleven`, Inicio activa el **diseño Eleven**: búsqueda con lupa,
 anclados paginados, recomendaciones con subtítulo en dos columnas, categorías
-plegadas en «Más opciones» y pie con avatar y energía. Reutiliza el mismo catálogo, buscador, lanzador, submenús y confirmaciones.
+plegadas en «Más opciones» y pie con avatar y energía. Reutiliza el mismo
+catálogo, buscador, lanzador, submenús y confirmaciones.
 Las categorías conservan Actualizar y Sistema, incluido el acceso a las acciones
-de seguridad. Suspender e Hibernar aparecen en el desplegable mientras no se han
-comprobado (la comprobación se hace al pulsar el botón de energía) y desaparecen
-solo si esa comprobación concluye que el servicio no las permite; si falla o
-agota el tiempo, cuentan como no disponibles. Un clic derecho en una aplicación (también en búsqueda o Todas las
+de seguridad. Suspender e Hibernar aparecen en el desplegable mientras no se
+han comprobado (la comprobación se hace al pulsar el botón de energía, y salen
+atenuadas mientras dura) y desaparecen solo si esa comprobación concluye que el
+servicio no las permite; si falla o agota el tiempo, cuentan como no
+disponibles. Un clic derecho en una aplicación (también en búsqueda o Todas las
 aplicaciones) permite anclarla o desanclarla. Las recomendaciones priorizan las
 aplicaciones abiertas recientemente y completan el espacio con el catálogo.
 Escape conserva su función de cancelar, borrar, volver o cerrar; Tab recorre
@@ -872,7 +874,8 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
 - Hibernar está disponible si `CanHibernate` de logind devuelve `yes`; un fallo
   o un tiempo agotado de la consulta cuenta como no disponible. El servicio lo
   consulta solo al abrir el panel o un menú que liste las acciones (también al
-  pulsar el botón de energía de Eleven y Crystal), nunca al arrancar, y solicita `Hibernate` a logind mediante `/usr/bin/busctl`. Salvo
+  pulsar el botón de energía de Eleven y Crystal), nunca al arrancar, y
+  solicita `Hibernate` a logind mediante `/usr/bin/busctl`. Salvo
   Bloquear, cada acción exige pulsar Confirmar entre 400 ms y 5 segundos
   después de elegirla. Cancelar recibe el foco inicial. Cancelar o cerrar el
   panel elimina la confirmación.

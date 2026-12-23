@@ -438,13 +438,14 @@ Energía ofrece Bloquear, Suspender, Hibernar, Cerrar sesión, Reiniciar y
 Apagar. El menú consulta `CanHibernate` de logind cada vez que se abre, salvo en
 [Primeros pasos](#primeros-pasos): allí espera a que pases a otra sección,
 busques o elijas **Ver tus archivos** o la fila de Windows de una instalación que
-quedó a medias. El desplegable de energía de los diseños Eleven y Crystal consulta
-`CanHibernate` al pulsar su botón, también en Primeros pasos, porque es una acción
-del usuario; mientras no se ha comprobado, Suspender e Hibernar aparecen en él, y
-desaparecen solo si la comprobación concluye que no están disponibles (un fallo o
-un tiempo agotado cuenta como no disponible).
-Hibernar permanece visible en la página Energía. Si logind no lo permite, selecciona la fila
-atenuada para ver qué revisar. Cada control queda deshabilitado si falta su herramienta.
+quedó a medias. El desplegable de energía de los diseños Eleven y Crystal
+consulta `CanHibernate` al pulsar su botón, también en Primeros pasos, porque es
+una acción del usuario (la consulta de ese botón no se repite al salir de
+Primeros pasos). Mientras no se ha comprobado, Suspender e Hibernar aparecen en
+él atenuadas, y desaparecen solo si la comprobación concluye que no están
+disponibles (un fallo o un tiempo agotado cuenta como no disponible).
+Hibernar permanece visible en la página Energía. Si logind no lo permite,
+selecciona la fila atenuada para ver qué revisar. Cada control queda deshabilitado si falta su herramienta.
 **Bloquear** usa `swaylock -f` como backend primario y predeterminado, en una
 unidad transitoria de systemd de usuario (`systemd-run`), con `pgrep` para
 comprobar si ya está activo. `lock.backend` en `config.json` permite elegir

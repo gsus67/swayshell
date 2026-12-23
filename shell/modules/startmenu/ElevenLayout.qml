@@ -392,7 +392,7 @@ FocusScope {
             width: 44; height: 40
             focusPolicy: Qt.StrongFocus
             onActiveFocusChanged: if (activeFocus) layout.focusedControl = powerButton
-            onClicked: { layout.controller.power?.refreshHibernate(); powerMenu.popup(); }
+            onClicked: { layout.controller.checkPower(); powerMenu.popup(); }
             Accessible.name: I18n.t("module.power.name")
             contentItem: IconGlyph { text: Icons.glyph("power"); color: Theme.text; slotSize: 24 }
             background: Rectangle {

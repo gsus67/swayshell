@@ -331,7 +331,7 @@ FocusScope {
                 padding: 2
                 focusPolicy: Qt.StrongFocus
                 onActiveFocusChanged: if (activeFocus) layout.focusedControl = powerButton
-                onClicked: { layout.controller.power?.refreshHibernate(); powerMenu.popup(); }
+                onClicked: { layout.controller.checkPower(); powerMenu.popup(); }
                 Accessible.name: I18n.t("module.power.name")
                 contentItem: Item {
                     IconGlyph {
