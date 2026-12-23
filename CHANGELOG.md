@@ -23,6 +23,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   datos, la vuelve a crear, aunque la lista de la barra aún sea la antigua. Ni ese paso ni la
   fila de Windows del menú ofrecen abrirla hasta que responde la comprobación del sistema. Un
   archivo ajeno con el nombre de su acceso directo sigue siendo una aplicación más.
+- **Los cambios de anclados, recientes y «Más» se guardan en el orden en que se hacen
+  (#304).** Un cambio pedido justo al terminar de guardarse otro podía adelantarse al que ya
+  esperaba: por ejemplo, al abrir y cerrar «Más» seguido, podía quedar abierto.
 - **Inicio automático: se rechaza root y los fallos se explican (#296).** El programa del
   panel no consulta ni cambia nada si se ejecuta con UID 0, y cualquier error inesperado
   devuelve una respuesta JSON con `security.failed` en lugar de cortarse. Un archivo de
