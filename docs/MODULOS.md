@@ -187,10 +187,15 @@ Cada submenú de [Inicio](STARTMENU.md) muestra su título y, al escribir, la b�
 
 Con el tema `eleven`, Inicio activa el **diseño Eleven**: búsqueda con lupa,
 anclados paginados, recomendaciones con subtítulo en dos columnas, categorías
-plegadas en «Más opciones» y pie con avatar y energía. Reutiliza el mismo catálogo, buscador, lanzador, submenús y confirmaciones.
+plegadas en «Más opciones» y pie con avatar y energía. Reutiliza el mismo
+catálogo, buscador, lanzador, submenús y confirmaciones.
 Las categorías conservan Actualizar y Sistema, incluido el acceso a las acciones
-de seguridad. Suspender e Hibernar solo aparecen en el desplegable si el servicio
-las permite. Un clic derecho en una aplicación (también en búsqueda o Todas las
+de seguridad. Suspender e Hibernar aparecen en el desplegable mientras no se
+han comprobado (Hibernar se consulta cada vez que se pulsa el botón de energía y
+sale atenuada mientras dura; la presencia de `systemctl`, de la que depende
+Suspender, se comprueba una sola vez) y desaparecen solo si esa comprobación
+concluye que el servicio no las permite; si falla o agota el tiempo, cuentan como
+no disponibles. Un clic derecho en una aplicación (también en búsqueda o Todas las
 aplicaciones) permite anclarla o desanclarla. Las recomendaciones priorizan las
 aplicaciones abiertas recientemente y completan el espacio con el catálogo.
 Escape conserva su función de cancelar, borrar, volver o cerrar; Tab recorre
@@ -882,16 +887,27 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   botón de energía de los diseños Eleven y Crystal ocultan la acción; en la lista
   [Energía](STARTMENU.md#energía) del menú de Inicio la fila permanece visible y
   atenuada. Si falta `/usr/bin/systemctl`, ese desplegable también oculta
-  Suspender, mientras que el panel y la lista la muestran desactivada. Ese
-  desplegable no consulta nada por su cuenta: mientras no se haya comprobado
-  `CanHibernate` ni la presencia de `/usr/bin/systemctl`, cuenta ambas acciones
-  como no disponibles y las oculta, aunque el equipo las permita. El servicio no
-  consulta `CanHibernate` al arrancar: solo al abrir el panel de energía, el
-  menú del sistema o el menú de Inicio, salvo en Primeros pasos, donde espera
-  a que pases de sección, busques o elijas una fila que lo requiera (véase
-  [Energía](STARTMENU.md#energía)). Solicita `Hibernate` a logind mediante
-  `/usr/bin/busctl`. Salvo Bloquear, cada acción exige pulsar Confirmar entre
-  400 ms y 5 segundos después de elegirla. Ambos plazos los miden
+  Suspender, mientras que el panel y la lista la muestran desactivada. Mientras
+  una de las dos comprobaciones (`CanHibernate` para Hibernar, la presencia de
+  `/usr/bin/systemctl` para Suspender) siga sin hacerse, el desplegable no oculta
+  esa acción: sale atenuada hasta que llega la respuesta, y solo desaparece si
+  concluye que no está disponible (un fallo o un tiempo agotado de la consulta
+  cuenta como no disponible). Hibernar también desaparece en cuanto se sabe que
+  falta `/usr/bin/busctl`, aunque la consulta de `CanHibernate` no haya
+  terminado. Esa consulta se hace cada vez que se pulsa el botón de energía
+  (también en Primeros pasos, porque es una acción del usuario) y, mientras dura,
+  Hibernar vuelve a contar como sin comprobar aunque una consulta anterior
+  dijera que no; Suspender no se vuelve a comprobar, porque `systemctl` se
+  busca una sola vez.
+  El desplegable conserva sus seis elementos: la respuesta solo muestra u oculta
+  esas dos, sin recrear el menú abierto ni perder la selección del teclado. El
+  servicio no consulta `CanHibernate` al arrancar: solo al abrir el panel de
+  energía, el menú del sistema, el menú de Inicio o ese botón, salvo en Primeros
+  pasos, donde el menú espera a que pases de sección, busques o elijas una fila
+  que lo requiera (véase [Energía](STARTMENU.md#energía)); si el botón ya
+  consultó, esa primera apertura no repite la consulta. Solicita `Hibernate` a
+  logind mediante `/usr/bin/busctl`. Salvo Bloquear, cada acción exige pulsar
+  Confirmar entre 400 ms y 5 segundos después de elegirla. Ambos plazos los miden
   temporizadores, así que atrasar el reloj no los alarga; además, Confirmar no
   ejecuta nada si según el reloj del sistema ya pasaron los 5 segundos (por
   ejemplo, al reanudar tras una suspensión). Cancelar recibe el foco inicial.

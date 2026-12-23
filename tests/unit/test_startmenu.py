@@ -2104,6 +2104,7 @@ ShellRoot {
         function can(action) {
             return action === "hibernate" ? hibernateAvailable : available && (action !== "lock" || !lockReason);
         }
+        function offered(action) { return can(action); }
         function needsConfirmation(action) { return action !== "lock"; }
         function arm(action) { armedAction = action; }
         function cancel() { armedAction = ""; }

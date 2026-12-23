@@ -340,7 +340,14 @@ const service = fs.readFileSync(path.join(__dirname, "../../shell/core/Maintenan
 assert.ok(service.includes('"open-ai"'));
 const eleven = fs.readFileSync(path.join(__dirname, "../../shell/modules/startmenu/ElevenLayout.qml"), "utf8");
 for (const model of ["elevenPinned", "elevenRecommended", "categories", "powerActions"]) assert.ok(eleven.includes("controller." + model));
-assert.ok(eleven.includes('controller.power?.can(entry.id)'));
+// The menu keeps a fixed list (a check only toggles `visible`): no model that is filtered again.
+assert.ok(eleven.includes('controller.power?.offered(modelData.id) === true') && eleven.includes("enabled: listed && ") && !eleven.includes('controller.power?.can('));
+assert.ok(eleven.includes("model: layout.controller.powerActions\n") && !/powerActions\s*\.filter/.test(eleven));
+assert.ok(eleven.includes("controller.checkPower()"));
+const crystal = fs.readFileSync(path.join(__dirname, "../../shell/modules/startmenu/CrystalLayout.qml"), "utf8");
+assert.ok(crystal.includes('controller.power?.offered(modelData.id) === true') && crystal.includes("enabled: listed && ") && !crystal.includes('controller.power?.can('));
+assert.ok(crystal.includes("model: layout.controller.powerActions\n") && !/powerActions\s*\.filter/.test(crystal));
+assert.ok(crystal.includes("controller.checkPower()"));
 // Eleven Start: three pinned rows per page, subtitled recommendations and categories behind "More options".
 assert.ok(eleven.includes("readonly property int pinnedRows: 3"));
 assert.ok(eleven.includes('objectName: "elevenPage" + index'));

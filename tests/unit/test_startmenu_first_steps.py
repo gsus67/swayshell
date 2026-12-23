@@ -264,6 +264,12 @@ class LoginQueryTests(unittest.TestCase):
             with self.subTest(scenario=scenario):
                 self.assertEqual(self.run_guide(scenario), ["probe"])
 
+    def test_pressing_the_power_button_in_the_guide_does_not_ask_twice(self):
+        # The dropdown asked on its own press: the probe that the next step triggers must not repeat
+        # it (the scenario fails on a second hibernation check).
+        queries = self.run_guide("power")
+        self.assertEqual([line.split()[0] for line in queries[:2]], ["probe", "launch"], queries)
+
     def test_the_files_step_asks_first_and_then_opens(self):
         # No Thunar launcher in the catalog, as when the user hid it: the probe decides.
         queries = self.run_guide("files")
@@ -341,6 +347,7 @@ ShellRoot {
         property string lockReason: ""
         function refreshHibernate() { root.hibernateChecks++; }
         function can(action) { return true; }
+        function offered(action) { return can(action); }
         function needsConfirmation(action) { return action !== "lock"; }
         function cancel() { armedAction = ""; }
     }
@@ -409,6 +416,11 @@ ShellRoot {
                         } else if (root.scenario === "search") {
                             panel.searchField.text = "firefox";
                         } else if (root.scenario !== "guide") {
+                            if (root.scenario === "power") {
+                                // The power dropdown of Eleven and Crystal asks on its button press.
+                                panel.checkPower();
+                                root.check(root.hibernateChecks === 1, "The button press asks");
+                            }
                             root.check(panel.interactive(root.row("step-windows")), "The row can be chosen");
                             panel.activate(root.row("step-windows"));
                             root.check(panel.pendingStep === "step-windows", "The step waits for the probe");
@@ -429,7 +441,7 @@ ShellRoot {
                     settled = 0;
                 // Waits for the probe, or for the launch that closes the menu, not just for a delay.
                 } else if (phase === 2 && (root.scenario === "guide"
-                        || (["windows", "files"].includes(root.scenario) ? loader.item.closing
+                        || (["windows", "files", "power"].includes(root.scenario) ? loader.item.closing
                             : loader.item.maintenanceData.foot === true)) && ++settled === 20) {
                     root.check(root.hibernateChecks === (root.scenario === "guide" ? 0 : 1), "One hibernation check");
                     root.check(loader.item.pendingStep === "", "Nothing is left waiting");
@@ -477,6 +489,7 @@ ShellRoot {
         property string lockReason: ""
         function refreshHibernate() {}
         function can(action) { return true; }
+        function offered(action) { return can(action); }
         function needsConfirmation(action) { return action !== "lock"; }
         function cancel() { armedAction = ""; }
     }
