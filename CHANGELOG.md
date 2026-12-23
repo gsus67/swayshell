@@ -19,6 +19,29 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   esas pestañas, y otra impide que cualquier `IconButton` vuelva a fijar
   `Accessible.checkable` o `Accessible.checked` por su cuenta (el resto de
   usos de esas propiedades son controles que no son `IconButton`).
+- **Pruebas: el CLI falso de las pantallas ya no deja `state.json` a medias al morir con el panel (#368).**
+  `test_layout_changes_are_saved_only_after_confirming` (caso «closed while saving») volvió a fallar con
+  `[] != [['save']]` tras #361. La causa no era el panel, que relanzaba el guardado: el CLI falso
+  anotaba su escritura en `writes.log` *antes* de guardar `state.json`, y lo guardaba con `write_text`
+  (trunca y luego escribe). El guion del panel espera a esa anotación y cierra el panel, y el panel mata
+  al CLI con SIGTERM al cerrarse; con la máquina cargada la muerte caía entre el truncado y la escritura,
+  `state.json` quedaba vacío y la orden que el panel relanza al cerrar moría en `json.loads` sin anotar
+  su escritura. Lo mismo valía para «change in progress» y para cualquier caso con una orden en marcha al
+  cerrar. Ahora el CLI guarda el estado de forma atómica (archivo temporal y `os.replace`) y anota la
+  escritura después, y una prueba nueva comprueba que un CLI muerto al guardar deja el estado entero y
+  la escritura sin anotar. El panel no cambia.
+- **Docs: referencias de línea actualizadas en `docs/DISENO-SELINUX-FIREWALL.md` (#349).**
+  Los rangos citados de `firewall.py`, `firewalld_dbus.py`, `FirewallView.qml`, `Icons.qml` y
+  `FirewallService.qml` (activación, envoltorio privilegiado, órdenes `argv`, llamadas D-Bus y
+  lecturas de `systemctl`) habían derivado del código; ahora apuntan a las líneas actuales y cada
+  rango empieza y acaba en el límite del bloque que cita, sin líneas en blanco ni cortes a mitad
+  de bloque. La prueba `test_design_line_references_point_at_the_code_they_name` lee todas las
+  citas `archivo:N`, `archivo:N-M` y `archivo:N,M-K` del documento, también la forma abreviada
+  `:N-M` (sin nombre de archivo, que continúa el archivo de la cita anterior, a lo sumo una línea
+  más arriba), y para cada una comprueba que el rango existe en el archivo, que su primera y su
+  última línea son las esperadas y que contiene el texto que nombra. Una cita sin entrada en la
+  prueba, o una entrada que el documento ya no cita, hace fallar la prueba; el analizador de citas
+  tiene su propia prueba (`test_design_line_citations_include_the_short_form`).
 - **Los botones no disponibles se ven apagados y la casilla de riesgo del
   cortafuegos muestra su estado (#366).** `IconButton` atenúa por sí mismo,
   con `Theme.disabledControlOpacity`, todo botón con `interactive` en falso,
