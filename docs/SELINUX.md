@@ -91,11 +91,12 @@ La lista cerrada `DELICATE_BOOLEANS` recoge los que necesitan un aviso propio al
 `on`; ponerlos en `off` no avisa ni se restringe.
 
 Criterio de la lista (solo crece con un cambio revisado): un booleano es delicado cuando
-activarlo afecta a todo el sistema, no a un servicio, de una de estas tres maneras: quita el
+activarlo afecta a todo el sistema, no a un servicio, de una de estas cuatro maneras: quita el
 camino de vuelta (`secure_mode_policyload`, `secure_mode_insmod`), rompe programas con los
-que cuenta el propietario (`deny_execmem`, `deny_ptrace`, `secure_mode`) o relaja una
-protección que comparten todos los programas (módulos del núcleo, memoria ejecutable, página
-cero, inicio de sesión con el rol de administración). Los booleanos de un solo servicio
+que cuenta el propietario (`deny_execmem`, `deny_ptrace`, `secure_mode`), relaja una
+protección que comparten todos los programas (módulos del núcleo, memoria ejecutable, zona
+baja de memoria por debajo de `vm.mmap_min_addr`) o relaja el confinamiento de las sesiones
+de inicio de sesión (`ssh_sysadm_login`, `xdm_sysadm_login`). Los booleanos de un solo servicio
 (`httpd_*`, `samba_*`…) no se listan: la página ya muestra lo que hace cada uno.
 
 | Booleano | `warningKey` (`selinux.warn.*`) | ¿Se guarda con `-P`? |

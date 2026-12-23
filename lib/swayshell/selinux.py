@@ -93,10 +93,11 @@ BOOLEAN_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,127}", re.ASCII)
 BOOLEAN_VALUES = ("on", "off")
 # The booleans whose `on` needs its own warning: name -> (warning key, may be saved with -P).
 # Criterion of this closed list (it only grows through a reviewed change): a boolean is delicate when
-# turning it on affects the whole system, not one service, in one of three ways: it takes away the
+# turning it on affects the whole system, not one service, in one of four ways: it takes away the
 # way back (`secure_mode_*`), it breaks programs the owner relies on (`deny_execmem`, `deny_ptrace`,
-# `secure_mode`) or it relaxes a protection every program shares (kernel modules, executable memory,
-# page zero, administrator-role logins). The booleans of one service (`httpd_*`, `samba_*`...) are
+# `secure_mode`), it relaxes a protection every program shares (kernel modules, executable memory,
+# the low memory range below vm.mmap_min_addr) or it relaxes the confinement of login sessions
+# (`ssh_sysadm_login`, `xdm_sysadm_login`). The booleans of one service (`httpd_*`, `samba_*`...) are
 # not listed: the page already shows what each one does.
 # Saving is refused where the boot itself would be left without a way back (no policy load, so no
 # booleans and no mode change) or without drivers (no kernel modules).
