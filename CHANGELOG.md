@@ -23,7 +23,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   vez detectado el backend, `firewall_cli.py --terminal` rechaza con «La acción solicitada
   no es válida» (código 2) las acciones del otro (`set-policy` y `remove-rule` solo con
   `ufw`; `set-zone`, `set-interface`, `remove-port`, `remove-service` y `save-permanent` solo
-  con firewalld) y, con `ufw`, una zona o un `--runtime`/`--permanent` en `add-port` o
+  con firewalld), con firewalld las acciones con ámbito (`add-port`, `add-service`,
+  `remove-port`, `remove-service` y `set-interface`) sin el `--runtime`/`--permanent` final
+  y, con `ufw`, una zona o un `--runtime`/`--permanent` en `add-port` o
   `add-service`. La lectura `status-auth` no necesita comprobarlo.
 - **Cortafuegos: Conexiones y Registros quitan más secuencias de terminal (#295).** Además de
   las secuencias CSI (colores) que ya se quitaban, el texto de ambas listas pierde las

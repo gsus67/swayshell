@@ -329,17 +329,23 @@ class FirewallTerminalCliTests(unittest.TestCase):
     def test_each_backend_accepts_only_what_the_window_sends_to_it(self):
         firewalld = (
             ["set-enabled", "on"], ["set-zone", "home"], ["set-interface", "eth0", "home", "--permanent"],
-            ["add-port", "80", "tcp"], ["add-port", "80", "tcp", "home", "--runtime"],
+            ["add-port", "80", "tcp", "--permanent"], ["add-port", "80", "tcp", "home", "--runtime"],
             ["add-service", "ssh", "home", "--permanent"], ["remove-port", "80/tcp", "home", "--permanent"],
-            ["remove-service", "ssh", "home"], ["save-permanent"],
-            # A zone or a scope without the other: the window leaves the zone out when it has none.
-            ["add-port", "80", "tcp", "home"], ["add-service", "ssh", "--runtime"], ["add-service", "ssh"],
+            ["remove-service", "ssh", "home", "--runtime"], ["save-permanent"],
+            # The zone is left out when there is none, but the scope flag is always there.
+            ["add-service", "ssh", "--runtime"],
+        )
+        # Without the final scope flag the window never sends these to firewalld.
+        unscoped = (
+            ["add-port", "80", "tcp"], ["add-port", "80", "tcp", "home"], ["add-service", "ssh"],
+            ["add-service", "ssh", "home"], ["remove-port", "80/tcp", "home"], ["remove-service", "ssh", "home"],
+            ["set-interface", "eth0", "home"],
         )
         ufw = (
             ["set-enabled", "on"], ["set-policy", "incoming", "deny"], ["add-port", "80", "tcp"],
             ["add-service", "ssh"], ["remove-rule", "allow", "in", "22/tcp"],
         )
-        every = [list(action) for action in (*firewalld, *ufw)]
+        every = [list(action) for action in (*firewalld, *ufw, *unscoped)]
         for backend, accepted in (("firewalld", firewalld), ("ufw", ufw)):
             for action in every:
                 with self.subTest(backend=backend, action=action):

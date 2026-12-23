@@ -325,8 +325,10 @@ lectura), su número de argumentos, que ninguno sea una opción salvo el
 `set-enabled` solo reciba `on`. Si el cambio no es la lectura `status-auth`, detecta
 después el backend y exige además lo que la ventana envía a ese backend:
 `set-policy` y `remove-rule` solo con `ufw`; `set-zone`, `set-interface`,
-`remove-port`, `remove-service` y `save-permanent` solo con firewalld, y con `ufw` ni
-zona ni `--runtime`/`--permanent` en `add-port` o `add-service`. Sin backend, el
+`remove-port`, `remove-service` y `save-permanent` solo con firewalld; con firewalld,
+`add-port`, `add-service`, `remove-port`, `remove-service` y `set-interface` solo con el
+`--runtime`/`--permanent` final, y con `ufw` ni zona ni `--runtime`/`--permanent` en
+`add-port` o `add-service`. Sin backend, el
 propio cambio informa de que no hay cortafuegos compatible. Si algo no encaja,
 muestra «La acción solicitada
 no es válida» y termina con código 2; sin terminal, como `root` o con menos de

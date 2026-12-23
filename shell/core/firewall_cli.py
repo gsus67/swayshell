@@ -92,7 +92,8 @@ def _arguments_fit(action, backend=""):
     """True when `action` is one the terminal may run, with a valid number of arguments.
 
     Once the backend is known, also only what the window sends to it: the actions of the other
-    backend are refused and the backend without zones takes neither a zone nor a scope flag.
+    backend are refused, firewalld needs the final scope flag of the actions that have one and the
+    backend without zones takes neither a zone nor a scope flag.
     """
     if not action or action[0] not in TERMINAL_ACTIONS:
         return False
@@ -107,7 +108,7 @@ def _arguments_fit(action, backend=""):
     if name == "set-enabled" and values != ["on"]:
         return False
     if backend == ZONES_BACKEND:
-        return name not in PLAIN_ONLY_ACTIONS
+        return name not in PLAIN_ONLY_ACTIONS and (scoped or name not in SCOPED_ACTIONS)
     if backend == PLAIN_BACKEND:
         return name not in ZONES_ONLY_ACTIONS and not scoped and len(values) == fewest
     return True
