@@ -21,7 +21,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   pasa con ella. Las lecturas que la siguen ya no sustituyen lo que dejó, fallen como
   fallen (tampoco si agotan el tiempo límite o el tamaño). Un aviso de tiempo límite o de
   tamaño que dejó una lectura no oculta que falta nmcli o NetworkManager ni que no se pudo
-  leer el IPv4; el que dejó una acción solo cede ante la ausencia. Lo que dice un alta
+  leer el IPv4; el que dejó una acción solo cede ante la ausencia, salvo el de que no se pudo
+  reaplicar el IPv4 guardado, que tampoco cede. Lo que dice un alta
   Wi-Fi (contraseña errónea, perfil temporal sin borrar…) se conserva incluso entonces,
   también en los ajustes rápidos. Estos muestran ahora el aviso de la red tal cual, en vez
   de decir que no se pudo cambiar el estado de Wi-Fi ante cualquier fallo, también cuando

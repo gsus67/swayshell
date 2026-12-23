@@ -1355,10 +1355,11 @@ los controles para abrir el QR, medir la conexión, buscar redes y conmutar la
 radio Wi-Fi. En equipos solo con Ethernet, la primera vista es Cableado.
 NetworkManager se consulta cada 60 segundos sin forzar escaneos.
 
-Si falla puntualmente una consulta del estado de la red, en el refresco periódico
-o al pulsar «Buscar redes» (un código de error distinto de 8 y 127, una respuesta
+Si falla puntualmente una consulta del estado de la red en cualquier refresco (el
+periódico, el del arranque o al activar el módulo, «Buscar redes» o el que sigue a
+una acción), ya sea por un código de error distinto de 8 y 127, una respuesta
 de estado o de radio que no se entiende, el tiempo límite o una respuesta
-demasiado grande), el panel conserva los datos que ya tenía, avisa y lo vuelve a
+demasiado grande, el panel conserva los datos que ya tenía, avisa y lo vuelve a
 intentar en el siguiente refresco periódico. Si falla así la consulta del estado
 general sin que NetworkManager conste como disponible (en la primera consulta o
 después de una ausencia), el estado queda como desconocido.
