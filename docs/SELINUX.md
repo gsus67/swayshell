@@ -115,11 +115,12 @@ de inicio de sesión (`ssh_sysadm_login`, `xdm_sysadm_login`). Los booleanos de 
 Cada aviso describe solo lo que permite ese booleano: `ssh_sysadm_login` abre únicamente
 SSH y `xdm_sysadm_login` únicamente el inicio de sesión gráfico, así que cada uno tiene su
 clave. El aviso `exec_memory` describe lo que permite el booleano al ponerlo en `on`,
-no el cambio respecto a lo que el sistema traía: según la versión de la política, el valor de
-serie de `selinuxuser_execmod` y `selinuxuser_execstack` puede ser `on` (no se ha comprobado
-en un Fedora concreto desde aquí), y entonces el aviso también sale al volver a ese valor.
-Por eso el texto lo dice («algunas políticas lo traen activo de serie») y no afirma que
-ponerlo en `on` degrade un estado normal.
+no el cambio respecto a lo que el sistema traía. Comprobado en una máquina virtual con
+Fedora 45 y `selinux-policy-targeted` 45.23-1.fc45: de serie `selinuxuser_execmod=on`,
+`selinuxuser_execstack=on` y `selinuxuser_execheap=off`. Con `execmod` y `execstack` el aviso
+también sale al volver a `on`, el valor que ya traían. El valor de serie depende de la versión
+de la política, y por eso el texto dice «algunas políticas lo traen activo de serie» y no
+afirma que ponerlo en `on` degrade un estado normal.
 
 `preview-boolean` añade `warningKey` solo cuando corresponde (`boolean_warning`); el servicio
 QML no admite la vista previa si su clave no es exactamente la que corresponde al booleano y
@@ -796,7 +797,10 @@ de `selinux.py` (`validate_boolean`, `validate_relabel`, `validate_file_context`
   complemento y 20 sugerencias por aviso. `truncated: true` indica que falta algo:
   `more_alerts` (hay más avisos, o una cabecera que no se ha podido leer) o
   `more_suggestions` (sugerencias o bloques de más, o una orden o línea continuada
-  demasiado larga).
+  demasiado larga). `parse_sealert_output(text, cut=True)` es para una salida que se leyó
+  solo hasta el límite de 1 MiB: descarta el aviso que quedó abierto al final, conserva los
+  completos y devuelve `truncated: true` con `more_alerts`; sin ningún aviso completo da
+  `input_too_large`.
 - Cada aviso trae `id`, `source`, `permission`, `class`, `target`, `count`, `firstSeen`,
   `lastSeen`, `plugin`, `confidence`, `advice`, `suggestions` y `labelRule` (alguna línea
   del aviso anterior a `Additional Information`, sin contar la cabecera, menciona
@@ -893,7 +897,9 @@ El primer argumento de las dos acciones de corrección es el `labelRule` del avi
 - Nada lee avisos al arrancar ni al abrir la ventana: `loadAlerts()` solo se llama tras
   una confirmación explícita.
 - `sealert` se ejecuta sin shell ni pty, con 60 s de límite y 1 MiB de salida. La salida
-  no traduce los finales de línea: una orden con CR queda como `advanced`, solo texto.
+  no traduce los finales de línea: una orden con CR queda como `advanced`, solo texto. Si
+  pasa de 1 MiB, se detiene `sealert`, se conservan los avisos completos del primer MiB y se
+  marca `truncated` (el aviso cortado en el límite se descarta).
 - Solo si hay avisos se ejecuta después `getsebool -a`, también sin privilegios, para saber
   qué booleanos existen.
 - `sealert` muere con el puente que lo lanzó (señal de muerte del padre del núcleo): cancelar

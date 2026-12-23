@@ -443,6 +443,15 @@ class RunArgvTests(unittest.TestCase):
         result = se.run_argv([sys.executable, "-I", "-c", code], limit=1000)
         self.assertEqual((result.truncated, len(result.stdout)), (False, 1000))
 
+    def test_partial_output_over_the_limit_keeps_exactly_the_first_bytes(self):
+        code = "import sys; sys.stdout.write('abcdefghij' * 200000)"
+        result = se.run_argv([sys.executable, "-I", "-c", code], limit=1000, partial=True)
+        self.assertEqual((result.truncated, result.timed_out, result.returncode), (True, False, -1))
+        self.assertEqual(result.stdout, "abcdefghij" * 100)
+        code = "import sys; sys.stdout.write('x' * 1000)"
+        result = se.run_argv([sys.executable, "-I", "-c", code], limit=1000, partial=True)
+        self.assertEqual((result.truncated, len(result.stdout)), (False, 1000))
+
     def test_discarded_output_is_drained_never_limited_and_never_kills_the_command(self):
         # `restorecon -R` over a big tree prints a lot: with a limit the command would be killed half
         # way (it was a partial relabel). In `discard` mode the output is read and dropped instead.
@@ -3203,7 +3212,8 @@ class AlertListTests(unittest.TestCase):
             "# setsebool -P virt_use_usb 1", "# setsebool -P not_a_boolean 1",
             "# ausearch -c 'httpd' --raw | audit2allow -M my-httpd", "# setenforce 0"))
         self.assertEqual(run.calls, [[SEALERT, "-l", "*"], [GETSEBOOL, "-a"]])
-        self.assertEqual(run.options[0], {"timeout": se.ALERTS_TIMEOUT_SECONDS, "limit": se.ALERTS_OUTPUT_LIMIT})
+        self.assertEqual(run.options[0], {"timeout": se.ALERTS_TIMEOUT_SECONDS, "limit": se.ALERTS_OUTPUT_LIMIT,
+                                          "partial": True})
         self.assertEqual((result["ok"], result["status"], result["total"], result["truncated"]), (True, "ok", 1, False))
         (alert,) = result["alerts"]
         self.assertEqual((alert["source"], alert["count"], alert["labelRule"]), ("/usr/sbin/httpd", 4, False))
@@ -3215,6 +3225,38 @@ class AlertListTests(unittest.TestCase):
     def test_the_output_limit_is_the_one_of_the_parser(self):
         from swayshell import selinux_alerts
         self.assertEqual(se.ALERTS_OUTPUT_LIMIT, selinux_alerts.MAX_INPUT_CHARS)
+
+    def test_an_output_over_the_limit_keeps_the_complete_alerts_and_is_truncated(self):
+        # Every alert in front of the one cut off at the limit survives; the cut one is dropped.
+        whole = alert_output("# setsebool -P virt_use_usb 1") + "\n"
+        cut = whole + whole + whole[:len(whole) // 2]
+        result, run = self.listed(done(cut, returncode=-1, truncated=True))
+        self.assertEqual((result["ok"], result["total"], result["truncated"], result["messageKey"]),
+                         (True, 2, True, "selinux.alert.more_alerts"))
+        self.assertEqual([alert["id"] for alert in result["alerts"]], [0, 1])
+        self.assertEqual([entry["kind"] for entry in result["alerts"][1]["suggestions"]], ["safe"])
+        self.assertEqual(run.calls, [[SEALERT, "-l", "*"], [GETSEBOOL, "-a"]])
+
+    def test_an_output_over_the_limit_with_no_complete_alert_is_an_error(self):
+        whole = alert_output("# setsebool -P virt_use_usb 1")
+        for output in (whole[:len(whole) // 2], "x" * 100):
+            with self.subTest(output=output[:10]), self.assertRaises(se.SelinuxError) as raised:
+                self.listed(done(output, returncode=-1, truncated=True))
+            self.assertEqual(str(raised.exception), "selinux.output_too_large")
+
+    def test_a_real_output_over_the_limit_keeps_its_complete_alerts(self):
+        whole = alert_output("# setsebool -P virt_use_usb 1") + "\n"
+        # The limit falls inside the third alert, past its header: only that one is dropped.
+        code = f"import sys; sys.stdout.write({whole!r} * 3)"
+        run = runner({GETSEBOOL: done(GETSEBOOL_NORMAL), BINARIES["getenforce"]: done("Enforcing\n")})
+
+        def routed(argv, **options):
+            if argv[0] != SEALERT:
+                return run(argv, **options)
+            return se.run_argv([sys.executable, "-I", "-c", code], **{**options, "limit": len(whole) * 2 + len(whole) // 2})
+
+        result = se.list_alerts(binaries=ALERT_BINARIES, run=routed, **USER)
+        self.assertEqual((result["total"], result["truncated"]), (2, True))
 
     def test_no_alerts_reads_nothing_else(self):
         result, run = self.listed("")
