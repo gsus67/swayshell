@@ -2119,7 +2119,8 @@ class FirewallWorkflowTests(unittest.TestCase):
 
         service_qml = (ROOT / "shell/core/FirewallService.qml").read_text(encoding="utf-8")
         self.assertIn('args.includes("--permanent") ? 320000 : privileged ? 239000 : 30000', service_qml)
-        # The old deadline is gone; as a substring it is inside 315000, so the whole number is what counts.
+        # The old 15000 deadline is gone. It is matched as a whole number so that a longer value which
+        # merely ends in those digits (for example 315000) would not count as the old one.
         self.assertIsNone(re.search(r"(?<!\d)15000(?!\d)", service_qml))
 
     def test_firewall_window_hides_while_sudo_terminal_runs(self):
