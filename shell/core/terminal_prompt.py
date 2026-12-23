@@ -25,16 +25,16 @@ if NOTED is not None:
         signal.signal(_number, note_in_noted)
     signal.pthread_sigmask(signal.SIG_SETMASK, _before)
 
-import os
-from pathlib import Path
-import readline
-import select
-import stat
-import subprocess
-import sys
+import os  # noqa: E402 - after the handlers, on purpose (see above)
+from pathlib import Path  # noqa: E402
+import readline  # noqa: E402
+import select  # noqa: E402
+import stat  # noqa: E402
+import subprocess  # noqa: E402
+import sys  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
-from swayshell.i18n import t, using_language
+from swayshell.i18n import t, using_language  # noqa: E402
 
 
 DNF_INSTALL = ("/usr/bin/dnf", "install")
@@ -179,12 +179,13 @@ def interrupted():
 def run_confirmed(commands, received):
     """The exit code of the confirmed commands, run in order until one fails or a signal is noted in
     `received`. A signal noted before the check ahead of a command keeps it from starting, and so
-    does a hung up terminal after a command that ended well (as in `stopped`, noted as SIGHUP: the
-    signal of the closed window may not have arrived yet). One that lands between that check and
+    does a hung up terminal, also before the first command (after a `sudo -v` that ended well
+    with the window closed; as in `stopped`, noted as SIGHUP: the signal of the closed window may
+    not have arrived yet). One that lands between that check and
     the start of sudo may not: sudo can start and, if the last command ends well, this returns 0. A
     last command that ends well is done, whatever arrived meanwhile."""
     for position, command in enumerate(commands):
-        if not received and position and window_gone():
+        if not received and window_gone():
             received.add(signal.SIGHUP)
         if received:
             return interrupted() if position else cancel()

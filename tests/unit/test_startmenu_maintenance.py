@@ -2330,6 +2330,9 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         self.close_the_window_on_the_prompt((
             ("password", "close", "eof", module["CANCELLED"], "held"),
             ("command", "close", "eof", module["INTERRUPTED"], "held"),
+            # `sudo -v` ends well with the window closed: the first command must not start either
+            # (nothing ran: cancelled, not interrupted).
+            ("password", "close", "chain", module["CANCELLED"], "held"),
             # The first of two commands ends well while the window is closed: the second must not
             # start, though no signal ever arrives.
             ("command", "close", "chain", module["INTERRUPTED"], "held"),
@@ -2455,10 +2458,16 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             os.path.samefile = lambda first, second: True
             sys.stdin = SimpleNamespace(isatty=lambda: True)
             statuses = iter([0, 1])  # the password is accepted, then the command fails
-            subprocess.Popen = lambda argv: Mock(wait=lambda: next(statuses))
+            closed = []
+            def wait():
+                status = next(statuses)
+                if status:
+                    closed.append(True)  # the window closes while the command runs
+                return status
+            subprocess.Popen = lambda argv: Mock(wait=wait)
             import builtins
             builtins.input = lambda prompt="": suggestion
-            scope["window_gone"] = lambda: True  # sudo ended first: only the terminal tells
+            scope["window_gone"] = lambda: bool(closed)  # sudo ended first: only the terminal tells
             real_say = scope["say"]
             def late(key):
                 if key == "startmenu.terminal_interrupted":
@@ -2693,10 +2702,14 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 # Hang ups without pause, from the moment the program leaves with its code. The
                 # flooder lives in a session of its own: in the group of the window it would die
                 # with the first hang up of the close, and the flood would never come. The file
-                # `sent` says that a hang up really reached the program.
+                # `sent` says that a hang up really reached the program. The test ends it (the
+                # file `sent.stop`, then waits for the pid in `sent.pid` to go) before it reaps
+                # the program, so that no hang up can reach whatever gets the pid it leaves.
                 gate, release = os.pipe()
                 popen(["/bin/sh", "-c",
-                       'read go; while kill -HUP "$1" 2>/dev/null; do [ -e "$2" ] || : > "$2"; done',
+                       'echo $$ > "$2.pid"; read go; '
+                       'while [ ! -e "$2.stop" ] && kill -HUP "$1" 2>/dev/null; '
+                       'do [ -e "$2" ] || : > "$2"; done',
                        "sh", str(os.getpid()), sent], stdin=gate, stdout=subprocess.DEVNULL,
                       stderr=subprocess.DEVNULL, start_new_session=True)
                 leave = sys.exit
@@ -2732,12 +2745,34 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                                 seen += os.read(master, 1024)
                         self.assertIn(marker, seen)
 
+                    def stop_flood():
+                        """Ends the flooder while the program is still unreaped (a zombie keeps its
+                        pid), so that no hang up can reach whatever gets that pid next."""
+                        if mode != "flood":
+                            return
+                        pid_file = sent.with_name(sent.name + ".pid")
+                        sent.with_name(sent.name + ".stop").touch()
+                        deadline = time.monotonic() + 10
+                        while time.monotonic() < deadline:
+                            try:
+                                flooder = int(pid_file.read_text())
+                                state = Path(f"/proc/{flooder}/stat").read_text().rpartition(")")[2].split()[0]
+                            except FileNotFoundError:
+                                return  # never started, or gone
+                            except (OSError, ValueError, IndexError):
+                                state = ""  # the pid is being written: look again
+                            if state == "Z":
+                                return
+                            time.sleep(0.02)
+
                     def wait_for_end(seconds):
                         deadline = time.monotonic() + seconds
                         while time.monotonic() < deadline:
-                            done, result = os.waitpid(child, os.WNOHANG)
-                            if done:
-                                return result
+                            # Looks without reaping: the program keeps its pid until the flood is over.
+                            if os.waitid(os.P_PID, child, os.WEXITED | os.WNOHANG | os.WNOWAIT):
+                                stop_flood()
+                                # It has ended (seen above): reaping it does not wait.
+                                return os.waitpid(child, os.WNOHANG)[1]
                             time.sleep(0.02)
                         return None
 
@@ -2768,6 +2803,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     # pty.fork made it the leader: what it started goes with it.
                     if status is None:
                         os.kill(child, signal.SIGKILL)  # even if it has not made its session yet
+                        stop_flood()
                         end_group(child)
                         reap(child, timeout=10)
                     elif group_running(child):

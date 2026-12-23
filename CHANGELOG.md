@@ -25,8 +25,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `KeyboardInterrupt` solo hasta la respuesta, ahora dentro de una protección de `main`, y desde
   la respuesta solo anota; (4) el ignorar las señales del final, ahora dentro de un `finally`,
   también para el temporizador de espera, por si una señal cortó la lectura antes de pararlo;
-  (5) la comprobación previa a cada orden mira también si la terminal ya se ha colgado y, en ese
-  caso, la anota como `SIGHUP` y no lanza la orden siguiente aunque la señal aún no haya llegado.
+  (5) la comprobación previa a cada orden, también a la primera (tras un `sudo -v` que termina bien
+  con la ventana ya cerrada), mira si la terminal ya se ha colgado y, en ese caso, la anota como
+  `SIGHUP` y no lanza la orden aunque la señal aún no haya llegado (nada se ejecutó: cancelado).
   Una señal que llega entre esa comprobación y el arranque de `sudo` no impide que esa orden
   empiece (queda dicho en el código), pero en ningún caso cambia el resultado de lo que ya
   terminó bien. Pruebas: una lanza cada una de las señales (`SIGINT`, `SIGHUP`, `SIGTERM`) en cada
