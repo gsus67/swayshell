@@ -22,6 +22,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   zona ni oculta las reglas que la siguen; un estado o una política de UFW desconocidos se
   muestran; las entradas largas se comparan enteras, y el listado de la terminal incluye el
   comentario de UFW sin caracteres invisibles. Falta comprobar en Fedora la lectura por D-Bus.
+- **La guía del menú de inicio describe lo que muestra «Actualizar swayshell» (#261).**
+  Antes de confirmar se ven el canal, el `git fetch` de la consulta previa (se ejecuta hacia
+  una copia temporal) y, si hay una actualización aplicable, los asuntos de los cambios,
+  sin identificadores de commit, y las versiones cuando las etiquetas permiten nombrarlas.
+  Los comandos principales que actúan sobre la copia instalada aparecen después de
+  confirmar.
 - **El bootstrap ya no ignora `--release` ni las opciones de firma sobre una copia Git
   (#250).** Si `~/.local/share/swayshell-src` contiene `.git`, `--release` (o la variable
   `SWAYSHELL_RELEASE`), `--require-signature` y `--allow-unsigned` se rechazan con un
