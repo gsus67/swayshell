@@ -18,6 +18,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   recuerda que las de las claves SSH y GPG ya cuentan como contenido personal al que los
   servicios llegan con los mismos booleanos. Una regla antigua de ese tipo se puede quitar,
   pero no se ofrece reponerla.
+- **SELinux: una ruta escrita con `(/.*)?` al final ya no desactiva el botón de la regla
+  (#290).** Si la ruta ya termina en ese sufijo, la casilla de incluir lo que hay dentro no lo
+  añade otra vez (antes la regla quedaba duplicada, el formulario no la aceptaba y el botón se
+  desactivaba sin explicación). Sin ruta propia para reetiquetar, se usa la de la regla sin el
+  sufijo.
+- **Una señal que llega al devolver el aviso de rechazo ya no lo cambia por «cancelado»
+  (#312).** En la terminal de instalación, un Ctrl+C o un cierre de ventana justo cuando el
+  programa se niega a empezar (llamada no admitida, código 2, u orden desconocida, código 1)
+  conserva ese código en vez de salir con 125.
 - **Ctrl+C o cerrar la ventana ya no falsean el resultado de la instalación (#312).** En la
   terminal que abren SELinux y el cortafuegos, un Ctrl+C o un cierre de la ventana que el
   programa recibe antes de su comprobación previa a una orden impiden que esa orden empiece.

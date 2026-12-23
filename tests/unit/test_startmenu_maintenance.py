@@ -2101,11 +2101,12 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         finally:
             sys.settrace(previous)
 
-    def prompt_program(self, trace, answer, output=io.StringIO):
+    def prompt_program(self, trace, answer, output=io.StringIO,
+                       arguments=("en", "sudo dnf install setroubleshoot-server")):
         """The exit code and the output of the prompt run as the program it is, under `trace`."""
         helper = ROOT / "shell/core/terminal_prompt.py"
         with (
-            patch("sys.argv", [str(helper), "en", "sudo dnf install setroubleshoot-server"]),
+            patch("sys.argv", [str(helper), *arguments]),
             patch("os.geteuid", return_value=1000),
             patch("os.path.samefile", return_value=True),
             patch("sys.stdin.isatty", return_value=True),
@@ -2184,6 +2185,37 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     result, _written = self.prompt_program(
                         self.signal_at("main", event, 1, number), lambda _prompt, typed=typed: typed)
                     self.assertEqual(result, code)
+
+    def test_terminal_prompt_signal_as_it_refuses_keeps_the_refusal(self):
+        """Nothing was offered or run, and the code says why: 2 for a call it does not accept, 1 for
+        a command it does not know. A signal landing as main returns must not turn that into 125."""
+        for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            # (arguments, exit code)
+            for arguments, code in (
+                (("en",), 2),
+                (("en", "sudo dnf install firewalld", "extra"), 2),
+                (("en", "sudo dnf install nothing-known"), 1),
+            ):
+                with self.subTest(number=number, arguments=arguments):
+                    result, _written = self.prompt_program(
+                        self.signal_at("main", "return", 1, number), lambda _prompt: "", arguments=arguments)
+                    self.assertEqual(result, code)
+
+    def test_terminal_prompt_signal_while_it_checks_the_call_keeps_the_refusal(self):
+        for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            with self.subTest(number=number):
+                def geteuid():
+                    signal.raise_signal(number)
+                    return 0  # root: refused
+
+                helper = ROOT / "shell/core/terminal_prompt.py"
+                with (
+                    patch("sys.argv", [str(helper), "en", "sudo dnf install setroubleshoot-server"]),
+                    patch("os.geteuid", geteuid),
+                    patch("sys.stdout", new_callable=io.StringIO),
+                ):
+                    result = self.traced(None, lambda: runpy.run_path(helper, run_name="__main__"))
+                self.assertEqual(result, 2)
 
     def test_terminal_prompt_second_ctrl_c_while_it_cancels_is_not_a_crash(self):
         cancelled = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")["CANCELLED"]

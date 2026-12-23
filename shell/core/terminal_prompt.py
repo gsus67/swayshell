@@ -168,14 +168,21 @@ def confirm(suggestion):
 
 
 def main(arguments):
+    # Until the prompt is offered a signal is only noted: a refusal (2, or 1 for a command it does
+    # not know) is an answer of its own, and one raising as it is given would read as a
+    # cancellation (125).
+    received = note_signals()
     if len(arguments) != 2 or os.geteuid() == 0 or not sys.stdin.isatty() or not has_foot_parent():
         return 2
     language, suggestion = arguments
     with using_language(language):
         commands = INSTALL_COMMANDS.get(suggestion)
         if commands is None:
-            print(t("startmenu.maintenance_unavailable"))
+            say("startmenu.maintenance_unavailable")
             return 1
+        interrupt_on_signals()
+        if received:
+            return cancel()  # stopped before the prompt: nothing has run
         try:
             try:
                 code, received = confirm(suggestion)

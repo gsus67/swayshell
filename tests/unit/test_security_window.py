@@ -1790,6 +1790,19 @@ ShellRoot {
                                            relabelPath: null}));
         idleView.fileSubfolders = false;
         check("form_no_subfolders", idleView.fileRequest.pattern === "/srv/web");
+        // A path typed with the suffix already includes everything inside: the box does not add it again.
+        idleView.filePath = "/srv/web(/.*)?";
+        for (const subfolders of [true, false]) {
+            idleView.fileSubfolders = subfolders;
+            check("form_typed_suffix_" + subfolders, idleView.fileValid && !idleView.filePathInvalid
+                && idleView.fileRequest.pattern === "/srv/web(/.*)?"
+                && named(idleView, "selinuxCtxFileReview").interactive);
+        }
+        idleView.fileRelabel = true;
+        idleView.fileRelabelPath = "";
+        check("form_typed_suffix_relabel", idleView.fileValid && idleView.fileRequest.relabelPath === "/srv/web");
+        idleView.fileRelabel = false;
+        idleView.filePath = "/srv/web";
         idleView.fileSubfolders = true;
         for (const bad of ["/etc/passwd", "/srv/web; reboot", "/srv/../etc", "srv/web", "/usr/share", "/srv/a+b"]) {
             idleView.filePath = bad;

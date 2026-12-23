@@ -101,9 +101,10 @@ Item {
     // The requests of the forms, as the helper takes them.
     readonly property var fileRequest: ({
         action: "set-context",
-        pattern: filePath.trim() + (fileSubfolders ? "(/.*)?" : ""),
+        pattern: Contexts.rulePattern(filePath.trim(), fileSubfolders),
         type: fileType,
-        relabelPath: fileRelabel ? (fileRelabelPath.trim() || filePath.trim()) : null
+        // Without its own path, the one of the rule: its base, since a path to relabel has no suffix.
+        relabelPath: fileRelabel ? (fileRelabelPath.trim() || Contexts.splitPattern(filePath.trim()).base) : null
     })
     readonly property var removeRequest: ({action: "remove-context", pattern: removePattern.trim()})
     readonly property var relabelRequest: ({action: "relabel", path: relabelPath.trim(), scope: relabelScope})

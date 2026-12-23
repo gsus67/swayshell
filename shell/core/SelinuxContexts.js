@@ -83,6 +83,12 @@ function splitPattern(pattern) {
     return {base: pattern, suffix: false};
 }
 
+// The rule text of a path typed in the form: with the subfolders box on it gets the suffix, unless
+// the path already ends in it (that includes them already: it is not added twice).
+function rulePattern(path, subfolders) {
+    return subfolders && !splitPattern(path).suffix ? path + suffix : path;
+}
+
 // A path of the grammar, with at most the one suffix and no `+` (it repeats a character in the
 // regular expression semanage reads).
 function validPattern(pattern) {
