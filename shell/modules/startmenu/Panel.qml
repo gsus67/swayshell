@@ -1156,13 +1156,23 @@ FocusScope {
     function catalogState(entry: var): string {
         return Search.catalogState(entry, {
             loading: maintenance.loading || !!entry.launchIds?.length && !apps.loaded && apps.loading,
-            appsFailed: apps.failed, ai: maintenanceData.ai, removals, launcher: catalogLauncher
+            appsFailed: apps.failed && !windowsVmBlocked(entry), ai: maintenanceData.ai, removals, launcher: catalogLauncher
         });
+    }
+
+    // A missing /dev/kvm explains the Windows machine by itself: it is said before an unknown application list,
+    // and nothing installs the machine anyway.
+    function windowsVmBlocked(entry: var): bool {
+        return (entry.id === "windows-vm" || entry.id === "repair-windows-vm")
+            && !maintenance.loading && !!maintenanceData.windows_vm_reason;
     }
 
     // Why the application list or the probe leave a row that installs or opens an app without a known state.
     // Removing does not depend on it, and Battle.net is found by its launcher although it is not a catalog app.
+    // The first-steps step of the Windows machine is the machine row of Tools, so it has the same states.
     function applicationsReason(entry: var): string {
+        if (entry.id === "step-windows" && !entry.catalogAction)
+            return applicationsReason(Object.assign({}, windowsVmEntry("windows-vm"), {page: entry.page ?? page}));
         if (isRemovalRow({page: entry.page ?? page}) || !(entry.app || entry.id === "battlenet"))
             return "";
         const state = catalogState(entry);
@@ -1287,8 +1297,7 @@ FocusScope {
             return maintenance.launching ? "settings.working" : maintenanceData.foot ? "" : "startmenu.foot_missing";
         }
         // A missing /dev/kvm explains itself before an unknown state and before the generic terminal checks.
-        if ((entry.id === "windows-vm" || entry.id === "repair-windows-vm")
-                && !maintenance.loading && maintenanceData.windows_vm_reason)
+        if (windowsVmBlocked(entry))
             return maintenanceData.windows_vm_reason;
         const applications = applicationsReason(entry);
         if (applications)
@@ -1306,9 +1315,6 @@ FocusScope {
             // read can say there is none.
             if (maintenanceData.windows_vm_reason)
                 return maintenanceData.windows_vm_reason;
-            const machine = applicationsReason(windowsVmEntry("windows-vm"));
-            if (machine)
-                return machine;
             return Requirements.actionReason("windows-vm",
                 {loading: false, launching: false, foot: maintenanceData.foot,
                     terminal: maintenanceData.terminal}) || "";

@@ -14,7 +14,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   como «Desconocido», sin acción, y el pie avisa del fallo; las que no tienen acceso directo que
   comprobar (como las herramientas de IA de terminal) conservan su estado. El estado se
   mantiene hasta que una lectura termina bien. Tampoco se ofrece instalar
-  antes de la primera respuesta. Además, un refresco pedido mientras otro estaba en curso ya
+  antes de la primera respuesta, y las filas de catálogo de sus páginas (Instalar, Mensajería,
+  Juegos, IA…) quedan inactivas con «Comprobando…» mientras el sistema comprueba lo instalado,
+  como ya hacía la búsqueda. El paso de la máquina Windows de Primeros pasos también aparece como
+  «Desconocido», y si falta /dev/kvm se muestra ese motivo en vez de «Desconocido» y del aviso
+  de lista no leída. Además, un refresco pedido mientras otro estaba en curso ya
   no se pierde si vence el plazo, así que el cambio se vuelve a leer.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés

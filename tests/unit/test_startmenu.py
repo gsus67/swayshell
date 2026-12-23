@@ -966,6 +966,16 @@ ShellRoot {
         rows = panel.visibleEntries.filter(entry => entry.app === "ai:codex");
         require(rows.length === 1 && rows[0].displayOnly && !rows[0].catalogAction && !panel.interactive(rows[0]),
             "Nothing must be offered before the installation state is known");
+        // The rows of the catalog pages wait for the probe too: inactive, saying so, as search does.
+        for (const [group, id] of [["install-messaging", "element"], ["install-gaming", "battlenet"],
+                ["ai", "codex"]]) {
+            panel.setPage(group);
+            const waitingRow = panel.menuEntries.find(entry => entry.id === id);
+            require(waitingRow && !panel.interactive(waitingRow)
+                && panel.reasonText(waitingRow) === I18n.t("startmenu.maintenance_loading"),
+                "A catalog page row must wait for the system probe: " + group + "/" + id);
+        }
+        panel.setPage("root");
         panel.testMaintenance.loading = probe;
         // apps.py failed: an app listed nowhere is unknown, in search and in its page, and nothing installs it.
         const read = panel.apps.failed;
@@ -1011,20 +1021,55 @@ ShellRoot {
         panel.apps.loading = readLoading;
         panel.apps.failed = true;
         const data = panel.testMaintenance.data;
-        panel.testMaintenance.data = Object.assign({}, data,
+        const withMachine = Object.assign({}, data,
             {removals: Object.assign({}, data.removals, {windows_vm: true})});
+        panel.testMaintenance.data = withMachine;
         panel.setPage("first-steps");
         const machine = panel.menuEntries.find(entry => entry.id === "step-windows");
         require(machine && !panel.interactive(machine)
             && panel.unavailableReason(machine) === "startmenu.apps_unknown",
             "The guide must not install a machine of unknown state");
+        // The step says Unknown on its row and the footer warns about the list, as the machine row of Tools does.
+        require(machine.unknownState && machine.detail === I18n.t("startmenu.state_unknown")
+            && panel.statusMessage === I18n.t("startmenu.apps_unknown"),
+            "The guide step of an unknown machine must say Unknown and the footer must warn: " + machine.detail
+            + " / " + panel.statusMessage);
         // Without /dev/kvm that is what the machine says, before the unknown state of the list.
-        panel.testMaintenance.data = Object.assign({}, data, {windows_vm_reason: "startmenu.windows_vm_kvm"});
+        // The machine is still there: only /dev/kvm is missing, so the guide still lists its step.
+        panel.testMaintenance.data = Object.assign({}, withMachine, {windows_vm_reason: "startmenu.windows_vm_kvm"});
         require(panel.unavailableReason(machine) === "startmenu.windows_vm_kvm"
             && panel.unavailableReason(panel.windowsVmEntry("windows-vm")) === "startmenu.windows_vm_kvm"
             && panel.unavailableReason(panel.windowsVmEntry("repair-windows-vm")) === "startmenu.windows_vm_kvm",
             "A missing /dev/kvm must be said before an unknown application list");
+        const blockedStep = panel.menuEntries.find(entry => entry.id === "step-windows");
+        require(!blockedStep.unknownState && blockedStep.detail !== I18n.t("startmenu.state_unknown")
+            && panel.reasonText(blockedStep) === I18n.t("startmenu.windows_vm_kvm")
+            && panel.statusMessage !== I18n.t("startmenu.apps_unknown"),
+            "Without /dev/kvm the guide step must give that reason, not Unknown nor the list warning: "
+            + blockedStep.detail + " / " + panel.statusMessage);
+        // The same on the row of Tools and in search: the reason of /dev/kvm, never Unknown.
+        panel.setPage("tools");
+        for (const id of ["windows-vm", "repair-windows-vm"]) {
+            const vmRow = panel.menuEntries.find(entry => entry.id === id);
+            require(vmRow && !vmRow.unknownState && vmRow.detail !== I18n.t("startmenu.state_unknown")
+                && panel.reasonText(vmRow) === I18n.t("startmenu.windows_vm_kvm"),
+                "Without /dev/kvm the machine row must give that reason, not Unknown: " + id);
+            // The list warning of the footer belongs to the other rows of Tools (LocalSend, Bitwarden...), which
+            // are of unknown state; the machine rows themselves must not contribute to it.
+            require(panel.applicationsReason(vmRow) === "",
+                "Without /dev/kvm the machine row must not ask for the list warning: " + id);
+        }
+        search.text = "windows virtual machine";
+        const searched = panel.visibleEntries.find(entry => entry.id === "windows-vm");
+        require(searched && searched.detail !== I18n.t("startmenu.state_unknown")
+            && panel.reasonText(searched) === I18n.t("startmenu.windows_vm_kvm"),
+            "Search must give the reason of /dev/kvm for the machine, not Unknown");
+        require(!panel.visibleEntries.some(entry => entry.app === "tools:windows_vm"
+                && panel.applicationsReason(entry) === "startmenu.apps_unknown"),
+            "Without /dev/kvm the machine rows of search must not warn about the list");
+        search.clear();
         panel.testMaintenance.data = data;
+        panel.setPage("first-steps");
         panel.setPage("root");
         panel.apps.failed = read;
     }
