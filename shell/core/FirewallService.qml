@@ -38,7 +38,7 @@ Scope {
     property bool needsAuth: false
     property bool canMutate: false
     property bool canSetEnabled: false
-    // Whether the engine comes up at boot: enabled, disabled, masked, conf_disabled, unknown or ""
+    // Whether the engine comes up at boot: enabled, disabled, masked, masked_runtime, conf_disabled, unknown or ""
     // (not read yet).
     property string bootState: ""
     // ufw.conf lacks ENABLED=yes, so ufw loads no rules at boot.
