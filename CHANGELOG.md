@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Una salida muy grande de `sealert` ya no hace perder todos los avisos de SELinux (#300).**
+  Si `sealert -l '*'` imprimía más de 1 MiB, la lectura se descartaba entera y la pantalla de
+  avisos daba error. Ahora se conservan los avisos que llegaron completos, se descarta solo el
+  que quedó cortado en el límite y se marca `truncated` con el aviso «Hay más avisos de los que
+  se muestran». Si ni siquiera hay un aviso completo en el primer MiB, sigue dando
+  `selinux.output_too_large`.
 - **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si
   faltaba la primera vez, abría por su cuenta una terminal para instalarlo (en Fedora, desde
   un repositorio de terceros). Ahora solo se ofrece cuando lo pides: desde el instalador

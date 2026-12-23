@@ -642,9 +642,14 @@ def _failure(message_key):
             "truncated": False}
 
 
-def parse_sealert_output(text):
+def parse_sealert_output(text, cut=False):
     """The alerts of the output of `sealert -l '*'`, as
     `{ok, status, messageKey, alerts, total, truncated}`.
+
+    `cut` says that `text` is only the start of a longer output (the reader stopped at its limit):
+    the alert still open at its end may be missing lines, so it is dropped, the complete ones before
+    it are kept and `truncated` is set with `selinux.alert.more_alerts`. If no complete alert is
+    left, that is `selinux.alert.input_too_large`.
 
     Defensive and pure: the input must be a `str` of at most 1 MiB (otherwise `ok` is false with
     `selinux.alert.input_invalid` or `selinux.alert.input_too_large`); a non-empty output without
@@ -694,6 +699,12 @@ def parse_sealert_output(text):
             continued = _visible(line).rstrip().endswith("\\")
             current.look_for_label_rule(line, continued)
             current.feed(raw, stripped, overlong, continued)
+    if cut:
+        unread = True
+        if current is not None:
+            alerts.pop()  # the last header was readable and its alert may be missing lines
+        if not alerts:
+            return _failure(INPUT_TOO_LARGE)
     if not alerts and content:
         return _failure(OUTPUT_UNRECOGNIZED)
     built = [alert.finish() for alert in alerts]
