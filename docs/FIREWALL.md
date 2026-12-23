@@ -108,7 +108,7 @@ y separadores de línea y de párrafo), que podrían hacer que una regla se lea
 distinta de lo que es. También se quitan los caracteres de uso privado (como el
 icono de una fuente), los sin asignar y los sustitutos (categorías Unicode `Co`,
 `Cn` y `Cs`). Lo mismo vale para el texto de la actividad (conexiones y
-registros), donde además se quitan U+2028 y U+2029. Un comentario de UFW que
+registros). Un comentario de UFW que
 solo tiene caracteres invisibles o una secuencia de escape sin terminar se
 muestra vacío, pero sigue contando como comentario: su regla no se puede quitar
 ni se funde con la misma regla sin comentario, y dos comentarios que solo se

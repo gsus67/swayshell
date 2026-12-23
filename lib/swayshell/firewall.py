@@ -259,7 +259,7 @@ def _comment_id_part(original):
     """
     if not original.startswith("~") and original == sanitize_text(original, None):
         return original
-    return "~" + hashlib.sha256(original.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+    return "~" + _digest(original)[:16]
 
 
 def _cut_mark(cut):
@@ -1606,9 +1606,10 @@ def _dbus_zone_lines(zone, settings):
         if key in known or value in ("", [], (), {}):
             continue
         line = ": ".join((str(key).replace("_", "-"), _dbus_unknown_value(value)))
-        # An unterminated string command takes the rest of the line: the clean line then ends in an empty one, so
-        # _read_text still marks the field as cut.
-        unknown.append(sanitize_text(line, None) + ("\x1b]" if _swallows_the_rest(line) else ""))
+        # The line stays as firewalld sent it, so the same setting compares equal in the runtime and permanent
+        # configurations (the match digest is made from this text). Only "\n" is neutralized, because it would start
+        # another line; _read_text cleans what is shown and marks an unterminated string command as a cut.
+        unknown.append(line.replace("\n", " "))
     return [zone, *(line for key in order for line in blocks[key]), *unknown]
 
 

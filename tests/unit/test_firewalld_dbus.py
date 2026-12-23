@@ -716,7 +716,7 @@ class StatusTests(unittest.TestCase):
         unknown = [rule for rule in rules if rule.get("unrecognized")]
         self.assertEqual(sorted(rule["target"] for rule in unknown), [
             "new-list: one two", "new-map: key=value", "new-number: 0", "new-pairs: 80/tcp",
-            "new-setting: yes", "new-text: a  rich rules:    rule accept",
+            "new-setting: yes", "new-text: a   rich rules:     rule accept",
         ])
         self.assertEqual({rule["removable"] for rule in unknown}, {False})
         self.assertEqual({rule["kind"] for rule in rules}, {"target", "rule"})

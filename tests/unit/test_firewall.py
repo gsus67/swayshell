@@ -1380,6 +1380,23 @@ class FirewallParsingTests(unittest.TestCase):
                         runner=lambda argv, **_: fw.CommandResult(0, output))
                     self.assertEqual(result["active"], active)
 
+    def test_an_unknown_dbus_setting_with_hidden_characters_is_the_same_as_the_permanent_one(self):
+        for value in ("a\u200bb", "a\u202eb", "a\x1b]0;lost", "a\x1b[31mb"):
+            with self.subTest(value=value):
+                settings = {"target": "default", "masquerade": False, "forward": False,
+                            "icmp_block_inversion": False, "services": ["ssh"], "new_key": value}
+                payload = {"active": True, "rulesLoaded": True, "ruleZones": ["public"], "rules":
+                           fw._firewalld_zone_rules("public", fw._dbus_zone_lines("public", settings), "/nonexistent")}
+                # firewall-cmd prints a setting it does not know indented, inside the zone (an unindented line would
+                # belong to no zone and could never be the same entry as one of the zone "public").
+                permanent = "public\n  target: default\n  services: ssh\n  new-key: " + value + "\n"
+                fw._read_permanent(payload, {"firewall_cmd": "/usr/bin/firewall-cmd"},
+                                   lambda argv, **_: fw.CommandResult(0, permanent), "/nonexistent")
+                unknown = [r for r in payload["rules"] if r.get("unrecognized")]
+                self.assertEqual(len(unknown), 1)
+                self.assertTrue(unknown[0]["permanent"])
+                self.assertEqual([r for r in payload["permanentRules"] if not r["runtime"]], [])
+
     def test_entries_that_differ_past_the_cut_are_still_different(self):
         long = "a" * 3000
         runtime = "public (default)\n  target: default\n  services: {0}b {0}c\n  new-key: {0}b\n".format(long)
@@ -1619,7 +1636,7 @@ class FirewallParsingTests(unittest.TestCase):
     def test_an_unterminated_escape_string_marks_the_field_as_cut(self):
         status = fw.parse_ufw_status(UFW_VERBOSE_SAMPLE + (
             "22/tcp                     ALLOW IN    Anywhere                   # seen \x1b]0;lost\n"))
-        rule = [r for r in status["rules"] if r.get("comment") == "seen"][0]
+        rule = next(r for r in status["rules"] if r.get("comment") == "seen")
         self.assertTrue(rule["truncated"])
         self.assertFalse(rule["removable"])
         for raw in ("a\x1b]0;x", "a\x1bPdata", "a\x1b_app", "a\x1bXs", "a\x1b^p", "a\x90d", "a\x9d0;t"):
