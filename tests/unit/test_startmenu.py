@@ -1835,6 +1835,16 @@ ShellRoot {
         require(stillUnknown && stillUnknown.unknownState
             && panel.applicationsReason(stillUnknown) === "startmenu.apps_unknown",
             "The other apps must stay Unknown when the list failed, whatever the probe saw of the machine");
+        // The same when the machine was never created: nothing in place of the shortcut either, so the row
+        // does not wait for the list and offers creating it instead of saying Unknown.
+        // The guide has no step for a machine that does not exist, so only the row of Tools is checked.
+        panel.testMaintenance.data = Object.assign({}, data,
+            {native_installer: true, windows_vm_launcher_gone: "/tmp/gone.desktop"});
+        panel.setPage("tools");
+        const newRow = panel.menuEntries.find(entry => entry.id === "windows-vm");
+        require(newRow && !newRow.unknownState && newRow.detail !== I18n.t("startmenu.state_unknown")
+            && panel.applicationsReason(newRow) === "",
+            "A machine never created must not be Unknown when the list failed");
         panel.testMaintenance.data = withMachine;
         panel.setPage("first-steps");
         // Without /dev/kvm that is what the machine says, before the unknown state of the list.
