@@ -407,9 +407,9 @@ Item {
                 highlighted: choices.current === modelData.value
                 checkable: true
                 checked: highlighted
+                groupChoice: true
                 interactive: view.idle && !choices.locked
                 color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
-                opacity: interactive ? 1 : Theme.disabledControlOpacity
                 onClicked: if (interactive) choices.chosen(modelData.value)
             }
         }
@@ -454,10 +454,10 @@ Item {
                     highlighted: view.tab === modelData
                     checkable: true
                     checked: highlighted
+                    groupChoice: true
                     Accessible.role: Accessible.PageTab
                     // A decision or a running action keeps the page where it is.
                     interactive: view.idle
-                    opacity: interactive || highlighted ? 1 : Theme.disabledControlOpacity
                     onClicked: if (interactive) view.tab = modelData
                 }
             }
@@ -726,7 +726,6 @@ Item {
                     objectName: "selinuxCtxFileReview"
                     label: I18n.t("selinux.ctx_review")
                     interactive: view.idle && view.fileValid
-                    opacity: interactive ? 1 : Theme.disabledControlOpacity
                     onClicked: if (interactive) view.review(view.fileRequest)
                 }
             }
@@ -770,7 +769,6 @@ Item {
                     objectName: "selinuxCtxRemoveReview"
                     label: I18n.t("selinux.ctx_review")
                     interactive: view.idle && view.removeValid
-                    opacity: interactive ? 1 : Theme.disabledControlOpacity
                     onClicked: if (interactive) view.review(view.removeRequest)
                 }
             }
@@ -828,7 +826,6 @@ Item {
                     objectName: "selinuxCtxRelabelReview"
                     label: I18n.t("selinux.ctx_review")
                     interactive: view.idle && view.relabelValid
-                    opacity: interactive ? 1 : Theme.disabledControlOpacity
                     onClicked: if (interactive) view.review(view.relabelRequest)
                 }
             }
@@ -873,7 +870,6 @@ Item {
                     objectName: "selinuxCtxLabelCheck"
                     label: I18n.t("selinux.ctx_label_check")
                     interactive: view.readIdle && view.labelValid
-                    opacity: interactive ? 1 : Theme.disabledControlOpacity
                     onClicked: if (interactive) view.checkLabel()
                 }
 
@@ -948,7 +944,6 @@ Item {
                     objectName: "selinuxCtxFileRulesLoad"
                     label: I18n.t("selinux.ctx_rules_load")
                     interactive: view.readIdle
-                    opacity: interactive ? 1 : Theme.disabledControlOpacity
                     onClicked: if (interactive) view.loadFileRules()
                 }
 
@@ -1055,7 +1050,6 @@ Item {
                     objectName: "selinuxCtxPortsLoad"
                     label: I18n.t("selinux.ctx_ports_load")
                     interactive: view.idle
-                    opacity: interactive ? 1 : Theme.disabledControlOpacity
                     onClicked: if (interactive) view.loadPorts()
                 }
 
@@ -1138,7 +1132,6 @@ Item {
                             label: I18n.t("selinux.ctx_open_firewall", {port: ruleRow.modelData.port,
                                 protocol: ruleRow.modelData.protocol})
                             interactive: view.idle
-                            opacity: interactive ? 1 : Theme.disabledControlOpacity
                             onClicked: if (interactive) view.openInFirewall(ruleRow.modelData)
                         }
 
@@ -1151,7 +1144,6 @@ Item {
                             label: I18n.t("selinux.ctx_port_remove")
                             description: I18n.t("selinux.ctx_port_remove_named", {rule: ruleText.text})
                             interactive: view.idle
-                            opacity: interactive ? 1 : Theme.disabledControlOpacity
                             onClicked: if (interactive) view.removePort(ruleRow.modelData)
                         }
                     }
@@ -1193,7 +1185,6 @@ Item {
                     objectName: "selinuxCtxPolicyLoad"
                     label: I18n.t("selinux.ctx_policy_load")
                     interactive: view.idle
-                    opacity: interactive ? 1 : Theme.disabledControlOpacity
                     onClicked: if (interactive) view.loadPolicyPorts()
                 }
 
@@ -1329,7 +1320,6 @@ Item {
                     objectName: "selinuxCtxPortReview"
                     label: I18n.t("selinux.ctx_review")
                     interactive: view.idle && view.portValid
-                    opacity: interactive ? 1 : Theme.disabledControlOpacity
                     onClicked: if (interactive) view.review(view.portRequest)
                 }
             }

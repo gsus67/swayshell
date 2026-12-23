@@ -93,7 +93,6 @@ Column {
                 visible: !saved.connected
                 label: I18n.t("network.connect_profile")
                 interactive: wifi.canConnect
-                opacity: interactive ? 1 : Theme.disabledControlOpacity
                 onClicked: wifi.network.connectProfile(saved.modelData.uuid)
             }
         }
