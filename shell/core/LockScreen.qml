@@ -98,6 +98,7 @@ Scope {
         cooldownTimer.stop();
         authTimeout.stop();
         lockVerifyTimer.stop();
+        probeDeadline.stop();
         LockAuth.clear();
         stopAuthProcess();
     }
@@ -124,6 +125,9 @@ Scope {
     }
 
     function startNextHelperProbe(): void {
+        // Tras agotarse el plazo (expireProbes) el resultado ya está fijado.
+        if (helperChecked)
+            return;
         if (helperProbeIndex >= LockAuth.UNIX_CHKPWD_PATHS.length) {
             helperPath = "";
             helperChecked = true;
@@ -190,29 +194,53 @@ Scope {
             refocusRequested();
             return;
         }
-        if (!systemdRunChecked || !helperChecked) {
-            // Las herramientas de autenticación se comprueban solo al bloquear, no al arrancar.
+        if (lockStep() === "wait") {
+            // Las herramientas de autenticación se comprueban solo al bloquear la primera vez
+            // (nunca al arrancar). El plazo garantiza que el bloqueo nunca queda sin hacer.
             lockAfterProbe = true;
             probeAuthTools();
+            if (!probeDeadline.running)
+                probeDeadline.restart();
             return;
         }
         performLock();
     }
 
+    function lockStep(): string {
+        return LockAuth.lockStep(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath);
+    }
+
     function resumeLockAfterProbe(): void {
+        if (lockAfterProbe && lockStep() !== "wait")
+            performLock();
+    }
+
+    // Se agotó el plazo de la comprobación: lo que no respondió cuenta como ausente y se
+    // usa el bloqueo de reserva (swaylock) en vez de quedarse sin bloquear.
+    function expireProbes(): void {
         if (!lockAfterProbe)
             return;
-        if (!LockAuth.authToolsMissing(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath)
-                && !(systemdRunChecked && helperChecked))
-            return;
-        lockAfterProbe = false;
+        const settled = LockAuth.settleProbes(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath);
+        systemdRunProbe.starting = false;
+        helperProbe.starting = false;
+        systemdRunAvailable = settled.systemdRunAvailable;
+        systemdRunChecked = settled.systemdRunChecked;
+        helperPath = settled.helperPath;
+        helperChecked = settled.helperChecked;
+        if (systemdRunProbe.running)
+            systemdRunProbe.running = false;
+        if (helperProbe.running)
+            helperProbe.running = false;
         performLock();
     }
 
     function performLock(): void {
+        lockAfterProbe = false;
+        probeDeadline.stop();
         if (sessionLock.locked)
             return;
-        if (LockAuth.authToolsMissing(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath)) {
+        // Solo se abre la sesión nativa con las dos herramientas comprobadas y presentes.
+        if (lockStep() !== "lock") {
             errorKey = "lock.auth_unavailable";
             triggerFallbackLock();
             return;
@@ -279,9 +307,8 @@ Scope {
             clearInputsRequested();
             return;
         }
-        const effectiveHelper = helperPath || (!helperChecked ? LockAuth.UNIX_CHKPWD_PATHS[0] : "");
-        const runnerReady = systemdRunAvailable || !systemdRunChecked;
-        const command = runnerReady ? LockAuth.buildCommand(effectiveHelper, currentUsername) : null;
+        // La sesión solo se abre con las herramientas ya comprobadas (performLock): sin ellas no hay orden.
+        const command = systemdRunAvailable ? LockAuth.buildCommand(helperPath, currentUsername) : null;
         if (!command) {
             failAuthStart();
             return;
@@ -331,9 +358,17 @@ Scope {
     }
 
     Timer {
+        id: probeDeadline
+
+        interval: LockAuth.PROBE_TIMEOUT_MS
+        repeat: false
+        onTriggered: lockScreen.expireProbes()
+    }
+
+    Timer {
         id: lockVerifyTimer
 
-        interval: 500
+        interval: LockAuth.LOCK_VERIFY_MS
         repeat: false
         onTriggered: {
             if (!lockScreen.lockPending)

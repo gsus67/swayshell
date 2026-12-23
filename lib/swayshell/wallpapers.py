@@ -442,7 +442,15 @@ def ipc_is_locked():
     return result.returncode == 0 and result.stdout.strip().lower() == "true"
 
 
-def confirm_shell_locked(*, delay=0.15, attempts=4):
+# La ventana de confirmación debe superar lo que el shell puede tardar en bloquear la primera
+# vez: plazo de la comprobación de herramientas (PROBE_TIMEOUT_MS) más la espera al compositor
+# (LOCK_VERIFY_MS), ambos en shell/core/LockAuth.js. Si fuera menor, el shell y swaylock
+# bloquearían a la vez y el compositor rechazaría uno de ellos.
+LOCK_CONFIRM_DELAY = 0.15
+LOCK_CONFIRM_ATTEMPTS = 14
+
+
+def confirm_shell_locked(*, delay=LOCK_CONFIRM_DELAY, attempts=LOCK_CONFIRM_ATTEMPTS):
     for _ in range(attempts):
         if delay > 0:
             time.sleep(delay)

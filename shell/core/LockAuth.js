@@ -5,6 +5,10 @@ var UNIX_CHKPWD_PATHS = ["/usr/bin/unix_chkpwd", "/usr/sbin/unix_chkpwd"];
 var USERNAME_RE = /^[a-z_][a-z0-9_-]*\$?$/;
 var RETRY_DELAY_MS = 2000;
 var AUTH_TIMEOUT_MS = 10000;
+// Plazo máximo de la comprobación de herramientas al bloquear, y espera del compositor tras
+// abrir la sesión. `swayshellctl lock` espera más que la suma (lib/swayshell/wallpapers.py).
+var PROBE_TIMEOUT_MS = 1000;
+var LOCK_VERIFY_MS = 500;
 
 var _pending = "";
 var _sent = false;
@@ -26,6 +30,26 @@ function resolveUsername(probedUser, userEnv, lognameEnv) {
 function authToolsMissing(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath) {
     return (Boolean(systemdRunChecked) && !systemdRunAvailable)
         || (Boolean(helperChecked) && !validHelperPath(helperPath));
+}
+
+// Qué debe hacer el bloqueo según las comprobaciones hechas hasta ahora:
+// "fallback" si ya falta una herramienta (sin esperar a la otra), "lock" si las dos están
+// comprobadas y presentes, "wait" si aún falta alguna comprobación.
+function lockStep(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath) {
+    if (authToolsMissing(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath))
+        return "fallback";
+    return Boolean(systemdRunChecked) && Boolean(helperChecked) ? "lock" : "wait";
+}
+
+// Al agotarse el plazo, una herramienta sin resultado cuenta como ausente: nunca se abre la
+// sesión nativa sin haber comprobado que se podrá desbloquear.
+function settleProbes(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath) {
+    return {
+        systemdRunChecked: true,
+        systemdRunAvailable: Boolean(systemdRunChecked) && Boolean(systemdRunAvailable),
+        helperChecked: true,
+        helperPath: Boolean(helperChecked) && validHelperPath(helperPath) ? helperPath : ""
+    };
 }
 
 function validHelperPath(path) {

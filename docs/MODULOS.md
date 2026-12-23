@@ -816,7 +816,9 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
 - `power` ofrece Bloquear, que activa la pantalla de bloqueo nativa de swayshell
   (`LockScreen.qml` mediante `WlSessionLock` / `ext-session-lock`). El shell
   conserva `NoNewPrivileges=yes`; la contraseña se verifica en un ayudante aparte
-  (`unix_chkpwd` en `/usr/bin` o `/usr/sbin`) lanzado en una unidad transitoria
+  (`unix_chkpwd` en `/usr/bin` o `/usr/sbin`, que se busca la primera vez que se
+  bloquea, no al arrancar, con un plazo de 1 segundo: si falta o no responde se usa
+  `swaylock`) lanzado en una unidad transitoria
   del gestor de usuario con `systemd-run --user --pipe --quiet --collect --wait`,
   enviando la clave por `stdin` terminada en NUL (`\0`) y cerrando `stdin`
   (solo cuentas locales gestionadas por `pam_unix`), con pausa de 2 segundos tras

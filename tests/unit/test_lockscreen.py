@@ -332,8 +332,16 @@ class LockIntegrationTests(unittest.TestCase):
             self.assertEqual(data["current"]["desktop"]["color"], "#223344")
             self.assertEqual(data["current"]["lock"]["path"], "")
 
+    @staticmethod
+    def _qml_function(source, signature):
+        start = source.index(f"    function {signature}")
+        end = source.index("\n    }\n", start)
+        return source[start:end]
+
     def test_lock_screen_does_not_probe_auth_tools_at_startup(self):
-        # Regla 2 (#320): `/usr/bin/test -x` solo se ejecuta al bloquear, nunca al arrancar.
+        # Regla 2 (#320): `/usr/bin/test -x` no se ejecuta al arrancar el shell. Solo lo lanza
+        # lock() la primera vez que se bloquea (también el rescate de un bloqueo previo, que
+        # llama a lock() desde checkLockRecovery).
         source = (ROOT / "shell/core/LockScreen.qml").read_text(encoding="utf-8")
         completed = re.search(r"Component\.onCompleted:\s*\{(.*?)\n    \}", source, re.S)
         self.assertIsNotNone(completed)
@@ -342,13 +350,79 @@ class LockIntegrationTests(unittest.TestCase):
         # Fuera de su definición, solo lock() lanza la comprobación.
         callers = [m.start() for m in re.finditer(r"\bprobeAuthTools\(\)", source)]
         definition = source.index("function probeAuthTools()")
-        lock_body = source[source.index("    function lock(): void {"):source.index("    function resumeLockAfterProbe()")]
         outside = [pos for pos in callers if pos != definition + len("function ")]
         self.assertEqual(len(outside), 1)
+        lock_body = self._qml_function(source, "lock(): void")
         self.assertIn("probeAuthTools();", lock_body)
-        # Y el bloqueo espera al resultado antes de abrir la sesión.
-        self.assertIn("lockAfterProbe = true;", lock_body)
-        self.assertIn("resumeLockAfterProbe", source)
+        self.assertIn(outside[0], range(source.index(lock_body), source.index(lock_body) + len(lock_body)))
+
+    def test_lock_screen_first_lock_waits_but_is_bounded_and_never_left_unlocked(self):
+        # #320: esperar a la comprobación no puede dejar la sesión sin bloquear. Cada
+        # resultado reanuda el bloqueo y, si alguno no llega, un plazo cierra la espera.
+        source = (ROOT / "shell/core/LockScreen.qml").read_text(encoding="utf-8")
+        lock_body = self._qml_function(source, "lock(): void")
+        self.assertIn('lockStep() === "wait"', lock_body)
+        wait = lock_body[lock_body.index('lockStep() === "wait"'):]
+        self.assertLess(wait.index("lockAfterProbe = true;"), wait.index("probeAuthTools();"))
+        self.assertLess(wait.index("probeAuthTools();"), wait.index("probeDeadline.restart();"))
+        self.assertLess(wait.index("probeDeadline.restart();"), wait.index("return;"))
+        # Si ya consta que falta una herramienta no se espera a la otra: lock() sigue a performLock().
+        self.assertTrue(lock_body.rstrip().endswith("performLock();"))
+        # Plazo: el temporizador usa la constante y al vencer fija el resultado y bloquea.
+        deadline = re.search(r"id:\s*probeDeadline\b(.*?)\n    \}", source, re.S)
+        self.assertIsNotNone(deadline)
+        self.assertIn("interval: LockAuth.PROBE_TIMEOUT_MS", deadline.group(1))
+        self.assertIn("lockScreen.expireProbes()", deadline.group(1))
+        expire = self._qml_function(source, "expireProbes(): void")
+        self.assertIn("LockAuth.settleProbes(", expire)
+        for assigned in ("systemdRunChecked", "systemdRunAvailable", "helperChecked", "helperPath"):
+            self.assertRegex(expire, rf"\b{assigned} = settled\.{assigned};")
+        self.assertTrue(expire.rstrip().endswith("performLock();"))
+        # Todo punto que da por comprobada una herramienta reanuda el bloqueo.
+        for match in re.finditer(r"\b(?:systemdRunChecked|helperChecked) = true;", source):
+            self.assertIn("resumeLockAfterProbe();", source[match.end():match.end() + 80], match.group(0))
+        resume = self._qml_function(source, "resumeLockAfterProbe(): void")
+        self.assertIn('lockStep() !== "wait"', resume)
+        # La cadena de comprobación del ayudante no sigue tras fijarse el resultado por plazo.
+        nxt = self._qml_function(source, "startNextHelperProbe(): void")
+        self.assertLess(nxt.index("if (helperChecked)"), nxt.index("helperProbeIndex >="))
+        # El plazo y la espera al compositor salen de las mismas constantes que usa `swayshellctl`.
+        self.assertIn("interval: LockAuth.LOCK_VERIFY_MS", source)
+
+    def test_lock_screen_perform_lock_fails_closed_before_opening_the_session(self):
+        source = (ROOT / "shell/core/LockScreen.qml").read_text(encoding="utf-8")
+        perform = self._qml_function(source, "performLock(): void")
+        # Sale de la espera y, si no hay herramientas comprobadas y presentes, usa swaylock.
+        self.assertLess(perform.index("lockAfterProbe = false;"), perform.index("sessionLock.locked = true;"))
+        self.assertLess(perform.index("probeDeadline.stop();"), perform.index("sessionLock.locked = true;"))
+        guard = re.search(r'if \(lockStep\(\) !== "lock"\) \{(.*?)\n        \}', perform, re.S)
+        self.assertIsNotNone(guard)
+        self.assertIn("triggerFallbackLock();", guard.group(1))
+        self.assertIn("return;", guard.group(1))
+        self.assertLess(guard.start(), perform.index("sessionLock.locked = true;"))
+        # El bloqueo nativo es la única vía que abre la sesión y solo se alcanza desde aquí.
+        self.assertEqual(source.count("sessionLock.locked = true;"), 1)
+        # authenticate() ya no improvisa herramientas sin comprobar: nunca se llega a él sin ellas.
+        authenticate = self._qml_function(source, "authenticate(secret: string): void")
+        self.assertNotIn("Checked", authenticate)
+        self.assertIn("systemdRunAvailable ? LockAuth.buildCommand(helperPath, currentUsername) : null", authenticate)
+        self.assertNotIn("UNIX_CHKPWD_PATHS", authenticate)
+
+    def test_lock_confirmation_window_outlasts_probe_deadline_and_compositor_wait(self):
+        # La confirmación de `swayshellctl lock` debe esperar más que el peor primer bloqueo
+        # del shell; si no, swaylock y el bloqueo nativo se lanzarían a la vez.
+        auth = (ROOT / "shell/core/LockAuth.js").read_text(encoding="utf-8")
+        probe = int(re.search(r"PROBE_TIMEOUT_MS = (\d+);", auth).group(1))
+        verify = int(re.search(r"LOCK_VERIFY_MS = (\d+);", auth).group(1))
+        with patch("swayshell.wallpapers.time.sleep") as sleep, \
+                patch("swayshell.wallpapers.ipc_is_locked", return_value=False):
+            self.assertFalse(bg.confirm_shell_locked())
+        waited_ms = sum(call.args[0] for call in sleep.call_args_list) * 1000
+        self.assertGreater(waited_ms, probe + verify)
+        with patch("swayshell.wallpapers.time.sleep"), \
+                patch("swayshell.wallpapers.ipc_is_locked", side_effect=[False] * 9 + [True]) as check:
+            self.assertTrue(bg.confirm_shell_locked())
+        self.assertEqual(check.call_count, 10)
 
     def test_lock_i18n_and_security_invariants(self):
         es = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
@@ -391,10 +465,14 @@ class LockIntegrationTests(unittest.TestCase):
             r"LockAuth\.resolveUsername\(\s*probedUsername,\s*Quickshell\.env\(\"USER\"\)",
         )
         self.assertIn("if (!probedUsername && !userProbe.running)", lock_screen)
-        self.assertIn("LockAuth.authToolsMissing", lock_screen)
+        # La decisión sobre las herramientas vive en LockAuth.lockStep (que usa authToolsMissing)
+        # y performLock() la consulta antes de abrir la sesión nativa.
+        self.assertIn("return LockAuth.lockStep(", self._qml_function(lock_screen, "lockStep(): string"))
+        self.assertRegex(lock_auth, r"function lockStep\([^)]*\)\s*\{\s*if \(authToolsMissing\(")
+        perform_lock = self._qml_function(lock_screen, "performLock(): void")
         self.assertLess(
-            lock_screen.index("LockAuth.authToolsMissing("),
-            lock_screen.index("sessionLock.locked = true;"),
+            perform_lock.index('lockStep() !== "lock"'),
+            perform_lock.index("sessionLock.locked = true;"),
         )
         self.assertIn("LockAuth.buildCommand", lock_screen)
         self.assertIn("LockAuth.takePayload", lock_screen)
@@ -698,6 +776,27 @@ ShellRoot {
                 "        if (!check(LockAuth.authToolsMissing(true, true, true, '/tmp/unix_chkpwd'), 'invalid unix_chkpwd path must block WlSessionLock')) return;\n"
                 "        if (!check(LockAuth.authToolsMissing(false, false, true, ''), 'checked missing helper blocks even if runner probe pending')) return;\n"
                 "        if (!check(LockAuth.authToolsMissing(true, false, false, ''), 'checked missing runner blocks even if helper probe pending')) return;\n"
+                "        const good = '/usr/bin/unix_chkpwd';\n"
+                "        if (!check(LockAuth.lockStep(false, false, false, '') === 'wait', 'nothing probed yet must wait')) return;\n"
+                "        if (!check(LockAuth.lockStep(true, true, false, '') === 'wait', 'pending helper probe must wait')) return;\n"
+                "        if (!check(LockAuth.lockStep(false, false, true, good) === 'wait', 'pending runner probe must wait')) return;\n"
+                "        if (!check(LockAuth.lockStep(true, false, false, '') === 'fallback', 'known missing runner falls back without waiting for the helper probe')) return;\n"
+                "        if (!check(LockAuth.lockStep(false, false, true, '') === 'fallback', 'known missing helper falls back without waiting for the runner probe')) return;\n"
+                "        if (!check(LockAuth.lockStep(true, true, true, '/tmp/unix_chkpwd') === 'fallback', 'invalid helper path falls back')) return;\n"
+                "        if (!check(LockAuth.lockStep(true, true, true, good) === 'lock', 'both tools present may open the native lock')) return;\n"
+                "        const lateRunner = LockAuth.settleProbes(false, false, true, good);\n"
+                "        if (!check(lateRunner.systemdRunChecked && !lateRunner.systemdRunAvailable && lateRunner.helperPath === good, 'unanswered runner probe becomes unavailable')) return;\n"
+                "        if (!check(LockAuth.lockStep(lateRunner.systemdRunChecked, lateRunner.systemdRunAvailable, lateRunner.helperChecked, lateRunner.helperPath) === 'fallback', 'deadline with a silent runner probe falls back')) return;\n"
+                "        const lateHelper = LockAuth.settleProbes(true, true, false, '');\n"
+                "        if (!check(lateHelper.helperChecked && lateHelper.helperPath === '' && lateHelper.systemdRunAvailable, 'unanswered helper probe becomes unavailable')) return;\n"
+                "        if (!check(LockAuth.lockStep(lateHelper.systemdRunChecked, lateHelper.systemdRunAvailable, lateHelper.helperChecked, lateHelper.helperPath) === 'fallback', 'deadline with a silent helper probe falls back')) return;\n"
+                "        const lateBoth = LockAuth.settleProbes(false, false, false, '');\n"
+                "        if (!check(LockAuth.lockStep(lateBoth.systemdRunChecked, lateBoth.systemdRunAvailable, lateBoth.helperChecked, lateBoth.helperPath) === 'fallback', 'deadline with no probe answered falls back')) return;\n"
+                "        const answered = LockAuth.settleProbes(true, true, true, good);\n"
+                "        if (!check(LockAuth.lockStep(answered.systemdRunChecked, answered.systemdRunAvailable, answered.helperChecked, answered.helperPath) === 'lock', 'the deadline never discards a probe that already answered')) return;\n"
+                "        const forged = LockAuth.settleProbes(true, true, true, '/tmp/unix_chkpwd');\n"
+                "        if (!check(forged.helperPath === '' && LockAuth.lockStep(forged.systemdRunChecked, forged.systemdRunAvailable, forged.helperChecked, forged.helperPath) === 'fallback', 'settling never keeps an unapproved helper path')) return;\n"
+                "        if (!check(LockAuth.PROBE_TIMEOUT_MS > 0 && LockAuth.PROBE_TIMEOUT_MS <= 2000 && LockAuth.LOCK_VERIFY_MS > 0, 'probe deadline must be short and bounded')) return;\n"
                 "        LockAuth.begin('secret-once');\n"
                 "        const once = LockAuth.takePayload();\n"
                 "        if (!check(once === 'secret-once\\0' && once.length === 12 && once.charCodeAt(11) === 0, 'payload must end with NUL')) return;\n"

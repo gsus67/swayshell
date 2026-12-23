@@ -216,11 +216,17 @@ la pantalla activa. El shell conserva `NoNewPrivileges=yes`; la clave se verific
 en un ayudante aparte de una unidad transitoria del gestor de usuario
 (`systemd-run --user --pipe --quiet --collect --wait -- <unix_chkpwd> <usuario> nullok`,
 buscando `unix_chkpwd` en `/usr/bin` y `/usr/sbin`); este diseño cubre solo cuentas
-locales (`pam_unix`). `IpcHandler` expone `lock()` e `isLocked()` (activo solo
-cuando el compositor confirma el bloqueo) en el destino `swayshell`. Cuando se
-usa el backend nativo, los puntos de entrada comprueban `isLocked()` tras un
-breve retardo y recurren a `swaylock` cuando el
-shell no está disponible o Sway rechaza `WlSessionLock`. Si el shell cae o se
+locales (`pam_unix`). Esa búsqueda (`/usr/bin/test -x`) no se hace al arrancar el
+shell, sino la primera vez que se bloquea la pantalla (también al recuperar un
+bloqueo previo tras reiniciar el shell): el bloqueo espera el resultado, con un plazo
+de 1 segundo (`PROBE_TIMEOUT_MS` en `LockAuth.js`). Si ya consta que falta una
+herramienta no espera a la otra, y si alguna no responde a tiempo cuenta como ausente:
+en ambos casos recurre a `swaylock` y nunca deja la sesión sin bloquear. `IpcHandler`
+expone `lock()` e `isLocked()` (activo solo cuando el compositor confirma el bloqueo)
+en el destino `swayshell`. Cuando se usa el backend nativo, los puntos de entrada
+comprueban `isLocked()` durante unos 2 segundos (más que el plazo anterior sumado a la
+espera al compositor, para que `swaylock` y el bloqueo nativo no compitan) y recurren a
+`swaylock` cuando el shell no está disponible o Sway rechaza `WlSessionLock`. Si el shell cae o se
 reinicia con la sesión bloqueada, un marcador privado en `$XDG_RUNTIME_DIR`
 asociado a la sesión activa de Sway permite al nuevo shell detectar el bloqueo y
 volver a mostrarlo automáticamente (y, si el servicio está detenido, puede

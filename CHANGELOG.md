@@ -9,11 +9,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **La pantalla de bloqueo ya no ejecuta `/usr/bin/test -x` al arrancar (#320).** Al iniciar
-  la sesión, el bloqueo comprobaba por su cuenta si existían `systemd-run` y `unix_chkpwd`.
-  Ahora esa comprobación se hace solo la primera vez que se bloquea la pantalla: el bloqueo
-  espera ese resultado y, si falta alguna herramienta, usa el
-  bloqueo de reserva como antes.
+- **La pantalla de bloqueo ya no ejecuta `/usr/bin/test -x` al arrancar el shell (#320).**
+  Al iniciar la sesión, el bloqueo comprobaba por su cuenta si existían `systemd-run` y
+  `unix_chkpwd`. Ahora esa comprobación se hace solo la primera vez que se bloquea la
+  pantalla (o al recuperar un bloqueo previo tras reiniciar el shell). El bloqueo espera ese
+  resultado con un plazo de 1 segundo: si falta una herramienta (sin esperar a la otra) o
+  alguna no responde a tiempo, usa el bloqueo de reserva (`swaylock`), así que la sesión
+  nunca queda sin bloquear. `swayshellctl lock` espera ahora unos 2 segundos a que el
+  shell confirme el bloqueo (antes 0,6), para que `swaylock` y el bloqueo nativo no se
+  lancen a la vez durante ese primer bloqueo.
 - **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si
   faltaba la primera vez, abría por su cuenta una terminal para instalarlo (en Fedora, desde
   un repositorio de terceros). Ahora solo se ofrece cuando lo pides: desde el instalador
