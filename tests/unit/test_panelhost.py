@@ -16,21 +16,76 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import run_in_group
 
 
-def outside_strings(text):
-    """(index, character, depth) of each character outside a string, with the bracket depth it sits at."""
-    depth, quote, escaped = 0, "", False
-    for index, char in enumerate(text):
-        if quote:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == quote:
-                quote = ""
+REGEX_AFTER_WORDS = frozenset((
+    "return", "typeof", "case", "in", "of", "new", "delete", "void", "throw", "else", "do", "instanceof", "yield", "await",
+))
+REGEX_AFTER_CHARS = frozenset("(,=:[!&|?{};+-*%<>~^")
+
+
+def is_word_char(char):
+    return char.isalnum() or char in "_$"
+
+
+def regex_end(text, start):
+    """Index just past the regular expression literal that starts at `start` (a `/`), or 0 if there is none on this line."""
+    index, in_class = start + 1, False
+    while index < len(text):
+        char = text[index]
+        if char == "\n":
+            return 0
+        if char == "\\":
+            index += 2
             continue
+        if char == "[":
+            in_class = True
+        elif char == "]":
+            in_class = False
+        elif char == "/" and not in_class:
+            return index + 1
+        index += 1
+    return 0
+
+
+def lex(text):
+    """(index, kind) of each character of a JavaScript/QML text; kind is `code`, `string`, `comment` or `regex`.
+
+    A `/` opens a regular expression literal (and not a division) when the token before it cannot end an operand:
+    no token, an operator or opening bracket, or a keyword such as `return`. A quote or a `/*` inside a literal is
+    then neither a string nor a comment, and a `/` inside a `[...]` class does not close it."""
+    index, last = 0, ""
+    while index < len(text):
+        char, pair = text[index], text[index:index + 2]
         if char in "\"'`":
-            quote = char
+            end = index + 1
+            while end < len(text) and text[end] != char:
+                end += 2 if text[end] == "\\" else 1
+            end, kind, last = min(end + 1, len(text)), "string", '"'
+        elif pair in ("//", "/*"):
+            end = text.find("\n" if pair == "//" else "*/", index)
+            end, kind = len(text) if end < 0 else end + (0 if pair == "//" else 2), "comment"
+        elif char == "/" and (not last or last in REGEX_AFTER_CHARS or last in REGEX_AFTER_WORDS) and regex_end(text, index):
+            end, kind, last = regex_end(text, index), "regex", "0"
+        else:
+            if char.isspace():
+                pass
+            elif is_word_char(char):
+                joined = last and is_word_char(last[-1]) and is_word_char(text[index - 1])
+                last = last + char if joined else char
+            else:
+                last = char * 2 if char in "+-" and last == char else char
+            end, kind = index + 1, "code"
+        for position in range(index, end):
+            yield position, kind
+        index = end
+
+
+def outside_strings(text):
+    """(index, character, depth) of each character outside a string, comment or regular expression, with the bracket depth it sits at."""
+    depth = 0
+    for index, kind in lex(text):
+        if kind != "code":
             continue
+        char = text[index]
         if char in ")]}":
             depth -= 1
         yield index, char, depth
@@ -51,27 +106,10 @@ def split_outside(text, separator):
 
 def blank_comments(text):
     """The text with the `//` and `/* */` comments replaced by spaces (newlines kept, so the lines do not move)."""
-    out, index, quote, escaped = [], 0, "", False
-    while index < len(text):
-        char, pair = text[index], text[index:index + 2]
-        if quote:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == quote:
-                quote = ""
-        elif char in "\"'`":
-            quote = char
-        elif pair in ("//", "/*"):
-            end = text.find("\n" if pair == "//" else "*/", index)
-            end = len(text) if end < 0 else end + (0 if pair == "//" else 2)
-            out.append("".join("\n" if c == "\n" else " " for c in text[index:end]))
-            index = end
-            continue
-        out.append(char)
-        index += 1
-    return "".join(out)
+    return "".join(
+        ("\n" if char == "\n" else " ") if kind == "comment" else char
+        for (_, kind), char in zip(lex(text), text)
+    )
 
 
 def parameter_lists(text):
@@ -679,6 +717,38 @@ ShellRoot {
             (1, "x: int = 1"), (2, 'y: string = ")"'), (4, "y: bool = false"), (5, "z: real = 0.5"),
             (7, "y: int = 2"), (11, 'b: string = ""'), (13, "b: int = 1"), (19, "x: int = 1"),
         ])
+
+    def test_the_scanner_reads_regular_expression_literals_as_neither_strings_nor_comments(self):
+        # A quote or a `/*` inside a regex literal must not open a string or a comment (which would hide or
+        # invent the signatures after it), while a `/` that divides must not open a regex.
+        text = (
+            "function a(x = /'/, y: int = 1) {}\n"
+            "function b(x = /\\/\\*/, y: int = 2) {}\n"
+            "function c(x = /[/\"]/g, y: int = 3) {}\n"
+            "function d(x = \"s\".replace(/\"/g, ''), y: int = 4) {}\n"
+            "function e(x = 8 / 2, y = 4 / 2, z: int = 5) {}\n"
+            "function f(x = (1) / 2, y = a[0] / 2, z: int = 6) { return /'/.test(x) }\n"
+            "function g(x = /a/ /* y: int = 7 */, y: int = 8) {} // /'/\n"
+            "function h(x = 1, y = count++ / 2, z: int = 9) {}\n"
+            "function i(x = 1 / 2 // c'\n, y: int = 10) {}\n"
+        )
+        self.assertEqual([parameter for _, parameter in annotated_defaults(text)], [
+            "y: int = 1", "y: int = 2", "y: int = 3", "y: int = 4", "z: int = 5", "z: int = 6", "y: int = 8",
+            "z: int = 9", "y: int = 10",
+        ])
+        self.assertEqual([line for line, _ in annotated_defaults(text)], [1, 2, 3, 4, 5, 6, 7, 8, 9])
+
+    def test_the_scanner_blanks_comments_but_not_regular_expressions(self):
+        self.assertEqual(
+            blank_comments("a = /'/ // it's\nb = /\\/\\*/ /* c */ + 1\n"),
+            "a = /'/ " + " " * len("// it's") + "\nb = /\\/\\*/ " + " " * len("/* c */") + " + 1\n",
+        )
+        self.assertEqual(
+            blank_comments("x / 2 // c\ny = a / b / c"),
+            "x / 2 " + " " * len("// c") + "\ny = a / b / c",
+        )
+        self.assertEqual(split_outside("/,/, a, /[,]/, 2", ","), ["/,/", " a", " /[,]/", " 2"])
+        self.assertEqual([char for _, char, _ in outside_strings("a = /[(]/ b")], ["a", " ", "=", " ", " ", "b"])
 
     def test_panel_host_renders_panel_as_item_inside_backdrop_without_popup_window(self):
         source = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
