@@ -9,10 +9,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
-ROOT =Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell import selinux as se
@@ -563,6 +563,25 @@ class ParserTests(unittest.TestCase):
         repeated = ("SELinux is preventing /usr/bin/x from read access on the file /srv/a.\n"
                     f"*****  Plugin p (50.0 confidence) suggests   {STARS}\n" + "# restorecon /srv/w\n" * 5)
         self.assertEqual(sa.parse_sealert_output(repeated)["alerts"][0]["suggestions"], ["# restorecon /srv/w"])
+
+    def test_a_cut_output_drops_only_the_open_alert_and_is_truncated(self):
+        one = ("SELinux is preventing /usr/bin/x from read access on the file /srv/a.\n\n"
+               "Additional Information:\nAlert Count   3\n\n")
+        whole = sa.parse_sealert_output(one * 3)
+        self.assertEqual((whole["total"], whole["truncated"]), (3, False))
+        cut = sa.parse_sealert_output(one * 3, cut=True)
+        self.assertEqual((cut["ok"], cut["total"], cut["truncated"], cut["messageKey"]), (True, 2, True, sa.MORE_ALERTS))
+        self.assertEqual([alert["id"] for alert in cut["alerts"]], [0, 1])
+        self.assertEqual(cut["alerts"][1]["count"], 3)
+        # A last header that cannot be read opens no alert: the one before it was complete.
+        broken = sa.parse_sealert_output(one * 2 + "SELinux is preventing /usr/bin/x\n", cut=True)
+        self.assertEqual((broken["total"], broken["truncated"]), (2, True))
+        # With no complete alert left, or nothing readable, the answer is the too-large error.
+        for text in (one, one[:20], "x" * 50):
+            with self.subTest(text=text[:10]):
+                lone = sa.parse_sealert_output(text, cut=True)
+                self.assertEqual((lone["ok"], lone["messageKey"], lone["alerts"]), (False, sa.INPUT_TOO_LARGE, []))
+        self.assertEqual(sa.parse_sealert_output("", cut=True)["messageKey"], sa.INPUT_TOO_LARGE)
 
     def test_the_two_hundred_and_first_alert_truncates(self):
         one = "SELinux is preventing /usr/bin/x from read access on the file /srv/a.\n\n"

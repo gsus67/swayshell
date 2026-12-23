@@ -19,7 +19,7 @@ QS = shutil.which("quickshell")
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
-CLI =runpy.run_path(str(ROOT / "bin/swayshellctl"))
+CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
 from tests.unit.probe_process import run_in_group
 
 

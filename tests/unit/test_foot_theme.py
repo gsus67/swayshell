@@ -10,10 +10,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
-ROOT =Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
 from swayshell.foot_theme import apply_foot_theme, foot_colors, ink, stub_ini, theme_ini, write_new
 from swayshell.i18n import t

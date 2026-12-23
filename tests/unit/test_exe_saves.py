@@ -9,10 +9,11 @@ from unittest.mock import patch
 import zipfile
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shell/modules/startmenu"))
+sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
 import exe_saves as saves
 from local_files import absolute_directory
 

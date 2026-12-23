@@ -12,10 +12,10 @@ import unittest
 from unittest import mock
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
-ROOT =Path(__file__).resolve().parents[2]
 HELPER = ROOT / "shell/core/bluetooth_helper.py"
 TARGET = "AA:BB:CC:11:22:33"
 HCI0, HCI1 = "/org/bluez/hci0", "/org/bluez/hci1"

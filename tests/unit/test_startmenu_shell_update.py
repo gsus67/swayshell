@@ -17,8 +17,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "lib"))
+sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from swayshell import shell_update, units
 from swayshell.config import ConfigError
@@ -41,7 +42,7 @@ class ShellUpdateTests(unittest.TestCase):
         initial_cli.parent.mkdir()
         initial_cli.write_text("#!/usr/bin/python3\n")
         initial_cli.chmod(0o700)
-        source = Path(__file__).resolve().parents[2]
+        source = ROOT
         shutil.copytree(source / "lib", self.upstream / "lib", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(source / "config", self.upstream / "config")
         shutil.copytree(source / "themes", self.upstream / "themes")
@@ -767,7 +768,7 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(subprocess.run(  # noqa: S603 - absolute Git on the fixture clone
             ["/usr/bin/git", "-C", str(destination), "symbolic-ref", "-q", "HEAD"],
             capture_output=True, check=False, timeout=60).returncode, 1, "a clone at a tag starts detached")
-        text = (Path(__file__).resolve().parents[2] / "scripts/install.sh").read_text(encoding="utf-8")
+        text = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
         functions = [re.search(rf"^{name}\(\) \{{.*?^\}}", text, re.MULTILINE | re.DOTALL)
                      for name in ("release_git", "adopt_release_clone")]
         self.assertTrue(all(functions), "release_git/adopt_release_clone not found in scripts/install.sh")
@@ -838,13 +839,13 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(self.git(self.clone, "log", "-1", "--format=%s"), "HEAD moved")
 
     def test_shell_update_rejects_a_value(self):
-        maintenance = Path(__file__).resolve().parents[2] / "shell/modules/startmenu/maintenance.py"
+        maintenance = ROOT / "shell/modules/startmenu/maintenance.py"
         with patch.object(shell_update, "update") as update:
             self.assertEqual(runpy.run_path(str(maintenance))["execute"]("shell-update", "x"), 2)
             update.assert_not_called()
 
     def run_menu_update(self, answer, missing_binary, ensure_component):
-        maintenance = Path(__file__).resolve().parents[2] / "shell/modules/startmenu/maintenance.py"
+        maintenance = ROOT / "shell/modules/startmenu/maintenance.py"
         execute = runpy.run_path(str(maintenance))["execute"]
         with patch.dict(execute.__globals__, {
             "installed_checkout": lambda: self.clone,
@@ -1356,7 +1357,7 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertIn("No valid last working version", output.getvalue())
 
     def test_menu_explicit_development_and_rollback_actions(self):
-        maintenance = Path(__file__).resolve().parents[2] / "shell/modules/startmenu/maintenance.py"
+        maintenance = ROOT / "shell/modules/startmenu/maintenance.py"
         execute = runpy.run_path(str(maintenance))["execute"]
         with patch.object(shell_update, "update", return_value=0) as update:
             self.assertEqual(execute("shell-update-main", ""), 0)
@@ -1417,7 +1418,7 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), current)
 
     def test_public_cli_parses_and_dispatches_update_and_rollback(self):
-        cli = runpy.run_path(str(Path(__file__).resolve().parents[2] / "bin/swayshellctl"))
+        cli = runpy.run_path(str(ROOT / "bin/swayshellctl"))
         for flags, channel, rollback in ((["--channel", "main"], "main", False),
                                           (["--rollback"], None, True), ([], None, False)):
             with self.subTest(flags=flags), patch("sys.argv", ["swayshellctl", "update", "--yes", *flags]):

@@ -1216,7 +1216,7 @@ ShellRoot {
     // NetworkManager goes away during a join: the form leaves with the list and the reason stays in view,
     // although any other error of an unavailable network keeps quiet.
     function checkJoinNoticeWithoutWifi() {
-        const joinNotice = find(panel.item, "quickJoinError");
+        const networkNotice = find(panel.item, "quickNetworkError");
         const notice = find(panel.item, "quickMessage");
         for (const [key, ok] of [["network.nmcli_unavailable", false], ["network.nmcli_unavailable", true],
                 ["network.output_limit", false]]) {
@@ -1227,17 +1227,17 @@ ShellRoot {
             network.errorKey = "";
             network.error = "gone";
             network.errorKey = key;
-            require(!joinNotice.visible && notice.message === "", "aviso sin red ni alta: " + joinNotice.text);
+            require(!networkNotice.visible && notice.message === "", "aviso sin red ni alta: " + networkNotice.text);
             network.joinFinished("Hotel", ok, key);
-            require(!field.visible && joinNotice.visible && joinNotice.text === "gone" && notice.message === "",
-                "el fallo del alta se pierde sin Wi-Fi: " + joinNotice.text + " / " + notice.message);
+            require(!field.visible && networkNotice.visible && networkNotice.text === "gone" && notice.message === "",
+                "el fallo del alta se pierde sin Wi-Fi: " + networkNotice.text + " / " + notice.message);
             root.hasNetwork = true;
-            require(joinNotice.visible && joinNotice.text === "gone" && notice.message === "",
-                "aviso del alta al volver la red: " + joinNotice.text + " / " + notice.message);
+            require(networkNotice.visible && networkNotice.text === "gone" && notice.message === "",
+                "aviso del alta al volver la red: " + networkNotice.text + " / " + notice.message);
         }
         network.error = "";
         network.errorKey = "";
-        require(!joinNotice.visible, "el aviso no se retira con el error");
+        require(!networkNotice.visible, "el aviso no se retira con el error");
     }
     // A new network asks for its password under the list; Escape gives the keyboard back to its row.
     function checkJoinForm(row) {
@@ -1256,12 +1256,18 @@ ShellRoot {
         require(notice.message === "", "error duplicado: " + notice.message);
         keys.keyClick(Qt.Key_Escape);
         require(!field.visible && row.activeFocus && calls.length === before, "Escape no vuelve a la fila");
-        const joinNotice = find(panel.item, "quickJoinError");
-        require(joinNotice.visible && joinNotice.text === "x" && notice.message === "",
-            "el error de la unión se pierde sin formulario: " + joinNotice.text + " / " + notice.message);
-        network.errorKey = "network.other";
-        require(!joinNotice.visible && notice.message === I18n.t("quicksettings.wifi_error"),
-            "otro error sin aviso genérico: " + notice.message);
+        const networkNotice = find(panel.item, "quickNetworkError");
+        require(networkNotice.visible && networkNotice.text === "x" && notice.message === "",
+            "el error de la unión se pierde sin formulario: " + networkNotice.text + " / " + notice.message);
+        // Any other warning is told as it is: nothing says that a Wi-Fi change failed when there was none,
+        // as after a status or radio reply that could not be read.
+        for (const key of ["network.read_failed", "network.timeout", "network.action_failed"]) {
+            network.errorKey = "";
+            network.error = I18n.t(key);
+            network.errorKey = key;
+            require(networkNotice.visible && networkNotice.text === I18n.t(key) && notice.message === "",
+                "aviso de " + key + ": " + networkNotice.text + " / " + notice.message);
+        }
         network.error = "";
         network.errorKey = "";
         // Connected but not saved: the form stays with what it has to say and nothing left to send.
@@ -1275,10 +1281,10 @@ ShellRoot {
         const close = find(panel.item, "wifiJoinCancel");
         require(status.visible && status.text === network.error && !field.visible && close.activeFocus
             && !find(panel.item, "wifiJoinConnect").visible, "aviso de perfil temporal: " + status.text);
-        require(notice.message === "" && !joinNotice.visible, "aviso duplicado: " + notice.message);
+        require(notice.message === "" && !networkNotice.visible, "aviso duplicado: " + notice.message);
         keys.keyClick(Qt.Key_Return);
         require(!status.visible && row.activeFocus, "Cerrar no vuelve a la fila");
-        require(joinNotice.text === network.error && notice.message === "", "el aviso se pierde al cerrar");
+        require(networkNotice.text === network.error && notice.message === "", "el aviso se pierde al cerrar");
         network.error = "";
         network.errorKey = "";
         row.connect();

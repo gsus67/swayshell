@@ -11,10 +11,10 @@ import unittest
 from unittest.mock import patch
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
-ROOT =Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("startmenu_cleanup", ROOT / "shell/modules/startmenu/cleanup.py")
 cleanup = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = cleanup

@@ -4,10 +4,11 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
-WORKFLOWS =Path(__file__).resolve().parents[2] / ".github" / "workflows"
+WORKFLOWS = ROOT / ".github" / "workflows"
 
 # Verificaciones de seguridad y trabajos obligatorios adicionales.
 FAST = {"security.yml": ["gitleaks", "ruff-s", "shellcheck", "forbidden-words"]}

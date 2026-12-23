@@ -20,13 +20,13 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 from tests.unit.profile_env import isolate_profile
 
 # isort: split
 from tests.unit.probe_process import end_group, group_running, reap
 
-ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "shell/modules/startmenu"
 ARCH_SIGNATURES = (
     "SigLevel = PackageRequired\nSigLevel = PackageTrustedOnly\n"

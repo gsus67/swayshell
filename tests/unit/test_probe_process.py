@@ -10,12 +10,11 @@ import threading
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import (STOP_SIGNALS, end_group, group_running, lock_within, popen_in_group,
                                       read_line, read_until_closed, reap, run_in_group)
-
-ROOT = Path(__file__).resolve().parents[2]
 
 # Keeps creating files in the given directory, for longer than any leader below stays;
 # bounded so a failing test cannot leave it forever.

@@ -153,7 +153,7 @@ class I18nTests(unittest.TestCase):
             source = path.read_text()
             used.update(re.findall(r'I18n\.t\("([^"]+)"', source))
             for line in source.splitlines():
-                if re.search(r'(?:messageKey|errorKey|statusKey)\s*[:=]', line):
+                if re.search(r'(?:messageKey|errorKey|statusKey)\s*[:=]|(?:set\w*Error|replace\w*Warning)\(', line):
                     used.update(re.findall(r'"([a-z_]+\.[a-z_.]+)"', line))
             if path.name == "NetworkService.qml":
                 used.update(re.findall(r'\babort\("([^"]+)"', source))

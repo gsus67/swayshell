@@ -96,6 +96,18 @@ def open_up_inside(home, path):
             pass
 
 
+def remove_tree(home, failures):
+    """Delete `home`, adding to `failures` a `(path, error)` for each thing that could not be deleted.
+
+    `shutil.rmtree(onexc=)` exists from Python 3.12; the minimum documented is 3.11, whose `onerror=` hands
+    over the exception inside an `exc_info` tuple (and is deprecated from 3.12, hence the two branches).
+    """
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(home, onexc=lambda _function, path, error: failures.append((path, error)))
+    else:
+        shutil.rmtree(home, onerror=lambda _function, path, info: failures.append((path, info[1])))
+
+
 def remove_profile(home):
     """Delete a throwaway profile; what cannot be deleted is reported on stderr, never hidden.
 
@@ -108,7 +120,7 @@ def remove_profile(home):
     previous = None
     for _pass in range(256):
         failures = []
-        shutil.rmtree(home, onexc=lambda _function, path, error, found=failures: found.append((path, error)))
+        remove_tree(home, failures)
         failures = [(path, error) for path, error in failures if not isinstance(error, FileNotFoundError)]
         # rmtree reports the path as str for the folder it was given and as Path-like elsewhere: compare as text.
         paths = sorted(os.fspath(path) for path, _error in failures)

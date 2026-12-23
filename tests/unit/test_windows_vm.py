@@ -10,10 +10,10 @@ import threading
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
-ROOT =Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
 import maintenance
@@ -618,6 +618,35 @@ class RemoveTests(FlowCase):
                 patch("sys.stdout", new_callable=io.StringIO) as output:
             result = windows_vm.repair(ensure=lambda: 0, language="es", runner=self.podman)
         return result, output.getvalue()
+
+    def test_the_launcher_entry_follows_the_shortcut_not_the_kept_state(self):
+        entry = {"id": "swayshell-windows-vm.desktop", "path": str(self.desktop)}
+        self.assertEqual(windows_vm.launcher_entry(), entry)
+        self.assertEqual(self.remove("s", "n")[0], 0)
+        # The installation stays recorded as complete, but there is nothing to open.
+        self.assertIs(windows_vm.read_state().get("complete"), True)
+        self.assertIsNone(windows_vm.launcher_entry())
+        self.desktop.write_bytes(b"[Desktop Entry]\nName=Other\n")
+        self.assertIsNone(windows_vm.launcher_entry())
+
+    def test_only_an_empty_place_counts_as_a_deleted_shortcut(self):
+        gone = str(self.desktop.parent.resolve() / self.desktop.name)
+        self.assertEqual(windows_vm.launcher_gone(), "")
+        self.desktop.unlink()
+        self.assertEqual(windows_vm.launcher_gone(), gone)
+        # Somebody else's file or link under that name is theirs, not a deleted shortcut.
+        self.desktop.write_bytes(b"[Desktop Entry]\nName=Other\n")
+        self.assertEqual(windows_vm.launcher_gone(), "")
+        self.desktop.unlink()
+        self.desktop.symlink_to(self.desktop.parent / "nothing")
+        self.assertEqual(windows_vm.launcher_gone(), "")
+        self.desktop.unlink()
+        # apps.py reports resolved paths, so a linked data folder must not hide the match.
+        data = self.desktop.parent.parent
+        linked = data.with_name(data.name + "-linked")
+        linked.symlink_to(data)
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(linked)}):
+            self.assertEqual(windows_vm.launcher_gone(), gone)
 
     def test_cancelling_removes_nothing(self):
         self.assertIsNone(self.remove("n")[0])

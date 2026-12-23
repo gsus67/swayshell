@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from unittest.mock import patch
 
@@ -322,6 +323,30 @@ class ProfileIsolationTests(unittest.TestCase):
         (home / "file").write_text("x", encoding="utf-8")
         with patch("os.unlink", side_effect=PermissionError("denied")), \
                 contextlib.redirect_stderr(io.StringIO()) as report:
+            remove_profile(home)
+        self.assertIn(str(home / "file"), report.getvalue())
+        self.assertIn("denied", report.getvalue())
+
+    def test_the_profile_is_removed_and_reported_on_python_3_11_too(self):
+        # shutil.rmtree(onexc=) exists from 3.12 and the documented minimum is 3.11, which has onerror= only.
+        home = Path(tempfile.mkdtemp(prefix=PROFILE_PREFIX))
+        self.addCleanup(shutil.rmtree, home, True)
+        locked = home / "locked"
+        locked.mkdir()
+        (locked / "file").write_text("x", encoding="utf-8")
+        locked.chmod(0o500)
+        with patch("tests.unit.profile_env.sys.version_info", (3, 11, 0)), warnings.catch_warnings(), \
+                contextlib.redirect_stderr(io.StringIO()) as report:
+            warnings.simplefilter("ignore", DeprecationWarning)
+            remove_profile(home)
+        self.assertEqual(report.getvalue(), "")
+        self.assertFalse(home.exists())
+        home.mkdir()
+        (home / "file").write_text("x", encoding="utf-8")
+        with patch("tests.unit.profile_env.sys.version_info", (3, 11, 0)), warnings.catch_warnings(), \
+                patch("os.unlink", side_effect=PermissionError("denied")), \
+                contextlib.redirect_stderr(io.StringIO()) as report:
+            warnings.simplefilter("ignore", DeprecationWarning)
             remove_profile(home)
         self.assertIn(str(home / "file"), report.getvalue())
         self.assertIn("denied", report.getvalue())

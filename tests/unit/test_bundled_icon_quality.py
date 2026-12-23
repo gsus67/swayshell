@@ -12,10 +12,10 @@ from unittest.mock import patch
 from xml.etree import ElementTree
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
-ROOT =Path(__file__).resolve().parents[2]
 MODULE = ROOT / "shell/modules/startmenu"
 BUNDLE = ROOT / "shell/icons/web"
 SHAPES = {"path", "rect", "circle", "ellipse", "polygon", "polyline", "line"}

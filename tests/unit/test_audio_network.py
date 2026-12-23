@@ -1,16 +1,17 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
-ROOT =Path(__file__).resolve().parents[2]
 NODE = shutil.which("node")
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
@@ -1567,6 +1568,13 @@ class ModuleContractTests(unittest.TestCase):
                     self.assertIn([name], runtime["layout"]["right"])
                     self.assertTrue(runtime["modules"][name]["panel"].endswith("/Panel.qml"))
 
+    def test_the_documented_nmcli_locale_is_the_one_the_service_sets(self):
+        source = (ROOT / "shell/core/NetworkService.qml").read_text()
+        locale = re.search(r'environment: \(\{LC_ALL: "([^"]+)"', source).group(1)
+        docs = (ROOT / "docs/MODULOS.md").read_text()
+        section = docs[docs.index("`network` requiere `/usr/bin/nmcli`"):]
+        self.assertEqual(re.search(r"`LC_ALL=([^`]+)`", section).group(1), locale)
+
 
 @unittest.skipUnless(NODE, "node requerido para ejercitar el runner de nmcli sin Quickshell")
 class NetworkRunnerTests(unittest.TestCase):
@@ -1601,7 +1609,7 @@ class NetworkRunnerTests(unittest.TestCase):
                     deadline: {running: false, restart() {this.running = true}, stop() {this.running = false}},
                     signals, result: null,
                     joining: null, wifiProfiles: [], joinEvents: [], detached: [], profileSsids: {},
-                    joinLeftover: '', I18n: {t: key => key}, wiredUuid: '',
+                    joinLeftover: '', joinFailureKey: '', actionFailureKey: '', I18n: {t: key => key}, wiredUuid: '',
                 };
                 state.joinFinished = (ssid, ok, key) => state.joinEvents.push([ssid, ok, key]);
                 state.Quickshell = {execDetached: command => state.detached.push(command)};
@@ -1614,6 +1622,15 @@ class NetworkRunnerTests(unittest.TestCase):
                 }.bind(state);
                 const context = vm.createContext(state);
                 vm.runInContext(methods, context);
+                // As in QML: the handler of the source runs when errorKey really changes.
+                const errorHandler = source.match(/^    onErrorKeyChanged: (.*)$/m)[1];
+                let errorKey = state.errorKey;
+                Object.defineProperty(state, 'errorKey', {get: () => errorKey, set: value => {
+                    if (value === errorKey)
+                        return;
+                    errorKey = value;
+                    vm.runInContext(errorHandler, context);
+                }});
                 const enabledHandler = source.match(/^    onModuleEnabledChanged: \{([\s\S]*?)^    \}/m)[1];
                 state.setEnabled = value => {
                     state.moduleEnabled = value;
@@ -1657,6 +1674,365 @@ class NetworkRunnerTests(unittest.TestCase):
         ], "pending": {"busy": True, "deadline": True}, "available": True, "busy": False, "signal": 80,
             "address": ["192.0.2.10/24"], "deadline": False})
 
+    # Replies that take a full refresh up to each of its reads.
+    READ_STEPS = {
+        "status": [],
+        "radio": ["connected\n"],
+        "devices": ["connected\n", "enabled\n"],
+        "profiles": ["connected\n", "enabled\n", "wlan0:wifi:connected:cafe\n"],
+        "ssids": ["connected\n", "enabled\n", "wlan0:wifi:connected:cafe\n",
+                  "cafe:aabbccdd-1111-2222-3333-444444444444:802-11-wireless\n"],
+        "active": ["connected\n", "enabled\n", "wlan0:wifi:connected:cafe\n", ""],
+        "networks": ["connected\n", "enabled\n", "wlan0:wifi:connected:cafe\n", "", ""],
+        "details": ["connected\n", "enabled\n", "wlan0:wifi:connected:cafe\n", "", "", ""],
+    }
+
+    def failed_read(self, kind, code):
+        replies = json.dumps(self.READ_STEPS[kind])
+        return self.scenario(f"""
+            refresh(false);
+            for (const data of {replies}) reply(0, data);
+            const step = task;
+            reply({code}, '');
+            result = {{step, errorKey, available, statusKey}};
+        """)
+
+    def test_a_single_failed_read_is_not_reported_as_a_missing_nmcli(self):
+        for kind in ("status", "radio", "devices", "profiles", "active", "networks"):
+            # Generic error, nmcli's own wait expiring and a crash.
+            for code in (1, 3, -1):
+                with self.subTest(kind=kind, code=code):
+                    result = self.failed_read(kind, code)
+                    self.assertEqual(result["step"], kind)
+                    self.assertEqual(result["errorKey"], "network.read_failed")
+                    self.assertEqual(result["available"], kind != "status")
+                    self.assertNotEqual(result["statusKey"], "network.unavailable")
+
+    def test_a_read_without_nmcli_or_networkmanager_reports_them_as_unavailable(self):
+        for kind in self.READ_STEPS:
+            for code in (8, 127):
+                with self.subTest(kind=kind, code=code):
+                    self.assertEqual(self.failed_read(kind, code), {
+                        "step": kind, "errorKey": "network.nmcli_unavailable",
+                        "available": False, "statusKey": "network.unavailable"})
+
+    def test_a_failed_status_read_keeps_what_was_already_known(self):
+        for end, error_key in [("reply(1, '');", "network.read_failed"),
+                               ("reply(0, '');", "network.read_failed"),
+                               ("reply(0, 'two:fields\\n');", "network.read_failed"),
+                               ("abort('network.timeout'); reply(-1, '');", "network.timeout"),
+                               ("abort('network.output_limit'); reply(-1, '');", "network.output_limit")]:
+            with self.subTest(error_key):
+                self.assertEqual(self.scenario("""
+                    available = true; wifiEnabled = true; statusKey = 'common.connected';
+                    devices = [{type: 'wifi'}]; networks = [{ssid: 'old'}];
+                    refresh(false);
+                """ + end + """
+                    result = {errorKey, available, wifiEnabled, statusKey, devices, networks, busy};
+                """), {"errorKey": error_key, "available": True, "wifiEnabled": True,
+                       "statusKey": "common.connected", "devices": [{"type": "wifi"}],
+                       "networks": [{"ssid": "old"}], "busy": False})
+
+    def test_a_failed_first_read_leaves_the_status_unknown_instead_of_checking(self):
+        for end in ("reply(1, '');", "reply(0, '');"):
+            with self.subTest(end):
+                self.assertEqual(self.scenario("""
+                    statusKey = 'network.checking_manager';
+                    refresh(false);
+                """ + end + """
+                    result = {errorKey, available, statusKey};
+                """), {"errorKey": "network.read_failed", "available": False,
+                       "statusKey": "common.unknown"})
+
+    def test_a_failed_read_after_an_absence_leaves_the_status_unknown(self):
+        for code in (8, 127):
+            with self.subTest(code=code):
+                self.assertEqual(self.scenario(f"""
+                    refresh(false); reply({code}, '');
+                    const absent = statusKey;
+                    refresh(false); reply(1, '');
+                    result = {{absent, errorKey, available, statusKey}};
+                """), {"absent": "network.unavailable", "errorKey": "network.read_failed",
+                       "available": False, "statusKey": "common.unknown"})
+
+    def test_an_unreadable_radio_reply_does_not_switch_wifi_off(self):
+        for data in ("", "\\n", "garbage\\n"):
+            with self.subTest(data=data):
+                self.assertEqual(self.scenario(f"""
+                    available = true; wifiEnabled = true; networks = [{{ssid: 'old'}}];
+                    refresh(false); reply(0, 'connected\\n'); reply(0, '{data}');
+                    result = {{errorKey, available, wifiEnabled, networks, busy}};
+                """), {"errorKey": "network.read_failed", "available": True, "wifiEnabled": True,
+                       "networks": [{"ssid": "old"}], "busy": False})
+
+    def test_an_action_without_networkmanager_reports_it_as_unavailable(self):
+        for code in (8, 127):
+            with self.subTest(code=code):
+                self.assertEqual(self.scenario(f"""
+                    available = true;
+                    setWifi(false); reply({code}, '');
+                    result = {{errorKey, available, statusKey}};
+                """), {"errorKey": "network.nmcli_unavailable", "available": False,
+                       "statusKey": "network.unavailable"})
+
+    # A radio read that fails leaves NetworkManager available with a read warning on screen.
+    PREVIOUS_READ_FAILURE = (
+        "const uuid = 'aabbccdd-1111-2222-3333-444444444444';"
+        " refresh(false); reply(0, 'connected\\n'); reply(1, '');"
+        " wifiEnabled = true; profiles = [{name: 'cafe', uuid}];"
+        " wifiName = 'wlan0'; activeHotspot = {uuid}; hotspotShareable = true;"
+        " var hotspotActive = false; qrProcess.running = false; var copyProcess = {running: false};")
+    # The actions that drop the previous warning as they start, and what each one needs.
+    ACTIONS = {
+        "setWifi": "setWifi(false);",
+        "connectProfile": "connectProfile(uuid);",
+        "startHotspot": "activeHotspot = null; startHotspot('cafe', 'password123');",
+        "stopHotspot": "hotspotActive = true; stopHotspot();",
+        "showQr": "showQr();",
+        "copyPassword": "copyPassword();",
+    }
+
+    def test_an_action_replaces_a_previous_read_failure_with_its_own_outcome(self):
+        for name, action in self.ACTIONS.items():
+            for code, error_key, available in [(8, "network.nmcli_unavailable", False),
+                                               (127, "network.nmcli_unavailable", False),
+                                               (1, "network.action_failed", True)]:
+                with self.subTest(action=name, code=code):
+                    self.assertEqual(self.scenario(self.PREVIOUS_READ_FAILURE + f"""
+                        const before = errorKey;
+                        {action}
+                        const started = busy, during = errorKey;
+                        reply({code}, '');
+                        result = {{before, started, during, errorKey, available}};
+                    """), {"before": "network.read_failed", "started": True, "during": "",
+                           # Sharing changes neither a profile nor Wi-Fi: its warning does not say so.
+                           "errorKey": "network.hotspot_share_failed"
+                           if code == 1 and name in ("showQr", "copyPassword") else error_key,
+                           "available": available})
+
+    def test_a_refused_action_keeps_the_previous_warning(self):
+        for name, action in [("unknown profile", "connectProfile('--ask');"),
+                             ("no password", "startHotspot('cafe', '');"),
+                             ("no hotspot", "hotspotActive = false; stopHotspot();"),
+                             ("nothing to share", "hotspotShareable = false; showQr(); copyPassword();")]:
+            with self.subTest(name):
+                self.assertEqual(self.scenario(self.PREVIOUS_READ_FAILURE + action + """
+                    result = {errorKey, busy};
+                """), {"errorKey": "network.read_failed", "busy": False})
+
+    def test_an_ipv4_read_replaces_a_previous_read_failure(self):
+        for replies, error_key in [("reply(8, '');", "network.nmcli_unavailable"),
+                                   ("reply(127, '');", "network.nmcli_unavailable"),
+                                   ("reply(1, ''); reply(1, '');", "network.ipv4_read_failed"),
+                                   ("reply(1, ''); reply(8, '');", "network.nmcli_unavailable"),
+                                   ("profiles = []; reply(1, '');", "network.ipv4_read_failed"),
+                                   ("abort('network.timeout'); reply(-1, '');", "network.timeout")]:
+            with self.subTest(replies):
+                self.assertEqual(self.scenario(self.PREVIOUS_READ_FAILURE + """
+                    readIpv4(uuid);
+                    const started = busy;
+                """ + replies + """
+                    result = {started, errorKey, busy};
+                """), {"started": True, "errorKey": error_key, "busy": False})
+
+    def test_an_ipv4_read_without_networkmanager_reports_it_unless_a_reapply_failed(self):
+        for code in (8, 127):
+            for previous, error_key in [("", "network.nmcli_unavailable"),
+                                        ("network.action_failed", "network.nmcli_unavailable"),
+                                        ("network.ipv4_reapply_failed", "network.ipv4_reapply_failed")]:
+                with self.subTest(code=code, previous=previous):
+                    self.assertEqual(self.scenario(f"""
+                        available = true;
+                        const uuid = 'aabbccdd-1111-2222-3333-444444444444';
+                        profiles = [{{name: 'cafe', uuid}}];
+                        errorKey = '{previous}';
+                        readIpv4(uuid);
+                        reply({code}, '');
+                        result = {{errorKey, available}};
+                    """), {"errorKey": error_key, "available": False})
+
+    def test_absence_replaces_an_earlier_deadline_or_size_warning(self):
+        # The SSID read runs out, the refresh goes on and a later read finds nothing to talk to.
+        replies = json.dumps(self.READ_STEPS["ssids"])
+        for key in ("network.timeout", "network.output_limit"):
+            for step, before in (("active", ""), ("networks", "reply(0, '');")):
+                for code in (8, 127):
+                    with self.subTest(key=key, step=step, code=code):
+                        self.assertEqual(self.scenario(f"""
+                            refresh(false);
+                            for (const data of {replies}) reply(0, data);
+                            abort('{key}'); reply(-1, '');
+                            const before = errorKey;
+                            {before}
+                            const step = task;
+                            reply({code}, '');
+                            result = {{before, step, errorKey, available, statusKey}};
+                        """), {"before": key, "step": step, "errorKey": "network.nmcli_unavailable",
+                               "available": False, "statusKey": "network.unavailable"})
+
+    def test_absence_after_a_failed_action_replaces_its_warning(self):
+        for code in (8, 127):
+            with self.subTest(code=code):
+                self.assertEqual(self.scenario(f"""
+                    available = true;
+                    profiles = [{{name: 'cafe', uuid: 'aabbccdd-1111-2222-3333-444444444444'}}];
+                    applyGlobalDns('dhcp', '');
+                    reply(0, ''); reply(1, '');
+                    const before = errorKey, step = task;
+                    reply({code}, '');
+                    result = {{before, step, errorKey, available}};
+                """), {"before": "network.action_failed", "step": "status",
+                       "errorKey": "network.nmcli_unavailable", "available": False})
+
+    def test_the_refresh_after_a_failed_reapply_keeps_that_warning(self):
+        uuid = "aabbccdd-1111-2222-3333-444444444444"
+        active = f"{uuid}:wlan0:/org/freedesktop/NetworkManager/ActiveConnection/3"
+        for end in ("abort('network.timeout'); reply(-1, '');",
+                    "abort('network.output_limit'); reply(-1, '');",
+                    "reply(8, '');", "reply(127, '');", "reply(1, '');"):
+            with self.subTest(end):
+                self.assertEqual(self.scenario(f"""
+                    available = true; profiles = [{{name: 'cafe', uuid: '{uuid}'}}];
+                    applyIpv4('{uuid}', {{addressEdited: true, method: 'auto'}});
+                    reply(0, '{active}\\n'); reply(0, ''); reply(0, '{active}\\n');
+                    reply(1, ''); reply(0, '{active}\\n'); reply(1, '');
+                    const step = task;
+                    {end}
+                    result = {{step, errorKey, busy}};
+                """), {"step": "status", "errorKey": "network.ipv4_reapply_failed", "busy": False})
+
+    def test_a_failed_ipv4_read_is_not_hidden_by_an_earlier_read_warning(self):
+        # A whole refresh whose SSID read ran out leaves that warning on screen.
+        replies = json.dumps(self.READ_STEPS["ssids"])
+        uuid = "aabbccdd-1111-2222-3333-444444444444"
+        for key in ("network.timeout", "network.output_limit"):
+            for failure in ("reply(1, ''); reply(1, '');", "profiles = []; reply(1, '');"):
+                with self.subTest(key=key, failure=failure):
+                    self.assertEqual(self.scenario(f"""
+                        refresh(false);
+                        for (const data of {replies}) reply(0, data);
+                        abort('{key}'); reply(-1, '');
+                        reply(0, ''); reply(0, ''); reply(0, '');
+                        const before = errorKey, idle = !busy;
+                        readIpv4('{uuid}');
+                        {failure}
+                        result = {{before, idle, errorKey, busy}};
+                    """), {"before": key, "idle": True, "errorKey": "network.ipv4_read_failed",
+                           "busy": False})
+
+    FAILED_READS = {
+        "exit status": "reply(1, ''); reply(1, '');",
+        "deadline": "abort('network.timeout'); reply(-1, '');",
+        "output limit": "abort('network.output_limit'); reply(-1, '');",
+    }
+    WIFI_PROFILE = (
+        "available = true; wifiEnabled = true; wifiName = 'wlan0'; var hotspotActive = false;"
+        " const uuid = 'aabbccdd-1111-2222-3333-444444444444';"
+        " profiles = [{name: 'cafe', uuid}];"
+        r" const active = uuid + ':wlan0:/org/freedesktop/NetworkManager/ActiveConnection/3\n';")
+    APPLY_IPV4 = "applyIpv4(uuid, {addressEdited: true, method: 'auto'}); reply(0, active);"
+    # What a failed action leaves on screen once nothing else is running.
+    FAILED_ACTIONS = [
+        ("action", "setWifi(false); reply(1, '');", "network.action_failed"),
+        ("action deadline", "setWifi(false); abort('network.timeout'); reply(-1, '');", "network.timeout"),
+        ("action output limit", "setWifi(false); abort('network.output_limit'); reply(-1, '');",
+         "network.output_limit"),
+        ("hotspot without identifier", "startHotspot('cafe', 'password123'); reply(0, '');",
+         "network.action_failed"),
+        ("ipv4 not saved", APPLY_IPV4 + " reply(1, '');", "network.ipv4_save_failed"),
+        ("ipv4 not applied", APPLY_IPV4 + " reply(0, ''); reply(0, active); reply(1, ''); reply(0, active);"
+         " reply(1, ''); abort('network.timeout'); reply(-1, '');", "network.ipv4_reapply_failed"),
+    ]
+
+    def test_a_later_failed_ipv4_read_keeps_the_warning_of_a_failed_action(self):
+        for name, action, key in self.FAILED_ACTIONS:
+            for failure, replies in self.FAILED_READS.items():
+                with self.subTest(action=name, failure=failure):
+                    self.assertEqual(self.scenario(self.WIFI_PROFILE + action + """
+                        const before = errorKey, idle = !busy;
+                        readIpv4(uuid);
+                        const reading = task;
+                    """ + replies + """
+                        result = {before, idle, reading, errorKey, busy};
+                    """), {"before": key, "idle": True, "reading": "ipv4Read", "errorKey": key,
+                           "busy": False})
+
+    # A global DNS change that fails is followed by a refresh that keeps its warning.
+    FAILED_GLOBAL_DNS = [
+        ("refused", "applyGlobalDns('dhcp', ''); reply(0, ''); reply(1, '');", "network.action_failed"),
+        ("deadline", "applyGlobalDns('dhcp', ''); reply(0, ''); abort('network.timeout'); reply(-1, '');",
+         "network.timeout"),
+        ("output limit", "applyGlobalDns('dhcp', ''); reply(0, '');"
+         " abort('network.output_limit'); reply(-1, '');", "network.output_limit"),
+    ]
+
+    def test_a_refresh_that_runs_out_keeps_the_warning_of_a_failed_action(self):
+        for name, action, key in self.FAILED_GLOBAL_DNS:
+            for limit in ("network.timeout", "network.output_limit"):
+                with self.subTest(action=name, limit=limit):
+                    self.assertEqual(self.scenario(self.WIFI_PROFILE + action + f"""
+                        const step = task;
+                        abort('{limit}'); reply(-1, '');
+                        result = {{step, errorKey, busy}};
+                    """), {"step": "status", "errorKey": key, "busy": False})
+
+    def test_the_warning_of_a_failed_action_outlives_the_refresh_that_follows_it(self):
+        # The refresh completes; the SSID read runs out on the way and IPv4 is read afterwards.
+        refresh = (r"reply(0, 'connected\n'); reply(0, 'enabled\n'); reply(0, '');"
+                   r" reply(0, 'cafe:' + uuid + ':802-11-wireless\n');"
+                   " abort('network.timeout'); reply(-1, ''); reply(0, '');")
+        for name, action, key in self.FAILED_GLOBAL_DNS:
+            for failure, replies in self.FAILED_READS.items():
+                with self.subTest(action=name, failure=failure):
+                    self.assertEqual(self.scenario(self.WIFI_PROFILE + action + refresh + """
+                        const idle = !busy;
+                        readIpv4(uuid);
+                        const reading = task;
+                    """ + replies + """
+                        result = {idle, reading, errorKey, busy};
+                    """), {"idle": True, "reading": "ipv4Read", "errorKey": key, "busy": False})
+
+    def test_a_hotspot_cleanup_that_runs_out_keeps_why_the_hotspot_failed(self):
+        add = (r"""startHotspot('cafe', 'password123');"""
+               r""" reply(0, "Connection 'swayshell-hotspot' (" + uuid + ") successfully added.\n");""")
+        for failure, key in [("reply(4, '');", "network.action_failed"),
+                             ("abort('network.timeout'); reply(-1, '');", "network.timeout"),
+                             ("abort('network.output_limit'); reply(-1, '');", "network.output_limit")]:
+            for limit in ("network.timeout", "network.output_limit"):
+                with self.subTest(failure=failure, limit=limit):
+                    self.assertEqual(self.scenario(self.WIFI_PROFILE + add + failure + f"""
+                        const step = task;
+                        abort('{limit}'); reply(-1, '');
+                        const after = errorKey, idle = !busy;
+                        readIpv4(uuid); reply(1, ''); reply(1, '');
+                        result = {{step, after, idle, errorKey, busy}};
+                    """), {"step": "hotspotCleanup", "after": key, "idle": True, "errorKey": key,
+                           "busy": False})
+
+    def test_absence_replaces_an_action_warning_that_a_failed_read_had_kept(self):
+        for code in (8, 127):
+            for name, action, key in self.FAILED_GLOBAL_DNS:
+                with self.subTest(code=code, action=name):
+                    self.assertEqual(self.scenario(self.WIFI_PROFILE + action + f"""
+                        abort('network.timeout'); reply(-1, '');
+                        const before = errorKey;
+                        readIpv4(uuid); reply({code}, '');
+                        result = {{before, errorKey, available}};
+                    """), {"before": key, "errorKey": "network.nmcli_unavailable", "available": False})
+
+    def test_a_new_refresh_or_action_ends_the_protection_of_an_action_warning(self):
+        for name, restart in [("refresh", "refresh(false);"),
+                              ("action", "setWifi(true); reply(0, '');")]:
+            for limit in ("network.timeout", "network.output_limit"):
+                with self.subTest(name, limit=limit):
+                    self.assertEqual(self.scenario(self.WIFI_PROFILE + f"""
+                        setWifi(false); reply(1, '');
+                        {restart}
+                        const cleared = errorKey;
+                        abort('{limit}'); reply(-1, '');
+                        result = {{cleared, errorKey}};
+                    """), {"cleared": "", "errorKey": limit})
+
     def test_busy_process_rejects_parallel_actions(self):
         self.assertEqual(self.scenario("""
             available = true;
@@ -1682,8 +2058,7 @@ class NetworkRunnerTests(unittest.TestCase):
 
     def test_disable_and_unavailable_clear_radio_status_and_snapshots(self):
         for end, status_key in [("setEnabled(false);", "network.disabled"),
-                                ("refresh(false); reply(8, '');", "network.unavailable"),
-                                ("refresh(false); reply(0, '');", "network.unavailable")]:
+                                ("refresh(false); reply(8, '');", "network.unavailable")]:
             with self.subTest(end=end):
                 result = self.scenario("""
                     available = true; wifiEnabled = true; statusKey = 'common.connected';
@@ -1872,13 +2247,20 @@ class NetworkRunnerTests(unittest.TestCase):
                     self.assertEqual(fallback["task"], "status")
                     self.assertEqual(fallback["errorKey"], "network.ipv4_reapply_failed")
 
-        failed = self.scenario(setup + f"""
-            applyIpv4('{uuid}', {cfg});
-            reply(0, '{uuid}\\n');
-            reply(8, '');
-            result = {{task, errorKey, busy}};
-        """)
-        self.assertEqual(failed, {"task": "", "errorKey": "network.ipv4_save_failed", "busy": False})
+        # Nothing saved yet: while reading the active link, or while saving.
+        for before in ("", f"reply(0, '{uuid}\\n');"):
+            for code, error_key, available in [(8, "network.nmcli_unavailable", False),
+                                               (127, "network.nmcli_unavailable", False),
+                                               (1, "network.ipv4_save_failed", True)]:
+                with self.subTest(before=before, code=code):
+                    failed = self.scenario(setup + f"""
+                        applyIpv4('{uuid}', {cfg});
+                        {before}
+                        reply({code}, '');
+                        result = {{task, errorKey, busy, available}};
+                    """)
+                    self.assertEqual(failed, {"task": "", "errorKey": error_key, "busy": False,
+                                              "available": available})
 
         for failure, expected in [
             ("reply(8, '');", {"errorKey": "network.ipv4_reapply_failed", "busy": False, "task": "", "available": False}),
@@ -2022,6 +2404,71 @@ class NetworkRunnerTests(unittest.TestCase):
                 """)
                 self.assertEqual(result, {"last": last, "joining": None,
                                           "joinEvents": [["Cafe", ok, key]], "errorKey": key})
+
+    # Joins that end with something to say, and what they say.
+    JOIN_WARNINGS = {
+        "network.join_wrong_password": "reply(0, added); reply(4, ''); reply(0, '');",
+        "network.join_cleanup_failed": "reply(0, added); reply(4, ''); reply(1, '');",
+        "network.join_autoconnect_failed": "reply(0, added); reply(0, ''); reply(1, '');",
+        # This one is also a key that a later read is otherwise allowed to replace.
+        "network.output_limit": "abort('network.output_limit'); reply(-1, ''); reply(0, '');",
+    }
+    # How a later nmcli run can end badly.
+    BAD_ENDS = ("reply(8, '');", "reply(127, '');", "reply(1, '');",
+                "abort('network.timeout'); reply(-1, '');", "abort('network.output_limit'); reply(-1, '');")
+
+    def join_then(self, key, script):
+        return self.scenario(self.JOIN_SETUP + f"""
+            joinNetwork('Cafe', 'WPA2', 'sample input');
+            {self.JOIN_WARNINGS[key]}
+            {script}
+            result = {{errorKey, joinFailureKey, available,
+                      leftover: errorKey === 'network.join_cleanup_failed' ? joinLeftover : ''}};
+        """)
+
+    def test_the_refresh_after_a_join_keeps_what_the_join_had_to_say(self):
+        for key in self.JOIN_WARNINGS:
+            leftover = self.JOIN_NAME if key == "network.join_cleanup_failed" else ""
+            for end in self.BAD_ENDS:
+                # The first read of the refresh, and one after the status was read.
+                for before in ("", "reply(0, 'connected\\n');"):
+                    with self.subTest(key=key, end=end, before=before):
+                        absent = end.startswith(("reply(8", "reply(127"))
+                        self.assertEqual(self.join_then(key, before + end), {
+                            "errorKey": key, "joinFailureKey": key,
+                            "available": not absent, "leftover": leftover})
+
+    # The rest of the refresh that follows a join, with one saved profile.
+    AFTER_JOIN_REFRESH = (
+        "for (const data of ['connected\\n', 'enabled\\n', '', `Office:${uuid}:802-11-wireless\\n`,"
+        " '', '']) reply(0, data);")
+
+    def test_an_ipv4_read_keeps_what_the_join_had_to_say(self):
+        for key in self.JOIN_WARNINGS:
+            for failure in ("reply(8, '');", "reply(127, '');", "reply(1, ''); reply(1, '');",
+                            "abort('network.timeout'); reply(-1, '');"):
+                with self.subTest(key=key, failure=failure):
+                    result = self.join_then(key, self.AFTER_JOIN_REFRESH + "readIpv4(uuid);" + failure)
+                    self.assertEqual((result["errorKey"], result["joinFailureKey"]), (key, key))
+
+    def test_a_join_cleanup_that_runs_out_but_finds_nothing_keeps_the_reason(self):
+        for reason in ("network.timeout", "network.output_limit"):
+            with self.subTest(reason):
+                self.assertEqual(self.scenario(self.JOIN_SETUP + f"""
+                    joinNetwork('Cafe', 'WPA2', 'sample input');
+                    reply(0, added); reply(4, '');
+                    abort('{reason}'); reply(10, '');
+                    result = {{errorKey, joinFailureKey, joinEvents}};
+                """), {"errorKey": "network.join_wrong_password",
+                       "joinFailureKey": "network.join_wrong_password",
+                       "joinEvents": [["Cafe", False, "network.join_wrong_password"]]})
+
+    def test_the_next_refresh_and_an_action_forget_what_the_join_had_to_say(self):
+        for next_step in ("refresh(false);", "setWifi(false);"):
+            with self.subTest(next_step):
+                result = self.join_then("network.join_wrong_password",
+                                        "reply(0, 'connected\\n'); reply(1, '');" + next_step + "reply(8, '');")
+                self.assertEqual((result["errorKey"], result["joinFailureKey"]), ("network.nmcli_unavailable", ""))
 
     def test_client_profiles_skip_an_inactive_join_leftover(self):
         result = self.scenario(f"""
@@ -2282,7 +2729,7 @@ class NetworkRunnerTests(unittest.TestCase):
         """)
         self.assertEqual(failed, {
             "task": "",
-            "errorKey": "network.action_failed",
+            "errorKey": "network.nmcli_unavailable",
             "busy": False,
             "pendingGlobalDns": None,
             "globalDnsAppliedEvents": [],
