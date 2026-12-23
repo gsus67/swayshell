@@ -1067,6 +1067,29 @@ ShellRoot {
         require(!panel.visibleEntries.some(entry => entry.app === "tools:windows_vm"
                 && panel.applicationsReason(entry) === "startmenu.apps_unknown"),
             "Without /dev/kvm the machine rows of search must not warn about the list");
+        // The same while apps.py has not answered yet: the reason of /dev/kvm, never "Loading applications".
+        panel.apps.loaded = false;
+        panel.apps.loading = true;
+        panel.apps.failed = false;
+        const waitingVm = panel.visibleEntries.find(entry => entry.id === "windows-vm");
+        require(waitingVm && panel.reasonText(waitingVm) === I18n.t("startmenu.windows_vm_kvm")
+            && panel.unavailableReason(waitingVm) === "startmenu.windows_vm_kvm"
+            && panel.applicationsReason(waitingVm) === "",
+            "Search must give the reason of /dev/kvm for the machine while the list is loading");
+        panel.setPage("tools");
+        for (const id of ["windows-vm", "repair-windows-vm"]) {
+            const toolsVm = panel.menuEntries.find(entry => entry.id === id);
+            require(toolsVm && panel.unavailableReason(toolsVm) === "startmenu.windows_vm_kvm",
+                "Tools must give the reason of /dev/kvm while the list is loading: " + id);
+        }
+        panel.setPage("first-steps");
+        const waitingStep = panel.menuEntries.find(entry => entry.id === "step-windows");
+        require(waitingStep && panel.unavailableReason(waitingStep) === "startmenu.windows_vm_kvm"
+            && panel.reasonText(waitingStep) === I18n.t("startmenu.windows_vm_kvm"),
+            "The guide step must give the reason of /dev/kvm while the list is loading, not Loading");
+        panel.apps.loaded = readLoaded;
+        panel.apps.loading = readLoading;
+        panel.apps.failed = true;
         search.clear();
         panel.testMaintenance.data = data;
         panel.setPage("first-steps");

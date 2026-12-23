@@ -1155,7 +1155,8 @@ FocusScope {
     // what only the application list can tell while that list has not been read or could not be.
     function catalogState(entry: var): string {
         return Search.catalogState(entry, {
-            loading: maintenance.loading || !!entry.launchIds?.length && !apps.loaded && apps.loading,
+            loading: maintenance.loading
+                || !!entry.launchIds?.length && !apps.loaded && apps.loading && !windowsVmBlocked(entry),
             appsFailed: apps.failed && !windowsVmBlocked(entry), ai: maintenanceData.ai, removals, launcher: catalogLauncher
         });
     }
