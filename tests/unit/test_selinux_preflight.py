@@ -1,11 +1,13 @@
 """The second layer: what the system looks like now. Everything is injected, nothing is real."""
 import importlib
+import json
 import re
 import stat
 import sys
 import types
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -711,7 +713,7 @@ class FileContextRemoveTests(unittest.TestCase):
 
 class PortTests(unittest.TestCase):
     # As `semanage port -l` answers for the whole policy: its generic ranges cover every port.
-    POLICY = [("reserved_port_t", "tcp", "1-511"), ("hi_reserved_port_t", "tcp", "512-1023"),
+    POLICY: ClassVar[list] = [("reserved_port_t", "tcp", "1-511"), ("hi_reserved_port_t", "tcp", "512-1023"),
               ("unreserved_port_t", "tcp", "1024-32767"), ("ephemeral_port_t", "tcp", "32768-60999"),
               ("unreserved_port_t", "tcp", "61001-65535"), ("http_port_t", "tcp", "80"),
               ("http_cache_port_t", "tcp", "8080"), ("vnc_port_t", "tcp", "5985-5999"),
@@ -905,6 +907,20 @@ class ModuleTests(unittest.TestCase):
         # Every file it opens is opened for reading and nothing else.
         self.assertEqual(source.count("open("), 2)
         self.assertEqual(source.count('"rb"'), 2)
+
+
+class PortsLocationTextTests(unittest.TestCase):
+    """The notes also show in Alerts, where there is no Ports tab: they name the way from Contexts."""
+    KEYS = ("selinux.preflight.ports_not_loaded", "selinux.ctx_revert_ports_note", "selinux.ctx_retry_ports_note")
+
+    def test_the_port_notes_say_where_the_ports_are_in_both_languages(self):
+        for language, tab_words in (("es", "pestaña Puertos"), ("en", "Ports tab")):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text())
+            place = f"{catalog['security.nav_selinux_contexts']} → {catalog['selinux.ctx_tab_ports']}"
+            for key in self.KEYS:
+                with self.subTest(language=language, key=key):
+                    self.assertIn(place, catalog[key])
+                    self.assertNotIn(tab_words, catalog[key])
 
 
 if __name__ == "__main__":
