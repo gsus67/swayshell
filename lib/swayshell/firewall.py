@@ -1523,8 +1523,10 @@ def read_status(
         payload["rulesLoaded"] = True
         return payload
 
-    # The readable configuration still supplies default policies.
-    if conf_unknown and bins.get("systemctl"):
+    # The readable configuration still supplies default policies. The unit is asked only when
+    # ufw.conf cannot be read at all: ufw.service stays active (RemainAfterExit) with ENABLED=no,
+    # so its answer must never replace ufw's own reading of a file that is there.
+    if ufw_conf_text is None and bins.get("systemctl"):
         unit = runner([bins["systemctl"], "is-active", "ufw.service"], timeout=5)
         if unit.returncode == 0 and unit.stdout.strip() == "active":
             payload["active"] = True

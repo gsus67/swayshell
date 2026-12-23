@@ -125,7 +125,11 @@ extremos del valor (`ENABLED=yes'` y `ENABLED="yes'` valen `yes`), y manda la
 última. UFW lee los archivos como texto con saltos de línea universales: acaban
 una línea el salto de línea, CRLF y un retorno de carro suelto (`ENABLED=no`
 seguido de un CR y de `ENABLED=yes` son dos líneas, y vale `yes`); el salto de
-página, el tabulador vertical y los separadores Unicode no la acaban. Con `ufw.conf` ilegible, `active` es falso.
+página, el tabulador vertical y los separadores Unicode no la acaban. Con `ufw.conf` ilegible, la lectura no dice nada y `active` es falso, salvo que
+`ufw status` no responda sin privilegios y `systemctl is-active ufw.service` diga `active`
+(solo al usar la ventana). Con `ufw.conf` legible, aunque la lectura estricta no lo entienda,
+la unidad no se consulta: `ufw.service` sigue activa (`RemainAfterExit`) con `ENABLED=no` y
+no dice si el cortafuegos está encendido.
 
 La tarjeta de estado muestra el resultado; salvo con `enabled`, la tarjeta y la
 salida de la terminal advierten de que el cortafuegos puede quedar apagado tras

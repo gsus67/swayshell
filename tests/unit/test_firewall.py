@@ -1163,6 +1163,49 @@ class FirewallBootStateTests(unittest.TestCase):
                                     runner=run, ufw_conf_path=conf, ufw_default_path=os.devnull)
         self.assertEqual((result["active"], result["rulesLoaded"], result["needsAuth"]), (False, True, False))
 
+    def active_unit_status(self, ufw_conf, ufw_default=STOCK_UFW_DEFAULT):
+        """read_status as a user without root: "ufw status" fails and ufw.service is active.
+
+        The unit stays active (RemainAfterExit) with ENABLED=no, so it says nothing about it."""
+        def run(argv, timeout=15):
+            if argv[:2] == [self.SYSTEMCTL, "is-active"]:
+                return fw.CommandResult(0, "active\n")
+            if argv[:2] == [self.SYSTEMCTL, "is-enabled"]:
+                return fw.CommandResult(0, "enabled\n")
+            return fw.CommandResult(1, "", "ERROR: You need to be root\n")
+
+        with tempfile.TemporaryDirectory() as directory:
+            conf = Path(directory) / "ufw.conf"
+            default = Path(directory) / "ufw"
+            for path, text in ((conf, ufw_conf), (default, ufw_default)):
+                if text is not None:
+                    path.write_bytes(text.encode("utf-8"))
+            return fw.read_status(binaries={"ufw": "/usr/sbin/ufw", "systemctl": self.SYSTEMCTL},
+                                  runner=run, ufw_conf_path=conf, ufw_default_path=default)
+
+    def test_an_active_unit_does_not_override_a_readable_ufw_conf(self):
+        # ufw reads these as off; only the strict reading of the boot state does not tell.
+        for conf, default in (("ENABLED=no \n", STOCK_UFW_DEFAULT), ("ENABLED=no # x\n", STOCK_UFW_DEFAULT),
+                              ("ENABLED=no\r\n", STOCK_UFW_DEFAULT), ("ENABLED=no\n", "unset X\n"),
+                              ("ENABLED=no\n", STOCK_UFW_DEFAULT + "ENABLED=no \n")):
+            with self.subTest(conf=conf, default=default):
+                result = self.active_unit_status(conf, default)
+                self.assertEqual((result["active"], result["bootState"]), (False, "unknown"))
+                self.assertTrue(result["needsAuth"])
+        # An unreadable ufw.conf says nothing: the unit is then the only evidence.
+        self.assertIs(self.active_unit_status(None)["active"], True)
+
+    def test_the_conf_disabled_notice_names_both_files_and_no_impossible_cause(self):
+        # An empty /etc/default/ufw also leaves no ENABLED=yes, and a CR never reads as "no":
+        # it leaves the state untold, so no notice of this kind can blame CRLF.
+        for language in ("en", "es"):
+            text = json.loads((ROOT / "i18n" / (language + ".json")).read_text(encoding="utf-8"))[
+                "firewall.boot_conf_disabled"]
+            with self.subTest(language=language):
+                for fragment in ("/etc/ufw/ufw.conf", "/etc/default/ufw", "sudoedit /etc/ufw/ufw.conf", "ENABLED=yes"):
+                    self.assertIn(fragment, text)
+                self.assertNotIn("CRLF", text)
+
     def test_status_reports_whether_the_engine_starts_at_boot(self):
         cases = (("enabled\n", 0, "enabled"), ("disabled\n", 1, "disabled"),
                  ("enabled-runtime\n", 0, "disabled"), ("linked\n", 1, "disabled"),
