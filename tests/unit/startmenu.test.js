@@ -147,6 +147,12 @@ assert.equal(stateOf(steam, {launcher: () => null, removals: {gaming: ["steam"]}
 // Loading only matters when no launcher can decide: an installed launcher wins and the row is activable at once.
 assert.equal(stateOf({...steam, launchIds: ["nope.desktop"]}, {loading: true}), "loading");
 assert.equal(stateOf(steam, {loading: true}), "installed");
+// An application list not read yet cannot say "missing"; what the probe or the removal lists know still counts.
+const unread = {launcher: () => null, listing: true};
+assert.equal(stateOf(steam, unread), "loading");
+assert.equal(stateOf(steam, {...unread, removals: {gaming: ["steam"]}}), "present");
+assert.equal(stateOf({id: "claude", app: "ai:claude"}, {...unread, ai: {claude: ""}}), "missing");
+assert.equal(stateOf(steam, {listing: true}), "installed");
 assert.equal(stateOf({id: "claude", app: "ai:claude"}, {ai: {claude: "installed"}, launcher: () => null}), "installed");
 assert.equal(stateOf({id: "claude", app: "ai:claude"}, {ai: {claude: ""}, launcher: () => null}), "missing");
 

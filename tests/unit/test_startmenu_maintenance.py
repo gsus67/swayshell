@@ -2385,6 +2385,40 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             os.close(slave)
             os.close(reader)
 
+    def test_terminal_prompt_window_closed_before_the_call_is_checked_is_a_cancellation(self):
+        """A window closed before main checks its terminal leaves one that is hung up and no
+        longer says it is a tty. Nothing ran, so that is a cancellation (125) and not a refused
+        call (2), whether the terminal says so or a signal was noted; a call that is not on a
+        terminal at all, with nothing noted, stays refused (#310)."""
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        suggestion = "sudo dnf install setroubleshoot-server"
+        master, slave = pty.openpty()
+        reader, writer = os.pipe()
+        os.close(writer)
+        os.close(master)  # the window is closed: the slave end is left hung up
+        try:
+            # (the descriptor standing for stdin, what was noted, exit code)
+            for descriptor, noted, code in (
+                (slave, set(), module["CANCELLED"]),            # hung up: the terminal tells
+                (reader, {signal.SIGHUP}, module["CANCELLED"]),  # the signal tells
+                (reader, set(), 2),                             # no terminal, no window
+            ):
+                # isatty is False, as it is on a hung up terminal; the descriptor is real
+                stdin = SimpleNamespace(isatty=lambda: False, fileno=lambda d=descriptor: d)
+                with (
+                    self.subTest(descriptor=descriptor, noted=noted),
+                    patch("sys.stdin", stdin),
+                    patch("sys.stdout", new_callable=io.StringIO) as written,
+                    patch("os.geteuid", return_value=1000),
+                    patch("os.path.samefile", return_value=True),
+                ):
+                    self.assertEqual(module["main"](["en", suggestion], noted), code)
+                    if code == module["CANCELLED"]:
+                        self.assertIn("Cancelled", written.getvalue())
+        finally:
+            os.close(slave)
+            os.close(reader)
+
     def test_terminal_prompt_handler_of_the_window_never_waits_for_a_lock(self):
         """A signal can arrive while the main thread holds any lock, and its handler runs on that
         very thread: one that waited for a lock would never return (a first handler cut by a
@@ -2706,7 +2740,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             if mode == "flood":
                 # Hang ups without pause, from the moment the program leaves with its code. The
                 # flooder lives in a session of its own: in the group of the window it would die
-                # with the first hang up of the close, and the flood would never come. The file
+                # with the first hang up of the close, and the flood would never come.
                 # The file `sent` says that a hang up was sent to the program while it was alive:
                 # the flooder writes it only if, right after a `kill` that succeeded, the program
                 # is not a zombie (`kill` also succeeds on a zombie, which never gets anything).

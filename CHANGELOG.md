@@ -12,7 +12,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **La terminal de instalación distingue «cancelado» de «interrumpido» al cerrar la ventana,
   aunque la señal de cierre llegue tarde o a la vez que el fin de `sudo` (#310).** Al cerrar la
   ventana la señal de cierre competía con el fin de `sudo`, y la prueba
-  `test_terminal_prompt_closed_window_says_whether_anything_ran` fallaba de forma intermitente. Ahora: (1) si `sudo` termina con error antes de que llegue la señal, el programa
+  `test_terminal_prompt_closed_window_says_whether_anything_ran` fallaba de forma intermitente.
+  Ahora: (1) si `sudo` termina con error antes de que llegue la señal, el programa
   comprueba también si la terminal ya se ha colgado y, en ese caso, cuenta el cierre como la señal
   que fue (`window_gone` y `stopped`); (2) una parada que llega mientras se lanza `sudo` (dentro
   de `Popen`) se anota y se cuenta cuando el proceso ya existe, y si además `Popen` falla se
@@ -27,10 +28,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   también para el temporizador de espera, por si una señal cortó la lectura antes de pararlo;
   (5) la comprobación previa a cada orden, también a la primera (tras un `sudo -v` que termina bien
   con la ventana ya cerrada), mira si la terminal ya se ha colgado y, en ese caso, la anota como
-  `SIGHUP` y no lanza la orden aunque la señal aún no haya llegado (nada se ejecutó: cancelado).
+  `SIGHUP` y no lanza la orden aunque la señal aún no haya llegado (nada se ejecutó: cancelado);
+  (6) si la ventana se cierra antes de que el programa compruebe su terminal, esta ya no se
+  reconoce como tal (`isatty()` da falso): si hay una señal anotada o la terminal está colgada,
+  el resultado es cancelado (125), no «llamada rechazada» (2), y el panel no lo muestra como un
+  error.
+
   Una señal que llega entre esa comprobación y el arranque de `sudo` no impide que esa orden
   empiece (queda dicho en el código), pero en ningún caso cambia el resultado de lo que ya
-  terminó bien. Pruebas: una lanza cada una de las señales (`SIGINT`, `SIGHUP`, `SIGTERM`) en cada
+  terminó bien.
+
+  Pruebas: una lanza cada una de las señales (`SIGINT`, `SIGHUP`, `SIGTERM`) en cada
   línea de ejecución del programa desde la primera tras restaurar la máscara de señales (también
   las del nivel de módulo anteriores a `if __name__`), en seis escenarios (6×3 casos de señal en
   cada línea), y comprueba que el código es siempre uno de los esperados; otras cierran la
@@ -40,6 +48,69 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   la ventana), y con una cadena de dos órdenes de las que la primera termina bien; otras
   comprueban qué es una terminal colgada, que un cierre confirmado solo por la terminal cuenta
   como respuesta y que el manejador de la ventana no espera ningún cerrojo.
+- **Las esperas ya no se alargan si el reloj retrocede (#268).** Los reintentos de Bluetooth,
+  luz nocturna, perfiles de energía y brillo y la protección de 400 ms contra el doble clic
+  al confirmar apagar, reiniciar y demás acciones de energía ya no comparan horas del
+  sistema: los miden temporizadores monótonos, así que atrasar el reloj, poco o mucho, no
+  los alarga. Ninguno avanza con el equipo suspendido: al reanudar queda por cumplir lo que
+  faltaba de la espera. La confirmación de energía, además, no ejecuta nada si según el
+  reloj ya pasaron sus 5 segundos.
+- **Red: una lectura fallida ya no dice que falta nmcli o NetworkManager (#272, #301).**
+  Si falla una consulta del estado de la red, o la respuesta de estado o de radio no se
+  entiende, el panel avisa, conserva lo que ya sabía y lo vuelve a intentar en el
+  siguiente refresco periódico; las consultas de los SSID de las redes guardadas y de los
+  detalles de la conexión, si fallan, no detienen el refresco (la de la lista de perfiles
+  guardados sí). «nmcli o NetworkManager no disponible» queda para cuando no hay nmcli o
+  el servicio no está en marcha, también si eso se descubre en esas consultas, al cambiar
+  Wi-Fi o al guardar un perfil. Si el IPv4 ya se había guardado, el aviso es que no se
+  pudo reaplicar. Al empezar una acción se retira el aviso anterior, para que se vea lo
+  que pasa con ella. Las lecturas posteriores que fallen ya no sustituyen el aviso que dejó
+  la acción (tampoco si agotan el tiempo límite o el tamaño), salvo que descubran la ausencia de
+  nmcli o NetworkManager. Un aviso de tiempo límite o de tamaño que dejó una lectura no
+  oculta que falta nmcli o NetworkManager ni que no se pudo leer el IPv4; el que dejó una
+  acción solo cede ante la ausencia, salvo el de que no se pudo reaplicar el IPv4
+  guardado, que tampoco cede. Lo que dice un alta Wi-Fi (contraseña errónea, perfil
+  temporal sin borrar…) se conserva incluso entonces, también en los ajustes rápidos.
+  Estos muestran ahora el aviso de la red tal cual, en vez de decir que no se pudo cambiar
+  el estado de Wi-Fi ante cualquier fallo, también cuando solo había fallado una lectura;
+  lo muestran con NetworkManager disponible y un adaptador Wi-Fi leído, o si lo dejó un
+  alta Wi-Fi (en los demás casos se ve en el panel de red). Si no se puede leer el punto
+  de acceso activo para mostrar el QR o copiar la contraseña, el aviso lo dice así y no
+  habla de perfiles ni de Wi-Fi. Si un punto de acceso no se puede activar y el borrado de
+  su perfil agota el tiempo límite o el tamaño, se conserva el aviso del primer fallo.
+
+- **Primeros pasos ya no escanea las aplicaciones y el menú Inicio lo hace como mucho una vez
+  por apertura (#263).** La guía que se abre al iniciar sesión no ejecuta `apps.py`. La lista
+  se actualiza una sola vez en cada apertura, para mostrar lo recién instalado: al abrir el
+  menú o, si se abre en Primeros pasos, al salir de la guía hacia cualquier vista o al
+  buscar; si ya hay un escaneo en marcha, no se pide otro. Ocultar el menú tras un selector
+  de archivos y volver a mostrarlo no cuenta como otra apertura. Si un escaneo colgado se dio
+  por perdido y su proceso aún no ha terminado, lo que se pida después se atiende cuando
+  termina, en vez de perderse. Con barra de tareas se usa su lista, sin crear una segunda; sin
+  ella, el menú lee la suya. Mientras la lee, también al volver a leerla, no ofrece instalar lo
+  que no consta como instalado: quizá ya está.
+  El paso de la guía para Windows abre la máquina instalada o, si se quitó conservando los
+  datos, la vuelve a crear, aunque la lista de la barra aún sea la antigua. Ni ese paso ni la
+  fila de Windows del menú ofrecen abrirla hasta que responde la comprobación del sistema. Un
+  archivo ajeno con el nombre de su acceso directo sigue siendo una aplicación más.
+- **Una salida muy grande de `sealert` ya no hace perder todos los avisos de SELinux (#300).**
+  Si `sealert -l '*'` imprimía más de 1 MiB, la lectura se descartaba entera y la pantalla de
+  avisos daba error. Ahora se conservan los avisos que llegaron completos, se descarta solo el
+  que quedó cortado en el límite y se marca `truncated` con el aviso «Hay más avisos de los que
+  se muestran». Si ni siquiera hay un aviso completo en el primer MiB, sigue dando
+  `selinux.output_too_large`.
+- **Los cambios de anclados, recientes y «Más» se guardan en el orden en que se hacen
+  (#304).** Un cambio pedido justo al terminar de guardarse otro podía adelantarse al que ya
+  esperaba: por ejemplo, al abrir y cerrar «Más» seguido, podía quedar abierto.
+- **Inicio automático: se rechaza root y los fallos se explican (#296).** El programa del
+  panel no consulta ni cambia nada si se ejecuta con UID 0, y cualquier error inesperado
+  devuelve una respuesta JSON con `security.failed` en lugar de cortarse. Un archivo de
+  inicio automático ilegible, enlazado o ajeno ya no se muestra como desactivado, y
+  desactivar no depende de poder leer el estado. Si el panel no puede leerlo, o la
+  respuesta está incompleta, lo dice con un mensaje propio, sin borrar el resultado del
+  último cambio, y no muestra estado, motivo ni sesiones ni ofrece activar. Permite volver
+  a leerlo y, salvo que el programa rechace la cuenta, desactivar. Una nueva lectura
+  retira la confirmación pendiente.
 - **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al
   hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
   conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese
@@ -173,10 +244,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   interactivo en una sesión de Sway o desde **Instalar → Desarrollo → mise**. El aviso del
   instalador indica esa entrada del menú. **Primeros pasos**, que se abre al iniciar sesión,
   tampoco comprueba ya la hibernación ni el mantenimiento hasta que pasas a otra sección,
-  buscas o eliges una fila que lo necesita (**Ver tus archivos** o la de una instalación de
-  Windows a medias); al abrirse sigue leyendo la configuración y las aplicaciones instaladas,
-  y mira `~/.local/state/swayshell/windows-vm.json` para saber si esa instalación quedó a
-  medias. Si existe `~/.local/state/swayshell/mise-offered`, ya no se usa y puedes borrarlo.
+  buscas o eliges una fila que lo necesita (**Ver tus archivos** o la de Windows); al abrirse
+  sigue leyendo la configuración y, solo con el diseño Eleven o Crystal y sin barra de
+  tareas, las aplicaciones fijadas y recientes (no escanea las instaladas, véase arriba), y
+  mira `~/.local/state/swayshell/windows-vm.json` para saber si hay una máquina de Windows
+  (instalada, a medias o quitada conservando sus datos).
+  Si existe `~/.local/state/swayshell/mise-offered`, ya no se usa y puedes borrarlo.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

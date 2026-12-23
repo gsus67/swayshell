@@ -687,7 +687,11 @@ ejecuta `bin/swayshellctl apply`.
   Consultar NVIDIA puede despertar una dGPU, y muestrearla puede impedir que se
   suspenda. Se aplica un mínimo global de
   5 segundos entre lanzamientos, incluso con sysfs disponible y ajustes de
-  1–4 segundos; sysfs conserva el intervalo configurado. Desactivar y volver a
+  1–4 segundos; sysfs conserva el intervalo configurado. Las consultas salen
+  con el muestreo, en el primer tic en que ya ha pasado entero el mínimo (5
+  segundos, o el intervalo configurado si es mayor): con tics puntuales, con 1
+  segundo se separan 5, con 2 o 3 segundos, 6, y con 4 segundos, 8; si el tic
+  llega algo antes, la consulta espera al siguiente. Desactivar y volver a
   activar `nvidia` no salta ese mínimo. Esta es la política mínima de consumo,
   independiente de la visibilidad del widget o panel.
   El mínimo y el backoff se miden con un reloj monótono: cambiar la hora del
@@ -728,6 +732,10 @@ entre pantallas y los widgets se ocultan con `available=false` si falta su
 herramienta o hardware. Las configuraciones que habilitan explícitamente
 `power` conservan el widget. El [menú de inicio](STARTMENU.md) carga también
 el servicio de energía para la categoría Sistema.
+
+Las esperas de reintento de Bluetooth, luz nocturna, brillo y perfiles de
+energía no avanzan mientras el equipo está suspendido: al reanudar se cumple lo
+que quedaba.
 
 ```sh
 bin/swayshellctl enable battery brightness bluetooth nightlight power
@@ -883,7 +891,10 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   a que pases de sección, busques o elijas una fila que lo requiera (véase
   [Energía](STARTMENU.md#energía)). Solicita `Hibernate` a logind mediante
   `/usr/bin/busctl`. Salvo Bloquear, cada acción exige pulsar Confirmar entre
-  400 ms y 5 segundos después de elegirla. Cancelar recibe el foco inicial.
+  400 ms y 5 segundos después de elegirla. Ambos plazos los miden
+  temporizadores, así que atrasar el reloj no los alarga; además, Confirmar no
+  ejecuta nada si según el reloj del sistema ya pasaron los 5 segundos (por
+  ejemplo, al reanudar tras una suspensión). Cancelar recibe el foco inicial.
   Cancelar o cerrar el panel elimina la confirmación.
 
 Las lecturas sysfs usan `FileView` sin procesos; fuentes inválidas se reintentan
@@ -1515,9 +1526,11 @@ ausencia del plugin QML no impida arrancar la barra.
 
 `network` requiere `/usr/bin/nmcli` y NetworkManager en ejecución. No usa
 `Quickshell.Networking`. `qs.core/NetworkService.qml` mantiene un único
-`Process` de nmcli con lista de argumentos, entorno de salida `LC_ALL=C`,
-un tiempo límite de 15 segundos y un máximo conservador de 128 KiB sumando stdout
-y stderr. No muestra ni registra stderr ni respuestas de activación. Las
+`Process` de nmcli con lista de argumentos, entorno de salida `LC_ALL=C.UTF-8`
+(mensajes sin traducir, con `LANGUAGE=C`, y nombres de red en UTF-8), un tiempo
+límite de 15 segundos (35 al activar un alta Wi-Fi) y un máximo conservador de
+128 KiB sumando stdout y stderr (512 KiB al leer los SSID de los perfiles
+guardados). No muestra ni registra stderr ni respuestas de activación. Las
 consultas usan `nmcli --terse --escape yes`. En la salida tabular, el parser
 `NetworkModel.js` respeta los escapes de dos puntos y barras invertidas y
 descarta filas malformadas; `device show` y `connection show` de un perfil usan
@@ -1531,6 +1544,41 @@ del panel muestra el SSID cuando está disponible, el estado de la conexión y
 los controles para abrir el QR, medir la conexión, buscar redes y conmutar la
 radio Wi-Fi. En equipos solo con Ethernet, la primera vista es Cableado.
 NetworkManager se consulta cada 60 segundos sin forzar escaneos.
+
+Si falla puntualmente una consulta del estado de la red en cualquier refresco (el
+periódico, el del arranque o al activar el módulo, «Buscar redes» o el que sigue a
+una acción), ya sea por un código de error distinto de 8 y 127, una respuesta
+de estado o de radio que no se entiende, el tiempo límite o una respuesta
+demasiado grande, el panel conserva los datos que ya tenía, avisa y lo vuelve a
+intentar en el siguiente refresco periódico. Si falla así la consulta del estado
+general sin que NetworkManager conste como disponible (en la primera consulta o
+después de una ausencia), el estado queda como desconocido.
+Las excepciones son las consultas de los SSID de los perfiles guardados y de los
+detalles de la conexión: si fallan, el refresco sigue con los SSID ya conocidos o
+deja los detalles vacíos, y solo avisa si fue por tiempo límite o por tamaño. La
+lectura IPv4 de un perfil va aparte: tras un código de error puntual se reintenta
+una vez al momento y solo avisa si también falla el reintento. No hay reintento,
+y avisa al momento, si el perfil ya no está en la lista, o si la lectura falló
+por tiempo límite o por tamaño. Solo dos códigos significan ausencia: 8
+(NetworkManager no está en marcha) y 127 (no hay `nmcli`). Con ellos se borran
+los datos y el estado pasa a «NetworkManager no disponible».
+
+Una acción que llega a empezar retira el aviso anterior, para mostrar su propio
+resultado. El aviso que deja una acción (por ejemplo, `network.action_failed`,
+el IPv4 sin guardar o sin reaplicar, el de un alta Wi-Fi o el de su propio tiempo
+límite o tamaño) no lo cambia ninguna consulta posterior que falle, ya sea por un
+código de error, por el tiempo límite o por una respuesta demasiado grande, para
+que no se pierda el resultado de la acción: dura hasta la siguiente acción o
+hasta el siguiente refresco, que lo retira al empezar; el refresco inmediato que
+sigue a un fallo de DNS global o de IPv4 lo conserva. Tampoco lo cambia la
+limpieza que sigue a un hotspot que no se pudo activar (el borrado de su
+perfil), aunque agote el tiempo límite o el tamaño. La ausencia, la descubra la
+consulta que la descubra, sustituye al aviso que hubiera, salvo al de que no se
+pudo reaplicar el IPv4 y
+al que dejó un alta Wi-Fi (por ejemplo, contraseña errónea o perfil temporal sin
+borrar); con ellos el estado sí pasa a «NetworkManager no disponible». El aviso
+de que no se pudo leer el IPv4 sustituye a los de lectura fallida, de tiempo
+límite y de respuesta demasiado grande que dejó otra consulta.
 
 La rejilla muestra la dirección y la puerta de enlace de la interfaz activa de
 la pestaña, con la otra conexión activa como respaldo: las IPv4 o, si faltan,
@@ -1626,7 +1674,14 @@ que están en uso. Las dos opciones públicas muestran solo su etiqueta.
   perfil temporal no se puede borrar, o tras conectar no se puede
   guardar, el formulario mantiene el aviso hasta que se cierra; un perfil temporal
   que no está conectado no cuenta como red guardada. Los ajustes rápidos ofrecen lo
-  mismo en su lista de redes.
+  mismo en su lista de redes. Fuera del formulario, muestran el texto de aviso de
+  red del panel solo si NetworkManager consta como disponible y se ha leído un
+  adaptador Wi-Fi, o si el aviso lo dejó un alta Wi-Fi (ese se mantiene aunque la
+  red desaparezca). En los demás casos no muestran aviso de red: sin `nmcli` o sin
+  NetworkManager, si falla la primera lectura (o la primera tras una ausencia)
+  antes de conocer los dispositivos, y en equipos sin Wi-Fi (por ejemplo, solo
+  Ethernet); el aviso se ve entonces en el panel de red. No presentan una lectura
+  fallida como un cambio de Wi-Fi fallido.
 - **Hotspot** muestra su estado, un interruptor y «Editar ajustes». Si la radio
   ya se usa para conectarse a una red Wi-Fi, avisa de que iniciar el hotspot
   desconectará esa red. Crea el perfil en memoria `swayshell-hotspot`, con IPv4
@@ -1725,7 +1780,8 @@ señales mediante `qs.core` o `services`.
   `NetworkService.qml`, `NightlightService.qml`, `PowerProfilesService.qml`,
   `SensorSource.qml` y
   `SysfsService.qml` integran los dispositivos y las lecturas del sistema.
-- `ApplicationService.qml` consulta el catálogo y lanza aplicaciones.
+- `ApplicationService.qml` consulta el catálogo, lanza aplicaciones y guarda las
+  preferencias de Inicio y del Dock de una en una, en el orden en que se piden.
 - `ConfigurationService.qml` lee la configuración y comparte el borrador de módulos.
 - `ConfigurationWriterService.qml` ejecuta el guardado en una unidad de usuario.
 - `MaintenanceService.qml` consulta las capacidades y abre el terminal con el adaptador de mantenimiento.

@@ -41,11 +41,12 @@ from swayshell.i18n import t, using_language  # noqa: E402
 DNF_INSTALL = ("/usr/bin/dnf", "install")
 
 # SelinuxPackageTerminal.qml reads all three. CANCELLED: the user said no at the prompt or at the
-# password, or closed the window there, or a stop arrived as a sudo was being started before any
-# command had run (even if that launch failed, or the terminal was already hung up before the first
-# command): nothing ran. INTERRUPTED: stopped after a command had started, so part of the work may
-# be done. KILLED: not an exit of this program but what foot
-# answers when it had to kill it, still waiting 60 s after its window was closed.
+# password, or closed the window there (even before the program could check its terminal), or a
+# stop arrived as a sudo was being started before any command had run (even if that launch failed,
+# or the terminal was already hung up before the first command): nothing ran. INTERRUPTED:
+# stopped after a command had started, so part of the work may be done. KILLED: not an exit of
+# this program but what foot answers when it had to kill it, still waiting 60 s after its window
+# was closed.
 CANCELLED = 125
 INTERRUPTED = 128 + signal.SIGINT
 KILLED = signal.SIGKILL
@@ -87,10 +88,10 @@ def interrupt_on_signals():
 
 
 def note_signals(received=None):
-    """From the answer on, a signal raises nothing: it is only noted, in the set returned (`received`
-    if given, to go on noting in it). One that raised inside Popen, once a wait had collected its
-    status, or while the program was giving its answer would abandon sudo or lose how the
-    installation ended."""
+    """From the answer on, a signal raises nothing: it is only noted, in the set returned
+    (`received` if given, to go on noting in it). One that raised inside Popen, once a wait had
+    collected its status, or while the program was giving its answer would abandon sudo or lose
+    how the installation ended."""
     received = set() if received is None else received
 
     def note(number, _frame):
@@ -166,7 +167,7 @@ def read_answer():
 def run_sudo(*arguments):
     """The status of sudo, which is always waited for and never killed: it gets the Ctrl+C itself,
     and killing it could cut a package transaction (or is refused)."""
-    return subprocess.Popen(["/usr/bin/sudo", *arguments]).wait()  # noqa: S603 - argv confirmed on the terminal
+    return subprocess.Popen(["/usr/bin/sudo", *arguments]).wait()  # noqa: S603 - argv confirmed
 
 
 def cancel():
@@ -197,7 +198,8 @@ def run_confirmed(commands, received):
         except OSError:
             if not received:
                 raise
-            return interrupted() if position else cancel()  # stopped as it started: that is the answer
+            # stopped as it started: that is the answer
+            return interrupted() if position else cancel()
         # With a pty of its own, sudo passes Ctrl+C only to the command: then just the status tells.
         if status and stopped(status, received):
             return interrupted()
@@ -245,7 +247,13 @@ def main(arguments, received=None):
     # cancellation (125). `received` is what was noted before main was called.
     if received is None:
         received = note_signals()
-    if len(arguments) != 2 or os.geteuid() == 0 or not sys.stdin.isatty() or not has_foot_parent():
+    if len(arguments) != 2 or os.geteuid() == 0:
+        return 2
+    # A window closed before this check leaves a terminal that is hung up and no longer says it is
+    # a tty: that is a cancellation (nothing ran), not a refused call, as a noted signal is.
+    on_tty = sys.stdin.isatty()
+    hung_up = not on_tty and (bool(received) or window_gone())
+    if not (on_tty or hung_up) or not has_foot_parent():
         return 2
     language, suggestion = arguments
     with using_language(language):
@@ -253,6 +261,8 @@ def main(arguments, received=None):
         if commands is None:
             say("startmenu.maintenance_unavailable")
             return 1
+        if hung_up:
+            return cancel()
         try:
             try:
                 # Signals raise only from here to the answer, all of it inside this guard: wherever
