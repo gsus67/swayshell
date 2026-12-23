@@ -2089,10 +2089,51 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         self.assertIn("Cancelled.", output.getvalue())
 
     def test_terminal_prompt_closed_window_says_whether_anything_ran(self):
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        # (where the window is closed, how, how sudo ends, exit code, signals held back)
+        self.close_the_window_on_the_prompt((
+            ("prompt", "close", "eof", module["CANCELLED"], False),
+            ("prompt", "term", "eof", module["CANCELLED"], False),
+            # sudo reads the end of the terminal where it asks for the password.
+            ("password", "close", "eof", module["CANCELLED"], False),
+            ("command", "close", "eof", module["INTERRUPTED"], False),
+            # A package transaction outlasts the hang up: the terminal ends by killing the program.
+            ("command", "close", "transaction", -module["KILLED"], False),
+        ))
+
+    def test_terminal_prompt_closed_window_is_known_when_sudo_ends_before_the_signal(self):
+        """Sudo and the signal of the closed window race, and under load the program may see sudo
+        end first (#310). Holding the signals back makes that order certain: the hung up
+        terminal alone has to say the window was closed."""
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        self.close_the_window_on_the_prompt((
+            ("password", "close", "eof", module["CANCELLED"], True),
+            ("command", "close", "eof", module["INTERRUPTED"], True),
+        ))
+
+    def test_terminal_prompt_window_gone_is_only_a_hung_up_terminal(self):
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        master, slave = pty.openpty()
+        reader, writer = os.pipe()
+        os.close(writer)  # a pipe whose writer ended reports a hang up too, and is no window
+        try:
+            with patch("sys.stdin", SimpleNamespace(fileno=lambda: slave)):
+                self.assertFalse(module["window_gone"]())
+                os.close(master)
+                master = None
+                self.assertTrue(module["window_gone"]())
+            with patch("sys.stdin", SimpleNamespace(fileno=lambda: reader)):
+                self.assertFalse(module["window_gone"]())
+        finally:
+            if master is not None:
+                os.close(master)
+            os.close(slave)
+            os.close(reader)
+
+    def close_the_window_on_the_prompt(self, cases):
         """The real program on a real pty, closed as a terminal window closes it. No sudo runs: a
         Python process stands for it. The real one is root, so the signals of the user do not reach
         it: the stand-in ignores them and ends, if at all, when the terminal is gone."""
-        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
         suggestion = "sudo dnf install setroubleshoot-server"
         asleep = textwrap.dedent("""
             import os, signal, sys, time
@@ -2110,9 +2151,11 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             sys.exit(1)
         """)
         program = textwrap.dedent("""
-            import os, runpy, subprocess, sys
+            import os, runpy, signal, subprocess, sys
             os.path.samefile = lambda first, second: True
-            popen, helper, sleeping, ending, asleep, suggestion = subprocess.Popen, *sys.argv[1:]
+            popen, helper, sleeping, ending, asleep, suggestion, held = subprocess.Popen, *sys.argv[1:]
+            if held == "held":  # the signals of the closed window stay pending: they never arrive
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGHUP, signal.SIGTERM})
             def stand_in(argv):
                 here = (argv[1] == "-v") == (sleeping == "password")
                 return popen([sys.executable, "-c", asleep if here else "", ending])
@@ -2121,22 +2164,13 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             runpy.run_path(helper, run_name="__main__")
         """)
         helper = str(ROOT / "shell/core/terminal_prompt.py")
-        # (where the window is closed, how, how sudo ends, exit code)
-        for where, how, ending, code in (
-            ("prompt", "close", "eof", module["CANCELLED"]),
-            ("prompt", "term", "eof", module["CANCELLED"]),
-            # sudo reads the end of the terminal where it asks for the password.
-            ("password", "close", "eof", module["CANCELLED"]),
-            ("command", "close", "eof", module["INTERRUPTED"]),
-            # A package transaction outlasts the hang up: the terminal ends by killing the program.
-            ("command", "close", "transaction", -module["KILLED"]),
-        ):
-            with self.subTest(where=where, how=how, ending=ending):
+        for where, how, ending, code, held in cases:
+            with self.subTest(where=where, how=how, ending=ending, held=held):
                 child, master = pty.fork()
                 if child == 0:
                     os.execv(sys.executable,  # noqa: S606 - this interpreter and a local fixture
                              [sys.executable, "-B", "-c", program, helper, where, ending, asleep,
-                              suggestion])
+                              suggestion, "held" if held else "free"])
                 status = None
                 try:
                     def read_until(marker):

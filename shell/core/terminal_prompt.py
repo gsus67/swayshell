@@ -3,7 +3,9 @@
 import os
 from pathlib import Path
 import readline
+import select
 import signal
+import stat
 import subprocess
 import sys
 
@@ -66,6 +68,19 @@ def say(key):
             os.dup2(sink.fileno(), sys.stdout.fileno())
 
 
+def window_gone():
+    """Whether the terminal has been hung up, which no signal is needed to know: a closed window
+    leaves it reporting a hang up. Only a terminal can be, not a pipe whose writer has ended."""
+    try:
+        if not stat.S_ISCHR(os.fstat(sys.stdin.fileno()).st_mode):
+            return False
+        watcher = select.poll()
+        watcher.register(sys.stdin.fileno(), 0)  # a hang up or an error is reported unasked
+        return any(events & (select.POLLHUP | select.POLLERR) for _, events in watcher.poll(0))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def run_sudo(*arguments):
     """(status, interrupted) of sudo, which is always waited for and never killed: it gets the
     Ctrl+C itself, and killing it could cut a package transaction (or is refused)."""
@@ -73,9 +88,13 @@ def run_sudo(*arguments):
     interrupted = False
     while True:
         try:
-            return process.wait(), interrupted
+            status = process.wait()
+            break
         except KeyboardInterrupt:
             interrupted = True
+    # The signal of the closed window and the end of sudo (which also loses its terminal) race:
+    # when sudo ends first, the hung up terminal is what says the window was closed.
+    return status, interrupted or (status != 0 and window_gone())
 
 
 def run_confirmed(commands):
