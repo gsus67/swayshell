@@ -38,9 +38,14 @@ Item {
         return action !== "hibernate" || !hibernateProbe.done || hibernateProbe.allowed;
     }
     // Called when a panel or menu that lists the actions opens: nothing is checked or read before.
+    // Each call asks again: until the new answer arrives the action counts as unchecked, so a "no"
+    // from an earlier check does not hide it while the menu is open (the answer then settles it).
     function refreshHibernate(): void {
         systemctl.check(); busctl.check();
-        hibernateProbe.run(Model.logindArgs(["CanHibernate"]));
+        const answered = hibernateProbe.done;
+        hibernateProbe.done = false;
+        if (!hibernateProbe.run(Model.logindArgs(["CanHibernate"])))
+            hibernateProbe.done = answered; // a check still running (or none possible): nothing changes
     }
     function cancel(): void {
         armedAction = ""; armedAt = 0; expiry.stop();

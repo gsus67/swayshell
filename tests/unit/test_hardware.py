@@ -852,6 +852,44 @@ ShellRoot {
         self.assertIn("ALLOWED false,false,true,true", output)
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_power_menus_offer_hibernate_again_while_a_new_check_runs_after_a_no(self):
+        # Un «no» anterior no deja Hibernar oculto al volver a consultar: mientras la nueva consulta
+        # sigue en curso cuenta como sin comprobar, y solo su respuesta lo decide (sin esto, reaparecería
+        # con el menú abierto al llegar un «yes»).
+        prepare = self.power_offered_mock(
+            """if (step === 1) busy = true; else finished(0, 's "no"');""",
+            "exists = true;")
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock" as Mock
+ShellRoot {
+    Mock.PowerService { id: power }
+    function state(): string {
+        return [power.can("hibernate"), power.offered("hibernate")].join(",");
+    }
+    Timer {
+        interval: 100; running: true
+        onTriggered: {
+            power.refreshHibernate();
+            console.log("NO " + state());          // answered "no": hidden
+            power.refreshHibernate();
+            console.log("RECHECK " + state());     // second query pending: unchecked again
+            power.release(0, 's "yes"');
+            console.log("YES " + state());
+            power.refreshHibernate();
+            console.log("NO_AGAIN " + state());
+            Qt.quit();
+        }
+    }
+}
+''', prepare)
+        self.assertIn("NO false,false", output)
+        self.assertIn("RECHECK false,true", output)
+        self.assertIn("YES true,true", output)
+        self.assertIn("NO_AGAIN false,false", output)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_power_confirmation_without_real_commands(self):
         def prepare(root):
             mock = root / "mock"
