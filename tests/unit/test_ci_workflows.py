@@ -97,7 +97,7 @@ class CiPolicyTest(unittest.TestCase):
         self.assertLess(text.index("useradd -m runner-test"), text.index("runuser -u runner-test"))
 
     def test_unit_does_not_configure_what_the_test_profile_replaces(self):
-        # Las pruebas llevan HOME, XDG_RUNTIME_DIR y la configuracion global de Git a un perfil propio.
+        # Las pruebas llevan HOME, XDG_RUNTIME_DIR y la configuración global de Git a un perfil propio.
         text = (WORKFLOWS / "unit.yml").read_text(encoding="utf-8")
         code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
         for ineffective in ("XDG_RUNTIME_DIR", "safe.directory", "git config"):

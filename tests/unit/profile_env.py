@@ -21,7 +21,8 @@ SESSION_VARIABLES = ("DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "GIT_CONFIG_GLOBAL",
                      "WAYLAND_DISPLAY", "WINEPREFIX", "XAUTHORITY", "ZDOTDIR")
 SESSION_PREFIXES = ("GDK_", "GTK_", "PIPEWIRE_", "PULSE_", "XDG_")
 # Signals that end a run without Python's own exit, and so without atexit: the profile must go first.
-TERMINATION_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
+# A timeout sends SIGTERM, a closed terminal SIGHUP and Ctrl+\ SIGQUIT.
+TERMINATION_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 # Theme of the session: Qt and Gtk load what these name, and some of it needs a display.
 THEME_VARIABLES = ("QT_QUICK_CONTROLS_STYLE", "QT_STYLE_OVERRIDE")
 # Without a display, as in CI: Qt draws off screen and loads no theme of the desktop.
@@ -139,8 +140,8 @@ def isolate_run():
     """Move this process, and every child that inherits its environment, to a throwaway profile.
 
     A child of such a run keeps its profile, which the run removes: a child that is killed could not remove
-    one of its own. The run removes it on exit and when SIGTERM or SIGHUP end it; only SIGKILL cannot be
-    answered.
+    one of its own. The run removes it on exit and when SIGTERM, SIGHUP or SIGQUIT end it. SIGKILL cannot be
+    answered, nor can a crash of the process itself (SIGSEGV, or SIGABRT raised by C code): those leave it.
     """
     home = inherited_profile()
     if home is None:

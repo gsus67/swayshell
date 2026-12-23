@@ -19,8 +19,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   PulseAudio y PipeWire, `SSH_AUTH_SOCK`, `GNUPGHOME`, `NOTIFY_SOCKET`), a Wine, a Zsh, a la
   configuración global de Git o a la carpeta de usuario de Python, y una prueba falla si algún
   módulo no aplica ese aislamiento. El perfil se borra al terminar la ejecución, también si
-  una señal `SIGTERM` o `SIGHUP` (un tiempo máximo, un terminal cerrado) la interrumpe, y
-  un fallo al borrarlo se muestra en lugar de ocultarse (solo `SIGKILL` lo deja). Para
+  una señal `SIGTERM`, `SIGHUP` o `SIGQUIT` (un tiempo máximo, un terminal cerrado,
+  `Ctrl+\`) la interrumpe, y un fallo al borrarlo se muestra en lugar de ocultarse (lo
+  dejan `SIGKILL` y un fallo del propio proceso, como `SIGSEGV`). Para
   borrarlo solo se abren los permisos de carpetas reales de dentro del perfil: nunca los de
   un enlace simbólico ni los de la carpeta que lo contiene. La excepción son las carpetas
   de datos y configuración de mise (`MISE_DATA_DIR` y `MISE_CONFIG_DIR`), que siguen
@@ -28,7 +29,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   instaladas. Tampoco se heredan el tema ni la plataforma gráfica de la sesión, que sin
   pantalla impedían abrir la ventana de prueba del instalador. La comprobación automática
   instala ahora `xdg-utils` y `desktop-file-utils`, así que verifica también el lanzador y
-  el generador de miniaturas. Quien tenga esos archivos alterados debe borrar
+  el generador de miniaturas. Un `ruff.toml` nuevo no aplica E402 a `tests/`, donde las
+  importaciones deben seguir a la carga del perfil. Quien tenga esos archivos alterados debe borrar
   `~/.local/share/thumbnailers/swayshell-exe.thumbnailer` (o el equivalente en
   `XDG_DATA_HOME`) y volver a ejecutar el instalador desde su copia instalada.
 - **El bloqueo de pantalla ya no sondea al arrancar (#247).** El shell ejecutaba al iniciarse

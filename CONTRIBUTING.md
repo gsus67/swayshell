@@ -62,6 +62,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
 ```
 
+`ruff.toml` no aplica E402 (importaciones fuera de lugar) a `tests/`: las
+importaciones que siguen a esa línea no necesitan marca `noqa`.
+
 Antes de esa importación solo puede haber la documentación del módulo,
 importaciones de la biblioteca estándar, `ROOT` y rutas derivadas de él, textos
 literales, `shutil.which("…")` y `sys.path.insert` con una ruta del repositorio.
@@ -72,9 +75,9 @@ prueba necesita además un perfil vacío para ella sola, usa `isolate_profile` o
 Un proceso hijo de una ejecución ya aislada reutiliza su perfil: así, si una
 prueba lo detiene con una señal, no quedan carpetas temporales sin borrar. La
 ejecución principal borra su perfil al terminar y también cuando la interrumpen
-`SIGTERM` o `SIGHUP` (por ejemplo un tiempo máximo); un fallo al borrarlo se
-escribe en la salida de errores. Solo `SIGKILL` lo deja en el directorio
-temporal (`sws-*`).
+`SIGTERM`, `SIGHUP` o `SIGQUIT` (por ejemplo un tiempo máximo); un fallo al
+borrarlo se escribe en la salida de errores. Solo `SIGKILL` y un fallo del propio
+proceso (como `SIGSEGV`) lo dejan en el directorio temporal (`sws-*`).
 
 ## Depurar la interfaz
 

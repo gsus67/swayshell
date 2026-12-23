@@ -207,13 +207,16 @@ class ProfileIsolationTests(unittest.TestCase):
         self.assert_untouched()
 
     def test_a_run_ended_by_a_termination_signal_removes_its_profile(self):
-        # The default action of SIGTERM and SIGHUP skips atexit: a timeout would leave the profile in TMPDIR.
-        code = ("import os, signal; signal.signal(signal.SIGHUP, signal.SIG_DFL); import tests.unit; "
+        # The default action of SIGTERM, SIGHUP and SIGQUIT skips atexit: a timeout would leave the profile in
+        # TMPDIR. PR_SET_DUMPABLE off: dying from SIGQUIT must not leave a core dump behind.
+        code = ("import ctypes, os, signal; ctypes.CDLL(None).prctl(4, ctypes.c_ulong(0)); "
+                "signal.signal(signal.SIGHUP, signal.SIG_DFL); signal.signal(signal.SIGQUIT, signal.SIG_DFL); "
+                "import tests.unit; "
                 "print(os.environ['HOME'], flush=True); signal.pause()")
         scratch = self.enterContext(tempfile.TemporaryDirectory())
         environment = {**os.environ, "TMPDIR": scratch}
         environment.pop(PROFILE_MARKER, None)
-        for number in (signal.SIGTERM, signal.SIGHUP):
+        for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
             with self.subTest(signal=number.name):
                 with popen_in_group([sys.executable, "-c", code], cwd=ROOT, env=environment,
                                     stdout=subprocess.PIPE) as run:
