@@ -13,6 +13,27 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ventana o un servicio dejaba para justo después (devolver el foco a una fila, releer un
   dato o aplicar un cambio) se descarta si el objeto se cierra antes, en vez de fallar con
   un `TypeError`.
+- **Las pruebas de discos no dependen de la ruta temporal (#277).** Dan el mismo resultado
+  aunque `TMPDIR` lleve puntos o espacios o pase por un enlace simbólico. No cambia el
+  programa.
+- **«Ejecutar con Proton» ya no instala una copia sin uso del lanzador (#266).** El registro
+  copiaba `run-exe.sh` como `swayshell-run-exe.sh`: desde v0.1.0-beta.1 hasta v0.1.26,
+  siempre en `~/.local/share/swayshell/`, desde donde la ejecutaba el `.desktop`; desde
+  v0.1.27, en `$XDG_DATA_HOME/swayshell/`, ya sin usarla. Ahora solo se instala el
+  `.desktop`, y la copia propia que quedó en cualquiera de las dos rutas se borra como
+  último paso al instalar, registrar o quitar la asociación; si la operación falla, no se
+  borra nada antiguo y la limpieza queda para la siguiente que termine bien, salvo al
+  quitarla si el `.desktop` ya se borró y falla la actualización de la base de
+  aplicaciones: la operación termina con error, pero la copia se limpia igualmente. Con un
+  `XDG_DATA_HOME` distinto de `~/.local/share`, se borra a la vez el `.desktop` antiguo
+  propio que aún ejecutaba la copia y se actualiza la base de aplicaciones de su carpeta.
+  Los archivos ajenos y los enlaces se conservan, y la copia de `~/.local/share` también si
+  ese `.desktop` antiguo es un enlace, o si es ajeno y aún la ejecuta. Si el borrado de los
+  archivos antiguos o la actualización de su carpeta fallan, ese fallo no interrumpe la
+  operación. Si la asociación está excluida, instalar o actualizar no borra nada: la
+  limpieza se hace al volver a registrarla (el menú solo ofrece quitarla mientras sigue
+  registrada). Además, una salida no UTF-8 de las herramientas XDG (por ejemplo, el nombre
+  de un archivo) ya no interrumpe la operación.
 - **La prueba de redes guardadas ya no falla al azar en CI (#264).** El `nmcli` falso de las
   pruebas reescribía sus perfiles en el sitio mientras un borrado desacoplado y una lectura
   corrían a la vez; la lectura podía fallar y el servicio quedaba en «nmcli o NetworkManager
