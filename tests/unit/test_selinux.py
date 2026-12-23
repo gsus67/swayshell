@@ -2476,16 +2476,18 @@ class ContextBackendTests(unittest.TestCase):
         # (pkexec) is left: the mode is read first, the walk of the path and the read of the mounts
         # come after it, and nothing else runs in between. A rule + relabel looks again before its
         # second step, which has its own walk after its own read of the mode. The removal of a rule
-        # and the fix of an alert that adds one go through the same two steps.
+        # and the fix of an alert that adds one go through the same two steps. The number of
+        # privileged steps is fixed per case (a relabel has one, the others two), so a step that
+        # lost its own look would show up as a different count or as a step without its read.
         def alert_fix(*args, **options):
             return se.apply_alert_fix("false", FCONTEXT_FIX, *args, **options)
 
         alert_fix.__name__ = "apply_alert_fix"
-        for function, args, recursive in ((se.relabel, (BASE, "recursive"), True),
-                                          (se.relabel, (BASE, "single"), False),
-                                          (se.set_context, (PATTERN, HTTPD, BASE), True),
-                                          (se.remove_context, (self.OTHER,), True),
-                                          (alert_fix, (), True)):
+        for function, args, recursive, expected in ((se.relabel, (BASE, "recursive"), True, 1),
+                                                    (se.relabel, (BASE, "single"), False, 1),
+                                                    (se.set_context, (PATTERN, HTTPD, BASE), True, 2),
+                                                    (se.remove_context, (self.OTHER,), True, 2),
+                                                    (alert_fix, (), True, 2)):
             with self.subTest(function=function.__name__, args=args):
                 events, script, base = [], ScriptedRun(), readers()
 
@@ -2501,14 +2503,20 @@ class ContextBackendTests(unittest.TestCase):
                     events.append("privileged" if argv[0] in (PKEXEC, SYSTEMD_RUN) else "mode")
                     return script(argv, **options)
 
-                self.plan(function, *args, run=run, readers={**base, "lstat": lstat, "read_mounts": mounts})
+                result, _ = self.plan(function, *args, run=run,
+                                      readers={**base, "lstat": lstat, "read_mounts": mounts})
+                self.assertTrue(result["ok"])
                 steps = [index for index, event in enumerate(events) if event == "privileged"]
-                self.assertEqual(len(steps), len(script.privileged()))
+                self.assertEqual(len(steps), expected)
+                self.assertEqual(len(script.privileged()), expected)
                 for index in steps:
                     self.assertEqual(events[index - 1], "mounts" if recursive else "lstat")
-                last = steps[-1]
-                between = events[max(i for i in range(last) if events[i] == "mode") + 1:last]
-                self.assertEqual(set(between), {"lstat", "mounts"} if recursive else {"lstat"})
+                    # Back to the last read of the mode before this step there is only the walk
+                    # of the path (and the mounts): nothing else runs in between.
+                    modes = [i for i in range(index) if events[i] == "mode"]
+                    self.assertTrue(modes)
+                    between = events[modes[-1] + 1:index]
+                    self.assertEqual(set(between), {"lstat", "mounts"} if recursive else {"lstat"})
 
     def test_a_recursive_relabel_with_something_mounted_inside_is_refused(self):
         run = ScriptedRun()
