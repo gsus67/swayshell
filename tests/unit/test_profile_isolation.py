@@ -257,6 +257,34 @@ class ProfileIsolationTests(unittest.TestCase):
         self.assertEqual(result.stderr, "")
         self.assertEqual(os.listdir(scratch), [])
 
+    def test_a_forked_child_does_not_remove_the_profile_of_its_parent(self):
+        # A child made with fork inherits the exit hook and the signal handlers of the run: when it ends (or is
+        # stopped) the profile its parent still uses must stay, and only the parent removes it.
+        code = ("import json, os, signal, sys, tests.unit\n"
+                "home = os.environ['HOME']\n"
+                "pid = os.fork()\n"
+                "if pid == 0:\n"
+                "    if sys.argv[1] == 'signal':\n"
+                "        os.kill(os.getpid(), signal.SIGTERM)\n"
+                "        signal.pause()\n"
+                "    sys.exit(0)\n"
+                "status = os.waitpid(pid, 0)[1]\n"
+                "print('forked:' + json.dumps({'home': home, 'kept': os.path.isdir(home), 'status': status}))\n")
+        for how, expected in (("exit", 0), ("signal", signal.SIGTERM)):
+            with self.subTest(child_ends_by=how), tempfile.TemporaryDirectory() as scratch:
+                environment = {**os.environ, "TMPDIR": scratch}
+                environment.pop(PROFILE_MARKER, None)
+                result = subprocess.run(  # noqa: S603 - this interpreter, fixed code
+                    [sys.executable, "-c", code, how], cwd=ROOT, env=environment, capture_output=True, text=True,
+                    check=True, timeout=30)
+                line, = (line for line in result.stdout.splitlines() if line.startswith("forked:"))
+                printed = json.loads(line.removeprefix("forked:"))
+                self.assertEqual(Path(printed["home"]).parent, Path(scratch))
+                self.assertEqual(printed["status"], expected)  # the child did end that way
+                self.assertTrue(printed["kept"], "a forked child removed the profile of its parent")
+                self.assertEqual(os.listdir(scratch), [])  # and the parent removed it on exit
+        self.assert_untouched()
+
     def test_removing_a_profile_opens_up_what_a_test_made_unwritable(self):
         home = Path(tempfile.mkdtemp(prefix=PROFILE_PREFIX))
         self.addCleanup(shutil.rmtree, home, True)
@@ -532,10 +560,15 @@ print("isolation:" + json.dumps({
 
 
 class PackageXdgDirectoriesTests(unittest.TestCase):
-    """What importing the `tests` package alone gives a run (#318), as a program that only imports it sees it."""
+    """The two layers of isolation: this run has both, and the `tests` package (#318) is also run alone.
+
+    The first test looks at this very run, which imported `tests.unit` and so has the throwaway HOME of the
+    second layer. The others start a program that imports only `tests` and see what that package alone gives it:
+    the four XDG directories in a throwaway directory, and nothing more.
+    """
 
     def test_this_run_does_not_use_the_profile_it_was_started_from(self):
-        # This run also imported tests.unit, which moved it to a throwaway HOME and dropped every XDG_* variable
+        # This run imported tests.unit, which moved it to a throwaway HOME and dropped every XDG_* variable
         # (the package's directories included): the XDG directories default to folders inside that profile.
         home = Path(os.environ["HOME"])
         self.assertTrue(home.name.startswith(PROFILE_PREFIX), home)
@@ -642,8 +675,8 @@ class PackageXdgDirectoriesTests(unittest.TestCase):
         )
 
     def test_the_documented_commands_import_the_tests_package(self):
-        # Without `-t .` the discovery is not guaranteed to import `tests` (nor is `python3 tests/unit/x.py`,
-        # which runs the file as a script), and the run would use the XDG directories of the caller.
+        # With `-t .` the discovery imports the modules as `tests.unit.<module>`, with both packages loaded before
+        # any of them; every module also loads the isolation on its own, but the guides keep the one command.
         found = []
         guides = [
             *(ROOT / name for name in ("AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md")),

@@ -20,15 +20,16 @@ Desde la raíz del repositorio, ejecuta la suite con la biblioteca estándar:
 python3 -m unittest discover -s tests/unit -t .
 ```
 
-Importar el paquete `tests` da a la ejecución su propio `XDG_DATA_HOME`, `XDG_STATE_HOME`,
+Las pruebas de Python tienen dos capas de aislamiento. La primera la da el paquete `tests`:
+importarlo da a la ejecución su propio `XDG_DATA_HOME`, `XDG_STATE_HOME`,
 `XDG_CACHE_HOME` y `XDG_CONFIG_HOME` en un directorio temporal que se borra al terminar (también
 con `SIGTERM`, `SIGHUP` o `SIGQUIT`; lo dejan `SIGKILL`, un fallo como `SIGSEGV` o `SIGABRT`,
 `os._exit` y las demás señales cuya acción por defecto termina el proceso y que Python no cambia,
 por ejemplo `SIGUSR1`, `SIGUSR2`, `SIGALRM`, `SIGXCPU`, `SIGVTALRM` y `SIGPROF`; no lo dejan
 `SIGINT`, que Python convierte en `KeyboardInterrupt` y deja correr la limpieza final, ni `SIGPIPE`
-y `SIGXFSZ`, que Python ignora, así que no detienen la ejecución). Eso es todo lo que se garantiza:
-solo cambian esas cuatro variables, en el entorno de la ejecución y en el de lo que ella lance.
-No se garantiza que ninguna prueba escriba en tu perfil:
+y `SIGXFSZ`, que Python ignora, así que no detienen la ejecución). Esta capa, por sí sola, solo
+garantiza eso: solo cambian esas cuatro variables, en el entorno de la ejecución y en el de lo que
+ella lance. Con solo esta capa no se garantiza que ninguna prueba escriba en tu perfil:
 - `HOME` y `XDG_RUNTIME_DIR` no cambian, así que una ruta fija bajo `$HOME` sigue siendo la de tu
   perfil.
 - Una prueba que vacía el entorno (`patch.dict(os.environ, {}, clear=True)`) deja de ver la
@@ -39,12 +40,23 @@ No se garantiza que ninguna prueba escriba en tu perfil:
   confianza que da a un `mise.toml` vive en su estado, así que queda en el directorio temporal y
   no en tu perfil.
 
-Por eso el comando lleva `-t .`: sin él el paquete puede no importarse y la ejecución usaría tu
-perfil. Para un módulo concreto, desde la raíz del repositorio, usa
-`python3 -m unittest tests.unit.<módulo>` o `python3 -m unittest tests/unit/<módulo>.py` (unittest
-convierte esa ruta relativa en el nombre con puntos): ambos importan el paquete.
-`python3 tests/unit/<módulo>.py` ejecuta el archivo como guion y no lo garantiza. Las pruebas no
-deben apoyarse en este aislamiento para ejecutar un `flatpak` real: simulan el programa.
+La segunda capa es el paquete `tests.unit` (véase «Perfil desechable»): al importarlo (lo que
+importa también `tests`) mueve toda la ejecución a una `HOME` temporal, sin ninguna variable
+`XDG_*` heredada. Las cuatro de la primera capa dejan de usarse (las carpetas XDG pasan a ser las
+de por defecto dentro de esa `HOME`), aunque la primera capa sigue creando y borrando la suya.
+Así queda cubierto `HOME` y se da a la ejecución un `XDG_RUNTIME_DIR` privado; no lo están una
+prueba que vacíe el entorno ni las carpetas de mise.
+
+Toda ejecución de las pruebas de Python carga las dos capas, porque cada módulo importa
+`tests.unit.profile_env` antes de importar código del proyecto y `tests/unit/test_profile_isolation.py` falla si uno no
+lo hace: da igual cómo se lance. El comando lleva `-t .` para que `discover` importe los módulos
+como `tests.unit.<módulo>`, con ambos paquetes cargados antes de cualquiera. Para un módulo
+concreto, desde la raíz del repositorio, sirven `python3 -m unittest tests.unit.<módulo>`,
+`python3 -m unittest tests/unit/<módulo>.py` (unittest convierte esa ruta relativa en el nombre con
+puntos) y `python3 tests/unit/<módulo>.py` (el archivo se ejecuta como guion, pero su primera
+importación carga las capas). Un programa que no sea un módulo de pruebas y solo importe `tests`
+obtiene únicamente la primera. Las pruebas no deben apoyarse en este aislamiento para ejecutar un
+`flatpak` real: simulan el programa.
 
 Las pruebas de la lógica de la barra en JavaScript se ejecutan con Node.js:
 

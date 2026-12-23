@@ -135,6 +135,16 @@ def remove_profile(home):
         print(f"profile_env: cannot remove {path}: {error}", file=sys.stderr)
 
 
+def remove_own_profile(home, owner):
+    """Remove the throwaway profile, but only from the process that made it: a forked child must not.
+
+    A child made with `fork` inherits the exit hook and the signal handlers of its parent, and a profile that the
+    parent still uses must not go when the child exits or is stopped (the same rule as `tests.remove_profile`).
+    """
+    if os.getpid() == owner:
+        remove_profile(home)
+
+
 def package_cleanup(handler):
     """Whether `handler` is what the tests package installs to remove its XDG directories on a stop (#318)."""
     cleanup = getattr(sys.modules.get("tests"), "stop_cleanly", None)
@@ -149,8 +159,10 @@ def remove_profile_on_termination(home):
     XDG directories and raises the signal again: this one removes `home` and then hands the signal to it, so
     both go. A signal that is ignored, or that the runner handles itself, is left alone.
     """
+    owner = os.getpid()
+
     def terminate(number, frame, previous=None):
-        remove_profile(home)
+        remove_own_profile(home, owner)
         if previous is not None:
             previous(number, frame)  # removes what the package made, restores the default and raises it again
             return
@@ -172,13 +184,14 @@ def isolate_run():
     """Move this process, and every child that inherits its environment, to a throwaway profile.
 
     A child of such a run keeps its profile, which the run removes: a child that is killed could not remove
-    one of its own. The run removes it on exit and when SIGTERM, SIGHUP or SIGQUIT end it. SIGKILL cannot be
+    one of its own. The run removes it on exit and when SIGTERM, SIGHUP or SIGQUIT end it, and only the process
+    that made it does (a forked child inherits those hooks and does nothing with them). SIGKILL cannot be
     answered, nor can a crash of the process itself (SIGSEGV, or SIGABRT raised by C code): those leave it.
     """
     home = inherited_profile()
     if home is None:
         home = tempfile.mkdtemp(prefix=PROFILE_PREFIX)
-        atexit.register(remove_profile, home)
+        atexit.register(remove_own_profile, home, os.getpid())
         remove_profile_on_termination(home)
     environment = isolated_environment(home)
     environment[PROFILE_MARKER] = home

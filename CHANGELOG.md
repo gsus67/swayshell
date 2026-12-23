@@ -359,9 +359,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   - La prueba de `probe` ejecuta el archivo como guion con todos los programas simulados,
     `git` incluido.
 
-  Además, importar el paquete `tests` da a la ejecución su propio `XDG_DATA_HOME`,
-  `XDG_STATE_HOME`, `XDG_CACHE_HOME` y `XDG_CONFIG_HOME` en un directorio temporal que se borra
-  al terminar:
+  Además, importar el paquete `tests` (primera de las dos capas de aislamiento; la segunda,
+  `tests.unit`, es la de la entrada de #258 más abajo) da a la ejecución su propio
+  `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` y `XDG_CONFIG_HOME` en un directorio
+  temporal que se borra al terminar:
   - También se borra si una señal (`SIGTERM`, `SIGHUP`, `SIGQUIT`) detiene la ejecución, y la
     señal sigue su curso: la ejecución se detiene al momento, sin que la prueba en curso la tome
     por un error ni se lancen las siguientes.
@@ -373,8 +374,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   - Las pruebas del sondeo de procesos comprueban que las ejecuciones hijas, detenidas por
     señal, no dejan ningún directorio.
 
-  Es lo único que se garantiza: solo cambian esas cuatro variables, en el entorno de la ejecución
-  y en el de lo que ella lance. No se garantiza que ninguna prueba escriba en tu perfil:
+  Esa capa, por sí sola, solo garantiza eso: solo cambian esas cuatro variables, en el entorno de
+  la ejecución y en el de lo que ella lance. Con solo esa capa no se garantiza que ninguna prueba
+  escriba en tu perfil:
   - `HOME` y `XDG_RUNTIME_DIR` no cambian: una ruta fija bajo `$HOME` sigue siendo la de tu perfil.
   - Una prueba que vacía el entorno (`patch.dict(os.environ, {}, clear=True)`) deja de ver la
     redirección mientras dura.
@@ -384,11 +386,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
     la confianza que da a un `mise.toml` vive en su estado, así que queda en el directorio
     temporal y no en tu perfil.
 
-  Eso exige importar el paquete: un `discover` sin `-t .` o `python3 tests/unit/<módulo>.py`
-  (que ejecuta el archivo como guion) no lo garantizan. Desde la raíz del repositorio sí lo
-  importan `python3 -m unittest tests.unit.<módulo>` y `python3 -m unittest tests/unit/<módulo>.py`
-  (unittest convierte esa ruta relativa en el nombre con puntos). Las guías ejecutan la suite con
-  `discover -s tests/unit -t .` (`CONTRIBUTING.md` lo explica).
+  La segunda capa, el paquete `tests.unit` (importa también `tests`), mueve la ejecución a una
+  `HOME` temporal sin ninguna variable `XDG_*` heredada, así que esas cuatro carpetas dejan de
+  usarse (las XDG pasan a ser las de por defecto dentro de esa `HOME`) y cubre `HOME` y
+  `XDG_RUNTIME_DIR`; sigue sin cubrir una prueba que vacíe el entorno ni las carpetas de mise.
+  Toda ejecución de las pruebas de Python carga las dos capas, también con un `discover` sin
+  `-t .` o con `python3 tests/unit/<módulo>.py` (que ejecuta el archivo como guion), porque cada
+  módulo importa `tests.unit.profile_env` antes de importar código del proyecto; solo un programa
+  que no sea un módulo de pruebas e importe únicamente `tests` obtiene la primera sola. Las guías
+  ejecutan la suite con `discover -s tests/unit -t .` (`CONTRIBUTING.md` lo explica).
   `tests/unit/test_profile_isolation.py` lo comprueba, además de que un programa que escribe en
   esos cuatro directorios, lanzado desde un perfil ajeno por las funciones reales del sondeo, no
   lo modifica.

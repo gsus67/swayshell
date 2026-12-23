@@ -123,19 +123,21 @@ class ProbeProcessTests(unittest.TestCase):
             with self.subTest(signal=signum.name, threaded=source is THREADED_RUNNER), \
                     tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
                 command = [sys.executable, "-c", source, LEAVES_WRITER, LATE_WRITER, directory, "30"]
-                # The run imports the tests package, which makes its XDG directories in the temporary directory:
-                # here one this test owns, so what is left behind shows. The run inherits the throwaway profile
-                # of this one (environment copied below), so it makes no profile of its own.
+                # The run imports the tests package, which makes its XDG directories (swayshell-tests-*) in the
+                # temporary directory: here one this test owns, so what is left behind shows. It also imports
+                # tests.unit, which inherits the throwaway HOME of this run (environment copied below, with its
+                # marker) and so makes no HOME of its own (sws-*): only the package's directories are made.
                 temporary = Path(directory) / "tmp"
                 temporary.mkdir()
                 environment = {**os.environ, "TMPDIR": str(temporary)}
                 with popen_in_group(command, stdout=subprocess.PIPE, cwd=ROOT, env=environment) as runner:
                     writer = int(read_line(runner.stdout, timeout=20))
-                    self.assertTrue(list(temporary.glob("swayshell-tests-*")))  # the run made its profile
+                    self.assertTrue(list(temporary.glob("swayshell-tests-*")))  # the run made its XDG directories
+                    self.assertEqual(list(temporary.glob("sws-*")), [])  # and no HOME of its own
                     runner.send_signal(signum)
                     self.assertEqual(runner.wait(timeout=15), -signum)
                     self.assert_stopped(writer, directory)
-                    self.assertEqual(sorted(path.name for path in temporary.iterdir()), [])  # and the stop removed it
+                    self.assertEqual(sorted(path.name for path in temporary.iterdir()), [])  # and the stop removed them
 
     def test_the_previous_signal_handlers_come_back(self):
         before = [signal.getsignal(signum) for signum in STOP_SIGNALS]
