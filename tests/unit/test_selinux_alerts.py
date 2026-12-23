@@ -759,6 +759,14 @@ class ClassifyTests(unittest.TestCase):
         self.classify("setsebool b 1", known=names)
         self.assertEqual(names, ["b"])
 
+    def test_a_label_rule_that_would_open_a_home_says_why_it_is_only_shown(self):
+        for pattern in ("/home/ana", "/home/ana(/.*)?", "/home/ana/.ssh", "/home/ana/docs/.git(/.*)?"):
+            line = f"semanage fcontext -a -t httpd_sys_content_t '{pattern}'"
+            with self.subTest(pattern=pattern):
+                result = self.classify(line)[0]
+                self.assertEqual((result["kind"], result["reason"], result["fields"], result["original"]),
+                                 ("advanced", sa.REASON_HOME, None, line))
+
     def test_the_boolean_shape_is_also_checked_by_the_validator(self):
         result = self.classify("setsebool -P b-1 1", known=["b-1"])[0]
         self.assertEqual((result["kind"], result["reason"]), ("advanced", sa.REASON_REJECTED))
@@ -1991,12 +1999,16 @@ class PurityAndCatalogTests(unittest.TestCase):
         patchers = forbidden_io()
         for patcher in patchers:
             patcher.start()
-            self.addCleanup(patcher.stop)
-        for line in PURE_CASES:
-            sa.adapt_suggestion(line)
-        parsed = sa.parse_sealert_output(SEALERT_THREE)
-        for alert in parsed["alerts"]:
-            sa.classify_alert_suggestions(alert, {"known_names": KNOWN})
+        # Not a cleanup: unittest reads the source for a traceback before the cleanups run.
+        try:
+            for line in PURE_CASES:
+                sa.adapt_suggestion(line)
+            parsed = sa.parse_sealert_output(SEALERT_THREE)
+            for alert in parsed["alerts"]:
+                sa.classify_alert_suggestions(alert, {"known_names": KNOWN})
+        finally:
+            for patcher in reversed(patchers):
+                patcher.stop()
 
     def test_the_module_only_imports_re_and_the_pure_validators(self):
         tree = ast.parse((ROOT / "lib/swayshell/selinux_alerts.py").read_text())
@@ -2030,6 +2042,8 @@ class PurityAndCatalogTests(unittest.TestCase):
         seen.add(sa.classify_alert_suggestions(alert_with("restorecon -R '/srv/a'", "semanage fcontext -a -t x_t '/srv/a'"))[0]["reason"])
         seen.add(sa.classify_alert_suggestions(alert_with("setsebool b 1"))[0]["reason"])
         seen.add(sa.classify_alert_suggestions(alert_with("restorecon /srv"))[0]["reason"])
+        seen.add(sa.classify_alert_suggestions(
+            alert_with("semanage fcontext -a -t httpd_sys_content_t '/home/ana'"))[0]["reason"])
         self.assertEqual(seen, sa.REASON_KEYS)
 
     def test_every_normalization_is_reachable(self):

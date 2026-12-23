@@ -22,8 +22,12 @@ INTERRUPTED = 128 + signal.SIGINT
 KILLED = signal.SIGKILL
 # Closing the window hangs up the terminal and ends its program.
 WINDOW_CLOSED = (signal.SIGHUP, signal.SIGTERM)
+# What stops the program: a closed window and Ctrl+C.
+SIGNALS = (signal.SIGINT, *WINDOW_CLOSED)
 # How sudo ends when it is stopped rather than failing.
 STOPPED = (INTERRUPTED, -signal.SIGINT, *(-number for number in WINDOW_CLOSED))
+# How often, in seconds, the wait for the answer wakes up to see to the signals.
+TICK = 0.1
 
 INSTALL_COMMANDS = {
     "sudo dnf install firewalld && sudo systemctl enable --now firewalld": (
@@ -41,19 +45,42 @@ def has_foot_parent():
         return False
 
 
-def interrupt_on_window_close():
-    """Makes a closed window reach the program as a Ctrl+C does, so that the exit code still says
-    whether anything ran. Only the first signal raises: the next one must not cut that answer."""
-    closed = False
+def interrupt_on_signals():
+    """Makes each signal that stops the program (Ctrl+C and a closed window: SIGINT, SIGHUP and
+    SIGTERM) raise KeyboardInterrupt, so that the exit code still says whether anything ran. Only
+    the first signal raises: the next one must not cut that answer."""
+    raised = False
 
-    def close(_number, _frame):
-        nonlocal closed
-        if not closed:
-            closed = True
+    def stop(_number, _frame):
+        nonlocal raised
+        if not raised:
+            raised = True
             raise KeyboardInterrupt
 
-    for number in WINDOW_CLOSED:
-        signal.signal(number, close)
+    for number in SIGNALS:
+        signal.signal(number, stop)
+
+
+def note_signals():
+    """From the answer on, a signal raises nothing: it is only noted, in the set returned. One that
+    raised inside Popen, once a wait had collected its status, or while the program was giving its
+    answer would abandon sudo or lose how the installation ended."""
+    received = set()
+
+    def note(number, _frame):
+        received.add(number)
+
+    for number in SIGNALS:
+        signal.signal(number, note)
+    return received
+
+
+def ignore_signals():
+    """For the end of the program: Python gives back the default action to the signals it handles
+    while it shuts down, and one arriving then would replace the exit code the interface reads.
+    SIGALRM too, in case a signal cut read_answer before it stopped its tick."""
+    for number in (*SIGNALS, signal.SIGALRM):
+        signal.signal(number, signal.SIG_IGN)
 
 
 def say(key):
@@ -66,31 +93,26 @@ def say(key):
             os.dup2(sink.fileno(), sys.stdout.fileno())
 
 
+def read_answer():
+    """input(), awake every tick: a signal that lands just before readline blocks does not
+    interrupt its read, and would be seen to only once a key arrived, which after a `kill` may be
+    never."""
+    signal.signal(signal.SIGALRM, lambda _number, _frame: None)
+    # After signal.signal, which turns it back on: the tick must still wake the wait for a key
+    # (select is never restarted), but must not cut with EINTR what readline writes to a tty
+    # that is blocked.
+    signal.siginterrupt(signal.SIGALRM, False)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, TICK, TICK)
+        return input("$ ")
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+
+
 def run_sudo(*arguments):
-    """(status, interrupted) of sudo, which is always waited for and never killed: it gets the
-    Ctrl+C itself, and killing it could cut a package transaction (or is refused)."""
-    process = subprocess.Popen(["/usr/bin/sudo", *arguments])  # noqa: S603 - fixed argv confirmed on the terminal
-    interrupted = False
-    while True:
-        try:
-            return process.wait(), interrupted
-        except KeyboardInterrupt:
-            interrupted = True
-
-
-def run_confirmed(commands):
-    """The exit code of the confirmed commands, run in order until one fails or is interrupted."""
-    for position, command in enumerate(commands):
-        status, interrupted = run_sudo("--", *command)
-        # With a pty of its own, sudo passes Ctrl+C only to the command: then just the status tells.
-        interrupted = interrupted or status in STOPPED
-        if interrupted and (status or position < len(commands) - 1):
-            raise KeyboardInterrupt
-        if status in (CANCELLED, KILLED):
-            return 1  # the status of a command must not read as one of the codes above
-        if status:
-            return status if status > 0 else 128 - status
-    return 0
+    """The status of sudo, which is always waited for and never killed: it gets the Ctrl+C itself,
+    and killing it could cut a package transaction (or is refused)."""
+    return subprocess.Popen(["/usr/bin/sudo", *arguments]).wait()  # noqa: S603 - argv confirmed on the terminal
 
 
 def cancel():
@@ -98,53 +120,89 @@ def cancel():
     return CANCELLED
 
 
+def interrupted():
+    say("startmenu.terminal_interrupted")
+    return INTERRUPTED
+
+
+def run_confirmed(commands, received):
+    """The exit code of the confirmed commands, run in order until one fails or a signal is noted in
+    `received`. A signal noted before the check ahead of a command keeps it from starting. One that
+    lands between that check and the start of sudo may not: sudo can start and, if the last command
+    ends well, this returns 0. A last command that ends well is done, whatever arrived meanwhile."""
+    for position, command in enumerate(commands):
+        if received:
+            return interrupted() if position else cancel()
+        status = run_sudo("--", *command)
+        # With a pty of its own, sudo passes Ctrl+C only to the command: then just the status tells.
+        if status and (received or status in STOPPED):
+            return interrupted()
+        if status in (CANCELLED, KILLED):
+            return 1  # the status of a command must not read as one of the codes above
+        if status:
+            return status if status > 0 else 128 - status
+    return 0
+
+
 def confirm(suggestion):
-    """None once the user has confirmed the command and given the password, else the exit code.
-    Nothing runs here: `sudo -v` asks for the password on its own, so stopping there is never a
-    half-done installation. (With a sudoers that keeps no credentials the first command asks
-    again, and a stop there cannot be told apart from one during the command.)"""
+    """(code, received): code is None once the user has confirmed the command and given the
+    password, else the exit code; received holds the signals noted since the answer. Nothing runs
+    here: `sudo -v` asks for the password on its own, so stopping there is never a half-done
+    installation. (With a sudoers that keeps no credentials the first command asks again, and a
+    stop there cannot be told apart from one during the command.)"""
     try:
         say("startmenu.terminal_press_enter")
         readline.set_startup_hook(lambda: readline.insert_text(suggestion))
-        entered = input("$ ")
+        entered = read_answer()
     except (EOFError, OSError):
         entered = ""
     finally:
         readline.set_startup_hook()
-    if entered != suggestion:
-        return cancel()
-    status, interrupted = run_sudo("-v")
-    if interrupted or status in STOPPED:
-        return cancel()
-    return 1 if status else None  # sudo has said why
+    received = note_signals()
+    if received or entered != suggestion:
+        return cancel(), received
+    status = run_sudo("-v")
+    if received or status in STOPPED:
+        return cancel(), received
+    return (1 if status else None), received  # sudo has said why
 
 
 def main(arguments):
+    # Until the prompt is offered a signal is only noted: a refusal (2, or 1 for a command it does
+    # not know) is an answer of its own, and one raising as it is given would read as a
+    # cancellation (125).
+    received = note_signals()
     if len(arguments) != 2 or os.geteuid() == 0 or not sys.stdin.isatty() or not has_foot_parent():
         return 2
     language, suggestion = arguments
     with using_language(language):
         commands = INSTALL_COMMANDS.get(suggestion)
         if commands is None:
-            print(t("startmenu.maintenance_unavailable"))
+            say("startmenu.maintenance_unavailable")
             return 1
+        interrupt_on_signals()
+        if received:
+            return cancel()  # stopped before the prompt: nothing has run
         try:
             try:
-                code = confirm(suggestion)
-                if code is not None:
-                    return code
+                code, received = confirm(suggestion)
             except KeyboardInterrupt:
-                return cancel()  # wherever it lands up to here, nothing has run
-            try:
-                return run_confirmed(commands)
-            except KeyboardInterrupt:
-                say("startmenu.terminal_interrupted")
-                return INTERRUPTED
+                return cancel()  # signals raise only up to the answer: nothing has run
+            return run_confirmed(commands, received) if code is None else code
         except OSError:
             say("startmenu.maintenance_exec_failed")
             return 1
 
 
 if __name__ == "__main__":
-    interrupt_on_window_close()
-    sys.exit(main(sys.argv[1:]))
+    exit_code = None
+    try:
+        interrupt_on_signals()
+        exit_code = main(sys.argv[1:])
+        ignore_signals()
+    except KeyboardInterrupt:
+        # Once main has answered the signals raise nothing: without its code, nothing has run.
+        if exit_code is None:
+            exit_code = CANCELLED
+        ignore_signals()
+    sys.exit(exit_code)
