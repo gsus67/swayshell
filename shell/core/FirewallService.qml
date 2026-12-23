@@ -55,6 +55,11 @@ Scope {
     property bool timedOut: false
     // Requests that change nothing; any other one that does not answer has an unknown result.
     readonly property var readRequests: ["status", "status-auth", "connections", "logs"]
+    // Every answer of the helper that leaves the outcome of a change unconfirmed (lib/swayshell/firewall.py):
+    // the warning of any of them is kept, as after the other paths, until the user asks for something else.
+    readonly property var uncertainKeys: ["firewall.change_uncertain", "firewall.timeout_uncertain",
+        "firewall.runtime_uncertain", "firewall.rule_uncertain", "firewall.rule_partial",
+        "firewall.interface_partial"]
     // The message an unconfirmed change keeps until the user asks for something else.
     property string uncertainKey: ""
     property bool rereadPending: false
@@ -502,8 +507,7 @@ Scope {
                 const parsed = JSON.parse(response);
                 if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.ok === "boolean") {
                     applyResponse(parsed);
-                    const unconfirmed = change && (parsed.messageKey === "firewall.change_uncertain"
-                        || parsed.messageKey === "firewall.timeout_uncertain");
+                    const unconfirmed = change && uncertainKeys.includes(parsed.messageKey);
                     // No state came with it: the helper broke halfway through the change.
                     if (unconfirmed && parsed.messageKey === "firewall.change_uncertain" && typeof parsed.backend !== "string") {
                         markUnconfirmed();

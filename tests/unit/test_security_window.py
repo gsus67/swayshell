@@ -6139,6 +6139,132 @@ ShellRoot {
         ]})
 
 
+class FirewallUncertainKeysTests(QuickshellCase):
+    """Every unconfirmed answer of the helper keeps its warning while connections or logs open (#288)."""
+
+    KEYS = ("firewall.change_uncertain", "firewall.timeout_uncertain", "firewall.runtime_uncertain",
+            "firewall.rule_uncertain", "firewall.rule_partial", "firewall.interface_partial")
+
+    HELPER = """
+import json
+from pathlib import Path
+import sys
+
+here = Path(__file__).parent
+with (here / "calls.log").open("a") as log:
+    log.write(" ".join(sys.argv[1:]) + "\\n")
+KEYS = %s
+state = {"backend": "firewalld", "zone": "public", "rulesLoaded": True, "rules": []}
+if sys.argv[1] == "add-port":
+    print(json.dumps(dict(state, ok=False, messageKey=KEYS[int(sys.argv[2]) - 80])))
+elif sys.argv[1] == "set-interface":
+    print(json.dumps(dict(state, ok=False, messageKey=KEYS[5])))
+elif sys.argv[1] in ("connections", "logs"):
+    print(json.dumps({"ok": True, "messageKey": ""}))
+else:
+    print(json.dumps(dict(state, ok=True, messageKey="")))
+"""
+    QML = """
+//@ pragma UseQApplication
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    FirewallService { id: firewall; helper: %s }
+
+    readonly property var changes: [
+        ["add-port", "80", "tcp", "public", "--runtime"],
+        ["add-port", "81", "tcp", "public", "--runtime"],
+        ["add-port", "82", "tcp", "public", "--runtime"],
+        ["add-port", "83", "tcp", "public", "--runtime"],
+        ["add-port", "84", "tcp", "public", "--runtime"],
+        ["set-interface", "wlp2s0", "home", "--runtime"]
+    ]
+    readonly property var keys: %s
+    property var failed: []
+    property int step: 0
+    property int stage: 0
+    property int ticks: 0
+    function check(name, ok) { if (!ok) failed.push(name + ":" + firewall.messageKey); }
+    function warned(key) {
+        return firewall.messageKey === key && firewall.messageIsError;
+    }
+
+    Timer {
+        interval: 50
+        running: true
+        repeat: true
+        onTriggered: {
+            if (++root.ticks > 400) {
+                root.check("stuck_in_step_" + root.step, false);
+                root.step = root.changes.length;
+            }
+            if (firewall.busy)
+                return;
+            if (root.step < root.changes.length) {
+                const key = root.keys[root.step];
+                if (root.stage === 0) {
+                    root.check("started_" + root.step, firewall.run(root.changes[root.step], true));
+                    root.stage = 1;
+                } else if (root.stage === 1) {
+                    root.check("announced_" + key, root.warned(key));
+                    root.check("listed_connections_" + key, firewall.run(["connections"], false));
+                    root.stage = 2;
+                } else if (root.stage === 2) {
+                    root.check("kept_in_connections_" + key, root.warned(key));
+                    root.check("listed_logs_" + key, firewall.run(["logs"], false));
+                    root.stage = 3;
+                } else if (root.stage === 3) {
+                    root.check("kept_in_logs_" + key, root.warned(key));
+                    // Asking for something else drops it.
+                    root.check("read_" + key, firewall.run(["status"], false));
+                    root.stage = 4;
+                } else {
+                    root.check("cleared_" + key, firewall.messageKey === "" && !firewall.messageIsError);
+                    root.stage = 0;
+                    root.step++;
+                }
+                return;
+            }
+            console.log("UNCERTAIN " + JSON.stringify(root.failed));
+            Qt.quit();
+        }
+    }
+}
+"""
+
+    def test_every_uncertain_answer_survives_opening_connections_and_logs(self):
+        def qml(base):
+            helper = base / "fake_firewall.py"
+            helper.write_text(self.HELPER % repr(self.KEYS), encoding="utf-8")
+            return self.QML % (json.dumps(str(helper)), json.dumps(self.KEYS))
+
+        def after(base):
+            calls = (base / "calls.log").read_text(encoding="utf-8").splitlines()
+            expected = []
+            for change in ("add-port 80 tcp public --runtime", "add-port 81 tcp public --runtime",
+                           "add-port 82 tcp public --runtime", "add-port 83 tcp public --runtime",
+                           "add-port 84 tcp public --runtime", "set-interface wlp2s0 home --runtime"):
+                expected += [change, "connections", "logs", "status"]
+            self.assertEqual(calls, expected)
+
+        self.run_qml(qml, "UNCERTAIN []", after=after, patches={"FirewallService.qml": [
+            ("readonly property string helper:", "property string helper:"),
+        ]})
+
+    def test_the_service_names_every_uncertain_key_of_the_helper(self):
+        service = (CORE / "FirewallService.qml").read_text(encoding="utf-8")
+        declared = re.search(r"readonly property var uncertainKeys: \[(.*?)\]", service, re.S)
+        self.assertIsNotNone(declared)
+        self.assertEqual(set(re.findall(r'"([^"]+)"', declared.group(1))), set(self.KEYS))
+        self.assertIn("uncertainKeys.includes(parsed.messageKey)", service)
+        helper = (ROOT / "lib/swayshell/firewall.py").read_text(encoding="utf-8")
+        found = set(re.findall(r'"(firewall\.[a-z_]*(?:uncertain|partial))"', helper))
+        self.assertEqual(found, set(self.KEYS))
+
+
 class SecurityWindowSourceTests(unittest.TestCase):
     def read(self, relative):
         return (ROOT / relative).read_text(encoding="utf-8")
