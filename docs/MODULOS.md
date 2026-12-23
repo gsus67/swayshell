@@ -685,10 +685,11 @@ ejecuta `bin/swayshellctl apply`.
   equipo cuya única GPU sea NVIDIA oculta el módulo si el controlador no expone
   `gpu_busy_percent`.
   Consultar NVIDIA puede despertar una dGPU, y muestrearla puede impedir que se
-  suspenda. Se aplica un mínimo global de
-  5 segundos entre lanzamientos, incluso con sysfs disponible y ajustes de
+  suspenda. Se aplica una espera mínima global
+  de 5 segundos entre lanzamientos (con la tolerancia de los tics que se
+  describe más abajo), incluso con sysfs disponible y ajustes de
   1–4 segundos; sysfs conserva el intervalo configurado. Las consultas salen
-  con el muestreo, en el primer tic en que ya ha pasado entero el mínimo (5
+  con el muestreo, en el primer tic en que ya ha pasado la espera (5
   segundos, o el intervalo configurado si es mayor): con tics puntuales, con 1
   segundo se separan 5, con 2 o 3 segundos, 6, y con 4 segundos, 8. Solo los
   tics del muestreo tienen una tolerancia del 10 % de esa espera (500 ms con
