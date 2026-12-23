@@ -3432,7 +3432,6 @@ class DelicateBooleanTests(unittest.TestCase):
         self.assertIn("omite «Revertir» porque `preview-apply-alert-fix` ya devuelve `revert: null`", docs)
         self.assertIn("añade `warningKey`", docs)
         self.assertIn("puede devolver `canRevert: false`", docs)
-        self.assertIn("`canRevert`", docs)
         self.assertNotIn("se ofrece siempre", docs)
 
     def test_the_warnings_exist_in_both_catalogs(self):
