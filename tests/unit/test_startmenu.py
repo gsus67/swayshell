@@ -1024,6 +1024,27 @@ ShellRoot {
         const withMachine = Object.assign({}, data,
             {removals: Object.assign({}, data.removals, {windows_vm: true})});
         panel.testMaintenance.data = withMachine;
+        // Before the probe the guide has asked nothing: the step can be chosen, with no state and no warning,
+        // whether the list failed or is still loading. Choosing it asks, and only then is the machine Unknown.
+        const wasPending = panel.probePending;
+        panel.probePending = true;
+        panel.setPage("first-steps");
+        for (const [failed, loading] of [[true, false], [false, true]]) {
+            panel.apps.failed = failed;
+            panel.apps.loading = loading;
+            const early = panel.menuEntries.find(entry => entry.id === "step-windows");
+            require(early && panel.interactive(early) && !early.unknownState
+                && early.detail !== I18n.t("startmenu.state_unknown")
+                && panel.applicationsReason(early) === "" && panel.unavailableReason(early) === ""
+                && panel.statusMessage !== I18n.t("startmenu.apps_unknown")
+                && panel.statusMessage !== I18n.t("startmenu.loading"),
+                "Before the probe the guide step must be offered without state or warning: " + failed + "/"
+                + loading);
+        }
+        panel.apps.failed = true;
+        panel.apps.loading = readLoading;
+        panel.probePending = false;
+        panel.setPage("tools");
         panel.setPage("first-steps");
         const machine = panel.menuEntries.find(entry => entry.id === "step-windows");
         require(machine && !panel.interactive(machine)
@@ -1092,6 +1113,7 @@ ShellRoot {
         panel.apps.failed = true;
         search.clear();
         panel.testMaintenance.data = data;
+        panel.probePending = wasPending;
         panel.setPage("first-steps");
         panel.setPage("root");
         panel.apps.failed = read;

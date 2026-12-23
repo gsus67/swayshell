@@ -78,9 +78,12 @@ juegos y herramientas) y muestra una sola fila por aplicación:
   entradas sin acceso directo que comprobar (como las herramientas de IA de
   terminal, que tienen su propia comprobación, o las que no declaran ninguno)
   conservan su estado: ofrecen **Instalar** si no están instaladas y **Abrir**
-  si su comprobación dice que ya lo están. Si /dev/kvm falta, el motivo de la
-  máquina Windows se muestra antes que el aviso de lista no leída. Inicio vuelve a
-  leer la lista cada vez que se abre. Si una lectura falla, el aviso se mantiene
+  si su comprobación dice que ya lo están. Antes de que Inicio consulte el sistema
+  (la guía que se abre al iniciar sesión no lo hace), el paso de la máquina Windows
+  se ofrece sin estado ni aviso; solo al elegirlo se consulta y queda como
+  **Desconocido** o **Cargando aplicaciones…**, sin ejecutar nada. Si /dev/kvm
+  falta, el motivo de la máquina Windows se muestra antes que el aviso de lista no
+  leída. Inicio vuelve a leer la lista cada vez que se abre. Si una lectura falla, el aviso se mantiene
   hasta que otra termina bien. Mientras ninguna lo haya hecho, cada apertura
   muestra **Cargando aplicaciones…** en esas filas hasta que la lectura responde o
   vence su plazo de 5 s.

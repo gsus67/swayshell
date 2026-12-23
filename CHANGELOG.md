@@ -19,10 +19,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   reconocen por su acceso directo antes de la primera respuesta (las herramientas de IA de
   terminal sí ofrecen Instalar), y las filas de catálogo de sus páginas (Instalar, Mensajería,
   Juegos, IA…) quedan inactivas con «Comprobando herramientas del sistema…» mientras el
-  sistema comprueba lo instalado, como ya hacía la búsqueda. El paso de la máquina Windows de Primeros pasos también aparece como
-  «Desconocido», y si falta /dev/kvm se muestra ese motivo en vez de «Desconocido» y del aviso
-  de lista no leída. Además, un refresco pedido mientras otro estaba en curso ya
-  no se pierde si vence el plazo, así que el cambio se vuelve a leer.
+  sistema comprueba lo instalado, como ya hacía la búsqueda. El paso de la máquina Windows de
+  Primeros pasos también aparece como «Desconocido»; antes de la consulta de Inicio se ofrece
+  sin estado ni aviso, y solo al elegirlo, cuando se consulta, queda como «Desconocido» o
+  «Cargando», sin ejecutar nada. Si falta /dev/kvm se muestra ese motivo en vez de
+  «Desconocido» y del aviso de lista no leída. Además, un refresco pedido mientras otro
+  estaba en curso ya no se pierde si vence el plazo, así que el cambio se vuelve a leer.
 - **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al
   hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
   conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese
