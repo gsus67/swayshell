@@ -2071,11 +2071,12 @@ class FirewallBootStateTests(unittest.TestCase):
         with patch.object(cli.sys.stdin, "isatty", return_value=True), \
                 patch.object(cli.os, "geteuid", return_value=1000), \
                 patch.object(cli, "detect_binaries", return_value={}), \
-                patch.object(cli, "detect_backend", return_value=detected), \
+                patch.object(cli, "detect_backend", return_value=detected) as detect, \
                 patch.object(cli, "main", return_value=answer) as run, \
                 patch("builtins.print") as printed:
             # A failed change exits with 1, a successful one with 0.
             self.assertEqual(cli.terminal_main(["es", "set-enabled", "on"]), 0 if answer.get("ok") else 1)
+        detect.assert_called_once()
         self.assertEqual(run.call_args.kwargs["backend"], detected)
         return [call.args[0] for call in printed.call_args_list]
 
