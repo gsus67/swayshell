@@ -9,7 +9,7 @@ rotate NAME 0|90|180|270, apply JSON, apply-save JSON, restore JSON, save, rescu
 panel repone al cerrarse, omiten las pantallas ausentes o apagadas y reponen el resto.
 Una entrada de JSON puede llevar `make`, `model` y `serial` tal como los da `status`: si en el
 conector hay otro monitor, `apply` la trata como ausente y `restore` y `apply-save` la omiten.
-`mode`, `scale`, `rotate` y `place` admiten al final esos tres datos como objeto JSON y, con
+`mode`, `scale`, `position`, `rotate` y `place` admiten al final esos tres datos como objeto JSON y, con
 otro monitor en el conector, no ordenan nada.
 Todo valor recibido se valida antes de llegar a swaymsg; nunca se usa una shell.
 Cada cambio de pantalla se verifica releyendo get_outputs; si falla, se restaura el
@@ -1172,7 +1172,7 @@ def rescue(executor):
 # Subcomandos de una sola pantalla y su número de argumentos.
 ARGUMENTS = {"mode": 2, "scale": 2, "position": 3, "transform": 2, "enable": 1, "disable": 1}
 # Las del panel: admiten además, al final, el monitor que se mostraba.
-IDENTIFIED = frozenset(("mode", "scale", "place", "rotate"))
+IDENTIFIED = frozenset(("mode", "scale", "position", "place", "rotate"))
 
 
 def run(argv, executor=default_executor):
@@ -1186,8 +1186,8 @@ def run(argv, executor=default_executor):
         command(executor, "input", "type:keyboard", "xkb_switch_layout", "next")
         return {"ok": True}
     identity = {}
-    if action in IDENTIFIED and len(args) == 3:
-        identity, args = parse_identity(args[2]), args[:2]
+    if action in IDENTIFIED and len(args) == ARGUMENTS.get(action, 2) + 1:
+        identity, args = parse_identity(args[-1]), args[:-1]
     if ARGUMENTS.get(action) == len(args):
         entry = {**single_entry(action, args), **identity}
         apply_layout(executor, [entry], resized=entry["name"] if action in ("mode", "scale") else None)

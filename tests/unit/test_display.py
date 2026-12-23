@@ -261,6 +261,41 @@ class ManifestTests(unittest.TestCase):
             self.assertIn("textFormat: Text.PlainText", text)
         self.assertIn('"display"', (ROOT / "shell/core/PanelHost.qml").read_text())
 
+    def test_the_canvas_places_by_drag_and_arrows_and_identify_numbers_the_screens(self):
+        panel = (MODULE_DIR / "Panel.qml").read_text()
+        identify = (MODULE_DIR / "Identify.qml").read_text()
+        self.assertIn('import "Geometry.js" as Geometry', panel)
+        self.assertIn('objectName: "displayCanvas"', panel)
+        self.assertIn("activeFocusOnTab: true", panel)
+        self.assertIn("Geometry.target(panel.placed", panel)
+        self.assertIn("Geometry.step(placed, chosen, direction)", panel)
+        self.assertIn("Keys.onPressed", panel)
+        self.assertIn('apply(["position", output.name, String(x), String(y), shown(output)]);', panel)
+        # Sin lecturas ni procesos propios: los números salen de lo ya leído y se apagan solos.
+        self.assertIn('objectName: "displayIdentify"', panel)
+        self.assertIn("function onFinished() { panel.identifying = false; }", panel)
+        # La ventana se carga solo mientras se identifica: PanelWindow no existe sin Wayland.
+        self.assertIn("active: panel.identifying", panel)
+        self.assertIn('source: "Identify.qml"', panel)
+        self.assertNotRegex(panel, r"(?m)^\s*Identify\s*\{")
+        self.assertIn("interval: 3000", identify)
+        self.assertNotIn("Process", identify)
+        self.assertIn("WlrKeyboardFocus.None", identify)
+        self.assertIn("textFormat: Text.PlainText", identify)
+        for lang in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{lang}.json").read_text())
+            for key in re.findall(r'I18n\.t\("([^"]+)"', identify):
+                self.assertIn(key, catalog)
+            for key in ("display.canvas_hint", "display.canvas_name", "display.choose_monitor",
+                        "display.identify", "display.identify_description", "display.monitor_label"):
+                self.assertIn(key, catalog)
+
+    @unittest.skipUnless(shutil.which("node"), "node requerido")
+    def test_canvas_geometry_snaps_aligns_and_keeps_the_layout_joined(self):
+        subprocess.run(  # noqa: S603 - local Node and fixed test file
+            [shutil.which("node"), str(ROOT / "tests/unit/display_geometry.test.js")], check=True, timeout=10,
+        )
+
     def test_mode_change_reverts_unless_confirmed(self):
         panel = (MODULE_DIR / "Panel.qml").read_text()
         self.assertIn("readonly property int revertSeconds: 15", panel)
@@ -313,7 +348,11 @@ class ManifestTests(unittest.TestCase):
         self.assertIn('I18n.t("display.output_off")', panel)
         self.assertEqual(panel.count("visible: entry.modelData.active\n"), 4)
         self.assertIn("visible: !entry.modelData.active\n", panel)
-        self.assertEqual(panel.count("visible: entry.modelData.active && panel.arrangeable\n"), 2)
+        # Solo se muestran los ajustes del monitor elegido, y la posición ya no son cuatro botones.
+        self.assertNotIn("entry.modelData.active && panel.arrangeable", panel)
+        self.assertIn("model: panel.outputs.filter(output => output.name === panel.chosen)", panel)
+        for gone in ("displaySide", "display.place_", "panel.arrange("):
+            self.assertNotIn(gone, panel)
 
 
 # Sustituye a display_cli.py: registra las escrituras y sigue el guion de cada caso.
@@ -357,14 +396,14 @@ with (fixture / "lock").open("w") as lock:
             entries = [{"name": args[1], "scale": float(args[2]), "exact_scale": float(args[2])}]
         elif args[0] == "rotate":
             entries = [{"name": args[1], "transform": args[2]}]
-        elif args[0] == "place":
-            entries = [{"name": args[1], "x": 3840}]
+        elif args[0] == "position":
+            entries = [{"name": args[1], "x": int(args[2]), "y": int(args[3])}]
         elif args[0] in ("apply", "restore", "apply-save"):
             entries = [dict(entry, exact_scale=entry["scale"]) if "scale" in entry else entry
                        for entry in json.loads(args[1])]
         # Las órdenes de una pantalla llevan al final qué monitor se mostraba.
-        if args[0] in ("mode", "scale", "rotate", "place"):
-            entries[0].update(json.loads(args[3]))
+        if args[0] in ("mode", "scale", "rotate", "position"):
+            entries[0].update(json.loads(args[-1]))
         # «unrestored»: queda aplicado y el CLI no puede reponerlo.
         if behaviour in ("ok", "warn", "unrestored", "slow"):
             for output in state["outputs"]:
@@ -528,6 +567,7 @@ ShellRoot {
             if (verb === "writes" && driver.writes() < Number(value)) return;
             if (verb === "outputs" && panel.outputs.length < Number(value)) return;
             if (verb === "gone" && panel.outputs.length > Number(value)) return;
+            if (verb === "calm" && panel.identifying) return;
             if (verb === "layout" && panel.keyboard?.active !== value) return;
             if (verb === "serial" && panel.outputs[1]?.serial !== value) return;
             if (verb === "wait" && ++driver.waited < Number(value)) return;
@@ -539,20 +579,31 @@ ShellRoot {
             else if (verb === "report") console.info("DISPLAY_CHANGES " + driver.changes);
             else if (verb === "change") panel.changeMode(panel.outputs[Number(value)]);
             else if (verb === "retry") find(panel, "displayRetry").clicked();
+            else if (verb === "identify") find(panel, "displayIdentify").clicked();
+            else if (verb === "identifying")
+                // Si se están numerando las pantallas y si existe la carga de las ventanas.
+                console.info("DISPLAY_IDENTIFYING " + panel.identifying + " "
+                    + find(panel, "displayIdentifyWindows").active);
             else if (verb === "offered")
                 // «reintento cambios»: si se ofrece reintentar y si se ofrece algún cambio.
                 console.info("DISPLAY_OFFERED " + (find(panel, "displayRetry") !== null) + " "
-                    + ["displayScale", "displayMode", "displayAngle90", "displaySideright"]
+                    + ["displayScale", "displayMode", "displayAngle90", "displayCanvas"]
                         .some(name => findAll(panel, name).some(item => item.interactive)));
-            else if (verb === "flip") panel.arrange("rotate", panel.outputs[Number(value)], "180");
+            else if (verb === "flip") panel.rotate(panel.outputs[Number(value)], "180");
             else if (verb === "expire") panel.revertLeft = 0;
-            // «press» y «focus» llevan «objectName/índice de pantalla».
+            // «press» y «focus» llevan «objectName/índice de pantalla»; el panel solo muestra los
+            // ajustes de la pantalla elegida, así que antes se elige. El lienzo se «pulsa» moviendo
+            // la pantalla al sitio de las pruebas.
             else if (verb === "press" || verb === "focus") {
                 panel.Window.window.requestActivate();
                 const [name, index] = value.split("/");
-                const control = findAll(panel, name)[Number(index)];
+                const output = panel.outputs[Number(index)];
+                if (panel.pending === null) panel.selectedName = output.name;
+                const control = findAll(panel, name)[0];
+                if (!control) return;
                 control.forceActiveFocus(Qt.TabFocusReason);
-                if (verb === "press") control.clicked();
+                if (verb === "press" && name === "displayCanvas") panel.moveTo(output, 3840, 0);
+                else if (verb === "press") control.clicked();
             }
             else if (verb === "answer")
                 find(panel, "displayConfirm").children[value === "cancel" ? 0 : 1].clicked();
@@ -577,8 +628,8 @@ ShellRoot {
             else if (verb === "question")
                 console.info("DISPLAY_QUESTION " + find(panel, "displayConfirm").question);
             else if (verb === "revert") panel.revert();
-            else if (verb === "rotate") panel.arrange("rotate", panel.outputs[Number(value)], "90");
-            else if (verb === "place") panel.arrange("place", panel.outputs[Number(value)], "right");
+            else if (verb === "rotate") panel.rotate(panel.outputs[Number(value)], "90");
+            else if (verb === "place") panel.moveTo(panel.outputs[Number(value)], 3840, 0);
             else if (verb === "state")
                 console.info("DISPLAY_STATE " + panel.writeError + " " + JSON.stringify(panel.notices));
             else if (verb === "held")
@@ -834,7 +885,7 @@ def back(first, second):
 
 def ordered(order):
     """La orden tal como la escribe el panel: las de una pantalla dicen además qué monitor mostraba."""
-    if order[0] not in ("mode", "scale", "rotate", "place"):
+    if order[0] not in ("mode", "scale", "rotate", "position"):
         return order
     # Las pantallas del panel de pruebas no tienen marca, modelo ni serie.
     return [*order, '{"make":"","model":"","serial":""}']
@@ -917,7 +968,7 @@ class PanelRestoreTests(unittest.TestCase):
     CHANGE_B = ["change:1", "confirm"]
     SAVE = ["save"]
     ROTATE = ["rotate", "eDP-1", "90"]
-    PLACE = ["place", "eDP-1", "right"]
+    PLACE = ["position", "eDP-1", "3840", "0"]
     LAYOUT_BACK = back({}, {})
     TURN = ["idle", "rotate:0", "confirm"]
 
@@ -946,7 +997,8 @@ class PanelRestoreTests(unittest.TestCase):
             # Queda primero el fallo del sondeo; este otro se informa aparte al acabar la prueba.
             self.addCleanup(self.fail, f"Además: {error}")
 
-    def run_panel(self, plan, steps, react=None, driver=DRIVER, view="Panel.qml"):
+    def run_panel(self, plan, steps, react=None, driver=DRIVER, view="Panel.qml", files=None):
+        """`files` sustituye archivos del módulo (nombre: texto) o los añade."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shell = root / "shell"
@@ -955,7 +1007,12 @@ class PanelRestoreTests(unittest.TestCase):
             for name in ("core", "ui"):
                 (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
-            (module / view).symlink_to(MODULE_DIR / view)
+            files = files or {}
+            for name in (view, "Geometry.js", "Identify.qml"):
+                if name not in files:
+                    (module / name).symlink_to(MODULE_DIR / name)
+            for name, text in files.items():
+                (module / name).write_text(text, encoding="utf-8")
             (module / "display_cli.py").write_text(FAKE_CLI, encoding="utf-8")
             (shell / "shell.qml").write_text(driver, encoding="utf-8")
             outputs = [{"name": name, "make": "", "model": "", "serial": "", "active": True, "scale": 1, "exact_scale": 1,
@@ -1686,6 +1743,34 @@ class PanelRestoreTests(unittest.TestCase):
             with self.subTest(case=name):
                 self.assertIn("DISPLAY_FOCUS eDP-1 displayScale true", result())
 
+    def test_disconnecting_a_screen_hides_the_canvas_and_the_choosers_without_losing_the_keyboard(self):
+        # Con una sola pantalla se ocultan el lienzo, el botón de identificar y los de elegir monitor:
+        # si uno tenía el teclado, pasa a la primera fila de ajustes en vez de salirse del panel.
+        done = self.at_once({
+            control: partial(self.check_writes, [], ["idle", f"focus:{control}/0", "wait:5", "ready", "gone:1",
+                                                     "wait:5", "focused"],
+                             [], [], self.window_driver(), react=self.unplug_and_plug_again(None))
+            for control in ("displayCanvas", "displayIdentify", "displayChoose")})
+        for control, result in done.items():
+            with self.subTest(control=control):
+                self.assertIn("DISPLAY_FOCUS eDP-1 displayScale true", result())
+
+    def test_a_screen_changing_keeps_the_keyboard_on_the_monitor_button_of_that_screen(self):
+        # Al releer se recrean los botones de elegir monitor: el teclado vuelve al de la misma pantalla.
+        def react(root, emit):
+            deadline = time.monotonic() + 10
+            while not (root / "ready").exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            with (root / "lock").open("a") as lock:
+                lock_within(lock, timeout=10)
+                state = json.loads((root / "state.json").read_text())
+                state["outputs"][1]["x"] = 2000
+                (root / "state.json").write_text(json.dumps(state))
+            emit(IPC_EVENT_OUTPUT, {"change": "unspecified"})
+
+        output = self.check_writes([], ["idle", "focus:displayChoose/0", "wait:5", "ready", "wait:25", "focused"], [], [], self.window_driver(), react=react)
+        self.assertIn("DISPLAY_FOCUS eDP-1 displayChoose true", output)
+
     def test_a_failed_turn_that_changed_nothing_is_forgotten_at_the_next_change(self):
         # Sin esto, cerrar el panel repondría posiciones que Sway pudo recolocar después.
         steps = ["idle", "rotate:0", "idle", "scale", "confirm", "keep", "idle"]
@@ -1710,7 +1795,7 @@ class PanelRestoreTests(unittest.TestCase):
         steps = ["idle", "scale", "confirm", "expire", "writes:2", "idle"]
         self.check_writes([], steps, [self.SCALE, self.SCALE_BACK], [])
 
-    def test_asking_for_the_occupied_side_needs_no_confirmation(self):
+    def test_moving_to_a_spot_that_changes_nothing_needs_no_confirmation(self):
         # «idle» no llega con una pregunta pendiente.
         steps = ["idle", "place:0", "idle", "state"]
         output = self.check_writes(["same"], steps, [self.PLACE], [])
@@ -1754,7 +1839,7 @@ class PanelRestoreTests(unittest.TestCase):
             "displayScale": (["scale", "HDMI-A-1", "1.2"], back({}, {"scale": 1})),
             "displayMode": (self.B, self.BACK_B),
             "displayAngle90": (["rotate", "HDMI-A-1", "90"], self.LAYOUT_BACK),
-            "displaySideright": (["place", "HDMI-A-1", "right"], self.LAYOUT_BACK),
+            "displayCanvas": (["position", "HDMI-A-1", "3840", "0"], self.LAYOUT_BACK),
         }
         calls = {
             (control, answer): partial(
@@ -1764,7 +1849,7 @@ class PanelRestoreTests(unittest.TestCase):
             for control, (write, undo) in controls.items() for answer, steps in answers.items()}
         moved = ("the focus moved elsewhere is left there", None)
         calls[moved] = partial(
-            self.check_writes, [], ["idle", "press:displayAngle90/1", "confirm", "focus:displayScale/0", "expire",
+            self.check_writes, [], ["idle", "press:displayAngle90/1", "confirm", "focus:displayMode/1", "expire",
                                     "writes:2", "idle", "wait:5", "focused"],
             [["rotate", "HDMI-A-1", "90"], self.LAYOUT_BACK], [], driver)
         for case, result in self.at_once(calls).items():
@@ -1772,11 +1857,75 @@ class PanelRestoreTests(unittest.TestCase):
             with self.subTest(control=control, answer=answer):
                 output = result()
                 if case == moved:
-                    self.assertIn("DISPLAY_FOCUS eDP-1 displayScale true", output)
+                    self.assertIn("DISPLAY_FOCUS HDMI-A-1 displayMode true", output)
                     continue
+                # El lienzo está fuera de las filas de ajustes: el arnés no le atribuye ninguna pantalla («-»),
+                # pero sigue dentro del panel.
+                owner = "-" if control == "displayCanvas" else "HDMI-A-1"
                 self.assertEqual(
                     [line.split("DISPLAY_FOCUS ", 1)[1] for line in output.splitlines() if "DISPLAY_FOCUS " in line],
-                    ["HDMI-A-1 cancel true", f"HDMI-A-1 {control} true"])
+                    ["HDMI-A-1 cancel true", f"{owner} {control} true"])
+
+    # Hace de ventana del número: PanelWindow necesita un compositor Wayland, que las pruebas no tienen.
+    # Anota cuándo aparece cada una, con su pantalla y el número que muestra, y cuándo desaparece.
+    BADGE_STAND_IN = """import QtQuick
+
+Item {
+    id: stand
+    property var screen: null
+    property int exclusionMode: 0
+    property var mask: null
+    property color color: "transparent"
+
+    function shownNumber(item: var): string {
+        if (item.text !== undefined)
+            return item.text;
+        for (const child of item.children) {
+            const found = shownNumber(child);
+            if (found !== "")
+                return found;
+        }
+        return "";
+    }
+
+    Component.onCompleted: Qt.callLater(() => console.info(
+        "DISPLAY_BADGE " + stand.screen.name + " " + stand.shownNumber(stand) + " " + stand.visible));
+    Component.onDestruction: console.info("DISPLAY_BADGE_GONE " + stand.screen?.name);
+}
+"""
+
+    def identify_with_stand_in(self):
+        """El Identify.qml real con la ventana sustituida y las pantallas del panel de pruebas."""
+        text = (MODULE_DIR / "Identify.qml").read_text()
+        for old, new in (("import Quickshell.Wayland\n", ""),
+                         ("Quickshell.screens", '[{name: "eDP-1"}, {name: "HDMI-A-1"}]'),
+                         ("PanelWindow {", "Stand {")):
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        # Los atributos de la capa solo existen en una ventana de Wayland.
+        text, removed = re.subn(r"(?m)^[ \t]*WlrLayershell\..*\n", "", text)
+        self.assertEqual(removed, 2)
+        return text
+
+    def test_identify_numbers_each_screen_and_goes_away_by_itself(self):
+        steps = ["idle", "identifying", "identify", "wait:5", "identifying", "calm", "wait:5", "identifying", "close"]
+        _, output = self.run_panel(
+            [], steps, files={"Identify.qml": self.identify_with_stand_in(), "Stand.qml": self.BADGE_STAND_IN})
+        lines = [line.split("DISPLAY_", 1)[1] for line in output.splitlines()
+                 if re.search(r"DISPLAY_(BADGE|IDENTIFYING)", line)]
+        # Antes de pedirlo no existe nada; al pedirlo, un número por pantalla con el que ya llevan
+        # sus cuadros en el panel; a los segundos, sin que nadie lo cierre, todo desaparece.
+        self.assertEqual(lines[:1], ["IDENTIFYING false false"], output)
+        self.assertEqual(sorted(lines[1:3]), ["BADGE HDMI-A-1 2 true", "BADGE eDP-1 1 true"], output)
+        self.assertEqual(lines[3:4], ["IDENTIFYING true true"], output)
+        self.assertEqual(sorted(lines[4:6]), ["BADGE_GONE HDMI-A-1", "BADGE_GONE eDP-1"], output)
+        self.assertEqual(lines[6:], ["IDENTIFYING false false"], output)
+        # El arnés ya tolera el aviso de Quickshell por una importación que no resuelve en el árbol
+        # temporal; cualquier otro aviso o error de QML sigue siendo un fallo.
+        warnings = [line for line in output.splitlines()
+                    if re.search(r"\b(WARN|ERROR)\b", line) and "qml" in line.lower()
+                    and "Ignoring unresolvable import" not in line]
+        self.assertEqual(warnings, [], output)
 
     def closing_order(self, plan, steps, writes, react=None):
         """La orden que deja el panel al cerrarse sin haber leído que HDMI-A-1 ya no está."""
@@ -1827,7 +1976,7 @@ class PanelRestoreTests(unittest.TestCase):
 
     def test_direct_orders_name_the_monitor_that_was_shown(self):
         identity = {"make": "Dell", "model": "U2720Q", "serial": "AB12"}
-        steps = {"mode": "change:1", "scale": "scale:1", "rotate": "rotate:1", "place": "place:1"}
+        steps = {"mode": "change:1", "scale": "scale:1", "rotate": "rotate:1", "position": "place:1"}
         done = self.at_once({
             action: partial(self.run_panel, [],
                             ["idle", "ready", "serial:AB12", "idle", step, "confirm", "close"],
@@ -1838,7 +1987,7 @@ class PanelRestoreTests(unittest.TestCase):
                 writes, _ = result()
                 self.assertEqual(len(writes), 2, writes)
                 order = writes[0]
-                self.assertEqual((order[:2], json.loads(order[3])), ([action, "HDMI-A-1"], identity))
+                self.assertEqual((order[:2], json.loads(order[-1])), ([action, "HDMI-A-1"], identity))
                 if action == "mode":
                     order[2] = "1280x720@60Hz"  # los modos del panel de pruebas no son de Sway
                 # Para cuando la CLI la ejecuta, en el conector hay otro monitor.
@@ -2391,6 +2540,7 @@ class ArrangeTests(unittest.TestCase):
         (["mode", "DP-2", "1280x720@60Hz"], [screen("DP-1"), screen("DP-2", 1920)]),
         (["scale", "DP-2", "2"], [screen("DP-1"), screen("DP-2", 1920)]),
         (["rotate", "DP-2", "90"], [screen("DP-1"), screen("DP-2", 1920)]),
+        (["position", "DP-2", "0", "1080"], [screen("DP-1"), screen("DP-2", 1920)]),
         (["place", "DP-2", "left"], [screen("DP-1"), screen("DP-2", 1920)]),
         # Ya está en ese lado: con otro monitor tampoco se responde que no hay nada que cambiar.
         (["place", "DP-2", "right"], [screen("DP-1"), screen("DP-2", 1920)]),

@@ -951,8 +951,19 @@ El panel lee el estado al abrirse y vuelve a leerlo cuando Sway emite un evento
 fabricante y modelo como texto plano; modo y escala si están encendidas, o
 «Apagada») y ofrece pasar a la siguiente distribución de teclado, ciclar la
 escala (1, 1.2, 1.5 y 2), ciclar los modos que anuncia cada pantalla, girarla
-(0°, 90°, 180° o 270°) y, con dos o más encendidas, colocarla a la izquierda, a
-la derecha, encima o debajo de las demás. El panel mide como mucho 520 px de
+(0°, 90°, 180° o 270°). Solo muestra los ajustes del monitor elegido: el que se
+agarra en el lienzo o el que se pulsa en la fila de botones numerados
+(«1: eDP-1»), que también alcanza las pantallas apagadas. Con dos o más
+encendidas, el lienzo dibuja cada una como un rectángulo a escala de su tamaño
+lógico (con escala y giro ya aplicados), con su número y su nombre. Se coloca
+arrastrándolo con el ratón, o con las flechas del teclado cuando el lienzo tiene
+el foco: un contorno con el color de acento muestra dónde quedará al soltar. La
+geometría (`Geometry.js`, funciones puras con pruebas) lo imanta a los lados de
+las demás sin huecos ni solapes, lo alinea con sus bordes y su centro, y no deja
+que una pantalla que estaba unida quede aislada; cada movimiento pasa por la
+misma confirmación con cuenta atrás de 15 s que el resto de cambios. El botón
+«Identificar» muestra durante 3 s un número grande en cada pantalla, el del
+rectángulo de ese monitor; no lee nada nuevo. El panel mide como mucho 520 px de
 alto; si no cabe, se desplaza, y muestra la pregunta de confirmación y lo que
 tenga el foco del teclado.
 
@@ -970,14 +981,14 @@ ni rotación (`""` o `null`). Las salidas que no son de escritorio (visores) se
 omiten.
 
 Además de `status` y `layout-next`, el CLI cambia las pantallas en vivo (el
-panel usa `scale`, `mode`, `place`, `rotate`, `apply` para deshacer y, si se cierra
+panel usa `scale`, `mode`, `position`, `rotate`, `apply` para deshacer y, si se cierra
 entretanto, `restore` para deshacer o `apply-save` para deshacer y guardar):
 
 | Orden | Efecto |
 |---|---|
 | `mode NOMBRE WxH@Hz` | Modo, entre los que anuncia la pantalla. |
 | `scale NOMBRE N` | Escala de 0,5 a 4 con dos decimales como máximo. |
-| `position NOMBRE X Y` | Posición absoluta en el escritorio, con números enteros. |
+| `position NOMBRE X Y` | Posición absoluta en el escritorio, con números enteros: la usa el lienzo del panel. |
 | `transform NOMBRE VALOR` | `normal`, `90`, `180`, `270`, `flipped`, `flipped-90`, `flipped-180` o `flipped-270`. |
 | `enable NOMBRE` / `disable NOMBRE` | Enciende o apaga la pantalla. |
 | `place NOMBRE LADO` | `left`, `right`, `above` o `below`: la lleva a ese extremo del escritorio. |
@@ -986,7 +997,7 @@ entretanto, `restore` para deshacer o `apply-save` para deshacer y guardar):
 | `restore JSON` | Como `apply`, pero omite las pantallas ausentes o apagadas y aplica el resto. |
 | `apply-save JSON` | Aplica como `restore` y, solo si se cumple, guarda como `save`. Si una pantalla presente ya no anuncia el modo pedido, aplica el resto, no guarda y responde `display.error_unreverted`. |
 
-`mode`, `scale`, `place` y `rotate` admiten un último argumento opcional con el
+`mode`, `scale`, `position`, `place` y `rotate` admiten un último argumento opcional con el
 monitor que se mostraba, tal como lo da `status`
 (`{"make":"…","model":"…","serial":"…"}`, con los tres campos). El panel lo manda
 siempre: si en el conector hay ya otro monitor, la orden responde
@@ -1112,7 +1123,7 @@ distinguen.
 
 Esos tres datos viajan con cada cambio y con la orden de reponer, y la CLI los
 compara con lo que hay en el conector, por si el panel no llegó a releerlo:
-`mode`, `scale`, `place` y `rotate` no cambian nada, `restore` y `apply-save`
+`mode`, `scale`, `position`, `place` y `rotate` no cambian nada, `restore` y `apply-save`
 omiten esa pantalla y reponen el resto, y `apply` rechaza la orden entera. Al
 guardar, la línea del monitor anterior se conserva si estaba guardada por marca,
 modelo y número de serie; la guardada por conector pasa a describir el monitor que
