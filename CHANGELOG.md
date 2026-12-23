@@ -17,10 +17,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   («Type annotations on default parameters are not supported») es anotar el propio parámetro que lleva
   valor (`value: string = ""`); anotar los demás parámetros o el tipo devuelto es válido, y varias
   pruebas dependen de ello al extraer los métodos con `): tipo {`. El criterio queda así para todo
-  el QML de `shell/` y de `tests/smoke/`: un parámetro con valor por defecto nunca se anota. Ninguna
-  firma actual lo incumple, así que no cambia el comportamiento. La prueba de `panelhost` ahora
-  recorre todos los `.qml` (también las firmas en varias líneas y los valores con paréntesis,
-  comas o cadenas) y otra comprueba con ejemplos que distingue una forma de la otra.
+  el QML de `shell/` y de `tests/smoke/`: un parámetro con valor por defecto nunca se anota. Es una
+  prueba preventiva: ninguna firma actual lo incumple y no se ha cambiado ninguna firma QML ni el
+  comportamiento. La prueba de `panelhost` recorre todos los `.qml` (también las firmas de `function`
+  y las funciones flecha, en varias líneas, con valores con paréntesis, comas o cadenas, y saltando
+  los comentarios) y otra comprueba con ejemplos que distingue una forma de la otra.
 - **CI: las pruebas unitarias se reparten en 3 shards en paralelo (#338, #339).** La suite
   tardaba 26-30 minutos en un solo job. Ahora `.github/workflows/unit.yml` ejecuta una matriz
   de 3 shards (`unit-shard`) con la misma imagen de Fedora, los mismos repositorios oficiales,

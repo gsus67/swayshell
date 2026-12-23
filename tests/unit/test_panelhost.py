@@ -49,18 +49,55 @@ def split_outside(text, separator):
     return parts
 
 
-def annotated_defaults(text):
-    """(line, parameter) of each `name: type = value` parameter in the `function` signatures of a QML text."""
-    found = []
-    for match in re.finditer(r"\bfunction\b\s*\w*\s*\(", text):
-        rest = text[match.end():]
-        end = next((index for index, char, depth in outside_strings(rest) if char == ")" and depth == -1), None)
-        if end is None:
+def blank_comments(text):
+    """The text with the `//` and `/* */` comments replaced by spaces (newlines kept, so the lines do not move)."""
+    out, index, quote, escaped = [], 0, "", False
+    while index < len(text):
+        char, pair = text[index], text[index:index + 2]
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = ""
+        elif char in "\"'`":
+            quote = char
+        elif pair in ("//", "/*"):
+            end = text.find("\n" if pair == "//" else "*/", index)
+            end = len(text) if end < 0 else end + (0 if pair == "//" else 2)
+            out.append("".join("\n" if c == "\n" else " " for c in text[index:end]))
+            index = end
             continue
-        for parameter in split_outside(rest[:end], ","):
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+
+def parameter_lists(text):
+    """(start, end) of each `( ... )` outside strings that is the parameter list of a `function` or of an arrow function."""
+    pairs, stack = [], []
+    for index, char, _ in outside_strings(text):
+        if char == "(":
+            stack.append(index)
+        elif char == ")" and stack:
+            pairs.append((stack.pop(), index))
+    return sorted(
+        (start, end) for start, end in pairs
+        if re.search(r"\bfunction\b\s*\w*\s*$", text[:start])
+        or re.match(r"\s*(:\s*[\w.]+\s*)?=>", text[end + 1:])
+    )
+
+
+def annotated_defaults(text):
+    """(line, parameter) of each `name: type = value` parameter in the `function` and arrow-function signatures of a QML text."""
+    text = blank_comments(text)
+    found = []
+    for start, end in parameter_lists(text):
+        for parameter in split_outside(text[start + 1:end], ","):
             head, *default = split_outside(parameter, "=")
             if default and ":" in head:
-                found.append((text.count("\n", 0, match.start()) + 1, " ".join(parameter.split())))
+                found.append((text.count("\n", 0, start) + 1, " ".join(parameter.split())))
     return found
 
 
@@ -628,10 +665,19 @@ ShellRoot {
             "function (z: real = 0.5) {}\n"
             "function ok(x: var, y: bool, z = \"a: b\", w = null): string {}\n"
             "function e(\n    x: int,\n    y: int = 2\n) {}\n"
+            "property var f: (b: string = \"\") => b\n"
+            "property var g: (a: int, b = 1): int => a\n"
+            "property var h: (a: int, b: int = 1): int => a\n"
+            "property var i: x => x\n"
+            "property var j: foo(a: int = 1)\n"
+            "// function k(x: int = 1) {}\n"
+            "/* function l(x: int = 1) {} */ function m(x = 1 /* y: int = 2 */) {}\n"
+            "function n(x = \"// y: int = 3\", y = 1) {} // it's a comment\n"
+            "function o(x: int = 1) {}\n"
         )
         self.assertEqual(annotated_defaults(text), [
             (1, "x: int = 1"), (2, 'y: string = ")"'), (4, "y: bool = false"), (5, "z: real = 0.5"),
-            (7, "y: int = 2"),
+            (7, "y: int = 2"), (11, 'b: string = ""'), (13, "b: int = 1"), (19, "x: int = 1"),
         ])
 
     def test_panel_host_renders_panel_as_item_inside_backdrop_without_popup_window(self):
