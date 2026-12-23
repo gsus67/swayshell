@@ -689,6 +689,7 @@ class StatusTests(unittest.TestCase):
             self.assertEqual(self.client.authorization_timeout, fw.READ_PRIVILEGED_TIMEOUT_SECONDS)
             self.status(privileged=False)
             self.assertEqual(self.client.deadline, 100.0 + fw.DBUS_READ_SECONDS)
+            self.assertEqual(self.client.authorization_timeout, self.client.timeout)
         self.assertGreater(fw.DBUS_READ_PRIVILEGED_SECONDS, fw.DBUS_READ_SECONDS)
 
     def cli_read(self, answers):

@@ -46,7 +46,9 @@ con destino, objeto, interfaces y métodos fijos. Los argumentos de datos se
 codifican como cadenas GVariant; su respuesta se analiza como datos, sin
 ejecutarla. No se añaden dependencias. Cada consulta Gio tiene un plazo de
 3 segundos, incluida la conexión; gdbus usa un plazo de 3 segundos y el proceso
-se limita a 4 segundos. Las respuestas de texto se limitan a 1 MiB al analizarlas.
+se limita a 4 segundos. La única excepción es `getZoneSettings2` en una lectura
+con privilegios: 45 s (46 s para el proceso gdbus), véase «Lecturas que piden la
+contraseña». Las respuestas de texto se limitan a 1 MiB al analizarlas.
 
 Si D-Bus no está disponible, deniega el acceso, agota el plazo o devuelve una
 respuesta inválida, se intenta la lectura existente mediante `firewall-cmd` (salvo si
@@ -57,7 +59,9 @@ El respaldo sin privilegios solo consulta `--state`, `--get-default-zone`,
 ausente, permiso denegado y timeout. Una lectura CLI de detalle correcta sustituye el
 error D-Bus. Se conserva la estructura JSON, las zonas predeterminada y activas,
 el orden de las reglas y los metadatos de reglas del sistema. El nuevo cliente
-D-Bus no solicita autenticación durante estas consultas.
+D-Bus no activa la autorización interactiva en estas consultas; aun así, en las
+lecturas de detalle firewalld puede pedir la contraseña a Polkit (véase «Lecturas
+que piden la contraseña»).
 
 ### Lecturas que piden la contraseña
 

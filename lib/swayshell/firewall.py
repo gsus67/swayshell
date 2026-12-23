@@ -1635,7 +1635,8 @@ def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, priv
     # password, and a deadline that passes meanwhile is a pending authorization, not a failed read.
     deadline = time.monotonic() + (DBUS_READ_PRIVILEGED_SECONDS if privileged else DBUS_READ_SECONDS)
     client.deadline = deadline
-    client.authorization_timeout = READ_PRIVILEGED_TIMEOUT_SECONDS
+    # Only a privileged read widens the limit of the Polkit-authorized getters; any other keeps the base one.
+    client.authorization_timeout = READ_PRIVILEGED_TIMEOUT_SECONDS if privileged else client.timeout
 
     def read(method, *args):
         if time.monotonic() >= deadline:
