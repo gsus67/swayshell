@@ -25,6 +25,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   no termina en su propia barra, y reconociendo los literales de expresión regular, de modo que una
   comilla, un `/*` o una `/` dentro de `[...]` no abren una cadena ni un comentario) y otra comprueba
   con ejemplos que distingue una forma de la otra.
+- **Pruebas: `test_layout_changes_are_saved_only_after_confirming` ya no falla de forma intermitente (#361).**
+  El caso «closed while saving» (y los demás que cierran el panel con un guardado en marcha) fallaba
+  a veces con `got[len(writes):] == []` en lugar de `[['save']]`. La causa no era un defecto del
+  panel: el CLI falso simulaba un guardado colgado con `time.sleep(5)`. Si la máquina estaba tan
+  cargada que la prueba tardaba más de 5 s en cerrar el panel, el guardado ya había acabado, el panel
+  dejaba de deberlo (`saving` pasa a falso al salir el escritor) y, con razón, no lo relanzaba. Ahora
+  la orden «hang» sigue en marcha hasta que el panel o la prueba la matan o desaparece el directorio del
+  caso, sin plazo fijo, y una prueba nueva con reloj simulado comprueba que no acaba sola. El
+  panel no cambia.
 - **La prueba de la unión con el servicio ocupado ya no falla al azar (#355).** El formulario
   quita el aviso «ocupado» desde un temporizador de cero milisegundos, una vuelta del bucle después
   de que `busy` baje, y la sonda podía juzgar en ese hueco. Ahora espera una vuelta más, también
