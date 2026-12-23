@@ -162,13 +162,14 @@ cualquier acción que necesite un paquete, sigue las reglas de siempre: terminal
 flotante y confirmación.
 
 Abrir la guía solo lee lo que Inicio necesita para mostrarse: la configuración de
-swayshell, las aplicaciones fijadas y recientes (si no hay barra de tareas) y si
-quedó una instalación de la máquina de Windows. No escanea las aplicaciones instaladas: eso ocurre, como
-mucho una vez por apertura, al salir de la guía o al buscar. Las comprobaciones
-de hibernación y mantenimiento se hacen al pasar a otra sección, al buscar, al
-elegir **Ver tus archivos** o al elegir la fila de Windows. Esas dos filas
-preguntan primero y abren con la respuesta; si falta lo que necesitan, quedan
-atenuadas con el motivo. Si empiezas a buscar o eliges otro
+swayshell, las aplicaciones fijadas y recientes (si no hay barra de tareas) y el
+archivo `windows-vm.json`, que indica si hay una máquina de Windows (instalada, a
+medio instalar o quitada conservando sus datos). No escanea las aplicaciones
+instaladas: eso ocurre, como mucho una vez por apertura, al salir de la guía o al
+buscar. Las comprobaciones de hibernación y mantenimiento se hacen al pasar a
+otra sección, al buscar, al elegir **Ver tus archivos** o al elegir la fila de
+Windows. Esas dos filas preguntan primero y abren con la respuesta; si falta lo
+que necesitan, quedan atenuadas con el motivo. Si empiezas a buscar o eliges otro
 paso antes de que llegue la respuesta, no se abren: vuelve a elegir la fila.
 
 En cada inicio de sesión, `swayshellctl first-steps` espera al shell y abre
@@ -471,18 +472,27 @@ transitoria del gestor de usuario (`systemd-run` + `unix_chkpwd`, solo cuentas
 locales `pam_unix`), enviando la contraseña únicamente por `stdin` y aplicando
 una pausa de 2 segundos tras cada intento fallido. `swayshellctl lock` respeta
 `lock.backend`; con el nativo verifica `isLocked` tras un breve retardo y, si el
-shell no está disponible o Sway rechaza `WlSessionLock`, recurre a swaylock si
+shell no está disponible o no ha llegado a pedir el bloqueo, recurre a swaylock si
 están disponibles sus requisitos. La llamada directa
 `quickshell ipc -p …/shell/shell.qml call swayshell lock` activa el nativo.
-Si el shell
-cae o se reinicia mientras la sesión está bloqueada, Sway mantiene el bloqueo y el
-nuevo shell detecta el marcador de sesión en `$XDG_RUNTIME_DIR` para volver a
-mostrarlo automáticamente (y, si el servicio está detenido, puedes ejecutar
-`swayshellctl lock` desde una TTY con `WAYLAND_DISPLAY` y `SWAYSOCK`). Si falta
-tanto el shell como la alternativa, selecciona la fila atenuada para ver el
+
+En su primer bloqueo, el nativo comprueba `systemd-run` y `unix_chkpwd`. Si falta
+alguno o la comprobación no responde en 2 segundos, intenta el respaldo con
+swaylock (necesita `swaylock`, `pgrep`, `systemd-run` y el entorno de sesión) y, si
+ese respaldo falla o no termina en 3 segundos, bloquea de forma nativa igualmente.
+La sesión solo queda sin bloquear si Sway rechaza también ese bloqueo y swaylock
+vuelve a fallar. Cuando de verdad falta `systemd-run` o
+`unix_chkpwd`, esa pantalla muestra un aviso y no puede verificar la contraseña:
+desde una TTY, instala lo que falte y ejecuta `systemctl --user restart swayshell`.
+
+Si el shell cae o se reinicia mientras la sesión está bloqueada, Sway mantiene el
+bloqueo y el nuevo shell detecta el marcador de sesión en `$XDG_RUNTIME_DIR` para
+volver a mostrarlo automáticamente (y, si el servicio está detenido, puedes
+ejecutar `swayshellctl lock` desde una TTY con `WAYLAND_DISPLAY` y `SWAYSOCK`). Si
+falta tanto el shell como la alternativa, selecciona la fila atenuada para ver el
 motivo. Fondos y el instalador gestionan el listener de `swayidle` que arranca con
-Sway e invoca `swayshellctl lock` ante las solicitudes de bloqueo de logind. Las demás acciones muestran Confirmar y Cancelar
-dentro del menú. Cancelar recibe el foco
+Sway e invoca `swayshellctl lock` ante las solicitudes de bloqueo de logind. Las
+demás acciones muestran Confirmar y Cancelar dentro del menú. Cancelar recibe el foco
 inicial. Con Tab o las flechas puedes seleccionar Confirmar y pulsar Intro.
 También puedes hacer clic en Confirmar. La confirmación se acepta desde los
 400 ms hasta antes de los 5 s. Esc cancela y vuelve a Energía. Cerrar el menú

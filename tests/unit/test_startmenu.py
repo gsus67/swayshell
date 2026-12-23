@@ -682,8 +682,12 @@ ShellRoot {
                     root.openMenu();
                     report.probing = root.sample();
                     phase = 1;
-                } else if (phase === 1 && panel.maintenanceData.terminal && !panel.applications.loading
-                        && !panel.applications.busy()) {
+                } else if (phase === 1 && !panel.maintenanceData.terminal) {
+                    // The state file is read before the probe answers: sampled then, the step is already listed.
+                    const early = root.sample();
+                    if (early.step !== "absent" && !report.loaded)
+                        report.loaded = early;
+                } else if (phase === 1 && !panel.applications.loading && !panel.applications.busy()) {
                     report.read = root.sample();
                     // Probed again, as after an action: the previous answer is still in hand.
                     for (let i = 0; i < panel.resources.length; i++)
@@ -864,9 +868,13 @@ class CatalogueScanTests(unittest.TestCase):
                 with self.subTest(windows=windows, with_taskbar=with_taskbar):
                     report = self.windows_rows(with_taskbar, windows)
                     # Nothing is known yet: the list may still hold a shortcut deleted since it was read.
-                    self.assertEqual(report["probing"]["step"], "absent")
-                    self.assertNotEqual(report["probing"]["tools"], "open")
-                    self.assertNotEqual(report["probing"]["search"], "open")
+                    for sampled in ("probing", "loaded"):
+                        self.assertIn(sampled, report)
+                        self.assertNotEqual(report[sampled]["step"], "open", sampled)
+                        self.assertNotEqual(report[sampled]["tools"], "open", sampled)
+                        self.assertNotEqual(report[sampled]["search"], "open", sampled)
+                    # The state file only says there is a machine: the step is listed, but cannot be opened yet.
+                    self.assertEqual(report["loaded"]["step"], "inert")
                     self.assertEqual(report["read"], dict(zip(rows, expected)))
                     self.assertEqual(report["reprobing"], dict(zip(rows, ("inert", "inert", "inert", False))))
 
