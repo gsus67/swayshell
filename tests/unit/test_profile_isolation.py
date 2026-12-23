@@ -184,8 +184,8 @@ class ProfileIsolationTests(unittest.TestCase):
             Path(directory).mkdir()  # for the context manager
 
     def test_the_documented_commands_import_the_tests_package(self):
-        # Without `-t .` the discovery is not guaranteed to import `tests` (a single module does not), and the
-        # run would use the profile of the caller.
+        # Without `-t .` the discovery is not guaranteed to import `tests` (nor does a module run by its file
+        # path), and the run would use the profile of the caller.
         command = re.compile(r"unittest discover\b[^`\n]*")
         found = []
         guides = [

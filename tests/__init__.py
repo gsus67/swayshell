@@ -15,8 +15,9 @@ MISE_DATA_DIR and MISE_CONFIG_DIR keep pointing at the profile of the caller (se
 when they are unset), so a run started through a mise shim still finds its interpreter.
 
 The package must be imported: run the suite from the repository root with `discover -s tests/unit -t .`
-(a bare `-s tests/unit`, or a single module, is not guaranteed to import it). The tests themselves must not
-rely on this to run a real flatpak: they fake the program.
+(a bare `-s tests/unit`, or a module run by its file path, is not guaranteed to import it; a module run by
+its dotted name, `tests.unit.<module>`, does). The tests themselves must not rely on this to run a real
+flatpak: they fake the program.
 """
 
 import atexit

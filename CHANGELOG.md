@@ -24,7 +24,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   comprueban que las ejecuciones hijas, detenidas por señal, no dejan ningún directorio.
   `MISE_DATA_DIR` y `MISE_CONFIG_DIR` siguen apuntando a tu perfil, para que una ejecución lanzada
   desde un shim de mise encuentre su intérprete. Eso exige importar el paquete: un `discover` sin
-  `-t .` o un solo módulo no lo garantizan, las guías ejecutan la suite con
+  `-t .` o un módulo lanzado por su ruta no lo garantizan (por su nombre con puntos,
+  `tests.unit.<módulo>`, sí se importa), las guías ejecutan la suite con
   `discover -s tests/unit -t .` (`CONTRIBUTING.md` lo explica), y
   `tests/unit/test_profile_isolation.py` lo comprueba, además de que un programa que escribe en esos
   cuatro directorios, lanzado desde un perfil ajeno por las funciones reales del sondeo, no lo modifica.
