@@ -10,9 +10,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 - **La terminal de instalación distingue «cancelado» de «interrumpido» al cerrar la ventana,
-  aunque la señal de cierre llegue tarde o a la vez que el fin de `sudo` (#310).** Al cerrar la ventana la señal de cierre competía con el fin de `sudo`, y la
-  prueba `test_terminal_prompt_closed_window_says_whether_anything_ran` fallaba de forma
-  intermitente. Ahora: (1) si `sudo` termina con error antes de que llegue la señal, el programa
+  aunque la señal de cierre llegue tarde o a la vez que el fin de `sudo` (#310).** Al cerrar la
+  ventana la señal de cierre competía con el fin de `sudo`, y la prueba
+  `test_terminal_prompt_closed_window_says_whether_anything_ran` fallaba de forma intermitente. Ahora: (1) si `sudo` termina con error antes de que llegue la señal, el programa
   comprueba también si la terminal ya se ha colgado y, en ese caso, cuenta el cierre como la señal
   que fue (`window_gone` y `stopped`); (2) una parada que llega mientras se lanza `sudo` (dentro
   de `Popen`) se anota y se cuenta cuando el proceso ya existe, y si además `Popen` falla se
@@ -32,12 +32,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   empiece (queda dicho en el código), pero en ningún caso cambia el resultado de lo que ya
   terminó bien. Pruebas: una lanza cada una de las señales (`SIGINT`, `SIGHUP`, `SIGTERM`) en cada
   línea de ejecución del programa desde la primera tras restaurar la máscara de señales (también
-  las del nivel de módulo anteriores a `if __name__`), en seis escenarios, y comprueba que el
-  código es siempre uno de los esperados; otras cierran la ventana de una terminal real en todos
-  los órdenes posibles (con la señal retenida, también con dos órdenes de las que la primera
-  termina bien; dirigida a otro hilo, sin pausa durante la salida y con el emisor fuera del grupo
-  de la ventana); otras comprueban qué es una terminal colgada, que un cierre confirmado solo por
-  la terminal cuenta como respuesta y que el manejador de la ventana no espera ningún cerrojo.
+  las del nivel de módulo anteriores a `if __name__`), en seis escenarios (6×3 casos de señal en
+  cada línea), y comprueba que el código es siempre uno de los esperados; otras cierran la
+  ventana de una terminal real con la señal libre, retenida (nunca llega), perdida (dirigida a
+  otro hilo) y en inundación de cuelgues (sin pausa durante la salida, con el emisor fuera del
+  grupo de la ventana), y con una cadena de dos órdenes de las que la primera termina bien; otras
+  comprueban qué es una terminal colgada, que un cierre confirmado solo por la terminal cuenta
+  como respuesta y que el manejador de la ventana no espera ningún cerrojo.
 - **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al
   hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
   conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese

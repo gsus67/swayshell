@@ -41,10 +41,10 @@ from swayshell.i18n import t, using_language  # noqa: E402
 DNF_INSTALL = ("/usr/bin/dnf", "install")
 
 # SelinuxPackageTerminal.qml reads all three. CANCELLED: the user said no at the prompt or at the
-# password, or closed the window there, or a stop arrived as the first sudo was being started (even
-# if its launch failed, or the terminal was already hung up before the first command): nothing
-# ran. INTERRUPTED: stopped after a command had
-# started, so part of the work may be done. KILLED: not an exit of this program but what foot
+# password, or closed the window there, or a stop arrived as a sudo was being started before any
+# command had run (even if that launch failed, or the terminal was already hung up before the first
+# command): nothing ran. INTERRUPTED: stopped after a command had started, so part of the work may
+# be done. KILLED: not an exit of this program but what foot
 # answers when it had to kill it, still waiting 60 s after its window was closed.
 CANCELLED = 125
 INTERRUPTED = 128 + signal.SIGINT
