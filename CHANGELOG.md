@@ -33,6 +33,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   habla de perfiles ni de Wi-Fi. Si un punto de acceso no se puede activar y el borrado de
   su perfil agota el tiempo límite o el tamaño, se conserva el aviso del primer fallo.
 
+- **La guía del menú de inicio describe lo que muestra «Actualizar swayshell» (#261).**
+  Antes de confirmar se ven el canal, el `git fetch` de la consulta previa (se ejecuta hacia
+  una copia temporal) y, si hay una actualización aplicable, los asuntos de los cambios,
+  sin identificadores de commit, y las versiones cuando las etiquetas permiten nombrarlas.
+  Los comandos principales que actúan sobre la copia instalada aparecen después de
+  confirmar.
 - **El bootstrap ya no ignora `--release` ni las opciones de firma sobre una copia Git
   (#250).** Si `~/.local/share/swayshell-src` contiene `.git`, `--release` (o la variable
   `SWAYSHELL_RELEASE`), `--require-signature` y `--allow-unsigned` se rechazan con un
