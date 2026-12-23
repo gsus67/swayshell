@@ -94,7 +94,7 @@ class InstallerPackagesTests(unittest.TestCase):
         self.stub("swaybg")
         # Present by default, so these tests only see the prompts they are about; the optional feature
         # groups that offer them are covered in test_install.
-        for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "curl", "ping", "wg", "firewall-cmd", "lspci", "fwupdmgr",
+        for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "curl", "ping", "wg", "firewall-cmd", "ss", "lspci", "fwupdmgr",
                      "powerprofilesctl", "brightnessctl", "pipewire", "wpctl", "pactl", "pkexec", "udevadm", "swaylock",
                      "swayidle", "pgrep", "grim", "slurp", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
                      "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open", "podman"):
@@ -951,7 +951,7 @@ class InstallerPackagesTests(unittest.TestCase):
             self.stub(name)
         self.stub("rpm", 'if [[ $1 == -E ]]; then echo 45; '
                   'else [[ $3 != papirus-icon-theme && $3 != tuned-ppd ]]; fi\n')
-        for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "ping", "wg", "firewall-cmd", "lspci", "fwupdmgr",
+        for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "ping", "wg", "firewall-cmd", "ss", "lspci", "fwupdmgr",
                      "powerprofilesctl", "brightnessctl", "wpctl", "pactl", "pkexec", "udevadm", "swaylock", "swayidle",
                      "pgrep", "grim", "slurp", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
                      "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open", "podman"):
@@ -969,7 +969,7 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertEqual(listed, [
             "Nerd Font + Noto Sans Symbols 2", "Chromium", "flatpak", "btop", "bluez", "wlsunset/gammastep",
             "fastfetch", "fzf", "fuzzel", "Thunar", "Mousepad", "imv", "mpv", "qrencode + wl-clipboard",
-            "NetworkManager + iputils", "WireGuard", "firewalld", "pciutils", "fwupd", "power-profiles-daemon",
+            "NetworkManager + iputils", "WireGuard", "firewalld + iproute2", "pciutils", "fwupd", "power-profiles-daemon",
             "Podman", "brightnessctl", "WirePlumber + pactl", "polkit + udev", "swaylock + swayidle + procps-ng",
             "grim + slurp", "util-linux + util-linux + util-linux + udisks2 + xdg-utils", "libnotify",
             "xdg-mime + gio (GLib) + gsettings (GLib) + desktop-file-utils",
