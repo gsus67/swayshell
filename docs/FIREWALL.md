@@ -47,7 +47,7 @@ codifican como cadenas GVariant; su respuesta se analiza como datos, sin
 ejecutarla. No se añaden dependencias. Cada consulta Gio tiene un plazo de
 3 segundos, incluida la conexión; gdbus usa un plazo de 3 segundos y el proceso
 se limita a 4 segundos. La única excepción es `getZoneSettings2` en una lectura
-con privilegios: 45 s (46 s para el proceso gdbus), véase «Lecturas que piden la
+con privilegios: 45 s para toda la lectura (el proceso gdbus no pasa de ese tope), véase «Lecturas que piden la
 contraseña». Las respuestas de texto se limitan a 1 MiB al analizarlas.
 
 Si D-Bus no está disponible, deniega el acceso, agota el plazo o devuelve una

@@ -130,6 +130,7 @@ class FakeClient:
     """firewalld is not on the bus, so the CLI reads follow; its calls are priced by the test."""
 
     deadline = None
+    timeout = firewalld_dbus.READ_TIMEOUT_SECONDS
 
     def has_owner(self, **_):
         raise firewalld_dbus.FirewalldDBusError("failed")
