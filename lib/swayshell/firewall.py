@@ -1611,8 +1611,9 @@ def _dbus_zone_lines(zone, settings):
         line = ": ".join((str(key).replace("_", "-"), _dbus_unknown_value(value)))
         # The line stays as firewalld sent it, so the same setting compares equal in the runtime and permanent
         # configurations (the match digest is made from this text). Only "\n" is neutralized, because it would start
-        # another line; _read_text cleans what is shown and marks an unterminated string command as a cut.
-        unknown.append(line.replace("\n", " "))
+        # another line, and leading spaces or tabs would make it an indented line read as a known key or an item of
+        # one; _read_text cleans what is shown and marks an unterminated string command as a cut.
+        unknown.append(line.replace("\n", " ").lstrip(" \t"))
     return [zone, *(line for key in order for line in blocks[key]), *unknown]
 
 

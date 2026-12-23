@@ -738,6 +738,15 @@ class StatusTests(unittest.TestCase):
         self.assertEqual([rule["kind"] for rule in rules], ["target", "rule"])
         self.assertTrue(rules[1]["unrecognized"])
 
+    def test_an_unknown_dbus_key_with_leading_whitespace_never_passes_for_a_known_one(self):
+        for key in ("  services", "\tservices", " \t ports", "  target", "\trule x"):
+            with self.subTest(key=key):
+                self.client.get_zone_settings.return_value = zone_settings(**{key: "ssh"})
+                rules = self.public_rules()
+                self.assertEqual([rule["kind"] for rule in rules], ["target", "rule"])
+                self.assertTrue(rules[1]["unrecognized"])
+                self.assertFalse(rules[1]["removable"])
+
     def test_zone_priorities_are_read_from_dbus(self):
         self.client.get_zone_settings.return_value = zone_settings(ingress_priority=-10, egress_priority=5)
         rules = self.public_rules()

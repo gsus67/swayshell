@@ -1656,7 +1656,8 @@ class FirewallParsingTests(unittest.TestCase):
     def test_a_firewalld_target_and_rich_rule_are_shown_without_hidden_characters(self):
         parsed = fw.parse_firewalld_list_all(
             "public (active)\n  target: default\n  services: ssh\n"
-            "  rich rules: \n\trule family=\"ipv4\" source address=\"10.0.0.1\" log prefix=\"a\u202eb\u200b\x1b[31mc\" accept\n")
+            "  rich rules: \n\trule family=\"ipv4\" source address=\"10.0.0.1\" "
+            "log prefix=\"a\u202eb\u200b\x1b[31mc\" accept\n")
         rich = [r["target"] for r in parsed["rules"] if r["kind"] == "rich"]
         self.assertEqual(rich, ['rule family="ipv4" source address="10.0.0.1" log prefix="abc" accept'])
 
