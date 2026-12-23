@@ -532,9 +532,9 @@ ayudante aparte de una unidad transitoria del gestor de usuario (`systemd-run` +
 `unix_chkpwd`, solo cuentas locales `pam_unix`), enviando la contraseña
 únicamente por `stdin` y aplicando una pausa de 2 segundos tras cada intento
 fallido. `swayshellctl lock` respeta `lock.backend`; con el nativo verifica
-`isLocked` tras un breve retardo y, si el shell no está disponible o no ha
-llegado a pedir el bloqueo, recurre a swaylock si están disponibles sus
-requisitos. La llamada directa
+`isLocked` hasta unos 3 segundos (deja de esperar en cuanto el shell lo
+confirma) y, si el shell no está disponible o no ha llegado a pedir el bloqueo,
+recurre a swaylock si están disponibles sus requisitos. La llamada directa
 `quickshell ipc -p …/shell/shell.qml call swayshell lock` activa el nativo.
 
 En su primer bloqueo, el nativo comprueba `systemd-run` y `unix_chkpwd`. Si falta

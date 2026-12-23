@@ -123,6 +123,19 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   último cambio, y no muestra estado, motivo ni sesiones ni ofrece activar. Permite volver
   a leerlo y, salvo que el programa rechace la cuenta, desactivar. Una nueva lectura
   retira la confirmación pendiente.
+- **El bloqueo de pantalla ya no sondea al arrancar (#247, #320).** El shell ejecutaba al
+  iniciarse una comprobación (`/usr/bin/test -x`) de `systemd-run` y `unix_chkpwd`; ahora la
+  hace en el primer bloqueo (la única excepción es un arranque que recupera un bloqueo
+  pendiente, porque bloquea enseguida). Ese bloqueo espera la respuesta antes de tomar la
+  sesión: si ya consta que falta una herramienta no espera a la otra, y si falta alguna o no
+  responde en 2 segundos, intenta `swaylock` (que también necesita `pgrep` y `systemd-run`)
+  y, si ese respaldo falla o no termina en 3 segundos, toma el bloqueo nativo, aunque sin
+  `systemd-run` o `unix_chkpwd` esa pantalla no puede verificar la contraseña. La sesión solo
+  queda sin bloquear si Sway rechaza también ese bloqueo nativo y el respaldo vuelve a
+  fallar. Un respaldo detenido no puede lanzar `swaylock` más tarde. `swayshellctl lock`
+  espera ahora hasta unos 3 segundos, medidos con un reloj, a que el shell confirme el bloqueo
+  (antes, 0,6 segundos de pausas más hasta 4 consultas de 5 segundos cada una, unos 20,6 en el
+  peor caso), para que no lance `swaylock` mientras el shell todavía comprueba las herramientas.
 - **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al
   hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
   conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese
@@ -241,15 +254,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `bin/swayshellctl apply --setting gpu nvidia true`; se respeta el mínimo de 5 segundos
   entre consultas. Las esperas se miden con un reloj monótono: cambiar la hora del sistema
   ya no detiene las consultas ni adelanta ninguna.
-- **El bloqueo de pantalla ya no sondea al arrancar (#247).** El shell ejecutaba al iniciarse
-  una comprobación de `systemd-run` y `unix_chkpwd`; ahora la hace en el primer bloqueo (la
-  única excepción es un arranque que recupera un bloqueo pendiente, porque bloquea
-  enseguida). Ese bloqueo espera la respuesta antes de tomar la sesión: si falta alguna
-  herramienta o no responde en 2 segundos, intenta `swaylock` (que también necesita `pgrep`
-  y `systemd-run`) y, si ese respaldo falla o no termina en 3 segundos, toma el bloqueo
-  nativo, aunque sin `systemd-run` o `unix_chkpwd` esa pantalla no puede verificar la
-  contraseña. La sesión solo queda sin bloquear si Sway rechaza también ese bloqueo nativo
-  y el respaldo vuelve a fallar. Un respaldo detenido no puede lanzar `swaylock` más tarde.
 - **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si
   faltaba la primera vez, abría por su cuenta una terminal para instalarlo (en Fedora, desde
   un repositorio de terceros). Ahora solo se ofrece cuando lo pides: desde el instalador

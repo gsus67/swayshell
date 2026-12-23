@@ -271,10 +271,17 @@ de Quickshell con `WlSessionLock` y, para autenticar, `systemd-run` y `unix_chkp
 termina en 3 segundos, bloquea igualmente sin poder verificar la contraseña. Solo
 queda sin bloquear si Sway rechaza además ese bloqueo y swaylock vuelve a fallar.
 Cuando `swayshellctl lock` pide el bloqueo al shell, solo espera su confirmación
-unos 0,6 segundos (más lo que tarden las consultas), pero el primer bloqueo del
-shell puede tardar 5 (2 de comprobación y 3 de respaldo). Si entretanto swaylock
+hasta unos 3 segundos (el plazo de la comprobación de herramientas del primer bloqueo,
+2, más 1 de margen; termina en cuanto el shell lo confirma y solo agota el plazo si no
+llega a confirmarlo). Si la comprobación y el respaldo
+agotan sus plazos, ese primer bloqueo puede tardar 5 segundos (2 de comprobación y
+3 de respaldo). Si entretanto swaylock
 tampoco puede actuar, la orden devuelve un error aunque el shell bloquee la sesión
-después. Consulta [Energía](STARTMENU.md#energía).
+después. Si el shell tarda más de ese margen en lanzar su respaldo, la orden y el
+shell pueden lanzar `swaylock` a la vez: el segundo en lanzarse no puede bloquear
+porque la sesión ya lo está. Solo si ese segundo es el de la orden, esta puede
+devolver un error aunque la sesión esté bloqueada; si es el del shell, la orden
+bloquea y termina bien. Consulta [Energía](STARTMENU.md#energía).
 
 El instalador no activa ni inicia servicios del sistema (NetworkManager,
 firewalld, fwupd, power-profiles-daemon): solo instala los paquetes. Si un
