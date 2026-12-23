@@ -13,10 +13,13 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
 sys.path.insert(0, str(ROOT / "lib"))
-from swayshell import shell_update, units  # noqa: E402
-from swayshell.config import ConfigError  # noqa: E402
-from swayshell.i18n import using_language  # noqa: E402
+from swayshell import shell_update, units
+from swayshell.config import ConfigError
+from swayshell.i18n import using_language
 
 AGENT = "swayshell-polkit.service"
 MAIN = units.MAIN_UNIT
