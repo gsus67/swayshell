@@ -204,10 +204,11 @@ Item {
                         highlighted: profile?.active === true
                         interactive: enabled && !panel.profiles?.busy
                         enabled: profile?.available === true
-                        opacity: enabled ? 1 : Theme.disabledControlOpacity
+                        // The profile in use is not unavailable for being the current one.
+                        checkable: true
+                        checked: highlighted
+                        groupChoice: true
                         Accessible.role: Accessible.RadioButton
-                        Accessible.checkable: true
-                        Accessible.checked: highlighted
                         onClicked: if (interactive) panel.profiles.setProfile(modelData.id)
                     }
                 }

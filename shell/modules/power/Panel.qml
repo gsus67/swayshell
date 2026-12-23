@@ -54,7 +54,6 @@ Item {
                     width: contents.width
                     label: modelData.label
                     interactive: !panel.confirming && !!panel.power?.can(modelData.id) && !panel.power.busy
-                    opacity: modelData.id === "lock" && panel.power?.lockReason ? Theme.disabledControlOpacity : 1
                     onClicked: {
                         if (!interactive)
                             return;

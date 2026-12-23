@@ -9,6 +9,25 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Los botones no disponibles se ven apagados y la casilla de riesgo del
+  cortafuegos muestra su estado (#366).** `IconButton` atenúa por sí mismo,
+  con `Theme.disabledControlOpacity`, todo botón con `interactive` en falso,
+  salvo los rótulos que nunca fueron un control (`staticDisplay`). Se quitan
+  las copias de esa misma atenuación en cada uso (cortafuegos, SELinux, red,
+  formulario IPv4…), que así dejan de poder olvidarse. Solo la opción actual de
+  un grupo (marcada `groupChoice`, `checkable` y `checked`) no se atenúa por
+  ser la actual; una casilla o un conmutador (`checkable` a secas, como la
+  casilla de riesgo, «Nueva regla» o «Reglas avanzadas» del cortafuegos) se
+  atenúa igual que cualquier botón cuando no se puede usar. Los paneles de
+  energía, batería (perfiles) y audio (silenciar) ya no fijan su propia
+  opacidad, y los botones de módulo del editor de la barra se ven atenuados
+  mientras el editor no está listo. Una prueba estática impide que un
+  `IconButton` vuelva a fijar una opacidad que repita la atenuación o deje
+  parecer usable un botón que no lo es, y otra que `groupChoice` falte en un
+  grupo o aparezca en una casilla. La casilla «Entiendo el riesgo y quiero
+  continuar» del cortafuegos muestra ahora un icono de casilla vacía o marcada
+  (`checkbox-off` y `checkbox-on`, con su glifo Unicode y el de Nerd Font), no
+  solo el cambio de color.
 - **Cortafuegos: el identificador de una regla de `ufw` ya no colisiona ni lleva caracteres
   invisibles (#351).** El id unía destino y origen con `:` tal cual, de modo que `2001:db8::1`
   con origen `2` y `2001:db8::1:2` daban el mismo id, y los caracteres invisibles o secuencias
