@@ -408,10 +408,11 @@ detrás de ese enlace en la carpeta real que el enlace nombra (por ejemplo,
 `/var/mnt/<nombre>`) no figura como partición del sistema: el menú muestra ese
 mismo aviso del enlace y no deja **Abrir**, **Desmontar** ni activar **Montar al
 iniciar**. Si el enlace lleva a cualquier otra carpeta (`/var`, `/home`…), lo
-montado en rutas del sistema sigue figurando como «Partición del sistema». Tampoco se admiten
-enlaces dentro de `/mnt`. Si el enlace es el admitido pero falta la carpeta
-`/var/mnt`, el aviso lo dice: se crea con `sudo mkdir -m 0755 /var/mnt` y se
-repite.
+montado en rutas del sistema sigue figurando como «Partición del sistema».
+Tampoco se admiten enlaces dentro de `/mnt`. Si el enlace es el admitido pero
+falta la carpeta `/var/mnt`, tanto el menú como el aviso de **Montar al
+iniciar** lo dicen, sin culpar al enlace: se crea con
+`sudo mkdir -m 0755 /var/mnt` y se repite.
 
 El servicio de Swayshell corre aislado y desde dentro los archivos de `root` se
 ven con el UID de desbordamiento del sistema (normalmente 65534). Ese UID se

@@ -1290,6 +1290,7 @@
   "startmenu.disks_mnt_link": "/mnt es un enlace que no se admite. Solo vale un enlace de root a /var/mnt cuya ruta no puedan modificar otros usuarios.",
   "startmenu.disks_mnt_link_unchanged": "/mnt es un enlace que no se admite; no se ha cambiado nada. Solo vale un enlace de root a /var/mnt cuya ruta no puedan modificar otros usuarios.",
   "startmenu.disks_mnt_missing": "/mnt enlaza a {name}, pero esa carpeta no existe; no se ha cambiado nada. Créala con «sudo mkdir -m 0755 {name}» y repite.",
+  "startmenu.disks_mnt_absent": "/mnt enlaza a /var/mnt, pero esa carpeta no existe. Créala con «sudo mkdir -m 0755 /var/mnt» y repite.",
   "startmenu.disks_point_busy": "No se puede usar {name} para montar al iniciar: no es una carpeta vacía. Si este disco está montado ahí, desmóntalo y repite. No se ha cambiado nada.",
   "startmenu.disks_point_unreadable": "No se puede usar {name} para montar al iniciar: no se puede leer su contenido, así que no se sabe si está vacía. Si este disco está montado ahí, desmóntalo; si no, revisa los permisos de la carpeta, y repite. No se ha cambiado nada.",
   "startmenu.disks_failed": "No se pudo actualizar /etc/fstab.",

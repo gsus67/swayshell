@@ -213,10 +213,14 @@ def linked_root(mount_root=MOUNT_ROOT, *, display=False):
     return real
 
 
-def missing_target(mount_root):
-    """Carpeta admitida a la que apunta el enlace de root mount_root y que no existe; None si no es el caso."""
+def missing_target(mount_root, *, display=False):
+    """Carpeta admitida a la que apunta el enlace de root mount_root y que no existe; None si no es el caso.
+
+    Con display vale también el UID con el que se ve a root dentro del servicio (solo para mostrar).
+    """
+    owners = ROOT_UIDS | (ownership.hidden_root_uids() if display else frozenset())
     try:
-        if os.lstat(mount_root).st_uid not in ROOT_UIDS:
+        if os.lstat(mount_root).st_uid not in owners:
             return None
         target = os.path.normpath(mount_root.parent / os.readlink(mount_root))
     except OSError:
@@ -299,7 +303,10 @@ def entries(*, rows=None, fstab=FSTAB, runner=None, mount_root=MOUNT_ROOT):
     listing = partitions(runner) if rows is None else rows
     text = read_fstab(fstab) or ""
     marked, referenced, repair = marked_uuids(text), referenced_uuids(text), repair_uuids(text)
-    behind = rejected_bases(mount_root, linked_root(mount_root, display=True))
+    real_root = linked_root(mount_root, display=True)
+    behind = rejected_bases(mount_root, real_root)
+    # Enlace admitido a una carpeta que no existe: nada puede estar montado detrás y el motivo es esa carpeta.
+    absent = behind is not None and missing_target(mount_root, display=True) is not None
     menu = []
     for row in listing:
         uuid = row.get("uuid") or ""
@@ -307,17 +314,18 @@ def entries(*, rows=None, fstab=FSTAB, runner=None, mount_root=MOUNT_ROOT):
         system = is_system(row, mount_root, display=True, bases=behind)
         # Solo parece del sistema por estar tras un enlace no admitido: el motivo es el enlace
         # (también para Abrir y Desmontar, que no funcionan por ese enlace).
-        mnt_link = behind is not None and not system and is_system(row, mount_root, display=True)
+        mnt_link = behind is not None and not system and is_system(row, mount_root, bases=())
         # Con un enlace no admitido «montar al iniciar» no escribe nada para ningún disco, esté
         # montado o no; solo la línea propia ya escrita se puede seguir quitando o corrigiendo.
         boot_link = behind is not None and not system and not enabled
         entry = {**row, "system": system, "mnt_link": mnt_link, "boot_link": boot_link,
+                 "mnt_missing": boot_link and absent,
                  "enabled": enabled, "repair": enabled and uuid in repair,
                  "actionable": bool(
             enabled or (valid_uuid(uuid) and not system and not boot_link
                         and valid_fstype(row.get("fstype")) and uuid not in referenced))}
         entry["status"] = status_key(entry)
-        icons = icons_state(row.get("mountpoint"), mount_root=mount_root, display=True)
+        icons = icons_state(row.get("mountpoint"), mount_root=mount_root, display=True, root=real_root)
         if icons is not None:
             entry["icons"] = icons
         menu.append(entry)
@@ -335,6 +343,8 @@ def status_key(row):
         return "startmenu.disks_no_uuid"
     if not valid_fstype(row.get("fstype")):
         return "startmenu.disks_unsupported"
+    if row.get("mnt_missing"):
+        return "startmenu.disks_mnt_absent"
     if row.get("mnt_link") or row.get("boot_link"):
         return "startmenu.disks_mnt_link"
     # Nothing else rules it out, so /etc/fstab already has a line that is not ours.
@@ -536,17 +546,21 @@ def selinux_active(enforce=SELINUX_ENFORCE):
         return False
 
 
-def icon_point(value, mount_root=MOUNT_ROOT, *, display=False):
+_UNSET = object()
+
+
+def icon_point(value, mount_root=MOUNT_ROOT, *, display=False, root=_UNSET):
     """Directorio real <base>/<nombre>, sin enlaces ni metacaracteres; None si no lo es.
 
     <base> es mount_root o, si es un enlace de root, su carpeta real. Devuelve la ruta real.
+    root: linked_root(mount_root, display=display) ya calculado, para no repetirlo en cada fila.
     """
     if not isinstance(value, str) or not value:
         return None
     point = Path(value)
     if str(point) != value or not valid_name(point.name):
         return None
-    real_root = linked_root(mount_root, display=display)
+    real_root = linked_root(mount_root, display=display) if root is _UNSET else root
     if point.parent not in (mount_root, real_root):
         return None
     point = (real_root or mount_root) / point.name
@@ -731,9 +745,9 @@ def query_output(args, runner):
 
 
 def icons_state(value, *, mount_root=MOUNT_ROOT, enforce=SELINUX_ENFORCE, mounts=MOUNTS,
-                semanage=SEMANAGE, context=context_type, pending=None, display=False):
+                semanage=SEMANAGE, context=context_type, pending=None, display=False, root=_UNSET):
     """None: no ofrecer la reparación; "": disponible; otra cosa: motivo por el que no se puede."""
-    point = icon_point(value, mount_root, display=display)
+    point = icon_point(value, mount_root, display=display, root=root)
     if point is None or not selinux_active(enforce) or not os.access(semanage, os.X_OK):
         return None
     if context(point) == USER_TYPE and not ((pending or pending_dir()) / point.name).exists():

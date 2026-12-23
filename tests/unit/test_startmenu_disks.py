@@ -33,7 +33,7 @@ REQUIRED_KEYS = (
     "startmenu.disks_rolled_back", "startmenu.source_fstab", "startmenu.disks_repair",
     "startmenu.disks_repaired", "startmenu.disks_hidden_in_files", "startmenu.disks_in_fstab",
     "startmenu.disks_mnt_link", "startmenu.disks_mnt_missing", "startmenu.disks_point_busy",
-    "startmenu.disks_point_unreadable", "startmenu.disks_mnt_link_unchanged",
+    "startmenu.disks_point_unreadable", "startmenu.disks_mnt_link_unchanged", "startmenu.disks_mnt_absent",
 )
 
 
@@ -1342,6 +1342,40 @@ class IconRepairTests(DisksLayout):
         with patch.object(disks, "LINKED_ROOTS", frozenset({"/var/mnt"})):
             self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[self.row()], **self.paths()),
                              (disks.MNT_LINK, None))
+
+    def test_the_menu_says_the_linked_folder_is_missing_instead_of_blaming_the_link(self):
+        real = self.link_mount_root()
+        shutil.rmtree(real)
+        self.fstab.write_text("")
+        absent = "startmenu.disks_mnt_absent"
+        for hidden in (False, True):
+            with self.subTest(hidden=hidden):
+                if hidden:
+                    self.hide_root()
+                entry, = disks.entries(rows=[self.row()], fstab=self.fstab, mount_root=self.mount_root)
+                self.assertEqual((entry["status"], entry["actionable"], entry["mnt_missing"], entry["mnt_link"]),
+                                 (absent, False, True, False))
+        self.assertNotEqual(disks.t(absent), absent)
+        self.assertNotIn("{", disks.t(absent))
+        # Una línea propia ya escrita se sigue pudiendo quitar; un enlace no admitido sigue avisando del enlace.
+        self.fstab.write_text(f"UUID=1234-ABCD {self.mount_root}/DATOS exfat nofail 0 0 # swayshell:1234-ABCD\n")
+        entry, = disks.entries(rows=[self.row()], fstab=self.fstab, mount_root=self.mount_root)
+        self.assertEqual((entry["actionable"], entry["enabled"], entry["mnt_missing"]), (True, True, False))
+        self.assertNotEqual(entry["status"], absent)
+        self.fstab.write_text("")
+        real.symlink_to("ausente")
+        entry, = disks.entries(rows=[self.row()], fstab=self.fstab, mount_root=self.mount_root)
+        self.assertEqual((entry["status"], entry["mnt_missing"]), ("startmenu.disks_mnt_link", False))
+
+    def test_the_menu_works_out_the_link_once_per_listing(self):
+        self.link_mount_root()
+        self.fstab.write_text("")
+        rows = [self.row(uuid=f"1234-ABC{n}", mountpoint=f"/run/media/user/D{n}") for n in range(4)]
+        with patch.object(disks, "LINKED_ROOTS", frozenset({"/var/mnt"})), \
+                patch.object(disks, "linked_root", wraps=disks.linked_root) as work:
+            menu = disks.entries(rows=rows, fstab=self.fstab, mount_root=self.mount_root)
+        self.assertEqual(len(menu), 4)
+        self.assertEqual(work.call_count, 1)
 
     def test_mount_at_boot_writes_nothing_through_a_link_that_is_not_accepted(self):
         self.link_mount_root()
