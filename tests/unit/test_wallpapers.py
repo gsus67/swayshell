@@ -355,7 +355,9 @@ class WallpaperTests(unittest.TestCase):
         self.assertEqual(second_probe, first_probe)
         self.assertEqual(launch[0], "/usr/bin/systemd-run")
         self.assertIn("--user", launch)
-        self.assertEqual(launch[-3:], ["--", "/usr/bin/swaylock", "-f"])
+        # swaylock runs behind the guard that checks the requester is still alive.
+        self.assertEqual(launch[-3:], [str(os.getpid()), "/usr/bin/swaylock", "-f"])
+        self.assertEqual(launch[-4], str(ROOT / "lib/swayshell/lock_exec.py"))
         self.assertNotIn("swayidle", [call.args[0] for call in executable.call_args_list])
 
     @patch("swayshell.wallpapers.run_command", side_effect=[False, True, False, True])

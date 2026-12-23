@@ -67,7 +67,8 @@ class UnitAssertions(unittest.TestCase):
 
 
 class FirewallTimeoutTests(UnitAssertions):
-    EMPTY = "public\n  interfaces: \n  services: \n  ports: \n"
+    # A zone of the listing starts with its target: without it the line is not a header.
+    EMPTY = "public\n  target: default\n  interfaces: \n  services: \n  ports: \n"
 
     def run_action(self, action, args, outcome, running=EMPTY, permanent=EMPTY):
         calls = []
@@ -135,7 +136,7 @@ class FirewallTimeoutTests(UnitAssertions):
 
     def test_a_timed_out_permanent_rule_that_the_reread_confirms_is_reported_as_done(self):
         # The documented exception: both copies show the change, so nothing uncertain is left.
-        listed = "public\n  interfaces: \n  services: \n  ports: 80/tcp\n"
+        listed = "public\n  target: default\n  interfaces: \n  services: \n  ports: 80/tcp\n"
         timeout = fw.CommandResult(-1, "", "timeout")
         for action, args, copy, key in (
                 ("add-port", ["80", "tcp", "public", "--permanent"], listed, "firewall.rule_added"),
