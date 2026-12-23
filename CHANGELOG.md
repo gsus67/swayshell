@@ -13,7 +13,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (#370).** Las pestañas Wi-Fi, Punto de acceso y Cableada fijaban a mano
   `Accessible.checkable` y `Accessible.checked` sin usar `checkable`, `checked`
   ni `groupChoice` de `IconButton`, así que la pestaña actual no seguía las
-  reglas del grupo (por ejemplo, se atenuaba al no estar disponible). Ahora
+  reglas del grupo de opciones. Ahora
   declaran `checkable: true`, `checked: highlighted` y `groupChoice: true`,
   igual que las del cortafuegos y SELinux. La prueba estática de grupos cubre
   esas pestañas, y otra impide que cualquier `IconButton` vuelva a fijar
