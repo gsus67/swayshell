@@ -452,8 +452,10 @@ def ipc_is_locked(timeout=IPC_QUERY_TIMEOUT):
 # lo busca con pgrep. Reduce la carrera, no la elimina: si el shell tarda más en lanzarlo,
 # ambos pueden lanzar swaylock a la vez. El plazo se mide con un reloj monotónico (no es un
 # número de intentos) y cada consulta se acota a lo que queda, con un mínimo de
-# LOCK_CONFIRM_MIN_QUERY: el total apenas supera LOCK_CONFIRM_WINDOW más ese mínimo, sin
-# contar lo que cuesta lanzar y terminar cada consulta de `quickshell ipc`.
+# LOCK_CONFIRM_MIN_QUERY: el total no supera LOCK_CONFIRM_WINDOW más ese mínimo, sin
+# contar lo que cuesta lanzar y terminar cada consulta de `quickshell ipc`. La pausa y el
+# plazo deben ser positivos: sin pausa se lanzarían consultas sin descanso y sin plazo no
+# se consultaría ninguna vez, así que se rechazan con ValueError.
 LOCK_CONFIRM_TOOLS_S = 2.0
 LOCK_CONFIRM_MARGIN_S = 1.0
 LOCK_CONFIRM_WINDOW = LOCK_CONFIRM_TOOLS_S + LOCK_CONFIRM_MARGIN_S
@@ -462,13 +464,14 @@ LOCK_CONFIRM_MIN_QUERY = 0.1
 
 
 def confirm_shell_locked(*, delay=LOCK_CONFIRM_DELAY, window=LOCK_CONFIRM_WINDOW):
+    if not delay > 0 or not window > 0:
+        raise ValueError("confirm_shell_locked needs a positive delay and window")
     deadline = time.monotonic() + window
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return False
-        if delay > 0:
-            time.sleep(min(delay, remaining))
+        time.sleep(min(delay, remaining))
         remaining = deadline - time.monotonic()
         if ipc_is_locked(timeout=min(IPC_QUERY_TIMEOUT, max(remaining, LOCK_CONFIRM_MIN_QUERY))):
             return True

@@ -7,7 +7,7 @@ var RETRY_DELAY_MS = 2000;
 var AUTH_TIMEOUT_MS = 10000;
 // Plazo de la comprobación de herramientas al bloquear (pasado el cual se recurre al respaldo),
 // plazo del respaldo (pasado el cual se toma el bloqueo nativo) y espera del compositor tras
-// abrir la sesión. `swayshellctl lock` espera más que TOOLS_TIMEOUT_MS (lib/swayshell/wallpapers.py).
+// tomar el bloqueo nativo. `swayshellctl lock` espera más que TOOLS_TIMEOUT_MS (lib/swayshell/wallpapers.py).
 var TOOLS_TIMEOUT_MS = 2000;
 var FALLBACK_TIMEOUT_MS = 3000;
 var LOCK_VERIFY_MS = 500;

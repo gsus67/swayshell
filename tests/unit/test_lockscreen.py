@@ -175,6 +175,18 @@ class LockIntegrationTests(unittest.TestCase):
                 self.assertGreaterEqual(elapsed, bg.LOCK_CONFIRM_WINDOW - 1e-6)
                 self.assertLessEqual(elapsed, limit + 1e-6)
 
+    def test_confirm_shell_locked_rejects_a_non_positive_delay_or_window(self):
+        # Sin pausa se lanzarían consultas sin descanso; sin plazo no se consultaría nunca.
+        for kwargs in ({"delay": 0}, {"delay": -1}, {"window": 0}, {"window": -1},
+                       {"delay": float("nan")}, {"window": float("nan")}):
+            with self.subTest(**kwargs), \
+                    patch("swayshell.wallpapers.ipc_is_locked") as check, \
+                    patch("swayshell.wallpapers.time.sleep") as sleep:
+                with self.assertRaises(ValueError):
+                    bg.confirm_shell_locked(**kwargs)
+                check.assert_not_called()
+                sleep.assert_not_called()
+
     def test_confirm_shell_locked_bounds_each_query_by_the_time_left(self):
         timeouts = []
         clock = {"now": 0.0}
@@ -451,9 +463,9 @@ class LockIntegrationTests(unittest.TestCase):
         # (espera TOOLS_TIMEOUT_MS más un margen, ver wallpapers.LOCK_CONFIRM_WINDOW).
         self.assertIn("interval: LockAuth.LOCK_VERIFY_MS", source)
 
-    def test_lock_screen_native_lock_is_the_only_way_to_open_the_session(self):
+    def test_lock_screen_native_lock_is_taken_in_a_single_place(self):
         source = (ROOT / "shell/core/LockScreen.qml").read_text(encoding="utf-8")
-        # El bloqueo nativo es la única vía que abre la sesión y solo se alcanza desde
+        # El bloqueo nativo se toma en un único punto, que solo se alcanza desde
         # continueLock (con las dos herramientas presentes) o desde el último recurso.
         self.assertEqual(source.count("sessionLock.locked = true;"), 1)
         take = self._qml_function(source, "takeNativeLock(): void")
@@ -527,7 +539,7 @@ class LockIntegrationTests(unittest.TestCase):
         )
         self.assertIn("if (!probedUsername && !userProbe.running)", lock_screen)
         # La decisión sobre las herramientas vive en LockAuth.lockStep (que usa authToolsMissing)
-        # y continueLock() la consulta antes de abrir la sesión nativa.
+        # y continueLock() la consulta antes de tomar el bloqueo nativo.
         self.assertRegex(lock_auth, r"function lockStep\([^)]*\)\s*\{\s*if \(authToolsMissing\(")
         continue_lock = self._qml_function(lock_screen, "continueLock(): void")
         self.assertLess(
