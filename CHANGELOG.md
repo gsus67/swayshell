@@ -25,6 +25,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `swayshell.service.d/` y
   `swayshell-polkit.service.d/` se conservan y se avisa de su ruta. Al instalar, de un
   enlace roto `sway-bar.service` también se guarda una copia antes de retirarlo.
+- **La prueba de redes guardadas ya no falla al azar en CI (#264).** El `nmcli` falso de las
+  pruebas reescribía sus perfiles en el sitio mientras un borrado desacoplado y una lectura
+  corrían a la vez; la lectura podía fallar y el servicio quedaba en «nmcli o NetworkManager
+  no disponible». Ahora sustituye cada archivo de una vez y la prueba espera a que termine
+  el borrado. No cambia el panel.
 - **Actualizar funciona con la instalación rápida (#245).** Con un clon `--depth 1` por
   delante del último release, el canal estable decía que el historial se había desviado.
   Ahora consulta también la historia completa de `main` en el repositorio temporal y avisa
