@@ -5,6 +5,8 @@ var UNIX_CHKPWD_PATHS = ["/usr/bin/unix_chkpwd", "/usr/sbin/unix_chkpwd"];
 var USERNAME_RE = /^[a-z_][a-z0-9_-]*\$?$/;
 var RETRY_DELAY_MS = 2000;
 var AUTH_TIMEOUT_MS = 10000;
+var TOOLS_TIMEOUT_MS = 2000;
+var FALLBACK_TIMEOUT_MS = 3000;
 
 var _pending = "";
 var _sent = false;
