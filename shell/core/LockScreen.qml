@@ -89,9 +89,16 @@ Scope {
     signal clearInputsRequested()
     signal refocusRequested()
 
+    // Regla 2 (#323): al arrancar solo se lanza lo imprescindible. Recuperar un
+    // bloqueo pendiente tras un fallo es de seguridad y no puede esperar al primer
+    // bloqueo: si el shell cayó con la sesión bloqueada, ha de volver a bloquearla
+    // sin que nadie lo pida, así que `lock-state check` sigue lanzándose aquí. El
+    // nombre de usuario (`id -un`) solo hace falta para verificar una contraseña,
+    // y eso exige antes un bloqueo: lo lanza lock() (también el de la recuperación),
+    // antes de las comprobaciones de herramientas, y authenticate() no verifica
+    // mientras siga en curso.
     Component.onCompleted: {
         refreshWallpaper();
-        probeUsername();
         checkLockRecovery();
     }
 
@@ -136,6 +143,7 @@ Scope {
         helperProbe.running = true;
     }
 
+    // Solo lo lanza lock(), nunca el arranque (#323).
     function probeUsername(): void {
         if (!probedUsername && !userProbe.running)
             userProbe.running = true;
@@ -337,6 +345,14 @@ Scope {
     function authenticate(secret: string): void {
         if (!sessionLock.locked || authenticating || coolingDown || !secret) {
             clearInputsRequested();
+            return;
+        }
+        // `id -un` manda sobre $USER y $LOGNAME: mientras responde no se recurre a
+        // ellos. Se descarta lo escrito y se pide de nuevo, como con cualquier intento
+        // rechazado, en lugar de verificar contra un nombre no confirmado.
+        if (!probedUsername && userProbe.running) {
+            clearInputsRequested();
+            refocusRequested();
             return;
         }
         // Tras el último recurso puede seguir sin responder una comprobación: se prueba

@@ -9,6 +9,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Bloqueo: `id -un` ya no se ejecuta al arrancar (#323).** El nombre de usuario solo se
+  necesita para verificar una contraseña, y eso exige antes un bloqueo: ahora lo lanza
+  `lock()` la primera vez que se bloquea (también el bloqueo de recuperación), antes de las
+  comprobaciones de herramientas. Mientras esa consulta sigue en curso no se verifica
+  ninguna contraseña (se descarta lo escrito y se pide de nuevo), para no recurrir a `$USER`
+  ni `$LOGNAME`, que `id -un` prima. La comprobación de recuperación del bloqueo
+  (`lock-state check`) se mantiene al arrancar a propósito: es de seguridad, y si el shell
+  cayó con la sesión bloqueada debe volver a bloquearla sin esperar a que alguien lo pida.
+  Pruebas del arranque sin `id -un`, de la recuperación al arrancar y de la verificación
+  pendiente.
 - **Cortafuegos: se avisa si puede quedar apagado tras reiniciar (#293).** «Activar
   cortafuegos» no habilita el servicio al arrancar. La tarjeta de estado muestra ahora si
   `firewalld` o `ufw` se inicia al arrancar; si no está habilitado, está enmascarado o no se

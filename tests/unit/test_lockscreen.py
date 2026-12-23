@@ -438,6 +438,26 @@ class LockIntegrationTests(unittest.TestCase):
         self.assertIn("probeAuthTools();", lock_body)
         self.assertIn(outside[0], range(source.index(lock_body), source.index(lock_body) + len(lock_body)))
 
+    def test_lock_screen_startup_defers_the_username_but_keeps_the_lock_recovery(self):
+        # #323 (regla 2): `id -un` solo se lanza en lock(); la recuperación del bloqueo tras un
+        # fallo es de seguridad y se sigue comprobando al arrancar, sin esperar al primer bloqueo.
+        source = (ROOT / "shell/core/LockScreen.qml").read_text(encoding="utf-8")
+        completed = re.search(r"Component\.onCompleted:\s*\{(.*?)\n    \}", source, re.DOTALL)
+        self.assertIsNotNone(completed)
+        self.assertNotIn("probeUsername", completed.group(1))
+        self.assertIn("checkLockRecovery();", completed.group(1))
+        definition = source.index("function probeUsername()") + len("function ")
+        callers = [m.start() for m in re.finditer(r"\bprobeUsername\(\)", source) if m.start() != definition]
+        lock_body = self._qml_function(source, "lock(): void")
+        lock_start = source.index(lock_body)
+        self.assertEqual(len(callers), 1)
+        self.assertIn(callers[0], range(lock_start, lock_start + len(lock_body)))
+        self.assertLess(lock_body.index("probeUsername();"), lock_body.index("probeAuthTools();"))
+        # authenticate() no verifica contra $USER mientras `id -un` sigue en curso.
+        authenticate = self._qml_function(source, "authenticate(secret: string): void")
+        self.assertIn("!probedUsername && userProbe.running", authenticate)
+        self.assertLess(authenticate.index("userProbe.running"), authenticate.index("currentUsername"))
+
     def test_lock_screen_first_lock_waits_but_is_bounded_and_never_left_unlocked(self):
         # #320/#247: esperar a la comprobación no puede dejar la sesión sin bloquear. Cada
         # resultado reanuda el bloqueo y, si alguno no llega, un plazo recurre al respaldo.
@@ -1038,10 +1058,13 @@ ShellRoot {
         steps = [
             // Arrancar no ejecuta ninguna comprobación.
             () => { fresh(); },
-            () => check(probes().length === 0, "tools probed at startup"),
+            () => check(probes().length === 0, "tools probed at startup")
+                && check(matching("/usr/bin/id").length === 0, "username probed at startup")
+                && check(matching("lock-state check").length === 1, "lock recovery not checked at startup"),
             // El primer bloqueo comprueba antes de bloquear; repetirlo no sondea de nuevo.
             () => { screen.lock(); screen.lock(); },
-            () => check(probes().length === 2, "each tool must be probed once")
+            () => check(matching("/usr/bin/id").length === 1, "username must be probed once, by the first lock")
+                && check(probes().length === 2, "each tool must be probed once")
                 && check(!screen.isLocked() && screen.lockPending, "locked before the tools were checked"),
             () => { last("systemd-run").finish(0); },
             () => check(!screen.isLocked(), "locked with the helper still unchecked"),
@@ -1128,7 +1151,11 @@ ShellRoot {
             () => { pause(20); fallbackAnswers("wallpaper.lock_tools_missing"); },
             () => check(screen.isLocked(), "hung probe left the session unlocked")
                 && check(screen.errorKey === "", "tools not known to be missing reported as such"),
+            // Mientras `id -un` no responde no se verifica contra $USER: se descarta lo escrito.
             () => { screen.authenticate("secret"); },
+            () => check(matching("--pipe").length === 0 && !screen.authenticating,
+                    "verified against $USER while the username was still being probed"),
+            () => { last("/usr/bin/id").finish(0); screen.authenticate("secret"); },
             () => check(matching("--pipe").length === 1, "cannot unlock after the deadline")
                 && check(matching("--pipe")[0].command.indexOf("/usr/sbin/unix_chkpwd lockprobe nonull") !== -1,
                     "verifier must use the path still being checked"),
@@ -1179,6 +1206,7 @@ ShellRoot {
             () => { fresh(); },
             () => { recover('{"locked": true}'); },
             () => check(probes().length === 2, "recovery must probe the tools")
+                && check(matching("/usr/bin/id").length === 1, "recovery must probe the username")
                 && check(!screen.isLocked() && screen.lockPending, "recovery locked before the tools were checked"),
             () => { last("systemd-run").finish(0); last("unix_chkpwd").finish(0); },
             () => check(screen.isLocked() && fallbacks() === 0, "pending lock not recovered"),
