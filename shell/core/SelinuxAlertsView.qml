@@ -125,6 +125,15 @@ Item {
             if (view.pendingConfirmation && view.pendingConfirmation.kind === "fix")
                 view.cancelConfirmation();
         }
+
+        // The port lists the preview of a fix was made with changed: it is asked for again with the new
+        // ones (a refused one too), so the card never stays without steps, loading or reason.
+        function onPortFixPreviewDropped(): void {
+            const pending = view.pendingConfirmation;
+            if (pending && pending.kind === "fix" && view.previewOwner === "fix")
+                view.selinux.requestFixPreview(pending.alertId, pending.index,
+                    view.fixRules(pending.alertId, pending.index));
+        }
     }
 
     Connections {

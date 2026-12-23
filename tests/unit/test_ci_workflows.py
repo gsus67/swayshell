@@ -1,9 +1,14 @@
 """Las verificaciones obligatorias corren en todo PR, incluidas las etiquetas patch."""
 import re
+import sys
 import unittest
 from pathlib import Path
 
-WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
+WORKFLOWS = ROOT / ".github" / "workflows"
 
 # Verificaciones de seguridad y trabajos obligatorios adicionales.
 FAST = {"security.yml": ["gitleaks", "ruff-s", "shellcheck", "forbidden-words"]}
@@ -74,6 +79,23 @@ class CiPolicyTest(unittest.TestCase):
             self.assertNotIn(forbidden, text.lower())
         self.assertLess(text.index("dnf install"), text.index("python3 -m unittest"))
 
+    def test_unit_installs_the_tools_that_register_the_windows_program_launcher(self):
+        # Sin ellas el instalador no escribe el lanzador ni el generador de miniaturas y no se comprueban.
+        text = (WORKFLOWS / "unit.yml").read_text(encoding="utf-8")
+        commands = [line.strip() for line in text.replace("\\\n", " ").splitlines()]
+        install, = [line for line in commands if line.startswith("dnf install ")]
+        for package in ("xdg-utils", "desktop-file-utils"):
+            self.assertIn(package, install.split())
+        for tool in ("xdg-mime", "update-desktop-database"):
+            self.assertIn(f"command -v {tool}", commands)
+
+    def test_unit_tells_the_tests_they_run_in_ci(self):
+        # La prueba del lanzador falla en lugar de omitirse solo cuando sabe que corre en el workflow.
+        text = (WORKFLOWS / "unit.yml").read_text(encoding="utf-8")
+        commands = [line.strip() for line in text.replace("\\\n", " ").splitlines()]
+        run, = [line for line in commands if "python3 -m unittest" in line]
+        self.assertIn('GITHUB_ACTIONS="$GITHUB_ACTIONS"', run)
+
     def test_unit_runs_without_root(self):
         # El instalador y las operaciones del proyecto rechazan root.
         text = (WORKFLOWS / "unit.yml").read_text(encoding="utf-8")
@@ -82,6 +104,13 @@ class CiPolicyTest(unittest.TestCase):
         self.assertEqual(len(runs), 1)
         self.assertRegex(runs[0], r"^runuser -u runner-test -- env .*\bHOME=/home/runner-test +python3 -m unittest$")
         self.assertLess(text.index("useradd -m runner-test"), text.index("runuser -u runner-test"))
+
+    def test_unit_does_not_configure_what_the_test_profile_replaces(self):
+        # Las pruebas llevan HOME, XDG_RUNTIME_DIR y la configuración global de Git a un perfil propio.
+        text = (WORKFLOWS / "unit.yml").read_text(encoding="utf-8")
+        code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+        for ineffective in ("XDG_RUNTIME_DIR", "safe.directory", "git config"):
+            self.assertNotIn(ineffective, code)
 
     def test_unit_shows_qml_console_log(self):
         # Sin esta regla, el Quickshell de Fedora calla console.log y las pruebas QML no ven sus marcas.
