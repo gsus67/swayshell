@@ -62,6 +62,20 @@ Scope {
     property var authRetry: []
     property bool starting: false
     property bool timedOut: false
+    // Requests that change nothing; any other one that does not answer has an unknown result.
+    readonly property var readRequests: ["status", "status-auth", "connections", "logs"]
+    // Every answer of the helper that leaves the outcome of a change unconfirmed or only partly applied
+    // (lib/swayshell/firewall.py):
+    // the warning of any of them is kept, as after the other paths, until the user asks for something else.
+    readonly property var uncertainKeys: ["firewall.change_uncertain", "firewall.timeout_uncertain",
+        "firewall.runtime_uncertain", "firewall.rule_uncertain", "firewall.rule_partial",
+        "firewall.interface_partial"]
+    // The message an unconfirmed change keeps until the user asks for something else.
+    property string uncertainKey: ""
+    property bool rereadPending: false
+    // Nothing runs and no re-read of an unconfirmed change is waiting: a new request may start
+    // without taking that re-read (and its warning) away.
+    readonly property bool settled: !busy && !rereadPending
     readonly property bool terminalRunning: terminal.running
 
     // Exact preview of the pending confirmation (see requestPreview).
@@ -81,6 +95,7 @@ Scope {
     function stopProcess(): void {
         clearPreview();
         deadline.stop();
+        rereadPending = false;
         if (process.running) {
             if (Number(process.processId) > 0)
                 process.signal(9);
@@ -138,16 +153,29 @@ Scope {
             return false;
         busy = true;
         loading = args[0] === "status" || args[0] === "status-auth";
-        messageKey = "";
-        messageIsError = false;
+        // Listing connections or logs asks nothing new about the change: its warning stays.
+        const activity = args[0] === "connections" || args[0] === "logs";
+        if (!activity)
+            uncertainKey = "";
+        messageKey = uncertainKey;
+        messageIsError = uncertainKey !== "";
         causeKey = "";
         detail = "";
         timedOut = false;
+        rereadPending = false;
         pendingRequest = args;
         resetActivity("");
         authRetry = [];
         starting = true;
-        deadline.interval = args.includes("--permanent") ? 160000 : privileged ? 75000 : 30000;
+        // The deadline kills the helper, so a change has to get all the time its slowest path can take
+        // (tests/unit/test_firewall_deadlines.py adds it up): the detection of the backend (21 s, and
+        // again at every read), the question of whether the engine starts at boot (5 s at every read),
+        // the D-Bus calls, each privileged command with the 14 s that follow its own limit (2 s to reap
+        // the killed client, up to 10 s to stop its unit and 2 s to reap that stop command) and the
+        // reads after the change: 236 s for a rule that is not permanent, 317 s for one that is, plus
+        // 3 s for the start of the helper. The read that asks for authorization (status-auth) runs a
+        // privileged command too and waits like a change; the others change nothing and keep 30 s.
+        deadline.interval = args.includes("--permanent") ? 320000 : privileged ? 239000 : 30000;
         deadline.restart();
         process.command = ["/usr/bin/python3", "-B", helper, ...args];
         process.running = true;
@@ -159,7 +187,7 @@ Scope {
     }
 
     function refreshActivity(tab: int): void {
-        if (tab === 2 || tab === 3)
+        if ((tab === 2 || tab === 3) && settled)
             run([tab === 2 ? "connections" : "logs"], false);
     }
 
@@ -494,20 +522,79 @@ Scope {
         loading = false;
         if (timedOut) {
             pendingRequest = [];
+            // The killed helper is gone: now the state can be read again.
+            if (rereadPending)
+                rereadLater.start();
             return;
         }
+        const change = isChange(pendingRequest);
         if (code === 0 && status === 0) {
             try {
                 const parsed = JSON.parse(response);
                 if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.ok === "boolean") {
                     applyResponse(parsed);
+                    const unconfirmed = change && uncertainKeys.includes(parsed.messageKey);
+                    // No state came with it: the helper broke halfway through the change.
+                    if (unconfirmed && parsed.messageKey === "firewall.change_uncertain" && typeof parsed.backend !== "string") {
+                        markUnconfirmed();
+                    } else {
+                        // The helper read the state itself: the warning is kept, as after the other paths,
+                        // while the connections and logs tabs are opened.
+                        if (unconfirmed)
+                            uncertainKey = parsed.messageKey;
+                        keepUncertain();
+                    }
                     pendingRequest = [];
                     return;
                 }
             } catch (error) {}
         }
-        failRequest("firewall.action_failed");
+        // A helper that died or answered nonsense may have made the change first.
+        if (change) {
+            markUnconfirmed();
+        } else {
+            failRequest("firewall.action_failed");
+            keepUncertain();
+        }
         pendingRequest = [];
+    }
+
+    function isChange(args: var): bool {
+        return args.length > 0 && !readRequests.includes(args[0]);
+    }
+
+    // A change whose outcome nobody told: say so and read the state again.
+    function markUnconfirmed(): void {
+        uncertainKey = "firewall.change_uncertain";
+        rereadPending = true;
+        failRequest(uncertainKey);
+        rereadLater.start();
+    }
+
+    // An unconfirmed change outranks whatever the re-read says about itself.
+    function keepUncertain(): void {
+        if (uncertainKey !== "") {
+            messageKey = uncertainKey;
+            messageIsError = true;
+        }
+    }
+
+    function rereadAfterUncertain(): void {
+        if (!rereadPending)
+            return;
+        rereadPending = false;
+        const key = uncertainKey;
+        if (run(["status"], false)) {
+            uncertainKey = key;
+            keepUncertain();
+        }
+    }
+
+    // A deferred call is a Timer child, so it is dropped with the service.
+    Timer {
+        id: rereadLater
+        interval: 0
+        onTriggered: service.rereadAfterUncertain()
     }
 
     Timer {
@@ -516,6 +603,10 @@ Scope {
         repeat: false
         onTriggered: {
             service.timedOut = true;
+            const change = service.isChange(service.pendingRequest);
+            if (change)
+                service.uncertainKey = "firewall.timeout_uncertain";
+            service.rereadPending = change;
             if (process.running) {
                 if (Number(process.processId) > 0)
                     process.signal(9);
@@ -526,6 +617,10 @@ Scope {
             service.loading = false;
             service.starting = false;
             service.failRequest("firewall.timeout");
+            service.keepUncertain();
+            // A helper that never ran sends no exit, so there is nothing to wait for.
+            if (!process.running)
+                rereadLater.start();
         }
     }
 
@@ -541,6 +636,7 @@ Scope {
                 service.busy = false;
                 service.loading = false;
                 service.failRequest("firewall.action_failed");
+                service.keepUncertain();
                 service.pendingRequest = [];
             }
         }

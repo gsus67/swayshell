@@ -5,6 +5,7 @@ Read operations avoid root privileges whenever possible. Firewalld runtime, zone
 service state writes use D-Bus/Polkit; other writes use validated pkexec arguments.
 """
 
+import contextlib
 from dataclasses import dataclass
 import hashlib
 import ipaddress
@@ -19,6 +20,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 
 from . import firewalld_dbus as _dbus
+from . import privileged_unit
 from .child_process import die_with_parent
 from .firewalld_dbus import FirewalldClient, FirewalldDBusError
 
@@ -38,6 +40,10 @@ PKEXEC_PATHS = ("/usr/bin/pkexec",)
 SYSTEMCTL_PATHS = ("/usr/bin/systemctl", "/bin/systemctl")
 SYSTEMD_RUN_PATHS = ("/usr/bin/systemd-run",)
 FOOT_PATHS = ("/usr/bin/foot",)
+WRITE_TIMEOUT_SECONDS = 60
+KILL_WAIT_SECONDS = 2  # reaping a killed child; one that refused the signal is left behind
+READ_PRIVILEGED_TIMEOUT_SECONDS = 45  # the privileged listing of firewalld
+DBUS_READ_SECONDS = 8  # all the D-Bus calls of one status read
 
 BACKENDS = ("firewalld", "ufw")
 PROTOCOLS = ("tcp", "udp")
@@ -164,6 +170,7 @@ class CommandResult:
     stderr: str = ""
     os_error: bool = False
     timed_out: bool = False
+    interrupted: bool = False  # a signal or a read error cut it off: what it did is unknown
 
 
 def available(path):
@@ -500,7 +507,7 @@ def has_no_new_privs(status_path=PROC_STATUS_PATH):
     return False
 
 
-def wrap_privileged_argv(argv, binaries, *, env=None, no_new_privs=None):
+def wrap_privileged_argv(argv, binaries, *, env=None, no_new_privs=None, timeout=WRITE_TIMEOUT_SECONDS):
     # swayshell.service runs with NoNewPrivileges=yes, which blocks setuid pkexec.
     # Run pkexec in a transient user systemd unit whenever systemd-run is available
     # so it executes outside the shell's cgroup and NoNewPrivileges context.
@@ -526,10 +533,30 @@ def wrap_privileged_argv(argv, binaries, *, env=None, no_new_privs=None):
         "--expand-environment=no",
         "-p",
         "Type=exec",
+        *privileged_unit.unit_flags(timeout),
         *env_flags,
         "--",
         *argv,
     ]
+
+
+def _run_privileged(runner, argv, binaries, *, no_new_privs, timeout=WRITE_TIMEOUT_SECONDS):
+    """Run one pkexec argv; after a deadline or a cut also stop the transient unit that carries it."""
+    wrapped = wrap_privileged_argv(argv, binaries, no_new_privs=no_new_privs, timeout=timeout)
+    result = runner(wrapped, timeout=timeout)
+    # Only the client is dead: the unit, and pkexec in it, would still be able to apply the change.
+    stop = privileged_unit.stop_argv(wrapped)
+    if stop and result.returncode == -1 and not result.os_error:
+        stopped = runner(stop, timeout=privileged_unit.STOP_CLIENT_SECONDS)
+        if stopped.os_error:
+            privileged_unit.report_stop_failure(stop[-1], "could not run")
+        elif stopped.interrupted:
+            privileged_unit.report_stop_failure(stop[-1], "interrupted")
+        elif stopped.timed_out:
+            privileged_unit.report_stop_failure(stop[-1], "timed out")
+        elif stopped.returncode not in privileged_unit.STOP_DONE:
+            privileged_unit.report_stop_failure(stop[-1], "exit status " + str(stopped.returncode))
+    return result
 
 
 def parse_firewalld_zones(text):
@@ -1110,25 +1137,43 @@ def _set_ufw_rules(payload, parsed):
 
 
 def run_argv(argv, *, timeout=15):
+    """Run a fixed argv without a shell. It returns at the deadline even if the child cannot be killed."""
     env = {**os.environ, "LC_ALL": "C", "LANG": "C"}
     try:
-        completed = subprocess.run(  # noqa: S603 - validated absolute executables and list argv, no shell
+        process = subprocess.Popen(  # noqa: S603 - validated absolute executables and list argv, no shell
             list(argv),
-            check=False,
-            timeout=timeout,
-            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             errors="replace",
-            stdin=subprocess.DEVNULL,
             env=env,
             # Killed with the helper; a privileged one (pkexec) is setuid and keeps running.
-            preexec_fn=die_with_parent(),
+            preexec_fn=die_with_parent(),  # noqa: PLW1509 - the only way to arm it; see die_with_parent
         )
-        return CommandResult(completed.returncode, completed.stdout, completed.stderr)
-    except subprocess.TimeoutExpired:
-        return CommandResult(-1, "", "timeout", timed_out=True)
     except OSError as error:
         return CommandResult(-2, "", str(error), os_error=True)
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return CommandResult(-1, "", "timeout", timed_out=True)
+    except OSError:
+        # It did start: what it did is unknown, but no deadline passed.
+        return CommandResult(-1, interrupted=True)
+    finally:
+        if process.poll() is None:
+            # A root (setuid) child refuses the signal: `subprocess.run` would then wait for it to end.
+            with contextlib.suppress(OSError):
+                process.kill()
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                process.wait(timeout=KILL_WAIT_SECONDS)
+        for pipe in (process.stdout, process.stderr):
+            with contextlib.suppress(OSError):
+                pipe.close()
+    if process.returncode < 0:
+        # A negative status is the signal number: it must not be read as one of the codes above.
+        return CommandResult(-1, stdout, stderr, interrupted=True)
+    return CommandResult(process.returncode, stdout, stderr)
 
 
 ACTIVITY_LIMIT = 100
@@ -1396,8 +1441,18 @@ def _base_payload(backend, binaries, exists=available):
     }
 
 
+def _classify_write_failure(result):
+    """Like `_classify_privileged_failure`, for a change: cut off, it may have applied or still apply."""
+    if result.interrupted:
+        return "firewall.change_uncertain"
+    key = _classify_privileged_failure(result)
+    return "firewall.timeout_uncertain" if key == "firewall.timeout" else key
+
+
 def _classify_privileged_failure(result):
     if result.os_error or result.returncode == -2:
+        return "firewall.action_failed"
+    if result.interrupted:
         return "firewall.action_failed"
     if result.timed_out:
         return "firewall.timeout"
@@ -1574,7 +1629,7 @@ def _cli_active_zones(text):
 
 
 def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, privileged=False):
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + DBUS_READ_SECONDS
     client.deadline = deadline
 
     def read(method, *args):
@@ -1681,7 +1736,8 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
             payload.update(ok=False, needsAuth=True, messageKey="firewall.pkexec_missing",
                            detail=_failure_detail(result))
             return payload
-        result = runner(wrap_privileged_argv([bins["pkexec"], *argv], bins, no_new_privs=no_new_privs), timeout=45)
+        result = _run_privileged(runner, [bins["pkexec"], *argv], bins, no_new_privs=no_new_privs,
+                                 timeout=READ_PRIVILEGED_TIMEOUT_SECONDS)
         if result.returncode:
             payload.update(ok=False, needsAuth=True, messageKey=_classify_privileged_failure(result),
                            detail=_failure_detail(result))
@@ -1833,7 +1889,7 @@ def read_status(
             payload.update(ok=False, needsAuth=True, messageKey="firewall.pkexec_missing")
             return payload
         cmd = argv_privileged_status("ufw", binaries=bins)
-        status_res = runner(wrap_privileged_argv(cmd, bins, no_new_privs=no_new_privs), timeout=60)
+        status_res = _run_privileged(runner, cmd, bins, no_new_privs=no_new_privs, timeout=WRITE_TIMEOUT_SECONDS)
         if status_res.returncode != 0:
             payload.update(ok=False, needsAuth=True, messageKey=_classify_privileged_failure(status_res),
                            detail=_failure_detail(status_res))
@@ -1920,7 +1976,7 @@ def _perform_firewalld_runtime(action, args, client, read, permanent_write=None)
         try:
             result = permanent_write(zone, target)
             if result.returncode:
-                permanent_error = _classify_privileged_failure(result)
+                permanent_error = _classify_write_failure(result)
                 detail = _failure_detail(result)
         except FirewallError as error:
             permanent_error = str(error)
@@ -2009,7 +2065,7 @@ def _perform_firewalld_interface(args, client, read, permanent_write):
         try:
             result = permanent_write(zone, interface)
             if result.returncode:
-                permanent_error = _classify_privileged_failure(result)
+                permanent_error = _classify_write_failure(result)
                 detail = _failure_detail(result)
         except FirewallError as error:
             permanent_error = str(error)
@@ -2023,9 +2079,10 @@ def _perform_firewalld_interface(args, client, read, permanent_write):
     elif not state["ok"] or current != zone:
         state.update(ok=False, messageKey=permanent_error or "firewall.change_uncertain", detail=detail)
     elif permanent_error:
-        # The missing-agent key is what offers the terminal retry.
+        # The missing-agent key is what offers the terminal retry; an uncertain write is not "partial".
         state.update(ok=False, detail=detail, messageKey=(
-            permanent_error if permanent_error == "firewall.polkit_agent_missing"
+            permanent_error if permanent_error in {
+                "firewall.polkit_agent_missing", "firewall.timeout_uncertain", "firewall.change_uncertain"}
             else "firewall.interface_partial"))
     else:
         state["messageKey"] = "firewall.interface_saved"
@@ -2089,12 +2146,17 @@ def preview_dbus(action, args, *, backend, default_zone=""):
 
 
 def _masked_wrapped(argv, binaries, env):
-    # Technical detail: the real systemd-run wrapper, session variable values shown as "…".
+    # Technical detail: the real systemd-run wrapper, session variable values and the random part of
+    # the unit name shown as "…".
     # Returns (argv, hidden): hidden tells the card that values were left out on purpose.
     wrapped = wrap_privileged_argv(argv, binaries, env=env)
     masked = []
     hidden = False
     for item in wrapped:
+        if item.startswith("--unit="):
+            # A new random name on every launch: showing this one would not name the real unit.
+            item = "".join(("--unit=", privileged_unit.UNIT_PREFIX, "….service"))
+            hidden = True
         if item.startswith("--setenv=") and item not in {"--setenv=LC_ALL=C", "--setenv=LANG=C"}:
             item = item.split("=", 2)[0] + "=" + item.split("=", 2)[1] + "=…"
             hidden = True
@@ -2237,7 +2299,7 @@ def perform_action(
 
         def write_interface(zone, interface):
             cmd = argv_firewalld_interface_permanent(zone, interface, binaries=bins)
-            return runner(wrap_privileged_argv(cmd, bins, no_new_privs=no_new_privs), timeout=60)
+            return _run_privileged(runner, cmd, bins, no_new_privs=no_new_privs)
 
         return _perform_firewalld_interface(args, client, read_interfaces, write_interface)
 
@@ -2256,7 +2318,7 @@ def perform_action(
         def write_permanent(zone, target):
             # Revalidate at the privileged boundary; never copy all runtime rules.
             cmd = argv_firewalld_permanent(action, zone, target, binaries=bins)
-            return runner(wrap_privileged_argv(cmd, bins, no_new_privs=no_new_privs), timeout=60)
+            return _run_privileged(runner, cmd, bins, no_new_privs=no_new_privs)
 
         return _perform_firewalld_runtime(action, args, client, read,
                                          write_permanent if permanent else None)
@@ -2277,7 +2339,7 @@ def perform_action(
         state["messageKey"] = str(error)
         return state
 
-    result = runner(wrap_privileged_argv(cmd, bins, no_new_privs=no_new_privs), timeout=60)
+    result = _run_privileged(runner, cmd, bins, no_new_privs=no_new_privs)
     state = read_status(
         privileged=False,
         binaries=bins,
@@ -2289,7 +2351,7 @@ def perform_action(
     )
     if result.returncode != 0:
         state["ok"] = False
-        state["messageKey"] = _classify_privileged_failure(result)
+        state["messageKey"] = _classify_write_failure(result)
         state["detail"] = _failure_detail(result)
         return state
 

@@ -215,6 +215,43 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (#312).** En la terminal de instalación, un Ctrl+C o un cierre de ventana justo cuando el
   programa se niega a empezar (llamada no admitida, código 2, u orden desconocida, código 1)
   conserva ese código en vez de salir con 125.
+- **Un plazo agotado ya no deja viva la orden privilegiada sin avisar (#288).** En el
+  cortafuegos, SELinux y el inicio automático, la unidad de usuario que lleva `pkexec`
+  tiene nombre propio y `RuntimeMaxSec`; el auxiliar pide pararla si, estando vivo, vence su
+  plazo o la orden se corta, pero si muere el propio auxiliar (lo mata la interfaz o se cierra
+  el shell) no se pide ninguna parada y solo queda `RuntimeMaxSec`. El resultado se muestra
+  como «resultado incierto»; el cortafuegos además relee el
+  estado y mantiene ese aviso, salvo que la relectura confirme la regla en ejecución y
+  permanente (al añadir o quitar una regla permanente se anuncia entonces como hecho). La
+  parada se pide sin privilegios: no está comprobado que detenga lo que ya corre como `root`,
+  y si falla, la unidad y el motivo quedan en el diario del sistema. Una señal que termina el cliente
+  `systemd-run`, o en SELinux una salida demasiado grande que corta la orden, ya no se
+  informa como fallo seguro sino como incierta. Tampoco un proceso auxiliar que muere o
+  responde algo ilegible durante un cambio (el cortafuegos relee además el estado y mantiene
+  el aviso), y un fallo al leer el estado del inicio automático ya no tapa el resultado del
+  cambio. En SELinux, una respuesta de éxito que no lleva la clave del cambio hecho se trata
+  igual que una ilegible: se muestra como resultado incierto («interrumpido») y no como
+  fallo al aplicar (lo que no ofrece repetir el cambio en la terminal). En el cortafuegos,
+  un proceso que rechaza la señal ya no retiene la respuesta. La interfaz espera ahora al
+  auxiliar lo que este puede tardar, no solo tras su plazo de escritura: el cortafuegos
+  detecta cuál usa en cada lectura (21 s), pregunta si el motor arranca al iniciar (5 s,
+  también en cada lectura), llama a D-Bus, lee el estado, y cada orden
+  privilegiada que vence suma 14 s (recoger al cliente cortado, parar la unidad y recoger
+  esa orden; 20 s en SELinux). Esa suma es de 236 s en el camino más lento de un cambio no
+  permanente y de 317 s en uno permanente; la interfaz espera 239 y 320 s, 3 s más para
+  arrancar el auxiliar, en lugar de los 75 y 160 s anteriores, que no lo cubrían, para que
+  llegue a pedir la parada. En SELinux la espera también suma las lecturas del modo
+  (`getenforce`, hasta 10 s) que preceden a cada paso: una regla con reetiquetado espera
+  500 s (510 s al eliminarla) y el arreglo de una alerta con regla de archivos 505 s, no
+  los 470 y 475 s que quedaban por debajo de lo que el auxiliar puede tardar. Pruebas
+  nuevas suman esos peores casos con las órdenes que el código ejecuta, también las rutas
+  de firewalld y SELinux que antes solo se calculaban a mano. El diario dice «output
+  truncated» cuando la parada de SELinux escribió demasiado, y no «could not run». El
+  inicio automático avisa de fallo, no de resultado incierto, cuando falla antes de
+  lanzar nada; un error inesperado después de lanzar la unidad (también al avisar de que no
+  se pudo parar) da resultado incierto, no fallo. Abrir la pestaña de conexiones o de registros mientras
+  se resuelve un cambio ya no cancela la relectura ni borra el aviso: esas listas esperan a
+  que termine y no lo quitan.
 - **Ctrl+C o cerrar la ventana ya no falsean el resultado de la instalación (#312).** En la
   terminal que abren SELinux y el cortafuegos, un Ctrl+C o un cierre de la ventana que el
   programa recibe antes de su comprobación previa a una orden impiden que esa orden empiece.

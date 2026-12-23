@@ -64,8 +64,9 @@ Flickable {
         objectName: "securityWriter"
         script: "modules/startmenu/security.py"
         onExited: code => {
-            try { root.message = JSON.parse(writer.text).error || (code === 0 ? "security.saved" : "security.failed"); }
-            catch (error) { root.message = "security.failed"; }
+            // A writer that died or answered nonsense may have made the change first.
+            try { root.message = JSON.parse(writer.text).error || (code === 0 ? "security.saved" : "security.uncertain"); }
+            catch (error) { root.message = "security.uncertain"; }
             root.confirming = false;
             probe.running = true;
         }

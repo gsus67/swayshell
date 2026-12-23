@@ -211,7 +211,8 @@ function deadlineSeconds(fields) {
     case "restorecon":
         return Contexts.relabelSeconds;
     case "fcontext":
-        return Contexts.ruleSeconds + Contexts.relabelSeconds;
+        // The rule and its relabel read the mode before each: one more read than the margin includes.
+        return Contexts.ruleSeconds + Contexts.readSeconds + Contexts.relabelSeconds;
     case "port":
         return Contexts.ruleSeconds;
     }
