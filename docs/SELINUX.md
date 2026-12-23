@@ -335,10 +335,14 @@ interfaz muestra antes de ejecutarla (diseño: `docs/DISENO-SELINUX-FIREWALL.md`
   `selinux.home_type_refused`, también en las soluciones sugeridas por las alertas. Una
   carpeta concreta y visible (`/home/ana/web`) sí se admite. Una regla así que ya exista se
   puede quitar, pero no se ofrece reponerla. La confirmación de cada regla dice quién gana
-  acceso. `user_home_t` sí se admite ahí, pero puede sustituir etiquetas más restrictivas
+  acceso. `user_home_t` sí se admite ahí, pero puede sustituir etiquetas más específicas
   (las de la propia carpeta personal, las claves SSH o las claves GPG), así que la
-  confirmación lo avisa. Esto se sabe de cómo es la política; no se ha comprobado sobre un
-  equipo real.
+  confirmación lo avisa. Las etiquetas de las claves SSH y GPG ya cuentan como contenido
+  personal: con los mismos booleanos los servicios ya podían llegar a ellas, y la etiqueta
+  anterior no las cerraba a los servicios. El servidor web lee el contenido personal con
+  `httpd_read_user_content`, aunque `httpd_enable_homedirs` esté desactivado, y Samba, con
+  `samba_enable_home_dirs`, lo lee, cambia y borra. Esto se sabe de cómo es la política; no
+  se ha comprobado sobre un equipo real.
   Límites: la comprobación mira solo la ruta, trata `/home/<nombre>` como una carpeta
   personal y no consulta las cuentas. Con carpetas personales anidadas
   (`/home/dominio/ana`), `/home/dominio/ana` cuenta como una carpeta visible cualquiera y

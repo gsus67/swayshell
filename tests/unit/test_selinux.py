@@ -670,15 +670,64 @@ class BridgeTests(unittest.TestCase):
                 self.assertTrue(catalog.get("selinux.ctx_access_user_home_t_over_home", "").strip())
 
     def test_the_access_warning_of_user_home_t_says_what_each_service_needs_and_can_do(self):
-        # Fedora policy: the web server reads home files only with both booleans, and Samba with its
-        # own one also changes and deletes them.
-        for language, writes in (("es", "leer, cambiar y borrar"), ("en", "read, change and delete")):
+        # httpd_read_user_content is enough for the web server to read home files, and Samba with its
+        # own boolean also changes and deletes them. Whole clauses: the names alone would also be
+        # there in a text that asked for both web booleans.
+        clauses = {
+            "es": ("el servidor web, que lee con httpd_read_user_content aunque httpd_enable_homedirs "
+                   "esté desactivado",
+                   "Samba, que con samba_enable_home_dirs puede leer, cambiar y borrar"),
+            "en": ("the web server, which reads with httpd_read_user_content even when "
+                   "httpd_enable_homedirs is off",
+                   "Samba, which with samba_enable_home_dirs can read, change and delete"),
+        }
+        for language, needed_clauses in clauses.items():
             catalog = json.loads((ROOT / f"i18n/{language}.json").read_text())
             for key in ("selinux.ctx_access_user_home_t", "selinux.ctx_access_user_home_t_over_home"):
-                for needed in ("httpd_enable_homedirs", "httpd_read_user_content",
-                               "samba_enable_home_dirs", writes):
+                for needed in needed_clauses:
                     with self.subTest(language=language, key=key, needed=needed):
                         self.assertIn(needed, catalog[key])
+                with self.subTest(language=language, key=key, claim="both web booleans"):
+                    self.assertNotRegex(catalog[key], r"a la vez|\bboth\b")
+
+    def test_the_warning_over_a_home_does_not_claim_that_the_key_labels_kept_services_out(self):
+        # ssh_home_t and gpg_secret_t are home content too: the same booleans already let the web
+        # server and Samba in, so no text may say the keys were protected before or that
+        # relabelling widens who reaches them.
+        clauses = {"es": "con los mismos booleanos los servicios ya podían llegar a ellas",
+                   "en": "the same booleans already let services reach them"}
+        texts = {}
+        for language, clause in clauses.items():
+            texts[language] = json.loads((ROOT / f"i18n/{language}.json").read_text())[
+                "selinux.ctx_access_user_home_t_over_home"]
+            self.assertIn(clause, texts[language])
+        guide = (ROOT / "docs/SELINUX.md").read_text(encoding="utf-8")
+        start = guide.index("- **Carpetas personales:**")
+        texts["SELINUX.md"] = guide[start:guide.index("\n- **", start + 1)]
+        design = (ROOT / "docs/DISENO-SELINUX-FIREWALL.md").read_text(encoding="utf-8")
+        texts["DISENO-SELINUX-FIREWALL.md"] = next(
+            line for line in design.splitlines() if line.startswith("| **Carpetas personales**"))
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        start = changelog.index("- **SELinux: un tipo de servicio ya no abre")
+        texts["CHANGELOG.md"] = changelog[start:changelog.index("\n- **", start + 1)]
+        for where, text in texts.items():
+            flat = " ".join(text.split())
+            with self.subTest(where=where):
+                self.assertNotRegex(flat, "más restrictivas|more restrictive")
+                self.assertNotRegex(flat, "estaban protegid|were protected|ampliar quién|widen who|"
+                                          "ampliarse quién|no des por hecho|do not assume")
+
+    def test_the_access_warning_of_the_web_content_type_says_it_can_also_change_and_delete(self):
+        # With httpd_enable_cgi, httpd_unified and httpd_builtin_scripting on, the web server can
+        # also write to httpd_sys_content_t; the text names the three booleans.
+        clauses = {"es": "con httpd_enable_cgi, httpd_unified y httpd_builtin_scripting activados, "
+                         "también podrá cambiarlos y borrarlos",
+                   "en": "with httpd_enable_cgi, httpd_unified and httpd_builtin_scripting on, "
+                         "it will also be able to change and delete them"}
+        for language, needed in clauses.items():
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text())
+            with self.subTest(language=language):
+                self.assertIn(needed, catalog["selinux.ctx_access_httpd_sys_content_t"])
 
     def test_the_texts_on_home_rules_say_that_single_hidden_files_are_refused_too(self):
         with self.assertRaisesRegex(Exception, "selinux.home_type_refused"):
