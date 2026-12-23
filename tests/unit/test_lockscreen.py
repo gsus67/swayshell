@@ -457,6 +457,18 @@ class LockIntegrationTests(unittest.TestCase):
         authenticate = self._qml_function(source, "authenticate(secret: string): void")
         self.assertIn("!probedUsername && userProbe.running", authenticate)
         self.assertLess(authenticate.index("userProbe.running"), authenticate.index("currentUsername"))
+        # Lo escrito no se descarta en silencio: se avisa con una clave i18n es/en.
+        self.assertIn('errorKey = "lock.username_pending"', authenticate)
+        for lang in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{lang}.json").read_text(encoding="utf-8"))
+            self.assertTrue(catalog["lock.username_pending"].strip())
+        # `id -un` tiene plazo: colgado (NSS/sssd) se detiene y se recurre a $USER/$LOGNAME.
+        deadline = re.search(
+            r"Timer\s*\{[^{}]*?interval: LockAuth\.TOOLS_TIMEOUT_MS\s*running: userProbe\.running\s*"
+            r"onTriggered: userProbe\.running = false\s*\}",
+            source,
+        )
+        self.assertIsNotNone(deadline)
 
     def test_lock_screen_first_lock_waits_but_is_bounded_and_never_left_unlocked(self):
         # #320/#247: esperar a la comprobación no puede dejar la sesión sin bloquear. Cada
@@ -1151,14 +1163,31 @@ ShellRoot {
             () => { pause(20); fallbackAnswers("wallpaper.lock_tools_missing"); },
             () => check(screen.isLocked(), "hung probe left the session unlocked")
                 && check(screen.errorKey === "", "tools not known to be missing reported as such"),
-            // Mientras `id -un` no responde no se verifica contra $USER: se descarta lo escrito.
+            // Un `id -un` colgado (NSS/sssd) se detiene al vencer su plazo y la verificación
+            // recurre a $USER: la sesión bloqueada siempre se puede desbloquear.
+            () => check(last("/usr/bin/id").running === false, "hung id -un not stopped at the deadline"),
             () => { screen.authenticate("secret"); },
-            () => check(matching("--pipe").length === 0 && !screen.authenticating,
-                    "verified against $USER while the username was still being probed"),
-            () => { last("/usr/bin/id").finish(0); screen.authenticate("secret"); },
             () => check(matching("--pipe").length === 1, "cannot unlock after the deadline")
                 && check(matching("--pipe")[0].command.indexOf("/usr/sbin/unix_chkpwd lockprobe nonull") !== -1,
                     "verifier must use the path still being checked"),
+            () => { matching("--pipe")[0].process.finish(0); },
+            () => check(!screen.isLocked(), "verified password did not unlock"),
+            // Mientras `id -un` responde no se verifica contra $USER: se avisa (sin guardar la
+            // contraseña) y, si no responde, vence su plazo y se recurre a $USER.
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(0); last("unix_chkpwd").finish(0); },
+            () => check(screen.isLocked() && last("/usr/bin/id").running, "id -un not pending"),
+            () => { screen.authenticate("secret"); },
+            () => check(matching("--pipe").length === 0 && !screen.authenticating
+                    && screen.errorKey === "lock.username_pending",
+                    "dropped the password silently or verified against $USER while id -un was pending"),
+            () => { pause(1100); },
+            () => { pause(20); return check(last("/usr/bin/id").running === false, "hung id -un not stopped"); },
+            () => { screen.authenticate("secret"); },
+            () => check(matching("--pipe").length === 1 && screen.errorKey === "",
+                    "cannot unlock with a hung id -un")
+                && check(matching("--pipe")[0].command.indexOf("/usr/bin/unix_chkpwd lockprobe nonull") !== -1,
+                    "hung id -un: verifier must use the confirmed helper and fall back to $USER"),
             () => { matching("--pipe")[0].process.finish(0); },
             () => check(!screen.isLocked(), "verified password did not unlock"),
             // Un respaldo que no termina no deja la sesión abierta: al vencer su plazo se

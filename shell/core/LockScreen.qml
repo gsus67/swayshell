@@ -347,10 +347,12 @@ Scope {
             clearInputsRequested();
             return;
         }
-        // `id -un` manda sobre $USER y $LOGNAME: mientras responde no se recurre a
-        // ellos. Se descarta lo escrito y se pide de nuevo, como con cualquier intento
-        // rechazado, en lugar de verificar contra un nombre no confirmado.
+        // `id -un` manda sobre $USER y $LOGNAME: mientras responde (como mucho
+        // TOOLS_TIMEOUT_MS, luego se detiene y se recurre a ellos) no se verifica contra
+        // un nombre no confirmado. La contraseña no se conserva: se descarta y se avisa
+        // para que se escriba de nuevo.
         if (!probedUsername && userProbe.running) {
+            errorKey = "lock.username_pending";
             clearInputsRequested();
             refocusRequested();
             return;
@@ -416,6 +418,14 @@ Scope {
             lockScreen.errorKey = "lock.auth_unavailable";
             lockScreen.triggerFallbackLock(true);
         }
+    }
+
+    // `id -un` colgado (NSS/sssd) no puede dejar la sesión sin poder desbloquearse:
+    // vencido el plazo se detiene y la verificación recurre a $USER/$LOGNAME.
+    Timer {
+        interval: LockAuth.TOOLS_TIMEOUT_MS
+        running: userProbe.running
+        onTriggered: userProbe.running = false
     }
 
     // Un respaldo que no termina no deja la sesión abierta.

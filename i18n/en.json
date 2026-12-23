@@ -1747,6 +1747,7 @@
   "lock.password": "Password",
   "lock.failed": "Incorrect password",
   "lock.auth_unavailable": "Could not start password verification",
+  "lock.username_pending": "Checking the user; enter the password again",
   "startmenu.pinned": "Pinned",
   "startmenu.all_apps": "All apps",
   "startmenu.app_installed": "Installed",
