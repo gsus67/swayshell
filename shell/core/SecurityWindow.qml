@@ -105,6 +105,11 @@ Scope {
         }
     }
 
+    function dropPortFixPreview(): void {
+        if (selinux)
+            selinux.dropPortFixPreview();
+    }
+
     // Closing ends the SELinux reads still running (DISENO-SELINUX-FIREWALL.md, section 3.2): no
     // page is left to show them. A change in progress is never cut short.
     function stopReads(): void {
@@ -172,6 +177,21 @@ Scope {
         function onPortRulesTouched(): void {
             if (overlay.contexts)
                 overlay.contexts.dropPorts();
+        }
+    }
+
+    // The preview of a port fix keeps the lists of the contexts page it was made with: when they
+    // change, the preview goes, whatever the page on screen allows.
+    Connections {
+        target: overlay.contexts
+        ignoreUnknownSignals: true
+
+        function onLocalPortsChanged(): void {
+            overlay.dropPortFixPreview();
+        }
+
+        function onPolicyPortsChanged(): void {
+            overlay.dropPortFixPreview();
         }
     }
 
