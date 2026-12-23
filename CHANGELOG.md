@@ -39,8 +39,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   instalador indica esa entrada del menú. **Primeros pasos**, que se abre al iniciar sesión,
   tampoco comprueba ya la hibernación ni el mantenimiento hasta que pasas a otra sección,
   buscas o eliges una fila que lo necesita (**Ver tus archivos** o la de Windows); al abrirse
-  sigue leyendo la configuración y las aplicaciones fijadas y recientes (no escanea las
-  instaladas, véase arriba), y mira `~/.local/state/swayshell/windows-vm.json` para saber si
+  sigue leyendo la configuración y, solo con el diseño Eleven o Crystal y sin barra de
+  tareas, las aplicaciones fijadas y recientes (no escanea las instaladas, véase arriba), y mira `~/.local/state/swayshell/windows-vm.json` para saber si
   hay una máquina de Windows (instalada, a medias o quitada conservando sus datos).
   Si existe `~/.local/state/swayshell/mise-offered`, ya no se usa y puedes borrarlo.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las

@@ -162,12 +162,11 @@ cualquier acción que necesite un paquete, sigue las reglas de siempre: terminal
 flotante y confirmación.
 
 Abrir la guía solo lee lo que Inicio necesita para mostrarse: la configuración de
-swayshell, las aplicaciones fijadas y recientes (solo con el diseño Eleven o CrystalShell y sin
-barra de tareas) y el
-archivo `windows-vm.json`, que indica si hay una máquina de Windows (instalada, a
-medio instalar o quitada conservando sus datos). No escanea las aplicaciones
-instaladas: eso ocurre, como mucho una vez por apertura, al salir de la guía o al
-buscar. Las comprobaciones de hibernación y mantenimiento se hacen al pasar a
+swayshell, las aplicaciones fijadas y recientes (solo con el diseño Eleven o con el
+diseño Crystal, y sin barra de tareas) y el archivo `windows-vm.json`, que indica si
+hay una máquina de Windows (instalada, a medio instalar o quitada conservando sus
+datos). No escanea las aplicaciones instaladas: eso ocurre, como mucho una vez por
+apertura, al salir de la guía o al buscar. Las comprobaciones de hibernación y mantenimiento se hacen al pasar a
 otra sección, al buscar, al elegir **Ver tus archivos** o al elegir la fila de
 Windows. Esas dos filas preguntan primero y abren con la respuesta; si falta lo
 que necesitan, quedan atenuadas con el motivo. Si empiezas a buscar o eliges otro
