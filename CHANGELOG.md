@@ -19,6 +19,27 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `PATH` no las sustituye, y se retira la excepción de `shutil.which` de las reglas del
   proyecto. El instalador declara además el paquete que provee `ss` (`iproute` en Fedora,
   `iproute2` en Arch), con una prueba que fija ambos nombres.
+- **Las pestañas de red se declaran como el resto de grupos de opciones
+  (#370).** Las pestañas Wi-Fi, Punto de acceso y Cableada fijaban a mano
+  `Accessible.checkable` y `Accessible.checked` sin usar `checkable`, `checked`
+  ni `groupChoice` de `IconButton`, así que la pestaña actual no seguía las
+  reglas del grupo de opciones. Ahora
+  declaran `checkable: true`, `checked: highlighted` y `groupChoice: true`,
+  igual que las del cortafuegos y SELinux. La prueba estática de grupos cubre
+  esas pestañas, y otra impide que cualquier `IconButton` vuelva a fijar
+  `Accessible.checkable` o `Accessible.checked` por su cuenta (el resto de
+  usos de esas propiedades son controles que no son `IconButton`).
+- **Pruebas: el CLI falso de las pantallas ya no deja `state.json` a medias al morir con el panel (#368).**
+  `test_layout_changes_are_saved_only_after_confirming` (caso «closed while saving») volvió a fallar con
+  `[] != [['save']]` tras #361. La causa no era el panel, que relanzaba el guardado: el CLI falso
+  anotaba su escritura en `writes.log` *antes* de guardar `state.json`, y lo guardaba con `write_text`
+  (trunca y luego escribe). El guion del panel espera a esa anotación y cierra el panel, y el panel mata
+  al CLI con SIGTERM al cerrarse; con la máquina cargada la muerte caía entre el truncado y la escritura,
+  `state.json` quedaba vacío y la orden que el panel relanza al cerrar moría en `json.loads` sin anotar
+  su escritura. Lo mismo valía para «change in progress» y para cualquier caso con una orden en marcha al
+  cerrar. Ahora el CLI guarda el estado de forma atómica (archivo temporal y `os.replace`) y anota la
+  escritura después, y una prueba nueva comprueba que un CLI muerto al guardar deja el estado entero y
+  la escritura sin anotar. El panel no cambia.
 - **Docs: referencias de línea actualizadas en `docs/DISENO-SELINUX-FIREWALL.md` (#349).**
   Los rangos citados de `firewall.py`, `firewalld_dbus.py`, `FirewallView.qml`, `Icons.qml` y
   `FirewallService.qml` (activación, envoltorio privilegiado, órdenes `argv`, llamadas D-Bus y

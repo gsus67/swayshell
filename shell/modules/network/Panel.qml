@@ -225,9 +225,10 @@ Item {
         width: (tabs.width - 2 * tabs.spacing) / 3
         highlighted: panel.tab === index
         color: highlighted ? Theme.panelInsetAccent : Theme.panelInsetSurface
+        checkable: true
+        checked: highlighted
+        groupChoice: true
         Accessible.role: Accessible.PageTab
-        Accessible.checkable: true
-        Accessible.checked: highlighted
         onClicked: {
             panel.qrOpen = false;
             panel.chosenTab = index;

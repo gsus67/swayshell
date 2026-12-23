@@ -22,6 +22,27 @@ def strip_qml_comments(source):
     return re.sub(pattern, lambda m: m.group(1) or " " + "\n" * m.group(0).count("\n"), source)
 
 
+def icon_buttons(source):
+    """El texto de cada `IconButton { ... }` (y de `component X: IconButton { ... }`) sin sus bloques anidados."""
+    for start in re.finditer(r"\bIconButton\s*\{", source):
+        depth, index, top = 1, start.end(), []
+        while depth and index < len(source):
+            char = source[index]
+            if char in "\"'":  # a brace inside a string does not count
+                end = index + 1
+                while end < len(source) and source[end] != char:
+                    end += 2 if source[end] == "\\" else 1
+                if depth == 1:
+                    top.append(source[index:end + 1])
+                index = end + 1
+                continue
+            depth += (char == "{") - (char == "}")
+            if depth == 1 and char != "}":
+                top.append(char)
+            index += 1
+        yield "".join(top)
+
+
 class ShellSourceTests(unittest.TestCase):
     def test_local_runner_probe_does_not_start_by_itself(self):
         # Regla 2: la comprobación de existencia no arranca al crear el componente.
@@ -257,26 +278,6 @@ class ShellSourceTests(unittest.TestCase):
         # #366: an instance's own opacity replaces the button's. One that repeats the dimming
         # (audio, battery), one that dims a single case (power) or one that stays full while the
         # button is not usable (bar layout chips) leaves a dead button looking alive.
-        def icon_buttons(source):
-            # The text of each `IconButton { ... }` without what its nested blocks hold.
-            for start in re.finditer(r"\bIconButton\s*\{", source):
-                depth, index, top = 1, start.end(), []
-                while depth and index < len(source):
-                    char = source[index]
-                    if char in "\"'":  # a brace inside a string does not count
-                        end = index + 1
-                        while end < len(source) and source[end] != char:
-                            end += 2 if source[end] == "\\" else 1
-                        if depth == 1:
-                            top.append(source[index:end + 1])
-                        index = end + 1
-                        continue
-                    depth += (char == "{") - (char == "}")
-                    if depth == 1 and char != "}":
-                        top.append(char)
-                    index += 1
-                yield "".join(top)
-
         def property_value(block, name):
             found = re.search(r"(?:^|;)\s*" + name + r":([^\n;]*(?:\n\s+[?:|&][^\n;]*)*)", block, re.M)
             return " ".join(found.group(1).split()) if found else None
@@ -317,7 +318,8 @@ class ShellSourceTests(unittest.TestCase):
             "shell/core/FirewallView.qml": [r"id: policyButton\b", r"highlighted: view\.currentTab === index",
                 r"highlighted: view\.firewall && view\.firewall\.zone === modelData",
                 r"currentInterface\.zone === modelData\)", r"highlighted: view\.firewall\.ruleZone === modelData"],
-            "shell/modules/network/Panel.qml": [r"highlighted: panel\.dnsMode === modelData\.mode"],
+            "shell/modules/network/Panel.qml": [r"highlighted: panel\.dnsMode === modelData\.mode",
+                r"component TabButton: IconButton\b"],
             "shell/ui/Ipv4Form.qml": [r'highlighted: form\.method === "auto"', r'highlighted: form\.method === "manual"'],
             "shell/ui/SecurityPage.qml": [r"highlighted: root\.selectedSession === modelData"],
             "shell/modules/settings/Panel.qml": [r"highlighted: page\.current === minutes"],
@@ -360,6 +362,21 @@ class ShellSourceTests(unittest.TestCase):
                         found_alone.add(value)
         self.assertGreater(groups, 20)
         self.assertEqual(found_alone, alone)
+
+    def test_icon_buttons_never_set_accessible_checkable_or_checked_by_hand(self):
+        # #370: an IconButton declares checkable, checked and groupChoice, and its own
+        # Accessible.checkable/checked follow from them. A hand-set pair (the network tabs had it)
+        # leaves the option out of the group's rules, so the current tab would dim when unavailable.
+        seen = 0
+        for path in sorted((ROOT / "shell").rglob("*.qml")):
+            if path.name == "IconButton.qml":
+                continue
+            source = strip_qml_comments(path.read_text(encoding="utf-8"))
+            for block in icon_buttons(source):
+                seen += 1
+                with self.subTest(path=str(path.relative_to(ROOT)), block=" ".join(block.split())[:60]):
+                    self.assertNotRegex(block, r"\bAccessible\.(?:checkable|checked)\s*:")
+        self.assertGreater(seen, 50)
 
     def test_risk_acknowledgement_shows_an_empty_or_ticked_box(self):
         source = strip_qml_comments((ROOT / "shell/core/FirewallView.qml").read_text(encoding="utf-8"))
