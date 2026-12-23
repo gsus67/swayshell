@@ -631,14 +631,16 @@ que activan `power` explícitamente conservan el widget. El antiguo ajuste
   los tipos `.exe` y `.msi` que no tengan otra aplicación predeterminada (en
   ninguno si lo habías quitado) y registra además su generador de miniaturas; si
   falla, avisa y la actualización continúa. Si ya está al día, hay cambios
-  locales, el historial se ha desviado o el origen no coincide, el terminal
-  explica el motivo. Cuando la acción del menú termina bien (también si no había
-  nada que actualizar) y faltan herramientas de iconos (`wrestool`, `icotool` o
-  `bwrap`), ofrece instalar `icoutils` y `bubblewrap` mostrando el comando y
-  pidiendo confirmación. Si lo rechazas o la instalación no se completa, la
-  acción termina con un aviso de error, pero la actualización aplicada se
-  conserva. Rechazar la confirmación de la actualización deja intacta la copia
-  instalada.
+  locales, el historial se ha desviado, Git falla al comparar el historial en una
+  copia completa con el canal estable (el terminal muestra «No se pudo
+  inspeccionar la copia Git» y después el error de Git) o el origen no coincide,
+  el terminal explica el motivo. Cuando la acción del menú termina bien (también
+  si no había nada que actualizar) y faltan herramientas de iconos (`wrestool`,
+  `icotool` o `bwrap`), ofrece instalar `icoutils` y `bubblewrap` mostrando el
+  comando y pidiendo confirmación. Si lo rechazas o la instalación no se
+  completa, la acción termina con un aviso de error, pero la actualización
+  aplicada se conserva. Rechazar la confirmación de la actualización deja
+  intacta la copia instalada.
 - **Actualizar sistema** ejecuta `dnf --no-plugins upgrade` en Fedora si
   todos los repositorios habilitados con verificación de firmas usan los
   metalinks oficiales reconocidos de Fedora, incluidos los de Rawhide. La

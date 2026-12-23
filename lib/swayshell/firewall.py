@@ -163,6 +163,7 @@ class CommandResult:
     stdout: str = ""
     stderr: str = ""
     os_error: bool = False
+    timed_out: bool = False
 
 
 def available(path):
@@ -196,6 +197,34 @@ def sanitize_text(value, limit=120):
         return ""
     cleaned = CONTROL_CHARS_RE.sub("", value).strip()
     return cleaned[:limit]
+
+
+def _failure_detail(result):
+    """What a failed command said, on one line; empty when we have no output of its own.
+
+    A timeout (`timed_out`) and a command that could not start (`os_error`, whose text is
+    Python's English OSError message with a path) are ours, not the command's. A -1 return
+    code alone is not a timeout: a process killed by SIGHUP also gives -1 and its output is real.
+    """
+    if result.timed_out or result.os_error:
+        return ""
+    # What a stream says is what is left once its escapes and controls are gone: a stderr with only an escape
+    # sequence or a control character says nothing, so stdout then gives the cause.
+    for stream in (result.stderr, result.stdout):
+        said = _clean_output(stream)
+        if said:
+            return said
+    return ""
+
+
+def _clean_output(value):
+    """One stream of a command on one line, without escapes, controls or invisible characters."""
+    if not isinstance(value, str):
+        return ""
+    # Escapes go before the whitespace is collapsed: joining first would turn "ESC, newline, x" into the escape
+    # "ESC space x" and eat real text. Removing format characters can leave runs of spaces: collapse again.
+    stripped = _strip_terminal_sequences(value)
+    return " ".join(_drop_controls(" ".join(stripped.split())).split())[:140].strip()
 
 
 def _read_text(value):
@@ -1097,7 +1126,7 @@ def run_argv(argv, *, timeout=15):
         )
         return CommandResult(completed.returncode, completed.stdout, completed.stderr)
     except subprocess.TimeoutExpired:
-        return CommandResult(-1, "", "timeout")
+        return CommandResult(-1, "", "timeout", timed_out=True)
     except OSError as error:
         return CommandResult(-2, "", str(error), os_error=True)
 
@@ -1106,13 +1135,40 @@ ACTIVITY_LIMIT = 100
 ACTIVITY_OUTPUT_LIMIT = 1024 * 1024
 
 
+# String commands (OSC window title, DCS, SOS, PM, APC; ESC ] P X ^ _ or the 8-bit U+0090/0098/009D-009F) end with
+# BEL or ST (ESC \ or U+009C); an unterminated one runs to the end. As in a terminal's parser, CAN, SUB, ESC and any
+# other 8-bit control abort one, so the real text after it survives. An aborting ESC goes with the short sequence it
+# starts (ESC [ ... final, ESC ( B, ESC =) or alone when no sequence follows (ESC ESC, DEL, a newline). An ESC that
+# introduces another string command (ESC ] P X ^ _) is not consumed: the first string ends before it and the next
+# match swallows the second. A C1 control is left in place because it may open a new sequence, and the controls
+# still left are dropped afterwards.
+_STRING_SEQUENCE_RE = re.compile(
+    r"(?:\x1b[\]PX^_]|[\x90\x98\x9d\x9e\x9f])[^\x07\x18\x1a\x1b\x80-\x9f]*"
+    r"(?:\x07|\x9c|[\x18\x1a]|\x1b(?![\]PX^_])(?:\[[0-?]*[ -/]*[@-~]|[ -/]*[0-~])?|(?=\x1b[\]PX^_])|(?=[\x80-\x9b\x9d-\x9f])|\Z)")
+# CSI is ESC [ or the 8-bit control U+009B. Without a final byte (the text ends, or an ESC or another control
+# comes first) it is cut short and its parameters go with it instead of staying visible.
+_CSI_RE = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]?")
+# Any other escape: charset selection such as ESC ( B (tput sgr0) and two-character ones.
+_SHORT_ESCAPE_RE = re.compile(r"\x1b[ -/]*[0-~]")
+
+
+def _strip_terminal_sequences(value):
+    """Text without terminal escape sequences (cut to 4096 characters first); other controls stay."""
+    # String commands go first: a colour sequence inside one must not be removed beforehand, or the string would
+    # swallow the text after it.
+    value = _STRING_SEQUENCE_RE.sub("", value[:4096])
+    return _SHORT_ESCAPE_RE.sub("", _CSI_RE.sub("", value))
+
+
+def _drop_controls(value):
+    return "".join(char for char in value if not unicodedata.category(char).startswith("C"))
+
+
 def sanitize_activity_text(value, limit=512):
     """Bound untrusted display text, removing terminal escapes and controls; markup remains literal."""
     if not isinstance(value, str):
         return ""
-    value = value[:4096]
-    value = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", value)
-    return "".join(char for char in value if not unicodedata.category(char).startswith("C")).strip()[:limit]
+    return _drop_controls(_strip_terminal_sequences(value)).strip()[:limit]
 
 
 def _socket_endpoint(value):
@@ -1189,7 +1245,7 @@ def read_activity(kind, *, runner=run_argv, which=None):
     if denied:
         payload[kind + "MessageKey"] = "firewall." + kind + "_denied"
     elif result.returncode != 0:
-        payload[kind + "MessageKey"] = "firewall.timeout" if result.returncode == -1 else "firewall." + kind + "_failed"
+        payload[kind + "MessageKey"] = "firewall.timeout" if result.timed_out else "firewall." + kind + "_failed"
     if result.returncode == 0:
         if kind == "connections":
             payload.update(parser(result.stdout))
@@ -1343,7 +1399,7 @@ def _base_payload(backend, binaries, exists=available):
 def _classify_privileged_failure(result):
     if result.os_error or result.returncode == -2:
         return "firewall.action_failed"
-    if result.returncode == -1:
+    if result.timed_out:
         return "firewall.timeout"
     if _missing_polkit_agent_error(result):
         return "firewall.polkit_agent_missing"
@@ -1595,7 +1651,7 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
         if not inactive:
             payload["ok"] = False
             payload["messageKey"] = "firewall.read_failed"
-            payload["detail"] = sanitize_text(state.stderr or state.stdout, 140)
+            payload["detail"] = _failure_detail(state)
         return payload
 
     zone_res = runner([firewall_cmd, "--get-default-zone"], timeout=3)
@@ -1623,12 +1679,12 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
     if result.returncode and privileged and _needs_auth_error(result):
         if not bins.get("pkexec"):
             payload.update(ok=False, needsAuth=True, messageKey="firewall.pkexec_missing",
-                           detail=sanitize_text(result.stderr or result.stdout, 140))
+                           detail=_failure_detail(result))
             return payload
         result = runner(wrap_privileged_argv([bins["pkexec"], *argv], bins, no_new_privs=no_new_privs), timeout=45)
         if result.returncode:
             payload.update(ok=False, needsAuth=True, messageKey=_classify_privileged_failure(result),
-                           detail=sanitize_text(result.stderr or result.stdout, 140))
+                           detail=_failure_detail(result))
             return payload
 
     payload["needsAuth"] = result.returncode != 0 and _needs_auth_error(result)
@@ -1653,15 +1709,14 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
                 default_zone = next(iter(default_sections))
                 sections.update(default_sections)
         elif not sections:
-            payload["detail"] = sanitize_text(default_result.stderr or default_result.stdout
-                                             or result.stderr or result.stdout, 140)
+            payload["detail"] = _failure_detail(default_result) or _failure_detail(result)
             payload["needsAuth"] = _needs_auth_error(result) or _needs_auth_error(default_result)
             if not payload["needsAuth"]:
                 payload.update(ok=False, messageKey="firewall.read_failed")
             return payload
     if not sections:
         payload.update(ok=False, messageKey="firewall.read_failed",
-                       detail=sanitize_text(result.stderr or result.stdout, 140))
+                       detail=_failure_detail(result))
         return payload
 
     payload["zone"] = default_zone
@@ -1780,7 +1835,8 @@ def read_status(
         cmd = argv_privileged_status("ufw", binaries=bins)
         status_res = runner(wrap_privileged_argv(cmd, bins, no_new_privs=no_new_privs), timeout=60)
         if status_res.returncode != 0:
-            payload.update(ok=False, needsAuth=True, messageKey=_classify_privileged_failure(status_res))
+            payload.update(ok=False, needsAuth=True, messageKey=_classify_privileged_failure(status_res),
+                           detail=_failure_detail(status_res))
             return payload
     else:
         status_res = runner([ufw, "status", "verbose"], timeout=8)
@@ -1865,7 +1921,7 @@ def _perform_firewalld_runtime(action, args, client, read, permanent_write=None)
             result = permanent_write(zone, target)
             if result.returncode:
                 permanent_error = _classify_privileged_failure(result)
-                detail = sanitize_text(result.stderr or result.stdout, 140)
+                detail = _failure_detail(result)
         except FirewallError as error:
             permanent_error = str(error)
         if permanent_error:
@@ -1954,7 +2010,7 @@ def _perform_firewalld_interface(args, client, read, permanent_write):
             result = permanent_write(zone, interface)
             if result.returncode:
                 permanent_error = _classify_privileged_failure(result)
-                detail = sanitize_text(result.stderr or result.stdout, 140)
+                detail = _failure_detail(result)
         except FirewallError as error:
             permanent_error = str(error)
         if permanent_error:
@@ -2110,13 +2166,22 @@ def perform_action(
     ufw_default_path=UFW_DEFAULT_PATH,
     no_new_privs=None,
     dbus_client=None,
+    backend=None,
 ):
+    """Run one change. `backend` is the one the caller already detected and validated the change for."""
     bins = detect_binaries(exists) if binaries is None else binaries
-    backend = detect_backend(bins, runner=runner, ufw_conf_path=ufw_conf_path, ufw_default_path=ufw_default_path)
+    if backend is None:
+        backend = detect_backend(bins, runner=runner, ufw_conf_path=ufw_conf_path, ufw_default_path=ufw_default_path)
     if backend == "none":
         payload = _base_payload("none", bins, exists=exists)
         payload["ok"] = False
         payload["messageKey"] = "firewall.backend_unsupported"
+        return payload
+    if backend not in BACKENDS:
+        # A value that is not a detected backend must never fall through to the ufw path.
+        payload = _base_payload("none", bins, exists=exists)
+        payload["ok"] = False
+        payload["messageKey"] = "firewall.action_invalid"
         return payload
 
     if backend == "firewalld" and action in {"set-zone", "set-enabled"}:
@@ -2225,7 +2290,7 @@ def perform_action(
     if result.returncode != 0:
         state["ok"] = False
         state["messageKey"] = _classify_privileged_failure(result)
-        state["detail"] = sanitize_text(result.stderr or result.stdout, 140)
+        state["detail"] = _failure_detail(result)
         return state
 
     if action == "set-enabled" and not state.get("active"):

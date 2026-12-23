@@ -551,6 +551,16 @@ Item {
             onCanceled: view.cancelConfirmation()
             onConfirmed: view.confirmPending()
 
+            // The warning of a delicate boolean, of whichever preview is on screen.
+            Note {
+                readonly property string key: !view.selinux ? ""
+                    : view.previewOwner === "fix" ? view.selinux.actionPreviewWarningKey
+                    : view.previewOwner === "boolean" ? view.selinux.previewWarningKey : ""
+                objectName: "selinuxAlertsWarning"
+                visible: key !== ""
+                text: key !== "" ? I18n.t(key) : ""
+                color: Theme.warning
+            }
             Note {
                 objectName: "selinuxAlertsPreviewError"
                 visible: view.previewError !== ""
