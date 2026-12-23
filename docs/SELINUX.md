@@ -81,8 +81,31 @@ eleva: el proceso corre siempre como usuario normal y solo el comando `setsebool
   entrecomillado es solo de visualización; el argv no lleva comillas).
 - Errores (`SelinuxError` con clave `selinux.*`): `boolean_invalid`, `boolean_unknown`,
   `privilege_unavailable`, `apply_failed` (además de `action_invalid`, `timeout`,
-  `root_unsupported` y `read_failed`) y `boolean_unchanged` (un cambio de sesión a un valor
-  que el booleano ya tiene). El éxito devuelve `selinux.boolean_applied`.
+  `root_unsupported` y `read_failed`), `boolean_unchanged` (un cambio de sesión a un valor
+  que el booleano ya tiene) y `boolean_session_only` (guardar uno que solo puede durar hasta
+  reiniciar). El éxito devuelve `selinux.boolean_applied`.
+
+#### Booleanos delicados
+
+La lista cerrada `DELICATE_BOOLEANS` recoge los que necesitan un aviso propio al ponerlos en
+`on`; ponerlos en `off` no avisa ni se restringe.
+
+| Booleano | `warningKey` (`selinux.warn.*`) | ¿Se guarda con `-P`? |
+| --- | --- | --- |
+| `secure_mode_policyload` | `policyload` | No |
+| `secure_mode_insmod` | `insmod` | No |
+| `secure_mode` | `secure_mode` | Sí |
+| `deny_execmem` | `deny_execmem` | Sí |
+| `domain_kernel_load_modules` | `kernel_modules` | Sí |
+| `selinuxuser_execheap`, `selinuxuser_execmod`, `selinuxuser_execstack` | `exec_memory` | Sí |
+
+`preview-boolean` añade `warningKey` solo cuando corresponde (`boolean_warning`); el servicio
+QML no admite la vista previa si esa clave no tiene la forma `selinux.warn.*`. Para los dos
+sin `-P` (`session_only`), `build_set_boolean` rechaza el cambio permanente con
+`selinux.boolean_session_only`, así que no llega a `set-boolean` ni a la terminal: guardados,
+el arranque siguiente quedaría sin poder cargar política (ni cambiar booleanos o el modo) o
+sin cargar módulos del núcleo. `preview-apply-alert-fix` tampoco ofrece como reversión de un
+cambio permanente el regreso a uno de esos valores.
 
 Acciones del puente (`selinux_cli.py`), con lista blanca estricta de acción y número de
 argumentos (cualquier otra cosa da `selinux.action_invalid`; con UID 0, `selinux.root_unsupported`):
@@ -248,6 +271,10 @@ filas.
   exactamente el cambio pendiente (`previewMatches`: mismo nombre, valor y duración, y una
   orden que cumple la forma `pkexec setsebool [-P] nombre valor`); el servicio también lo
   comprueba antes de lanzar `set-boolean`.
+- Al activar un booleano delicado (véase «Booleanos delicados»), la tarjeta muestra además
+  su aviso. Con «Permanente» en los que solo duran hasta reiniciar no hay orden que
+  confirmar: sale el motivo y se puede elegir «Hasta reiniciar». La tarjeta de la página de
+  avisos muestra el mismo aviso al aplicar, seguir o deshacer un cambio de booleano.
 - **Cancelar** (botón, Esc, otra página, un cambio ajeno o una lista que deja de ser válida)
   vacía el cambio pendiente y el interruptor vuelve al valor real que informa SELinux.
 - La interfaz no se eleva: solo `set-boolean` (el puente) lanza `pkexec setsebool`, y
@@ -762,7 +789,9 @@ contar la cabecera, menciona `fcontext` en esa forma (aunque esa
 sugerencia se rechace o quede fuera del límite), un `restorecon` sugerido nunca es `safe`
 (`reason_companion`): no se toma de `sealert`, porque el flujo añade su propio
 `restorecon -R`, derivado del patrón. Un nombre de booleano fuera de `known_names` da
-`reason_boolean_unknown`.
+`reason_boolean_unknown`. Un `setsebool -P` que active un booleano que solo puede durar
+hasta reiniciar (véase «Booleanos delicados») da `reason_session_only`: `advanced` y
+además no copiable.
 
 Las correcciones del adaptador (prefijo, ruta del programa, comillas, `1`/`0` a
 `on`/`off`, `-v`) se devuelven como claves `selinux.alert.norm_*` en `normalizations`,

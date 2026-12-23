@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Los booleanos delicados de SELinux avisan antes de activarse (#291).** La
+  confirmación dice qué puede dejar de funcionar. `secure_mode_policyload` y
+  `secure_mode_insmod` solo se pueden activar hasta reiniciar: no se guardan ni se
+  ofrecen como reversión permanente, y una sugerencia de un aviso que lo pida ni se
+  aplica ni se puede copiar.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

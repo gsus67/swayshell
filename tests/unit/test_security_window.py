@@ -41,7 +41,8 @@ BOOLEAN_KEYS = (
 ERROR_KEYS = ("selinux.read_failed", "selinux.timeout", "selinux.output_too_large",
               "selinux.root_unsupported", "selinux.action_invalid", "selinux.unavailable",
               "selinux.boolean_invalid", "selinux.boolean_unknown", "selinux.privilege_unavailable",
-              "selinux.apply_failed", "selinux.boolean_unchanged", "selinux.path_invalid",
+              "selinux.apply_failed", "selinux.boolean_unchanged", "selinux.boolean_session_only",
+              "selinux.path_invalid",
               "selinux.type_invalid", "selinux.port_invalid", "selinux.context_failed",
               "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
               "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
@@ -218,9 +219,9 @@ ShellRoot {
         const reloadOk = buttons.length === 1 && booleansAsked === 1 && !enforcing.booleansLoading
             && !enforcing.running && enforcing.booleansStatus === "";
 
-        // 10. The 30 keys of the white list are the only ones shown, each with its own text.
+        // 10. The 31 keys of the white list are the only ones shown, each with its own text.
         const keys = failed.errorKeys;
-        let keysOk = keys.length === 30;
+        let keysOk = keys.length === 31;
         for (const key of keys) {
             failed.applyOutput(0, 0, JSON.stringify({ok: false, messageKey: key}));
             keysOk = keysOk && failed.status === "error" && failed.messageKey === key
@@ -1339,9 +1340,9 @@ ShellRoot {
     }
 
     // The helper answers with the preview of the change on screen (what a finished preview does).
-    function preview(service, command, previous) {
+    function preview(service, command, previous, warning) {
         service.previewRestart = false;
-        service.completePreview(0, 0, previewOutput(command, previous));
+        service.completePreview(0, 0, previewOutput(command, previous, warning));
     }
     // Arms the change of one switch, previews it with the right command and confirms it.
     function change(service, panel, name, command) {
@@ -1363,8 +1364,9 @@ ShellRoot {
                                enabled: entries.filter(entry => entry.value === "on").length,
                                skipped: 0, messageKey: ""});
     }
-    function previewOutput(command, previous) {
-        return JSON.stringify({ok: true, command: command, previousValue: previous, messageKey: ""});
+    function previewOutput(command, previous, warning) {
+        return JSON.stringify({ok: true, command: command, previousValue: previous, messageKey: "",
+                               warningKey: warning});
     }
     function appliedOutput(previous) {
         return JSON.stringify({ok: true, messageKey: "selinux.boolean_applied", previousValue: previous});
@@ -1459,6 +1461,22 @@ ShellRoot {
         preview(svc, "/usr/bin/pkexec /usr/sbin/setsebool " + net + " on", "off");
         check("session_preview", view.canConfirmPending);
         check("scope_checked_back", sessionChoice.Accessible.checked && !permanentChoice.Accessible.checked);
+        // A delicate change carries its own warning, shown in the card; a key that is not a warning
+        // is not believed.
+        const netCommand = "/usr/bin/pkexec /usr/sbin/setsebool " + net + " on";
+        check("no_warning", !shown(view, "selinuxBooleansWarning"));
+        svc.requestPreview(net, "on", "session");
+        preview(svc, netCommand, "off", "selinux.warn.insmod");
+        const warning = named(view, "selinuxBooleansWarning");
+        check("warning_shown", view.canConfirmPending && shown(view, "selinuxBooleansWarning")
+            && warning.text === I18n.t("selinux.warn.insmod") && warning.Accessible.name === warning.text);
+        svc.requestPreview(net, "on", "session");
+        preview(svc, netCommand, "off", "selinux.boolean_applied");
+        check("warning_rejected", svc.previewFailed && !view.canConfirmPending
+            && !shown(view, "selinuxBooleansWarning"));
+        svc.requestPreview(net, "on", "session");
+        preview(svc, netCommand, "off");
+        check("session_preview_again", view.canConfirmPending && !shown(view, "selinuxBooleansWarning"));
 
         view.confirmPending();
         check("applying", svc.applying && !view.confirming && view.busy && !view.canChange
@@ -3671,11 +3689,11 @@ ShellRoot {
         sel.applyAlertsParsed(page);
     }
 
-    function usbPreview() {
+    function usbPreview(warning) {
         const back = {action: "set-boolean", name: "virt_use_usb", value: "off", scope: "permanent"};
         sel.actionPreviewRestart = false;
         sel.completeActionPreview(0, 0, JSON.stringify({ok: true, messageKey: "", operation: "boolean",
-            command: "%(command)s", commands: ["%(command)s"], revert: back}));
+            command: "%(command)s", commands: ["%(command)s"], revert: back, warningKey: warning}));
     }
 
     function fixing() {
@@ -3689,8 +3707,21 @@ ShellRoot {
         usbPreview();
         check("fix_previewed", card.canConfirm && card.steps.length === 1
             && card.steps[0].command === "%(command)s");
+        check("fix_no_warning", !shown(view, "selinuxAlertsWarning"));
         view.cancelConfirmation();
         check("fix_cancel", !view.confirming && sel.actionRequest === null && root.closedWith === false);
+
+        // The fix of a delicate boolean shows its warning; another key is not believed.
+        apply.clicked();
+        usbPreview("selinux.warn.exec_memory");
+        check("fix_warning", card.canConfirm && shown(view, "selinuxAlertsWarning")
+            && named(view, "selinuxAlertsWarning").text === I18n.t("selinux.warn.exec_memory"));
+        view.cancelConfirmation();
+        check("fix_warning_cleared", !shown(view, "selinuxAlertsWarning"));
+        apply.clicked();
+        usbPreview("selinux.boolean_applied");
+        check("fix_bad_warning", !card.canConfirm && sel.actionPreviewFailed && !shown(view, "selinuxAlertsWarning"));
+        view.cancelConfirmation();
 
         // A new list of alerts ends a pending confirmation of the old one.
         apply.clicked();
@@ -3722,8 +3753,11 @@ ShellRoot {
             && !undo.applying);
         undo.previewRestart = false;
         undo.completePreview(0, 0, JSON.stringify({ok: true,
-            command: "/usr/bin/pkexec /usr/sbin/setsebool -P virt_use_usb off", previousValue: "on"}));
+            command: "/usr/bin/pkexec /usr/sbin/setsebool -P virt_use_usb off", previousValue: "on",
+            warningKey: "selinux.warn.deny_execmem"}));
         check("undo_previewed", card.canConfirm);
+        check("undo_warning", shown(undoView, "selinuxAlertsWarning")
+            && named(undoView, "selinuxAlertsWarning").text === I18n.t("selinux.warn.deny_execmem"));
         card.confirmed();
         check("undo_runs", !undoView.confirming && undo.applying && undo.lastRequest.value === "off");
     }
@@ -5855,9 +5889,16 @@ class SecurityWindowSourceTests(unittest.TestCase):
         applied = re.search(r"APPLIED_KEYS = frozenset\(\{(.*?)\}\)", backend, re.DOTALL)
         self.assertIsNotNone(applied)
         self.assertEqual(set(re.findall(r'"(selinux\.[a-z_.]+)"', applied.group(1))), set(APPLIED_KEYS))
+        # The warnings of a delicate boolean: the white list of the service is the one of the backend.
+        warnings = set(re.findall(r'"(selinux\.warn\.[a-z_]+)"',
+                                  backend[backend.index("DELICATE_BOOLEANS = {"):backend.index("WARNING_KEYS =")]))
+        self.assertGreaterEqual(len(warnings), 6)
+        start = source.index("readonly property var warningKeys")
+        self.assertEqual(set(re.findall(r'"(selinux\.warn\.[a-z_]+)"', source[start:source.index("]", start)])),
+                         warnings)
         for lang in ("es", "en"):
             table = json.loads(self.read("i18n/" + lang + ".json"))
-            for key in backend_keys | set(APPLIED_KEYS):
+            for key in backend_keys | set(APPLIED_KEYS) | warnings:
                 self.assertTrue(table.get(key, "").strip(), (lang, key))
 
     def test_nothing_refreshes_at_startup(self):

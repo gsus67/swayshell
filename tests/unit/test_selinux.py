@@ -622,7 +622,7 @@ class BridgeTests(unittest.TestCase):
         keys = {"selinux.root_unsupported", "selinux.unavailable", "selinux.read_failed", "selinux.timeout",
                 "selinux.output_too_large", "selinux.action_invalid", "selinux.boolean_invalid",
                 "selinux.boolean_unknown", "selinux.privilege_unavailable", "selinux.apply_failed",
-                "selinux.boolean_unchanged", "selinux.path_invalid", "selinux.type_invalid",
+                "selinux.boolean_unchanged", "selinux.boolean_session_only", "selinux.path_invalid", "selinux.type_invalid",
                 "selinux.port_invalid", "selinux.context_failed", "selinux.relabel_failed",
                 "selinux.port_failed", "selinux.path_symlink", "selinux.preflight.symlink",
                 "selinux.preflight.path_missing",
@@ -660,7 +660,7 @@ class BridgeTests(unittest.TestCase):
                 self.assertEqual(self.call(["summary"]), {"ok": False, "messageKey": "selinux.read_failed"})
 
     def test_message_keys_exist_in_both_catalogs(self):
-        keys = set(se.ERROR_KEYS) | set(se.APPLIED_KEYS)
+        keys = set(se.ERROR_KEYS) | set(se.APPLIED_KEYS) | set(se.WARNING_KEYS)
         self.assertEqual(len(se.APPLIED_KEYS), 9)
         for language in ("es", "en"):
             catalog = json.loads((ROOT / f"i18n/{language}.json").read_text())
@@ -3309,6 +3309,78 @@ class SetEnforcingTests(unittest.TestCase):
         self.assertEqual(run.calls[-1][0], SYSTEMD_RUN)
         self.assertEqual(run.calls[-1][-4:], ["--", *ENFORCE])
         self.assertEqual(result["command"], shlex.join(ENFORCE))
+
+
+class DelicateBooleanTests(unittest.TestCase):
+    """Booleans that need their own warning, and the ones that are never saved permanently (#291)."""
+
+    SESSION_ONLY = ("secure_mode_policyload", "secure_mode_insmod")
+    DELICATE = SESSION_ONLY + ("secure_mode", "deny_execmem", "domain_kernel_load_modules",
+                               "selinuxuser_execheap", "selinuxuser_execmod", "selinuxuser_execstack")
+
+    def outputs(self, value="off"):
+        listed = "".join(f"{name} --> {value}\n" for name in (*self.DELICATE, "virt_use_usb"))
+        return {GETSEBOOL: done(listed), PKEXEC: done("")}
+
+    def call(self, function, name, value, scope, current="off"):
+        run = counted(self.outputs(current))
+        return function(name, value, scope, binaries=WRITE_BINARIES, run=run, **USER), run
+
+    def test_turning_a_delicate_boolean_on_has_its_own_warning(self):
+        for name in self.DELICATE:
+            with self.subTest(name=name):
+                result, _ = self.call(se.preview_boolean, name, "on", "session")
+                self.assertTrue(result["ok"])
+                self.assertIn(result["warningKey"], se.WARNING_KEYS)
+
+    def test_turning_it_off_or_changing_another_boolean_has_no_warning(self):
+        for name in self.DELICATE:
+            with self.subTest(name=name):
+                result, _ = self.call(se.preview_boolean, name, "off", "session", current="on")
+                self.assertNotIn("warningKey", result)
+        result, _ = self.call(se.preview_boolean, "virt_use_usb", "on", "permanent")
+        self.assertNotIn("warningKey", result)
+
+    def test_the_ones_that_lock_the_system_are_never_saved_permanently(self):
+        for name in self.SESSION_ONLY:
+            for function in (se.preview_boolean, se.set_boolean):
+                with self.subTest(name=name, function=function.__name__):
+                    run = counted(self.outputs())
+                    with self.assertRaises(se.SelinuxError) as raised:
+                        function(name, "on", "permanent", binaries=WRITE_BINARIES, run=run, **USER)
+                    self.assertEqual(str(raised.exception), "selinux.boolean_session_only")
+                    self.assertEqual(run.calls, [[GETSEBOOL, "-a"]])
+            with self.subTest(name=name, scope="session"):
+                result, run = self.call(se.set_boolean, name, "on", "session")
+                self.assertEqual((result["ok"], run.calls[-1]), (True, [PKEXEC, SETSEBOOL, name, "on"]))
+            with self.subTest(name=name, value="off"):
+                result, run = self.call(se.set_boolean, name, "off", "permanent", current="on")
+                self.assertEqual((result["ok"], run.calls[-1]), (True, [PKEXEC, SETSEBOOL, "-P", name, "off"]))
+        # The other delicate ones can be saved, with their warning.
+        result, _ = self.call(se.preview_boolean, "selinuxuser_execheap", "on", "permanent")
+        self.assertTrue(result["ok"] and result["warningKey"])
+
+    def test_an_alert_fix_cannot_save_it_permanently_and_offers_no_impossible_revert(self):
+        run = counted(self.outputs())
+        for function in (se.preview_alert_fix, se.apply_alert_fix):
+            with self.subTest(function=function.__name__), self.assertRaises(se.SelinuxError) as raised:
+                function("false", "setsebool -P secure_mode_policyload 1", binaries=ALERT_BINARIES, run=run,
+                         readers=readers(), **USER)
+            self.assertEqual(str(raised.exception), "selinux.alert_not_applicable")
+        self.assertEqual(run.calls, [])
+        result = se.preview_alert_fix("false", "setsebool -P secure_mode_policyload 0", binaries=ALERT_BINARIES,
+                                      run=counted(self.outputs("on")), readers=readers(), **USER)
+        self.assertEqual((result["ok"], result["revert"], result["revertCommands"]), (True, None, []))
+        result = se.preview_alert_fix("false", "setsebool -P selinuxuser_execheap 1", binaries=ALERT_BINARIES,
+                                      run=counted(self.outputs()), readers=readers(), **USER)
+        self.assertIn(result["warningKey"], se.WARNING_KEYS)
+
+    def test_the_warnings_exist_in_both_catalogs(self):
+        for language in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text())
+            for key in se.WARNING_KEYS:
+                with self.subTest(language=language, key=key):
+                    self.assertTrue(catalog.get(key, "").strip())
 
 
 class AlertBridgeTests(unittest.TestCase):

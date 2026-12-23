@@ -742,6 +742,16 @@ class ClassifyTests(unittest.TestCase):
                 self.assertIn(result["reason"], (sa.REASON_REJECTED, sa.REASON_BOOLEAN_UNKNOWN))
                 self.assertEqual(result["original"], line)
 
+    def test_a_boolean_that_locks_the_system_is_not_applicable_nor_copyable_permanently(self):
+        known = ["secure_mode_policyload", "secure_mode_insmod"]
+        for name in known:
+            with self.subTest(name=name):
+                (saved, session, off) = self.classify(f"setsebool -P {name} 1", f"setsebool {name} 1",
+                                                      f"setsebool -P {name} 0", known=known)
+                self.assertEqual((saved["kind"], saved["reason"], saved["fields"], saved["copyable"]),
+                                 ("advanced", sa.REASON_SESSION_ONLY, None, False))
+                self.assertEqual((session["kind"], off["kind"]), ("safe", "safe"))
+
     def test_unknown_boolean_has_its_own_reason_and_known_names_are_required(self):
         for known in ([], (), None, "httpd_can_network_connect", {"httpd_can_network_connect": 1}, 5):
             with self.subTest(known=known):
@@ -2030,6 +2040,8 @@ class PurityAndCatalogTests(unittest.TestCase):
         seen.add(sa.classify_alert_suggestions(alert_with("restorecon -R '/srv/a'", "semanage fcontext -a -t x_t '/srv/a'"))[0]["reason"])
         seen.add(sa.classify_alert_suggestions(alert_with("setsebool b 1"))[0]["reason"])
         seen.add(sa.classify_alert_suggestions(alert_with("restorecon /srv"))[0]["reason"])
+        seen.add(sa.classify_alert_suggestions(alert_with("setsebool -P secure_mode_insmod 1"),
+                                               {"known_names": ["secure_mode_insmod"]})[0]["reason"])
         self.assertEqual(seen, sa.REASON_KEYS)
 
     def test_every_normalization_is_reachable(self):

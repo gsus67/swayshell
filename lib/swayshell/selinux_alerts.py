@@ -54,10 +54,11 @@ REASON_COMPANION = "selinux.alert.reason_companion"
 REASON_BOOLEAN_UNKNOWN = "selinux.alert.reason_boolean_unknown"
 REASON_REJECTED = "selinux.alert.reason_rejected"
 REASON_DISCARDED = "selinux.alert.reason_discarded"
+REASON_SESSION_ONLY = "selinux.alert.reason_session_only"
 REASON_KEYS = frozenset({
     REASON_INVALID, REASON_CONTROL, REASON_TOO_LONG, REASON_SYNTAX, REASON_SHELL, REASON_QUOTES,
     REASON_PROGRAM, REASON_ARGUMENTS, REASON_VALUE, REASON_PLACEHOLDER, REASON_COMPANION,
-    REASON_BOOLEAN_UNKNOWN, REASON_REJECTED, REASON_DISCARDED,
+    REASON_BOOLEAN_UNKNOWN, REASON_REJECTED, REASON_DISCARDED, REASON_SESSION_ONLY,
 })
 
 NORM_PREFIX = "selinux.alert.norm_prefix"
@@ -380,12 +381,15 @@ def _known_names(validators):
 
 def _validated(result, known_names):
     """`result` (a `safe` one) when the validators of `selinux.py` accept its fields, else the
-    read-only version of the same suggestion."""
+    read-only version of the same suggestion. Saving a boolean value that may only last until the
+    next boot is not even copyable."""
     fields = result["fields"]
     try:
         operation = fields["operation"]
         if operation == "boolean":
             se.validate_boolean(fields["name"], fields["value"], known_names)
+            if fields["persistent"] and se.session_only(fields["name"], fields["value"]):
+                return _advanced(REASON_SESSION_ONLY, result["original"], False)
         elif operation == "restorecon":
             se.validate_relabel(fields["path"], fields["recursive"])
         elif operation == "fcontext":
