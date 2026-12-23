@@ -1030,6 +1030,39 @@ class FirewallBootStateTests(unittest.TestCase):
                               expected)
         self.assertIs(self.status("firewalld", "enabled\n", ufw_conf="ENABLED=no\n")["bootConfFixable"], False)
 
+    def test_enabling_does_not_fix_a_conf_whose_last_line_has_no_line_break(self):
+        # With no ENABLED= line ufw appends ENABLED=yes to the file as it is: after a last line
+        # without a line break it is glued to that line, so the conf stays broken and the
+        # confirmation must keep the warning.
+        stock = STOCK_UFW_DEFAULT
+        cases = (("LOGLEVEL=low", False), ("# comment", False), ("LOGLEVEL=low\n", True),
+                 ("ENABLED=no", True), ("LOGLEVEL=low\nENABLED=no", True), ("ENABLED=no\nLOGLEVEL=low", True),
+                 ("ENABLED=", True), ("ENABLED='Yes'", True), ("# ENABLED=no", False), (" ENABLED=no", None))
+        for conf, expected in cases:
+            with self.subTest(conf=conf):
+                result = self.status("ufw", "enabled\n", ufw_conf=conf, ufw_default=stock)
+                if expected is None:  # leading blank not understood: nothing is told
+                    self.assertEqual((result["bootState"], result["bootConfFixable"]), ("unknown", False))
+                else:
+                    self.assertEqual((result["bootConfOff"], result["bootConfFixable"]), (True, expected))
+                    self.assertIs(fw.ufw_enable_repairs_conf(conf), expected)
+
+    def test_only_the_names_ufw_defines_are_read_from_its_files(self):
+        # The shell treats many other names as special (EXECIGNORE and FUNCNEST make ufw-init
+        # fail whatever the file says), so anything outside the closed list leaves the state untold.
+        for name in ("EXECIGNORE", "FUNCNEST", "GLOBIGNORE", "BASH_ENV", "LD_PRELOAD", "UID", "PATH", "IFS",
+                     "DATA_DIR", "HOME", "enabled", "Enabled", "FOO", "ENABLED2", "IPT_MODULES_OTHER"):
+            with self.subTest(name=name):
+                self.assert_ufw_state("ENABLED=yes\n", STOCK_UFW_DEFAULT + name + "=1\n", None)
+                self.assert_ufw_state("ENABLED=yes\n" + name + "=1\n", STOCK_UFW_DEFAULT, None)
+                self.assertIsNone(fw.ufw_files_enabled("ENABLED=yes\n", name + "=1\n" + STOCK_UFW_DEFAULT))
+        for name in sorted(fw.UFW_FILE_NAMES):
+            with self.subTest(name=name):
+                self.assert_ufw_state("ENABLED=yes\n", STOCK_UFW_DEFAULT + name + "=x\n", True)
+                self.assertIs(fw.ufw_files_enabled(name + "=x\nENABLED=yes\n", STOCK_UFW_DEFAULT), True)
+        # Every name of the stock files is in the list.
+        self.assertTrue({"ENABLED", "LOGLEVEL", "IPV6", "IPT_MODULES_EXTRA"} <= fw.UFW_FILE_NAMES)
+
     def test_ufw_strips_both_kinds_of_quote_around_the_value_it_reads(self):
         # ufw takes the value of a line NAME=value or NAME="value" and strips " and ' from its
         # ends: ENABLED=yes' and ENABLED="yes' are yes for ufw, though not for the strict reading.

@@ -94,9 +94,15 @@ espacios alrededor, con el valor sin comillas o entre comillas completas y sin
 expansiones. Cualquier otra cosa deja el resultado sin determinar: un comentario
 tras el valor, `ENABLED = yes`, `export`, `unset`, `;`, `$`, `\`, bloques como
 `if`, el retorno de carro de un archivo CRLF, un byte nulo, un espacio duro, un
-salto de página o asignar un nombre que la shell protege o necesita (`UID`,
-`PATH`, `IFS`, `DATA_DIR`, de donde `ufw-init-functions` carga
-`ufw.conf`, y similares).
+salto de página o asignar un nombre que no sea de UFW. Solo se aceptan los
+nombres que UFW define en esos dos archivos (lista cerrada: `ENABLED`,
+`LOGLEVEL`, `IPV6`, `DEFAULT_INPUT_POLICY`, `DEFAULT_OUTPUT_POLICY`,
+`DEFAULT_FORWARD_POLICY`, `DEFAULT_APPLICATION_POLICY`, `MANAGE_BUILTINS`,
+`IPT_SYSCTL`, `IPT_MODULES` e `IPT_MODULES_EXTRA`, en mayúsculas): la shell da
+un significado especial a muchos otros (`UID`, `PATH`, `IFS`, `DATA_DIR`, de
+donde `ufw-init-functions` carga `ufw.conf`, `EXECIGNORE`, `FUNCNEST`,
+`GLOBIGNORE`, `BASH_ENV`, `LD_PRELOAD`…) y asignarlos hace fallar `ufw-init` o
+estropea las órdenes que ejecuta después.
 
 Si ambos se entienden y no queda `ENABLED=yes` (también con `ufw.conf` o
 `/etc/default/ufw` vacíos: `ufw-init` aborta sin cargar reglas),
@@ -130,7 +136,11 @@ escribe si UFW, con la lectura de arriba de los dos archivos, no lee `yes`, y
 solo entonces. Es el caso de un `ENABLED=no`, de un `ENABLED='Yes'` (con comillas
 simples UFW no lo lee), de una línea `ENABLED=` vacía, de un `ufw.conf` vacío o
 sin línea `ENABLED`, salvo con `/etc/default/ufw` vacío, donde `ufw-init` aborta
-y escribir la línea no lo arregla (`bootConfFixable` es falso). En los demás casos el aviso pide editar la línea a
+y escribir la línea no lo arregla (`bootConfFixable` es falso), y salvo con un
+`ufw.conf` sin línea `ENABLED=` cuya última línea no acaba en salto de línea (ni
+LF ni CR): UFW añade `ENABLED=yes` al final tal cual, la pega a esa última línea y
+el archivo sigue roto aunque se active una y otra vez (`bootConfFixable` es
+falso). En los demás casos el aviso pide editar la línea a
 `ENABLED=yes`: UFW da por habilitado un `ENABLED=Yes`, o un `yes` de
 `/etc/default/ufw` que un `ENABLED='no'` de `ufw.conf` no tapa para UFW, así que
 `sudo ufw enable` no escribe nada.

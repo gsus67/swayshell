@@ -17,8 +17,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   que quede `ENABLED=yes` tras leer `/etc/default/ufw` y `/etc/ufw/ufw.conf`, sin el cual no
   carga reglas (también si el servicio no está habilitado), y se pide editar la línea, salvo
   en la confirmación cuando `ufw enable` ya escribe `ENABLED=yes` (según la lectura que hace
-  UFW de los dos archivos). Solo se interpretan líneas vacías, comentarios y `NOMBRE=valor`
-  sin nada que la shell pueda expandir o ejecutar; con cualquier otra cosa (también finales
+  UFW de los dos archivos, y no si `ufw.conf` carece de línea `ENABLED=` y su última línea no
+  acaba en salto de línea, porque UFW pegaría ahí la suya). Solo se interpretan líneas vacías,
+  comentarios y `NOMBRE=valor` con los nombres que define UFW (lista cerrada), sin nada que la
+  shell pueda expandir o ejecutar; con cualquier otra cosa (también finales
   de línea CRLF o bytes nulos) el arranque queda sin comprobar, pero no el estado actual ni
   la elección del motor, que siguen la lectura propia de UFW. Con `firewalld` enmascarado y
   detenido se avisa de que no se puede activar.

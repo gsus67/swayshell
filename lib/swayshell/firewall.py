@@ -790,8 +790,13 @@ UFW_BARE_CHARS = r"A-Za-z0-9_./:,+=@%\-"
 UFW_ASSIGNMENT_RE = re.compile(
     r"([A-Za-z_][A-Za-z0-9_]*)="
     r"(?:([" + UFW_BARE_CHARS + r"]*)|'([ " + UFW_BARE_CHARS + r"]*)'|\"([ " + UFW_BARE_CHARS + r"]*)\")")
-# Names the shell refuses to assign, or that break the commands run afterwards.
-UFW_SHELL_NAMES = frozenset({"BASHOPTS", "BASH_VERSINFO", "DATA_DIR", "EUID", "IFS", "PATH", "PPID", "SHELLOPTS", "UID"})
+# Only the names ufw itself defines in these two files are accepted. The shell gives special
+# meaning to many others (UID, PATH, IFS, DATA_DIR, EXECIGNORE, FUNCNEST, GLOBIGNORE, BASH_ENV,
+# LD_PRELOAD...): assigning them is refused or breaks the commands ufw-init runs afterwards, so
+# a closed list is safer than a list of the ones known to do it.
+UFW_FILE_NAMES = frozenset({
+    "ENABLED", "LOGLEVEL", "IPV6", "DEFAULT_INPUT_POLICY", "DEFAULT_OUTPUT_POLICY", "DEFAULT_FORWARD_POLICY",
+    "DEFAULT_APPLICATION_POLICY", "MANAGE_BUILTINS", "IPT_SYSCTL", "IPT_MODULES", "IPT_MODULES_EXTRA"})
 
 
 def _ufw_assignments(text):
@@ -803,7 +808,7 @@ def _ufw_assignments(text):
         if UFW_BLANK_RE.fullmatch(line):
             continue
         match = UFW_ASSIGNMENT_RE.fullmatch(line)
-        if not match or match.group(1) in UFW_SHELL_NAMES:
+        if not match or match.group(1) not in UFW_FILE_NAMES:
             return None
         assignments.append((match.group(1), next(value for value in match.groups()[1:] if value is not None)))
     return assignments
@@ -815,8 +820,8 @@ def ufw_files_enabled(ufw_conf_text, default_ufw_text):
     defaults = _ufw_assignments(default_ufw_text)
     if conf is None or defaults is None:
         return None
-    # ufw-init loads no rules from an empty ufw.conf, and aborts safely on an empty
-    # /etc/default/ufw: either way ufw is not started at boot.
+    # ufw-init exits with status 1 on either empty file and loads no rules: ufw is not
+    # started at boot.
     if not ufw_conf_text or not default_ufw_text:
         return False
     # The only two spellings ufw-init accepts; ufw.conf is sourced last.
@@ -847,6 +852,22 @@ def ufw_reads_enabled(ufw_conf_text, default_ufw_text):
 def ufw_enable_rewrites(ufw_conf_text, default_ufw_text):
     """Whether "ufw enable" writes ENABLED=yes: ufw does not read the line as yes."""
     return not ufw_reads_enabled(ufw_conf_text, default_ufw_text)
+
+
+UFW_SET_LINE_RE = re.compile(r"ENABLED=")
+
+
+def ufw_enable_repairs_conf(ufw_conf_text):
+    """Whether the ENABLED=yes that "ufw enable" writes ends up as a line of its own in ufw.conf.
+
+    ufw rewrites a line that starts with ENABLED= (upper case) and, with none, appends the line
+    to the file as it is: if the last line has no line break the new one is glued to it, and
+    ufw.conf stays broken however many times ufw is enabled. An empty file has no last line.
+    """
+    text = ufw_conf_text or ""
+    if not text or text.endswith(("\n", "\r")):
+        return True
+    return any(UFW_SET_LINE_RE.match(line) for line in UFW_OWN_BREAK_RE.split(text))
 
 
 def parse_ufw_config_files(ufw_conf_text, default_ufw_text, *, include_routed=False):
@@ -1070,7 +1091,9 @@ def read_boot_state(backend, binaries, runner, ufw_conf_path, ufw_default_path):
         default_text = _read_text_file(ufw_default_path, None)
         enabled = ufw_files_enabled(conf_text, default_text)
         # An empty /etc/default/ufw stops ufw-init whatever ufw.conf says: writing the line fixes nothing.
-        fixable = enabled is False and bool(default_text) and ufw_enable_rewrites(conf_text, default_text)
+        # Nor does it when the line is glued to a last line of ufw.conf that has no line break.
+        fixable = (enabled is False and bool(default_text) and ufw_enable_rewrites(conf_text, default_text)
+                   and ufw_enable_repairs_conf(conf_text))
     conf_off = enabled is False
     if not binaries.get("systemctl"):
         return "unknown", conf_off, fixable
