@@ -17,11 +17,17 @@ import unittest
 from pathlib import Path
 
 import tests
-from tests import XDG_DIRECTORIES
 from tests.unit.probe_process import STOP_SIGNALS, popen_in_group, read_line, run_in_group
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "shell/modules/startmenu"
+
+
+def documented_commands(text):
+    """The `unittest discover` commands of a guide, also those a backslash splits over several lines."""
+    joined = re.sub(r"[ \t]*\\[ \t]*\n\s*", " ", text)
+    return [match.group().rstrip() for match in re.finditer(r"unittest discover\b[^`\n]*", joined)]
+
 
 # A unittest run that imports the tests, with the signal handlers the caller would have, over a module whose
 # first test waits and whose second one leaves a mark if the run goes on.
@@ -94,7 +100,7 @@ class ProfileIsolationTests(unittest.TestCase):
         root = Path(os.environ.get("XDG_DATA_HOME", "")).parent
         self.assertTrue(root.name.startswith("swayshell-tests-"), root)
         self.assertTrue(root.is_relative_to(Path(tempfile.gettempdir())), root)
-        for name, subdirectory in XDG_DIRECTORIES:
+        for name, subdirectory in tests.XDG_DIRECTORIES:
             with self.subTest(variable=name):
                 directory = Path(os.environ.get(name, ""))
                 self.assertEqual(directory, root / subdirectory)
@@ -109,7 +115,7 @@ class ProfileIsolationTests(unittest.TestCase):
             flatpak.write_text(FAKE_FLATPAK, encoding="utf-8")
             flatpak.chmod(0o700)
             environment = {**os.environ}
-            for name, subdirectory in XDG_DIRECTORIES:
+            for name, subdirectory in tests.XDG_DIRECTORIES:
                 (profile / subdirectory).mkdir(parents=True)
                 environment[name] = str(profile / subdirectory)
             result = run_in_group([sys.executable, "-c", CHILD, str(ROOT), str(MODULE), str(flatpak)],
@@ -118,14 +124,14 @@ class ProfileIsolationTests(unittest.TestCase):
             line, = (line for line in result.stdout.splitlines() if line.startswith("isolation:"))
             printed = json.loads(line.removeprefix("isolation:"))
             root = Path(printed["directories"]["XDG_DATA_HOME"]).parent
-            for name, subdirectory in XDG_DIRECTORIES:
+            for name, subdirectory in tests.XDG_DIRECTORIES:
                 with self.subTest(variable=name):
                     self.assertEqual(Path(printed["directories"][name]), root / subdirectory)
                     self.assertNotEqual(root / subdirectory, profile / subdirectory)
                     # The program ran and wrote, in the throwaway directory.
                     self.assertTrue(printed["written"][name])
             # Nothing was written in the profile the child was started with, and the throwaway one is gone.
-            self.assertEqual(sorted(profile.rglob("*")), sorted(profile / name for _, name in XDG_DIRECTORIES))
+            self.assertEqual(sorted(profile.rglob("*")), sorted(profile / name for _, name in tests.XDG_DIRECTORIES))
             self.assertFalse(root.exists())
 
     def test_mise_keeps_looking_in_the_profile_of_the_caller(self):
@@ -183,10 +189,22 @@ class ProfileIsolationTests(unittest.TestCase):
             self.assertFalse(Path(directory).exists())
             Path(directory).mkdir()  # for the context manager
 
+    def test_a_command_split_over_several_lines_is_found(self):
+        text = (
+            "run:\n"
+            "  python3 -m unittest \\\n"
+            "    discover -s tests/unit \\\n"
+            "    -p 'test_x.py'\n"
+            "then `python3 -m unittest discover -t .` ok\n"
+        )
+        self.assertEqual(
+            documented_commands(text),
+            ["unittest discover -s tests/unit -p 'test_x.py'", "unittest discover -t ."],
+        )
+
     def test_the_documented_commands_import_the_tests_package(self):
         # Without `-t .` the discovery is not guaranteed to import `tests` (nor does a module run by its file
         # path), and the run would use the profile of the caller.
-        command = re.compile(r"unittest discover\b[^`\n]*")
         found = []
         guides = [
             *(ROOT / name for name in ("AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md")),
@@ -194,8 +212,7 @@ class ProfileIsolationTests(unittest.TestCase):
             *sorted((ROOT / ".github").rglob("*.yml")),
         ]
         for guide in guides:
-            for line in guide.read_text(encoding="utf-8").splitlines():
-                found.extend((guide.name, match.group()) for match in command.finditer(line))
+            found.extend((guide.name, text) for text in documented_commands(guide.read_text(encoding="utf-8")))
         self.assertTrue(found)
         for path, text in found:
             with self.subTest(path=path, command=text):

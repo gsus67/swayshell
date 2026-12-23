@@ -12,23 +12,31 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Pruebas: ya no escriben en tu perfil (#318).** Alguna prueba de Inicio llegaba a ejecutar
   `flatpak`, que crea `flatpak/repo` dentro de `XDG_DATA_HOME`, y lo hacía en el perfil real de
   quien lanzaba las pruebas; las de QML escribían además en `XDG_CACHE_HOME` y `XDG_CONFIG_HOME`.
-  Ahora las pruebas de Inicio que llegaban a ese programa lo simulan (el sondeo de capacidades,
-  la lista de retiradas y las pruebas del panel de primeros pasos ya no preguntan al `flatpak`
-  real, y estas últimas comprueban que no deja nada; la prueba de `probe` ejecuta el archivo como
-  guion con todos los programas simulados, `git` incluido) e importar el paquete `tests` da a la
-  ejecución su propio `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` y `XDG_CONFIG_HOME` en un
-  directorio temporal que se borra al terminar, también si una señal (`SIGTERM`, `SIGHUP`,
-  `SIGQUIT`) detiene la ejecución (se borra y la señal sigue su curso: la ejecución se detiene al
-  momento, sin que la prueba en curso la tome por un error ni se lancen las siguientes); lo dejan
-  `SIGKILL`, un fallo como `SIGSEGV` o `SIGABRT` y `os._exit`. Las pruebas del sondeo de procesos
-  comprueban que las ejecuciones hijas, detenidas por señal, no dejan ningún directorio.
-  `MISE_DATA_DIR` y `MISE_CONFIG_DIR` siguen apuntando a tu perfil, para que una ejecución lanzada
-  desde un shim de mise encuentre su intérprete. Eso exige importar el paquete: un `discover` sin
-  `-t .` o un módulo lanzado por su ruta no lo garantizan (por su nombre con puntos,
-  `tests.unit.<módulo>`, sí se importa), las guías ejecutan la suite con
-  `discover -s tests/unit -t .` (`CONTRIBUTING.md` lo explica), y
-  `tests/unit/test_profile_isolation.py` lo comprueba, además de que un programa que escribe en esos
-  cuatro directorios, lanzado desde un perfil ajeno por las funciones reales del sondeo, no lo modifica.
+
+  Ahora las pruebas de Inicio que llegaban a ese programa lo simulan:
+  - El sondeo de capacidades, la lista de retiradas y las pruebas del panel de primeros pasos
+    ya no preguntan al `flatpak` real, y estas últimas comprueban que no deja nada.
+  - La prueba de `probe` ejecuta el archivo como guion con todos los programas simulados,
+    `git` incluido.
+
+  Además, importar el paquete `tests` da a la ejecución su propio `XDG_DATA_HOME`,
+  `XDG_STATE_HOME`, `XDG_CACHE_HOME` y `XDG_CONFIG_HOME` en un directorio temporal que se borra
+  al terminar:
+  - También se borra si una señal (`SIGTERM`, `SIGHUP`, `SIGQUIT`) detiene la ejecución, y la
+    señal sigue su curso: la ejecución se detiene al momento, sin que la prueba en curso la tome
+    por un error ni se lancen las siguientes.
+  - Lo dejan `SIGKILL`, un fallo como `SIGSEGV` o `SIGABRT` y `os._exit`.
+  - Las pruebas del sondeo de procesos comprueban que las ejecuciones hijas, detenidas por
+    señal, no dejan ningún directorio.
+  - `MISE_DATA_DIR` y `MISE_CONFIG_DIR` siguen apuntando a tu perfil, para que una ejecución
+    lanzada desde un shim de mise encuentre su intérprete.
+
+  Eso exige importar el paquete: un `discover` sin `-t .` o un módulo lanzado por su ruta no lo
+  garantizan (por su nombre con puntos, `tests.unit.<módulo>`, sí se importa). Las guías ejecutan
+  la suite con `discover -s tests/unit -t .` (`CONTRIBUTING.md` lo explica).
+  `tests/unit/test_profile_isolation.py` lo comprueba, además de que un programa que escribe en
+  esos cuatro directorios, lanzado desde un perfil ajeno por las funciones reales del sondeo, no
+  lo modifica.
 - **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al
   hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
   conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese
