@@ -50,6 +50,10 @@ const ruleSeconds = 160;
 const relabelSeconds = 300;
 // The seconds the helper allows the read of a list of port rules (local or policy).
 const loadSeconds = 75;
+// The seconds one read of the mode (`getenforce`) may take: every preflight makes one. The margin of
+// the service (SelinuxContextsService.qml) includes the first; the plans that read it more often add
+// the others (see `seconds`).
+const readSeconds = 10;
 
 function isText(value) {
     return typeof value === "string";
@@ -531,7 +535,10 @@ function relabelAfter(request, steps) {
     return validRequest(relabel) && retryMatches(relabel, request) ? relabel : null;
 }
 
-// The seconds a request may take: the rule step and the relabel step each have their own limit.
+// The seconds a request may take: the rule step and the relabel step each have their own limit, and
+// every preflight reads the mode first. Past the first read (in the margin of the service): a rule with
+// a relabel reads it again before the relabel; the removal of a rule reads it for the rule and for
+// its folder before the rule, and again before the relabel (so it adds one read even without it).
 function seconds(request, relabelCount) {
     switch (request.action) {
     case "relabel":
@@ -540,9 +547,9 @@ function seconds(request, relabelCount) {
     case "list-policy-ports":
         return loadSeconds;
     case "set-context":
-        return ruleSeconds + (request.relabelPath ? relabelSeconds : 0);
+        return ruleSeconds + (request.relabelPath ? readSeconds + relabelSeconds : 0);
     case "remove-context":
-        return ruleSeconds + (relabelCount > 1 ? relabelSeconds : 0);
+        return ruleSeconds + readSeconds + (relabelCount > 1 ? readSeconds + relabelSeconds : 0);
     }
     return ruleSeconds;
 }

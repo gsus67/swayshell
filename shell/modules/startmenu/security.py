@@ -9,10 +9,17 @@ import subprocess
 import sys
 import traceback
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+try:
+    from swayshell import privileged_unit
+except ImportError:  # A broken install: no change can be made, and none was started.
+    privileged_unit = None
+
 DROPIN = Path("/etc/sddm.conf.d/zz-swayshell-autologin.conf")
 SESSION_ROOTS = (Path("/usr/share/wayland-sessions"), Path("/usr/share/xsessions"))
 TOKEN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 MARKER = "# swayshell: managed autologin\n"
+CHANGE_TIMEOUT_SECONDS = 120
 
 # This literal is passed to the system interpreter, never a writable script as root.
 ROOT_HELPER = r'''
@@ -138,9 +145,34 @@ def probe(*, dropin=DROPIN, roots=SESSION_ROOTS, shells=Path("/etc/shells")):
             "enabled": enabled}
 
 
-def change(action, user, session, *, runner=None, state=None):
-    runner = runner or subprocess.run
-    if action not in {"enable", "disable"}:
+class Interrupted(subprocess.SubprocessError):
+    """The program started but waiting for it failed: what it did is unknown."""
+
+
+def run_client(args, *, stdin, stdout, stderr, timeout):
+    """Like `subprocess.run`, but any error before the start means that the program never ran.
+
+    Once the process exists, every failure of the wait is `Interrupted` (or a timeout):
+    that is the only way for the caller to know that the change may have been made.
+    """
+    with subprocess.Popen(args, stdin=stdin, stdout=stdout, stderr=stderr) as process:  # noqa: S603 - fixed argv
+        try:
+            process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            raise
+        except Exception as error:  # noqa: BLE001 - any failure of the wait means the change may have been made: report Interrupted.
+            process.kill()
+            raise Interrupted(type(error).__name__ + ": " + str(error)) from error
+        except BaseException:
+            process.kill()
+            raise
+    return subprocess.CompletedProcess(args, process.returncode)
+
+
+def prepare(action, user, session, state):
+    """The argv of the change, or an error key; nothing has been started yet."""
+    if action not in {"enable", "disable"} or privileged_unit is None:
         return "security.failed"
     # Disabling only reduces risk, so it never depends on reading the current state.
     if action == "enable":
@@ -152,16 +184,53 @@ def change(action, user, session, *, runner=None, state=None):
                 or ".." in session):
             return "security.invalid"
     # The privileged program revalidates ownership, identity and session files.
-    args = ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet",
-            "--collect", "--expand-environment=no", "--service-type=exec", "--",
+    return ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet",
+            "--collect", "--expand-environment=no", "--service-type=exec",
+            *privileged_unit.unit_flags(CHANGE_TIMEOUT_SECONDS), "--",
             "/usr/bin/pkexec", "/usr/bin/python3", "-I", "-c", ROOT_HELPER,
             action, user if action == "enable" else "", session if action == "enable" else ""]
+
+
+def change(action, user, session, *, runner=None, state=None):
+    runner = runner or run_client
     try:
-        result = runner(args, check=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE, text=True, timeout=120)
-        return "" if result.returncode == 0 else "security.failed"
+        args = prepare(action, user, session, state)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, UnicodeError):
+        # Failed before anything ran: the change was not made, so it is not "uncertain".
+        traceback.print_exc()  # The cause stays visible in the diagnostics.
+        return "security.failed"
+    if isinstance(args, str):
+        return args
+    try:
+        # Only the status is used: no output is kept, so none can grow or fail to decode.
+        result = runner(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL, timeout=CHANGE_TIMEOUT_SECONDS)
+        # A negative status is a signal that ended the client: what it did is unknown.
+        if result.returncode >= 0:
+            return "" if result.returncode == 0 else "security.failed"
+    except (subprocess.TimeoutExpired, Interrupted):
+        pass
     except (OSError, subprocess.SubprocessError):
         return "security.failed"
+    except Exception:  # noqa: BLE001 - the runner reports a started client as Interrupted: this never started.
+        traceback.print_exc()
+        return "security.failed"
+    # Only the client is dead: stop the unit too. The page reads the state again.
+    # The answer stays "uncertain" whatever happens here; the journal keeps which unit was left and why.
+    try:
+        stop = privileged_unit.stop_argv(args)
+        try:
+            stopped = runner(stop, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             timeout=privileged_unit.STOP_CLIENT_SECONDS)
+        except (OSError, subprocess.SubprocessError) as error:
+            privileged_unit.report_stop_failure(stop[-1], type(error).__name__)
+        else:
+            if stopped.returncode not in privileged_unit.STOP_DONE:
+                privileged_unit.report_stop_failure(stop[-1], "exit status " + str(stopped.returncode))
+    except Exception:  # noqa: BLE001 - the unit was already launched: never report a plain failure.
+        traceback.print_exc()
+    return "security.uncertain"
 
 
 def main(argv):

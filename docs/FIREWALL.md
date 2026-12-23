@@ -337,8 +337,50 @@ o «no existe» permiten completar la parte permanente de una operación idempot
 Si solo se aplicó una parte se avisa en español e inglés y se muestran las reglas
 reales. Si alguna lectura falla no se anuncia éxito. No se deshace runtime
 automáticamente; el usuario puede revisar el estado antes de reintentar.
-Cada escritura tiene un plazo de 60 segundos; la UI reserva hasta 160 segundos
-para la operación compuesta y sus lecturas.
+Cada escritura tiene un plazo de 60 segundos, pero el auxiliar hace más que escribir:
+detecta qué cortafuegos hay en uso (hasta 21 s: tres órdenes de 5 s y 2 s para recoger cada una si
+vence), llama a D-Bus, lee el estado antes y después del cambio (cada lectura pregunta
+además si el motor arranca al iniciar: `systemctl is-enabled`, hasta 5 s con los 2 s para
+recoger la orden) y, si una orden con
+privilegios vence, tarda 14 s más (2 s para recoger al cliente cortado, hasta 10 s para
+parar la unidad y 2 s para recoger esa orden). La interfaz mata al auxiliar al vencer su
+plazo, y entonces ya no puede pedir esa parada; por eso espera lo que suman, una tras
+otra, todas las órdenes del camino más lento: 236 s para un cambio con privilegios que
+no es permanente (una regla en ejecución) y 317 s para uno permanente, más 3 s para
+arrancar el auxiliar: 239 y 320 segundos en la interfaz. La lectura que pide autorización
+(`status-auth`) ejecuta también una orden con privilegios y espera lo mismo que ese cambio
+(239 s); cualquier otra lectura no cambia nada y conserva 30 s.
+`tests/unit/test_firewall_deadlines.py` suma ese peor caso a partir de las
+constantes y de las órdenes que el código ejecuta de verdad.
+
+Matar al cliente `systemd-run` no termina la unidad que lleva el `pkexec` (#288).
+Cada unidad tiene un nombre único (`swayshell-priv-<16 hex>.service`),
+`RuntimeMaxSec` igual al plazo más 5 segundos y `TimeoutStopSec=5`. El auxiliar
+ejecuta `/usr/bin/systemctl --user stop <unidad>` solo cuando sigue vivo y la
+orden se corta: vence su propio plazo de escritura, una señal termina al cliente
+`systemd-run` o falla la lectura del proceso ya arrancado. Si lo que muere es el
+propio auxiliar (la interfaz lo mata al vencer su plazo, que es más largo, o se
+cierra el shell), nadie pide la parada: el cliente `systemd-run` muere con él,
+pero la unidad sigue y solo queda `RuntimeMaxSec` como tope. La parada la pide
+el gestor de usuario,
+sin privilegios: alcanza lo que corre como el usuario, pero no está comprobado que
+detenga una orden que ya corre como `root` (ni que no la deje a medias). Si la parada
+falla, la unidad y el motivo quedan en el diario del sistema. Sin `systemd-run`, si el
+proceso privilegiado rechaza la señal, el auxiliar deja de esperarlo pasados 2 segundos.
+Una señal que termina el cliente `systemd-run` tampoco hace que la orden se dé por fallida:
+un cambio se anuncia como no confirmado y, si era la escritura permanente de una regla, vale
+la misma excepción que sigue. Si es el proceso auxiliar el que muere, responde algo ilegible
+o falla por dentro durante un cambio, la interfaz lo anuncia como no confirmado, relee el
+estado y mantiene el aviso tras la relectura.
+
+Por eso un cambio que agota el plazo nunca se da por fallido: se muestra «resultado
+incierto», se relee el estado y el aviso se mantiene tras la relectura, salvo que la
+relectura confirme la regla en ejecución y permanente. Esa excepción es solo para añadir
+o quitar una regla con persistencia: si ambas lecturas muestran el cambio pedido, se
+anuncia como hecho aunque la escritura permanente agotara su plazo. Si el plazo que
+vence es el de la interfaz, no hay excepción: se mata el proceso auxiliar,
+`RuntimeMaxSec` queda como tope de la unidad, el estado se relee cuando el auxiliar ha
+salido y el aviso se mantiene.
 
 «Guardar permanente» continúa como acción avanzada con su confirmación global
 existente: copia toda la configuración runtime, incluidas otras reglas. No se
@@ -360,9 +402,11 @@ cambiar nada de lo que se ejecuta:
   `sh`, en un cuadro seleccionable. Aparece el botón «Copiar» y solo copia ese
   texto. En «Detalles técnicos» se ve el envoltorio real de `systemd-run`; los
   valores de las variables de sesión (`--setenv=DISPLAY=…`) se ocultan con «…»
-  a propósito, para no mostrar datos de la sesión. La tarjeta lo dice (texto
-  `security.details_masked`, es/en) cuando se han ocultado valores; al ejecutar
-  se usan los valores reales y el paso informa de ello con `detailsMasked`.
+  a propósito, para no mostrar datos de la sesión, y también la parte aleatoria
+  del nombre de la unidad (`--unit=swayshell-priv-….service`), que cambia en cada
+  ejecución. La tarjeta lo dice (texto `security.details_masked`, es/en) cuando se
+  han ocultado valores; al ejecutar se usan los valores reales y el paso informa
+  de ello con `detailsMasked`.
 - **Llamada D-Bus**: bus, destino, objeto, interfaz y método, parámetros y firma
   reales, con la indicación de que Polkit pedirá autorización. No hay cuadro de
   comando ni «Copiar», porque no existe ningún comando que copiar; «Detalles
