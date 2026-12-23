@@ -192,9 +192,9 @@ class InstallScriptWindowTests(unittest.TestCase):
         self.tools.mkdir()
         self.config = self.home / "config"
         self.env = {
-            **isolated_environment(self.home), "SHELL": "/bin/bash", "LANG": "es_ES.UTF-8",
+            **isolated_environment(self.home, self.runtime), "SHELL": "/bin/bash", "LANG": "es_ES.UTF-8",
             "XDG_CONFIG_HOME": str(self.config), "XDG_STATE_HOME": str(self.home / "state"),
-            "XDG_CACHE_HOME": str(self.home / "cache"), "XDG_RUNTIME_DIR": str(self.runtime),
+            "XDG_CACHE_HOME": str(self.home / "cache"),
             "PATH": f"{self.tools}{os.pathsep}{os.defpath}",
         }
         for name in ("sway", "swaybg", "foot", "swaymsg"):
@@ -494,7 +494,7 @@ class InstallerWindowProbe(unittest.TestCase):
     def test_preview_walks_through_the_steps_without_qml_errors(self):
         with tempfile.TemporaryDirectory() as directory:
             env = {
-                **isolated_environment(directory), "XDG_RUNTIME_DIR": directory,
+                **isolated_environment(directory, directory),
                 "XDG_CONFIG_HOME": str(Path(directory) / "config"), "SWAYSHELL_INSTALLER_AUTO": "1",
             }
             result = run_in_group(

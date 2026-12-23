@@ -43,7 +43,9 @@ real ni la política de autorización del equipo.
 Las pruebas de Python no usan tu perfil: `tests/unit/profile_env.py` las pasa a
 una `HOME` temporal, sin ninguna variable `XDG_*` heredada (solo define un
 `XDG_RUNTIME_DIR` privado) y sin las variables que llevan a tu sesión o a tus
-archivos, entre ellas `DBUS_SESSION_BUS_ADDRESS`, `SWAYSOCK` y `WINEPREFIX`.
+archivos, entre ellas `DBUS_SESSION_BUS_ADDRESS`, `SWAYSOCK`, `WINEPREFIX`,
+`PULSE_*`, `PIPEWIRE_*`, `SSH_AUTH_SOCK`, `GNUPGHOME`, `GIT_CONFIG_GLOBAL`,
+`PYTHONUSERBASE` y `NOTIFY_SOCKET`.
 Solo `MISE_DATA_DIR` y `MISE_CONFIG_DIR` siguen apuntando a tus carpetas, para
 que los ejecutables gestionados con mise encuentren sus herramientas.
 
@@ -68,7 +70,11 @@ prueba necesita además un perfil vacío para ella sola, usa `isolate_profile` o
 `isolated_environment` de `tests/unit/profile_env.py`.
 
 Un proceso hijo de una ejecución ya aislada reutiliza su perfil: así, si una
-prueba lo detiene con una señal, no quedan carpetas temporales sin borrar.
+prueba lo detiene con una señal, no quedan carpetas temporales sin borrar. La
+ejecución principal borra su perfil al terminar y también cuando la interrumpen
+`SIGTERM` o `SIGHUP` (por ejemplo un tiempo máximo); un fallo al borrarlo se
+escribe en la salida de errores. Solo `SIGKILL` lo deja en el directorio
+temporal (`sws-*`).
 
 ## Depurar la interfaz
 

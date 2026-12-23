@@ -6,13 +6,21 @@ thumbnailer of the installer into the real profile, pointing at the copy of the 
 import atexit
 import os
 from pathlib import Path
+import shutil
+import signal
+import sys
 import tempfile
 from unittest.mock import patch
 
 
-# Other ways into the running session or the user's files.
-SESSION_VARIABLES = ("DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "I3SOCK", "SWAYSOCK", "WAYLAND_DISPLAY",
-                     "WINEPREFIX", "ZDOTDIR")
+# Other ways into the running session or the user's files: its buses, sockets and agents, and the folders
+# of its tools. Whole families are dropped by prefix, whatever the variable is called.
+SESSION_VARIABLES = ("DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GNUPGHOME",
+                     "I3SOCK", "NOTIFY_SOCKET", "PYTHONUSERBASE", "SSH_AGENT_PID", "SSH_AUTH_SOCK", "SWAYSOCK",
+                     "WAYLAND_DISPLAY", "WINEPREFIX", "XAUTHORITY", "ZDOTDIR")
+SESSION_PREFIXES = ("GDK_", "GTK_", "PIPEWIRE_", "PULSE_", "XDG_")
+# Signals that end a run without Python's own exit, and so without atexit: the profile must go first.
+TERMINATION_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 # Theme of the session: Qt and Gtk load what these name, and some of it needs a display.
 THEME_VARIABLES = ("QT_QUICK_CONTROLS_STYLE", "QT_STYLE_OVERRIDE")
 # Without a display, as in CI: Qt draws off screen and loads no theme of the desktop.
@@ -37,19 +45,21 @@ def mise_directories():
             for name, base, default in MISE_DIRECTORIES}
 
 
-def isolated_environment(home):
+def isolated_environment(home, runtime=None):
     """A copy of the environment with `home` as HOME and nothing that leads to the session of the user.
 
     No XDG_* variable is inherited, whatever its name. Without them the XDG base directories default to
     folders inside `home`; a test sets the ones it needs. Only XDG_RUNTIME_DIR, which has no default,
-    gets a private folder there. With no display left, Qt is told not to need one. Only the folders of
-    mise still point outside `home`.
+    gets a private folder: `runtime`, if the caller already has one, or else a new one in `home`, which
+    is created only then. With no display left, Qt is told not to need one. Only the folders of mise
+    still point outside `home`.
     """
     environment = {name: value for name, value in os.environ.items()
-                   if not name.startswith(("GDK_", "GTK_", "XDG_"))
+                   if not name.startswith(SESSION_PREFIXES)
                    and name not in SESSION_VARIABLES + THEME_VARIABLES}
-    runtime = Path(home) / "xdg-runtime"
-    runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if runtime is None:
+        runtime = Path(home) / "xdg-runtime"
+        runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
     environment.update(QT_WITHOUT_DISPLAY)
     environment.update(mise_directories())
     environment["HOME"] = str(home)
@@ -65,17 +75,61 @@ def inherited_profile():
     return None
 
 
+def remove_profile(home):
+    """Delete a throwaway profile; what cannot be deleted is reported on stderr, never hidden.
+
+    A folder a test made unwritable is opened up and the removal is tried again, a few times at most.
+    """
+    failures = []
+    for _attempt in range(3):
+        failures = []
+        shutil.rmtree(home, onexc=lambda _function, path, error: failures.append((path, error)))
+        failures = [(path, error) for path, error in failures if not isinstance(error, FileNotFoundError)]
+        if not failures:
+            return
+        for path, error in failures:
+            if isinstance(error, PermissionError):
+                for folder in (os.path.dirname(path), path):
+                    try:
+                        os.chmod(folder, 0o700)
+                    except OSError:
+                        pass
+    for path, error in failures:
+        print(f"profile_env: cannot remove {path}: {error}", file=sys.stderr)
+
+
+def remove_profile_on_termination(home):
+    """Remove `home` when this process is terminated, then end as the signal would have ended it.
+
+    Python skips atexit when a signal kills it, and a run that is killed (a timeout, a closed terminal)
+    would leave its profile behind. A signal that is ignored, or that the runner handles itself, is left
+    alone.
+    """
+    def terminate(number, _frame):
+        signal.signal(number, signal.SIG_DFL)
+        remove_profile(home)
+        os.kill(os.getpid(), number)
+
+    for number in TERMINATION_SIGNALS:
+        try:
+            if signal.getsignal(number) == signal.SIG_DFL:
+                signal.signal(number, terminate)
+        except ValueError:  # Not the main thread: atexit still removes the profile.
+            return
+
+
 def isolate_run():
     """Move this process, and every child that inherits its environment, to a throwaway profile.
 
     A child of such a run keeps its profile, which the run removes: a child that is killed could not remove
-    one of its own.
+    one of its own. The run removes it on exit and when SIGTERM or SIGHUP end it; only SIGKILL cannot be
+    answered.
     """
     home = inherited_profile()
     if home is None:
-        profile = tempfile.TemporaryDirectory(prefix=PROFILE_PREFIX, ignore_cleanup_errors=True)
-        atexit.register(profile.cleanup)
-        home = profile.name
+        home = tempfile.mkdtemp(prefix=PROFILE_PREFIX)
+        atexit.register(remove_profile, home)
+        remove_profile_on_termination(home)
     environment = isolated_environment(home)
     environment[PROFILE_MARKER] = home
     os.environ.clear()

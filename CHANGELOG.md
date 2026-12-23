@@ -9,14 +9,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Pruebas: ejecutarlas ya no escribe en el perfil de quien las lanza (refs #258).**
+- **Pruebas: ejecutarlas ya no escribe en el perfil de quien las lanza (#258).**
   Con `XDG_DATA_HOME` definida en la sesión, las pruebas del instalador reescribían el
   lanzador de programas de Windows y su generador de miniaturas, que quedaban apuntando a la
   copia de trabajo temporal. Ahora las pruebas de Python usan un perfil desechable, tanto en
   la suite completa como al lanzar un solo archivo (`discover -p` o `python3 tests/unit/…`):
   tienen `HOME` propia, no heredan ninguna variable `XDG_*` (solo se define un
-  `XDG_RUNTIME_DIR` privado) ni las que llevan a la sesión, a Wine o a Zsh, y una prueba
-  falla si algún módulo no aplica ese aislamiento. La excepción son las carpetas de datos y
+  `XDG_RUNTIME_DIR` privado) ni las que llevan a la sesión (bus de D-Bus, sockets de Sway,
+  PulseAudio y PipeWire, `SSH_AUTH_SOCK`, `GNUPGHOME`, `NOTIFY_SOCKET`), a Wine, a Zsh, a la
+  configuración global de Git o a la carpeta de usuario de Python, y una prueba falla si algún
+  módulo no aplica ese aislamiento. El perfil se borra al terminar la ejecución, también si
+  una señal `SIGTERM` o `SIGHUP` (un tiempo máximo, un terminal cerrado) la interrumpe, y
+  un fallo al borrarlo se muestra en lugar de ocultarse (solo `SIGKILL` lo deja). La excepción son las carpetas de datos y
   configuración de mise (`MISE_DATA_DIR` y `MISE_CONFIG_DIR`), que siguen apuntando a las
   originales para que sus ejecutables encuentren las herramientas ya instaladas. Tampoco se
   heredan el tema ni la plataforma gráfica de la sesión, que sin pantalla impedían abrir la

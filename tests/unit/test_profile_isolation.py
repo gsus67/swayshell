@@ -1,8 +1,13 @@
 """No test run may reach the profile of whoever runs the tests (inherited HOME and XDG_* variables)."""
 import ast
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
+import shutil
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -12,8 +17,9 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit.profile_env import (MISE_DIRECTORIES, PROFILE_MARKER, PROFILE_PREFIX,  # noqa: E402
-                                    SESSION_VARIABLES, isolated_environment)
+                                    SESSION_VARIABLES, isolated_environment, remove_profile)
 from tests.unit import test_install, test_installer  # noqa: E402
+from tests.unit.probe_process import popen_in_group, read_line  # noqa: E402
 
 # The two ways a module puts the repository on sys.path, needed when its file is run or discovered alone.
 ROOT_ON_PATH = ("sys.path.insert(0, str(ROOT))", "sys.path.insert(0, str(Path(__file__).resolve().parents[2]))")
@@ -83,9 +89,13 @@ def imports_the_profile_first(source):
     return False
 
 
+# Spelled out here on purpose, not taken from SESSION_VARIABLES: dropping one of them there must fail the test.
+SESSION_CHANNELS = ("PULSE_SERVER", "PULSE_COOKIE", "PIPEWIRE_REMOTE", "PIPEWIRE_RUNTIME_DIR", "SSH_AUTH_SOCK",
+                    "SSH_AGENT_PID", "GNUPGHOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "PYTHONUSERBASE",
+                    "NOTIFY_SOCKET", "XAUTHORITY", "GDK_BACKEND", "GTK_THEME")
 # Includes a variable nobody lists by name: every XDG_* must go.
 INHERITED = ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
-             "XDG_CONFIG_DIRS", "XDG_DATA_DIRS", "XDG_SOMETHING_NEW", *SESSION_VARIABLES)
+             "XDG_CONFIG_DIRS", "XDG_DATA_DIRS", "XDG_SOMETHING_NEW", *SESSION_VARIABLES, *SESSION_CHANNELS)
 
 
 class ProfileIsolationTests(unittest.TestCase):
@@ -194,6 +204,66 @@ class ProfileIsolationTests(unittest.TestCase):
                 self.assertNotEqual(child({**base, "HOME": stale, PROFILE_MARKER: stale})["HOME"], stale)
         self.assertEqual(os.listdir(scratch), [])
         self.assert_untouched()
+
+    def test_a_run_ended_by_a_termination_signal_removes_its_profile(self):
+        # The default action of SIGTERM and SIGHUP skips atexit: a timeout would leave the profile in TMPDIR.
+        code = ("import os, signal; signal.signal(signal.SIGHUP, signal.SIG_DFL); import tests.unit; "
+                "print(os.environ['HOME'], flush=True); signal.pause()")
+        scratch = self.enterContext(tempfile.TemporaryDirectory())
+        environment = {**os.environ, "TMPDIR": scratch}
+        environment.pop(PROFILE_MARKER, None)
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=number.name):
+                with popen_in_group([sys.executable, "-c", code], cwd=ROOT, env=environment,
+                                    stdout=subprocess.PIPE) as run:
+                    home = read_line(run.stdout, timeout=30).decode().strip()
+                    self.assertEqual(Path(home).parent, Path(scratch))
+                    self.assertTrue(Path(home).name.startswith(PROFILE_PREFIX))
+                    self.assertTrue(Path(home).is_dir())
+                    (Path(home) / "left-by-a-test").write_text("x", encoding="utf-8")
+                    run.send_signal(number)
+                    self.assertEqual(run.wait(timeout=30), -number)
+                self.assertEqual(os.listdir(scratch), [])
+        self.assert_untouched()
+
+    def test_a_run_that_ends_normally_removes_its_profile(self):
+        scratch = self.enterContext(tempfile.TemporaryDirectory())
+        result = subprocess.run(  # noqa: S603 - this interpreter, fixed code
+            [sys.executable, "-c", "import tests.unit"], cwd=ROOT, env={**os.environ, "TMPDIR": scratch},
+            capture_output=True, text=True, check=True, timeout=30)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(os.listdir(scratch), [])
+
+    def test_removing_a_profile_opens_up_what_a_test_made_unwritable(self):
+        home = Path(tempfile.mkdtemp(prefix=PROFILE_PREFIX))
+        self.addCleanup(shutil.rmtree, home, True)
+        locked = home / "locked"
+        locked.mkdir()
+        (locked / "file").write_text("x", encoding="utf-8")
+        locked.chmod(0o500)
+        with contextlib.redirect_stderr(io.StringIO()) as report:
+            remove_profile(home)
+        self.assertEqual(report.getvalue(), "")
+        self.assertFalse(home.exists())
+
+    def test_a_profile_that_cannot_be_removed_is_reported_not_hidden(self):
+        home = Path(tempfile.mkdtemp(prefix=PROFILE_PREFIX))
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "file").write_text("x", encoding="utf-8")
+        with patch("os.unlink", side_effect=PermissionError("denied")), \
+                contextlib.redirect_stderr(io.StringIO()) as report:
+            remove_profile(home)
+        self.assertIn(str(home / "file"), report.getvalue())
+        self.assertIn("denied", report.getvalue())
+
+    def test_the_runtime_folder_is_created_only_when_nobody_brings_one(self):
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as own:
+            brought = isolated_environment(home, own)
+            self.assertEqual(brought["XDG_RUNTIME_DIR"], own)
+            self.assertEqual(os.listdir(home), [])
+            default = isolated_environment(home)
+            self.assertEqual(default["XDG_RUNTIME_DIR"], str(Path(home) / "xdg-runtime"))
+            self.assertEqual(stat.S_IMODE((Path(home) / "xdg-runtime").stat().st_mode), 0o700)
 
     def test_every_test_module_replaces_the_profile_before_running_project_code(self):
         # `discover -p X` and `python3 tests/unit/test_x.py` do not import tests/unit/__init__.py on their own.
