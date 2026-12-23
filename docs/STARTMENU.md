@@ -470,6 +470,9 @@ UID se admite como dueño solo para mostrar el menú y para **Abrir** y
 **Desmontar**; **Montar al iniciar** y la reparación se ejecutan en el terminal,
 fuera del servicio, y exigen que el dueño sea `root`.
 
+El terminal muestra los tres comandos (consulta de las reglas locales, alta de la
+regla y `restorecon`) y no ejecuta nada con `sudo` hasta que confirmas; la consulta
+`semanage fcontext -l -C -n` es el primero que se lanza, justo después de confirmar.
 Se detiene sin cambiar nada si la consulta falla o si alguna regla o
 equivalencia local puede afectar a `/mnt/<nombre>` o a algo dentro: `semanage`
 modificaría en silencio una regla previa o la nueva taparía una más concreta.

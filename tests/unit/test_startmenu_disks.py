@@ -1565,7 +1565,7 @@ class IconRepairTests(DisksLayout):
                 patch.object(disks, "LINKED_ROOTS", frozenset({str(real)})):
             code, out = self.repair(waiting=link)
         self.assertEqual(code, 2)
-        self.assertEqual(self.calls, [self.query()])
+        self.assertEqual(self.calls, [])
         self.assertIn(disks.t("startmenu.disks_icons_rejected"), out)
 
     def test_the_undo_command_names_the_path_of_the_rule(self):
@@ -1603,9 +1603,18 @@ class IconRepairTests(DisksLayout):
                          ("/usr/sbin/semanage", "/usr/sbin/restorecon", "/usr/bin/sudo"))
 
     def test_cancelling_changes_nothing(self):
-        self.assertIsNone(self.repair(answer="n")[0])
-        self.assertEqual(self.calls, [self.query()])
+        code, out = self.repair(answer="n")
+        self.assertIsNone(code)
+        self.assertEqual(self.calls, [])
+        self.assertIn(shlex.join(self.query()), out)
         self.assertFalse(self.pending.exists())
+
+    def test_nothing_runs_with_sudo_before_the_confirmation(self):
+        before = []
+        code, _out = self.repair(waiting=lambda: before.extend(self.calls))
+        self.assertEqual(code, 0)
+        self.assertEqual(before, [])
+        self.assertEqual(self.calls, [self.query(), self.add(), self.relabel()])
 
     def test_failures_are_reported(self):
         for failing, relabelled, calls, key in (
@@ -1676,7 +1685,7 @@ class IconRepairTests(DisksLayout):
                 self.mounts.write_text(f"/dev/sda1 {self.point} ext4 rw,seclabel 0 0\n")
                 self.calls, self.device_number = [], 64
                 code, out = self.repair(waiting=change)
-                self.assertEqual((code, self.calls), (2, [self.query()]))
+                self.assertEqual((code, self.calls), (2, []))
                 self.assertIn(unmounted, out)
 
     def mount_inside(self, target="chroot/dev"):
@@ -1700,7 +1709,7 @@ class IconRepairTests(DisksLayout):
 
     def test_a_mount_that_appears_while_confirming_stops_before_any_change(self):
         code, out = self.repair(waiting=self.mount_inside)
-        self.assertEqual((code, self.calls), (2, [self.query()]))
+        self.assertEqual((code, self.calls), (2, []))
         self.assertIn(disks.t("startmenu.disks_icons_nested", name=str(self.point)), out)
         self.assertFalse(self.pending.exists())
 
@@ -1743,7 +1752,6 @@ class IconRepairTests(DisksLayout):
         code, out = self.repair()
         self.assertEqual((code, self.calls), (0, [self.query(), self.relabel()]))
         self.assertIn(disks.t("startmenu.disks_icons_rule_exists", name=str(self.point)), out)
-        self.assertNotIn(shlex.join(self.add()), out)
         self.assertIsNone(self.state())
 
     def test_an_existing_rule_with_an_unchanged_label_only_runs_restorecon(self):

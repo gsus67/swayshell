@@ -819,8 +819,22 @@ def repair_icons(value, *, runner, mount_root=MOUNT_ROOT, enforce=SELINUX_ENFORC
     host = "".join(char for char in socket.gethostname() if char.isprintable())
     print(t("startmenu.terminal_action", action=t("startmenu.disks_icons")))
     print(t("startmenu.terminal_source", host=host, source=t("startmenu.source_selinux")))
-    # «semanage -a» modificaría sin avisar una regla previa: se consulta antes de proponer nada.
-    print(t("startmenu.terminal_command", command=shlex.join(query)))
+    for args in (query, rule, relabel):
+        print(t("startmenu.terminal_command", command=shlex.join(args)))
+    print(t("startmenu.disks_icons_warning", name=value))
+    if not confirm("startmenu.terminal_confirm"):
+        return None
+    # El disco puede haberse desmontado mientras la pregunta esperaba respuesta.
+    if not usable():
+        print(t("startmenu.disks_icons_rejected"))
+        return 2
+    if not same_disk():
+        print(t("startmenu.disks_icons_unmounted", name=value))
+        return 2
+    if nested():
+        return 2
+    # «semanage -a» modificaría sin avisar una regla previa: se consulta antes de aplicar nada,
+    # pero solo tras la confirmación, porque la consulta también se ejecuta con sudo.
     output = query_output(query, runner)
     aliases = {value, str(mount_root / point.name)} - {ruled}
     found = None if output is None else local_rules(output, ruled, *aliases)
@@ -835,20 +849,6 @@ def repair_icons(value, *, runner, mount_root=MOUNT_ROOT, enforce=SELINUX_ENFORC
         return 1
     if own:
         print(t("startmenu.disks_icons_rule_exists", name=value))
-    for args in ((relabel,) if own else (rule, relabel)):
-        print(t("startmenu.terminal_command", command=shlex.join(args)))
-    print(t("startmenu.disks_icons_warning", name=value))
-    if not confirm("startmenu.terminal_confirm"):
-        return None
-    # El disco puede haberse desmontado mientras la pregunta esperaba respuesta.
-    if not usable():
-        print(t("startmenu.disks_icons_rejected"))
-        return 2
-    if not same_disk():
-        print(t("startmenu.disks_icons_unmounted", name=value))
-        return 2
-    if nested():
-        return 2
     marker = (pending or pending_dir()) / Path(value).name
     try:
         marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

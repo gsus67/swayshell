@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Discos: «Reparar iconos y miniaturas» no ejecuta nada con `sudo` antes de confirmar
+  (#383).** La consulta `sudo semanage fcontext -l -C -n` se lanzaba antes de preguntar,
+  así que `sudo` pedía la contraseña y ejecutaba un comando con privilegios sin que el
+  usuario hubiera aceptado. Ahora el terminal muestra los tres comandos, pide la
+  confirmación y solo entonces lanza la consulta (tras volver a comprobar el disco);
+  si hay conflicto o falla, se detiene sin cambiar nada. Las pruebas comprueban que
+  cancelar, o un disco que cambia durante la pregunta, no ejecutan ninguna orden.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del
