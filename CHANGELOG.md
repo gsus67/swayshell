@@ -13,6 +13,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ventana o un servicio dejaba para justo después (devolver el foco a una fila, releer un
   dato o aplicar un cambio) se descarta si el objeto se cierra antes, en vez de fallar con
   un `TypeError`.
+- **SELinux: con el sufijo de subcarpetas escrito, el formulario ya lo explica (#314).** Si en
+  «Añadir una regla de contexto de archivos» la ruta ya termina en `(/.*)?`, la opción «Incluir
+  todo lo que hay dentro» aparece marcada y bloqueada, y una nota dice que el sufijo no se añade
+  otra vez. Si la ruta no es válida solo se muestra el error del campo: la opción queda libre y
+  sin nota. Si es una carpeta personal entera o algo oculto en ella, con un tipo que no es
+  `user_home_t`, el campo sigue explicando el rechazo.
 - **Las esperas ya no se alargan si el reloj retrocede (#268).** Los reintentos de Bluetooth,
   luz nocturna, perfiles de energía y brillo y la protección de 400 ms contra el doble clic
   al confirmar apagar, reiniciar y demás acciones de energía ya no comparan horas del
