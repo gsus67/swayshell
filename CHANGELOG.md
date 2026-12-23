@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La pantalla de bloqueo ya no ejecuta `/usr/bin/test -x` al arrancar (#320).** Al iniciar
+  la sesión, el bloqueo comprobaba por su cuenta si existían `systemd-run` y `unix_chkpwd`.
+  Ahora esa comprobación se hace solo la primera vez que se bloquea la pantalla: el bloqueo
+  espera ese resultado y, si falta alguna herramienta, usa el
+  bloqueo de reserva como antes.
 - **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si
   faltaba la primera vez, abría por su cuenta una terminal para instalarlo (en Fedora, desde
   un repositorio de terceros). Ahora solo se ofrece cuando lo pides: desde el instalador

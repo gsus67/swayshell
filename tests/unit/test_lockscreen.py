@@ -332,6 +332,24 @@ class LockIntegrationTests(unittest.TestCase):
             self.assertEqual(data["current"]["desktop"]["color"], "#223344")
             self.assertEqual(data["current"]["lock"]["path"], "")
 
+    def test_lock_screen_does_not_probe_auth_tools_at_startup(self):
+        # Regla 2 (#320): `/usr/bin/test -x` solo se ejecuta al bloquear, nunca al arrancar.
+        source = (ROOT / "shell/core/LockScreen.qml").read_text(encoding="utf-8")
+        completed = re.search(r"Component\.onCompleted:\s*\{(.*?)\n    \}", source, re.S)
+        self.assertIsNotNone(completed)
+        self.assertNotIn("probeAuthTools", completed.group(1))
+        self.assertNotIn("startNextHelperProbe", completed.group(1))
+        # Fuera de su definición, solo lock() lanza la comprobación.
+        callers = [m.start() for m in re.finditer(r"\bprobeAuthTools\(\)", source)]
+        definition = source.index("function probeAuthTools()")
+        lock_body = source[source.index("    function lock(): void {"):source.index("    function resumeLockAfterProbe()")]
+        outside = [pos for pos in callers if pos != definition + len("function ")]
+        self.assertEqual(len(outside), 1)
+        self.assertIn("probeAuthTools();", lock_body)
+        # Y el bloqueo espera al resultado antes de abrir la sesión.
+        self.assertIn("lockAfterProbe = true;", lock_body)
+        self.assertIn("resumeLockAfterProbe", source)
+
     def test_lock_i18n_and_security_invariants(self):
         es = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
         en = json.loads((ROOT / "i18n/en.json").read_text(encoding="utf-8"))

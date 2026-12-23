@@ -27,6 +27,7 @@ Scope {
     property bool authStarting: false
     property bool authTimedOut: false
     property bool lockPending: false
+    property bool lockAfterProbe: false
     property bool unlocking: false
     property string pendingLockMarker: ""
     readonly property alias locked: sessionLock.locked
@@ -89,7 +90,6 @@ Scope {
 
     Component.onCompleted: {
         refreshWallpaper();
-        probeAuthTools();
         probeUsername();
         checkLockRecovery();
     }
@@ -127,6 +127,7 @@ Scope {
         if (helperProbeIndex >= LockAuth.UNIX_CHKPWD_PATHS.length) {
             helperPath = "";
             helperChecked = true;
+            resumeLockAfterProbe();
             return;
         }
         helperProbe.starting = true;
@@ -189,13 +190,33 @@ Scope {
             refocusRequested();
             return;
         }
+        if (!systemdRunChecked || !helperChecked) {
+            // Las herramientas de autenticación se comprueban solo al bloquear, no al arrancar.
+            lockAfterProbe = true;
+            probeAuthTools();
+            return;
+        }
+        performLock();
+    }
+
+    function resumeLockAfterProbe(): void {
+        if (!lockAfterProbe)
+            return;
+        if (!LockAuth.authToolsMissing(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath)
+                && !(systemdRunChecked && helperChecked))
+            return;
+        lockAfterProbe = false;
+        performLock();
+    }
+
+    function performLock(): void {
+        if (sessionLock.locked)
+            return;
         if (LockAuth.authToolsMissing(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath)) {
             errorKey = "lock.auth_unavailable";
             triggerFallbackLock();
             return;
         }
-        if (!systemdRunChecked || !helperChecked)
-            probeAuthTools();
         const screens = Quickshell.screens;
         activeScreenName = focusedOutput || (screens.length > 0 ? screens[0].name : "");
         errorKey = "";
@@ -338,12 +359,14 @@ Scope {
                 starting = false;
                 lockScreen.systemdRunAvailable = false;
                 lockScreen.systemdRunChecked = true;
+                lockScreen.resumeLockAfterProbe();
             }
         }
         onExited: (code, status) => {
             starting = false;
             lockScreen.systemdRunAvailable = status === 0 && code === 0;
             lockScreen.systemdRunChecked = true;
+            lockScreen.resumeLockAfterProbe();
         }
     }
 
@@ -358,6 +381,7 @@ Scope {
                 starting = false;
                 lockScreen.helperPath = "";
                 lockScreen.helperChecked = true;
+                lockScreen.resumeLockAfterProbe();
             }
         }
         onExited: (code, status) => {
@@ -365,6 +389,7 @@ Scope {
             if (status === 0 && code === 0) {
                 lockScreen.helperPath = LockAuth.UNIX_CHKPWD_PATHS[lockScreen.helperProbeIndex];
                 lockScreen.helperChecked = true;
+                lockScreen.resumeLockAfterProbe();
                 return;
             }
             lockScreen.helperProbeIndex++;
