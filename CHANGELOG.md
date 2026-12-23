@@ -428,6 +428,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   tabuladores al final de una línea, un archivo sin salto de línea final o con permiso de
   ejecución, un espacio al final de un nombre, directorios vacíos, enlaces, contenido que no
   es texto UTF-8 o más de 500 filas de terminal o 64 KiB.
+- **Actualizar: un error de Git ya no se muestra como historial desviado (#262).** Con el canal
+  estable, si Git falla al comparar el historial en una copia completa (por ejemplo, un objeto
+  dañado), la actualización se cancela sin tocar nada, como antes, pero ahora dice «No se pudo
+  inspeccionar la copia Git» y muestra el error de Git en vez de «El historial local se ha
+  desviado». En una instalación rápida (clon superficial) el historial ausente sigue
+  informándose como desviación.
 - **Un Intro adelantado ya no acepta (#237).** Las preguntas de sí o no descartan lo
   tecleado antes de mostrarse, así que un Intro pulsado durante una descarga no confirma.
 - **Iconos: `DOCTYPE` en cualquier codificación y validación al empaquetar (#237).** La
