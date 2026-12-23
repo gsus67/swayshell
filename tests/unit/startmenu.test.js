@@ -150,6 +150,27 @@ assert.equal(stateOf(steam, {loading: true}), "installed");
 assert.equal(stateOf({id: "claude", app: "ai:claude"}, {ai: {claude: "installed"}, launcher: () => null}), "installed");
 assert.equal(stateOf({id: "claude", app: "ai:claude"}, {ai: {claude: ""}, launcher: () => null}), "missing");
 
+// apps.py failed: what has launchers to look for and is listed nowhere is unknown, never missing.
+const failed = {appsFailed: true, launcher: () => null};
+const chatgpt = {id: "chatgpt", app: "ai:chatgpt", launchIds: ["chatgpt.desktop"]};
+for (const entry of [steam, signal, rustdesk, corsair, windowsVm, chatgpt])
+    assert.equal(stateOf(entry, failed), "unknown", entry.app);
+// What another source answers stays as it was: a launcher of a previous list, the removal lists, the AI probe,
+// an entry with no launchers, and the probe that is still running.
+assert.equal(stateOf(steam, {appsFailed: true}), "installed");
+assert.equal(stateOf(steam, {...failed, removals: {gaming: ["steam"]}}), "present");
+assert.equal(stateOf(chatgpt, {...failed, ai: {chatgpt: "installed"}}), "installed");
+assert.equal(stateOf({id: "claude", app: "ai:claude", launchIds: []}, failed), "missing");
+assert.equal(stateOf(steam, {...failed, loading: true}), "loading");
+
+// An unknown app is listed, inert, and says so: neither Open nor Install.
+const unknownRows = Search.contextual([steam].map(entry => ({...entry, page: "install-gaming"})), {
+    removing: false, isRemoval: () => false, state: entry => stateOf(entry, failed),
+    labels: {...catalogLabels, unknown: "Desconocido"},
+});
+assert.deepEqual(unknownRows.map(row => [row.catalogAction, row.displayOnly, row.detail]),
+    [["", true, "Desconocido"]]);
+
 const appPages = {
     root: [{id: "apps", label: "Aplicaciones", submenu: true}, {id: "install", label: "Instalar", submenu: true},
         {id: "remove", label: "Eliminar", submenu: true}],
@@ -213,7 +234,7 @@ assert.deepEqual(everything.map(row => [row.id, row.catalogAction, row.detail]),
     ["gimp.desktop", undefined, "Instalada"], ["rustdesk", "open", "Instalada"], ["steam", "open", "Instalada"],
 ]);
 // Nothing that is still unknown or missing slips in.
-for (const state of ["missing", "loading"])
+for (const state of ["missing", "loading", "unknown"])
     assert.deepEqual(Search.allApps([], [steam], {
         removing: false, isRemoval: () => false, state: () => state, labels: catalogLabels,
     }, "es"), [], state);

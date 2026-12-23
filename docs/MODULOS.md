@@ -1546,7 +1546,9 @@ señales mediante `qs.core` o `services`.
   `NetworkService.qml`, `NightlightService.qml`, `PowerProfilesService.qml`,
   `SensorSource.qml` y
   `SysfsService.qml` integran los dispositivos y las lecturas del sistema.
-- `ApplicationService.qml` consulta el catálogo y lanza aplicaciones.
+- `ApplicationService.qml` consulta el catálogo y lanza aplicaciones. Un
+  refresco pedido mientras otro lee se hace al terminar ese, también si vence el
+  plazo; tras un error, `failed` se mantiene hasta que una lectura termina bien.
 - `ConfigurationService.qml` lee la configuración y comparte el borrador de módulos.
 - `ConfigurationWriterService.qml` ejecuta el guardado en una unidad de usuario.
 - `MaintenanceService.qml` consulta las capacidades y abre el terminal con el adaptador de mantenimiento.

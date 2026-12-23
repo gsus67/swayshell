@@ -620,7 +620,7 @@ FocusScope {
             })), catalogContext(removing, {
                 install: I18n.t("startmenu.install"), open: I18n.t("taskbar.open"),
                 remove: I18n.t("startmenu.remove"), loading: I18n.t("startmenu.maintenance_loading"),
-                installed: I18n.t("startmenu.ai_installed")
+                installed: I18n.t("startmenu.ai_installed"), unknown: I18n.t("startmenu.state_unknown")
             })).map(entry => installGameRow(entry))
     readonly property var visibleEntries: !filtering || wallpaperInput ? menuEntries
         : calculationRows.concat(customEntries, matches)
@@ -672,6 +672,9 @@ FocusScope {
                 return maintenanceData.gpus?.length ? I18n.t("startmenu.drivers_unavailable")
                     : I18n.t("startmenu.gpus_unavailable");
         }
+        // Search rows of unknown state are inert: the footer is what says the list could not be read.
+        if (apps.failed && visibleEntries.some(entry => applicationsReason(entry) === "startmenu.apps_unknown"))
+            return I18n.t("startmenu.apps_unknown");
         if (page === "autologin") return "";
         if (page === "disks") {
             if (maintenance.loading) return I18n.t("startmenu.maintenance_loading");
@@ -1148,11 +1151,24 @@ FocusScope {
         setPage(parent, Math.max(0, rows.findIndex(entry => entry.id === page)));
     }
 
-    // Installed apps are opened, never reinstalled; nothing is offered until the system probe has finished.
+    // Installed apps are opened, never reinstalled; nothing is offered until the system probe has finished, nor
+    // what only the application list can tell while that list has not been read or could not be.
     function catalogState(entry: var): string {
         return Search.catalogState(entry, {
-            loading: maintenance.loading, ai: maintenanceData.ai, removals, launcher: catalogLauncher
+            loading: maintenance.loading || !!entry.launchIds?.length && !apps.loaded && apps.loading,
+            appsFailed: apps.failed, ai: maintenanceData.ai, removals, launcher: catalogLauncher
         });
+    }
+
+    // Why the application list or the probe leave a row that installs or opens an app without a known state.
+    // Removing does not depend on it, and Battle.net is found by its launcher although it is not a catalog app.
+    function applicationsReason(entry: var): string {
+        if (isRemovalRow({page: entry.page ?? page}) || !(entry.app || entry.id === "battlenet"))
+            return "";
+        const state = catalogState(entry);
+        if (state === "unknown")
+            return "startmenu.apps_unknown";
+        return state !== "loading" ? "" : maintenance.loading ? "startmenu.maintenance_loading" : "startmenu.loading";
     }
 
     function catalogLauncher(entry: var): var {
@@ -1204,8 +1220,11 @@ FocusScope {
     }
 
     function installGameRow(entry: var): var {
-        return installedGame(entry)
-            ? Object.assign({}, entry, {installedGame: true, detail: I18n.t("startmenu.app_installed")}) : entry;
+        if (installedGame(entry))
+            return Object.assign({}, entry, {installedGame: true, detail: I18n.t("startmenu.app_installed")});
+        // A page row says its state is unknown; search rows already carry it from contextual().
+        return entry.catalogAction === undefined && applicationsReason(entry) === "startmenu.apps_unknown"
+            ? Object.assign({}, entry, {unknownState: true, detail: I18n.t("startmenu.state_unknown")}) : entry;
     }
 
     // Install only installs what is missing: an installed game, or Proton-GE (also listed in Compatibility), stays
@@ -1267,6 +1286,9 @@ FocusScope {
                 return "";
             return maintenance.launching ? "settings.working" : maintenanceData.foot ? "" : "startmenu.foot_missing";
         }
+        const applications = applicationsReason(entry);
+        if (applications)
+            return applications;
         if (level === "first-steps") {
             if (entry.id === "step-dismiss")
                 return services?.settingsWriter && !services.settingsWriter.running ? "" : "settings.working";
@@ -1276,6 +1298,10 @@ FocusScope {
             if (maintenance.launching) return "settings.working";
             if (entry.id === "step-files")
                 return maintenanceData.thunar ? "" : "startmenu.thunar_missing";
+            // Without a launcher the step installs: only a list that was read can say there is none.
+            const machine = applicationsReason(windowsVmEntry("windows-vm"));
+            if (machine)
+                return machine;
             return maintenanceData.windows_vm_reason || Requirements.actionReason("windows-vm",
                 {loading: false, launching: false, foot: maintenanceData.foot,
                     terminal: maintenanceData.terminal}) || "";
@@ -2192,7 +2218,7 @@ FocusScope {
                         || (!entry.current && !entry.displayOnly ? entry.description ?? "" : "")
                     unavailable: !entry.displayOnly && (!!reason && reason !== "startmenu.ai_installed"
                         || panel.installedGame(entry))
-                    showDetailWhenUnavailable: !!entry.installedGame
+                    showDetailWhenUnavailable: !!entry.installedGame || !!entry.unknownState
                     switchVisible: !!entry.cacheFolder || !!entry.dockKey || typeof entry.module?.enabled === "boolean"
                     switchChecked: entry.cacheFolder?.marked ?? entry.switchOn
                         ?? (entry.module ? configuration.checked(entry.module) : false)

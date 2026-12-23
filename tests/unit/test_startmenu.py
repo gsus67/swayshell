@@ -967,7 +967,33 @@ ShellRoot {
         require(rows.length === 1 && rows[0].displayOnly && !rows[0].catalogAction && !panel.interactive(rows[0]),
             "Nothing must be offered before the installation state is known");
         panel.testMaintenance.loading = probe;
+        // apps.py failed: an app listed nowhere is unknown, in search and in its page, and nothing installs it.
+        const read = panel.apps.failed;
+        panel.apps.failed = true;
+        search.text = "element";
+        rows = panel.visibleEntries.filter(entry => entry.app === "messaging:element");
+        require(rows.length === 1 && rows[0].displayOnly && !rows[0].catalogAction && !panel.interactive(rows[0])
+            && rows[0].detail === I18n.t("startmenu.state_unknown"),
+            "A failed application list must show the app as unknown, not offer to install it");
+        require(panel.statusMessage === I18n.t("startmenu.apps_unknown"),
+            "Search must warn that the application list failed: " + panel.statusMessage);
         search.clear();
+        panel.setPage("install-messaging");
+        const unknown = panel.menuEntries.find(entry => entry.id === "element");
+        require(unknown && unknown.detail === I18n.t("startmenu.state_unknown") && !panel.interactive(unknown)
+            && panel.reasonText(unknown) === I18n.t("startmenu.apps_unknown"),
+            "A page row of unknown state must say so and install nothing");
+        const data = panel.testMaintenance.data;
+        panel.testMaintenance.data = Object.assign({}, data,
+            {removals: Object.assign({}, data.removals, {windows_vm: true})});
+        panel.setPage("first-steps");
+        const machine = panel.menuEntries.find(entry => entry.id === "step-windows");
+        require(machine && !panel.interactive(machine)
+            && panel.unavailableReason(machine) === "startmenu.apps_unknown",
+            "The guide must not install a machine of unknown state");
+        panel.testMaintenance.data = data;
+        panel.setPage("root");
+        panel.apps.failed = read;
     }
 
     function checkMouseBack(panel) {
@@ -1255,6 +1281,9 @@ ShellRoot {
             if (++ticks > 450)
                 throw new Error("timed out, menu " + host.isOpen + ", catalog " + catalog.visible
                     + " (" + catalog.catalog + ", " + catalog.entries.length + " entries, " + catalog.message + ")");
+            // Catalog rows offer nothing until apps.py has answered once.
+            if (host.isOpen && panel && panel.apps.loading && !panel.apps.loaded)
+                return;
             if (phase === 0 && widget.contractValid && widget.widget.tooltip === "Menú de inicio") {
                 widget.widget.togglePanel();
                 phase++;

@@ -843,6 +843,8 @@
   "startmenu.empty": "No applications found.",
   "startmenu.load_failed": "Could not load applications.",
   "startmenu.loading": "Loading applications…",
+  "startmenu.state_unknown": "Unknown",
+  "startmenu.apps_unknown": "Could not load applications: what is installed is unknown.",
   "startmenu.no_results": "No results.",
   "startmenu.nothing_to_remove": "Nothing to remove",
   "startmenu.remove_select": "Choose what to remove",

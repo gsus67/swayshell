@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Si no se puede leer la lista de aplicaciones, Inicio ya no ofrece instalarlas (#313).**
+  Lo que no conste como instalado aparece como «Desconocido», sin acción, y el pie avisa del
+  fallo; el estado se mantiene hasta que una lectura termina bien. Tampoco se ofrece instalar
+  antes de la primera respuesta. Además, un refresco pedido mientras otro estaba en curso ya
+  no se pierde si vence el plazo, así que el cambio se vuelve a leer.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

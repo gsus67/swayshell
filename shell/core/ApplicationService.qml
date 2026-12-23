@@ -65,7 +65,10 @@ Scope {
         }
     }
     property bool loading: true
+    // True while the last answer of apps.py was an error: whatever it does not list is then unknown, not missing.
     property bool failed: false
+    // True once a list has been read; until then nothing says what is installed.
+    property bool loaded: false
     property bool refreshPending: false
     Timer {
         id: reloadQueued
@@ -79,7 +82,6 @@ Scope {
         }
         refreshPending = false;
         loading = true;
-        failed = false;
         catalogDeadline.restart();
         catalog.running = true;
     }
@@ -139,10 +141,12 @@ Scope {
         onTriggered: {
             apps.failed = true;
             apps.loading = false;
-            apps.refreshPending = false;
             if (catalog.processId > 0)
                 catalog.signal(9);
             catalog.running = false;
+            // A queued refresh is still owed: the killed process restarts it on exit, and here if it never started.
+            if (!catalog.running && apps.refreshPending)
+                reloadQueued.restart();
         }
     }
 
@@ -154,17 +158,20 @@ Scope {
             id: output
         }
         onExited: (code, status) => {
-            if (!apps.loading)
-                return;
-            catalogDeadline.stop();
-            try {
-                if (code !== 0 || status !== 0)
-                    throw new Error();
-                apps.entries = JSON.parse(output.text);
-            } catch (error) {
-                apps.failed = true;
+            // Past the deadline the answer is discarded (loading is already false), but not the queued refresh.
+            if (apps.loading) {
+                catalogDeadline.stop();
+                try {
+                    if (code !== 0 || status !== 0)
+                        throw new Error();
+                    apps.entries = JSON.parse(output.text);
+                    apps.failed = false;
+                    apps.loaded = true;
+                } catch (error) {
+                    apps.failed = true;
+                }
+                apps.loading = false;
             }
-            apps.loading = false;
             if (apps.refreshPending) reloadQueued.restart();
         }
     }
