@@ -43,12 +43,12 @@ Solo la acción explícita de encendido usa `StartUnit` para iniciar el servicio
 Se usa Gio/GLib cuando PyGObject está disponible. En caso contrario se busca
 `/usr/bin/gdbus` o `/bin/gdbus` y se ejecuta `gdbus call --system`, sin shell,
 con destino, objeto, interfaces y métodos fijos. Los argumentos de datos se
-codifican como cadenas GVariant; su respuesta se analiza como datos, sin
-ejecutarla. No se añaden dependencias. Cada consulta Gio tiene un plazo de
-3 segundos, incluida la conexión; gdbus usa un plazo de 3 segundos y el proceso
-se limita a 4 segundos. La única excepción es `getZoneSettings2` en una lectura
-con privilegios: 45 s para toda la lectura (el proceso gdbus no pasa de ese
-tope), véase «Lecturas que piden la contraseña». Las respuestas de texto se limitan a 1 MiB al analizarlas.
+codifican como cadenas GVariant; su respuesta se analiza como datos, sin ejecutarla.
+No se añaden dependencias. Cada consulta Gio tiene un plazo de 3 segundos, incluida
+la conexión; gdbus usa un plazo de 3 segundos y el proceso se limita a 4 segundos. La
+única excepción es `getZoneSettings2` en una lectura con privilegios: 45 s para toda
+la lectura (el proceso gdbus no pasa de ese tope), véase «Lecturas que piden la
+contraseña». Las respuestas de texto se limitan a 1 MiB al analizarlas.
 
 Si D-Bus no está disponible, deniega el acceso, agota el plazo o devuelve una
 respuesta inválida, se intenta la lectura existente mediante `firewall-cmd` (salvo si
@@ -70,15 +70,15 @@ Las lecturas de detalle (`privileged=True`: `getZoneSettings2`, `firewall-cmd
 diálogo de Polkit, así que tienen tiempo para escribir la contraseña (#294): 45 s
 (`READ_PRIVILEGED_TIMEOUT_SECONDS`), como la lectura con `pkexec`, y no los 8 s de
 `DBUS_READ_SECONDS` ni los 5 s que tenían antes. Solo esas lecturas se amplían: el
-resto de consultas D-Bus conserva su plazo de 3 segundos. Si el plazo vence mientras el
-diálogo sigue abierto, la lectura no se da por fallida: se devuelve
-`ok=false`, `needsAuth=true`, `rulesLoaded=false` y `firewall.timeout`, igual que
-cuando falla la orden con `pkexec`, para poder pedir la autorización de nuevo. Eso
-vale para cualquier vencimiento durante el bucle de zonas (la llamada a
-`getZoneSettings2` y la comprobación previa de que firewalld sigue en el bus) y para
-el plazo comprobado al terminar el bucle; ninguno pasa a `firewall-cmd`, que abriría
-un segundo diálogo para la misma contraseña. Si vence la lectura de la configuración permanente,
-las reglas en ejecución se conservan y `permanentLoaded` queda en `false`.
+resto de consultas D-Bus conserva su plazo de 3 segundos. Si el plazo vence mientras
+el diálogo sigue abierto, la lectura no se da por fallida: se devuelve `ok=false`,
+`needsAuth=true`, `rulesLoaded=false` y `firewall.timeout`, igual que cuando falla la
+orden con `pkexec`, para poder pedir la autorización de nuevo. Eso vale para
+cualquier vencimiento durante el bucle de zonas (la llamada a `getZoneSettings2` y la
+comprobación previa de que firewalld sigue en el bus) y para el plazo comprobado al
+terminar el bucle; ninguno pasa a `firewall-cmd`, que abriría un segundo diálogo para
+la misma contraseña. Si vence la lectura de la configuración permanente, las reglas
+en ejecución se conservan y `permanentLoaded` queda en `false`.
 
 Si la lectura sin privilegios requiere autorización, las filas de reglas y las
 políticas Entrada/Salida muestran «Requiere autorización (pulsa Cargar reglas)».

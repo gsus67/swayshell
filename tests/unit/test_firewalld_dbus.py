@@ -682,6 +682,57 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(result["zone"], "public")
         self.runner.assert_not_called()
 
+    def test_a_deadline_that_passes_around_the_zone_reads_is_a_pending_authorization(self):
+        # #294: the deadline can pass at any of the three checks of the privileged read, not only inside
+        # getZoneSettings2: just after it returns, before the next zone is read, or after the last zone
+        # was parsed. Each one is the same pending authorization, and none may ask firewall-cmd.
+        tick = fw.DBUS_READ_PRIVILEGED_SECONDS + 1
+        real_rules = fw._firewalld_zone_rules
+
+        def after_the_getter_returns(clock):
+            def settings(zone):
+                clock[0] += tick
+                return self.settings
+            self.client.get_zone_settings.side_effect = settings
+            return real_rules
+
+        def before_the_next_zone(clock):
+            def rules(zone, lines, vendor_dir):
+                if zone == "public":
+                    clock[0] += tick
+                return real_rules(zone, lines, vendor_dir)
+            return rules
+
+        def after_the_last_zone(clock):
+            def rules(zone, lines, vendor_dir):
+                if zone == "home":
+                    clock[0] += tick
+                return real_rules(zone, lines, vendor_dir)
+            return rules
+
+        cases = {"after the getter returns": (after_the_getter_returns, 1),
+                 "before the next zone": (before_the_next_zone, 1),
+                 "after the last zone": (after_the_last_zone, 2)}
+        for name, (arrange, reads) in cases.items():
+            with self.subTest(name):
+                clock = [100.0]
+                self.client.get_zone_settings.reset_mock()
+                self.client.get_zone_settings.side_effect = None
+                self.client.get_zone_settings.return_value = self.settings
+                self.runner = Mock(side_effect=AssertionError("No second dialog through firewall-cmd"))
+                rules = arrange(clock)
+                with patch.object(fw.time, "monotonic", side_effect=lambda: clock[0]), \
+                        patch.object(fw, "_firewalld_zone_rules", rules):
+                    result = self.status(privileged=True)
+                self.assertEqual(self.client.get_zone_settings.call_count, reads)
+                self.assertTrue(result["needsAuth"])
+                self.assertFalse(result["ok"])
+                self.assertFalse(result["rulesLoaded"])
+                self.assertEqual(result["messageKey"], "firewall.timeout")
+                self.assertEqual(result["rules"], [])
+                self.assertEqual(result["zone"], "public")
+                self.runner.assert_not_called()
+
     def test_the_dbus_read_that_may_ask_for_the_password_has_time_to_type_it(self):
         with patch.object(fw.time, "monotonic", return_value=100.0):
             self.status(privileged=True)
