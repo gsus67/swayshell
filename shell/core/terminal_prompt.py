@@ -26,7 +26,9 @@ if NOTED is not None:
         signal.signal(_number, note_in_noted)
     signal.pthread_sigmask(signal.SIG_SETMASK, _before)
 
-import os  # noqa: E402 - after the handlers, on purpose (see above)
+# Every import below carries `noqa: E402` on purpose: they must come after the handlers above (see
+# the comment on NOTED), so a signal during their loading is already noted.
+import os  # noqa: E402
 from pathlib import Path  # noqa: E402
 import readline  # noqa: E402
 import select  # noqa: E402

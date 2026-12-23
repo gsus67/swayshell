@@ -2174,6 +2174,25 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         self.assertEqual(calls.siginterrupt.call_args.args, (signal.SIGALRM, False))
         self.assertEqual(calls.signal.call_args.args[0], signal.SIGALRM)
 
+    def test_terminal_prompt_ignore_signals_stops_the_tick_and_ignores_every_signal(self):
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        watched = (*module["SIGNALS"], signal.SIGALRM)
+        before = {number: signal.getsignal(number) for number in watched}
+        self.addCleanup(signal.setitimer, signal.ITIMER_REAL, 0)
+        for number in watched:
+            self.addCleanup(signal.signal, number, before[number])
+        # A tick armed, as when a signal cut read_answer before it stopped it.
+        signal.signal(signal.SIGALRM, lambda _number, _frame: None)
+        signal.setitimer(signal.ITIMER_REAL, 60)
+        self.assertGreater(signal.getitimer(signal.ITIMER_REAL)[0], 0)
+
+        module["ignore_signals"]()
+
+        self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0))
+        for number in watched:
+            with self.subTest(number=number):
+                self.assertEqual(signal.getsignal(number), signal.SIG_IGN)
+
     def test_terminal_prompt_signal_around_its_answer_leaves_it_as_it_is(self):
         cancelled = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")["CANCELLED"]
         suggestion = "sudo dnf install setroubleshoot-server"
@@ -2787,7 +2806,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                               suggestion, mode, str(sent)])
                 status = None
                 try:
-                    def read_until(marker):
+                    def read_until(marker, master=master):
                         seen = b""
                         deadline = time.monotonic() + 10
                         while marker not in seen and time.monotonic() < deadline:
@@ -2795,7 +2814,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                                 seen += os.read(master, 1024)
                         self.assertIn(marker, seen)
 
-                    def stop_flood():
+                    def stop_flood(mode=mode, sent=sent):
                         """Ends the flooder while the program is still unreaped (a zombie keeps its
                         pid), so that no hang up can reach whatever gets that pid next."""
                         if mode != "flood":
@@ -2815,7 +2834,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                                 return
                             time.sleep(0.02)
 
-                    def wait_for_end(seconds):
+                    def wait_for_end(seconds, child=child):
                         deadline = time.monotonic() + seconds
                         while time.monotonic() < deadline:
                             # Looks without reaping: the program keeps its pid until the flood is over.
