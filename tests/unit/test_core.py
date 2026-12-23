@@ -6,13 +6,16 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
+sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell.config import ConfigError, atomic_json, load_json, validate_config
 from swayshell.manifest import discover, validate_manifest
 from swayshell.resolve import resolve
 
-ROOT = Path(__file__).resolve().parents[2]
 
 class CoreTests(unittest.TestCase):
     def setUp(self):
@@ -293,7 +296,7 @@ class CoreTests(unittest.TestCase):
                 self.assertEqual(report[0]["status"], "error")
 
     def test_workspaces_count_defaults_and_valid_range(self):
-        directory = Path(__file__).resolve().parents[2] / "shell/modules/workspaces"
+        directory = ROOT / "shell/modules/workspaces"
         module = validate_manifest(load_json(directory / "module.json"), directory)
         for settings, expected in (({}, 5), ({"count": 1}, 1), ({"count": 10}, 10)):
             with self.subTest(settings=settings):
@@ -302,7 +305,7 @@ class CoreTests(unittest.TestCase):
                 self.assertEqual(runtime["modules"]["workspaces"]["settings"], {"count": expected})
 
     def test_workspaces_count_rejects_invalid_values(self):
-        directory = Path(__file__).resolve().parents[2] / "shell/modules/workspaces"
+        directory = ROOT / "shell/modules/workspaces"
         module = validate_manifest(load_json(directory / "module.json"), directory)
         for count in (0, 11, -1, True, False, 5.0, "5", None):
             with self.subTest(count=count):

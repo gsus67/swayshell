@@ -13,10 +13,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.test_display import CLI, OUTPUTS, ROOT, FakeSway, run_main
 
 sys.path.insert(0, str(ROOT / "lib"))
-from swayshell.sway_config import config_lock  # noqa: E402
+from swayshell.sway_config import config_lock
 
 BEGIN = "# BEGIN swayshell outputs"
 END = "# END swayshell outputs"
