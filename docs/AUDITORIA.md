@@ -240,7 +240,7 @@ El tamaño no es por sí solo una vulnerabilidad. Severidad de mantenibilidad: *
 | Archivo | Líneas | Bytes | División pequeña propuesta |
 | --- | ---: | ---: | --- |
 | `shell/modules/startmenu/maintenance.py` | 3337 | 149374 | Extraer primero descarga/verificación de artefactos; después operaciones SSH, paquetes y catálogo. Mantener un despachador fino y funciones públicas compatibles. |
-| `shell/modules/startmenu/Panel.qml` | 2482 | 128819 | Extraer vistas de categorías y diálogos; conservar estado y navegación en el contenedor. |
+| `shell/modules/startmenu/Panel.qml` | 2482 | 128923 | Extraer vistas de categorías y diálogos; conservar estado y navegación en el contenedor. |
 | `bin/swayshellctl` | 1810 | 88144 | Separar comandos de módulos y publicación transaccional; dejar parser y despacho en el ejecutable. |
 | `shell/core/FirewallView.qml` | 1454 | 71088 | Separar edición de reglas, estado y confirmaciones; mantener un único propietario del estado de operación. |
 | `lib/swayshell/firewall.py` | 1838 | 75679 | Extraer validadores puros, analizadores por backend y ejecutor privilegiado con argv tipado. |

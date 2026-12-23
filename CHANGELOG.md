@@ -27,7 +27,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   desmontarlo ni activar su montaje al iniciar; un disco sin montar también avisa del enlace en
   vez de ofrecer el montaje al iniciar. Si el enlace lleva a otra carpeta (`/var`, `/home`…),
   lo montado en rutas del sistema sigue siendo «Partición del sistema». Desde dentro del
-  servicio aislado, los archivos de `root` se ven con el UID de desbordamiento: se admite solo
+  servicio aislado, los archivos de `root` (y los de cualquier usuario sin correspondencia) se ven
+  con el UID de desbordamiento: se admite solo
   para mostrar el menú (incluida la disponibilidad de `btop`) y para abrir y desmontar; lo que
   escribe como `root` sigue exigiendo que el dueño sea `root`. Si `/mnt` es el enlace admitido
   pero falta la carpeta `/var/mnt`, tanto el menú como «montar al iniciar» lo dicen, con el

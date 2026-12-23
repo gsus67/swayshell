@@ -418,7 +418,8 @@ iniciar** lo dicen, sin culpar al enlace: se crea con
 `sudo mkdir -m 0755 /var/mnt` y se repite.
 
 El servicio de Swayshell corre aislado y desde dentro los archivos de `root` se
-ven con el UID de desbordamiento del sistema (normalmente 65534). Ese UID se
+ven con el UID de desbordamiento del sistema (normalmente 65534), igual que los
+de cualquier otro usuario sin correspondencia en ese espacio de usuarios. Ese UID se
 admite como dueño solo para mostrar el menú y para **Abrir** y **Desmontar**;
 **Montar al iniciar** y la reparación se ejecutan en el terminal, fuera del
 servicio, y exigen que el dueño sea `root`.
