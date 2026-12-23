@@ -283,6 +283,12 @@ class FirewallTerminalCliTests(unittest.TestCase):
                 fewest, most = self.cli.TERMINAL_ACTIONS[name]
                 # The counts are exactly what the window sends, no looser.
                 self.assertEqual((fewest, most), (len(fixed), len(fixed) + zone))
+                # The scope flag is accepted exactly where the window ends the arguments with it.
+                scoped = any(item.startswith("...scopeArgs") for item in items)
+                self.assertEqual(name in self.cli.SCOPED_ACTIONS, scoped)
+        self.assertEqual(
+            {name for name, rest in literals if "...scopeArgs" in rest}, set(self.cli.SCOPED_ACTIONS),
+        )
 
     def test_needs_a_language_an_action_a_terminal_and_a_normal_user(self):
         for arguments, options in (
@@ -497,6 +503,14 @@ class FirewallActivityTests(unittest.TestCase):
         value = '\x1b[31m<b>name</b>\x00\x7f\u202e$(id); `whoami`'
         self.assertEqual(fw.sanitize_activity_text(value), '<b>name</b>$(id); `whoami`')
         self.assertEqual(fw.sanitize_activity_text("a\x1b]0;title\x07b\x1b]2;t\x1b\\c\x1b]0;cut"), "abc")
+        # Charset selection (tput sgr0), string commands other than OSC and two-character escapes leave no residue.
+        for raw, clean in (
+            ("\x1b(B\x1b[mError: x", "Error: x"), ("\x1bPdata\x1b\\ok", "ok"), ("\x1b_app\x07ok", "ok"),
+            ("\x1b^pm\x1b\\ok", "ok"), ("\x1bXsos\x1b\\ok", "ok"), ("a\x1b=b\x1b7c\x1bMd", "abcd"),
+            ("a\x1b)0b\x1b#8c", "abc"), ("tail\x1b", "tail"), ("cut\x1bPunterminated", "cut"),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(fw.sanitize_activity_text(raw), clean)
         self.assertEqual(len(fw.sanitize_activity_text("x" * 5000)), 512)
         self.assertEqual(fw.sanitize_activity_text(None), "")
         rows = fw.parse_connections('tcp LISTEN 0 0 *:22 *:* ' + value + 'x' * 5000)["connections"]

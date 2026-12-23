@@ -875,8 +875,10 @@ def sanitize_activity_text(value, limit=512):
         return ""
     value = value[:4096]
     value = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", value)
-    # Operating-system commands (window title...) end with BEL or ESC \; an unterminated one runs to the end.
-    value = re.sub(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)", "", value)
+    # String commands (OSC window title, DCS, SOS, PM, APC) end with BEL or ESC \; an unterminated one runs to the end.
+    value = re.sub(r"\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\|$)", "", value)
+    # Any other escape: charset selection such as ESC ( B (tput sgr0) and two-character ones.
+    value = re.sub(r"\x1b[ -/]*[0-~]", "", value)
     return "".join(char for char in value if not unicodedata.category(char).startswith("C")).strip()[:limit]
 
 
