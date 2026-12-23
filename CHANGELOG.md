@@ -27,8 +27,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
     señal sigue su curso: la ejecución se detiene al momento, sin que la prueba en curso la tome
     por un error ni se lancen las siguientes.
   - Lo dejan `SIGKILL`, un fallo como `SIGSEGV` o `SIGABRT`, `os._exit` y las demás señales
-    cuya acción por defecto termina el proceso (`SIGUSR1`, `SIGUSR2`, `SIGALRM`, `SIGXCPU`,
-    `SIGXFSZ`, `SIGVTALRM` y `SIGPROF`).
+    cuya acción por defecto termina el proceso, por ejemplo `SIGUSR1`, `SIGUSR2`, `SIGALRM`,
+    `SIGXCPU`, `SIGVTALRM` y `SIGPROF`.
   - Las pruebas del sondeo de procesos comprueban que las ejecuciones hijas, detenidas por
     señal, no dejan ningún directorio.
 

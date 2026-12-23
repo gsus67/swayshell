@@ -18,7 +18,12 @@ import unittest
 from pathlib import Path
 
 import tests
-from tests.unit.probe_process import STOP_SIGNALS, popen_in_group, read_line, run_in_group
+from tests.unit.probe_process import (
+    STOP_SIGNALS,
+    popen_in_group,
+    read_line,
+    run_in_group,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "shell/modules/startmenu"

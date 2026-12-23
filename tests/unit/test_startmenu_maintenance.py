@@ -812,12 +812,22 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         # probe reads (installed packages, desktop entries) still come from this machine.
         # main() would put its own SIGTERM handler (it exits with 143) in the place of the one of the test
         # package, and a SIGTERM in that window would be taken by assertRaises(SystemExit) as the end of the
-        # probe: the run would fail but go on. The handler is only recorded, never installed.
+        # probe: the run would fail but go on. The handler is only recorded, never installed. The one call that
+        # goes through is the restore of the default action (SIG_DFL): the handler of the test package makes it
+        # when a SIGTERM arrives in that window, and recording it would raise the signal again forever.
         installed = []
+        real_signal = signal.signal
+
+        def record_signal(number, handler):
+            if handler == signal.SIG_DFL:
+                return real_signal(number, handler)
+            installed.append((number, handler))
+            return "previous"
+
         process = FakeRun(default=(1, ""))
         script = str(MODULE / "maintenance.py")
         with patch.object(subprocess, "run", process), patch.object(sys, "argv", [script, "probe"]), \
-                patch.object(signal, "signal", side_effect=lambda *call: installed.append(call) or "previous"), \
+                patch.object(signal, "signal", side_effect=record_signal), \
                 patch("sys.stdout", new_callable=io.StringIO) as output, \
                 self.assertRaises(SystemExit) as leaving:
             runpy.run_path(script, run_name="__main__")
