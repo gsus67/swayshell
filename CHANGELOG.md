@@ -16,7 +16,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   estado y mantiene ese aviso, salvo que la relectura confirme la regla en ejecución y
   permanente (al añadir o quitar una regla permanente se anuncia entonces como hecho). La
   parada se pide sin privilegios: no está comprobado que detenga lo que ya corre como `root`,
-  y si falla la unidad y el motivo quedan en el diario del sistema. Una señal que termina el cliente
+  y si falla, la unidad y el motivo quedan en el diario del sistema. Una señal que termina el cliente
   `systemd-run`, o en SELinux una salida demasiado grande que corta la orden, ya no se
   informa como fallo seguro sino como incierta. Tampoco un proceso auxiliar que muere o
   responde algo ilegible durante un cambio (el cortafuegos relee además el estado y mantiene

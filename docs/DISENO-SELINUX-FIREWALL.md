@@ -784,7 +784,7 @@ queda como indicador de solo lectura.
 La tarjeta de estado cambia el borde a `Theme.statusWarn`, muestra
 `[!] Inactivo · El cortafuegos no esta protegiendo el equipo` y ofrece un único
 botón `[Activar cortafuegos]`. La activación de `firewalld` se hace con la
-llamada D-Bus de systemd `StartUnit` (`lib/swayshell/firewalld_dbus.py:26,313`),
+llamada D-Bus de systemd `StartUnit` (`lib/swayshell/firewalld_dbus.py:26,315`),
 que **no es un `argv`** (la interfaz no ejecuta `systemctl` para mutar servicios
 del sistema: esa herramienta figura para lectura y para parar su propia unidad de
 usuario al agotar un plazo o cortarse la orden). Su confirmación
@@ -892,7 +892,7 @@ compartido (`CommandConfirmationCard.qml`), anclado en la parte superior del
      variables `--setenv=` de la sesión (salvo `LANG=C` y `LC_ALL=C`) sustituidos
      por `…`, igual que la parte aleatoria del nombre de la unidad, que cambia en
      cada ejecución (`RuntimeMaxSec` es el plazo de la orden más 5 segundos,
-     `lib/swayshell/privileged_unit.py:27-31`). Lleva botón
+     `lib/swayshell/privileged_unit.py:28-32`). Lleva botón
      **Copiar** (copia la caja, es decir, `pkexec …`). Si la confirmación
      incluye además una llamada D-Bus (regla permanente de `firewalld`), **Copiar**
      copia todos los pasos en orden de ejecución: el comando `gdbus` real de cada
