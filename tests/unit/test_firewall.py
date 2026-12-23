@@ -16,6 +16,7 @@ QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell import firewall as fw
+from swayshell.i18n import t, using_language
 from tests.unit.probe_process import run_in_group
 
 
@@ -189,6 +190,145 @@ class FirewallBridgeTests(unittest.TestCase):
         for language in ("es", "en"):
             data = json.loads((ROOT / "i18n" / (language + ".json")).read_text())
             self.assertFalse(keys - data.keys(), (language, keys - data.keys()))
+
+
+class FirewallTerminalCliTests(unittest.TestCase):
+    """The terminal helper validates what it is given and shows why a change failed (#295)."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("firewall_terminal_cli", ROOT / "shell/core/firewall_cli.py")
+        cls.cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.cli)
+
+    def run_terminal(self, arguments, result=None, *, tty=True, euid=1000):
+        """Return (exit code, printed lines, the mocked `main`)."""
+        printed = []
+        result = {"ok": True, "messageKey": "firewall.rule_added"} if result is None else result
+        with patch.object(self.cli.os, "geteuid", return_value=euid), \
+                patch.object(self.cli.sys, "stdin", Mock(isatty=lambda: tty)), \
+                patch.object(self.cli, "detect_binaries", return_value={"systemd_run": "/usr/bin/systemd-run"}), \
+                patch.object(self.cli, "main", return_value=result) as main, \
+                patch("builtins.print", side_effect=lambda *values: printed.append(" ".join(map(str, values)))):
+            code = self.cli.terminal_main(arguments)
+        return code, printed, main
+
+    def test_every_change_the_window_sends_is_accepted(self):
+        for action in (
+            ["status-auth"], ["set-enabled", "on"], ["set-zone", "home"], ["save-permanent"],
+            ["set-interface", "eth0", "home", "--permanent"], ["set-interface", "eth0", "home"],
+            ["set-policy", "incoming", "deny"],
+            ["add-port", "80", "tcp"], ["add-port", "80", "tcp", "home", "--runtime"],
+            ["remove-port", "80/tcp", "home", "--permanent"], ["add-service", "ssh", "home", "--runtime"],
+            ["remove-service", "ssh"], ["remove-rule", "allow", "in", "22/tcp"],
+        ):
+            with self.subTest(action=action):
+                code, printed, main = self.run_terminal(
+                    ["en", *action], {"ok": True, "messageKey": "firewall.rule_added", "rulesLoaded": True})
+                self.assertEqual(code, 0)
+                main.assert_called_once_with(action, binaries={"systemd_run": ""})
+                with using_language("en"):
+                    self.assertEqual(printed, [t("firewall.rule_added")])
+
+    def test_bad_arguments_are_rejected_before_anything_runs(self):
+        for action in (
+            ["unknown"], ["status"], ["connections"], ["logs"], ["preview", "ufw", "", "set-enabled", "on"],
+            ["status-auth", "extra"], ["set-enabled"], ["set-enabled", "off"], ["set-zone"],
+            ["set-zone", "home", "extra"], ["save-permanent", "extra"], ["set-interface", "eth0"],
+            ["set-interface", "eth0", "home", "extra"], ["set-policy", "incoming"],
+            ["add-port", "80"], ["add-port", "80", "tcp", "home", "extra"],
+            ["add-port", "80", "tcp", "home", "--permanent", "--permanent"], ["remove-port"],
+            ["remove-port", "80/tcp", "home", "extra"], ["add-service"], ["remove-service", "ssh", "home", "extra"],
+            ["remove-rule", "allow", "in"], ["set-zone", "--permanent"],
+        ):
+            with self.subTest(action=action):
+                code, printed, main = self.run_terminal(["en", *action])
+                self.assertEqual(code, 2)
+                main.assert_not_called()
+                self.assertEqual(printed, ["The requested action is not valid."])
+
+    def test_unknown_language_is_rejected(self):
+        code, _printed, main = self.run_terminal(["fr", "set-zone", "home"])
+        self.assertEqual(code, 2)
+        main.assert_not_called()
+
+    def test_needs_a_language_an_action_a_terminal_and_a_normal_user(self):
+        for arguments, options in (
+            ([], {}), (["en"], {}), (["en", "save-permanent"], {"tty": False}),
+            (["en", "save-permanent"], {"euid": 0}),
+        ):
+            with self.subTest(arguments=arguments, options=options):
+                code, printed, main = self.run_terminal(arguments, **options)
+                self.assertEqual((code, printed), (2, []))
+                main.assert_not_called()
+
+    def test_a_failed_change_shows_the_message_and_what_the_command_said(self):
+        result = {"ok": False, "messageKey": "firewall.action_failed", "detail": "ERROR: Bad port"}
+        code, printed, _main = self.run_terminal(["en", "add-port", "80", "tcp"], result)
+        self.assertEqual(code, 1)
+        self.assertEqual(printed, ["Could not complete the firewall operation.", "ERROR: Bad port"])
+
+    def test_a_cause_inside_the_detail_is_translated_and_not_repeated(self):
+        cases = (
+            ("firewall.interface_partial", "firewall.auth_failed: Not authorized",
+             ["firewall.interface_partial", "firewall.auth_failed"], ["Not authorized"]),
+            ("firewall.polkit_agent_missing", "firewall.polkit_agent_missing: No session",
+             ["firewall.polkit_agent_missing"], ["No session"]),
+            ("firewall.auth_cancelled", "firewall.auth_cancelled", ["firewall.auth_cancelled"], []),
+            ("firewall.rule_partial", "firewall.timeout", ["firewall.rule_partial", "firewall.timeout"], []),
+        )
+        for key, detail, keys, plain in cases:
+            with self.subTest(detail=detail):
+                code, printed, _main = self.run_terminal(
+                    ["es", "set-interface", "eth0", "home", "--permanent"],
+                    {"ok": False, "messageKey": key, "detail": detail})
+                with using_language("es"):
+                    expected = [t(item) for item in keys] + plain
+                self.assertEqual((code, printed), (1, expected))
+
+    def test_rules_that_could_not_be_read_are_not_a_silent_success(self):
+        for extra, key in (
+            ({"backend": "ufw"}, "firewall.rules_unavailable"),
+            ({"backend": "none"}, "firewall.backend_unsupported"),
+        ):
+            with self.subTest(extra=extra):
+                code, printed, _main = self.run_terminal(
+                    ["en", "status-auth"], {"ok": True, "messageKey": "", "rulesLoaded": False, **extra})
+                with using_language("en"):
+                    self.assertEqual((code, printed), (1, [t(key)]))
+
+    def test_failed_commands_report_what_they_said_on_one_line(self):
+        bins = {"ufw": "/usr/sbin/ufw", "pkexec": "/usr/bin/pkexec"}
+
+        def runner(argv, *, timeout):
+            if "/usr/bin/pkexec" in argv:
+                return fw.CommandResult(1, "", "ERROR: first line\nsecond\tline\x1b\n")
+            return fw.CommandResult(1, "", "ERROR: You need to be root")
+
+        missing = Path("/nonexistent")
+        for result in (
+            fw.read_status(privileged=True, binaries=bins, runner=runner, no_new_privs=False,
+                           ufw_conf_path=missing, ufw_default_path=missing),
+            fw.perform_action("set-enabled", ["on"], binaries=bins, runner=runner, no_new_privs=False,
+                              ufw_conf_path=missing, ufw_default_path=missing),
+        ):
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["detail"], "ERROR: first line second line")
+
+    def test_our_own_markers_and_dbus_texts_are_not_shown_as_command_output(self):
+        self.assertEqual(fw._failure_detail(fw.CommandResult(-1, "", "timeout")), "")
+        dbus_text = str(fw.FirewalldDBusError("denied"))
+        for detail, plain in (
+            (dbus_text, []),
+            ("command said no; " + dbus_text, ["command said no"]),
+            ("firewall.auth_failed: " + dbus_text, []),
+        ):
+            with self.subTest(detail=detail):
+                code, printed, _main = self.run_terminal(
+                    ["en", "set-zone", "home"],
+                    {"ok": False, "messageKey": "firewall.auth_failed", "detail": detail})
+                with using_language("en"):
+                    self.assertEqual((code, printed), (1, [t("firewall.auth_failed"), *plain]))
 
 
 class FirewallActivityTests(unittest.TestCase):

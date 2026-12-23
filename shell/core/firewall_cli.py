@@ -11,9 +11,23 @@ if LIB_DIR.is_dir():
     sys.path.insert(0, str(LIB_DIR))
 
 from swayshell.firewall import (
-    BACKENDS, FirewallError, detect_binaries, perform_action, preview_action, read_activity, read_status,
+    BACKENDS, FIREWALLD_RULE_ACTIONS, FirewallError, detect_binaries, perform_action, preview_action,
+    read_activity, read_status,
 )
-from swayshell.i18n import t, using_language
+from swayshell.firewalld_dbus import ERROR_MESSAGES
+from swayshell.i18n import LANGUAGES, t, using_language
+
+
+# What the terminal helper may run, never a preview or a passive read:
+# action -> (fewest, most) arguments after the action, not counting the scope flag.
+TERMINAL_ACTIONS = {
+    "status-auth": (0, 0), "set-enabled": (1, 1), "set-zone": (1, 1), "set-interface": (2, 2),
+    "set-policy": (2, 2), "add-port": (2, 3), "remove-port": (1, 2), "add-service": (1, 2),
+    "remove-service": (1, 2), "remove-rule": (3, 3), "save-permanent": (0, 0),
+}
+# The actions that may end with one scope flag.
+SCOPED_ACTIONS = (*FIREWALLD_RULE_ACTIONS, "set-interface")
+SCOPE_FLAGS = ("--runtime", "--permanent")
 
 
 def _main(arguments, **options):
@@ -53,18 +67,63 @@ def main(arguments, **options):
     return result
 
 
+def _arguments_fit(action):
+    """True when `action` is one the terminal may run, with a valid number of arguments."""
+    if not action or action[0] not in TERMINAL_ACTIONS:
+        return False
+    name, *values = action
+    if name in SCOPED_ACTIONS and values and values[-1] in SCOPE_FLAGS:
+        values.pop()
+    fewest, most = TERMINAL_ACTIONS[name]
+    if not fewest <= len(values) <= most or any(value.startswith("-") for value in values):
+        return False
+    # The firewall is only ever switched on.
+    return name != "set-enabled" or values == ["on"]
+
+
+def _error_lines(result):
+    """Why it failed, beyond its message: a second cause (translated) and what the command said."""
+    detail = result.get("detail") or ""
+    cause, _, said = detail.partition(": ")
+    lines = []
+    if cause.startswith("firewall."):
+        if cause != result.get("messageKey"):
+            lines.append(t(cause))
+    else:
+        said = detail
+    # The D-Bus texts are fixed English ones that the translated message already covers.
+    said = "; ".join(part for part in said.split("; ") if part not in ERROR_MESSAGES.values())
+    return [*lines, said] if said else lines
+
+
 def terminal_main(arguments):
+    """Run one action in a terminal so the Polkit text agent can ask for the password there.
+
+    `<language> <action> <arguments...>`; the language, the action and its argument count are
+    checked before anything else. Nothing is elevated here: the commands go through pkexec.
+    """
     if len(arguments) < 2 or not sys.stdin.isatty() or os.geteuid() == 0:
         return 2
     language, *action = arguments
+    if language not in LANGUAGES or not _arguments_fit(action):
+        with using_language(language):
+            print(t("firewall.action_invalid"))
+        return 2
     binaries = detect_binaries()
     # This helper already runs in a terminal outside the hardened service.
     # Keep the controlling terminal available to pkexec's text agent.
     binaries["systemd_run"] = ""
     result = main(action, binaries=binaries)
+    # Rules that were asked for and could not be read are a failure, not an empty success.
+    if action == ["status-auth"] and result.get("ok") and not result.get("rulesLoaded"):
+        key = "backend_unsupported" if result.get("backend") == "none" else "rules_unavailable"
+        result = {**result, "ok": False, "messageKey": "firewall." + key}
     with using_language(language):
         if result.get("messageKey"):
             print(t(result["messageKey"]))
+        if not result.get("ok"):
+            for line in _error_lines(result):
+                print(line)
         if action == ["status-auth"] and result.get("rulesLoaded"):
             for rule in result.get("rules", []):
                 print(" · ".join(value for value in (

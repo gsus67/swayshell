@@ -178,6 +178,13 @@ def sanitize_text(value, limit=120):
     return cleaned[:limit]
 
 
+def _failure_detail(result):
+    """What a failed command said, on one line; empty for a timeout, whose marker is ours."""
+    if result.returncode == -1:
+        return ""
+    return sanitize_text(" ".join((result.stderr or result.stdout).split()), 140)
+
+
 def _check_port_number(text):
     number = int(text)
     if not 1 <= number <= 65535:
@@ -1224,7 +1231,7 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
         if not inactive:
             payload["ok"] = False
             payload["messageKey"] = "firewall.read_failed"
-            payload["detail"] = sanitize_text(state.stderr or state.stdout, 140)
+            payload["detail"] = _failure_detail(state)
         return payload
 
     zone_res = runner([firewall_cmd, "--get-default-zone"], timeout=3)
@@ -1254,12 +1261,12 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
     if result.returncode and privileged and _needs_auth_error(result):
         if not bins.get("pkexec"):
             payload.update(ok=False, needsAuth=True, messageKey="firewall.pkexec_missing",
-                           detail=sanitize_text(result.stderr or result.stdout, 140))
+                           detail=_failure_detail(result))
             return payload
         result = runner(wrap_privileged_argv([bins["pkexec"], *argv], bins, no_new_privs=no_new_privs), timeout=45)
         if result.returncode:
             payload.update(ok=False, needsAuth=True, messageKey=_classify_privileged_failure(result),
-                           detail=sanitize_text(result.stderr or result.stdout, 140))
+                           detail=_failure_detail(result))
             return payload
 
     payload["needsAuth"] = result.returncode != 0 and _needs_auth_error(result)
@@ -1281,15 +1288,14 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
                 default_zone = next(iter(default_sections))
                 sections.update(default_sections)
         elif not sections:
-            payload["detail"] = sanitize_text(default_result.stderr or default_result.stdout
-                                             or result.stderr or result.stdout, 140)
+            payload["detail"] = _failure_detail(default_result) or _failure_detail(result)
             payload["needsAuth"] = _needs_auth_error(result) or _needs_auth_error(default_result)
             if not payload["needsAuth"]:
                 payload.update(ok=False, messageKey="firewall.read_failed")
             return payload
     if not sections:
         payload.update(ok=False, messageKey="firewall.read_failed",
-                       detail=sanitize_text(result.stderr or result.stdout, 140))
+                       detail=_failure_detail(result))
         return payload
 
     payload["zone"] = default_zone
@@ -1383,7 +1389,8 @@ def read_status(
         cmd = argv_privileged_status("ufw", binaries=bins)
         status_res = runner(wrap_privileged_argv(cmd, bins, no_new_privs=no_new_privs), timeout=60)
         if status_res.returncode != 0:
-            payload.update(ok=False, needsAuth=True, messageKey=_classify_privileged_failure(status_res))
+            payload.update(ok=False, needsAuth=True, messageKey=_classify_privileged_failure(status_res),
+                           detail=_failure_detail(status_res))
             return payload
     else:
         status_res = runner([ufw, "status", "verbose"], timeout=8)
@@ -1464,7 +1471,7 @@ def _perform_firewalld_runtime(action, args, client, read, permanent_write=None)
             result = permanent_write(zone, target)
             if result.returncode:
                 permanent_error = _classify_privileged_failure(result)
-                detail = sanitize_text(result.stderr or result.stdout, 140)
+                detail = _failure_detail(result)
         except FirewallError as error:
             permanent_error = str(error)
         if permanent_error:
@@ -1553,7 +1560,7 @@ def _perform_firewalld_interface(args, client, read, permanent_write):
             result = permanent_write(zone, interface)
             if result.returncode:
                 permanent_error = _classify_privileged_failure(result)
-                detail = sanitize_text(result.stderr or result.stdout, 140)
+                detail = _failure_detail(result)
         except FirewallError as error:
             permanent_error = str(error)
         if permanent_error:
@@ -1824,7 +1831,7 @@ def perform_action(
     if result.returncode != 0:
         state["ok"] = False
         state["messageKey"] = _classify_privileged_failure(result)
-        state["detail"] = sanitize_text(result.stderr or result.stdout, 140)
+        state["detail"] = _failure_detail(result)
         return state
 
     if action == "set-enabled" and not state.get("active"):

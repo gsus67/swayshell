@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Cortafuegos: la terminal comprueba sus argumentos y muestra el error (#295).** El
+  reintento en terminal rechaza, antes de ejecutar nada, un idioma, una acción o un número de
+  argumentos no válidos y lo dice. Cuando un cambio o **Recargar** fallan, además del
+  mensaje enseña la salida del comando que falló, y ya no termina en silencio si no pudo
+  leer las reglas.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con
