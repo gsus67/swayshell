@@ -9,8 +9,6 @@ Item {
     id: service
     required property var settings
     property bool batteryMode: true
-    // Writes are paused after a refused one. A Timer counts elapsed time, so a clock set back cannot stretch the wait.
-    readonly property bool writeBlocked: writeWait.running
     property int writeRetry: 30000
     property string directory: batteryMode ? "/sys/class/power_supply" : "/sys/class/backlight"
     property string messageKey: ""
@@ -85,6 +83,7 @@ Item {
             }
         }
     }
+    // Writes are paused after a refused one. A Timer counts elapsed time, so a clock set back cannot stretch the wait.
     Timer { id: writeWait }
     FolderListModel {
         id: folders

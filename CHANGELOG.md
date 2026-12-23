@@ -12,11 +12,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Las esperas ya no se alargan si el reloj retrocede (#268).** Los reintentos de Bluetooth,
   luz nocturna, perfiles de energía y brillo y la protección de 400 ms contra el doble clic
   al confirmar apagar, reiniciar y demás acciones de energía ya no comparan horas del
-  sistema: los miden temporizadores y cronómetros monótonos, así que atrasar el reloj, poco
-  o mucho, no los alarga. Ninguno avanza con el equipo suspendido: al reanudar queda por
-  cumplir lo que faltaba de la espera. La
-  confirmación de energía, además, no ejecuta nada si según el reloj ya pasaron sus
-  5 segundos.
+  sistema: los miden temporizadores monótonos, así que atrasar el reloj, poco o mucho, no
+  los alarga. Ninguno avanza con el equipo suspendido: al reanudar queda por cumplir lo que
+  faltaba de la espera. La confirmación de energía, además, no ejecuta nada si según el
+  reloj ya pasaron sus 5 segundos.
 - **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al
   hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
   conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese

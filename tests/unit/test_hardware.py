@@ -316,7 +316,7 @@ ShellRoot {
         interval: 300; running: true
         onTriggered: {
             brightness.adjust(-1);
-            console.log("WRITE_ERROR " + (brightness.message !== "" && brightness.writeBlocked));
+            console.log("WRITE_ERROR " + (brightness.message !== "" && brightness.writeRetry === 60000));
             brightness.adjust(-1);
             console.log("RETRY_MESSAGE " + (brightness.message !== ""));
             brightness.endWriteWait();
@@ -361,18 +361,18 @@ ShellRoot {
         interval: 300; running: true
         onTriggered: {
             brightness.adjust(-1);
-            console.log("FIRST " + JSON.stringify([brightness.messageKey, brightness.writeBlocked, brightness.writeRetry]));
+            console.log("FIRST " + JSON.stringify([brightness.messageKey, brightness.writeRetry]));
             brightness.adjust(-1);
-            console.log("SECOND " + JSON.stringify([brightness.messageKey, brightness.writeBlocked, brightness.writable]));
+            console.log("SECOND " + JSON.stringify([brightness.messageKey, brightness.writable]));
             Qt.quit();
         }
     }
 }
 ''', prepare)
         first = next(line.split("FIRST ", 1)[1] for line in output.splitlines() if "FIRST " in line)
-        self.assertEqual(json.loads(first), ["brightness.missing", False, 30000])
+        self.assertEqual(json.loads(first), ["brightness.missing", 30000])
         second = next(line.split("SECOND ", 1)[1] for line in output.splitlines() if "SECOND " in line)
-        self.assertEqual(json.loads(second), ["brightness.missing", False, False])
+        self.assertEqual(json.loads(second), ["brightness.missing", False])
         self.assertEqual(output.count("ARGS "), 1)
         for language in ("es", "en"):
             texts = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
