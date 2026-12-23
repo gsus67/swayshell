@@ -71,6 +71,19 @@ Para una regresión concreta, por ejemplo la política de CI:
 python3 -m unittest tests.unit.test_ci_workflows
 ```
 
+En CI la suite se reparte en 3 shards (`unit-shard` en `.github/workflows/unit.yml`) para que
+tarde un tercio: `tests/ci_shards.py` descubre los módulos `tests/unit/test*.py` y cada uno corre
+en exactamente un shard, así que un módulo nuevo entra solo. Para ver o ejecutar lo que corre un
+shard:
+
+```sh
+python3 -m unittest $(python3 -B tests/ci_shards.py 1 3)
+```
+
+El check obligatorio de la integración es `unit`, el resumen de los tres shards. Si añades un
+módulo muy lento (decenas de segundos), apunta su duración en `WEIGHTS` de `tests/ci_shards.py`
+para mantener los shards equilibrados.
+
 Revisa las omisiones: ciertas pruebas de interfaz necesitan ejecutables que
 pueden faltar en el equipo. Un test omitido no valida ese comportamiento.
 Los dobles de procesos verifican decisiones locales, sin probar la instalación

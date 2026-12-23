@@ -12,7 +12,11 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 
 # Verificaciones de seguridad y trabajos obligatorios adicionales.
 FAST = {"security.yml": ["gitleaks", "ruff-s", "shellcheck", "forbidden-words"]}
-SLOW = {"codeql.yml": "analyze", "osv.yml": "osv-scan", "unit.yml": "unit"}
+SLOW = {"codeql.yml": ["analyze"], "osv.yml": ["osv-scan"], "unit.yml": ["unit-shard", "unit"]}
+
+# Único `if:` de nivel job que se admite: el resumen `unit` debe correr aunque falle un shard (un check omitido
+# no bloquea la integración). Ninguna condición depende de etiquetas.
+ALWAYS = {("unit.yml", "unit"): ["if: ${{ always() }}"]}
 
 RELEASE = {"release.yml": ["release"]}
 
@@ -45,8 +49,7 @@ class CiPolicyTest(unittest.TestCase):
         for path in sorted(WORKFLOWS.glob("*.yml")):
             self.assertIn(path.name, {**FAST, **SLOW, **RELEASE}, f"{path.name} sin clasificar")
             listed = set(FAST.get(path.name, RELEASE.get(path.name, ())))
-            if path.name in SLOW:
-                listed.add(SLOW[path.name])
+            listed.update(SLOW.get(path.name, ()))
             self.assertEqual(set(jobs(path.read_text(encoding="utf-8"))), listed, path.name)
 
     def test_release_is_tag_only_and_actions_are_pinned(self):
@@ -102,7 +105,10 @@ class CiPolicyTest(unittest.TestCase):
         commands = [line.strip() for line in text.replace("\\\n", " ").splitlines()]
         runs = [line for line in commands if "python3 -m unittest" in line]
         self.assertEqual(len(runs), 1)
-        self.assertRegex(runs[0], r"^runuser -u runner-test -- env .*\bHOME=/home/runner-test +python3 -m unittest$")
+        self.assertRegex(
+            runs[0],
+            r'^runuser -u runner-test -- env .*\bHOME=/home/runner-test +python3 -m unittest "\$\{modules\[@\]\}"$',
+        )
         self.assertLess(text.index("useradd -m runner-test"), text.index("runuser -u runner-test"))
 
     def test_unit_does_not_configure_what_the_test_profile_replaces(self):
@@ -120,13 +126,53 @@ class CiPolicyTest(unittest.TestCase):
         run, = [line for line in commands if "python3 -m unittest" in line]
         self.assertIn('QT_LOGGING_RULES="$QT_LOGGING_RULES"', run)
 
-    def test_unit_job_has_bounded_timeout(self):
+    def test_unit_jobs_have_bounded_timeout(self):
         # Sin límite propio un panel colgado retiene el runner hasta el tope de GitHub (6 h).
+        blocks = jobs((WORKFLOWS / "unit.yml").read_text(encoding="utf-8"))
+        for job in ("unit-shard", "unit"):
+            declared = re.findall(r"(?m)^    timeout-minutes: (\d+)\s*$", blocks[job])
+            self.assertEqual(len(declared), 1, f"{job} debe declarar timeout-minutes a nivel de job")
+            self.assertGreater(int(declared[0]), 0, job)
+            self.assertLessEqual(int(declared[0]), 60, job)
+
+    def test_unit_is_split_in_three_shards_that_cannot_diverge_from_the_split(self):
+        # El reparto (tests/ci_shards.py) recibe el número de shard y el tamaño de la matriz: el workflow no
+        # repite el total en ningún otro sitio, y el nombre del job (que da el del check) lo muestra.
+        block = jobs((WORKFLOWS / "unit.yml").read_text(encoding="utf-8"))["unit-shard"]
+        self.assertRegex(block, r"(?m)^    strategy:\n(?:      .*\n)*?      matrix:\n        shard: \[1, 2, 3\]\n")
+        self.assertRegex(block, r"(?m)^      fail-fast: false$")
+        self.assertRegex(block, r"(?m)^          SHARD: \$\{\{ matrix\.shard \}\}$")
+        self.assertRegex(block, r"(?m)^          TOTAL: \$\{\{ strategy\.job-total \}\}$")
+        self.assertRegex(block, r"(?m)^    name: unit-shard \(\$\{\{ matrix\.shard \}\}/\$\{\{ strategy\.job-total \}\}\)$")
+        self.assertRegex(block, r'(?m)^          selection=\$\(python3 -B tests/ci_shards\.py "\$SHARD" "\$TOTAL"\)$')
+
+    def test_unit_shard_fails_when_it_receives_no_module(self):
+        # Un shard sin módulos ejecutaría cero pruebas y saldría en verde: el paso debe fallar antes.
+        block = jobs((WORKFLOWS / "unit.yml").read_text(encoding="utf-8"))["unit-shard"]
+        self.assertIn("set -euo pipefail", block)
+        self.assertIn("mapfile -t modules <<< \"$selection\"", block)
+        self.assertIn("[[ ${#modules[@]} -gt 0 && -n ${modules[0]} ]]", block)
+        self.assertLess(block.index("[[ ${#modules[@]} -gt 0"), block.index("runuser -u runner-test"))
+        # Ninguna lista fija de módulos ni filtro alternativo: lo que corre es lo que reparte el script.
+        self.assertNotIn("tests.unit.test_", block)
+        self.assertNotIn("discover", block)
+
+    def test_unit_summary_job_keeps_the_check_name_and_requires_every_shard(self):
+        # La protección de rama espera un check llamado `unit`: lo da este resumen, que falla si un shard no
+        # termina en success (también cancelado u omitido).
         block = jobs((WORKFLOWS / "unit.yml").read_text(encoding="utf-8"))["unit"]
-        declared = re.findall(r"(?m)^    timeout-minutes: (\d+)\s*$", block)
-        self.assertEqual(len(declared), 1, "unit debe declarar timeout-minutes a nivel de job")
-        self.assertGreater(int(declared[0]), 0)
-        self.assertLessEqual(int(declared[0]), 60)
+        self.assertRegex(block, r"(?m)^    needs: \[unit-shard\]$")
+        self.assertEqual(job_level_ifs(block), ALWAYS[("unit.yml", "unit")])
+        self.assertRegex(block, r"(?m)^          SHARDS_RESULT: \$\{\{ needs\.unit-shard\.result \}\}$")
+        self.assertIn("[[ $SHARDS_RESULT == success ]]", block)
+        self.assertNotIn("container:", block)
+
+    def test_unit_actions_are_pinned_by_sha(self):
+        text = (WORKFLOWS / "unit.yml").read_text(encoding="utf-8")
+        actions = re.findall(r"uses:\s*(\S+)", text)
+        self.assertTrue(actions)
+        for action in actions:
+            self.assertRegex(action, r"@[a-f0-9]{40}$")
 
     def test_pull_request_types_react_to_labels(self):
         for name in list(FAST) + list(SLOW):
@@ -134,10 +180,11 @@ class CiPolicyTest(unittest.TestCase):
             self.assertIn(PULL_REQUEST_TYPES, text, name)
 
     def test_required_jobs_run_on_patch_pull_requests(self):
-        for name, job in SLOW.items():
+        for name, names in SLOW.items():
             text = (WORKFLOWS / name).read_text(encoding="utf-8")
             self.assertNotIn("labels.*.name", text, name)
-            self.assertEqual(job_level_ifs(jobs(text)[job]), [], f"{name}:{job}")
+            for job in names:
+                self.assertEqual(job_level_ifs(jobs(text)[job]), ALWAYS.get((name, job), []), f"{name}:{job}")
 
     def test_ruff_version_is_pinned(self):
         block = jobs((WORKFLOWS / "security.yml").read_text(encoding="utf-8"))["ruff-s"]
