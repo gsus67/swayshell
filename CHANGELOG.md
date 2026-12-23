@@ -33,6 +33,19 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   habla de perfiles ni de Wi-Fi. Si un punto de acceso no se puede activar y el borrado de
   su perfil agota el tiempo límite o el tamaño, se conserva el aviso del primer fallo.
 
+- **Cortafuegos: la lectura de reglas ya no pierde entradas (refs #286, #287).** La lectura de
+  firewalld por D-Bus usa las claves reales del diccionario de zona, así que vuelven a verse los
+  bloqueos ICMP, los puertos de origen, los reenvíos, la inversión ICMP y las reglas avanzadas;
+  si falta una clave que firewalld envía siempre, la respuesta se rechaza y se lee con
+  `firewall-cmd`. Lo que no se reconoce (servicios, puertos, claves de D-Bus y líneas de
+  `firewall-cmd` o de UFW) ya no se descarta: aparece en solo lectura y la lista se señala como
+  incompleta. Se muestran las prioridades de entrada y salida de una zona cuando no valen 0. Un
+  texto de más de 2048 caracteres se marca como «Recortada» en vez de cortarse sin avisar. El
+  contador incluye los servicios, puertos y entradas no reconocidas que solo están guardados, y
+  el listado de la terminal los muestra. Una línea suelta de `firewall-cmd` ya no se toma por una
+  zona ni oculta las reglas que la siguen; un estado o una política de UFW desconocidos se
+  muestran; las entradas largas se comparan enteras, y el listado de la terminal incluye el
+  comentario de UFW sin caracteres invisibles. Falta comprobar en Fedora la lectura por D-Bus.
 - **La guía del menú de inicio describe lo que muestra «Actualizar swayshell» (#261).**
   Antes de confirmar se ven el canal, el `git fetch` de la consulta previa (se ejecuta hacia
   una copia temporal) y, si hay una actualización aplicable, los asuntos de los cambios,
