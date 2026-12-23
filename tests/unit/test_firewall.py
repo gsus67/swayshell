@@ -945,7 +945,7 @@ class FirewallBootStateTests(unittest.TestCase):
 
     def test_a_line_that_would_abort_ufw_init_is_never_enabled(self):
         for line in ("ENABLED = no", "\r", "\f", "\v", "\u00a0", "UID=5", "EUID=5", "PPID=5",
-                     "BASHOPTS=x", "SHELLOPTS=x", "BASH_VERSINFO=x", "PATH=/nonexistent", "IFS=a",
+                     "BASHOPTS=x", "SHELLOPTS=x", "BASH_VERSINFO=x", "PATH=/nonexistent", "IFS=a", "DATA_DIR=/x",
                      "false", "X=a b", "ENABLED=yes # x", "ENABLED=yes#x", "  ENABLED=yes",
                      "ENABLED=yes ", "export ENABLED=yes", 'X="a', "X=$Y", 'X="$(false)"', "X=a\\",
                      'ENABLED=ye"s"', "X=~", "\u00d1=1", "X=\u00f1"):
@@ -1002,6 +1002,42 @@ class FirewallBootStateTests(unittest.TestCase):
                 self.assertIs(self.status("ufw", "enabled\n", ufw_conf=conf, ufw_default=default)["bootConfFixable"],
                               expected)
         self.assertIs(self.status("firewalld", "enabled\n", ufw_conf="ENABLED=no\n")["bootConfFixable"], False)
+
+    def test_ufw_strips_both_kinds_of_quote_around_the_value_it_reads(self):
+        # ufw takes the value of a line NAME=value or NAME="value" and strips " and ' from its
+        # ends: ENABLED=yes' and ENABLED="yes' are yes for ufw, though not for the strict reading.
+        stock = STOCK_UFW_DEFAULT
+        cases = (("ENABLED=yes'\n", stock, True), ("ENABLED=\"yes'\n", stock, True),
+                 ("ENABLED=yes\"\n", stock, True), ("ENABLED=no'\n", stock, False),
+                 ("ENABLED=\"no'\n", stock, False), ("ENABLED=Yes'\n", stock, True),
+                 ("ENABLED=no\n", stock + "ENABLED=yes'\n", False), ("ENABLED=yes'\n", stock + "ENABLED=no\n", True),
+                 ("ENABLED=yes'\nENABLED=no'\n", stock, False))
+        for conf, default, active in cases:
+            with self.subTest(conf=conf, default=default):
+                self.assert_ufw_state(conf, default, None, active=active)
+                self.assertIs(fw.ufw_enable_rewrites(conf, default), not active)
+        self.assertEqual(self.select_backend("ENABLED=yes'\n", stock), "ufw")
+        self.assertEqual(self.select_backend("ENABLED=\"yes'\n", stock), "ufw")
+        self.assertEqual(self.select_backend("ENABLED=no'\n", stock), "firewalld")
+
+    def test_ufw_ends_a_line_at_a_lone_cr_and_at_nothing_else_beyond_lf_and_crlf(self):
+        # ufw opens the files as text with universal newlines: LF, CRLF and a lone CR end a line.
+        # Form feed, vertical tab, NEL and the Unicode separators do not.
+        stock = STOCK_UFW_DEFAULT
+        cases = (("ENABLED=no\rENABLED=yes\n", stock, True), ("ENABLED=yes\rENABLED=no\n", stock, False),
+                 ("ENABLED=no\r\nENABLED=yes\r\n", stock, True), ("ENABLED=yes\r\nENABLED=no\r\n", stock, False),
+                 ("LOGLEVEL=low\n", stock + "ENABLED=no\rENABLED=yes\n", True),
+                 ("ENABLED=no\n", stock + "ENABLED=yes\rLOGLEVEL=low\n", False),
+                 ("ENABLED=yes\n", stock + "ENABLED=no\r", True), ("ENABLED=yes\n", "ENABLED=no\rENABLED=yes\r", True),
+                 ("ENABLED=no\fENABLED=yes\n", stock, False), ("ENABLED=no\vENABLED=yes\n", stock, False),
+                 ("ENABLED=no\x85ENABLED=yes\n", stock, False), ("ENABLED=no\u2028ENABLED=yes\n", stock, False),
+                 ("ENABLED=no\x1cENABLED=yes\n", stock, False))
+        for conf, default, active in cases:
+            with self.subTest(conf=conf, default=default):
+                self.assert_ufw_state(conf, default, None, active=active)
+        self.assertEqual(self.select_backend("ENABLED=no\rENABLED=yes\n", stock), "ufw")
+        self.assertEqual(self.select_backend("ENABLED=yes\rENABLED=no\n", stock), "firewalld")
+        self.assertEqual(self.select_backend("ENABLED=no\fENABLED=yes\n", stock), "firewalld")
 
     def select_backend(self, conf_text, default_text):
         def run(argv, timeout=15):

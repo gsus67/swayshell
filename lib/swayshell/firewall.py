@@ -791,7 +791,7 @@ UFW_ASSIGNMENT_RE = re.compile(
     r"([A-Za-z_][A-Za-z0-9_]*)="
     r"(?:([" + UFW_BARE_CHARS + r"]*)|'([ " + UFW_BARE_CHARS + r"]*)'|\"([ " + UFW_BARE_CHARS + r"]*)\")")
 # Names the shell refuses to assign, or that break the commands run afterwards.
-UFW_SHELL_NAMES = frozenset({"BASHOPTS", "BASH_VERSINFO", "EUID", "IFS", "PATH", "PPID", "SHELLOPTS", "UID"})
+UFW_SHELL_NAMES = frozenset({"BASHOPTS", "BASH_VERSINFO", "DATA_DIR", "EUID", "IFS", "PATH", "PPID", "SHELLOPTS", "UID"})
 
 
 def _ufw_assignments(text):
@@ -826,19 +826,22 @@ def ufw_files_enabled(ufw_conf_text, default_ufw_text):
 
 # ufw reads ENABLED on its own, apart from the shell: the lines of /etc/default/ufw and then of
 # ufw.conf that start NAME=value or NAME="value" (a value in single quotes is not one), the
-# name and the value in lower case, the last one winning. It writes ENABLED=yes unless that says yes.
+# name and the value in lower case with double and single quotes stripped from both ends, the
+# last one winning. It reads the files as text with universal newlines: a lone CR ends a line
+# as well as LF and CRLF. It writes ENABLED=yes unless that says yes.
 UFW_OWN_LINE_RE = re.compile(r'\w+="?\w+"?')
+UFW_OWN_BREAK_RE = re.compile(r"\r\n|\r|\n")
 
 
 def ufw_reads_enabled(ufw_conf_text, default_ufw_text):
     """Whether ufw itself reads ENABLED as yes in these two files (what "ufw status" goes by)."""
     enabled = ""
     for text in (default_ufw_text, ufw_conf_text):
-        for line in (text or "").split("\n"):
+        for line in UFW_OWN_BREAK_RE.split(text or ""):
             if UFW_OWN_LINE_RE.match(line):
                 name, value = line.strip().split("=")[:2]
                 if name.lower() == "enabled":
-                    enabled = value.lower().strip('"')
+                    enabled = value.lower().strip("\"'")
     return enabled == "yes"
 
 

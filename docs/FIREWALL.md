@@ -95,7 +95,8 @@ expansiones. Cualquier otra cosa deja el resultado sin determinar: un comentario
 tras el valor, `ENABLED = yes`, `export`, `unset`, `;`, `$`, `\`, bloques como
 `if`, el retorno de carro de un archivo CRLF, un byte nulo, un espacio duro, un
 salto de página o asignar un nombre que la shell protege o necesita (`UID`,
-`PATH`, `IFS` y similares).
+`PATH`, `IFS`, `DATA_DIR`, de donde `ufw-init-functions` carga
+`ufw.conf`, y similares).
 
 Si ambos se entienden y no queda `ENABLED=yes` (también con `ufw.conf` vacío),
 `bootConfOff` es verdadero, sea cual sea el estado de la unidad, y con la unidad
@@ -109,8 +110,13 @@ está encendido ahora) y la elección del motor no dependen de esa lectura
 estricta. Si los dos archivos se entienden, `active` es lo que carga `ufw-init`.
 Si no, es lo que lee UFW por su cuenta: de `/etc/default/ufw` y después de
 `/etc/ufw/ufw.conf`, las líneas que empiezan por `NOMBRE=valor` o
-`NOMBRE="valor"` (no con comillas simples), con el nombre y el valor en
-minúsculas, y manda la última. Con `ufw.conf` ilegible, `active` es falso.
+`NOMBRE="valor"` (no con comillas simples al principio del valor), con el nombre
+y el valor en minúsculas y las comillas, dobles y simples, quitadas de los dos
+extremos del valor (`ENABLED=yes'` y `ENABLED="yes'` valen `yes`), y manda la
+última. UFW lee los archivos como texto con saltos de línea universales: acaban
+una línea el salto de línea, CRLF y un retorno de carro suelto (`ENABLED=no`
+seguido de un CR y de `ENABLED=yes` son dos líneas, y vale `yes`); el salto de
+página, el tabulador vertical y los separadores Unicode no la acaban. Con `ufw.conf` ilegible, `active` es falso.
 
 La tarjeta de estado muestra el resultado; salvo con `enabled`, la tarjeta y la
 salida de la terminal advierten de que el cortafuegos puede quedar apagado tras
