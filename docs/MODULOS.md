@@ -880,8 +880,7 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   consulta `CanHibernate` al arrancar: solo al abrir el panel de energía o el
   menú de Inicio, salvo en Primeros pasos, donde espera a que pases de sección,
   busques o elijas una fila que lo requiera (véase
-  [Energía](STARTMENU.md#energía)); hasta entonces el desplegable sigue sin
-  mostrar Suspender ni Hibernar. Solicita `Hibernate` a logind mediante
+  [Energía](STARTMENU.md#energía)). Solicita `Hibernate` a logind mediante
   `/usr/bin/busctl`. Salvo Bloquear, cada acción exige pulsar Confirmar entre
   400 ms y 5 segundos después de elegirla. Cancelar recibe el foco inicial.
   Cancelar o cerrar el panel elimina la confirmación.
