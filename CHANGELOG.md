@@ -9,6 +9,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Las pruebas de discos no dependen de la ruta temporal (#277).** Dan el mismo resultado
+  aunque `TMPDIR` lleve puntos o espacios o pase por un enlace simbólico. No cambia el
+  programa.
 - **«Ejecutar con Proton» ya no instala una copia sin uso del lanzador (#266).** El registro
   copiaba `run-exe.sh` como `swayshell-run-exe.sh`: desde v0.1.0-beta.1 hasta v0.1.26,
   siempre en `~/.local/share/swayshell/`, desde donde la ejecutaba el `.desktop`; desde
