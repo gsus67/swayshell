@@ -14,13 +14,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   como «Desconocido», sin acción, y el pie avisa del fallo; las que no tienen acceso directo que
   comprobar (como las herramientas de IA de terminal) conservan su estado, y la máquina Windows
   cuyo acceso directo la comprobación no encontró en su sitio (porque aún no se creó o porque se
-  retiró) tampoco queda «Desconocida». Inicio vuelve a
-  leer la lista cada vez que se abre: un fallo se mantiene hasta que una lectura termina bien.
-  Mientras ninguna lo haya hecho, cada apertura deja esas filas inactivas y el pie dice
-  «Cargando aplicaciones…» al seleccionarlas, hasta que responde o vence su plazo de 5 s.
-  Tampoco se ofrece instalar esas aplicaciones antes de la primera respuesta (las
-  herramientas de IA de terminal sí ofrecen Instalar). Además, un refresco pedido mientras
-  otro estaba en curso ya no se pierde si vence el plazo, así que el cambio se vuelve a leer.
+  retiró) tampoco queda «Desconocida». Inicio vuelve a leer la lista cada vez que se abre: un fallo
+  se mantiene hasta que una lectura termina bien. Mientras ninguna lo haya hecho, cada apertura
+  deja esas filas inactivas y el pie dice «Cargando aplicaciones…» al seleccionarlas, hasta que
+  responde o vence su plazo de 5 s. Tampoco se ofrece instalar esas aplicaciones antes de la primera
+  respuesta (las herramientas de IA de terminal sí ofrecen Instalar). Además, un refresco pedido
+  mientras otro estaba en curso ya no se pierde si vence el plazo, así que el cambio se vuelve a
+  leer.
 - **Las filas de catálogo esperan a la comprobación del sistema (#313).**
   Las filas de catálogo de las páginas (Instalar, Mensajería, Juegos, IA…) quedan inactivas
   mientras el sistema comprueba lo instalado, y el pie dice «Comprobando herramientas del
