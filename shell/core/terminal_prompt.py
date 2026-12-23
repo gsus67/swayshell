@@ -41,7 +41,9 @@ from swayshell.i18n import t, using_language  # noqa: E402
 DNF_INSTALL = ("/usr/bin/dnf", "install")
 
 # SelinuxPackageTerminal.qml reads all three. CANCELLED: the user said no at the prompt or at the
-# password, or closed the window there: nothing ran. INTERRUPTED: stopped after a command had
+# password, or closed the window there, or a stop arrived as the first sudo was being started (even
+# if its launch failed, or the terminal was already hung up before the first command): nothing
+# ran. INTERRUPTED: stopped after a command had
 # started, so part of the work may be done. KILLED: not an exit of this program but what foot
 # answers when it had to kill it, still waiting 60 s after its window was closed.
 CANCELLED = 125
@@ -182,9 +184,9 @@ def run_confirmed(commands, received):
     `received`. A signal noted before the check ahead of a command keeps it from starting, and so
     does a hung up terminal, also before the first command (after a `sudo -v` that ended well
     with the window closed; as in `stopped`, noted as SIGHUP: the signal of the closed window may
-    not have arrived yet). One that lands between that check and
-    the start of sudo may not: sudo can start and, if the last command ends well, this returns 0. A
-    last command that ends well is done, whatever arrived meanwhile."""
+    not have arrived yet). One that lands between that check and the start of sudo may not: sudo
+    can start and, if the last command ends well, this returns 0. A last command that ends well is
+    done, whatever arrived meanwhile."""
     for position, command in enumerate(commands):
         if not received and window_gone():
             received.add(signal.SIGHUP)

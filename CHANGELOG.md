@@ -9,8 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **La terminal de instalación distingue siempre «cancelado» de «interrumpido» al cerrar la
-  ventana (#310).** Al cerrar la ventana la señal de cierre competía con el fin de `sudo`, y la
+- **La terminal de instalación distingue «cancelado» de «interrumpido» al cerrar la ventana,
+  aunque la señal de cierre llegue tarde o a la vez que el fin de `sudo` (#310).** Al cerrar la ventana la señal de cierre competía con el fin de `sudo`, y la
   prueba `test_terminal_prompt_closed_window_says_whether_anything_ran` fallaba de forma
   intermitente. Ahora: (1) si `sudo` termina con error antes de que llegue la señal, el programa
   comprueba también si la terminal ya se ha colgado y, en ese caso, cuenta el cierre como la señal

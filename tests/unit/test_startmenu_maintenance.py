@@ -2563,6 +2563,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
 
                     with (
                         patch("sys.argv", [helper, "en", suggestion]),
+                        patch("sys.path", list(sys.path)),  # the program inserts its own path: do not accumulate
                         patch("os.geteuid", return_value=1000),
                         patch("os.path.samefile", return_value=True),
                         patch("sys.stdin.isatty", return_value=True),
@@ -2711,7 +2712,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 # the program, so that no hang up can reach whatever gets the pid it leaves.
                 gate, release = os.pipe()
                 popen(["/bin/sh", "-c",
-                       'echo $$ > "$2.pid"; read -r go; '
+                       'echo $$ > "$2.pid"; read -r _;'
                        'while [ ! -e "$2.stop" ] && kill -HUP "$1" 2>/dev/null; '
                        'do [ -e "$2" ] || : > "$2"; done',
                        "sh", str(os.getpid()), sent], stdin=gate, stdout=subprocess.DEVNULL,

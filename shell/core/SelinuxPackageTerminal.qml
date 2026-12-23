@@ -54,7 +54,8 @@ Scope {
         }
         onExited: (exitCode, exitStatus) => {
             // The codes of terminal_prompt.py. 125 (CANCELLED): no at the prompt or at the password, or
-            // the window closed there; nothing ran.
+            // the window closed there, or a stop that arrived as the first sudo was being started
+            // (even if its launch failed); nothing ran.
             if (exitCode === 125 && exitStatus === 0)
                 return;
             // 130 (INTERRUPTED): stopped while the command ran, or between two commands with none
