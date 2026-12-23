@@ -25,6 +25,38 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   320 s, para no matar al auxiliar antes de que pueda pedir la parada de la unidad. Pruebas:
   `tests/unit/test_firewalld_dbus.py`, `tests/unit/test_firewall_deadlines.py` y
   `tests/unit/test_firewall.py`.
+- **Si no se puede leer la lista de aplicaciones, Inicio ya no ofrece instalarlas (#313).**
+  Las aplicaciones que se reconocen por su acceso directo y no constan como instaladas aparecen
+  como «Desconocido», sin acción, y el pie avisa del fallo; las que no tienen acceso directo que
+  comprobar (como las herramientas de IA de terminal) conservan su estado, y la máquina Windows
+  cuyo acceso directo la comprobación no encontró en su sitio (porque aún no se creó o porque se
+  retiró) tampoco queda «Desconocida». Inicio vuelve a leer la lista cada vez que se abre: un fallo
+  se mantiene hasta que una lectura termina bien. Mientras ninguna lo haya hecho, cada apertura
+  deja esas filas inactivas y el pie dice «Cargando aplicaciones…» al seleccionarlas, hasta que
+  responde o vence su plazo de 5 s. Tampoco se ofrece instalar esas aplicaciones antes de la primera
+  respuesta (las herramientas de IA de terminal sí ofrecen Instalar). Además, un refresco pedido
+  mientras otro estaba en curso ya no se pierde si vence el plazo, así que el cambio se vuelve a
+  leer.
+- **Las filas de catálogo esperan a la comprobación del sistema (#313).**
+  Las filas de catálogo de las páginas (Instalar, Mensajería, Juegos, IA…) quedan inactivas
+  mientras el sistema comprueba lo instalado, y el pie dice «Comprobando herramientas del
+  sistema…» al seleccionarlas, como ya hacía la búsqueda. Si hay una acción en marcha, el pie dice
+  «Procesando la configuración…» en vez de «Desconocido» o «Cargando aplicaciones…».
+- **El paso de la máquina Windows de Primeros pasos respeta una lista sin leer (#313).**
+  Solo cuando la lista de aplicaciones no se pudo leer, el paso aparece como «Desconocido». Antes de
+  la consulta de Inicio se ofrece sin estado ni aviso; solo al elegirlo, cuando se consulta,
+  queda como «Desconocido» o «Cargando aplicaciones…» (o «Comprobando herramientas del
+  sistema…» si aún se comprueba el sistema), sin ejecutar nada. Si falta /dev/kvm se muestra
+  ese motivo en vez de «Desconocido» y del aviso de lista no leída.
+- **Pruebas: `test_layout_changes_are_saved_only_after_confirming` ya no falla de forma intermitente (#361).**
+  El caso «closed while saving» (y los demás que cierran el panel con un guardado en marcha) fallaba
+  a veces con `got[len(writes):] == []` en lugar de `[['save']]`. La causa no era un defecto del
+  panel: el CLI falso simulaba un guardado colgado con `time.sleep(5)`. Si la máquina estaba tan
+  cargada que la prueba tardaba más de 5 s en cerrar el panel, el guardado ya había acabado, el panel
+  dejaba de deberlo (`saving` pasa a falso al salir el escritor) y, con razón, no lo relanzaba. Ahora
+  la orden «hang» sigue en marcha hasta que el panel o la prueba la matan o desaparece el directorio del
+  caso, sin plazo fijo, y una prueba nueva con reloj simulado comprueba que no acaba sola. El
+  panel no cambia.
 - **La prueba de la unión con el servicio ocupado ya no falla al azar (#355).** El formulario
   quita el aviso «ocupado» desde un temporizador de cero milisegundos, una vuelta del bucle después
   de que `busy` baje, y la sonda podía juzgar en ese hueco. Ahora espera una vuelta más, también
@@ -172,7 +204,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   de acceso activo para mostrar el QR o copiar la contraseña, el aviso lo dice así y no
   habla de perfiles ni de Wi-Fi. Si un punto de acceso no se puede activar y el borrado de
   su perfil agota el tiempo límite o el tamaño, se conserva el aviso del primer fallo.
-
 - **Discos admite que `/mnt` sea un enlace del sistema (#281).** Si `/mnt` es un enlace de
   root a `/var/mnt`, absoluto o relativo (`var/mnt`), los discos montados ahí ofrecen
   **Reparar iconos y miniaturas**, ya no figuran como partición del sistema (se pueden abrir,
@@ -215,7 +246,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   El paso de la guía para Windows abre la máquina instalada o, si se quitó conservando los
   datos, la vuelve a crear, aunque la lista de la barra aún sea la antigua. Ni ese paso ni la
   fila de Windows del menú ofrecen abrirla hasta que responde la comprobación del sistema. Un
-  archivo ajeno con el nombre de su acceso directo sigue siendo una aplicación más.
+  archivo ajeno con el nombre de su acceso directo sigue siendo una aplicación más: para
+  decidir el paso de la guía, elegirlo lee entonces la lista (la guía no la pedía y el paso
+  quedaba para siempre en «Cargando aplicaciones…») y el paso continúa al terminar.
 - **Una salida muy grande de `sealert` ya no hace perder todos los avisos de SELinux (#300).**
   Si `sealert -l '*'` imprimía más de 1 MiB, la lectura se descartaba entera y la pantalla de
   avisos daba error. Ahora se conservan los avisos que llegaron completos, se descarta solo el

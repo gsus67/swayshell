@@ -106,6 +106,11 @@ const loadingRows = Search.contextual(Search.search(catalogIndex, "root", "claud
 });
 assert.deepEqual(action(loadingRows), [["claude", "ai", "", "Cargando"]]);
 assert.equal(loadingRows[0].displayOnly, true);
+// A row says what it waits for: the label of the context decides, not always the system probe's.
+const waitingRows = Search.contextual(Search.search(catalogIndex, "root", "claude"), {
+    removing: false, isRemoval, state: () => "loading", labels: catalogLabels, loadingLabel: () => "Cargando aplicaciones",
+});
+assert.deepEqual(action(waitingRows), [["claude", "ai", "", "Cargando aplicaciones"]]);
 // Remove section: only removals of what is installed; a CLI without uninstaller gets an informative row.
 assert.deepEqual(action(catalogRows("codex", {"ai:codex": "installed"}, {removing: true})),
     [["codex", "remove-ai", "remove", "Eliminar"]]);
@@ -155,6 +160,27 @@ assert.equal(stateOf({id: "claude", app: "ai:claude"}, {...unread, ai: {claude: 
 assert.equal(stateOf(steam, {listing: true}), "installed");
 assert.equal(stateOf({id: "claude", app: "ai:claude"}, {ai: {claude: "installed"}, launcher: () => null}), "installed");
 assert.equal(stateOf({id: "claude", app: "ai:claude"}, {ai: {claude: ""}, launcher: () => null}), "missing");
+
+// apps.py failed: what has launchers to look for and is listed nowhere is unknown, never missing.
+const failed = {appsFailed: true, launcher: () => null};
+const chatgpt = {id: "chatgpt", app: "ai:chatgpt", launchIds: ["chatgpt.desktop"]};
+for (const entry of [steam, signal, rustdesk, corsair, windowsVm, chatgpt])
+    assert.equal(stateOf(entry, failed), "unknown", entry.app);
+// What another source answers stays as it was: a launcher of a previous list, the removal lists, the AI probe,
+// an entry with no launchers, and the probe that is still running.
+assert.equal(stateOf(steam, {appsFailed: true}), "installed");
+assert.equal(stateOf(steam, {...failed, removals: {gaming: ["steam"]}}), "present");
+assert.equal(stateOf(chatgpt, {...failed, ai: {chatgpt: "installed"}}), "installed");
+assert.equal(stateOf({id: "claude", app: "ai:claude", launchIds: []}, failed), "missing");
+assert.equal(stateOf(steam, {...failed, loading: true}), "loading");
+
+// An unknown app is listed, inert, and says so: neither Open nor Install.
+const unknownRows = Search.contextual([steam].map(entry => ({...entry, page: "install-gaming"})), {
+    removing: false, isRemoval: () => false, state: entry => stateOf(entry, failed),
+    labels: {...catalogLabels, unknown: "Desconocido"},
+});
+assert.deepEqual(unknownRows.map(row => [row.catalogAction, row.displayOnly, row.detail]),
+    [["", true, "Desconocido"]]);
 
 const appPages = {
     root: [{id: "apps", label: "Aplicaciones", submenu: true}, {id: "install", label: "Instalar", submenu: true},
@@ -219,7 +245,7 @@ assert.deepEqual(everything.map(row => [row.id, row.catalogAction, row.detail]),
     ["gimp.desktop", undefined, "Instalada"], ["rustdesk", "open", "Instalada"], ["steam", "open", "Instalada"],
 ]);
 // Nothing that is still unknown or missing slips in.
-for (const state of ["missing", "loading"])
+for (const state of ["missing", "loading", "unknown"])
     assert.deepEqual(Search.allApps([], [steam], {
         removing: false, isRemoval: () => false, state: () => state, labels: catalogLabels,
     }, "es"), [], state);
@@ -264,6 +290,9 @@ assert.ok(panel.includes('maintenance.run("open-ai", id)'));
 assert.ok(panel.includes('app: "ai:" + id'));
 assert.ok(panel.includes("Search.catalogState(entry"));
 assert.ok(panel.includes("catalogRow: catalogRowFor"));
+// Search rows and the page footer name the same wait, from one function.
+assert.ok(panel.includes("loadingLabel: () => I18n.t(loadingReason())"));
+assert.ok(panel.includes('return state !== "loading" ? "" : loadingReason();'));
 assert.ok(panel.includes('"signal.desktop"') && panel.includes('"heroic.desktop"'));
 assert.ok(panel.includes("[maintenanceData.corsair_hub_id]"));
 assert.ok(panel.includes('catalogEntry("tools", appItem(id, "startmenu.rustdesk"'));
@@ -273,7 +302,7 @@ assert.ok(/const launcher = catalogLauncher\(entry\);\s+if \(launcher\) \{\s+app
 assert.ok(panel.includes('"startmenu.ai_remove_manual"'));
 // Games only under Install; Remove lists what has content; switches keep the menu open.
 assert.ok(!panel.includes('item("gaming"') && panel.includes('item("install-gaming"'));
-assert.ok(panel.includes("function installGameRow(") && panel.includes("function hasRemovals("));
+assert.ok(panel.includes("function catalogPageRow(") && panel.includes("function hasRemovals("));
 assert.ok(panel.includes("readonly property bool keepOpenOnSettingsChange: true"));
 assert.ok(panel.includes("readonly property bool keepOpenOnBarChange: false"));
 // Runs the shell's own reload branch: a switch keeps the menu open, a change to the bar itself closes it.
