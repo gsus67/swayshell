@@ -14,9 +14,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   o `.netrc`) o sobre lo que hay dentro de esas carpetas solo admiten `user_home_t`; el
   formulario, las soluciones sugeridas por las alertas y el ayudante rechazan el resto, y la
   alerta dice por qué. La confirmación de una regla dice quién gana acceso y, con
-  `user_home_t` sobre esas rutas, avisa de que puede sustituir etiquetas más específicas y recuerda que las de las claves SSH y
-  GPG ya cuentan como contenido personal al que los servicios llegan con los mismos
-  booleanos. Una regla antigua de ese tipo se puede quitar, pero no se ofrece reponerla.
+  `user_home_t` sobre esas rutas, avisa de que puede sustituir etiquetas más específicas y
+  recuerda que las de las claves SSH y GPG ya cuentan como contenido personal al que los
+  servicios llegan con los mismos booleanos. Una regla antigua de ese tipo se puede quitar,
+  pero no se ofrece reponerla.
 - **Ctrl+C o cerrar la ventana ya no falsean el resultado de la instalación (#312).** En la
   terminal que abren SELinux y el cortafuegos, un Ctrl+C o un cierre de la ventana que el
   programa recibe antes de su comprobación previa a una orden impiden que esa orden empiece.

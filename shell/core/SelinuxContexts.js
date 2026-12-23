@@ -7,6 +7,8 @@
 
 const fileTypes = ["httpd_sys_content_t", "httpd_sys_rw_content_t", "httpd_cache_t", "samba_share_t",
     "public_content_t", "public_content_rw_t", "user_home_t", "container_file_t", "virt_image_t"];
+// The ordinary label of a home; mirrors HOME_FILE_TYPE of the helper (lib/swayshell/selinux.py).
+const homeFileType = "user_home_t";
 const portTypes = ["ssh_port_t", "http_port_t", "dns_port_t", "smtp_port_t", "vnc_port_t", "syncthing_port_t"];
 const protocols = ["tcp", "udp"];
 const roots = [["srv"], ["mnt"], ["media"], ["var", "www"], ["home"]];
@@ -114,7 +116,7 @@ function coversHome(pattern) {
 
 // A service type over one of those: the helper refuses it. user_home_t is the ordinary label of a home.
 function exposesHome(pattern, type) {
-    return type !== "user_home_t" && coversHome(pattern);
+    return type !== homeFileType && coversHome(pattern);
 }
 
 // The sentence that says who gets access with that rule. user_home_t over a whole home or over
@@ -122,7 +124,7 @@ function exposesHome(pattern, type) {
 function accessKey(type, pattern) {
     if (!validFileType(type))
         return "";
-    const overHome = type === "user_home_t" && coversHome(pattern);
+    const overHome = type === homeFileType && coversHome(pattern);
     return "selinux.ctx_access_" + type + (overHome ? "_over_home" : "");
 }
 
