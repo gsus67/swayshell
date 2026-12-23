@@ -574,8 +574,16 @@ class FakeSwayIpcTests(unittest.TestCase):
         finished = threading.Event()
         accept = FakeSwayIpc._accept
 
+        hold = threading.Event()  # nunca se activa: solo acota las esperas
+
         def slow_to_start(sway):
-            time.sleep(0.2)  # como en una máquina cargada: close() llega antes que accept()
+            # Como en una máquina cargada: close() llega antes que accept(). Se espera a que
+            # close() haya empezado (con límite) en lugar de a un tiempo fijo.
+            deadline = time.monotonic() + 10
+            while not sway._closed and time.monotonic() < deadline:
+                hold.wait(0.001)
+            # Sin el join de close() la prueba la comprobaría antes de que acabe esta espera.
+            hold.wait(0.5)
             accept(sway)
             finished.set()
 
