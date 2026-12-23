@@ -879,8 +879,8 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   `CanHibernate` ni la presencia de `/usr/bin/systemctl`, cuenta ambas acciones
   como no disponibles y las oculta, aunque el equipo las permita. El servicio no
   consulta `CanHibernate` al arrancar: solo al abrir el panel de energía, el
-  menú del sistema o el menú de Inicio, salvo en Primeros pasos, donde espera a que pases de sección,
-  busques o elijas una fila que lo requiera (véase
+  menú del sistema o el menú de Inicio, salvo en Primeros pasos, donde espera
+  a que pases de sección, busques o elijas una fila que lo requiera (véase
   [Energía](STARTMENU.md#energía)). Solicita `Hibernate` a logind mediante
   `/usr/bin/busctl`. Salvo Bloquear, cada acción exige pulsar Confirmar entre
   400 ms y 5 segundos después de elegirla. Cancelar recibe el foco inicial.
