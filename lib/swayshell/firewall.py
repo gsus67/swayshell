@@ -241,7 +241,10 @@ def _clean_output(value):
 
 
 def _read_text(value):
-    """A field that was read, and whether it had to be cut; a cut one ends in an ellipsis."""
+    """A field that was read, and whether it had to be cut.
+
+    A field that is too long ends in an ellipsis; one that an unterminated string swallowed is marked without it.
+    """
     cleaned = sanitize_text(value, None)
     # An OSC/DCS/APC string that never ends drops the rest of the field: that is a cut too, and it is marked.
     swallowed = isinstance(value, str) and _swallows_the_rest(value)

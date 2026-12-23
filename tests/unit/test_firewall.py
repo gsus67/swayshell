@@ -1391,7 +1391,8 @@ class FirewallParsingTests(unittest.TestCase):
                 # belong to no zone and could never be the same entry as one of the zone "public").
                 permanent = "public\n  target: default\n  services: ssh\n  new-key: " + value + "\n"
                 fw._read_permanent(payload, {"firewall_cmd": "/usr/bin/firewall-cmd"},
-                                   lambda argv, **_: fw.CommandResult(0, permanent), "/nonexistent")
+                                   lambda argv, permanent=permanent, **_: fw.CommandResult(0, permanent),
+                                   "/nonexistent")
                 unknown = [r for r in payload["rules"] if r.get("unrecognized")]
                 self.assertEqual(len(unknown), 1)
                 self.assertTrue(unknown[0]["permanent"])
