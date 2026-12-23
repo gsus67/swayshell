@@ -17,6 +17,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   rutas heredadas bajo `~/.local/share`) que resuelva fuera de `HOME`, y lo mismo para
   `mimeapps.list`, `sway-mimeapps.list` y `swayshell/exe-handler-opt-out` bajo `XDG_CONFIG_HOME`.
   Los enlaces que apuntan dentro de `HOME` se siguen admitiendo.
+- **Cortafuegos: permitir todo el tráfico entrante o usar la zona `trusted` exige una
+  confirmación reforzada (#289).** Poner en `Permitir` la política por defecto del tráfico
+  entrante de `ufw`, o elegir la zona `trusted` de firewalld como predeterminada o para una
+  interfaz, se confirmaba con la misma pregunta que cualquier otro cambio, aunque dejan
+  todos los puertos y servicios a la escucha abiertos a la red. Ahora la confirmación añade
+  un aviso explícito («PELIGRO…», en español e inglés) y `Confirmar` no actúa hasta marcar
+  «Entiendo el riesgo y quiero continuar»; la marca vale solo para esa acción y se borra al
+  cancelar o confirmar. La casilla se alcanza también con el teclado (`Tab`, `Mayús+Tab` o `↑`
+  desde los botones, y `Espacio` o `Intro`, también el del teclado numérico, la marcan o la
+  desmarcan sin repetirse al mantener la tecla). Los cambios que filtran y el tráfico saliente
+  se confirman como antes.
 - **Cortafuegos: los textos leídos ya no conservan escapes ni caracteres invisibles (#298).**
   `sanitize_text` solo quitaba los caracteres de control, de modo que una secuencia ANSI dejaba
   su resto visible (`[31m`, o el título de una secuencia OSC) y los caracteres bidireccionales,
