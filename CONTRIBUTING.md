@@ -49,14 +49,14 @@ prueba que vacíe el entorno ni las carpetas de mise.
 
 Toda ejecución de las pruebas de Python carga las dos capas, porque cada módulo importa
 `tests.unit.profile_env` antes de importar código del proyecto y
-`tests/unit/test_profile_isolation.py` falla si uno no lo hace: da igual cómo se lance. El comando lleva `-t .` para que `discover` importe los módulos
-como `tests.unit.<módulo>`, con ambos paquetes cargados antes de cualquiera. Para un módulo
-concreto, desde la raíz del repositorio, sirven `python3 -m unittest tests.unit.<módulo>`,
-`python3 -m unittest tests/unit/<módulo>.py` (unittest convierte esa ruta relativa en el nombre con
-puntos) y `python3 tests/unit/<módulo>.py` (el archivo se ejecuta como guion, pero su primera
-importación carga las capas). Un programa que no sea un módulo de pruebas y solo importe `tests`
-obtiene únicamente la primera. Las pruebas no deben apoyarse en este aislamiento para ejecutar un
-`flatpak` real: simulan el programa.
+`tests/unit/test_profile_isolation.py` falla si uno no lo hace: da igual cómo se lance. El comando
+lleva `-t .` para que `discover` importe los módulos como `tests.unit.<módulo>`, con ambos paquetes
+cargados antes de cualquiera. Para un módulo concreto, desde la raíz del repositorio, sirven
+`python3 -m unittest tests.unit.<módulo>`, `python3 -m unittest tests/unit/<módulo>.py` (unittest
+convierte esa ruta relativa en el nombre con puntos) y `python3 tests/unit/<módulo>.py` (el archivo
+se ejecuta como guion, pero su primera importación carga las capas). Un programa que no sea un
+módulo de pruebas y solo importe `tests` obtiene únicamente la primera. Las pruebas no deben
+apoyarse en este aislamiento para ejecutar un `flatpak` real: simulan el programa.
 
 Las pruebas de la lógica de la barra en JavaScript se ejecutan con Node.js:
 
