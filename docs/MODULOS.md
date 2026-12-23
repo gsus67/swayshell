@@ -820,19 +820,30 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   del gestor de usuario con `systemd-run --user --pipe --quiet --collect --wait`,
   enviando la clave por `stdin` terminada en NUL (`\0`) y cerrando `stdin`
   (solo cuentas locales gestionadas por `pam_unix`), con pausa de 2 segundos tras
-  cada intento fallido. Si el shell no está disponible o Sway rechaza
+  cada intento fallido. La presencia de `systemd-run` y `unix_chkpwd` se comprueba
+  en el primer bloqueo, no al arrancar; la única excepción es que el shell arranque
+  con un bloqueo pendiente de recuperar, que bloquea enseguida y las comprueba
+  entonces. El bloqueo nativo espera esa respuesta como máximo 2 segundos. Si falta
+  alguna o no responde a tiempo, el shell no está disponible o Sway rechaza
   `WlSessionLock`, recurre a `swaylock -f` en una unidad transitoria de systemd de
-  usuario y termina correctamente si `swaylock` ya está activo para ese usuario.
+  usuario (necesita `swaylock`, `pgrep`, `systemd-run` y el entorno de sesión) y
+  termina correctamente si `swaylock` ya está activo para ese usuario. Si el motivo
+  era una herramienta ausente o el plazo y ese respaldo falla o no termina en
+  3 segundos, toma el bloqueo nativo (si Sway lo rechaza también y `swaylock`
+  vuelve a fallar, la sesión queda sin bloquear y el shell avisa); sin
+  `systemd-run` o `unix_chkpwd` esa pantalla no puede verificar la contraseña (ver
+  [Diseño](DISENO.md)).
   Fondos y el instalador gestionan el listener de `swayidle` en el bloque de Sway.
   El módulo también ofrece Suspender (`/usr/bin/systemctl suspend`),
   Reiniciar (`/usr/bin/systemctl reboot`) y Apagar (`/usr/bin/systemctl poweroff`). Cerrar sesión usa
   `I3.dispatch("exit")` de Quickshell. La unidad de usuario pasa a Quickshell
   el socket de Sway como `I3SOCK`.
-- Hibernar aparece si `CanHibernate` de logind devuelve `yes`. El servicio
-  consulta al arrancar y al abrir el panel, y solicita `Hibernate` a logind
-  mediante `/usr/bin/busctl`. Salvo Bloquear, cada acción exige pulsar
-  Confirmar entre 400 ms y 5 segundos después de elegirla. Cancelar recibe
-  el foco inicial. Cancelar o cerrar el panel elimina la confirmación.
+- Hibernar aparece si `CanHibernate` de logind devuelve `yes`. El servicio lo
+  consulta solo al abrir el panel o un menú que liste las acciones, nunca al
+  arrancar, y solicita `Hibernate` a logind mediante `/usr/bin/busctl`. Salvo
+  Bloquear, cada acción exige pulsar Confirmar entre 400 ms y 5 segundos
+  después de elegirla. Cancelar recibe el foco inicial. Cancelar o cerrar el
+  panel elimina la confirmación.
 
 Las lecturas sysfs usan `FileView` sin procesos; fuentes inválidas se reintentan
 cada 30 segundos sin avisos repetidos. Los ejecutables se comprueban una sola
@@ -1551,6 +1562,7 @@ señales mediante `qs.core` o `services`.
 - `ConfigurationService.qml` lee la configuración y comparte el borrador de módulos.
 - `ConfigurationWriterService.qml` ejecuta el guardado en una unidad de usuario.
 - `MaintenanceService.qml` consulta las capacidades y abre el terminal con el adaptador de mantenimiento.
+- `WindowsVmState.qml` mira si existe el estado de una instalación de la máquina de Windows.
 - `KeybindingsService.qml` lee los atajos de Sway y guarda las reasignaciones.
 - `SystemInfoService.qml` consulta la información local y abre fastfetch.
 - `WorkspaceService.qml` publica datos de espacios de trabajo y encapsula su activación por IPC.
