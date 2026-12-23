@@ -18,6 +18,23 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   falta. Nuevas pruebas comprueban las rutas fijas y que un programa del mismo nombre en
   `PATH` no las sustituye, y se retira la excepción de `shutil.which` de las reglas del
   proyecto.
+- **Bloqueo: `id -un` ya no se ejecuta al arrancar (#323).** El nombre de usuario solo se
+  necesita para verificar una contraseña, y eso exige antes un bloqueo: ahora lo lanza
+  `lock()` (también el bloqueo de recuperación), antes de las comprobaciones de
+  herramientas, y se relanza en cada `lock()` mientras no haya obtenido el nombre. Mientras
+  esa consulta cuenta como pendiente no se verifica ninguna contraseña, para no recurrir a
+  `$USER` ni `$LOGNAME`, sobre los que prima `id -un`: se avisa («Comprobando el usuario;
+  vuelve a escribir la contraseña») y se descarta lo escrito, sin guardarlo. La consulta
+  tiene plazo (2 s): vencido, deja de contar como pendiente y, si el proceso ya tiene pid,
+  se le envía SIGKILL (si aún no lo tiene, se cancela su arranque), y la verificación
+  recurre a `$USER`/`$LOGNAME` aunque el proceso tarde en morir o no muera (su salida tardía
+  se ignora y, mientras siga vivo, no se relanza). Así un `id -un` colgado (NSS/sssd) no
+  impide verificar la contraseña; que el desbloqueo prospere sigue dependiendo de que
+  respondan las comprobaciones de autenticación. La comprobación de recuperación del bloqueo
+  (`lock-state check`) se mantiene al arrancar a propósito: es de seguridad, y si el shell
+  cayó con la sesión bloqueada debe volver a bloquearla sin esperar a que alguien lo pida.
+  Pruebas del arranque sin `id -un`, de la recuperación al arrancar, de la verificación
+  pendiente con aviso, de `id -un` colgado y de uno que sigue vivo tras el plazo.
 - **Pruebas: los módulos de plazos también usan el perfil aislado (#347).** Los módulos
   `test_firewall_deadlines`, `test_privileged_timeout` y `test_selinux_deadlines` no cargaban
   `tests.unit.profile_env` antes de importar código del proyecto, que es el orden que exige
