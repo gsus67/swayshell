@@ -285,9 +285,12 @@ ejecutarlo y usa los repositorios verificados del sistema. Para registrar
 las aplicaciones predeterminadas usa el idioma configurado en swayshell,
 luego `LANG` y, si ese idioma no está disponible, español.
 
-**mise** es una dependencia. Si falta, la instalación se ofrece en una
-terminal flotante durante la instalación en Sway o al iniciar swayshell por
-primera vez. La terminal muestra los comandos y espera confirmación.
+**mise** es una dependencia. Si falta, el instalador interactivo de terminal la
+ofrece en una terminal flotante cuando hay una sesión de Sway. En los demás
+casos (fuera de Sway, con `--yes` o desde la ventana del instalador) solo avisa:
+instálala desde **Instalar → Desarrollo → mise**. La terminal muestra los
+comandos y espera confirmación. swayshell no la busca ni la propone al
+arrancar.
 
 Las entradas de **Instalar** ofrecen las dependencias que falten. Si hace
 falta preparar Flatpak o Flathub, pulsa **Actualizar** en su ventana para ver
