@@ -138,6 +138,13 @@ class SearchPaletteTests(unittest.TestCase):
         self.run_probe(SCALE_PROBE, "SCALE_OK")
 
     @unittest.skipUnless(QS, "Quickshell requerido")
+    def test_closing_the_menu_with_its_deferred_calls_pending_fails_nothing(self):
+        # searchFocusLater (the theme changes the home style) and defaultsLater are Timer children of the
+        # panel: the panel goes away in the same turn that starts them (issue #267) and nothing may fail.
+        output = self.run_probe(CLOSE_PROBE, "CLOSE_OK ")
+        self.assertGreaterEqual(int(re.search(r"CLOSE_OK (\d+)", output).group(1)), 2)
+
+    @unittest.skipUnless(QS, "Quickshell requerido")
     def test_second_search_toggle_closes_the_palette(self):
         shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
         start = shell.index("function toggleSearch(): void {")
@@ -336,6 +343,83 @@ ShellRoot {
                     "The dividers follow the scale");
                 console.log("SCALE_OK");
                 Qt.quit();
+            } catch (error) {
+                console.error(error.message);
+                Qt.exit(1);
+            }
+        }
+    }
+}
+'''
+
+CLOSE_PROBE = r'''
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/startmenu" as Start
+ShellRoot {
+    id: root
+    property int ticks: 0
+    property int started: 0
+    function check(value, message) { if (!value) throw new Error(message); }
+    // The Timers of the panel that only defer a call: a zero interval that does not repeat.
+    function deferred(item, found) {
+        // A list property is walked by index: its length and its entries are what QML guarantees.
+        const children = item.data;
+        for (let i = 0; i < children.length; i++) {
+            const child = children[i];
+            if (child === null || child === undefined)
+                continue;
+            if (child.interval === 0 && child.repeat === false && typeof child.start === "function")
+                found.push(child);
+            if (child.data !== undefined && child.data !== null && child.data.length !== undefined)
+                deferred(child, found);
+        }
+        return found;
+    }
+    QtObject {
+        id: power
+        property string armedAction: ""
+        property bool busy: false
+        property string message: ""
+        property string lockReason: ""
+        function refreshHibernate() {}
+        function can(action) { return true; }
+        function needsConfirmation(action) { return action !== "lock"; }
+        function arm(action) { armedAction = action; }
+        function cancel() { armedAction = ""; }
+    }
+    Window {
+        visible: true; width: 800; height: 700
+        Loader {
+            id: loader
+            sourceComponent: Start.Panel {
+                settings: ({}); screen: ({width: 800, height: 700}); services: ({power})
+            }
+        }
+    }
+    Timer {
+        running: true; interval: 100; repeat: true
+        onTriggered: {
+            try {
+                root.ticks += 1;
+                if (root.ticks === 1) {
+                    root.check(loader.item !== null, "The menu is loaded");
+                    // The home style changes: searchFocusLater starts. The rest are started by hand.
+                    Theme.themeName = "crystalshell";
+                    const found = root.deferred(loader.item, []);
+                    for (const timer of found)
+                        timer.start();
+                    root.check(found.length >= 2, "Deferred calls are found: " + found.length);
+                    root.check(found.every(timer => timer.running), "Deferred calls are pending");
+                    root.started = found.length;
+                    loader.active = false;
+                } else if (root.ticks === 4) {
+                    root.check(loader.item === null, "The menu is gone");
+                    Theme.themeName = "swayshell";
+                    console.log("CLOSE_OK " + root.started);
+                    Qt.quit();
+                }
             } catch (error) {
                 console.error(error.message);
                 Qt.exit(1);

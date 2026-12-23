@@ -88,12 +88,12 @@ Item {
         model: folders
         // One update for all the changes of a turn. The Repeater owns the Timer, so it outlives
         // the delegates that start it and is dropped with them.
-        property Timer changed: Timer {
+        property Timer updateLater: Timer {
             interval: 0
             onTriggered: service.updateEntries()
         }
-        onItemAdded: changed.start()
-        onItemRemoved: changed.start()
+        onItemAdded: updateLater.start()
+        onItemRemoved: updateLater.start()
         delegate: Item {
             id: entry
             required property string fileName
@@ -112,7 +112,7 @@ Item {
                             : percent === null ? null : ({percent: percent});
                         if (JSON.stringify(row) !== JSON.stringify(next)) row = next;
                     }
-                    onRowChanged: sources.changed.start()
+                    onRowChanged: sources.updateLater.start()
                     function reload(): void {
                         for (let i = 0; i < files.count; i++) files.objectAt(i).reload();
                     }
