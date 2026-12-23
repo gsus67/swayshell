@@ -71,11 +71,15 @@ juegos y herramientas) y muestra una sola fila por aplicación:
 - Mientras el sistema comprueba lo instalado no se ofrece instalar ni abrir. Una
   aplicación con acceso directo ya presente se ofrece abrir sin esperar.
 - Si la lista de aplicaciones no se puede leer (falla o tarda más de cinco
-  segundos), lo que no conste como instalado aparece como **Desconocido**, tanto
-  en su página como en la búsqueda, sin ofrecer instalarlo, y el pie avisa del
-  fallo. Vale también para **Battle.net** y para el paso de la máquina Windows de
-  **Primeros pasos**. El estado se mantiene hasta que una lectura termina bien;
-  Inicio vuelve a leer la lista cada vez que se abre.
+  segundos), las aplicaciones que se reconocen por su acceso directo y no constan
+  como instaladas aparecen como **Desconocido**, tanto en su página como en la
+  búsqueda, sin ofrecer instalarlas, y el pie avisa del fallo. Vale también para
+  **Battle.net** y para el paso de la máquina Windows de **Primeros pasos**. Las
+  entradas sin acceso directo que comprobar (como las herramientas de IA de
+  terminal, que tienen su propia comprobación, o las que no declaran ninguno)
+  conservan su estado y siguen ofreciendo **Instalar**. El estado se mantiene
+  hasta que una lectura termina bien; Inicio vuelve a leer la lista cada vez que
+  se abre.
 
 **Todas las aplicaciones**, la primera fila de **Aplicaciones**, junta las
 aplicaciones instaladas, incluidas las del catálogo que no tienen acceso directo

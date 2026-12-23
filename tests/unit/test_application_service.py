@@ -51,6 +51,7 @@ class CatalogRefreshTests(unittest.TestCase):
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory,
+                   "XDG_STATE_HOME": directory, "XDG_DATA_HOME": directory,
                    "APPS_STATE": directory, "SCENARIO": scenario}
             env.pop("WAYLAND_DISPLAY", None)
             result = run_in_group([QS, "-p", str(root / "shell.qml"), "--no-color"], env=env, timeout=40)
