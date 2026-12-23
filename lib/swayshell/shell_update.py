@@ -215,6 +215,12 @@ def subjects(stdout):
     return lines
 
 
+def print_git_output(result):
+    for line in (result.stdout + result.stderr).splitlines():
+        if text := printable(line):
+            print(text)
+
+
 def incoming_subjects(preview_args, current, latest):
     """Return the incoming commit subjects, or None when Git cannot list them."""
     try:
@@ -225,9 +231,7 @@ def incoming_subjects(preview_args, current, latest):
         return None
     if result.returncode:
         print(t("startmenu.shell_update_log_failed"))
-        for line in (result.stdout + result.stderr).splitlines():
-            if text := printable(line):
-                print(text)
+        print_git_output(result)
         return None
     return subjects(result.stdout)
 
@@ -491,13 +495,19 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
                            accepted=(0, 1), alternates=alternates)
         if ancestry.returncode:
             # Ask the preview: it is never shallow, so no parents are hidden. 128 is Git's status for
-            # any fatal error. The expected one is a walk needing history that neither side has (main
-            # was rewritten); others, such as a damaged object, are reported as a divergence too.
-            if channel == "stable" and not run_git(
-                    git_args(*preview_args, "merge-base", "--is-ancestor", latest, current),
-                    accepted=(0, 1, 128), alternates=repo.common_dir / "objects").returncode:
-                print(t("startmenu.shell_update_ahead_stable"))
-                return 0
+            # any fatal error. The expected one is a walk needing history that only a shallow checkout
+            # lacks (main was rewritten); in a complete checkout it is a real failure (such as a
+            # damaged object), shown as such instead of as a divergence.
+            if channel == "stable":
+                reverse = run_git(git_args(*preview_args, "merge-base", "--is-ancestor", latest, current),
+                                  accepted=(0, 1, 128), alternates=repo.common_dir / "objects")
+                if reverse.returncode == 128 and run_git(
+                        git_args(*repo.args, "rev-parse", "--is-shallow-repository")).stdout.strip() != "true":
+                    print_git_output(reverse)
+                    raise UpdateError("startmenu.shell_update_git_failed")
+                if not reverse.returncode:
+                    print(t("startmenu.shell_update_ahead_stable"))
+                    return 0
             raise UpdateError("startmenu.shell_update_diverged")
         # The preview holds the full history of latest, so current is there too.
         installed, incoming = (installed_version(preview_args, name) for name in (current, latest))

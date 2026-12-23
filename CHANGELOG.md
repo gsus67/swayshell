@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Actualizar: un error de Git ya no se muestra como historial desviado (#262).** Con el canal
+  estable, si Git falla al comparar el historial en una copia completa (por ejemplo, un objeto
+  dañado), la actualización se cancela sin tocar nada, como antes, pero ahora dice «No se pudo
+  inspeccionar la copia Git» y muestra el error de Git en vez de «El historial local se ha
+  desviado». En una instalación rápida (clon superficial) el historial ausente sigue
+  informándose como desviación.
 - **SELinux: con el sufijo de subcarpetas escrito, el formulario ya lo explica (#314).** Si en
   «Añadir una regla de contexto de archivos» la ruta ya termina en `(/.*)?`, la opción «Incluir
   todo lo que hay dentro» aparece marcada y bloqueada, y una nota dice que el sufijo no se añade

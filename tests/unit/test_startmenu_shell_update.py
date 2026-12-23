@@ -425,6 +425,28 @@ class ShellUpdateTests(unittest.TestCase):
         prompt.assert_not_called()
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), head)
 
+    def test_stable_git_failure_in_a_complete_checkout_is_not_reported_as_diverged(self):
+        self.add_commit(self.clone, "local", "local history")
+        self.newer_version()
+        head = self.git(self.clone, "rev-parse", "HEAD")
+        real = shell_update.run_git
+
+        def damaged(args, **kwargs):
+            if "--is-ancestor" in args and "--work-tree" not in args:
+                return Mock(returncode=128, stdout="", stderr="fatal: object file is corrupt")
+            return real(args, **kwargs)
+
+        self.assertEqual(self.git(self.clone, "rev-parse", "--is-shallow-repository"), "false")
+        with patch.object(shell_update, "run_git", side_effect=damaged):
+            status, output, prompt = self.run_update("y")
+
+        self.assertEqual(status, 1, output)
+        self.assertIn("Could not inspect the Git checkout.", output)
+        self.assertIn("fatal: object file is corrupt", output)
+        self.assertNotIn("diverged", output)
+        prompt.assert_not_called()
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), head)
+
     def test_quick_install_change_list_omits_history_hidden_by_the_shallow_clone(self):
         self.add_commit(self.upstream, "base", "already installed")
         self.quick_install_clone()
