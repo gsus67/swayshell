@@ -9,13 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **SELinux: el sufijo de subcarpetas ya no se duplica (#314).** Si en «Añadir una regla de
-  contexto de archivos» escribías la ruta con el sufijo de subcarpetas (`/srv/web(/.*)?`), la
-  regla resultaba `/srv/web(/.*)?(/.*)?` y se rechazaba como ruta no válida sin explicar por
-  qué. Ahora la ruta se usa tal cual, la opción «Incluir todo lo que hay dentro» aparece
-  marcada y bloqueada, y una nota explica que el sufijo no se añade otra vez; si la ruta no
-  es válida solo se muestra el error del campo y la opción queda libre, sin nota; la ruta que
-  reetiquetar por defecto es la carpeta sin el sufijo.
+- **SELinux: con el sufijo de subcarpetas escrito, el formulario ya lo explica (#314).** Si en
+  «Añadir una regla de contexto de archivos» la ruta ya termina en `(/.*)?`, la opción «Incluir
+  todo lo que hay dentro» aparece marcada y bloqueada, y una nota dice que el sufijo no se añade
+  otra vez. Si la ruta no es válida solo se muestra el error del campo: la opción queda libre y
+  sin nota. Si es una carpeta personal con un tipo que no es `user_home_t`, el campo sigue
+  explicando el rechazo.
 - **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al
   hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
   conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese

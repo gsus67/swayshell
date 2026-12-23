@@ -1872,6 +1872,28 @@ ShellRoot {
         }
         idleView.filePath = "/home/ana/web";
         check("home_folder_valid", idleView.fileValid && named(idleView, "selinuxCtxFileReview").interactive);
+        // The same with the suffix typed: the rule is the typed path as it is, still refused for a service type,
+        // with the reason under the field and the option fixed with its note (the path itself is valid).
+        for (const bad of ["/home/ana(/.*)?", "/home/ana/.ssh(/.*)?", "/home/ana/docs/.git(/.*)?"]) {
+            idleView.filePath = bad;
+            check("home_refused_typed_suffix_" + bad, idleView.fileTypedSuffix && !idleView.filePathInvalid
+                && idleView.fileHomeRefused && idleView.fileRequest.pattern === bad && !idleView.fileValid
+                && !named(idleView, "selinuxCtxFileReview").interactive
+                && named(idleView, "selinuxCtxFilePath").description === I18n.t("selinux.home_type_refused")
+                && idleView.fileSuffixFixed && shown(idleView, "selinuxCtxFileSuffixNote"));
+            idleView.review(idleView.fileRequest);
+            check("home_refused_typed_suffix_not_armed_" + bad, !idleView.confirming && idle.previewRequest === null);
+        }
+        idleView.filePath = "/home/ana/web(/.*)?";
+        check("home_folder_typed_suffix_valid", idleView.fileValid && !idleView.fileHomeRefused
+            && named(idleView, "selinuxCtxFileReview").interactive);
+        idleView.fileType = "user_home_t";
+        idleView.filePath = "/home/ana(/.*)?";
+        check("home_label_typed_suffix", idleView.fileValid && !idleView.fileHomeRefused
+            && named(idleView, "selinuxCtxFilePath").description === ""
+            && idleView.summaryFor(idleView.fileRequest)
+                .endsWith("\n" + I18n.t("selinux.ctx_access_user_home_t_over_home")));
+        idleView.fileType = "httpd_sys_content_t";
         // user_home_t is admitted there, and the confirmation warns that it can open protected files.
         idleView.fileType = "user_home_t";
         for (const home of ["/home/ana", "/home/ana/.ssh", "/home/ana/docs/.git"]) {
