@@ -1626,7 +1626,7 @@ class FirewallParsingTests(unittest.TestCase):
                 self.assertFalse(rules[1]["removable"])
 
     def test_a_literal_digest_comment_never_shares_the_id_of_a_hidden_one(self):
-        digest = fw._comment_id_part("\u200b")
+        digest = fw._id_part("\u200b")
         self.assertTrue(digest.startswith("~"))
         status = fw.parse_ufw_status(
             "Status: active\n\nTo                         Action      From\n"
@@ -1647,6 +1647,21 @@ class FirewallParsingTests(unittest.TestCase):
         ids = [r["id"] for r in status["rules"]]
         self.assertEqual(len(ids), 2)
         self.assertEqual(len(set(ids)), 2)
+
+    def test_a_port_range_target_is_digested_in_the_id_and_does_not_collide(self):
+        # A range ("1000:2000/tcp") holds a ":" too, so it is digested like an IPv6 address; the same text as
+        # target + source can no longer read as another rule ("1000" + "2000/tcp" joined with ":").
+        status = fw.parse_ufw_status(
+            "Status: active\n\nTo                         Action      From\n"
+            "--                         ------      ----\n"
+            "1000:2000/tcp              ALLOW IN    Anywhere\n"
+            "1000                       ALLOW IN    2000/tcp\n"
+            "22/tcp                     ALLOW IN    Anywhere\n")
+        ids = {r["target"]: r["id"] for r in status["rules"]}
+        self.assertEqual(len(status["rules"]), 3)
+        self.assertEqual(len(set(ids.values())), 3)
+        self.assertTrue(ids["1000:2000/tcp"].startswith("ufw:allow:in:~"))
+        self.assertEqual(ids["22/tcp"], "ufw:allow:in:22/tcp:Anywhere")
 
     def test_ids_carry_no_invisible_characters_from_target_or_source(self):
         status = fw.parse_ufw_status(

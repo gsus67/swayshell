@@ -253,14 +253,14 @@ def _read_text(value):
     return cleaned[:READ_LIMIT - 1] + "\u2026", True
 
 
-def _comment_id_part(original, joined=False):
+def _id_part(original, joined=False):
     """A field as part of a rule id: itself when it has nothing to clean, else a digest of the original.
 
     The id must not carry escapes or invisible characters, and two fields that differ only in them must not
     share one. A field that starts with the digest marker is digested too, so no literal field can pass for
     the digest of another. With `joined`, the field sits before another one in an id joined with ":": one that
-    holds a ":" (an IPv6 address) is digested too, so the join cannot read two ways ("2001:db8::1" + "2" and
-    "2001:db8::1:2" would give the same id).
+    holds a ":" (an IPv6 address or a port range such as "1000:2000/tcp") is digested too, so the join cannot
+    read two ways ("2001:db8::1" + "2" and "2001:db8::1:2" would give the same id).
     """
     if (not original.startswith("~") and original == sanitize_text(original, None)
             and not (joined and ":" in original)):
@@ -1017,8 +1017,8 @@ def parse_ufw_status(text):
 
         rule = {
             "id": "ufw:" + ":".join((
-                action, raw_dir, _comment_id_part(target, joined=True), _comment_id_part(source, joined=True),
-                *((_comment_id_part(original_comment),) if original_comment else ()))),
+                action, raw_dir, _id_part(target, joined=True), _id_part(source, joined=True),
+                *((_id_part(original_comment),) if original_comment else ()))),
             "kind": "port" if _accepted(validate_ufw_target, clean_target) else "rule",
             "target": clean_target,
             "protocol": proto,
