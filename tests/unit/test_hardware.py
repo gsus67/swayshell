@@ -890,6 +890,36 @@ ShellRoot {
         self.assertIn("NO_AGAIN false,false", output)
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_power_menus_hide_hibernate_when_busctl_is_missing_while_the_check_runs(self):
+        # Sin /usr/bin/busctl Hibernar se oculta en cuanto se sabe, aunque la consulta de CanHibernate
+        # siga en curso (nunca termina aquí); Suspender, con systemctl presente, se sigue ofreciendo.
+        prepare = self.power_offered_mock(
+            "busy = true;",
+            'exists = executable === "/usr/bin/systemctl";')
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock" as Mock
+ShellRoot {
+    Mock.PowerService { id: power }
+    function state(): string {
+        return [power.offered("suspend"), power.offered("hibernate")].join(",");
+    }
+    Timer {
+        interval: 100; running: true
+        onTriggered: {
+            console.log("BEFORE " + state());   // nothing checked yet
+            power.refreshHibernate();
+            console.log("MISSING " + state());  // busctl probed absent, CanHibernate still running
+            Qt.quit();
+        }
+    }
+}
+''', prepare)
+        self.assertIn("BEFORE true,true", output)
+        self.assertIn("MISSING true,false", output)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_power_confirmation_without_real_commands(self):
         def prepare(root):
             mock = root / "mock"

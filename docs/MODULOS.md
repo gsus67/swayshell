@@ -897,7 +897,8 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   terminado. Esa consulta se hace cada vez que se pulsa el botón de energía
   (también en Primeros pasos, porque es una acción del usuario) y, mientras dura,
   Hibernar vuelve a contar como sin comprobar aunque una consulta anterior
-  dijera que no; Suspender no se vuelve a comprobar, porque `systemctl` se busca una sola vez.
+  dijera que no; Suspender no se vuelve a comprobar, porque `systemctl` se
+  busca una sola vez.
   El desplegable conserva sus seis elementos: la respuesta solo muestra u oculta
   esas dos, sin recrear el menú abierto ni perder la selección del teclado. El
   servicio no consulta `CanHibernate` al arrancar: solo al abrir el panel de
