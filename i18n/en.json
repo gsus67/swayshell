@@ -182,7 +182,6 @@
   "display.error_invalid_transform": "Invalid rotation.",
   "display.error_last_output": "The only display that is on cannot be turned off.",
   "display.error_no_image": "Nothing was saved: a display that is on shows no picture.",
-  "display.error_no_neighbor": "There is no other display on to place it next to.",
   "display.error_not_applied": "Sway did not apply the change; the previous settings are kept.",
   "display.error_not_included": "The Sway configuration does not include outputs.conf. Run the SwayShell installer again.",
   "display.error_outputs_file": "Could not save: check the outputs.conf file.",

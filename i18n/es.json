@@ -182,7 +182,6 @@
   "display.error_invalid_transform": "Rotación no válida.",
   "display.error_last_output": "No se puede apagar la única pantalla encendida.",
   "display.error_no_image": "No se guardó: alguna pantalla encendida no da imagen.",
-  "display.error_no_neighbor": "No hay otra pantalla encendida junto a la que colocarla.",
   "display.error_not_applied": "Sway no aplicó el cambio; se conserva la configuración anterior.",
   "display.error_not_included": "La configuración de Sway no incluye outputs.conf. Vuelve a ejecutar el instalador de SwayShell.",
   "display.error_outputs_file": "No se pudo guardar: revisa el archivo outputs.conf.",

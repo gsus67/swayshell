@@ -2,14 +2,15 @@
 """Lectura y ajuste de pantallas y distribución de teclado mediante swaymsg.
 
 Subcomandos: status, layout-next, mode NAME WxH@Hz, scale NAME N, position NAME X Y,
-transform NAME VALOR, enable NAME, disable NAME, place NAME left|right|above|below,
-rotate NAME 0|90|180|270, apply JSON, apply-save JSON, restore JSON, save, rescue.
-`place` y `rotate` calculan la posición de todas las pantallas encendidas.
+transform NAME VALOR, enable NAME, disable NAME, move NAME X Y, rotate NAME 0|90|180|270,
+apply JSON, apply-save JSON, restore JSON, save, rescue.
+`move` y `rotate` calculan la posición de todas las pantallas encendidas: sin huecos y desde 0 0
+(Xwayland puede fallar con coordenadas negativas).
 `apply` rechaza la orden entera si algo no cuadra; `restore` y `apply-save`, con los que el
 panel repone al cerrarse, omiten las pantallas ausentes o apagadas y reponen el resto.
 Una entrada de JSON puede llevar `make`, `model` y `serial` tal como los da `status`: si en el
 conector hay otro monitor, `apply` la trata como ausente y `restore` y `apply-save` la omiten.
-`mode`, `scale`, `position`, `rotate` y `place` admiten al final esos tres datos como objeto JSON y, con
+`mode`, `scale`, `position`, `move` y `rotate` admiten al final esos tres datos como objeto JSON y, con
 otro monitor en el conector, no ordenan nada.
 Todo valor recibido se valida antes de llegar a swaymsg; nunca se usa una shell.
 Cada cambio de pantalla se verifica releyendo get_outputs; si falla, se restaura el
@@ -71,7 +72,6 @@ TRANSFORMS = ("normal", "90", "180", "270", "flipped", "flipped-90", "flipped-18
 IDENTITY_KEYS = ("make", "model", "serial")
 SETTING_KEYS = frozenset(("active", "mode", "scale", "transform", "x", "y"))
 ENTRY_KEYS = SETTING_KEYS.union(("name",), IDENTITY_KEYS)
-SIDES = ("left", "right", "above", "below")
 ANGLES = ("0", "90", "180", "270")
 # Los giros de un cuarto de vuelta intercambian el ancho y el alto.
 SIDEWAYS = frozenset(("90", "270", "flipped-90", "flipped-270"))
@@ -99,7 +99,6 @@ ERROR_OUTPUTS_FILE = "display.error_outputs_file"
 ERROR_CONFIG_INVALID = "display.error_config_invalid"
 ERROR_UNCHECKED = "display.error_unchecked"
 ERROR_RESTORE_FILE = "display.error_restore_file"
-ERROR_NO_NEIGHBOR = "display.error_no_neighbor"
 ERROR_UNREVERTED = "display.error_unreverted"
 WARN_USER_OUTPUTS = "display.warn_user_outputs"
 WARN_UNCHECKED = "display.warn_unchecked"
@@ -612,14 +611,6 @@ def sides(rect, anchor):
                 else rect[axis] + rect[axis + 2] <= anchor[axis])}
 
 
-def occupies(rects, name, side):
-    """Indica si la pantalla ya está en ese lado: más allá de todas las demás y pegada a una."""
-    others = [rect for other, rect in rects.items() if other != name]
-    wanted = (0 if side in ("left", "right") else 1, side in ("right", "below"))
-    return (all(wanted in sides(rects[name], rect) for rect in others)
-            and any(touching(rects[name], rect) for rect in others))
-
-
 def compact(rects):
     """Quita los huecos entre pantallas y lleva la disposición a 0 0."""
     for axis in (0, 1):
@@ -630,25 +621,6 @@ def compact(rects):
             shift += max(0, start - end)
             end = max(end, start + rect[axis + 2])
             rect[axis] = start - shift
-
-
-def place(rects, name, side):
-    """Lleva una pantalla al extremo pedido, alineada con la que ocupaba ese extremo."""
-    moved = rects.pop(name)
-    if not rects:
-        raise DisplayError(ERROR_NO_NEIGHBOR)
-    # Sin la que se mueve, las demás pueden quedar sueltas: se vuelven a unir entre sí.
-    before = {other: list(rect) for other, rect in rects.items()}
-    rejoin(rects, before, min(rects, key=lambda other: rects[other][:2]))
-    axis = 0 if side in ("left", "right") else 1
-    if side in ("left", "above"):
-        anchor = min(rects.values(), key=lambda rect: rect[axis])
-        moved[axis] = anchor[axis] - moved[axis + 2]
-    else:
-        anchor = max(rects.values(), key=lambda rect: rect[axis] + rect[axis + 2])
-        moved[axis] = anchor[axis] + anchor[axis + 2]
-    moved[1 - axis] = anchor[1 - axis]
-    rects[name] = moved
 
 
 def attach(rect, parent, old, old_parent):
@@ -778,18 +750,21 @@ def rotated(current, angle):
 
 
 def arrangement(action, name, value, identity):
-    """Entradas de `place` o `rotate`, calculadas con las pantallas leídas bajo el cerrojo."""
+    """Entradas de `move` o `rotate`, calculadas con las pantallas leídas bajo el cerrojo.
+
+    Con `move`, `value` es (x, y). Ambas dejan la disposición sin huecos y empezando en 0 0:
+    así un monitor llevado a la izquierda o arriba de los demás no deja coordenadas negativas.
+    Si `move` no cambia la posición de ninguna pantalla, no devuelve entradas.
+    """
     def entries(outputs):
         rects = geometry(outputs)
+        placed = {other: rect[:2] for other, rect in rects.items()}
         shown = next((output for output in outputs if output["name"] == name), None)
         if name not in rects or not same_monitor(identity, shown):
             raise DisplayError(ERROR_UNKNOWN_OUTPUT)
         transform = None
-        if action == "place":
-            # Pedir el lado que ya ocupa no cambia nada.
-            if occupies(rects, name, value):
-                return []
-            place(rects, name, value)
+        if action == "move":
+            rects[name][:2] = value
         else:
             current = shown["transform"] or "normal"
             transform = rotated(current, value)
@@ -799,6 +774,8 @@ def arrangement(action, name, value, identity):
             # También a media vuelta, sin cambiar de tamaño: une lo que solo tocaba por una esquina.
             resize(rects, name, width, height)
         compact(rects)
+        if action == "move" and all(rect[:2] == placed[other] for other, rect in rects.items()):
+            return []  # Ya está todo donde se pide: no se ordena nada.
         result = [{"name": other, "x": rect[0], "y": rect[1]} for other, rect in rects.items()]
         if transform:
             next(entry for entry in result if entry["name"] == name)["transform"] = transform
@@ -1172,7 +1149,9 @@ def rescue(executor):
 # Subcomandos de una sola pantalla y su número de argumentos.
 ARGUMENTS = {"mode": 2, "scale": 2, "position": 3, "transform": 2, "enable": 1, "disable": 1}
 # Las del panel: admiten además, al final, el monitor que se mostraba.
-IDENTIFIED = frozenset(("mode", "scale", "position", "place", "rotate"))
+IDENTIFIED = frozenset(("mode", "scale", "position", "move", "rotate"))
+# Las que recolocan todas las pantallas encendidas, y su número de argumentos.
+ARRANGEMENTS = {"move": 3, "rotate": 2}
 
 
 def run(argv, executor=default_executor):
@@ -1186,18 +1165,20 @@ def run(argv, executor=default_executor):
         command(executor, "input", "type:keyboard", "xkb_switch_layout", "next")
         return {"ok": True}
     identity = {}
-    if action in IDENTIFIED and len(args) == ARGUMENTS.get(action, 2) + 1:
+    if action in IDENTIFIED and len(args) == {**ARGUMENTS, **ARRANGEMENTS}[action] + 1:
         identity, args = parse_identity(args[-1]), args[:-1]
     if ARGUMENTS.get(action) == len(args):
         entry = {**single_entry(action, args), **identity}
         apply_layout(executor, [entry], resized=entry["name"] if action in ("mode", "scale") else None)
         return {"ok": True}
-    if action in ("place", "rotate") and len(args) == 2:
-        name, value = validate_name(args[0]), args[1]
-        if action == "place" and value not in SIDES:
-            raise DisplayError(ERROR_USAGE)
-        if action == "rotate" and value not in ANGLES:
-            raise DisplayError(ERROR_TRANSFORM)
+    if ARRANGEMENTS.get(action) == len(args):
+        name = validate_name(args[0])
+        if action == "rotate":
+            if args[1] not in ANGLES:
+                raise DisplayError(ERROR_TRANSFORM)
+            value = args[1]
+        else:
+            value = (validate_coordinate(args[1]), validate_coordinate(args[2]))
         changed = apply_layout(executor, arrangement(action, name, value, identity))
         return {"ok": True} if changed else {"ok": True, "unchanged": True}
     if action == "apply" and len(args) == 1:

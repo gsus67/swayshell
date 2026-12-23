@@ -56,6 +56,13 @@ for (const direction of ["left", "right", "up", "down"]) {
         assert.ok(Geometry.joined(at(row, "B", spot)), direction);
 }
 
+// A monitor that is not on the canvas (off or gone) has no spot: nothing throws, nothing moves.
+assert.equal(Geometry.step([A, B], "OFF", "left"), null);
+assert.equal(Geometry.step([], "OFF", "down"), null);
+assert.equal(Geometry.step([A, B], "B", "sideways"), null);
+assert.equal(Geometry.target([A, B], "OFF", 0, 0, 24), null);
+assert.equal(Geometry.target([], "OFF", 0, 0, 24), null);
+
 // The canvas fits the layout with a monitor of room on every side, centred.
 const view = Geometry.fit([A, B], 352, 176);
 assert.equal(view.scale, 0.05);

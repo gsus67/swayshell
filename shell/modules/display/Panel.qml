@@ -65,7 +65,8 @@ Item {
     // Los monitores encendidos con su sitio y tamaño lógicos, y el número con el que se les
     // identifica: su posición en la lista.
     readonly property var placed: outputs.map((output, index) => ({
-        name: output.name, number: index + 1, active: output.active, x: output.x, y: output.y,
+        name: output.name, make: output.make, model: output.model, serial: output.serial,
+        number: index + 1, active: output.active, x: output.x, y: output.y,
         width: output.width, height: output.height
     })).filter(item => item.active && item.x !== null && item.width > 0 && item.height > 0)
     // Se están numerando las pantallas.
@@ -463,21 +464,27 @@ Item {
         apply(["rotate", output.name, value, shown(output)]);
     }
 
-    // Lleva el monitor a (x, y) de la disposición lógica: con el ratón o con las flechas.
+    // Lleva el monitor a (x, y) de la disposición lógica: con el ratón o con las flechas. El CLI
+    // deja además toda la disposición sin huecos y desde 0 0 (sin coordenadas negativas): todo en
+    // una orden y una confirmación, y al deshacerla vuelven todas las pantallas (`confirmed` las
+    // recoge todas).
     function moveTo(output: var, x: int, y: int): void {
         if (busy || unsettled || !output.active || (x === output.x && y === output.y))
             return;
         defer();
         confirmed = snapshot();
         pending = Object.assign(identity(output), {control: "displayCanvas", layout: true});
-        apply(["position", output.name, String(x), String(y), shown(output)]);
+        apply(["move", output.name, String(x), String(y), shown(output)]);
     }
 
-    // Las flechas llevan el monitor elegido al siguiente sitio que encaja con los demás.
+    // Las flechas llevan el monitor elegido al siguiente sitio que encaja con los demás. Una
+    // pantalla apagada no está en el lienzo: no tiene sitio que mover.
     function nudge(direction: string): void {
         const output = outputs.find(item => item.name === chosen);
+        if (output === undefined || !placed.some(item => item.name === chosen))
+            return;
         const spot = Geometry.step(placed, chosen, direction);
-        if (output !== undefined && spot !== null)
+        if (spot !== null)
             moveTo(output, spot.x, spot.y);
     }
 
@@ -1042,15 +1049,18 @@ Item {
             Accessible.description: I18n.t("display.canvas_hint")
             Accessible.focusable: true
 
-            Keys.onPressed: event => {
+            // Una tecla del lienzo; devuelve si la atiende (las flechas sin modificadores).
+            function key(code: int, modifiers: int, repeated: bool): bool {
                 const direction = ["left", "right", "up", "down"][
-                    [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down].indexOf(event.key)];
-                if (direction === undefined || event.modifiers !== Qt.NoModifier)
-                    return;
-                event.accepted = true;
-                if (!event.isAutoRepeat && interactive)
+                    [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down].indexOf(code)];
+                if (direction === undefined || modifiers !== Qt.NoModifier)
+                    return false;
+                if (!repeated && interactive)
                     panel.nudge(direction);
+                return true;
             }
+
+            Keys.onPressed: event => event.accepted = canvas.key(event.key, event.modifiers, event.isAutoRepeat)
 
             Rectangle {
                 anchors.fill: parent
@@ -1119,6 +1129,7 @@ Item {
 
             MouseArea {
                 id: pointer
+                objectName: "displayPointer"
                 anchors.fill: parent
                 enabled: canvas.interactive
                 preventStealing: true
@@ -1135,7 +1146,27 @@ Item {
                     canvas.dragging = null;
                 }
 
-                onPressed: mouse => {
+                // El agarrado, tal como está ahora en lo leído: undefined si se desconectó o si en
+                // su conector hay ya otro monitor.
+                function grabbed(): var {
+                    return panel.placed.find(item => grab !== null && panel.sameMonitor(item, grab));
+                }
+
+                // El contorno que queda con la pantalla agarrada con su esquina en `free`, sobre la
+                // disposición de ahora; si el monitor ya no está, se suelta el arrastre.
+                function aim(free: var): void {
+                    const item = grabbed();
+                    if (item === undefined) {
+                        release();
+                        return;
+                    }
+                    const near = Math.max(1, Math.round(10 / canvas.view.scale));
+                    canvas.dragging = {name: item.name, width: item.width, height: item.height, free: free,
+                                       spot: Geometry.target(panel.placed, item.name, free.x, free.y, near)};
+                }
+
+                // Los tres tiempos del arrastre, con el punto en píxeles del lienzo.
+                function take(mouse: var): void {
                     canvas.forceActiveFocus(Qt.MouseFocusReason);
                     const at = logical(mouse);
                     const hit = panel.placed.slice().reverse().find(item => at.x >= item.x && at.x < item.x + item.width
@@ -1143,28 +1174,42 @@ Item {
                     if (hit === undefined)
                         return;
                     panel.selectedName = hit.name;
-                    grab = {name: hit.name, width: hit.width, height: hit.height, dx: at.x - hit.x, dy: at.y - hit.y};
+                    grab = {name: hit.name, make: hit.make, model: hit.model, serial: hit.serial,
+                            dx: at.x - hit.x, dy: at.y - hit.y};
                 }
 
-                onPositionChanged: mouse => {
+                function follow(mouse: var): void {
                     if (grab === null)
                         return;
                     const at = logical(mouse);
-                    const free = {x: Math.round(at.x - grab.dx), y: Math.round(at.y - grab.dy)};
-                    const near = Math.max(1, Math.round(10 / canvas.view.scale));
-                    canvas.dragging = {name: grab.name, width: grab.width, height: grab.height, free: free,
-                                       spot: Geometry.target(panel.placed, grab.name, free.x, free.y, near)};
+                    aim({x: Math.round(at.x - grab.dx), y: Math.round(at.y - grab.dy)});
                 }
 
-                onReleased: {
+                function finish(): void {
                     const dropped = canvas.dragging;
-                    const output = panel.outputs.find(item => item.name === dropped?.name);
+                    const output = grab === null ? undefined
+                        : panel.outputs.find(item => item.active && panel.sameMonitor(item, grab));
                     release();
-                    if (output !== undefined)
+                    if (output !== undefined && dropped !== null)
                         panel.moveTo(output, dropped.spot.x, dropped.spot.y);
                 }
 
+                onPressed: mouse => take(mouse)
+                onPositionChanged: mouse => follow(mouse)
+                onReleased: finish()
                 onCanceled: release()
+
+                // Una lectura nueva durante el arrastre (otra pantalla se va o llega, o cambia de
+                // tamaño): el contorno se recalcula con ella, y si la agarrada ya no está, se suelta.
+                Connections {
+                    target: panel
+                    function onPlacedChanged() {
+                        if (pointer.grab !== null && pointer.grabbed() === undefined)
+                            pointer.release();
+                        else if (pointer.grab !== null && canvas.dragging !== null)
+                            pointer.aim(canvas.dragging.free);
+                    }
+                }
             }
         }
 

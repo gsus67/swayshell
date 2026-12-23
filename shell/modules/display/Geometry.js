@@ -91,9 +91,12 @@ function placements(rects, name, pick, clamp) {
 }
 
 // Where `name` ends up when dropped with its corner at (x, y): against the nearest rect, lined up
-// with the edges and centres within `threshold`. It stays where it was if nothing is valid.
+// with the edges and centres within `threshold`. It stays where it was if nothing is valid, and
+// null when `name` is not among the rects (a monitor that went away).
 function target(rects, name, x, y, threshold) {
     const rect = rects.find(other => other.name === name);
+    if (rect === undefined)
+        return null;
     const free = [Math.round(x), Math.round(y)];
     const spots = placements(rects, name, (across, others, current) =>
         [snapTo(free[across], lines(others, current, across), threshold)], true);
@@ -103,10 +106,13 @@ function target(rects, name, x, y, threshold) {
 }
 
 // The spot an arrow key takes `name` to: the nearest valid one in that direction, lined up with an
-// edge or centre of another, or null. The least movement along the arrow wins, then the least aside.
+// edge or centre of another, or null (also when `name` is not among the rects: a monitor that is
+// off or gone). The least movement along the arrow wins, then the least aside.
 function step(rects, name, direction) {
-    const [axis, sign] = DIRECTIONS[direction];
     const rect = rects.find(other => other.name === name);
+    if (rect === undefined || DIRECTIONS[direction] === undefined)
+        return null;
+    const [axis, sign] = DIRECTIONS[direction];
     const current = [rect.x, rect.y];
     const cost = spot => [Math.abs(spot[START[axis]] - current[axis]), Math.abs(spot[START[1 - axis]] - current[1 - axis])];
     const spots = placements(rects, name, (across, others, now) => lines(others, now, across).concat([current[across]]), false)
