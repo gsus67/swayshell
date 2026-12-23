@@ -165,6 +165,8 @@ LABEL_REASON_MAX = 128  # the longest reason (a system error) of `matchpathcon -
 CONTEXT_RE = re.compile(r"[A-Za-z0-9_:.,-]{1,256}", re.ASCII)
 NO_CONTEXT = "<<none>>"  # what a rule that removes the label has as its context
 RELABEL_SCOPES = ("recursive", "single")
+# The flags of `restorecon` on a tree: `-R`, and `-x` so that it stays on the folder's file system.
+RESTORECON_RECURSIVE_FLAGS = ("-R", "-x")
 
 
 class SelinuxError(ValueError):
@@ -708,10 +710,15 @@ def build_remove_file_context(pattern, binaries):
 
 
 def build_restorecon(path, recursive, binaries):
-    """`[pkexec, restorecon, (-R,) path]`: no other flag, and no suffix in the path. Pure."""
+    """`[pkexec, restorecon, (-R, -x,) path]`: no other flag, and no suffix in the path. Pure.
+
+    The recursive form carries `-x` (do not cross file system boundaries): the preflight refuses a
+    mount below the folder, but one that appears after that check and before `restorecon` walks
+    the tree is not entered either. Without `-R` there is no tree to walk, so no `-x`.
+    """
     valid_path, valid_recursive = validate_relabel(path, recursive)
     pkexec, restorecon = _privileged_tools(binaries, "restorecon", RESTORECON_PATHS)
-    return [pkexec, restorecon] + (["-R"] if valid_recursive else []) + [valid_path]
+    return [pkexec, restorecon] + (list(RESTORECON_RECURSIVE_FLAGS) if valid_recursive else []) + [valid_path]
 
 
 def build_set_port(protocol, port, port_type, binaries):
@@ -1360,7 +1367,7 @@ def preview_relabel(path, scope, *, binaries=None, run=None, euid=None, readers=
 
 
 def relabel(path, scope, *, binaries=None, run=None, euid=None, env=None, readers=None):
-    """`pkexec restorecon [-R] path`: applies the current policy; the preflight runs just before.
+    """`pkexec restorecon [-R -x] path`: applies the current policy; the preflight runs just before.
 
     Its output is drained and dropped, never limited: a tree with many files cannot get the process
     killed half way through the relabel.

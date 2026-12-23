@@ -21,6 +21,17 @@ needs the policy store (`/var/lib/selinux`), which only root can open, so it is 
   `selinux.list_policy_ports`) and handed to the port checks as `local_ports` and `policy_ports`;
   without the lists a check needs, it refuses the change.
 
+The checks of a path (symbolic links, mounts below it) and `restorecon` are never atomic: the
+system can change between the last look and the moment the privileged command walks the tree.
+The window is narrowed, not closed: the mode is read first and the walk of the path and the read of
+the mounts come last, right before the command is launched (and again before the relabel step of a
+rule that was just applied); the command itself carries `-x`, so a mount that appears below the
+folder after the check is not entered. What remains is the time `pkexec` needs to authenticate and
+start `restorecon`, in which someone who can write in a parent folder could replace a component of
+the path with a link. `restorecon` has no option that refuses links in the path it is given, and
+it applies the label the policy gives to the real file it reaches, never one chosen by the user, so
+the worst case is that files outside the folder asked for get their default labels back.
+
 Each failure is a `SelinuxError` with one of PREFLIGHT_KEYS. A file that cannot be read or does not
 parse, a command that fails, times out or whose output is cut is `selinux.preflight.read_failed`:
 when the system cannot be observed, the change does not go ahead.
