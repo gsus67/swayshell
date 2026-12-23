@@ -14,13 +14,21 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  unit:
+  # La suite tarda 26-30 min en un solo job (#338): se reparte en 3 shards que corren en paralelo. Cada módulo de
+  # tests/unit va a exactamente un shard y uno nuevo entra solo (reparto en tests/ci_shards.py, con su prueba).
+  unit-shard:
+    name: unit-shard (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
-    # Un panel colgado no debe retener el runner hasta el límite de GitHub (6 h).
-    # La suite ya tarda 26-30 min: 60 deja margen sin dejar el job colgado horas.
-    timeout-minutes: 60
+    # Un panel colgado no debe retener el runner hasta el límite de GitHub (6 h). Cada shard tarda unos 10 min
+    # (la suite entera, 26-30): 30 deja margen sin dejar el job colgado horas.
+    timeout-minutes: 30
+    strategy:
+      # Si un shard falla, los otros siguen: así se ven todos los fallos de una vez.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     # Imagen oficial de Fedora: Quickshell sale de los repositorios oficiales,
-    # asi las pruebas QML se ejecutan en lugar de omitirse.
+    # así las pruebas QML se ejecutan en lugar de omitirse.
     container:
       image: registry.fedoraproject.org/fedora:latest
     steps:
@@ -42,8 +50,17 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           # El Quickshell de Fedora no imprime console.log por defecto y las pruebas QML leen esas marcas.
           QT_LOGGING_RULES: qml.debug=true
+          SHARD: ${{ matrix.shard }}
+          # Total de shards: el tamaño de la matriz, para que no pueda divergir del reparto.
+          TOTAL: ${{ strategy.job-total }}
         run: |
           set -euo pipefail
+          # Los módulos de este shard. Si el reparto falla o no le toca ninguno, el comando termina con error y
+          # el paso falla: un shard vacío no ejecutaría ninguna prueba y saldría en verde.
+          selection=$(python3 -B tests/ci_shards.py "$SHARD" "$TOTAL")
+          mapfile -t modules <<< "$selection"
+          [[ ${#modules[@]} -gt 0 && -n ${modules[0]} ]]
+          printf 'Shard %s/%s: %s modules\n' "$SHARD" "$TOTAL" "${#modules[@]}"
           useradd -m runner-test
           chown -R runner-test:runner-test "$GITHUB_WORKSPACE"
           # Las pruebas crean su propio perfil (HOME, XDG_RUNTIME_DIR y configuración de Git): lo que se
@@ -51,4 +68,21 @@ jobs:
           # GITHUB_ACTIONS llega a las pruebas para que falten herramientas no signifique omitir comprobaciones.
           runuser -u runner-test -- env QT_QPA_PLATFORM="$QT_QPA_PLATFORM" \
             QT_LOGGING_RULES="$QT_LOGGING_RULES" GITHUB_ACTIONS="$GITHUB_ACTIONS" \
-            HOME=/home/runner-test python3 -m unittest
+            HOME=/home/runner-test python3 -m unittest "${modules[@]}"
+
+  # El check sigue llamándose `unit`, el nombre estable que resume los shards (cambia el número de shards, no el
+  # nombre). Falla si algún shard falla, se cancela o se omite.
+  # `always()` es necesario: sin él, un shard fallido dejaría este job omitido y un check omitido no es un fallo.
+  unit:
+    needs: [unit-shard]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every unit shard to pass
+        env:
+          SHARDS_RESULT: ${{ needs.unit-shard.result }}
+        run: |
+          set -euo pipefail
+          printf 'unit-shard: %s\n' "$SHARDS_RESULT"
+          [[ $SHARDS_RESULT == success ]]
