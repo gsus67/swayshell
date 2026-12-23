@@ -1561,6 +1561,8 @@ JOIN_BUSY_PROBE = JOIN_PROBE.split("    Timer {\n")[0] + """    Timer {
                 sent = true;
             } else if (service.busy && one("wifiJoinStatus").text === notice) {
                 busyTicks++;
+                // Another read began after the notice survived one look: a new window to settle.
+                settleTicks = 0;
             } else if (!service.busy && one("wifiJoinStatus").text === notice && ++settleTicks < 2) {
                 // The form drops the notice from a zero-length Timer, one turn of the event loop after
                 // busy falls (it has to see whether another read starts first). This tick may have
