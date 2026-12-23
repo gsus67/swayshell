@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La prueba de lectura de sensores `hwmon` ya no falla al azar (#363).** La sonda de
+  `test_hwmon_fileview_filter_reload_and_missing_sensor` escribía el archivo y pedía la recarga
+  en el mismo instante, y muestreaba con un temporizador fijo de 250 ms, así que podía leer el
+  valor viejo. Ahora la recarga se pide al terminar de guardar (`onSaved`) y cada fase espera a que
+  `source.readings` refleje el valor esperado, con un número máximo de comprobaciones por fase que, si
+  se agota, falla de inmediato e informa de lo que se leyó. No cambia el producto.
 - **SELinux: la ventana entre la comprobación previa y `restorecon` queda fijada por una
   prueba y su riesgo residual, documentado (#292).** Entre la comprobación de la ruta
   (enlaces y montajes) y el arranque de `restorecon` siempre queda un hueco: el de `pkexec`
