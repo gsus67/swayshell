@@ -150,13 +150,20 @@ class Interrupted(subprocess.SubprocessError):
 
 
 def run_client(args, *, stdin, stdout, stderr, timeout):
-    """Like `subprocess.run`, but an OSError always means that the program never started."""
+    """Like `subprocess.run`, but any error before the start means that the program never ran.
+
+    Once the process exists, every failure of the wait is `Interrupted` (or a timeout):
+    that is the only way for the caller to know that the change may have been made.
+    """
     with subprocess.Popen(args, stdin=stdin, stdout=stdout, stderr=stderr) as process:  # noqa: S603 - fixed argv
         try:
             process.communicate(timeout=timeout)
-        except OSError as error:
+        except subprocess.TimeoutExpired:
             process.kill()
-            raise Interrupted(str(error)) from error
+            raise
+        except Exception as error:  # noqa: BLE001 - any failure of the wait means the change may have been made: report Interrupted.
+            process.kill()
+            raise Interrupted(type(error).__name__ + ": " + str(error)) from error
         except BaseException:
             process.kill()
             raise
@@ -205,18 +212,24 @@ def change(action, user, session, *, runner=None, state=None):
         pass
     except (OSError, subprocess.SubprocessError):
         return "security.failed"
+    except Exception:  # noqa: BLE001 - the runner reports a started client as Interrupted: this never started.
+        traceback.print_exc()
+        return "security.failed"
     # Only the client is dead: stop the unit too. The page reads the state again.
-    stop = privileged_unit.stop_argv(args)
-    # The answer stays "uncertain"; the journal keeps which unit was left and why.
+    # The answer stays "uncertain" whatever happens here; the journal keeps which unit was left and why.
     try:
-        stopped = runner(stop, stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         timeout=privileged_unit.STOP_CLIENT_SECONDS)
-    except (OSError, subprocess.SubprocessError) as error:
-        privileged_unit.report_stop_failure(stop[-1], type(error).__name__)
-    else:
-        if stopped.returncode not in privileged_unit.STOP_DONE:
-            privileged_unit.report_stop_failure(stop[-1], "exit status " + str(stopped.returncode))
+        stop = privileged_unit.stop_argv(args)
+        try:
+            stopped = runner(stop, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             timeout=privileged_unit.STOP_CLIENT_SECONDS)
+        except (OSError, subprocess.SubprocessError) as error:
+            privileged_unit.report_stop_failure(stop[-1], type(error).__name__)
+        else:
+            if stopped.returncode not in privileged_unit.STOP_DONE:
+                privileged_unit.report_stop_failure(stop[-1], "exit status " + str(stopped.returncode))
+    except Exception:  # noqa: BLE001 - the unit was already launched: never report a plain failure.
+        traceback.print_exc()
     return "security.uncertain"
 
 

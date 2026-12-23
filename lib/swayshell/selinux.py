@@ -203,8 +203,13 @@ def detect_binaries(exists=available):
     return {name: first_executable(paths, exists) for name, paths in BINARY_PATHS.items()}
 
 
-def run_argv(argv, *, timeout=TIMEOUT_SECONDS, limit=OUTPUT_LIMIT, env=None, discard=False):
+def run_argv(argv, *, timeout=TIMEOUT_SECONDS, limit=OUTPUT_LIMIT, env=None, discard=False,
+             partial=False):
     """Run a fixed argv without a shell, with a minimal environment, a deadline and bounded output.
+
+    `partial` is for a list that can be read up to a point: past `limit` the command is still
+    stopped and the result is still `truncated`, but it carries the first `limit` bytes in `stdout`
+    for the caller to use only as the start of a longer output (never as the whole of it).
 
     `env` replaces the minimal `COMMAND_ENV`; only the wrapped privileged command passes one.
     `discard` is for a command whose output nobody reads (a relabel): it is still drained, so the
@@ -247,6 +252,7 @@ def run_argv(argv, *, timeout=TIMEOUT_SECONDS, limit=OUTPUT_LIMIT, env=None, dis
                 size += len(chunk)
                 if size > limit:
                     truncated = True
+                    chunks.append(chunk[:len(chunk) - (size - limit)])
                     break
                 chunks.append(chunk)
         if not (timed_out or truncated):
@@ -266,7 +272,8 @@ def run_argv(argv, *, timeout=TIMEOUT_SECONDS, limit=OUTPUT_LIMIT, env=None, dis
         with contextlib.suppress(OSError, subprocess.TimeoutExpired):
             process.wait(timeout=KILL_WAIT_SECONDS)
     if timed_out or truncated:
-        return CommandResult(-1, truncated=truncated, timed_out=timed_out)
+        kept = b"".join(chunks).decode("utf-8", errors="replace") if truncated and partial else ""
+        return CommandResult(-1, kept, truncated=truncated, timed_out=timed_out)
     if process.returncode < 0:  # ended by a signal: not a refusal, what it did is unknown
         return CommandResult(-1, interrupted=True)
     return CommandResult(process.returncode, b"".join(chunks).decode("utf-8", errors="replace"))
@@ -1319,8 +1326,13 @@ def list_alerts(*, binaries=None, run=None, euid=None):
         return {"ok": False, "messageKey": "selinux.alerts_missing", "package": ALERTS_PACKAGE,
                 "installHint": "sudo dnf install " + ALERTS_PACKAGE}
     alerts_module = _alerts_module()
-    output = _output(run([path, "-l", "*"], timeout=ALERTS_TIMEOUT_SECONDS, limit=ALERTS_OUTPUT_LIMIT))
-    parsed = alerts_module.parse_sealert_output(output)
+    result = run([path, "-l", "*"], timeout=ALERTS_TIMEOUT_SECONDS, limit=ALERTS_OUTPUT_LIMIT, partial=True)
+    # Past the limit the output is only a start: the alerts read whole are kept and `truncated` is set.
+    cut = bool(result.truncated and not result.timed_out and not result.os_error)
+    output = result.stdout if cut else _output(result)
+    parsed = alerts_module.parse_sealert_output(output, cut=cut)
+    if cut and not parsed["ok"] and parsed["messageKey"] == alerts_module.INPUT_TOO_LARGE:
+        raise SelinuxError("selinux.output_too_large")
     if not parsed["ok"]:
         # The keys of the parser are not error keys of this module: the interface gets one of ours.
         raise SelinuxError("selinux.alerts_unreadable")

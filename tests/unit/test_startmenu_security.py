@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import pwd
 import shutil
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -258,6 +259,54 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(security.change("enable", "alice", "sway.desktop", runner=runner,
                                          state={"canEnable": True}), "security.failed")
         runner.assert_not_called()
+
+    def test_errors_before_the_launch_are_failed_not_uncertain(self):
+        state = {"user": "alice", "sessions": ["sway.desktop"], "canEnable": True}
+        for error in (RuntimeError("unexpected"), ValueError("embedded null byte")):
+            with self.subTest(error=error):
+                runner = Mock(side_effect=error)
+                with redirect_stderr(io.StringIO()) as diagnostics:
+                    self.assertEqual(security.change("enable", "alice", "sway.desktop",
+                                                     runner=runner, state=state), "security.failed")
+                runner.assert_called_once()
+                self.assertIn(type(error).__name__, diagnostics.getvalue())
+
+    def test_run_client_reports_every_error_after_the_start_as_interrupted(self):
+        for error in (RuntimeError("unexpected"), UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad"),
+                      OSError("closed")):
+            with self.subTest(error=error), patch.object(security.subprocess, "Popen") as popen:
+                process = popen.return_value.__enter__.return_value
+                process.communicate.side_effect = error
+                with self.assertRaises(security.Interrupted):
+                    security.run_client(["x"], stdin=None, stdout=None, stderr=None, timeout=1)
+                process.kill.assert_called_once()
+        with patch.object(security.subprocess, "Popen") as popen:
+            process = popen.return_value.__enter__.return_value
+            process.communicate.side_effect = subprocess.TimeoutExpired("x", 1)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                security.run_client(["x"], stdin=None, stdout=None, stderr=None, timeout=1)
+            process.kill.assert_called_once()
+        # Nothing was started: the error is the caller's to see as a plain failure.
+        with patch.object(security.subprocess, "Popen", side_effect=ValueError("embedded null byte")):
+            with self.assertRaises(ValueError):
+                security.run_client(["x"], stdin=None, stdout=None, stderr=None, timeout=1)
+
+    def test_errors_after_the_launch_are_uncertain_not_failed(self):
+        state = {"user": "alice", "sessions": ["sway.desktop"], "canEnable": True}
+        stopped = SimpleNamespace(returncode=1)
+        # The launched client is interrupted, then the stop is refused too.
+        runner = Mock(side_effect=[security.Interrupted("RuntimeError: unexpected"), stopped])
+        with patch.object(security.privileged_unit, "report_stop_failure") as report, \
+                redirect_stderr(io.StringIO()):
+            self.assertEqual(security.change("enable", "alice", "sway.desktop", runner=runner, state=state),
+                             "security.uncertain")
+        report.assert_called_once()
+        # Reporting the failed stop breaks after the unit was launched: still not a plain failure.
+        runner = Mock(side_effect=[subprocess.TimeoutExpired("x", 1), stopped])
+        with patch.object(security.privileged_unit, "report_stop_failure", side_effect=OSError("closed")), \
+                redirect_stderr(io.StringIO()):
+            self.assertEqual(security.change("enable", "alice", "sway.desktop", runner=runner, state=state),
+                             "security.uncertain")
 
     def test_main_answers_with_json_when_the_change_cannot_start(self):
         output = io.StringIO()
