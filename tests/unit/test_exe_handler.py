@@ -152,7 +152,284 @@ class ExeHandlerTests(unittest.TestCase):
             self.assertNotIn(exe_handler.DESKTOP_ID, {entry["id"] for entry in discover(self.env)})
             exe_handler.configure(False, self.env)
         self.assertEqual(config.read_text(), previous)
-        self.assertFalse(exe_handler.paths()[1].exists())
+        self.assertFalse(exe_handler.desktop_path().exists())
+
+    def test_no_script_copy_is_installed_and_the_one_left_by_earlier_versions_is_removed(self):
+        copy = self.root / "data/swayshell/swayshell-run-exe.sh"
+        defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
+
+        def xdg(args, env, *, required=False):
+            if args[0] == exe_handler.XDG_MIME:
+                (Path(env["XDG_CONFIG_HOME"]) / "mimeapps.list").write_text(
+                    "[Default Applications]\n" + "".join(
+                        f"{mime}={exe_handler.DESKTOP_ID};\n" for mime in args[3:]))
+            return ""
+
+        with patch.object(exe_handler, "xdg", side_effect=xdg), \
+                patch.object(exe_handler, "current_defaults", return_value=defaults), \
+                patch.object(exe_thumbnail, "setup"):
+            for name, apply in (("install", exe_handler.install),
+                                ("register", lambda: exe_handler.configure(True, self.env, expected=defaults)),
+                                ("unregister", lambda: exe_handler.configure(False, self.env))):
+                with self.subTest(action=name):
+                    apply()
+                    self.assertFalse(os.path.lexists(copy))
+                    copy.parent.mkdir(parents=True, exist_ok=True)
+                    copy.write_bytes(b"#!/usr/bin/bash\n# swayshell run-exe launcher\nexit 0\n")
+                    apply()
+                    self.assertFalse(os.path.lexists(copy))
+
+    def test_foreign_file_or_link_at_the_old_copy_path_is_kept_and_does_not_block(self):
+        copy = self.root / "data/swayshell/swayshell-run-exe.sh"
+        copy.parent.mkdir(parents=True)
+        foreign = self.root / "foreign"
+        # A link is kept even when it points to a file that carries the old marker.
+        foreign.write_bytes(b"#!/usr/bin/bash\n# swayshell run-exe launcher\n")
+        for symlink in (False, True):
+            with self.subTest(symlink=symlink), patch.object(exe_handler, "xdg", return_value=""):
+                if symlink:
+                    copy.symlink_to(foreign)
+                else:
+                    copy.write_text("user contents\n")
+                try:
+                    exe_handler.configure(False, self.env)
+                    self.assertEqual(copy.is_symlink(), symlink)
+                    self.assertTrue(copy.exists())
+                    self.assertFalse(exe_handler.registered())
+                finally:
+                    copy.unlink()
+
+    def test_failed_change_keeps_the_copy_still_run_by_an_old_desktop_file(self):
+        copy = self.root / "data/swayshell/swayshell-run-exe.sh"
+        copy.parent.mkdir(parents=True)
+        script = b"#!/usr/bin/bash\n# swayshell run-exe launcher\nexit 0\n"
+        copy.write_bytes(script)
+        desktop = exe_handler.desktop_path()
+        desktop.parent.mkdir(parents=True)
+        old = exe_handler.DESKTOP_MARKER + f'Type=Application\nExec="{copy}" %f\n'.encode()
+        desktop.write_bytes(old)
+        config = self.root / "config/mimeapps.list"
+        config.parent.mkdir()
+        foreign = self.root / "foreign mimeapps.list"
+        foreign.write_text("[Default Applications]\n")
+        defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
+        changed = dict.fromkeys(exe_handler.MIME_TYPES, "chosen.desktop")
+        failure = subprocess.CalledProcessError(1, exe_handler.XDG_MIME)
+        for name, enable, linked, current, error in (
+            ("register with linked associations", True, True, defaults, None),
+            ("unregister with linked associations", False, True, defaults, None),
+            ("defaults changed during confirmation", True, False, changed, None),
+            ("xdg-mime failure", True, False, defaults, failure),
+        ):
+            with self.subTest(failure=name), \
+                    patch.object(exe_handler, "xdg", return_value="", side_effect=error), \
+                    patch.object(exe_handler, "current_defaults", return_value=current):
+                if linked:
+                    config.symlink_to(foreign)
+                try:
+                    with self.assertRaises((OSError, subprocess.SubprocessError)):
+                        exe_handler.configure(enable, self.env, expected=defaults)
+                    self.assertEqual(desktop.read_bytes(), old)
+                    self.assertTrue(copy.is_file())
+                    self.assertEqual(copy.read_bytes(), script)
+                finally:
+                    config.unlink(missing_ok=True)
+
+    def test_copy_that_cannot_be_deleted_does_not_block_registering_or_removing(self):
+        copy = self.root / "data/swayshell/swayshell-run-exe.sh"
+        copy.parent.mkdir(parents=True)
+        copy.write_bytes(b"#!/usr/bin/bash\n# swayshell run-exe launcher\nexit 0\n")
+        defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
+        unlink = Path.unlink
+
+        def read_only(path, missing_ok=False):
+            if path == copy:
+                raise PermissionError(13, "Permission denied", str(path))
+            unlink(path, missing_ok=missing_ok)
+
+        def xdg(args, env, *, required=False):
+            if args[0] == exe_handler.XDG_MIME:
+                (Path(env["XDG_CONFIG_HOME"]) / "mimeapps.list").write_text(
+                    "[Default Applications]\n" + "".join(
+                        f"{mime}={exe_handler.DESKTOP_ID};\n" for mime in args[3:]))
+            return ""
+
+        with patch.object(Path, "unlink", read_only), patch.object(exe_handler, "xdg", side_effect=xdg), \
+                patch.object(exe_handler, "current_defaults", return_value=defaults):
+            exe_handler.configure(True, self.env, expected=defaults)
+            self.assertTrue(exe_handler.registered())
+            exe_handler.configure(False, self.env)
+        self.assertFalse(exe_handler.registered())
+        self.assertNotIn(exe_handler.DESKTOP_ID, (self.root / "config/mimeapps.list").read_text())
+        self.assertTrue(copy.is_file())
+
+    def test_failed_database_update_keeps_the_copy_only_while_the_menu_can_retry(self):
+        copy = self.root / "data/swayshell/swayshell-run-exe.sh"
+        copy.parent.mkdir(parents=True)
+        desktop = exe_handler.desktop_path()
+        desktop.parent.mkdir(parents=True)
+        defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
+
+        failing = True
+
+        def xdg(args, env, *, required=False):
+            if args[0] == exe_handler.XDG_MIME:
+                (Path(env["XDG_CONFIG_HOME"]) / "mimeapps.list").write_text(
+                    "[Default Applications]\n" + "".join(
+                        f"{mime}={exe_handler.DESKTOP_ID};\n" for mime in args[3:]))
+            elif required and failing:
+                raise subprocess.CalledProcessError(1, args[0])
+            return ""
+
+        for name, enable in (("remove", False), ("rewrite", True)):
+            with self.subTest(change=name), patch.object(exe_handler, "xdg", side_effect=xdg), \
+                    patch.object(exe_handler, "current_defaults", return_value=defaults):
+                copy.write_bytes(b"#!/usr/bin/bash\n# swayshell run-exe launcher\nexit 0\n")
+                desktop.write_bytes(exe_handler.DESKTOP_MARKER + f'Exec="{copy}" %f\n'.encode())
+                failing = True
+                with self.assertRaises(subprocess.CalledProcessError):
+                    exe_handler.configure(enable, self.env, expected=defaults)
+                # A removed desktop file leaves nothing to retry from, so its copy goes with it.
+                self.assertEqual(os.path.lexists(copy), enable)
+                self.assertEqual(desktop.exists(), enable)
+                failing = False
+                exe_handler.configure(enable, self.env, expected=defaults)
+                self.assertFalse(os.path.lexists(copy))
+                self.assertEqual(desktop.exists(), enable)
+
+    def test_custom_data_home_removes_the_old_pair_only_when_registration_cannot_revert(self):
+        old = self.root / ".local/share/swayshell/swayshell-run-exe.sh"
+        old.parent.mkdir(parents=True)
+        desktop = self.root / ".local/share/applications" / exe_handler.DESKTOP_ID
+        desktop.parent.mkdir(parents=True)
+        script = b"#!/usr/bin/bash\n# swayshell run-exe launcher\nexit 0\n"
+        entry = exe_handler.DESKTOP_MARKER + f'Type=Application\nExec="{old}" %f\n'.encode()
+        old.write_bytes(script)
+        desktop.write_bytes(entry)
+        config = self.root / "config/mimeapps.list"
+        defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
+        old_refresh = [exe_handler.UPDATE_DATABASE, str(desktop.parent)]
+        new_refresh = [exe_handler.UPDATE_DATABASE, str(exe_handler.desktop_path().parent)]
+        write_file = exe_handler.write_file
+        failure = None
+        refreshed = []
+
+        def xdg(args, env, *, required=False):
+            if args[0] == exe_handler.XDG_MIME:
+                (Path(env["XDG_CONFIG_HOME"]) / "mimeapps.list").write_text(
+                    "[Default Applications]\n" + "".join(
+                        f"{mime}={exe_handler.DESKTOP_ID};\n" for mime in args[3:]))
+                return ""
+            refreshed.append((args, required))
+            if required and failure == "database update":
+                raise subprocess.CalledProcessError(1, args[0])
+            if required and failure == "settings changed":
+                config.write_text("[Added Associations]\n")
+            return ""
+
+        def write(path, content, mode, *, replace):
+            if path == config and failure == "associations write":
+                raise PermissionError(13, "Permission denied", str(path))
+            write_file(path, content, mode, replace=replace)
+
+        with patch.object(exe_handler, "xdg", side_effect=xdg), \
+                patch.object(exe_handler, "write_file", side_effect=write), \
+                patch.object(exe_handler, "current_defaults", return_value=defaults):
+            for failure in ("database update", "settings changed", "associations write"):
+                with self.subTest(failure=failure):
+                    config.unlink(missing_ok=True)
+                    refreshed.clear()
+                    with self.assertRaises((OSError, subprocess.SubprocessError)):
+                        exe_handler.configure(True, self.env, expected=defaults)
+                    self.assertFalse(exe_handler.registered())
+                    self.assertTrue(desktop.is_file())
+                    self.assertEqual(desktop.read_bytes(), entry)
+                    self.assertEqual(old.read_bytes(), script)
+                    self.assertNotIn(old_refresh, [args for args, _ in refreshed])
+            failure = None
+            config.unlink(missing_ok=True)
+            refreshed.clear()
+            exe_handler.configure(True, self.env, expected=defaults)
+        self.assertTrue(exe_handler.registered())
+        self.assertFalse(os.path.lexists(desktop))
+        self.assertFalse(os.path.lexists(old))
+        # The old folder is refreshed too, without making the change depend on it.
+        self.assertEqual(refreshed, [(new_refresh, True), (old_refresh, False)])
+
+    def test_copy_in_the_old_fixed_location_is_removed_with_a_custom_data_home(self):
+        # Up to v0.1.26 the copy was in ~/.local/share even with XDG_DATA_HOME set.
+        old = self.root / ".local/share/swayshell/swayshell-run-exe.sh"
+        current = self.root / "data/swayshell/swayshell-run-exe.sh"
+        script = b"#!/usr/bin/bash\n# swayshell run-exe launcher\nexit 0\n"
+        foreign = self.root / "foreign"
+        foreign.write_bytes(script)
+        for path in (old, current):
+            path.parent.mkdir(parents=True)
+            path.write_bytes(script)
+        with patch.object(exe_handler, "xdg", return_value=""):
+            exe_handler.configure(False, self.env)
+            self.assertFalse(os.path.lexists(old))
+            self.assertFalse(os.path.lexists(current))
+            for symlink in (False, True):
+                with self.subTest(symlink=symlink):
+                    if symlink:
+                        old.symlink_to(foreign)
+                    else:
+                        old.write_text("user contents\n")
+                    try:
+                        exe_handler.configure(False, self.env)
+                        self.assertEqual(old.is_symlink(), symlink)
+                        self.assertTrue(old.exists())
+                    finally:
+                        old.unlink()
+
+    def test_old_desktop_file_that_runs_the_old_copy_is_removed_with_it_only_if_own(self):
+        old = self.root / ".local/share/swayshell/swayshell-run-exe.sh"
+        old.parent.mkdir(parents=True)
+        desktop = self.root / ".local/share/applications" / exe_handler.DESKTOP_ID
+        desktop.parent.mkdir(parents=True)
+        script = b"#!/usr/bin/bash\n# swayshell run-exe launcher\nexit 0\n"
+        run = f'Exec="{old}" %f\n'.encode()
+        foreign = self.root / "foreign desktop"
+        foreign.write_bytes(exe_handler.DESKTOP_MARKER + run)
+        for kind in ("own", "foreign", "link", "own without the copy"):
+            with self.subTest(desktop=kind), patch.object(exe_handler, "xdg", return_value="") as xdg:
+                old.write_bytes(script)
+                desktop.unlink(missing_ok=True)
+                if kind == "link":
+                    desktop.symlink_to(foreign)
+                elif kind == "own without the copy":
+                    desktop.write_bytes(exe_handler.DESKTOP_MARKER + b"Exec=/elsewhere/run-exe.sh %f\n")
+                else:
+                    desktop.write_bytes((exe_handler.DESKTOP_MARKER if kind == "own" else b"") + run)
+                exe_handler.configure(False, self.env)
+                self.assertEqual(os.path.lexists(desktop), kind != "own")
+                self.assertEqual(os.path.lexists(old), kind in ("foreign", "link"))
+                self.assertEqual([call.args[0] for call in xdg.call_args_list],
+                                 [[exe_handler.UPDATE_DATABASE, str(desktop.parent)]] if kind == "own" else [])
+
+    def test_tool_output_that_is_not_utf8_does_not_interrupt_install_or_cleanup(self):
+        old = self.root / ".local/share/swayshell/swayshell-run-exe.sh"
+        old.parent.mkdir(parents=True)
+        old.write_bytes(b"#!/usr/bin/bash\n# swayshell run-exe launcher\nexit 0\n")
+        desktop = self.root / ".local/share/applications" / exe_handler.DESKTOP_ID
+        desktop.parent.mkdir(parents=True)
+        desktop.write_bytes(exe_handler.DESKTOP_MARKER + f'Exec="{old}" %f\n'.encode())
+        # update-desktop-database names the files it rejects, whatever their encoding.
+        tool = self.root / "update-desktop-database"
+        tool.write_text("#!/usr/bin/sh\nprintf 'bad\\377.desktop\\n'\nprintf 'bad\\377.desktop\\n' >&2\n")
+        tool.chmod(0o700)
+        chosen = dict.fromkeys(exe_handler.MIME_TYPES, "chosen.desktop")
+
+        with patch.object(exe_handler, "UPDATE_DATABASE", str(tool)), \
+                patch.object(exe_handler, "current_defaults", return_value=chosen), \
+                patch.object(exe_thumbnail, "setup") as setup:
+            exe_handler.install()
+
+        setup.assert_called_once_with(True)
+        self.assertTrue(exe_handler.registered())
+        self.assertFalse(os.path.lexists(old))
+        self.assertFalse(os.path.lexists(desktop))
 
     def test_opt_out_survives_install_until_explicitly_enabled(self):
         defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
