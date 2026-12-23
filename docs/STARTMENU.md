@@ -68,7 +68,31 @@ juegos y herramientas) y muestra una sola fila por aplicación:
 - Si estás en **Eliminar** (o en uno de sus submenús), la búsqueda solo ofrece
   **Eliminar** lo instalado. Una CLI sin desinstalador compatible aparece como
   fila informativa (`startmenu.ai_remove_manual`).
-- Mientras el sistema comprueba lo instalado no se ofrece instalar ni abrir.
+- Mientras el sistema comprueba lo instalado no se ofrece instalar ni abrir. Una
+  aplicación con acceso directo ya presente se ofrece abrir sin esperar.
+- Si la lista de aplicaciones no se puede leer (falla o tarda más de cinco
+  segundos), las aplicaciones que se reconocen por su acceso directo y no constan
+  como instaladas aparecen como **Desconocido**, tanto en su página como en la
+  búsqueda, sin ofrecer instalarlas, y el pie avisa del fallo. Vale también para
+  **Battle.net** y para el paso de la máquina Windows de **Primeros pasos**, salvo
+  si la comprobación del sistema no encontró el acceso directo de la máquina en
+  su sitio (porque aún no se creó o porque se retiró): entonces esa fila de
+  Herramientas, y su paso de la guía si hay máquina, no quedan en
+  **Desconocido** (la lista aún podría traer el acceso directo ya retirado) y
+  ofrecen crearla. Las
+  entradas sin acceso directo que comprobar (como las herramientas de IA de
+  terminal, que tienen su propia comprobación, o las que no declaran ninguno)
+  conservan su estado: ofrecen **Instalar** si no están instaladas y **Abrir**
+  si su comprobación dice que ya lo están. Antes de que Inicio consulte el sistema
+  (la guía que se abre al iniciar sesión no lo hace), el paso de la máquina Windows
+  se ofrece sin estado ni aviso; solo al elegirlo se consulta y queda como
+  **Desconocido** o **Cargando aplicaciones…**, sin ejecutar nada. Si /dev/kvm
+  falta, el motivo de la máquina Windows se muestra antes que el aviso de lista no
+  leída. Inicio vuelve a leer la lista cada vez que se abre. Si una lectura falla,
+  el aviso se mantiene hasta que otra termina bien. Mientras ninguna lo haya hecho,
+  cada apertura deja esas filas inactivas y el pie dice **Cargando aplicaciones…**
+  al seleccionarlas (en la búsqueda lo muestra la propia fila) hasta que la
+  lectura responde o vence su plazo de 5 s.
 
 **Todas las aplicaciones**, la primera fila de **Aplicaciones**, junta las
 aplicaciones instaladas, incluidas las del catálogo que no tienen acceso directo
@@ -166,12 +190,16 @@ swayshell, las aplicaciones fijadas y recientes (solo con el diseño Eleven o co
 diseño Crystal, y sin barra de tareas) y el archivo `windows-vm.json`, que indica si
 hay una máquina de Windows (instalada, a medio instalar o quitada conservando sus
 datos). No escanea las aplicaciones instaladas: eso ocurre, como mucho una vez por
-apertura, al salir de la guía o al buscar. Las comprobaciones de hibernación y
-mantenimiento se hacen al pasar a otra sección, al buscar, al elegir **Ver tus
-archivos** o al elegir la fila de Windows. Esas dos filas preguntan primero y abren
-con la respuesta; si falta lo que necesitan, quedan atenuadas con el motivo. Si
-empiezas a buscar o eliges otro paso antes de que llegue la respuesta, no se abren:
-vuelve a elegir la fila.
+apertura, al salir de la guía o al buscar. Solo hay una excepción: si al elegir la
+fila de Windows la comprobación no encuentra el acceso directo ni sabe que falta
+(porque hay un archivo ajeno con su nombre), esa fila lee entonces la lista y
+espera a que termine, en lugar de quedar en **Cargando aplicaciones…**, también
+si la comprobación ya había respondido al elegir antes **Ver tus archivos**. Las
+comprobaciones de hibernación y mantenimiento se hacen al pasar a otra sección,
+al buscar, al elegir **Ver tus archivos** o al elegir la fila de Windows. Esas
+dos filas preguntan primero y abren con la respuesta; si falta lo que necesitan,
+quedan atenuadas con el motivo. Si empiezas a buscar o eliges otro paso antes de
+que llegue la respuesta, no se abren: vuelve a elegir la fila.
 
 En cada inicio de sesión, `swayshellctl first-steps` espera al shell y abre
 Inicio en esta página. **No mostrar al iniciar sesión** lo desactiva; la elección
@@ -826,6 +854,13 @@ Cuando hay algo que quitar, el mismo submenú ofrece además **Detener** y
 acceso a `/dev/kvm`, las filas de crear y reparar explican el motivo. En la
 búsqueda, una instalación cortada o con los datos conservados vuelve a ofrecer
 instalar, que continúa donde quedó.
+
+Si la lista de aplicaciones no se puede leer, esa fila sigue la regla general
+(**Desconocido**, sin ofrecer instalar), con una excepción: si la comprobación
+del sistema no encontró el acceso directo de la máquina en su sitio (sin crear o
+retirado), la fila y su paso de **Primeros pasos** (que solo existe si hay
+máquina) no esperan a la lista, ignoran el acceso directo retirado que esta aún
+pueda traer y ofrecen crearla.
 
 Las acciones `windows-vm`, `open-windows-vm`, `stop-windows-vm`,
 `repair-windows-vm` y `remove-windows-vm` de
