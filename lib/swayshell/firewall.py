@@ -815,11 +815,10 @@ def ufw_files_enabled(ufw_conf_text, default_ufw_text):
     defaults = _ufw_assignments(default_ufw_text)
     if conf is None or defaults is None:
         return None
-    # An empty ufw.conf does not turn ufw on; ufw-init aborts without a default file.
-    if not ufw_conf_text:
+    # ufw-init loads no rules from an empty ufw.conf, and aborts safely on an empty
+    # /etc/default/ufw: either way ufw is not started at boot.
+    if not ufw_conf_text or not default_ufw_text:
         return False
-    if not default_ufw_text:
-        return None
     # The only two spellings ufw-init accepts; ufw.conf is sourced last.
     return dict(defaults + conf).get("ENABLED") in ("yes", "YES")
 
@@ -851,13 +850,10 @@ def ufw_enable_rewrites(ufw_conf_text, default_ufw_text):
 
 
 def parse_ufw_config_files(ufw_conf_text, default_ufw_text, *, include_routed=False):
-    # Whether it starts at boot is one question and whether it is on now another: files beyond
-    # the strict reading leave the first untold, and the second is ufw's own reading of them.
-    boot = ufw_files_enabled(ufw_conf_text, default_ufw_text)
-    if boot is None and ufw_conf_text is not None:
-        active = ufw_reads_enabled(ufw_conf_text, default_ufw_text)
-    else:
-        active = boot is True
+    # Whether it starts at boot (ufw_files_enabled) is one question and whether it is on now
+    # another: the second is ufw's own reading of the files, whatever the strict one says. An
+    # unreadable ufw.conf says nothing, so it is not on.
+    active = ufw_conf_text is not None and ufw_reads_enabled(ufw_conf_text, default_ufw_text)
     incoming = ""
     outgoing = ""
     routed = ""
@@ -1073,7 +1069,8 @@ def read_boot_state(backend, binaries, runner, ufw_conf_path, ufw_default_path):
         conf_text = _read_text_file(ufw_conf_path, None)
         default_text = _read_text_file(ufw_default_path, None)
         enabled = ufw_files_enabled(conf_text, default_text)
-        fixable = enabled is False and ufw_enable_rewrites(conf_text, default_text)
+        # An empty /etc/default/ufw stops ufw-init whatever ufw.conf says: writing the line fixes nothing.
+        fixable = enabled is False and bool(default_text) and ufw_enable_rewrites(conf_text, default_text)
     conf_off = enabled is False
     if not binaries.get("systemctl"):
         return "unknown", conf_off, fixable
@@ -1460,6 +1457,9 @@ def read_status(
         return payload
     payload["bootState"], payload["bootConfOff"], payload["bootConfFixable"] = read_boot_state(
         backend, bins, runner, ufw_conf_path, ufw_default_path)
+    if backend == "firewalld" and payload["bootState"] == "masked":
+        # systemd refuses to start a masked unit: activating cannot work until it is unmasked.
+        payload["canSetEnabled"] = False
 
     if backend == "firewalld":
         if firewalld_cli:

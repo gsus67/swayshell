@@ -98,17 +98,20 @@ salto de página o asignar un nombre que la shell protege o necesita (`UID`,
 `PATH`, `IFS`, `DATA_DIR`, de donde `ufw-init-functions` carga
 `ufw.conf`, y similares).
 
-Si ambos se entienden y no queda `ENABLED=yes` (también con `ufw.conf` vacío),
+Si ambos se entienden y no queda `ENABLED=yes` (también con `ufw.conf` o
+`/etc/default/ufw` vacíos: `ufw-init` aborta sin cargar reglas),
 `bootConfOff` es verdadero, sea cual sea el estado de la unidad, y con la unidad
 habilitada `bootState` es `conf_disabled`. Si alguno no se puede leer o
-entender, o `/etc/default/ufw` está vacío, `bootConfOff` es falso y con la unidad
-habilitada `bootState` es `unknown`. Las políticas predeterminadas tampoco se
-toman de un `/etc/default/ufw` que no se entienda.
+entender, `bootConfOff` es falso y con la unidad habilitada `bootState` es
+`unknown`. Las políticas predeterminadas tampoco se toman de un
+`/etc/default/ufw` que no se entienda.
 
-Que no se sepa si arranca con el equipo no es que esté apagado: `active` (si
-está encendido ahora) y la elección del motor no dependen de esa lectura
-estricta. Si los dos archivos se entienden, `active` es lo que carga `ufw-init`.
-Si no, es lo que lee UFW por su cuenta: de `/etc/default/ufw` y después de
+Que no se sepa si arranca con el equipo no es que esté apagado, ni lo contrario:
+`active` (si está encendido ahora) y la elección del motor no dependen de esa
+lectura estricta, que solo decide `bootState` y `bootConfOff`. `active` es lo que
+lee UFW por su cuenta, también cuando los dos archivos se entienden (un
+`ENABLED=Yes` está encendido para UFW aunque no cargue reglas al arrancar):
+de `/etc/default/ufw` y después de
 `/etc/ufw/ufw.conf`, las líneas que empiezan por `NOMBRE=valor` o
 `NOMBRE="valor"` (no con comillas simples al principio del valor), con el nombre
 y el valor en minúsculas y las comillas, dobles y simples, quitadas de los dos
@@ -126,14 +129,16 @@ cuando activar ya escribe `ENABLED=yes` (`bootConfFixable`): `ufw enable` lo
 escribe si UFW, con la lectura de arriba de los dos archivos, no lee `yes`, y
 solo entonces. Es el caso de un `ENABLED=no`, de un `ENABLED='Yes'` (con comillas
 simples UFW no lo lee), de una línea `ENABLED=` vacía, de un `ufw.conf` vacío o
-sin línea `ENABLED`. En los demás casos el aviso pide editar la línea a
+sin línea `ENABLED`, salvo con `/etc/default/ufw` vacío, donde `ufw-init` aborta
+y escribir la línea no lo arregla (`bootConfFixable` es falso). En los demás casos el aviso pide editar la línea a
 `ENABLED=yes`: UFW da por habilitado un `ENABLED=Yes`, o un `yes` de
 `/etc/default/ufw` que un `ENABLED='no'` de `ufw.conf` no tapa para UFW, así que
 `sudo ufw enable` no escribe nada.
 Con `disabled` y `masked` se indica la orden para la unidad. SwayShell no
 ejecuta ninguna de esas órdenes ni edita el archivo. Con `firewalld`
 enmascarado y detenido el aviso dice además que no se puede activar, porque
-systemd rechaza arrancar una unidad enmascarada.
+systemd rechaza arrancar una unidad enmascarada: `canSetEnabled` es falso y la
+ventana no ofrece activar hasta que se desenmascare.
 
 Después de cada intento de cambio de zona o encendido se relee el estado básico
 sin privilegios, sin cargar reglas ni exigirlas para verificar el cambio. Para el

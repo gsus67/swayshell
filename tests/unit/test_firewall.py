@@ -961,7 +961,7 @@ class FirewallBootStateTests(unittest.TestCase):
 
     def test_the_live_state_survives_an_untold_boot_state(self):
         beyond = 'IPT_MODULES="a" # x\n'
-        cases = (("ENABLED=yes\n", beyond, True), ("ENABLED=yes\n", "", True),
+        cases = (("ENABLED=yes\n", beyond, True),
                  ("ENABLED=yes\r\n", STOCK_UFW_DEFAULT, True), ("ENABLED=yes\nunset ENABLED\n", STOCK_UFW_DEFAULT, True),
                  ("LOGLEVEL=low\n", beyond + "ENABLED=yes\n", True), ("ENABLED=no\n", beyond, False),
                  ("ENABLED=yes\nENABLED=no;\n", STOCK_UFW_DEFAULT, False), ("ENABLED=$X\n", STOCK_UFW_DEFAULT, False),
@@ -972,7 +972,7 @@ class FirewallBootStateTests(unittest.TestCase):
 
     def test_default_ufw_is_sourced_before_ufw_conf(self):
         crlf = STOCK_UFW_DEFAULT.replace("\n", "\r\n")
-        for default in ("", crlf, "\r\n"):
+        for default in (crlf, "\r\n"):
             with self.subTest(default=default):
                 self.assert_ufw_state("ENABLED=yes\n", default, None)
         unreadable = self.status("ufw", "enabled\n", ufw_default=None)
@@ -984,7 +984,34 @@ class FirewallBootStateTests(unittest.TestCase):
 
     def test_an_empty_ufw_conf_loads_nothing_whatever_the_default_says(self):
         result = self.status("ufw", "enabled\n", ufw_conf="", ufw_default=STOCK_UFW_DEFAULT + "ENABLED=yes\n")
-        self.assertEqual((result["bootState"], result["active"]), ("conf_disabled", False))
+        # ufw itself reads the yes of the other file: it is on now, but a restart loads nothing.
+        self.assertEqual((result["bootState"], result["active"]), ("conf_disabled", True))
+
+    def test_an_empty_default_ufw_loads_nothing_whatever_ufw_conf_says(self):
+        # ufw-init aborts on it: not told as unknown, but off at boot, and writing the line fixes nothing.
+        for conf, active in (("ENABLED=yes\n", True), ("ENABLED=no\n", False)):
+            with self.subTest(conf=conf):
+                result = self.status("ufw", "enabled\n", ufw_conf=conf, ufw_default="")
+                self.assertEqual((result["bootState"], result["bootConfOff"], result["bootConfFixable"],
+                                  result["active"]), ("conf_disabled", True, False, active))
+
+    def test_ufw_is_active_as_ufw_reads_it_whatever_ufw_init_loads(self):
+        # The strict reading is the boot state only: ufw reads Yes, and skips a quoted 'no'.
+        for conf, default in (("ENABLED=Yes\n", STOCK_UFW_DEFAULT),
+                              ("ENABLED='no'\n", STOCK_UFW_DEFAULT + "ENABLED=Yes\n"),
+                              ("LOGLEVEL=low\n", STOCK_UFW_DEFAULT + "ENABLED=Yes\n")):
+            with self.subTest(conf=conf, default=default):
+                result = self.status("ufw", "enabled\n", ufw_conf=conf, ufw_default=default)
+                self.assertEqual((result["active"], result["bootState"], result["bootConfOff"]),
+                                 (True, "conf_disabled", True))
+                self.assertIs(fw.parse_ufw_config_files(conf, default)["active"], True)
+        self.assertIs(fw.parse_ufw_config_files(None, STOCK_UFW_DEFAULT + "ENABLED=yes\n")["active"], False)
+
+    def test_a_masked_firewalld_cannot_be_activated(self):
+        masked = self.status("firewalld", "masked\n")
+        self.assertEqual((masked["bootState"], masked["canSetEnabled"]), ("masked", False))
+        for answer in ("enabled\n", "disabled\n"):
+            self.assertTrue(self.status("firewalld", answer)["canSetEnabled"])
 
     def test_ufw_enable_rewrites_the_line_only_when_ufw_reads_it_as_not_yes(self):
         # ufw reads /etc/default/ufw and then ufw.conf for lines NAME=value or NAME="value" (not
