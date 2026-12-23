@@ -61,7 +61,7 @@ def lex(text):
                 end += 2 if text[end] == "\\" else 1
             end, kind, last = min(end + 1, len(text)), "string", '"'
         elif pair in ("//", "/*"):
-            end = text.find("\n" if pair == "//" else "*/", index)
+            end = text.find("\n" if pair == "//" else "*/", index + 2)
             end, kind = len(text) if end < 0 else end + (0 if pair == "//" else 2), "comment"
         elif char == "/" and (not last or last in REGEX_AFTER_CHARS or last in REGEX_AFTER_WORDS) and regex_end(text, index):
             end, kind, last = regex_end(text, index), "regex", "0"
@@ -731,12 +731,13 @@ ShellRoot {
             "function g(x = /a/ /* y: int = 7 */, y: int = 8) {} // /'/\n"
             "function h(x = 1, y = count++ / 2, z: int = 9) {}\n"
             "function i(x = 1 / 2 // c'\n, y: int = 10) {}\n"
+            "function j(x = 1 /*/ y: int = 11 */, y: int = 12) {}\n"
         )
         self.assertEqual([parameter for _, parameter in annotated_defaults(text)], [
             "y: int = 1", "y: int = 2", "y: int = 3", "y: int = 4", "z: int = 5", "z: int = 6", "y: int = 8",
-            "z: int = 9", "y: int = 10",
+            "z: int = 9", "y: int = 10", "y: int = 12",
         ])
-        self.assertEqual([line for line, _ in annotated_defaults(text)], [1, 2, 3, 4, 5, 6, 7, 8, 9])
+        self.assertEqual([line for line, _ in annotated_defaults(text)], [1, 2, 3, 4, 5, 6, 7, 8, 9, 11])
 
     def test_the_scanner_blanks_comments_but_not_regular_expressions(self):
         self.assertEqual(
@@ -747,6 +748,8 @@ ShellRoot {
             blank_comments("x / 2 // c\ny = a / b / c"),
             "x / 2 " + " " * len("// c") + "\ny = a / b / c",
         )
+        # `/*/` opens a comment that its own `/` does not close: the `*/` must be searched after the opener.
+        self.assertEqual(blank_comments("a /*/ x */ b"), "a " + " " * len("/*/ x */") + " b")
         self.assertEqual(split_outside("/,/, a, /[,]/, 2", ","), ["/,/", " a", " /[,]/", " 2"])
         self.assertEqual([char for _, char, _ in outside_strings("a = /[(]/ b")], ["a", " ", "=", " ", " ", "b"])
 

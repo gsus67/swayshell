@@ -20,8 +20,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   el QML de `shell/` y de `tests/smoke/`: un parámetro con valor por defecto nunca se anota. Es una
   prueba preventiva: ninguna firma actual lo incumple y no se ha cambiado ninguna firma QML ni el
   comportamiento. La prueba de `panelhost` recorre todos los `.qml` (también las firmas de `function`
-  y las funciones flecha, en varias líneas, con valores con paréntesis, comas o cadenas, y saltando
-  los comentarios) y otra comprueba con ejemplos que distingue una forma de la otra.
+  y las funciones flecha, en varias líneas, con valores con paréntesis, comas o cadenas, saltando
+  los comentarios, que se cierran en el primer `*/` posterior a la apertura, de modo que `/*/ x */`
+  no termina en su propia barra, y reconociendo los literales de expresión regular, de modo que una
+  comilla, un `/*` o una `/` dentro de `[...]` no abren una cadena ni un comentario) y otra comprueba con ejemplos que distingue una forma de la otra.
 - **La prueba de la unión con el servicio ocupado ya no falla al azar (#355).** El formulario
   quita el aviso «ocupado» desde un temporizador de cero milisegundos, una vuelta del bucle después
   de que `busy` baje, y la sonda podía juzgar en ese hueco. Ahora espera una vuelta más, también
