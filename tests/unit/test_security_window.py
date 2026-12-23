@@ -7834,11 +7834,11 @@ class SecurityWindowSourceTests(unittest.TestCase):
             (db, "382-383"): ("def remove_service", 'return self._call("removeService"', ()),
             (pu, "29-33"): ("def unit_flags", '"-p", "".join(("TimeoutStopSec="', ()),
             (pu, "36-45"): ("def stop_argv", "return []", ('"stop"',)),
-            (view, "1143-1150"): ("IconButton {", "}", ('objectName: "firewallActivate"',)),
+            (view, "1146-1153"): ("IconButton {", "}", ('objectName: "firewallActivate"',)),
             (service, "199-203"): ("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
             ("shell/core/Theme.qml", "71"): ("readonly property color barForeground", None, ("< 4.5",)),
-            ("shell/core/Icons.qml", "51"): ('"windows-vm": "', None, ('"terminal": ">_"',)),
-            ("shell/core/Icons.qml", "89"): ('"windows-vm": "', None, ('"terminal": "\\uDB80\\uDD8D"',)),
+            ("shell/core/Icons.qml", "52"): ('"windows-vm": "', None, ('"terminal": ">_"',)),
+            ("shell/core/Icons.qml", "91"): ('"windows-vm": "', None, ('"terminal": "\\uDB80\\uDD8D"',)),
         }
         cited = self.design_line_citations(design, {Path(path).name: path for path, _ in expected})
         self.assertTrue(cited)
