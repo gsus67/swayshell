@@ -7,7 +7,10 @@ independientemente de sus etiquetas:
   `gitleaks`, `ruff-s` y `shellcheck`, todos en `security.yml`.
 - **Análisis y pruebas**: `Analyze (python)` de
   `codeql.yml`, `osv-scan` de `osv.yml` y `unit` de `unit.yml`, incluida la
-  suite completa de pruebas unitarias.
+  suite completa de pruebas unitarias. `unit` es el resumen que exige que
+  pasen los tres shards `unit-shard (1/3)`, `unit-shard (2/3)` y
+  `unit-shard (3/3)` (véase más abajo). `unit` conserva el nombre del check
+  como resumen estable: falla si algún shard falla, se cancela o se omite.
 
 Los `push` a `main` también ejecutan todas las verificaciones. Las
 revisiones programadas semanales (`codeql.yml`, `osv.yml` y `security.yml`)
@@ -16,7 +19,18 @@ también ejecutan todo; `unit.yml` no tiene ejecución programada.
 Los flujos de trabajo en `.github/workflows/` validan cada cambio y ejecutan
 revisiones semanales:
 
-- `unit.yml`: pruebas unitarias de Python y validación de estado QML/JS.
+- `unit.yml`: pruebas unitarias de Python y validación de estado QML/JS. La
+  suite (26-30 minutos en un solo job) se reparte en una matriz de 3 shards
+  (`unit-shard`) que corren en paralelo, cada uno en su contenedor de Fedora y
+  con el usuario sin privilegios de siempre. `tests/ci_shards.py` descubre los
+  módulos `tests/unit/test*.py`, pesa los lentos de forma explícita (`WEIGHTS`)
+  y reparte el resto de forma determinista: cada módulo corre en exactamente un
+  shard y uno nuevo entra solo, sin tocar el workflow. Un shard sin módulos
+  falla. El trabajo `unit` espera a los tres y falla si alguno no termina en
+  éxito, también si se cancela o se omite (`if: always()` impide que un shard
+  fallido deje el resumen omitido, que no bloquearía la integración). Tras
+  añadir un módulo muy lento, añádelo a `WEIGHTS` para mantener el equilibrio;
+  `python3 tests/ci_shards.py SHARD 3` muestra los módulos de un shard.
 - `security.yml`: detección de secretos con Gitleaks, reglas de seguridad de
   Python con Ruff (`--select S`), revisión de scripts shell con ShellCheck y
   control de términos prohibidos en el árbol.
