@@ -3426,7 +3426,10 @@ class DelicateBooleanTests(unittest.TestCase):
         self.assertIn("parsed.canRevert !== false", service)
         # The bridge JSON documented for the page names both keys, and not that the way back is always offered.
         docs = (ROOT / "docs/SELINUX.md").read_text()
-        self.assertIn("`warningKey` (solo en", docs)
+        self.assertIn("`warningKey` (solo en\n`preview-boolean` y `preview-apply-alert-fix`", docs)
+        self.assertIn("`set-boolean` y `apply-alert-fix`", docs)
+        self.assertIn("añade `warningKey`", docs)
+        self.assertIn("puede devolver `canRevert: false`", docs)
         self.assertIn("`canRevert`", docs)
         self.assertNotIn("se ofrece siempre", docs)
 

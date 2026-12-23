@@ -1878,7 +1878,7 @@
   "selinux.warn.deny_execmem": "Cuidado: los programas que generan código en memoria, como navegadores web o Java, pueden dejar de funcionar.",
   "selinux.warn.kernel_modules": "Cuidado: relaja la protección y cualquier programa confinado podrá pedir al núcleo que cargue módulos.",
   "selinux.warn.exec_memory": "Cuidado: relaja la protección de memoria de tus programas y facilita aprovechar sus fallos.",
-  "selinux.warn.ptrace": "Cuidado: ningún programa podrá depurar o seguir a otro, así que depuradores y herramientas de trazado como gdb o strace dejarán de funcionar.",
+  "selinux.warn.ptrace": "Cuidado: ningún programa podrá depurar o rastrear a otro, así que depuradores y herramientas de trazado como gdb o strace dejarán de funcionar.",
   "selinux.warn.mmap_low": "Cuidado: algunos programas confinados podrán proyectar memoria en la zona baja que el núcleo reserva (vm.mmap_min_addr), lo que relaja una defensa y facilita aprovechar fallos del núcleo.",
   "selinux.warn.sysadm_login": "Cuidado: se podrá entrar con el rol de administración de SELinux (sysadm) por SSH o por el inicio de sesión gráfico, lo que relaja el confinamiento de esas sesiones.",
   "selinux.boolean_terminal_done": "Se cerró la terminal. Su propia salida indica si el cambio se hizo; la lista muestra el estado actual.",

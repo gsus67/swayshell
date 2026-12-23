@@ -141,8 +141,9 @@ El resultado es JSON con `ok`, `messageKey`, `command` (la vista previa),
 `previousValue` (el valor leído **antes** de aplicar, para ofrecer la reversión: el mismo
 `setsebool` con el valor contrario y el mismo `-P`, siempre como acción nueva con su
 propia confirmación; sin `-P` el cambio ya se pierde al reiniciar), `warningKey` (solo en
-`preview-boolean` y solo si el booleano es delicado, véase arriba) y `canRevert`. `canRevert`
-aparece únicamente como `false` en `set-boolean` cuando la reversión no se puede ofrecer (la
+`preview-boolean` y `preview-apply-alert-fix`, y solo si el booleano es delicado, véase arriba)
+y `canRevert`. `canRevert` aparece únicamente como `false` en `set-boolean` y `apply-alert-fix`
+(que pasa por `set-boolean`) cuando la reversión no se puede ofrecer (la
 vuelta al valor anterior guardada con `-P` sería rechazada por `selinux.boolean_session_only`, o
 `secure_mode_policyload` bloquea los booleanos hasta reiniciar); entonces la página descarta
 `previousValue` y no muestra «Revertir». En los demás cambios «Revertir» se ofrece con `previousValue`.
@@ -839,8 +840,8 @@ de la interfaz se describe en «Página de avisos (PR 6c)».
 | Acción | Qué hace | Polkit |
 | --- | --- | --- |
 | `alerts` | `sealert -l '*'` como el usuario (y `getsebool -a` si hay avisos); clasifica cada sugerencia | No |
-| `preview-apply-alert-fix <true\|false> <sugerencia>` | Comandos exactos de una sugerencia `safe` | No |
-| `apply-alert-fix <true\|false> <sugerencia>` | Aplica esa sugerencia | Sí |
+| `preview-apply-alert-fix <true\|false> <sugerencia>` | Comandos exactos de una sugerencia `safe`; si es un booleano delicado añade `warningKey` | No |
+| `apply-alert-fix <true\|false> <sugerencia>` | Aplica esa sugerencia; en un booleano puede devolver `canRevert: false` | Sí |
 | `preview-set-enforcing` | Comando para volver a `enforcing` | No |
 | `set-enforcing` | `pkexec setenforce 1`, solo desde `permissive` | Sí |
 
