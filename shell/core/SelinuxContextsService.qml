@@ -22,8 +22,11 @@ Scope {
     // The preview only reads (the preflight): a short limit.
     property int timeoutMs: 15000
     // The helper allows 160 s to a rule, 300 s to a relabel and 75 s to the read of the local port
-    // rules, each with its own deadline; the interface waits that long plus this margin.
-    property int marginMs: 10000
+    // rules, each with its own deadline, and reads the mode (10 s) before each plan; the interface waits
+    // that long (Contexts.seconds adds the reads past the first) plus this margin, which includes one
+    // read and the 20 s the helper may need to stop the unit of a step that timed out (5 s to reap the
+    // killed client, up to 10 s to stop its unit and 5 s to reap that stop command).
+    property int marginMs: 30000
 
     // The same keys as ERROR_KEYS in lib/swayshell/selinux.py. Any other value is a failure of the
     // kind of the request, never the raw key.
@@ -35,9 +38,11 @@ Scope {
         "selinux.port_invalid", "selinux.home_type_refused", "selinux.context_failed", "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
         "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
         "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
-        "selinux.preflight.read_failed", "selinux.preflight.ports_not_loaded",
-        "selinux.alerts_missing", "selinux.alerts_unreadable",
-        "selinux.alert_not_applicable", "selinux.enforcing_unchanged", "selinux.mode_failed"]
+        "selinux.preflight.read_failed", "selinux.preflight.ports_not_loaded", "selinux.alerts_missing",
+        "selinux.alerts_unreadable", "selinux.alert_not_applicable", "selinux.enforcing_unchanged",
+        "selinux.mode_failed", "selinux.interrupted"]
+    // A change that ends with one of these may have been made (UNCERTAIN_KEYS in the helper).
+    readonly property var uncertainKeys: ["selinux.timeout", "selinux.interrupted"]
     // What a finished action answers with, per action. The reads of the port rules have no key of
     // their own: the interface says that they were loaded.
     readonly property var appliedKeys: ({
@@ -176,12 +181,14 @@ Scope {
 
     // The rules handed back to the helper: only a port action carries them. Null while a list it
     // needs was not loaded: removing needs the local one, adding also the one of the policy.
+    // It reads the lists themselves, not `portsLoaded` / `policyPortsLoaded`: it is also called from a
+    // handler of their change signals, where those derived bindings may not have been updated yet.
     function rulesFor(request: var): var {
-        if (!request || !portsLoaded)
+        if (!request || localPorts === null)
             return null;
         if (request.action === "remove-port")
             return {local: localPorts};
-        if (request.action === "set-port" && policyPortsLoaded)
+        if (request.action === "set-port" && policyPorts !== null)
             return {local: localPorts,
                 policy: Contexts.overlappingRules(policyPorts, request.protocol, request.port)};
         return null;
@@ -472,8 +479,9 @@ Scope {
             forgetPorts();
     }
 
-    function failUnknown(): void {
-        failApply("selinux.timeout");
+    // `key` is "selinux.timeout" only when a time limit really ran out.
+    function failUnknown(key: string): void {
+        failApply(key);
         markUncertain(lastRequest);
     }
 
@@ -530,7 +538,7 @@ Scope {
             // The helper died, was cut short or answered something unreadable: the change may have
             // been made, so it is as uncertain as the interface's own time-out (the way back and the
             // retry stay, the cached rules of the ports go).
-            failUnknown();
+            failUnknown("selinux.interrupted");
         } else {
             failApply(failureKey(request));
             applyRevert = null;
@@ -583,13 +591,13 @@ Scope {
             applyPartial = true;
             applyRetry = Contexts.retryMatches(parsed.retry, request) ? parsed.retry ?? null : null;
             applyRelabelRetry = relabelOf(parsed.relabelRetry, request);
-            // A rule that timed out may have changed the rules of the ports.
-            if (applyMessageKey === "selinux.timeout" && (request.action === "set-port"
+            // A rule that was cut off may have changed the rules of the ports.
+            if (uncertainKeys.includes(applyMessageKey) && (request.action === "set-port"
                     || request.action === "remove-port"))
                 forgetPorts();
-        } else if (applyMessageKey === "selinux.timeout") {
-            // The helper's own limit ran out on a single command (a port, a relabel): it does not say
-            // whether it finished, so this is as uncertain as the interface's own time-out.
+        } else if (uncertainKeys.includes(applyMessageKey)) {
+            // A single command (a port, a relabel) was cut off: it does not say whether it
+            // finished, so this is as uncertain as the interface's own time-out.
             markUncertain(request);
         } else {
             applyRevert = null;
@@ -678,7 +686,7 @@ Scope {
         onTriggered: {
             service.applyTimedOut = true;
             service.stopApply();
-            service.failUnknown();
+            service.failUnknown("selinux.timeout");
         }
     }
 

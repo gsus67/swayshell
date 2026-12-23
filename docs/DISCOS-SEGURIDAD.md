@@ -65,6 +65,7 @@ directorios inseguros y archivos ajenos. No se modifican otros ajustes de SDDM,
 por lo que una configuración previa puede afectar al resultado. El indicador
 del panel describe el archivo propio, no la configuración efectiva completa.
 No se modifican las políticas de autenticación ni los controles de seguridad.
+
 El programa del panel se niega a consultar o cambiar el ajuste si se ejecuta como
 root (UID 0): la elevación ocurre solo en el proceso privilegiado, mediante
 Polkit. Ante un error inesperado responde con `security.failed`.
@@ -83,3 +84,11 @@ Releer o desactivar no resuelve un archivo enlazado o ajeno. Revísalo como
 administrador y, si no lo quieres, bórralo con
 `sudo rm -i /etc/sddm.conf.d/zz-swayshell-autologin.conf`; en un enlace simbólico
 esto quita el enlace, no su destino.
+
+El cambio tiene un plazo de 120 segundos (#288). Al vencer, si falla la espera
+o si el cliente termina con una señal, se ejecuta `systemctl --user stop` sobre su
+unidad transitoria con nombre único, que además lleva `RuntimeMaxSec`, y se
+muestra «resultado incierto»: la parada la pide el usuario sin privilegios y no
+está comprobado que detenga lo que ya corre como `root`, así que hay que mirar el
+estado actual antes de repetirlo. Si una señal mata al propio auxiliar, no hay
+parada explícita: solo queda `RuntimeMaxSec` como tope de la unidad.

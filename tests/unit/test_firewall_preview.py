@@ -13,6 +13,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
 sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell import firewall as fw
@@ -185,22 +188,28 @@ class FirewalldPreviewMatchesExecutionTests(unittest.TestCase):
         self.assertEqual(shown[shown.index("--") + 1:], argv)
         self.assertEqual(len(shown), len(real))
         self.assertIn("--setenv=DISPLAY=:0", real)
+        # The unit gets a new random name on every launch, so the shown one is masked.
+        self.assertEqual([item for item in shown if item.startswith("--unit=")],
+                         ["--unit=swayshell-priv-….service"])
         # The card is told the values were hidden on purpose (and says so to the person).
         self.assertTrue(step["detailsMasked"])
 
-    def test_details_are_not_marked_masked_when_nothing_was_hidden(self):
+    def test_details_are_marked_masked_only_when_something_was_hidden(self):
         plain = fw.preview_action("save-permanent", [], backend="firewalld", binaries=BINS)["steps"][0]
         self.assertFalse(plain["detailsMasked"])
         self.assertNotIn("…", plain["details"])
         wrapped = fw.preview_action("save-permanent", [], backend="firewalld", binaries=WRAPPED, env={})["steps"][0]
-        self.assertFalse(wrapped["detailsMasked"])
+        # Without session variables the unit name is still hidden, and the card says so.
+        self.assertIn("--unit=swayshell-priv-….service", shlex.split(wrapped["details"]))
+        self.assertNotRegex(wrapped["details"], r"swayshell-priv-[0-9a-f]")
+        self.assertTrue(wrapped["detailsMasked"])
 
     def test_preview_never_probes_or_runs_anything(self):
         with patch.object(fw, "detect_backend", side_effect=AssertionError("probe")), \
                 patch.object(fw, "read_status", side_effect=AssertionError("probe")), \
                 patch.object(fw, "FirewalldClient", side_effect=AssertionError("client")), \
                 patch.object(dbus.subprocess, "run", side_effect=AssertionError("run")), \
-                patch.object(fw.subprocess, "run", side_effect=AssertionError("run")):
+                patch.object(fw.subprocess, "Popen", side_effect=AssertionError("run")):
             fw.preview_action("add-port", ["80", "tcp", "work", "--permanent"], backend="firewalld",
                               binaries=BINS, default_zone="public")
             fw.preview_action("set-enabled", ["on"], backend="firewalld", binaries=BINS)

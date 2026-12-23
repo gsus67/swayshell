@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import pwd
 import shutil
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -14,10 +15,12 @@ import unittest
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
-import security  # noqa: E402
 sys.path.insert(0, str(ROOT))
-from tests.unit.probe_process import run_in_group  # noqa: E402
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
+sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
+import security
+from tests.unit.probe_process import run_in_group
 
 
 class SecurityTests(unittest.TestCase):
@@ -81,7 +84,10 @@ class SecurityTests(unittest.TestCase):
                                                  state=state, runner=runner), reason)
                 runner.assert_not_called()
                 self.assertEqual(security.change("disable", "", "", state=state, runner=runner), "")
-                self.assertEqual(runner.call_args.args[0][14:], ["disable", "", ""])
+                launched = runner.call_args.args[0]
+                self.assertEqual(launched[launched.index("--") + 1:],
+                                 ["/usr/bin/pkexec", "/usr/bin/python3", "-I", "-c", security.ROOT_HELPER,
+                                  "disable", "", ""])
                 self.configure("disable", "", "")
                 self.assertFalse(self.target.exists())
                 self.configure()
@@ -128,7 +134,8 @@ class SecurityTests(unittest.TestCase):
             with self.subTest(error=error), patch.object(security, "probe", side_effect=error) as probe:
                 self.assertEqual(security.change("disable", "", "", runner=runner), "")
                 probe.assert_not_called()
-                self.assertEqual(runner.call_args.args[0][14:], ["disable", "", ""])
+                args = runner.call_args.args[0]
+                self.assertEqual(args[args.index("--") + 6:], ["disable", "", ""])
 
     def test_probe_fails_closed_when_account_is_missing(self):
         with patch.object(pwd, "getpwuid", side_effect=KeyError("missing")):
@@ -219,10 +226,15 @@ class SecurityTests(unittest.TestCase):
         state = {"user": "alice", "sessions": ["sway.desktop"], "canEnable": True}
         self.assertEqual(security.change("enable", "alice", "sway.desktop", runner=runner, state=state), "")
         args = runner.call_args.args[0]
-        self.assertEqual(args[:9], ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet",
-                                    "--collect", "--expand-environment=no", "--service-type=exec", "--"])
-        self.assertEqual(args[9:14], ["/usr/bin/pkexec", "/usr/bin/python3", "-I", "-c", security.ROOT_HELPER])
-        self.assertEqual(args[14:], ["enable", "alice", "sway.desktop"])
+        self.assertEqual(args[:8], ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet",
+                                    "--collect", "--expand-environment=no", "--service-type=exec"])
+        # A named, bounded unit: the deadline can stop it (#288).
+        separator = args.index("--")
+        self.assertRegex(args[8], r"\A--unit=swayshell-priv-[0-9a-f]{16}\.service\Z")
+        self.assertEqual(args[9:separator], ["-p", "RuntimeMaxSec=125", "-p", "TimeoutStopSec=5"])
+        self.assertEqual(args[separator + 1:separator + 6],
+                         ["/usr/bin/pkexec", "/usr/bin/python3", "-I", "-c", security.ROOT_HELPER])
+        self.assertEqual(args[separator + 6:], ["enable", "alice", "sway.desktop"])
         self.assertNotIn("shell", runner.call_args.kwargs)
         runner.return_value.returncode = 126
         self.assertEqual(security.change("disable", "", "", runner=runner, state=state), "security.failed")
@@ -234,6 +246,77 @@ class SecurityTests(unittest.TestCase):
                               ("alice", "../sway.desktop")):
             self.assertEqual(security.change("enable", user, session, runner=runner, state=state), "security.invalid")
         runner.assert_not_called()
+
+    def test_failures_before_anything_runs_are_failed_not_uncertain(self):
+        # Nothing was started, so the page must not warn that the change may have been applied.
+        runner = Mock()
+        for failure in (OSError("unreadable"), UnicodeError("bad"), ValueError("bad"), KeyError("user")):
+            with self.subTest(failure=failure), patch.object(security, "probe", side_effect=failure):
+                # Only enabling reads the state: disabling never depends on it.
+                self.assertEqual(security.change("enable", "alice", "sway.desktop", runner=runner),
+                                 "security.failed")
+        with patch.object(security, "privileged_unit", None):
+            self.assertEqual(security.change("disable", "", "", runner=runner, state={}), "security.failed")
+        # A state without the keys the request needs.
+        self.assertEqual(security.change("enable", "alice", "sway.desktop", runner=runner,
+                                         state={"canEnable": True}), "security.failed")
+        runner.assert_not_called()
+
+    def test_errors_before_the_launch_are_failed_not_uncertain(self):
+        state = {"user": "alice", "sessions": ["sway.desktop"], "canEnable": True}
+        for error in (RuntimeError("unexpected"), ValueError("embedded null byte")):
+            with self.subTest(error=error):
+                runner = Mock(side_effect=error)
+                with redirect_stderr(io.StringIO()) as diagnostics:
+                    self.assertEqual(security.change("enable", "alice", "sway.desktop",
+                                                     runner=runner, state=state), "security.failed")
+                runner.assert_called_once()
+                self.assertIn(type(error).__name__, diagnostics.getvalue())
+
+    def test_run_client_reports_every_error_after_the_start_as_interrupted(self):
+        for error in (RuntimeError("unexpected"), UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad"),
+                      OSError("closed")):
+            with self.subTest(error=error), patch.object(security.subprocess, "Popen") as popen:
+                process = popen.return_value.__enter__.return_value
+                process.communicate.side_effect = error
+                with self.assertRaises(security.Interrupted):
+                    security.run_client(["x"], stdin=None, stdout=None, stderr=None, timeout=1)
+                process.kill.assert_called_once()
+        with patch.object(security.subprocess, "Popen") as popen:
+            process = popen.return_value.__enter__.return_value
+            process.communicate.side_effect = subprocess.TimeoutExpired("x", 1)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                security.run_client(["x"], stdin=None, stdout=None, stderr=None, timeout=1)
+            process.kill.assert_called_once()
+        # Nothing was started: the error is the caller's to see as a plain failure.
+        with patch.object(security.subprocess, "Popen", side_effect=ValueError("embedded null byte")):
+            with self.assertRaises(ValueError):
+                security.run_client(["x"], stdin=None, stdout=None, stderr=None, timeout=1)
+
+    def test_errors_after_the_launch_are_uncertain_not_failed(self):
+        state = {"user": "alice", "sessions": ["sway.desktop"], "canEnable": True}
+        stopped = SimpleNamespace(returncode=1)
+        # The launched client is interrupted, then the stop is refused too.
+        runner = Mock(side_effect=[security.Interrupted("RuntimeError: unexpected"), stopped])
+        with patch.object(security.privileged_unit, "report_stop_failure") as report, \
+                redirect_stderr(io.StringIO()):
+            self.assertEqual(security.change("enable", "alice", "sway.desktop", runner=runner, state=state),
+                             "security.uncertain")
+        report.assert_called_once()
+        # Reporting the failed stop breaks after the unit was launched: still not a plain failure.
+        runner = Mock(side_effect=[subprocess.TimeoutExpired("x", 1), stopped])
+        with patch.object(security.privileged_unit, "report_stop_failure", side_effect=OSError("closed")), \
+                redirect_stderr(io.StringIO()):
+            self.assertEqual(security.change("enable", "alice", "sway.desktop", runner=runner, state=state),
+                             "security.uncertain")
+
+    def test_main_answers_with_json_when_the_change_cannot_start(self):
+        output = io.StringIO()
+        with patch.object(security, "probe", side_effect=OSError("unreadable")), \
+                patch.object(sys, "stdout", output):
+            status = security.main(["enable", "alice", "sway.desktop"])
+        self.assertEqual(json.loads(output.getvalue()), {"error": "security.failed"})
+        self.assertTrue(status)
 
     def test_process_failures_are_visible_and_translated(self):
         runner = Mock(side_effect=OSError("failed"))
@@ -263,7 +346,7 @@ class SecurityMainTests(unittest.TestCase):
     def test_probe_exceptions_are_reported_as_json(self):
         with patch.object(Path, "glob", side_effect=PermissionError("denied")):
             for argv in (["probe"], ["enable", "alice", "sway.desktop"]):
-                with self.subTest(argv=argv), patch.object(security.subprocess, "run") as run:
+                with self.subTest(argv=argv), patch.object(security, "run_client") as run:
                     code, payload, diagnostics = self.run_main(argv)
                     self.assertEqual((code, payload), (1, {"error": "security.failed"}))
                     self.assertIn("PermissionError", diagnostics)
@@ -272,10 +355,11 @@ class SecurityMainTests(unittest.TestCase):
     def test_disabling_works_when_the_state_cannot_be_read(self):
         completed = SimpleNamespace(returncode=0)
         with patch.object(Path, "glob", side_effect=PermissionError("denied")), \
-                patch.object(security.subprocess, "run", return_value=completed) as run:
+                patch.object(security, "run_client", return_value=completed) as run:
             code, payload, _ = self.run_main(["disable", "", ""])
         self.assertEqual((code, payload), (0, {"error": ""}))
-        self.assertEqual(run.call_args.args[0][14:], ["disable", "", ""])
+        args = run.call_args.args[0]
+        self.assertEqual(args[args.index("--") + 6:], ["disable", "", ""])
 
     def test_broad_exception_handlers_state_their_reason(self):
         source = (ROOT / "shell/modules/startmenu/security.py").read_text()
@@ -288,7 +372,7 @@ class SecurityMainTests(unittest.TestCase):
         undecodable = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
         for error in (undecodable, RuntimeError("unexpected")):
             with self.subTest(error=error), patch.object(security, "probe", return_value={}), \
-                    patch.object(security.subprocess, "run", side_effect=error):
+                    patch.object(security, "run_client", side_effect=error):
                 code, payload, diagnostics = self.run_main(["disable", "", ""])
                 self.assertEqual((code, payload), (1, {"error": "security.failed"}))
                 self.assertIn(type(error).__name__, diagnostics)
@@ -401,6 +485,21 @@ __SCENARIO__
             writer.text = '{"error":"security.failed"}';
             writer.exited(1);
             if (page.message !== "security.failed") throw new Error("visible error");
+            // A writer that died or answered nonsense may have changed things: uncertain, not failed.
+            for (const [text, code] of [["", -1], ["not json", 0], ["{}", 1]]) {
+                writer.text = text;
+                writer.exited(code);
+                if (page.message !== "security.uncertain") throw new Error("broken writer " + code);
+            }
+            // A failed read of the state does not overwrite what the writer said.
+            if (readError.visible) throw new Error("no notice yet");
+            probe.text = "not json";
+            probe.exited(-1);
+            if (page.message !== "security.uncertain" || !readError.visible) throw new Error("probe failure");
+            probe.text = JSON.stringify({user: "alice", sessions: ["sway.desktop"], enabled: false,
+                                         canEnable: true, reason: ""});
+            probe.exited(0);
+            if (readError.visible) throw new Error("notice cleared by a good read");
             for (const reason of ["security.invalid_account", "security.invalid_shell"]) {
                 page.securityState = {user: "alice", sessions: ["sway.desktop"], enabled: false,
                                       canEnable: false, reason: reason};

@@ -8,7 +8,11 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
+sys.path.insert(0, str(ROOT / "lib"))
 from swayshell import firewall as fw
 from swayshell import firewalld_dbus as dbus
 
@@ -339,6 +343,19 @@ class ControlTransportTests(unittest.TestCase):
                 self.assertEqual(argv[argv.index("--method") + 1], dbus.SYSTEMD_INTERFACE + "." + method)
                 self.assertEqual(argv[-2:], ["'firewalld.service'", "'replace'"])
                 self.assertIn("--interactive", argv)
+
+    def test_gdbus_write_killed_by_signal_without_runner_is_uncertain(self):
+        client = dbus.FirewalldClient(use_gio=False)
+        killed = SimpleNamespace(returncode=-1, stdout="", stderr="Hangup")
+        with patch.object(dbus.os.path, "isfile", return_value=True), \
+                patch.object(dbus.os, "access", return_value=True), \
+                patch.object(dbus.subprocess, "run", return_value=killed):
+            with self.assertRaises(dbus.FirewalldDBusError) as raised:
+                client.set_default_zone("home")
+            self.assertEqual(raised.exception.kind, "timeout")
+            with self.assertRaises(dbus.FirewalldDBusError) as raised:
+                client.get_default_zone()
+            self.assertEqual(raised.exception.kind, "failed")
 
     def test_gio_void_and_systemd_signature_and_authorization(self):
         client = dbus.FirewalldClient(use_gio=False)

@@ -173,8 +173,9 @@ Tres detalles de ejecución:
   impide el `pkexec` (setuid) lanzado directamente desde el servicio. Si existe
   `/usr/bin/systemd-run` (ruta absoluta, como el cortafuegos), el argv validado se lleva dentro de
   una unidad de usuario transitoria: `systemd-run --user --pipe --quiet --collect --wait
-  --expand-environment=no -p Type=exec --setenv=… -- <argv validado>`. El envoltorio es solo
-  transporte: la vista previa (`command`) sigue siendo `shlex.join` del argv validado
+  --expand-environment=no -p Type=exec --unit=swayshell-priv-<16 hex>.service
+  -p RuntimeMaxSec=<plazo + 5> -p TimeoutStopSec=5 --setenv=… -- <argv validado>`. El
+  envoltorio es solo transporte: la vista previa (`command`) sigue siendo `shlex.join` del argv validado
   `[pkexec, setsebool, …]` y lo que se ejecuta es exactamente ese argv tras `--`, sin
   añadir ni quitar nada. Sin `systemd-run` (y en `--terminal`) se ejecuta el argv tal cual.
   El propio cliente `systemd-run --user` necesita `XDG_RUNTIME_DIR` y
@@ -187,7 +188,33 @@ Tres detalles de ejecución:
 - **Tiempo agotado.** Al vencer el límite se mata el proceso (si no se puede, por
   `PermissionError` o porque ya terminó, no se propaga ningún error y la espera tiene un
   tope). El resultado es `selinux.timeout` con `command` y `previousValue`, y su mensaje
-  avisa de que el cambio **pudo aplicarse**: hay que comprobar el valor actual antes de repetirlo.
+  dice **resultado incierto**: el cambio pudo aplicarse o aplicarse todavía, y hay que
+  comprobar el valor actual antes de repetirlo.
+- **Orden cortada.** Si la orden se detiene antes de terminar por otra causa (su salida
+  supera el límite, una señal termina el cliente o falla la lectura de un proceso ya
+  arrancado), tampoco se sabe qué
+  llegó a hacer: el resultado es `selinux.interrupted`, igual de **incierto** que el
+  tiempo agotado y tratado igual por la interfaz. Nunca se informa como fallo seguro. Lo
+  mismo vale si, durante un cambio (booleano, contexto, puerto, reetiquetado, modo o
+  corrección de un aviso), el puente muere, responde algo ilegible o falla por dentro:
+  `selinux.interrupted`. `selinux.timeout` queda para un plazo que venció de verdad. En
+  una lectura no hay cambio en duda y se mantienen `selinux.output_too_large` y
+  `selinux.read_failed`.
+- **Parada de la unidad (#288).** Matar al cliente `systemd-run` no termina la unidad: el
+  `pkexec` seguiría vivo y podría aplicar el cambio después. Por eso cada unidad tiene un
+  nombre único (`swayshell-priv-<16 hex>.service`), `RuntimeMaxSec` igual al plazo más 5 s
+  y `TimeoutStopSec=5`. El puente ejecuta `/usr/bin/systemctl --user stop <unidad>` solo
+  cuando sigue vivo y la orden se corta: vence su propio plazo, la salida supera el límite,
+  una señal termina al cliente `systemd-run` o falla la lectura. Si lo que muere es el propio
+  puente (la interfaz lo mata al vencer su plazo, que es más largo, o se cierra el shell),
+  nadie pide la parada y solo queda `RuntimeMaxSec` como tope de la unidad; además el cliente
+  `systemd-run` envuelto no se ata al puente (lleva el entorno propio, sin `die_with_parent`,
+  `lib/swayshell/selinux.py:227-230`) y sobrevive a su muerte. Si la parada falla, la unidad y
+  el motivo quedan en el diario del sistema. El gestor de usuario no tiene privilegios:
+  la parada alcanza lo que corre como el usuario (la unidad que espera la autorización),
+  pero **no está comprobado que detenga una orden que ya corre como `root`**, y no se
+  relaja Polkit ni se ejecuta nada como `root` para conseguirlo. Tampoco está comprobado
+  que no la interrumpa a medias: tras un plazo agotado hay que revisar el estado real.
 - **Sin cambio.** Solo con ámbito `session`: si el valor pedido ya es el actual
   (`previousValue`), no se ejecuta nada y `preview-boolean` y `set-boolean` devuelven
   `selinux.boolean_unchanged` (con `previousValue` y sin `command`). `getsebool -a` informa
@@ -274,13 +301,14 @@ prueba por separado.
   `selinux.port_invalid`, `selinux.home_type_refused`, `selinux.context_failed`,
   `selinux.relabel_failed`, `selinux.port_failed`, `selinux.path_symlink`), las de las
   alertas y el modo (`selinux.alerts_missing`, `selinux.alerts_unreadable`,
-  `selinux.alert_not_applicable`, `selinux.enforcing_unchanged`, `selinux.mode_failed`) y
-  las ocho `selinux.preflight.*` (las 33 del `ERROR_KEYS` del backend; una prueba compara
-  ambas listas); cualquier otra (desconocida, de un texto que no es un error, o que no es
-  una cadena) se muestra como `selinux.read_failed`. La misma lista la aplica el puente
-  (`error_key()` en `lib/swayshell/selinux.py`, usada por `selinux_cli.py`) antes de
-  imprimir el JSON. Tras un tiempo agotado el servicio mata el proceso auxiliar, descarta
-  cualquier respuesta tardía y no admite otra lectura hasta que el proceso termina; si el
+  `selinux.alert_not_applicable`, `selinux.enforcing_unchanged`, `selinux.mode_failed`),
+  las ocho `selinux.preflight.*` y `selinux.interrupted` (las 34 del `ERROR_KEYS` del
+  backend; una prueba compara ambas listas); cualquier otra (desconocida, de un texto que
+  no es un error, o que no es una cadena) se muestra como `selinux.read_failed`. La misma
+  lista la aplica el puente (`error_key()` en `lib/swayshell/selinux.py`, usada por
+  `selinux_cli.py`) antes de imprimir el JSON. Tras un tiempo agotado el servicio mata el
+  proceso auxiliar, descarta cualquier respuesta tardía y no admite otra lectura hasta que
+  el proceso termina; si el
   intérprete no puede arrancar, la lectura acaba como `selinux.read_failed`.
 - `shell/core/SelinuxSummaryView.qml` muestra el estado en una tarjeta: **Enforcing**
   (borde verde), **Permissive** (borde amarillo y la pastilla «Solo registro») y
@@ -327,7 +355,7 @@ filas.
 - El resultado usa las claves `selinux.*` del puente: éxito (`selinux.boolean_applied`,
   con «Revertir {nombre} a {valor}», que arma el cambio contrario con la misma duración) o
   el error propio (por ejemplo `selinux.boolean_unchanged`, `selinux.privilege_unavailable`
-  o `selinux.timeout`, que avisa de que el cambio pudo aplicarse). Solo tras
+  o `selinux.timeout` y `selinux.interrupted`, que avisan de que el cambio pudo aplicarse). Solo tras
   `selinux.apply_failed` (el puente no distingue una autorización denegada de una orden que
   falla) aparece «Reintentar en una terminal»; no aparece con los demás errores. Ese botón
   no lanza nada: vuelve a armar la confirmación con una vista previa nueva
@@ -486,8 +514,10 @@ segundo paso, trae además `relabelRetry` (el mismo reetiquetado recursivo): si 
 sí se aplicó, repetir la acción se rechaza y el `restorecon -R` que no llegó a correr
 solo se reintenta con él. Los plazos son 160 s para una regla y 300 s para un
 reetiquetado; el servicio de la interfaz (PR 5b) debe esperar algo más que su plazo.
-Un tiempo agotado es `selinux.timeout` («pudo aplicarse»): el proceso hijo se mata y, si
-no se puede matar, no se espera sin límite.
+Un tiempo agotado es `selinux.timeout` («resultado incierto»): el proceso hijo se mata y, si
+no se puede matar, no se espera sin límite; además se pide parar la unidad transitoria
+(véase «Parada de la unidad»). Una orden cortada antes de terminar es
+`selinux.interrupted` y se trata igual.
 
 La salida de los pasos de `restorecon` se vacía y se descarta (no se acumula, no tiene
 límite y nunca mata el proceso); la salida de `semanage` sí tiene límite de 256 KiB.
@@ -628,9 +658,17 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
 ### Plazos, parcial, reintento y reversión
 
 - Plazos del lado de QML: 160 s por regla y 300 s por reetiquetado (los de `semanage` y
-  `restorecon` del backend), más 10 s de margen; una acción de dos pasos suma los dos
-  (170, 310 y 470 s) y la carga de puertos espera 85 s. Si vence el plazo, el resultado es
-  parcial: el cambio pudo aplicarse y se ofrece reintentarlo.
+  `restorecon` del backend), más 30 s de margen (incluidos los 20 s que puede tardar el
+  auxiliar tras vencer el plazo: 5 s para recoger al cliente cortado, hasta 10 s para
+  parar la unidad y 5 s para recoger esa orden). Cada plan lee antes el modo con
+  `getenforce` (hasta 10 s): el margen incluye la primera lectura y una acción de dos
+  pasos suma además la segunda, y la eliminación de una regla con reetiquetado una más
+  (190 s una regla, 330 s un reetiquetado, 500 s una regla con reetiquetado y 510 s su
+  eliminación; 200 s eliminar una regla sin carpeta que reetiquetar). La carga de puertos
+  espera 105 s y el arreglo de una alerta con regla de archivos 505 s.
+  `tests/unit/test_selinux_deadlines.py` suma el peor caso de cada petición a partir de
+  las órdenes que el código ejecuta. Si vence el plazo, el resultado es parcial: el
+  cambio pudo aplicarse y se ofrece reintentarlo.
 - Un resultado parcial (`partial`) muestra su aviso y, según lo que devuelva el puente,
   «Intentarlo de nuevo» (`retry`) o «Reetiquetar de nuevo» (`relabelRetry`: la regla ya
   está y falta el reetiquetado). Ninguno ejecuta nada: arman la confirmación y piden otra
@@ -649,7 +687,8 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
 - Un plazo agotado sin respuesta (o de una sola orden del puente: `set-port`,
   `remove-port`, `relabel`), un puente que termina con salida anómala (cierre brusco,
   código distinto de 0) o una respuesta ilegible o de otra forma no son un fallo simple:
-  el cambio pudo aplicarse. Se trata como
+  el cambio pudo aplicarse. El mensaje es `selinux.timeout`
+  solo si venció un plazo y `selinux.interrupted` en los demás casos. Se trata como
   incierto (`markUncertain`): resultado parcial con la misma acción para reintentar, se
   borran las listas de puertos cargadas y se conserva la reversión. Añadir o quitar un
   puerto pide cargarlas de nuevo (`selinux.ctx_retry_ports_note`) y su botón no se
@@ -659,7 +698,7 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
 - Un `relabelRetry` solo se acepta si su ruta es la base de la regla o está por debajo
   (`retryMatches`): una ruta ajena, un prefijo textual (`/srv/webextra`) o un ascendiente
   se descartan.
-- El resultado usa las claves de `errorKeys` (las mismas 33 que `ERROR_KEYS`) o la de
+- El resultado usa las claves de `errorKeys` (las mismas 34 que `ERROR_KEYS`) o la de
   éxito exacta de la acción; cualquier otra pasa a la clave genérica de la acción. Los
   textos están en `i18n/es.json` y `i18n/en.json` con las mismas claves.
 
@@ -794,7 +833,7 @@ no se eleva nunca ni lo hace por su cuenta.
   mismas cotas, con 12 caracteres por carácter del tipo como en las reglas de archivos:
   4096 × (128 × 12 + 128) + 1024 = 6816768; la peor lista válida (4096 reglas con el tipo
   más largo) ya superaba los 524288 que se aceptaban antes.
-- Plazo de 75 s más margen (85 s en la interfaz). Si falla, se usa la clave de error
+- Plazo de 75 s más margen (105 s en la interfaz). Si falla, se usa la clave de error
   `selinux.preflight.read_failed`.
 - La interfaz muestra la nota, «Cargar puertos de la política», búsqueda y «Mostrar más».
   La lista se usa además para comprobar cada puerto que se añade (ver «Reglas de
@@ -1015,6 +1054,12 @@ cuántos hay.
 - Al terminar o cancelar, el foco pasa al resultado o a un control visible.
 - Una solución de puerto descarta las listas de puertos ya cargadas al empezar y al
   terminar (también una lectura en curso): hay que volver a leerlas.
+- La vista previa de una solución de puerto se calcula con las listas de puertos de la página
+  de contextos. Si esas listas cambian (la local o la de la política se leen, se descartan o
+  se actualizan), la ventana descarta la vista previa. Con la tarjeta de confirmación abierta,
+  la vista de Avisos la vuelve a pedir con las listas nuevas, también si estaba rechazada, de
+  modo que la tarjeta nunca queda sin pasos, sin carga y sin motivo con «Aplicar» desactivado.
+  Una solución que ya se está aplicando, las de booleanos y la vuelta a Enforcing no se tocan.
 - Mientras se aplica un cambio, la página no cede la selección ni retiene el teclado, para
   que Polkit pueda pedir la autorización.
 - El resumen ofrece «Volver a Enforcing» solo en modo permisivo, con confirmación.

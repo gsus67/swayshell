@@ -15,7 +15,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from tests.unit.qml_source import bare, block_end, code, deferred_handler  # noqa: E402
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+from tests.unit.qml_source import bare, block_end, code, deferred_handler
 SHELL = ROOT / "shell"
 NODE = shutil.which("node")
 
@@ -51,6 +52,7 @@ DEFERRED_TIMERS = {
     "core/BarDrag.qml": {"settleLater": [
         "{ if (!mover.running && deadline.running) { deadline.stop(); saveError.restart(); } }"]},
     "core/BluetoothView.qml": {"placeKeyboardLater": ["view.placeKeyboard()"]},
+    "core/FirewallService.qml": {"rereadLater": ["service.rereadAfterUncertain()"]},
     "core/FirewallView.qml": {"activityLater": ["view.loadActivity()"], "keepFocusLater": ["view.keepFocus()"],
                               "restoreFocusLater": ["view.restoreFocus()"]},
     "core/LockBox.qml": {"focusLater": ["box.focusInput()"]},
