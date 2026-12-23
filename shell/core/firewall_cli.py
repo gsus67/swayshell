@@ -24,8 +24,8 @@ from swayshell.i18n import LANGUAGES, t, using_language
 # actionArgs): tests/unit/test_firewall.py compares both.
 TERMINAL_ACTIONS = {
     "status-auth": (0, 0), "set-enabled": (1, 1), "set-zone": (1, 1), "set-interface": (2, 2),
-    "set-policy": (2, 2), "add-port": (2, 3), "remove-port": (1, 2), "add-service": (1, 2),
-    "remove-service": (1, 2), "remove-rule": (3, 3), "save-permanent": (0, 0),
+    "set-policy": (2, 2), "add-port": (2, 3), "remove-port": (2, 2), "add-service": (1, 2),
+    "remove-service": (2, 2), "remove-rule": (3, 3), "save-permanent": (0, 0),
 }
 # The actions that may end with one scope flag.
 SCOPED_ACTIONS = (*FIREWALLD_RULE_ACTIONS, "set-interface")
@@ -88,9 +88,11 @@ def _error_lines(result):
     detail = result.get("detail") or ""
     cause, _, said = detail.partition(": ")
     lines = []
-    if cause.startswith("firewall."):
+    # Only a key of the catalog is a cause; anything else that starts like one is what the command said.
+    translated = t(cause, default="") if cause.startswith("firewall.") else ""
+    if translated:
         if cause != result.get("messageKey"):
-            lines.append(t(cause))
+            lines.append(translated)
     else:
         said = detail
     # The D-Bus texts are fixed English ones that the translated message already covers.

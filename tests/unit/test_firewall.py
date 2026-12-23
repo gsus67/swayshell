@@ -220,7 +220,7 @@ class FirewallTerminalCliTests(unittest.TestCase):
             ["set-policy", "incoming", "deny"],
             ["add-port", "80", "tcp"], ["add-port", "80", "tcp", "home", "--runtime"],
             ["remove-port", "80/tcp", "home", "--permanent"], ["add-service", "ssh", "home", "--runtime"],
-            ["remove-service", "ssh"], ["remove-rule", "allow", "in", "22/tcp"],
+            ["remove-service", "ssh", "home"], ["remove-rule", "allow", "in", "22/tcp"],
         ):
             with self.subTest(action=action):
                 code, printed, main = self.run_terminal(
@@ -240,6 +240,15 @@ class FirewallTerminalCliTests(unittest.TestCase):
             ["add-port", "80", "tcp", "home", "--permanent", "--permanent"], ["remove-port"],
             ["remove-port", "80/tcp", "home", "extra"], ["add-service"], ["remove-service", "ssh", "home", "extra"],
             ["remove-rule", "allow", "in"], ["set-zone", "--permanent"],
+            # The window always sends the zone of the rule it removes.
+            ["remove-port", "80/tcp"], ["remove-service", "ssh"], ["remove-port", "80/tcp", "--permanent"],
+            ["remove-service", "ssh", "--runtime"],
+            # An option is only accepted as the last argument of an action that has a scope.
+            ["add-port", "80", "--permanent", "tcp"], ["add-service", "--runtime", "ssh"],
+            ["remove-port", "80/tcp", "--permanent", "home"], ["set-interface", "eth0", "--permanent", "home"],
+            ["set-zone", "home", "--permanent"], ["set-zone", "home", "--runtime"],
+            ["set-enabled", "on", "--permanent"], ["save-permanent", "--permanent"],
+            ["set-policy", "incoming", "deny", "--runtime"], ["remove-rule", "allow", "in", "22/tcp", "--permanent"],
         ):
             with self.subTest(action=action):
                 code, printed, main = self.run_terminal(["en", *action])
@@ -271,8 +280,8 @@ class FirewallTerminalCliTests(unittest.TestCase):
                 fixed = [item for item in items if not item.startswith("...")]
                 zone = sum(item.startswith("...zoneArgs") for item in items)
                 fewest, most = self.cli.TERMINAL_ACTIONS[name]
-                self.assertLessEqual(fewest, len(fixed))
-                self.assertGreaterEqual(most, len(fixed) + zone)
+                # The counts are exactly what the window sends, no looser.
+                self.assertEqual((fewest, most), (len(fixed), len(fixed) + zone))
 
     def test_needs_a_language_an_action_a_terminal_and_a_normal_user(self):
         for arguments, options in (
@@ -307,6 +316,15 @@ class FirewallTerminalCliTests(unittest.TestCase):
                 with using_language("es"):
                     expected = [t(item) for item in keys] + plain
                 self.assertEqual((code, printed), (1, expected))
+
+    def test_a_detail_that_only_looks_like_a_key_is_what_the_command_said(self):
+        for detail in ("firewall.no_such_key: boom", "firewall.: boom", "firewall.no such key: boom", "firewall.no_such_key"):
+            with self.subTest(detail=detail):
+                code, printed, _main = self.run_terminal(
+                    ["en", "set-zone", "home"],
+                    {"ok": False, "messageKey": "firewall.action_failed", "detail": detail})
+                with using_language("en"):
+                    self.assertEqual((code, printed), (1, [t("firewall.action_failed"), detail]))
 
     def test_rules_that_could_not_be_read_are_not_a_silent_success(self):
         for extra, key in (

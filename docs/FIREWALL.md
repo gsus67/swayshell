@@ -268,8 +268,9 @@ detectar o ejecutar nada comprueba el idioma (`es` o `en`), que la acción sea
 lectura), su número de argumentos, que ninguno sea una opción salvo el
 `--runtime`/`--permanent` final de las acciones que lo admiten y que
 `set-enabled` solo reciba `on`. Si algo no encaja, muestra «La acción solicitada
-no es válida» y termina con código 2; sin terminal o como `root` termina igual,
-sin mensaje. Los valores (puerto, zona, servicio, interfaz) los valida después el
+no es válida» y termina con código 2; sin terminal, como `root` o con menos de
+dos argumentos (idioma y acción) termina igual, sin mensaje. `remove-port` y
+`remove-service` exigen siempre la zona, como la ventana. Los valores (puerto, zona, servicio, interfaz) los valida después el
 backend, como desde la ventana.
 
 Cuando falla, la terminal muestra el mensaje traducido, la segunda causa si la
