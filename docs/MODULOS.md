@@ -875,9 +875,11 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   `$LOGNAME`, mientras esa consulta está pendiente no se verifica la contraseña: se
   descarta lo escrito, sin guardarlo, y se avisa («Comprobando el usuario; vuelve a
   escribir la contraseña», `lock.username_pending`). Tiene un plazo de 2 segundos:
-  vencido, se le envía SIGKILL, se ignora su salida tardía y la verificación recurre
-  a `$USER`/`$LOGNAME`. El bloqueo nativo espera esa respuesta como máximo 2 segundos. Si falta
-  alguna o no responde a tiempo, el shell no está disponible o Sway rechaza
+  vencido, se le envía SIGKILL si ya tiene pid (si no, se cancela su arranque), se
+  ignora su salida tardía y la verificación recurre a `$USER`/`$LOGNAME`; no se recurre
+  a `swaylock` por eso. El bloqueo nativo espera la respuesta de las comprobaciones de
+  `systemd-run` y `unix_chkpwd` como máximo 2 segundos. Si falta alguna de las dos o
+  no responde a tiempo, el shell no está disponible o Sway rechaza
   `WlSessionLock`, recurre a `swaylock -f` en una unidad transitoria de systemd de
   usuario (necesita `swaylock`, `pgrep`, `systemd-run` y el entorno de sesión) y
   termina correctamente si `swaylock` ya está activo para ese usuario. Si el motivo

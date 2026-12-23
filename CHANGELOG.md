@@ -16,9 +16,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   esa consulta cuenta como pendiente no se verifica ninguna contraseña, para no recurrir a
   `$USER` ni `$LOGNAME`, sobre los que prima `id -un`: se avisa («Comprobando el usuario;
   vuelve a escribir la contraseña») y se descarta lo escrito, sin guardarlo. La consulta
-  tiene plazo (2 s): vencido, deja de contar como pendiente y se le envía SIGKILL, y la
-  verificación recurre a `$USER`/`$LOGNAME` aunque el proceso tarde en morir o no muera (su
-  salida tardía se ignora y, mientras siga vivo, no se relanza). Así un `id -un` colgado
+  tiene plazo (2 s): vencido, deja de contar como pendiente y, si el proceso ya tiene pid,
+  se le envía SIGKILL (si aún no lo tiene, se cancela su arranque), y la verificación
+  recurre a `$USER`/`$LOGNAME` aunque el proceso tarde en morir o no muera (su salida
+  tardía se ignora y, mientras siga vivo, no se relanza). Así un `id -un` colgado
   (NSS/sssd) no impide verificar la contraseña; que el desbloqueo prospere sigue dependiendo
   de que respondan las comprobaciones de autenticación. La comprobación de recuperación del
   bloqueo (`lock-state check`) se mantiene al arrancar a propósito: es de seguridad, y si el

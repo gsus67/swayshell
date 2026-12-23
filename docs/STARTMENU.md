@@ -554,8 +554,8 @@ recuperación) antes de esas comprobaciones. Como prima sobre `$USER` y `$LOGNAM
 mientras esa consulta está pendiente no se verifica la contraseña: se descarta lo
 escrito, sin guardarlo, y se avisa («Comprobando el usuario; vuelve a escribir la
 contraseña», `lock.username_pending`). Tiene un plazo de 2 segundos: vencido, se le
-envía SIGKILL, se ignora su salida tardía y la verificación recurre a
-`$USER`/`$LOGNAME`.
+envía SIGKILL si ya tiene pid (si no, se cancela su arranque), se ignora su salida
+tardía y la verificación recurre a `$USER`/`$LOGNAME`.
 
 Si el shell cae o se reinicia mientras la sesión está bloqueada, Sway mantiene el
 bloqueo y el nuevo shell detecta el marcador de sesión en `$XDG_RUNTIME_DIR` para
