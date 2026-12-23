@@ -13,6 +13,82 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ventana o un servicio dejaba para justo después (devolver el foco a una fila, releer un
   dato o aplicar un cambio) se descarta si el objeto se cierra antes, en vez de fallar con
   un `TypeError`.
+- **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al
+  hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
+  conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese
+  hilo. Ahora el cierre espera a que termine. Solo cambian las pruebas.
+- **SELinux: un tipo de servicio ya no abre una carpeta personal entera ni las ocultas
+  (#290).** Las reglas sobre `/home/<usuario>`, sobre sus carpetas y archivos ocultos (como `.ssh`
+  o `.netrc`) o sobre lo que hay dentro de esas carpetas solo admiten `user_home_t`; el
+  formulario, las soluciones sugeridas por las alertas y el ayudante rechazan el resto, y la
+  alerta dice por qué. La confirmación de una regla dice quién gana acceso y, con
+  `user_home_t` sobre esas rutas, avisa de que puede sustituir etiquetas más específicas y
+  recuerda que las de las claves SSH y GPG ya cuentan como contenido personal al que los
+  servicios llegan con los mismos booleanos. Una regla antigua de ese tipo se puede quitar,
+  pero no se ofrece reponerla.
+- **SELinux: una ruta escrita con `(/.*)?` al final ya no desactiva el botón de la regla
+  (#290).** Si la ruta ya termina en ese sufijo, la casilla de incluir lo que hay dentro no lo
+  añade otra vez (antes la regla quedaba duplicada, el formulario no la aceptaba y el botón se
+  desactivaba sin explicación). Sin ruta propia para reetiquetar, se usa la de la regla sin el
+  sufijo.
+- **Una señal que llega al devolver el aviso de rechazo ya no lo cambia por «cancelado»
+  (#312).** En la terminal de instalación, un Ctrl+C o un cierre de ventana justo cuando el
+  programa se niega a empezar (llamada no admitida, código 2, u orden desconocida, código 1)
+  conserva ese código en vez de salir con 125.
+- **Ctrl+C o cerrar la ventana ya no falsean el resultado de la instalación (#312).** En la
+  terminal que abren SELinux y el cortafuegos, un Ctrl+C o un cierre de la ventana que el
+  programa recibe antes de su comprobación previa a una orden impiden que esa orden empiece.
+  Entre esa comprobación y el arranque de `sudo` queda un instante en el que no: `sudo` puede
+  arrancar y, si la última orden termina bien, el programa devuelve 0 y la da por hecha. A
+  `sudo` en marcha se le espera siempre: si la última orden termina bien, se da por hecha
+  aunque la señal llegue mientras tanto, al volver de `sudo` o al cerrarse el programa; tras
+  una señal anotada no pasa la comprobación ninguna otra orden. Una señal para terminar el
+  programa que llegue justo antes de que la terminal se ponga a esperar la respuesta ya se
+  atiende sin necesidad de pulsar una tecla.
+- **Cortafuegos: la lectura de reglas ya no pierde entradas (refs #286, #287).** La lectura de
+  firewalld por D-Bus usa las claves reales del diccionario de zona, así que vuelven a verse los
+  bloqueos ICMP, los puertos de origen, los reenvíos, la inversión ICMP y las reglas avanzadas;
+  si falta una clave que firewalld envía siempre, la respuesta se rechaza y se lee con
+  `firewall-cmd`. Lo que no se reconoce (servicios, puertos, claves de D-Bus y líneas de
+  `firewall-cmd` o de UFW) ya no se descarta: aparece en solo lectura y la lista se señala como
+  incompleta. Se muestran las prioridades de entrada y salida de una zona cuando no valen 0. Un
+  texto de más de 2048 caracteres se marca como «Recortada» en vez de cortarse sin avisar. El
+  contador incluye los servicios, puertos y entradas no reconocidas que solo están guardados, y
+  el listado de la terminal los muestra. Una línea suelta de `firewall-cmd` ya no se toma por una
+  zona ni oculta las reglas que la siguen; un estado o una política de UFW desconocidos se
+  muestran; las entradas largas se comparan enteras, y el listado de la terminal incluye el
+  comentario de UFW sin caracteres invisibles. Falta comprobar en Fedora la lectura por D-Bus.
+- **La guía del menú de inicio describe lo que muestra «Actualizar swayshell» (#261).**
+  Antes de confirmar se ven el canal, el `git fetch` de la consulta previa (se ejecuta hacia
+  una copia temporal) y, si hay una actualización aplicable, los asuntos de los cambios,
+  sin identificadores de commit, y las versiones cuando las etiquetas permiten nombrarlas.
+  Los comandos principales que actúan sobre la copia instalada aparecen después de
+  confirmar.
+- **El bootstrap ya no ignora `--release` ni las opciones de firma sobre una copia Git
+  (#250).** Si `~/.local/share/swayshell-src` contiene `.git`, `--release` (o la variable
+  `SWAYSHELL_RELEASE`), `--require-signature` y `--allow-unsigned` se rechazan con un
+  mensaje en español o inglés, sin ejecutar Git ni el instalador; antes se ignoraban y
+  `main` avanzaba. La [guía de instalación](docs/INSTALACION.md) explica cómo pasar de una
+  copia Git a un release anterior.
+- **Pantallas: posición y rotación desde el panel (parte 5, refs #214).** El panel gira cada
+  pantalla y, con dos o más encendidas, la coloca a la izquierda, derecha, encima o debajo de
+  las demás (`display_cli.py place` y `rotate`, que calculan las posiciones con el tamaño
+  lógico). Los cambios de escala, modo, posición y giro piden confirmación: a los 15 s, o al
+  cancelar o cerrar el panel, vuelve lo anterior (si al cerrarlo una pantalla ya no está o está
+  apagada, vuelve en las demás); al confirmar, se guarda la disposición (antes, la escala se
+  aplicaba sin preguntar ni guardar). Si cambia el tamaño de una pantalla, las vecinas se
+  recolocan sin huecos ni solapes, y las superpuestas o espejadas se mueven juntas.
+  Si un cambio no se puede deshacer, solo se ofrece reintentarlo, y el de una pantalla
+  desconectada se repone cuando vuelve a su conector; si vuelve sin anunciar su modo anterior,
+  se avisa y no se guarda hasta cambiar algo en ella y conservarlo. Lo pendiente solo se repone
+  al mismo monitor en el mismo conector: si ahí aparece otro, a ese no se le repone nada y lo
+  pendiente espera a que vuelva el suyo; si eso pasa mientras se pregunta por esa pantalla, la
+  pregunta se cierra sin guardar. Pedir el lado que ya ocupa no pregunta nada y el panel se
+  desplaza cuando no cabe. A una pantalla repuesta sin sitio conocido se le busca uno que
+  comparta borde con otra y no la pise (si no cambia su giro, puede seguir duplicándola); si
+  tampoco se repone la posición de ninguna otra, además todas quedan unidas entre sí y sin
+  huecos. Si las pantallas no se pueden releer tras una orden, el panel ofrece volver a
+  leerlas y no cambia ni guarda nada hasta conseguirlo.
 - **Las pruebas de discos no dependen de la ruta temporal (#277).** Dan el mismo resultado
   aunque `TMPDIR` lleve puntos o espacios o pase por un enlace simbólico. No cambia el
   programa.
@@ -127,8 +203,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   por «marca modelo serie», conserva las desconectadas, comprueba el contenido con
   `sway --validate` antes de escribirlo y avisa si tu configuración tiene líneas `output`
   propias. Si una guardada como apagada deja el equipo sin ninguna encendida al cargar la
-  configuración, `swayshellctl display-rescue` las enciende. El panel todavía no ofrece
-  guardar.
+  configuración, `swayshellctl display-rescue` las enciende.
 - **Red: los datos IPv6 ya no se cortan en los detalles de conexión (#223).** `nmcli` solo
   escapa los `:` en la salida tabular; `device show` y `connection show` de un perfil usan el
   modo multilínea, y ahí cada línea se separa únicamente por el primer `:`. Sin IPv4, la
@@ -162,8 +237,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   admite dos decimales. Cada cambio de pantalla se comprueba releyendo las salidas y, si
   falla, se restaura el estado anterior; nunca se apaga la última pantalla con imagen.
   También falla si otra pantalla pierde la imagen o cambia de modo sin haberlo pedido. Los
-  cambios son en vivo y no tienen todavía controles en el panel. El panel no ofrece cambiar
-  de modo si la pantalla usa uno que no anuncia.
+  cambios son en vivo. El panel no ofrece cambiar de modo si la pantalla usa uno que no
+  anuncia.
 - **Un solo botón para red, volumen y batería en Eleven y CrystalShell (#222).** La barra
   ya no repite los módulos sueltos cuyo icono muestra Ajustes rápidos, y vuelven al cambiar
   de tema. Sus paneles siguen disponibles desde sus atajos y órdenes, y Ajustes rápidos
