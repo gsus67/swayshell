@@ -19,13 +19,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   esperando; ahora un hilo auxiliar lo despierta mientras la señal no haya llegado; (3) una señal
   de cierre que llegaba mientras Python terminaba (cuando ya restituye la acción por defecto) mataba
   el programa con `SIGHUP` en vez de salir con su código; ahora las ignora en cuanto el código está
-  decidido; además, el manejador de la señal ya no espera ningún cerrojo (si la señal llegaba con
-  uno tomado por el propio programa, se quedaba colgado para siempre y `foot` lo mataba a los 60 s)
-  y el hilo auxiliar termina si la tubería se cierra en vez de girar sin fin. Seis pruebas nuevas:
-  cuatro fuerzan cada orden (señales retenidas, señales que van a otro hilo, señales sin pausa
-  durante la salida con el emisor fuera del grupo de la ventana, y qué es una terminal colgada),
-  una deja tomados los cerrojos de un `Event` mientras llegan las señales y otra comprueba el fin
-  de la tubería.
+  decidido. Además, el cierre confirmado por la terminal colgada cuenta como la primera señal (un
+  segundo cierre ya no lanza otra interrupción mientras se escribe el aviso) y cualquier primera
+  señal que llegue fuera de los pasos protegidos de `main` (al salir del contexto de idioma, al
+  escribir un mensaje) sale como código, 130 si ya había empezado algún comando y 125 si no, en
+  vez de matar el programa con `SIGINT`. El manejador del cierre solo toca una bandera simple y no
+  espera ningún cerrojo, y el hilo auxiliar termina si la tubería se cierra. Nueve pruebas nuevas:
+  tres fuerzan cada orden de las señales (retenidas, dirigidas a otro hilo, sin pausa durante la
+  salida con el emisor fuera del grupo de la ventana), una comprueba qué es una terminal colgada,
+  una cierra la ventana cuando solo la terminal lo dice y manda otro cierre mientras se escribe
+  el aviso, otra comprueba que esa confirmación cuenta como respuesta, otra provoca la primera
+  señal en los huecos de `main`, una vigila que el manejador no dependa de `Event`, `Condition` ni
+  `Semaphore` con un cerrojo tomado y otra comprueba el fin de la tubería.
 - **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si
   faltaba la primera vez, abría por su cuenta una terminal para instalarlo (en Fedora, desde
   un repositorio de terceros). Ahora solo se ofrece cuando lo pides: desde el instalador

@@ -2058,7 +2058,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         # The signal lands once confirm() has returned, before any command starts.
         line = next(number for number, text in enumerate(helper.read_text(encoding="utf-8").splitlines(), 1)
                     if text.strip() == "if code is not None:")
-        code = module["main"].__code__
+        code = module["decide"].__code__
 
         def trace(frame, event, _argument):
             if frame.f_code is not code:
@@ -2158,12 +2158,16 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
     def test_terminal_prompt_handler_of_the_window_never_waits_for_a_lock(self):
         """A signal can arrive while the main thread holds any lock, and its handler runs on that
         very thread: one that waited for a lock would never return (a first handler cut by a
-        second hang up, or a signal inside Event.set). Every lock of an Event is held here, which
-        is that moment made certain: the handler must still answer, and the next signals too."""
+        second hang up, or a signal inside Event.set). The program keeps its state in a plain
+        flag, so nothing here waits today; this guards that it stays so: Event, Condition and
+        Semaphore are replaced before it loads by stand-ins that wait for a lock the main thread
+        holds while the signals arrive, so any return to one of them would hang."""
         program = textwrap.dedent("""
             import os, runpy, signal, sys, threading, time
             lock = threading.Lock()
             class Locked:
+                def __init__(self, *_arguments, **_keywords):
+                    pass
                 def set(self):
                     with lock:
                         pass
@@ -2176,7 +2180,16 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 def clear(self):
                     with lock:
                         pass
-            threading.Event = Locked
+                def acquire(self, *_arguments, **_keywords):
+                    with lock:
+                        return True
+                def release(self):
+                    with lock:
+                        pass
+                def notify(self, *_arguments):
+                    with lock:
+                        pass
+            threading.Event = threading.Condition = threading.Semaphore = Locked
             module = runpy.run_path(sys.argv[1])
             module["interrupt_on_window_close"]()
             with lock:
@@ -2217,6 +2230,113 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             if writer is not None:
                 os.close(writer)
             os.close(reader)
+
+    def test_terminal_prompt_window_found_gone_answers_before_a_late_hang_up(self):
+        """When sudo ends first, the hung up terminal says the window was closed and the answer
+        is a Ctrl+C. A hang up that arrives afterwards, while the message is being written, must
+        not raise again: the program ends with its code and says it was interrupted (#310)."""
+        program = textwrap.dedent("""
+            import os, runpy, signal, subprocess, sys, time
+            from types import SimpleNamespace
+            from unittest.mock import Mock
+            module = runpy.run_path(sys.argv[1])
+            scope = module["main"].__globals__
+            suggestion = "sudo dnf install setroubleshoot-server"
+            module["interrupt_on_window_close"]()
+            os.geteuid = lambda: 1000
+            os.path.samefile = lambda first, second: True
+            sys.stdin = SimpleNamespace(isatty=lambda: True)
+            statuses = iter([0, 1])  # the password is accepted, then the command fails
+            subprocess.Popen = lambda argv: Mock(wait=lambda: next(statuses))
+            import builtins
+            builtins.input = lambda prompt="": suggestion
+            scope["window_gone"] = lambda: True  # sudo ended first: only the terminal tells
+            real_say = scope["say"]
+            def late(key):
+                if key == "startmenu.terminal_interrupted":
+                    os.kill(os.getpid(), signal.SIGHUP)  # the next hang up of the window
+                    time.sleep(0.2)
+                real_say(key)
+            scope["say"] = late
+            try:
+                code = module["main"](["en", suggestion])
+            except KeyboardInterrupt:
+                code = "UNCAUGHT"
+            print("CODE", code, flush=True)
+            os._exit(0)
+        """)
+        result = subprocess.run([sys.executable, "-I", "-B", "-c", program,  # noqa: S603 - this interpreter and a local fixture
+                                 str(ROOT / "shell/core/terminal_prompt.py")],
+                                capture_output=True, text=True, timeout=20, check=False)
+        self.assertIn("CODE 130", result.stdout, result.stderr)
+        self.assertIn("Interrupted.", result.stdout)
+
+    def test_terminal_prompt_window_found_gone_is_an_answer(self):
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        scope = module["main"].__globals__
+        for ending, gone, answered in ((1, True, True), (1, False, False), (0, True, False)):
+            with (
+                self.subTest(ending=ending, gone=gone),
+                patch.dict(scope, {"answered": False, "window_gone": lambda gone=gone: gone}),
+                patch("subprocess.Popen", return_value=Mock(wait=Mock(return_value=ending))),
+            ):
+                _, interrupted = module["run_sudo"]("-v")
+                self.assertEqual(interrupted, ending == 1 and gone)
+                self.assertEqual(scope["answered"], answered)
+
+    def test_terminal_prompt_a_first_signal_outside_the_guarded_steps_still_gives_the_code(self):
+        """The first signal can land between the inner `return` and the final answer: leaving
+        the language context, a message being printed. It must come out as a code, never as a
+        KeyboardInterrupt that ends the program with the signal."""
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        scope = module["main"].__globals__
+        interrupted, cancelled = module["INTERRUPTED"], module["CANCELLED"]
+
+        class Leaving:
+            def __init__(self, _language):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exception):
+                raise KeyboardInterrupt
+
+        install = "sudo dnf install setroubleshoot-server"
+        # (waits of the commands started, input, code)
+        for waits, typed, code in (
+            ([0, 0], install, interrupted),  # the packages were installed: it may have run
+            ([0], "", cancelled),  # said no at the prompt
+            ([1], install, cancelled),  # wrong password: nothing ran either
+        ):
+            with (
+                self.subTest(waits=waits, typed=typed),
+                patch.dict(scope, {"using_language": Leaving, "answered": False}),
+                patch("os.geteuid", return_value=1000),
+                patch("os.path.samefile", return_value=True),
+                patch("sys.stdin.isatty", return_value=True),
+                patch("readline.insert_text"),
+                patch("readline.set_startup_hook"),
+                patch("subprocess.Popen", side_effect=lambda *_a, steps=iter(waits): Mock(wait=Mock(return_value=next(steps)))),
+                patch("builtins.input", return_value=typed),
+                patch("sys.stdout", new_callable=io.StringIO),
+            ):
+                try:
+                    result = module["main"](["en", install])
+                except KeyboardInterrupt:
+                    result = "uncaught"  # unittest would stop the whole run on it
+                # Only a stop that lands after the commands began says "interrupted".
+                self.assertEqual(result, code)
+                self.assertTrue(scope["answered"])
+        with (
+            patch.dict(scope, {"answered": False}),
+            patch("os.geteuid", return_value=1000),
+            patch("os.path.samefile", return_value=True),
+            patch("sys.stdin.isatty", return_value=True),
+            patch("builtins.print", side_effect=KeyboardInterrupt),
+        ):
+            # The signal lands on the message of an unknown suggestion: nothing ran.
+            self.assertEqual(module["main"](["en", "sudo dnf install nothing"]), cancelled)
 
     def close_the_window_on_the_prompt(self, cases):
         """The real program on a real pty, closed as a terminal window closes it. No sudo runs: a

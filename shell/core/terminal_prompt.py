@@ -51,9 +51,17 @@ def has_foot_parent():
 # one that waited for a lock the main thread already held (inside Event.set, or in a first handler
 # that a second signal interrupted) would never return.
 answered = False
+# Set once the confirmed commands may have started: a stop from then on says "interrupted", while
+# one before it says "cancelled, nothing ran".
+started = False
 # Only to interrupt a wait that has missed a signal of the window (see wake_up_on_window_close).
 WAKE = signal.SIGUSR1
 POKE_EVERY = 0.05
+
+
+def close_answered():
+    global answered
+    answered = True
 
 
 def wake_up_on_window_close(wake, main_thread):
@@ -80,9 +88,8 @@ def interrupt_on_window_close():
     whether anything ran. Only the first signal raises: the next one must not cut that answer."""
 
     def close(_number, _frame):
-        global answered
         if not answered:
-            answered = True
+            close_answered()
             raise KeyboardInterrupt
 
     wake, notify = os.pipe()
@@ -138,8 +145,12 @@ def run_sudo(*arguments):
         except KeyboardInterrupt:
             interrupted = True
     # The signal of the closed window and the end of sudo (which also loses its terminal) race:
-    # when sudo ends first, the hung up terminal is what says the window was closed.
-    return status, interrupted or (status != 0 and window_gone())
+    # when sudo ends first, the hung up terminal is what says the window was closed. That is an
+    # answer like the first signal's: a hang up arriving later must not raise a second time.
+    if not interrupted and status != 0 and window_gone():
+        interrupted = True
+        close_answered()
+    return status, interrupted
 
 
 def run_confirmed(commands):
@@ -183,34 +194,49 @@ def confirm(suggestion):
     return 1 if status else None  # sudo has said why
 
 
-def main(arguments):
-    global answered
-    try:
-        if len(arguments) != 2 or os.geteuid() == 0 or not sys.stdin.isatty() or not has_foot_parent():
-            return 2
-        language, suggestion = arguments
-        with using_language(language):
-            commands = INSTALL_COMMANDS.get(suggestion)
-            if commands is None:
-                print(t("startmenu.maintenance_unavailable"))
-                return 1
+def decide(arguments):
+    global started
+    if len(arguments) != 2 or os.geteuid() == 0 or not sys.stdin.isatty() or not has_foot_parent():
+        return 2
+    language, suggestion = arguments
+    with using_language(language):
+        commands = INSTALL_COMMANDS.get(suggestion)
+        if commands is None:
+            print(t("startmenu.maintenance_unavailable"))
+            return 1
+        try:
             try:
-                try:
-                    code = confirm(suggestion)
-                    if code is not None:
-                        return code
-                except KeyboardInterrupt:
-                    return cancel()  # wherever it lands up to here, nothing has run
-                try:
-                    return run_confirmed(commands)
-                except KeyboardInterrupt:
-                    say("startmenu.terminal_interrupted")
-                    return INTERRUPTED
-            except OSError:
-                say("startmenu.maintenance_exec_failed")
-                return 1
+                code = confirm(suggestion)
+                if code is not None:
+                    return code
+            except KeyboardInterrupt:
+                return cancel()  # wherever it lands up to here, nothing has run
+            started = True
+            try:
+                return run_confirmed(commands)
+            except KeyboardInterrupt:
+                say("startmenu.terminal_interrupted")
+                return INTERRUPTED
+        except OSError:
+            say("startmenu.maintenance_exec_failed")
+            return 1
+
+
+def main(arguments):
+    global started
+    started = False
+    try:
+        try:
+            return decide(arguments)
+        except KeyboardInterrupt:
+            # The first signal of the window landed where no step above guards it (leaving the
+            # language context, a message being printed, the gap before the final return): the
+            # code still says whether anything may have run. No message: the language context is
+            # already gone, and the interface reads the code.
+            close_answered()
+            return INTERRUPTED if started else CANCELLED
     finally:
-        answered = True  # the code is decided: no signal of the window may change it now
+        close_answered()  # the code is decided: no signal of the window may change it now
 
 
 if __name__ == "__main__":
