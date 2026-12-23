@@ -891,12 +891,13 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   una de las dos comprobaciones (`CanHibernate` para Hibernar, la presencia de
   `/usr/bin/systemctl` para Suspender) siga sin hacerse, el desplegable no oculta
   esa acción: sale atenuada hasta que llega la respuesta, y solo desaparece si
-  concluye que no está disponible (un
-  fallo o un tiempo agotado de la consulta cuenta como no disponible). Esa
-  comprobación se hace cada vez que se pulsa el botón de energía (también en
-  Primeros pasos, porque es una acción del usuario) y, mientras dura, Hibernar
-  vuelve a contar como sin comprobar aunque una consulta anterior dijera que no;
-  Suspender no se vuelve a comprobar, porque `systemctl` se busca una sola vez.
+  concluye que no está disponible (un fallo o un tiempo agotado de la consulta
+  cuenta como no disponible). Hibernar también desaparece en cuanto se sabe que
+  falta `/usr/bin/busctl`, aunque la consulta de `CanHibernate` no haya
+  terminado. Esa consulta se hace cada vez que se pulsa el botón de energía
+  (también en Primeros pasos, porque es una acción del usuario) y, mientras dura,
+  Hibernar vuelve a contar como sin comprobar aunque una consulta anterior
+  dijera que no; Suspender no se vuelve a comprobar, porque `systemctl` se busca una sola vez.
   El desplegable conserva sus seis elementos: la respuesta solo muestra u oculta
   esas dos, sin recrear el menú abierto ni perder la selección del teclado. El
   servicio no consulta `CanHibernate` al arrancar: solo al abrir el panel de
