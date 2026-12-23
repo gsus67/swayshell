@@ -179,10 +179,14 @@ def sanitize_text(value, limit=120):
 
 
 def _failure_detail(result):
-    """What a failed command said, on one line; empty for a timeout, whose marker is ours."""
-    if result.returncode == -1:
+    """What a failed command said, on one line; empty when we have no output of its own.
+
+    A timeout (-1) and a command that could not start (`os_error`, whose text is Python's
+    English OSError message with a path) are ours, not the command's.
+    """
+    if result.returncode == -1 or result.os_error:
         return ""
-    return sanitize_text(" ".join((result.stderr or result.stdout).split()), 140)
+    return sanitize_activity_text(" ".join((result.stderr or result.stdout).split()), 140)
 
 
 def _check_port_number(text):

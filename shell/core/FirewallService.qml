@@ -178,6 +178,8 @@ Scope {
 
     // The argv builders below are shared by the real actions and by the preview,
     // so what the confirmation shows is built from the same arguments that run.
+    // The terminal helper (firewall_cli.py, TERMINAL_ACTIONS) accepts only these actions and
+    // argument counts; tests/unit/test_firewall.py compares both, so change them together.
     function scopeArgs(permanent: bool): var {
         return backend === "firewalld" ? [permanent ? "--permanent" : "--runtime"] : [];
     }

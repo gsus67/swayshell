@@ -248,9 +248,31 @@ class FirewallTerminalCliTests(unittest.TestCase):
                 self.assertEqual(printed, ["The requested action is not valid."])
 
     def test_unknown_language_is_rejected(self):
-        code, _printed, main = self.run_terminal(["fr", "set-zone", "home"])
+        code, printed, main = self.run_terminal(["fr", "set-zone", "home"])
         self.assertEqual(code, 2)
         main.assert_not_called()
+        # An unknown language prints the message in the default language, never a raw key.
+        with using_language("fr"):
+            expected = t("firewall.action_invalid")
+        self.assertNotEqual(expected, "firewall.action_invalid")
+        self.assertEqual(printed, [expected])
+
+    def test_terminal_actions_match_the_argument_builders_of_the_window(self):
+        qml = (ROOT / "shell/core/FirewallService.qml").read_text(encoding="utf-8")
+        literals = re.findall(r'\["([a-z]+(?:-[a-z]+)+)"((?:, [^\]]*)?)\]', qml)
+        remove = re.findall(r'\["remove-" \+ rule\.kind((?:, [^\]]*)?)\]', qml)
+        self.assertEqual(len(remove), 1)
+        self.assertIn('["service", "port"].includes(rule.kind)', qml)
+        literals += [("remove-" + kind, remove[0]) for kind in ("service", "port")]
+        self.assertEqual({name for name, _rest in literals}, set(self.cli.TERMINAL_ACTIONS))
+        for name, rest in literals:
+            with self.subTest(action=name):
+                items = [item.strip() for item in rest.split(",") if item.strip()]
+                fixed = [item for item in items if not item.startswith("...")]
+                zone = sum(item.startswith("...zoneArgs") for item in items)
+                fewest, most = self.cli.TERMINAL_ACTIONS[name]
+                self.assertLessEqual(fewest, len(fixed))
+                self.assertGreaterEqual(most, len(fixed) + zone)
 
     def test_needs_a_language_an_action_a_terminal_and_a_normal_user(self):
         for arguments, options in (
@@ -315,8 +337,16 @@ class FirewallTerminalCliTests(unittest.TestCase):
             self.assertFalse(result["ok"])
             self.assertEqual(result["detail"], "ERROR: first line second line")
 
+    def test_command_output_loses_format_characters_and_colour_leftovers(self):
+        said = "ERROR: \u202egnorw\u200b \x1b[31mred\x1b[0m \ufeffend"
+        self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", said)), "ERROR: gnorw red end")
+        self.assertEqual(len(fw._failure_detail(fw.CommandResult(1, said * 20, ""))), 140)
+
     def test_our_own_markers_and_dbus_texts_are_not_shown_as_command_output(self):
         self.assertEqual(fw._failure_detail(fw.CommandResult(-1, "", "timeout")), "")
+        # A command that could not start has only Python's English OSError text, with a path.
+        self.assertEqual(fw._failure_detail(fw.CommandResult(
+            -2, "", "[Errno 2] No such file or directory: '/usr/bin/pkexec'", os_error=True)), "")
         dbus_text = str(fw.FirewalldDBusError("denied"))
         for detail, plain in (
             (dbus_text, []),

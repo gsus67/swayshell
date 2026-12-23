@@ -20,6 +20,8 @@ from swayshell.i18n import LANGUAGES, t, using_language
 
 # What the terminal helper may run, never a preview or a passive read:
 # action -> (fewest, most) arguments after the action, not counting the scope flag.
+# Keep in step with the argument builders of shell/core/FirewallService.qml (scopeArgs to
+# actionArgs): tests/unit/test_firewall.py compares both.
 TERMINAL_ACTIONS = {
     "status-auth": (0, 0), "set-enabled": (1, 1), "set-zone": (1, 1), "set-interface": (2, 2),
     "set-policy": (2, 2), "add-port": (2, 3), "remove-port": (1, 2), "add-service": (1, 2),
