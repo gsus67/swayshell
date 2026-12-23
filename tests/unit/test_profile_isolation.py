@@ -4,7 +4,6 @@ import contextlib
 import io
 import json
 import os
-from pathlib import Path
 import shutil
 import signal
 import stat
@@ -12,13 +11,22 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from tests.unit.profile_env import (MISE_DIRECTORIES, PROFILE_MARKER, PROFILE_PREFIX,
-                                    SESSION_VARIABLES, isolated_environment, open_up_inside,
-                                    remove_profile)
+from tests.unit.profile_env import (
+    MISE_DIRECTORIES,
+    PROFILE_MARKER,
+    PROFILE_PREFIX,
+    SESSION_VARIABLES,
+    isolated_environment,
+    open_up_inside,
+    remove_profile,
+)
+
+# isort: split
 from tests.unit import test_install, test_installer
 from tests.unit.probe_process import popen_in_group, read_line
 

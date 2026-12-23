@@ -17,7 +17,8 @@ SHELL = ROOT / "shell"
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
-CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
+
+CLI =runpy.run_path(str(ROOT / "bin/swayshellctl"))
 GLOBALS = CLI["publish"].__globals__
 ConfigError = CLI["ConfigError"]
 validate_config = CLI["validate_config"]

@@ -30,8 +30,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   instaladas. Tampoco se heredan el tema ni la plataforma gráfica de la sesión, que sin
   pantalla impedían abrir la ventana de prueba del instalador. La comprobación automática
   instala ahora `xdg-utils` y `desktop-file-utils`, así que verifica también el lanzador y
-  el generador de miniaturas (si faltaran allí, la prueba falla en lugar de omitirse). Un `ruff.toml` nuevo no aplica E402 a `tests/`, donde las
-  importaciones deben seguir a la carga del perfil. Quien tenga esos archivos alterados debe borrar
+  el generador de miniaturas (si faltaran allí, la prueba falla en lugar de omitirse). Un
+  `ruff.toml` nuevo no aplica E402 a `tests/`, donde las importaciones deben seguir a la
+  carga del perfil. Quien tenga esos archivos alterados debe borrar
   `~/.local/share/thumbnailers/swayshell-exe.thumbnailer` (o el equivalente en
   `XDG_DATA_HOME`) y volver a ejecutar el instalador desde su copia instalada.
 - **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al

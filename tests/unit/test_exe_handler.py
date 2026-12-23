@@ -10,7 +10,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
-MODULE = Path(__file__).resolve().parents[2] / "shell/modules/startmenu"
+
+MODULE =Path(__file__).resolve().parents[2] / "shell/modules/startmenu"
 sys.path.insert(0, str(MODULE))
 import exe_handler
 import exe_thumbnail

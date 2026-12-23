@@ -12,6 +12,7 @@ MODULE = SHELL / "modules/tray"
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
 sys.path.insert(0, str(ROOT / "lib"))
 from swayshell.config import validate_config
 from swayshell.manifest import discover

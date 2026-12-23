@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
 
 from swayshell.config import ConfigError, atomic_json, load_json, validate_config

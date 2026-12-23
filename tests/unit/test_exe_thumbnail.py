@@ -17,6 +17,7 @@ import zlib
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit.profile_env import isolate_profile
+
 sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
 import exe_thumbnail
 

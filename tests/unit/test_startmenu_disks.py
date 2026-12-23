@@ -18,7 +18,8 @@ import warnings
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
-ROOT = Path(__file__).resolve().parents[2]
+
+ROOT =Path(__file__).resolve().parents[2]
 MODULE = ROOT / "shell/modules/startmenu"
 sys.path.insert(0, str(MODULE))
 import disks

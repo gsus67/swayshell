@@ -12,6 +12,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit.profile_env import isolated_environment
+
 sys.path.insert(0, str(ROOT / "lib"))
 from swayshell import units
 from swayshell.foot_theme import theme_ini

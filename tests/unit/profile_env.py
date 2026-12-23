@@ -1,18 +1,18 @@
-"""A throwaway user profile for tests that run the installer or write into the profile.
+"""A throwaway user profile for the tests: the whole run in one (`isolate_run`) or one case (`isolate_profile`).
 
-Overriding only some variables is not enough: an inherited XDG_DATA_HOME sends the launcher and the
-thumbnailer of the installer into the real profile, pointing at the copy of the code under test.
+Overriding only some variables is not enough: an inherited XDG_DATA_HOME sends what a test writes, such
+as the launcher and the thumbnailer of the installer, into the real profile, pointing at the copy of the
+code under test.
 """
 import atexit
 import os
-from pathlib import Path
 import shutil
 import signal
 import stat
 import sys
 import tempfile
+from pathlib import Path
 from unittest.mock import patch
-
 
 # Other ways into the running session or the user's files: its buses, sockets and agents, and the folders
 # of its tools. Whole families are dropped by prefix, whatever the variable is called.
@@ -102,13 +102,13 @@ def remove_profile(home):
     A folder a test made unwritable is opened up, if it is inside the profile, and the removal is tried
     again for as long as that makes progress: each pass reaches one level deeper, so folders locked one
     inside another are all opened. It stops at the first pass that leaves the same failures, and at 256
-    passes whatever happens (a path cannot be nested deeper than that in a profile).
+    passes whatever happens, so that failures that keep changing cannot make it loop for ever.
     """
     failures = []
     previous = None
     for _pass in range(256):
         failures = []
-        shutil.rmtree(home, onexc=lambda _function, path, error: failures.append((path, error)))
+        shutil.rmtree(home, onexc=lambda _function, path, error, found=failures: found.append((path, error)))
         failures = [(path, error) for path, error in failures if not isinstance(error, FileNotFoundError)]
         # rmtree reports the path as str for the folder it was given and as Path-like elsewhere: compare as text.
         paths = sorted(os.fspath(path) for path, _error in failures)

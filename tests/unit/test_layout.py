@@ -15,7 +15,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
-CLI = runpy.run_path(str(Path(__file__).resolve().parents[2] / "bin/swayshellctl"))
+
+CLI =runpy.run_path(str(Path(__file__).resolve().parents[2] / "bin/swayshellctl"))
 from swayshell.config import ConfigError, atomic_json, load_json, validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import module_layout, resolve

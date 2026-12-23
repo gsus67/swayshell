@@ -12,7 +12,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
-ROOT = Path(__file__).resolve().parents[2]
+
+ROOT =Path(__file__).resolve().parents[2]
 URL = "https://github.com/gsus67/swayshell.git"
 DESTINATION = "~/.local/share/swayshell-src"
 INSTALLER = f"{DESTINATION}/scripts/install.sh"

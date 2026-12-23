@@ -6,7 +6,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
-WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+
+WORKFLOWS =Path(__file__).resolve().parents[2] / ".github" / "workflows"
 
 # Verificaciones de seguridad y trabajos obligatorios adicionales.
 FAST = {"security.yml": ["gitleaks", "ruff-s", "shellcheck", "forbidden-words"]}
@@ -88,7 +89,7 @@ class CiPolicyTest(unittest.TestCase):
             self.assertIn(f"command -v {tool}", commands)
 
     def test_unit_tells_the_tests_they_run_in_ci(self):
-        # The launcher test fails instead of skipping only when it knows it runs in the workflow.
+        # La prueba del lanzador falla en lugar de omitirse solo cuando sabe que corre en el workflow.
         text = (WORKFLOWS / "unit.yml").read_text(encoding="utf-8")
         commands = [line.strip() for line in text.replace("\\\n", " ").splitlines()]
         run, = [line for line in commands if "python3 -m unittest" in line]

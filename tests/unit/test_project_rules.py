@@ -79,6 +79,8 @@ from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
+# isort: split
 import tests
 from tests.unit.probe_process import run_in_group
 
