@@ -96,6 +96,13 @@ class CiPolicyTest(unittest.TestCase):
         self.assertRegex(runs[0], r"^runuser -u runner-test -- env .*\bHOME=/home/runner-test +python3 -m unittest$")
         self.assertLess(text.index("useradd -m runner-test"), text.index("runuser -u runner-test"))
 
+    def test_unit_does_not_configure_what_the_test_profile_replaces(self):
+        # Las pruebas llevan HOME, XDG_RUNTIME_DIR y la configuracion global de Git a un perfil propio.
+        text = (WORKFLOWS / "unit.yml").read_text(encoding="utf-8")
+        code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+        for ineffective in ("XDG_RUNTIME_DIR", "safe.directory", "git config"):
+            self.assertNotIn(ineffective, code)
+
     def test_unit_shows_qml_console_log(self):
         # Sin esta regla, el Quickshell de Fedora calla console.log y las pruebas QML no ven sus marcas.
         text = (WORKFLOWS / "unit.yml").read_text(encoding="utf-8")

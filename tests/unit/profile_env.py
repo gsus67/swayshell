@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import sys
 import tempfile
 from unittest.mock import patch
@@ -75,10 +76,30 @@ def inherited_profile():
     return None
 
 
+def open_up_inside(home, path):
+    """Let the owner enter and write the folder `path` and the one that holds it, never outside `home`.
+
+    Only real folders are touched: chmod follows symbolic links, so a link left by a test to a file or
+    folder elsewhere would otherwise have its target changed, and the parent of `home` is not part of it.
+    """
+    root = os.path.realpath(home)
+    for folder in (os.path.dirname(path), path):
+        try:
+            if not stat.S_ISDIR(os.lstat(folder).st_mode):
+                continue
+            real = os.path.realpath(folder)
+            if os.path.commonpath((root, real)) != root:
+                continue
+            os.chmod(real, 0o700)
+        except (OSError, ValueError):
+            pass
+
+
 def remove_profile(home):
     """Delete a throwaway profile; what cannot be deleted is reported on stderr, never hidden.
 
-    A folder a test made unwritable is opened up and the removal is tried again, a few times at most.
+    A folder a test made unwritable is opened up, if it is inside the profile, and the removal is tried
+    again, a few times at most.
     """
     failures = []
     for _attempt in range(3):
@@ -89,11 +110,7 @@ def remove_profile(home):
             return
         for path, error in failures:
             if isinstance(error, PermissionError):
-                for folder in (os.path.dirname(path), path):
-                    try:
-                        os.chmod(folder, 0o700)
-                    except OSError:
-                        pass
+                open_up_inside(home, path)
     for path, error in failures:
         print(f"profile_env: cannot remove {path}: {error}", file=sys.stderr)
 

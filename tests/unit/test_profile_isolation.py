@@ -17,7 +17,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit.profile_env import (MISE_DIRECTORIES, PROFILE_MARKER, PROFILE_PREFIX,  # noqa: E402
-                                    SESSION_VARIABLES, isolated_environment, remove_profile)
+                                    SESSION_VARIABLES, isolated_environment, open_up_inside,
+                                    remove_profile)
 from tests.unit import test_install, test_installer  # noqa: E402
 from tests.unit.probe_process import popen_in_group, read_line  # noqa: E402
 
@@ -245,6 +246,48 @@ class ProfileIsolationTests(unittest.TestCase):
             remove_profile(home)
         self.assertEqual(report.getvalue(), "")
         self.assertFalse(home.exists())
+
+    def test_removing_a_profile_never_changes_what_a_link_inside_it_points_to(self):
+        outside = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        target = outside / "file"
+        target.write_text("x", encoding="utf-8")
+        target.chmod(0o600)
+        folder = outside / "folder"
+        folder.mkdir(mode=0o755)
+        home = Path(tempfile.mkdtemp(prefix=PROFILE_PREFIX))
+        self.addCleanup(shutil.rmtree, home, True)
+        locked = home / "locked"
+        locked.mkdir()
+        (locked / "link").symlink_to(target)
+        (locked / "folder-link").symlink_to(folder)
+        locked.chmod(0o500)
+        with contextlib.redirect_stderr(io.StringIO()):
+            remove_profile(home)
+        self.assertFalse(home.exists())
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o755)
+
+    def test_removing_a_profile_never_changes_the_folder_that_holds_it(self):
+        parent = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        parent.chmod(0o755)
+        home = parent / (PROFILE_PREFIX + "locked")
+        home.mkdir()
+        (home / "file").write_text("x", encoding="utf-8")
+        home.chmod(0o000)
+        with contextlib.redirect_stderr(io.StringIO()):
+            remove_profile(home)
+        self.assertFalse(home.exists())
+        self.assertEqual(stat.S_IMODE(parent.stat().st_mode), 0o755)
+
+    def test_a_link_to_a_folder_outside_is_not_opened_up_even_when_it_is_the_failing_path(self):
+        outside = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        outside.chmod(0o500)
+        self.addCleanup(outside.chmod, 0o700)
+        home = Path(tempfile.mkdtemp(prefix=PROFILE_PREFIX))
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "link").symlink_to(outside)
+        open_up_inside(home, str(home / "link"))
+        self.assertEqual(stat.S_IMODE(outside.stat().st_mode), 0o500)
 
     def test_a_profile_that_cannot_be_removed_is_reported_not_hidden(self):
         home = Path(tempfile.mkdtemp(prefix=PROFILE_PREFIX))
