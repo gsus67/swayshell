@@ -50,6 +50,8 @@ def privileged(timeout):
 
 
 DETECT = 3 * call(5)  # `--state`, then the units of firewalld and of ufw
+# Every read of the status asks whether the engine's unit starts at boot (`systemctl is-enabled`, #293).
+BOOT = call(3)
 # The D-Bus calls of one read share a deadline; a gdbus client killed at its end is reaped within KILL.
 DBUS_READ = fw.DBUS_READ_SECONDS + KILL
 # A D-Bus call asks first whether firewalld is on the bus: a read of its own, one second longer through gdbus.
@@ -63,16 +65,16 @@ CLI_READ_UNPRIVILEGED = 5 * call(3)
 PERMANENT_READ = call(5)
 UFW_READ_UNPRIVILEGED = call(8) + call(5)
 
-READ_FIREWALLD = DETECT + DBUS_READ + CLI_READ_UNPRIVILEGED
-READ_FIREWALLD_PRIVILEGED = DETECT + DBUS_READ + CLI_READ_PRIVILEGED
+READ_FIREWALLD = DETECT + BOOT + DBUS_READ + CLI_READ_UNPRIVILEGED
+READ_FIREWALLD_PRIVILEGED = DETECT + BOOT + DBUS_READ + CLI_READ_PRIVILEGED
 WRITE = privileged(fw.WRITE_TIMEOUT_SECONDS)
 
 # Worst case of each request of the interface, in seconds.
 PRIVILEGED = {
-    "status-auth, ufw": DETECT + WRITE,
+    "status-auth, ufw": DETECT + BOOT + WRITE,
     "status-auth, firewalld": READ_FIREWALLD_PRIVILEGED + PERMANENT_READ,
     "set-zone, set-enabled": DETECT + DBUS_WRITE + READ_FIREWALLD,
-    "a change of ufw": DETECT + WRITE + DETECT + UFW_READ_UNPRIVILEGED,
+    "a change of ufw": DETECT + WRITE + DETECT + BOOT + UFW_READ_UNPRIVILEGED,
     "save-permanent": DETECT + WRITE + READ_FIREWALLD,
     "set-interface, runtime": DETECT + DBUS_WRITE + READ_FIREWALLD,
     "rule, runtime": DETECT + DBUS_DEFAULT_ZONE + DBUS_WRITE + READ_FIREWALLD_PRIVILEGED,
@@ -228,6 +230,7 @@ class WorstCaseTests(unittest.TestCase):
             f"hasta {DETECT} s: tres órdenes de 5 s y {KILL} s para recoger cada una",
             f"tarda {2 * KILL + STOP} s más ({KILL} s para recoger al cliente cortado, hasta {STOP} s para parar"
             f" la unidad y {KILL} s para recoger esa orden)",
+            f"hasta {BOOT} s con los {KILL} s para recoger la orden",
             f"{max(PRIVILEGED.values())} s para un cambio con privilegios que no es permanente",
             f"{max(PERMANENT.values())} s para uno permanente, más {MARGIN} s para arrancar el auxiliar:"
             f" {privileged_ms // 1000} y {permanent // 1000} segundos en la interfaz",

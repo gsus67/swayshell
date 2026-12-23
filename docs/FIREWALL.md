@@ -134,6 +134,97 @@ cortafuegos» solo aparece cuando está detenido. UFW usa
 Las capacidades `canSetZone` y `canSetEnabled` de firewalld no dependen de pkexec;
 la escritura permanente de reglas mantiene su capacidad independiente.
 
+Como el encendido no habilita el servicio, cada lectura de estado consulta sin
+privilegios `systemctl is-enabled firewalld.service` (o `ufw.service`), solo al
+usar la ventana, nunca al arrancar el escritorio, y la devuelve en `bootState`:
+`enabled`; `disabled` (incluye `enabled-runtime`, `linked` y `linked-runtime`,
+que el siguiente arranque no inicia); `masked`; `masked_runtime` (solo
+firewalld: `masked-runtime`, enmascarada hasta reiniciar); `conf_disabled`; o
+`unknown` si no hay `systemctl` o la respuesta es otra (con UFW, también
+`masked-runtime`: `ufw enable` no pasa por la unidad y el reinicio quita esa
+máscara). Con UFW no basta con la unidad:
+`ufw.service` no carga reglas si no queda `ENABLED=yes` (o `YES`). `ufw-init`
+carga con la shell, con `set -e`, primero `/etc/default/ufw` y después
+`/etc/ufw/ufw.conf`, así que cuentan los dos (manda el segundo) y una línea que
+falle aborta la carga. SwayShell no ejecuta ni imita la shell: solo entiende los
+dos archivos si todas sus líneas son vacías, comentarios o `NOMBRE=valor`, sin
+espacios alrededor, con el valor sin comillas o entre comillas completas y sin
+expansiones. Cualquier otra cosa deja el resultado sin determinar: un comentario
+tras el valor, `ENABLED = yes`, `export`, `unset`, `;`, `$`, `\`, bloques como
+`if`, el retorno de carro de un archivo CRLF, un byte nulo, un espacio duro, un
+salto de página o asignar un nombre que no sea de UFW. Solo se aceptan los
+nombres que UFW define en esos dos archivos (lista cerrada: `ENABLED`,
+`LOGLEVEL`, `IPV6`, `DEFAULT_INPUT_POLICY`, `DEFAULT_OUTPUT_POLICY`,
+`DEFAULT_FORWARD_POLICY`, `DEFAULT_APPLICATION_POLICY`, `MANAGE_BUILTINS`,
+`IPT_SYSCTL`, `IPT_MODULES` e `IPT_MODULES_EXTRA`, en mayúsculas): la shell da
+un significado especial a muchos otros (`UID`, `PATH`, `IFS`, `DATA_DIR`, de
+donde `ufw-init-functions` carga `ufw.conf`, `EXECIGNORE`, `FUNCNEST`,
+`GLOBIGNORE`, `BASH_ENV`, `LD_PRELOAD`…) y asignarlos hace fallar `ufw-init` o
+estropea las órdenes que ejecuta después.
+
+Si ambos se entienden y no queda `ENABLED=yes` (también con `ufw.conf` o
+`/etc/default/ufw` vacíos: `ufw-init` aborta sin cargar reglas),
+`bootConfOff` es verdadero, sea cual sea el estado de la unidad, y con la unidad
+habilitada `bootState` es `conf_disabled`. Si alguno no se puede leer o
+entender, `bootConfOff` es falso y con la unidad habilitada `bootState` es
+`unknown`. Las políticas predeterminadas tampoco se toman de un
+`/etc/default/ufw` que no se entienda.
+
+Que no se sepa si arranca con el equipo no es que esté apagado, ni lo contrario:
+`active` (si está encendido ahora) y la elección del motor no dependen de esa
+lectura estricta, que decide `bootState`, `bootConfOff` y `bootConfFixable`, y
+también si hace falta autorización y si las reglas están cargadas
+(`needsAuth`, `rulesLoaded`); las políticas predeterminadas tampoco salen de un
+`/etc/default/ufw` que no se entienda. `active` es lo que
+lee UFW por su cuenta, también cuando los dos archivos se entienden (un
+`ENABLED=Yes` está encendido para UFW aunque no cargue reglas al arrancar):
+de `/etc/default/ufw` y después de
+`/etc/ufw/ufw.conf`, las líneas que empiezan por `NOMBRE=valor` o
+`NOMBRE="valor"` (no con comillas simples al principio del valor), con el nombre
+y el valor en minúsculas y las comillas, dobles y simples, quitadas de los dos
+extremos del valor (`ENABLED=yes'` y `ENABLED="yes'` valen `yes`), y manda la
+última. UFW lee los archivos como texto con saltos de línea universales: acaban
+una línea el salto de línea, CRLF y un retorno de carro suelto (`ENABLED=no`
+seguido de un CR y de `ENABLED=yes` son dos líneas, y vale `yes`); el salto de
+página, el tabulador vertical y los separadores Unicode no la acaban.
+
+Con `ufw.conf` ilegible, la lectura no dice nada y `active` es falso, salvo que
+`ufw status` no responda sin privilegios y `systemctl is-active ufw.service`
+diga `active` (solo al usar la ventana). Con `ufw.conf` legible, aunque la
+lectura estricta no lo entienda, la unidad no decide `active`: `ufw.service`
+sigue activa (`RemainAfterExit`) con `ENABLED=no` y no dice si el cortafuegos
+está encendido. Solo la elección del motor, con los dos cortafuegos instalados
+y firewalld parado, consulta `systemctl is-active ufw.service` antes de leer
+los archivos. Cada consulta lee `/etc/ufw/ufw.conf` y `/etc/default/ufw` una sola
+vez, a lo sumo: el motor, `bootState`, `bootConfOff` y `active` salen de la
+misma copia, aunque los archivos cambien mientras tanto.
+
+La tarjeta de estado muestra el resultado; salvo con `enabled`, la tarjeta y la
+salida de la terminal advierten de que el cortafuegos puede quedar apagado tras
+reiniciar. Con UFW, si además de la unidad falla `ENABLED=yes`, se muestran los
+dos avisos. La confirmación de activar los repite, salvo el de `ufw.conf`
+cuando activar ya escribe `ENABLED=yes` (`bootConfFixable`): `ufw enable` lo
+escribe si UFW, con la lectura de arriba de los dos archivos, no lee `yes`, y
+solo entonces. Es el caso de un `ENABLED=no`, de un `ENABLED='Yes'` (con comillas
+simples UFW no lo lee), de una línea `ENABLED=` vacía, de un `ufw.conf` vacío o
+sin línea `ENABLED`, salvo con `/etc/default/ufw` vacío, donde `ufw-init` aborta
+y escribir la línea no lo arregla (`bootConfFixable` es falso), y salvo con un
+`ufw.conf` sin línea `ENABLED=` cuya última línea no acaba en salto de línea (ni
+LF ni CR): UFW añade `ENABLED=yes` al final tal cual, la pega a esa última línea y
+el archivo sigue roto aunque se active una y otra vez (`bootConfFixable` es
+falso). En los demás casos el aviso pide editar la línea a
+`ENABLED=yes`: UFW da por habilitado un `ENABLED=Yes`, o un `yes` de
+`/etc/default/ufw` que un `ENABLED='no'` de `ufw.conf` no tapa para UFW, así que
+`sudo ufw enable` no escribe nada.
+Con `disabled`, `masked` y `masked_runtime` se indica la orden para la unidad.
+SwayShell no ejecuta ninguna de esas órdenes ni edita el archivo. Una unidad
+enmascarada no se inicia nunca (con `masked_runtime`, hasta reiniciar), y el
+aviso lo dice así, no como una posibilidad. Con `firewalld` enmascarado
+(`masked` o `masked_runtime`) y detenido el aviso dice además que no se puede
+activar, porque systemd rechaza arrancar una unidad enmascarada: `canSetEnabled`
+es falso y la ventana no ofrece activar hasta que se desenmascare (con
+`masked_runtime`, `systemctl unmask --runtime`).
+
 Después de cada intento de cambio de zona o encendido se relee el estado básico
 sin privilegios, sin cargar reglas ni exigirlas para verificar el cambio. Para el
 encendido se conserva la consulta mediante la CLI de estado. Una respuesta de
@@ -248,15 +339,17 @@ reales. Si alguna lectura falla no se anuncia éxito. No se deshace runtime
 automáticamente; el usuario puede revisar el estado antes de reintentar.
 Cada escritura tiene un plazo de 60 segundos, pero el auxiliar hace más que escribir:
 detecta qué cortafuegos hay en uso (hasta 21 s: tres órdenes de 5 s y 2 s para recoger cada una si
-vence), llama a D-Bus, lee el estado antes y después del cambio y, si una orden con
+vence), llama a D-Bus, lee el estado antes y después del cambio (cada lectura pregunta
+además si el motor arranca al iniciar: `systemctl is-enabled`, hasta 5 s con los 2 s para
+recoger la orden) y, si una orden con
 privilegios vence, tarda 14 s más (2 s para recoger al cliente cortado, hasta 10 s para
 parar la unidad y 2 s para recoger esa orden). La interfaz mata al auxiliar al vencer su
 plazo, y entonces ya no puede pedir esa parada; por eso espera lo que suman, una tras
-otra, todas las órdenes del camino más lento: 231 s para un cambio con privilegios que
-no es permanente (una regla en ejecución) y 312 s para uno permanente, más 3 s para
-arrancar el auxiliar: 234 y 315 segundos en la interfaz. La lectura que pide autorización
+otra, todas las órdenes del camino más lento: 236 s para un cambio con privilegios que
+no es permanente (una regla en ejecución) y 317 s para uno permanente, más 3 s para
+arrancar el auxiliar: 239 y 320 segundos en la interfaz. La lectura que pide autorización
 (`status-auth`) ejecuta también una orden con privilegios y espera lo mismo que ese cambio
-(234 s); cualquier otra lectura no cambia nada y conserva 30 s.
+(239 s); cualquier otra lectura no cambia nada y conserva 30 s.
 `tests/unit/test_firewall_deadlines.py` suma ese peor caso a partir de las
 constantes y de las órdenes que el código ejecuta de verdad.
 

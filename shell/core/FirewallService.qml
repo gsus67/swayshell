@@ -38,6 +38,13 @@ Scope {
     property bool needsAuth: false
     property bool canMutate: false
     property bool canSetEnabled: false
+    // Whether the engine comes up at boot: enabled, disabled, masked, masked_runtime, conf_disabled, unknown or ""
+    // (not read yet).
+    property string bootState: ""
+    // ufw.conf lacks ENABLED=yes, so ufw loads no rules at boot.
+    property bool bootConfOff: false
+    // Activating rewrites that line, so there is nothing to edit first.
+    property bool bootConfFixable: false
     property bool canSetZone: false
     property bool canSavePermanent: false
     property var commonServices: []
@@ -159,13 +166,13 @@ Scope {
         starting = true;
         // The deadline kills the helper, so a change has to get all the time its slowest path can take
         // (tests/unit/test_firewall_deadlines.py adds it up): the detection of the backend (21 s, and
-        // again at every read), the D-Bus calls, each privileged command with the 14 s that follow its
-        // own limit (2 s to reap the killed client, up to 10 s to stop its unit and 2 s to reap that
-        // stop command) and the reads after the change: 231 s for a rule that is not permanent, 312 s
-        // for one that is, plus 3 s for the start of the helper. The read that asks for authorization
-        // (status-auth) runs a privileged command too and waits like a change; the others change
-        // nothing and keep 30 s.
-        deadline.interval = args.includes("--permanent") ? 315000 : privileged ? 234000 : 30000;
+        // again at every read), the question of whether the engine starts at boot (5 s at every read),
+        // the D-Bus calls, each privileged command with the 14 s that follow its own limit (2 s to reap
+        // the killed client, up to 10 s to stop its unit and 2 s to reap that stop command) and the
+        // reads after the change: 236 s for a rule that is not permanent, 317 s for one that is, plus
+        // 3 s for the start of the helper. The read that asks for authorization (status-auth) runs a
+        // privileged command too and waits like a change; the others change nothing and keep 30 s.
+        deadline.interval = args.includes("--permanent") ? 320000 : privileged ? 239000 : 30000;
         deadline.restart();
         process.command = ["/usr/bin/python3", "-B", helper, ...args];
         process.running = true;
@@ -440,6 +447,12 @@ Scope {
             available = data.available;
         if (typeof data.active === "boolean")
             active = data.active;
+        if (typeof data.bootState === "string")
+            bootState = data.bootState;
+        if (typeof data.bootConfOff === "boolean")
+            bootConfOff = data.bootConfOff;
+        if (typeof data.bootConfFixable === "boolean")
+            bootConfFixable = data.bootConfFixable;
         if (typeof data.zone === "string")
             zone = data.zone;
         if (Array.isArray(data.zones))
