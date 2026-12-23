@@ -1541,6 +1541,7 @@ JOIN_BUSY_PROBE = JOIN_PROBE.split("    Timer {\n")[0] + """    Timer {
         property bool sent: false
         property int waitTicks: 0
         property int busyTicks: 0
+        property int settleTicks: 0
 
         onTriggered: {
             if (++waitTicks > 250) {
@@ -1560,6 +1561,11 @@ JOIN_BUSY_PROBE = JOIN_PROBE.split("    Timer {\n")[0] + """    Timer {
                 sent = true;
             } else if (service.busy && one("wifiJoinStatus").text === notice) {
                 busyTicks++;
+            } else if (!service.busy && one("wifiJoinStatus").text === notice && ++settleTicks < 2) {
+                // The form drops the notice from a zero-length Timer, one turn of the event loop after
+                // busy falls (it has to see whether another read starts first). This tick may have
+                // landed in that turn: look once more, 40 ms later, instead of judging it half way.
+                return;
             } else {
                 // One nmcli lasts about five ticks and the whole chain several times that. The
                 // IPv4 form may start a read of its own right after it, so busy is not judged here.
