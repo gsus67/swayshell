@@ -427,6 +427,18 @@ def session_only(name, value):
     return value == "on" and name in DELICATE_BOOLEANS and not DELICATE_BOOLEANS[name][1]
 
 
+def can_revert_boolean(name, value, previous, persistent):
+    """Whether going back from `value` to `previous` can be offered after a change of `name`.
+
+    Turning `secure_mode_policyload` on locks every boolean until the next boot, so nothing can be
+    undone in the session; and a way back that may not be saved (`session_only`) is not offered
+    after a permanent change.
+    """
+    if name == "secure_mode_policyload" and value == "on":
+        return False
+    return not (persistent and session_only(name, previous))
+
+
 def build_set_boolean(name, value, persistent, known_names, binaries):
     """The exact argv `[pkexec, setsebool, (-P,) name, value]` with detected absolute paths.
 
@@ -829,7 +841,10 @@ def set_boolean(name, value, scope, *, binaries=None, run=None, euid=None, env=N
     failure = _step_failure(result, "selinux.apply_failed")
     if failure:
         return {"ok": False, "messageKey": failure, **outcome}
-    return {"ok": True, "messageKey": "selinux.boolean_applied", **outcome}
+    result = {"ok": True, "messageKey": "selinux.boolean_applied", **outcome}
+    if not can_revert_boolean(name, value, previous, scope == "permanent"):
+        result["canRevert"] = False
+    return result
 
 
 def _preflight():
@@ -1347,8 +1362,8 @@ def preview_alert_fix(label_rule, suggestion, *, binaries=None, run=None, euid=N
         result = preview_boolean(name, value, scope, binaries=binaries, run=run, euid=euid)
         if result["ok"]:
             previous, revert, revert_argvs = result["previousValue"], None, []
-            # A value that may not be saved is not offered as the way back of a saved change.
-            if previous != value and not (fields["persistent"] and session_only(name, previous)):
+            # A way back that cannot work is not offered (see `can_revert_boolean`).
+            if previous != value and can_revert_boolean(name, value, previous, fields["persistent"]):
                 revert = {"action": "set-boolean", "name": name, "value": previous, "scope": scope}
                 revert_argvs = [build_set_boolean(name, previous, fields["persistent"], [name], binaries)]
             result.update(commands=[result["command"]], revert=revert,

@@ -100,12 +100,15 @@ La lista cerrada `DELICATE_BOOLEANS` recoge los que necesitan un aviso propio al
 | `selinuxuser_execheap`, `selinuxuser_execmod`, `selinuxuser_execstack` | `exec_memory` | Sí |
 
 `preview-boolean` añade `warningKey` solo cuando corresponde (`boolean_warning`); el servicio
-QML no admite la vista previa si esa clave no tiene la forma `selinux.warn.*`. Para los dos
+QML no admite la vista previa si esa clave no está en su lista cerrada de avisos
+(`warningKeys`, la misma que `WARNING_KEYS`). Para los dos
 sin `-P` (`session_only`), `build_set_boolean` rechaza el cambio permanente con
 `selinux.boolean_session_only`, así que no llega a `set-boolean` ni a la terminal: guardados,
 el arranque siguiente quedaría sin poder cargar política (ni cambiar booleanos o el modo) o
 sin cargar módulos del núcleo. `preview-apply-alert-fix` tampoco ofrece como reversión de un
-cambio permanente el regreso a uno de esos valores.
+cambio permanente el regreso a uno de esos valores, ni ninguna reversión tras activar
+`secure_mode_policyload` (bloquea los booleanos hasta reiniciar); `set-boolean` marca
+esos casos con `canRevert: false` y la página de booleanos no ofrece «Revertir».
 
 Acciones del puente (`selinux_cli.py`), con lista blanca estricta de acción y número de
 argumentos (cualquier otra cosa da `selinux.action_invalid`; con UID 0, `selinux.root_unsupported`):

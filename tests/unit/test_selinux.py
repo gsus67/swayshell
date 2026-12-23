@@ -3371,9 +3371,37 @@ class DelicateBooleanTests(unittest.TestCase):
         result = se.preview_alert_fix("false", "setsebool -P secure_mode_policyload 0", binaries=ALERT_BINARIES,
                                       run=counted(self.outputs("on")), readers=readers(), **USER)
         self.assertEqual((result["ok"], result["revert"], result["revertCommands"]), (True, None, []))
+        # Until restart, `policyload` on locks the booleans: going back would always fail.
+        result = se.preview_alert_fix("false", "setsebool secure_mode_policyload 1", binaries=ALERT_BINARIES,
+                                      run=counted(self.outputs()), readers=readers(), **USER)
+        self.assertEqual((result["ok"], result["revert"], result["revertCommands"]), (True, None, []))
+        self.assertIn(result["warningKey"], se.WARNING_KEYS)
+        # `insmod` does not lock them: its session change can still be undone.
+        result = se.preview_alert_fix("false", "setsebool secure_mode_insmod 1", binaries=ALERT_BINARIES,
+                                      run=counted(self.outputs()), readers=readers(), **USER)
+        self.assertEqual(result["revert"], {"action": "set-boolean", "name": "secure_mode_insmod",
+                                            "value": "off", "scope": "session"})
         result = se.preview_alert_fix("false", "setsebool -P selinuxuser_execheap 1", binaries=ALERT_BINARIES,
                                       run=counted(self.outputs()), readers=readers(), **USER)
         self.assertIn(result["warningKey"], se.WARNING_KEYS)
+
+    def test_a_change_that_cannot_be_undone_says_so_to_the_page(self):
+        result, _ = self.call(se.set_boolean, "secure_mode_policyload", "on", "session")
+        self.assertEqual((result["ok"], result["canRevert"]), (True, False))
+        # Saved off while it was on: the way back would be a permanent `on`, which is refused.
+        result, _ = self.call(se.set_boolean, "secure_mode_insmod", "off", "permanent", current="on")
+        self.assertEqual((result["ok"], result["canRevert"]), (True, False))
+        for name, value, scope, current in (("secure_mode_insmod", "on", "session", "off"),
+                                            ("secure_mode_policyload", "off", "session", "on"),
+                                            ("selinuxuser_execheap", "on", "permanent", "off"),
+                                            ("virt_use_usb", "on", "permanent", "off")):
+            with self.subTest(name=name):
+                result, _ = self.call(se.set_boolean, name, value, scope, current=current)
+                self.assertTrue(result["ok"])
+                self.assertNotIn("canRevert", result)
+        # The page only offers the way back when the bridge does not say otherwise.
+        service = (ROOT / "shell/core/SelinuxService.qml").read_text()
+        self.assertIn("parsed.canRevert !== false", service)
 
     def test_the_warnings_exist_in_both_catalogs(self):
         for language in ("es", "en"):

@@ -1872,7 +1872,7 @@
   "selinux.boolean_applied": "The SELinux boolean was changed.",
   "selinux.boolean_unchanged": "The SELinux boolean already has that value: there is nothing to change.",
   "selinux.boolean_session_only": "That boolean can only be turned on until restart: saved permanently it can leave the system unable to undo it, or without drivers at boot. Choose “Until restart”.",
-  "selinux.warn.policyload": "Careful: until you restart, no other policy can be loaded, no boolean (not even this one) and not the SELinux mode can be changed, and policy updates will fail. It can only be turned on until restart.",
+  "selinux.warn.policyload": "Careful: until you restart, no other policy can be loaded, no boolean (not even this one) can be changed, neither can the SELinux mode, and policy updates will fail. It can only be turned on until restart.",
   "selinux.warn.insmod": "Careful: no kernel module can be loaded, so devices you plug in, private networks, virtual machines or the firewall may stop working. It can only be turned on until restart.",
   "selinux.warn.secure_mode": "Careful: no program, such as newrole, will be able to move to an SELinux administration role.",
   "selinux.warn.deny_execmem": "Careful: programs that generate code in memory, such as web browsers or Java, may stop working.",
