@@ -119,8 +119,11 @@ FocusScope {
                 I18n.t("startmenu.first_steps_quick_detail"))
         ];
         // The Windows machine is only mentioned where there already is one.
-        const launcher = catalogLauncher(windowsVmEntry("windows-vm"));
-        // An install that never finished only leaves its state file, which stands in until the probe answers.
+        // The guide reads no application list and only means our machine: the maintenance probe says whether
+        // its shortcut exists, and until it answers there is nothing to open.
+        const launcher = maintenance.loading ? null : maintenanceData.windows_vm_launcher;
+        // Until the probe answers, the state file is the only sign of any machine: installed, half-installed or
+        // removed with its data kept.
         if (launcher || removals.windows_vm || maintenance.loading && windowsState.present)
             rows.push(Object.assign(step("step-windows", "startmenu.first_steps_windows", "windows-vm",
                 "Open the Windows machine", I18n.t("startmenu.first_steps_windows_detail")),
@@ -626,7 +629,8 @@ FocusScope {
                 parentLabel: I18n.t("startmenu.search_root_path")
             })), catalogContext(removing, {
                 install: I18n.t("startmenu.install"), open: I18n.t("taskbar.open"),
-                remove: I18n.t("startmenu.remove"), loading: I18n.t("startmenu.maintenance_loading"),
+                remove: I18n.t("startmenu.remove"),
+                loading: I18n.t(maintenance.loading ? "startmenu.maintenance_loading" : "startmenu.loading"),
                 installed: I18n.t("startmenu.ai_installed")
             })).map(entry => installGameRow(entry))
     readonly property var visibleEntries: !filtering || wallpaperInput ? menuEntries
@@ -712,8 +716,34 @@ FocusScope {
     Component.onCompleted: {
         configuration.reload();
         search.forceActiveFocus();
+        catalogueTimer.restart();
     }
-    // Deferred so that whoever opened the menu can name its page first. The timer
+    // apps.py runs when the menu shows applications, at most once per opening. The First steps guide shows
+    // none, so opening it reads nothing; leaving it or searching from it does. Asked later, so that a caller
+    // that opens the menu and turns to the guide at once has already done so. Through a Timer of the panel
+    // and not Qt.callLater: a panel unloaded in the same turn takes the request with it.
+    property bool catalogueRequested: false
+    Timer {
+        id: catalogueTimer
+        interval: 0
+        onTriggered: panel.requestCatalogue()
+    }
+    // An opening is an instance of this panel, which PanelHost loads anew each time. Visibility plays no part:
+    // the panel hidden behind a file picker and shown again is still the same opening.
+    function requestCatalogue(): void {
+        if (page === "first-steps" && !filtering)
+            return;
+        // Our own list may still be unread: the taskbar went away while the menu was open.
+        if (catalogueRequested && !(apps === localApps && localApps.loading))
+            return;
+        // A scan already under way is enough: asking again would queue a second one.
+        if (!apps.busy())
+            apps.refresh();
+        // Set afterwards: no moment in which the old list passes for the one of this opening.
+        catalogueRequested = true;
+    }
+    onAppsChanged: catalogueTimer.restart()
+    // The system probe is deferred the same way: whoever opened the menu can name its page first. The timer
     // goes away with the panel: a call queued with Qt.callLater would outlive a
     // menu closed at once and run without its functions.
     Timer {
@@ -721,13 +751,16 @@ FocusScope {
         running: true
         onTriggered: panel.probeForPage()
     }
-    onPageChanged: probeForPage()
+    onPageChanged: {
+        catalogueTimer.restart();
+        probeForPage();
+    }
     // Searching leaves behind the step that was waiting for the probe.
     onFilteringChanged: {
         pendingStep = "";
+        catalogueTimer.restart();
         probeForPage();
     }
-    onVisibleChanged: if (visible) panel.apps.refresh()
     onConfirmingChanged: if (!confirming) search.forceActiveFocus()
     onShowingShortcutsChanged: if (showingShortcuts) shortcutPanel.item?.forceActiveFocus()
     Component.onDestruction: if (confirming && power?.armedAction) power.cancel()
@@ -1183,15 +1216,33 @@ FocusScope {
 
     // Installed apps are opened, never reinstalled; nothing is offered until the system probe has finished.
     function catalogState(entry: var): string {
+        // Where the probe saw nothing in place of the Windows shortcut, that row does not wait for the list.
+        const probed = entry.app === "tools:windows_vm" && Boolean(maintenanceData.windows_vm_launcher_gone);
         return Search.catalogState(entry, {
-            loading: maintenance.loading, ai: maintenanceData.ai, removals, launcher: catalogLauncher
+            loading: maintenance.loading, listing: unlisted && !probed,
+            ai: maintenanceData.ai, removals, launcher: catalogLauncher
         });
     }
 
+    // The list of this opening is not read yet: the one in hand, if any, may predate an install. Installed apps
+    // keep their row through a rescan; the others wait, as they already do for the system probe.
+    readonly property bool unlisted: !catalogueRequested || Boolean(apps.loading)
+
     function catalogLauncher(entry: var): var {
+        const windows = entry.app === "tools:windows_vm";
+        if (windows) {
+            // Until the probe answers, neither the list nor its previous answer says the shortcut is still there.
+            if (maintenance.loading)
+                return null;
+            if (maintenanceData.windows_vm_launcher)
+                return maintenanceData.windows_vm_launcher;
+        }
+        // A list read before the machine was removed still has our shortcut, at the place the probe found
+        // empty. Any other file under that name is somebody else's and counts as for every application.
+        const gone = windows ? maintenanceData.windows_vm_launcher_gone : "";
         const ids = entry.launchIds ?? [];
-        return apps.entries.find(candidate => ids.includes(candidate.id)
-            || ids.includes(candidate.id + ".desktop")) ?? null;
+        return apps.entries.find(candidate => !(gone && candidate.path === gone)
+            && (ids.includes(candidate.id) || ids.includes(candidate.id + ".desktop"))) ?? null;
     }
 
     // The application row of a catalog app (matched by its launcher) is the same app: the catalog row replaces it.
@@ -1356,6 +1407,12 @@ FocusScope {
             return "settings.working";
         if (entry.id === "cleanup-clean-cache" && markedCaches.length === 0)
             return "cleanup.mark_first";
+        // While the application list is being read, an installed app would look missing. The rows of these pages
+        // carry no catalog action, so they wait here; search rows already wait through their catalog state.
+        if (["install-gaming", "install-messaging", "creation", "tools"].includes(level)
+                && (entry.id === "battlenet" ? unlisted && !catalogLauncher(entry)
+                    : entry.app && catalogState(entry) === "loading"))
+            return maintenance.loading ? "startmenu.maintenance_loading" : "startmenu.loading";
         if (entry.id === "battlenet" && level === "install-gaming") {
             if (maintenance.loading) return "startmenu.maintenance_loading";
             if (!maintenanceData.lutris) return "startmenu.lutris_missing";
@@ -1769,6 +1826,8 @@ FocusScope {
 
     ApplicationService {
         id: localApps
+        // Read by requestCatalogue, and never while the taskbar has the list.
+        autoScan: false
         preferencesEnabled: panel.homeLayout && !panel.services?.taskbar
     }
 

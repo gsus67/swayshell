@@ -101,13 +101,24 @@ la que empezaste a buscar. Retroceso hace lo mismo al borrar el último
 carácter. Durante una confirmación, Esc la cancela y deja el menú abierto.
 También puedes cerrar el menú con un clic fuera.
 
-La lista se actualiza al abrir el menú. Busca archivos `.desktop` en
-`$XDG_DATA_HOME/applications` (por defecto, `~/.local/share/applications`) y en
-los directorios `applications` de `$XDG_DATA_DIRS`. Resuelve los enlaces a
-estas raíces y omite los enlaces a subdirectorios dentro del catálogo. Admite
-enlaces a archivos regulares de hasta 256 KiB, como los lanzadores de Flatpak.
-Omite las entradas inválidas y las destinadas a otros escritorios. Una entrada
-de usuario con `Hidden=true` oculta la copia del sistema con el mismo ID.
+La lista se actualiza como mucho una vez por apertura del menú: al abrirlo o, si
+se abre en Primeros pasos (como al iniciar sesión), al pasar a otra vista o
+buscar. Mientras se lee, también al volver a leerla, las aplicaciones que no
+constan como instaladas muestran «Cargando aplicaciones…» (o la comprobación del
+sistema, si sigue en curso) en lugar de ofrecer instalarlas.
+
+La fila de la máquina virtual de Windows y su paso de Primeros pasos no ofrecen
+abrirla hasta que responde la comprobación del sistema, que sabe si su acceso
+directo sigue ahí. Si hay un archivo ajeno con ese nombre, la lista lo muestra
+como cualquier otra aplicación.
+
+Busca archivos `.desktop` en `$XDG_DATA_HOME/applications` (por defecto,
+`~/.local/share/applications`) y en los directorios `applications` de
+`$XDG_DATA_DIRS`. Resuelve los enlaces a estas raíces y omite los enlaces a
+subdirectorios dentro del catálogo. Admite enlaces a archivos regulares de hasta
+256 KiB, como los lanzadores de Flatpak. Omite las entradas inválidas y las
+destinadas a otros escritorios. Una entrada de usuario con `Hidden=true` oculta
+la copia del sistema con el mismo ID.
 
 GIO abre cada aplicación en una unidad transitoria de systemd del usuario.
 La aplicación puede escribir en tu directorio personal y sigue abierta si
@@ -135,27 +146,32 @@ Cada fila abre algo que ya existe:
 | Instalar aplicaciones | **Inicio → Instalar** |
 | Super, Alt+Tab y captura | La lista de atajos de teclado |
 | Ajustes rápidos | El panel de ajustes rápidos |
-| Abrir la máquina Windows | La [máquina virtual de Windows](#máquina-virtual-de-windows) |
+| Abrir la máquina Windows | La [máquina virtual de Windows](#máquina-virtual-de-windows); sin su acceso directo, la vuelve a crear |
 
 Alt+Tab y Alt+Shift+Tab recorren las ventanas del layout actual; consulta
 [Teclas](TECLAS.md).
 
-La fila de Windows solo aparece si la máquina ya está instalada o si quedó una
-instalación a medias. Si el módulo de red o de ajustes rápidos está apagado, la
-fila lleva a **Módulos** para activarlo. Volver desde un destino de Inicio
-regresa a la guía.
+La fila de Windows solo aparece donde ya hay una máquina: instalada, a medio
+instalar o quitada conservando sus datos. Sin acceso directo no hay nada que
+abrir, y la fila crea la máquina de nuevo o continúa donde quedó. Si el módulo
+de red o de ajustes rápidos está apagado, la fila lleva a **Módulos** para
+activarlo. Volver desde un destino de Inicio regresa a la guía.
 
-La guía no instala nada ni pide contraseñas. Si una acción necesita un paquete,
-sigue las reglas de siempre: terminal flotante y confirmación.
+La guía no instala nada por sí sola ni pide contraseñas. Crear la máquina, como
+cualquier acción que necesite un paquete, sigue las reglas de siempre: terminal
+flotante y confirmación.
 
 Abrir la guía solo lee lo que Inicio necesita para mostrarse: la configuración de
-swayshell, las aplicaciones instaladas (con las fijadas y recientes) y si quedó
-a medias una instalación de la máquina de Windows. Las comprobaciones de
-hibernación y mantenimiento se hacen al pasar a otra sección, al buscar, al
-elegir **Ver tus archivos** o al elegir la fila de Windows de esa instalación.
-Esas dos filas preguntan primero y abren con la respuesta; si falta lo que
-necesitan, quedan atenuadas con el motivo. Si empiezas a buscar o eliges otro
-paso antes de que llegue la respuesta, no se abren: vuelve a elegir la fila.
+swayshell, las aplicaciones fijadas y recientes (solo con el diseño Eleven o con el
+diseño Crystal, y sin barra de tareas) y el archivo `windows-vm.json`, que indica si
+hay una máquina de Windows (instalada, a medio instalar o quitada conservando sus
+datos). No escanea las aplicaciones instaladas: eso ocurre, como mucho una vez por
+apertura, al salir de la guía o al buscar. Las comprobaciones de hibernación y
+mantenimiento se hacen al pasar a otra sección, al buscar, al elegir **Ver tus
+archivos** o al elegir la fila de Windows. Esas dos filas preguntan primero y abren
+con la respuesta; si falta lo que necesitan, quedan atenuadas con el motivo. Si
+empiezas a buscar o eliges otro paso antes de que llegue la respuesta, no se abren:
+vuelve a elegir la fila.
 
 En cada inicio de sesión, `swayshellctl first-steps` espera al shell y abre
 Inicio en esta página. **No mostrar al iniciar sesión** lo desactiva; la elección
@@ -368,7 +384,8 @@ que abre sus cuatro acciones: **Abrir**, **Desmontar**, **Montar al iniciar**
 (o quitarlo) y **Mostrar en el gestor de archivos**. Las que no se pueden usar
 aparecen desactivadas con el motivo.
 
-En equipos con SELinux (Fedora), un disco montado en `/mnt/<nombre>` puede
+En equipos con SELinux (Fedora), un disco montado en `/mnt/<nombre>` (con `/mnt`
+enlazado a `/var/mnt`, en la ruta real `/var/mnt/<nombre>`) puede
 quedar sin iconos de `.exe` ni miniaturas en Thunar. En ese caso aparece además
 **Reparar iconos y miniaturas**, solo si SELinux está en Enforcing o
 Permissive, existe `/usr/sbin/semanage` y la carpeta no tiene ya la etiqueta
@@ -381,9 +398,10 @@ sudo semanage fcontext -a -t user_home_t "/mnt/<nombre>(/.*)?"
 sudo restorecon -R /mnt/<nombre>
 ```
 
-Si `/mnt` es un enlace de root a `/var/mnt`, absoluto o relativo (`var/mnt`),
-se opera sobre la ruta real (`/var/mnt/<nombre>`), que es la que aparece en los
-comandos; la regla se escribe con `/mnt/<nombre>` cuando la política de SELinux
+Esos comandos son los de un `/mnt` normal. Si `/mnt` es un enlace de root a
+`/var/mnt`, absoluto o relativo (`var/mnt`), se opera sobre la ruta real
+(`/var/mnt/<nombre>`), que es la que aparece en `restorecon` y en las
+comprobaciones; la regla de `semanage` se escribe con `/mnt/<nombre>` cuando la política de SELinux
 declara ambas carpetas equivalentes y, si no, con `/var/mnt/<nombre>`. Se
 revisan las reglas y equivalencias locales escritas con cualquiera de las dos
 rutas. Una equivalencia local entre `/var/mnt` y `/mnt` detiene siempre la
