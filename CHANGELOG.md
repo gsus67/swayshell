@@ -9,6 +9,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Cortafuegos: los textos leídos ya no conservan escapes ni caracteres invisibles (#298).**
+  `sanitize_text` solo quitaba los caracteres de control, de modo que una secuencia ANSI dejaba
+  su resto visible (`[31m`, o el título de una secuencia OSC) y los caracteres bidireccionales,
+  de ancho cero y de formato (U+202E, U+200B, U+FEFF…) y los separadores de línea y de párrafo
+  (U+2028, U+2029) pasaban a las reglas, los comentarios de UFW y las líneas no reconocidas, donde
+  podían hacer que una regla se leyera distinta de lo que es. Ahora quita primero las secuencias de
+  escape con lo que llevan dentro y después todos esos caracteres, sin recortar antes el texto
+  cuando no hay límite, para que el aviso de «Recortada» siga siendo fiable. Las líneas de
+  ajustes desconocidos que da D-Bus pasan por la misma limpieza.
 - **CI: el job de pruebas unitarias admite hasta 60 minutos (#336).** La suite ya tarda entre
   26 y 30 minutos y el límite de 30 del job `unit` en `.github/workflows/unit.yml` la
   cancelaba al rozarlo. Se sube a 60 minutos, que sigue cortando un panel colgado mucho antes

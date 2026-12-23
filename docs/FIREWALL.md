@@ -101,7 +101,11 @@ Con un estado de UFW desconocido se conserva el de sus archivos de
 configuración. Las líneas `Logging` y `New profiles` de UFW son conocidas y no
 se listan.
 
-Los textos leídos se muestran sin caracteres de control. Cada campo admite hasta
+Los textos leídos se muestran sin secuencias de escape de terminal (con lo que
+llevan dentro, como el título de una secuencia OSC), sin caracteres de control y
+sin caracteres invisibles (controles bidireccionales, de ancho cero y de formato,
+y separadores de línea y de párrafo), que podrían hacer que una regla se lea
+distinta de lo que es. Cada campo admite hasta
 2048 caracteres; uno más largo se corta, termina en «…», lleva la marca
 «Recortada» y no se puede quitar. Las dos configuraciones se comparan con el
 texto completo, no con el recortado.

@@ -202,7 +202,11 @@ def suggest_install_command():
 def sanitize_text(value, limit=120):
     if not isinstance(value, str):
         return ""
-    cleaned = CONTROL_CHARS_RE.sub("", value).strip()
+    # Terminal escapes go first, with their payload: dropping only the ESC byte would leave "[31m" or an OSC title
+    # on screen. Then every invisible character goes (bidirectional controls, zero-width and format characters,
+    # line and paragraph separators), which can make a rule read differently from what it is. No cut before this:
+    # with limit=None the caller is the one that reports a cut, so no text may vanish unseen.
+    cleaned = _drop_controls(_strip_terminal_sequences(value, None)).strip()
     return cleaned[:limit]
 
 
@@ -1197,16 +1201,19 @@ _CSI_RE = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]?")
 _SHORT_ESCAPE_RE = re.compile(r"\x1b[ -/]*[0-~]")
 
 
-def _strip_terminal_sequences(value):
-    """Text without terminal escape sequences (cut to 4096 characters first); other controls stay."""
+def _strip_terminal_sequences(value, limit=4096):
+    """Text without terminal escape sequences (first cut to ``limit`` characters, None for no cut); controls stay."""
     # String commands go first: a colour sequence inside one must not be removed beforehand, or the string would
     # swallow the text after it.
-    value = _STRING_SEQUENCE_RE.sub("", value[:4096])
+    value = _STRING_SEQUENCE_RE.sub("", value[:limit])
     return _SHORT_ESCAPE_RE.sub("", _CSI_RE.sub("", value))
 
 
 def _drop_controls(value):
-    return "".join(char for char in value if not unicodedata.category(char).startswith("C"))
+    """Text without control, format (bidirectional, zero-width), unassigned and private-use characters, nor line and
+    paragraph separators."""
+    return "".join(char for char in value
+                   if not unicodedata.category(char).startswith("C") and unicodedata.category(char) not in ("Zl", "Zp"))
 
 
 def sanitize_activity_text(value, limit=512):
@@ -1563,7 +1570,7 @@ def _dbus_zone_lines(zone, settings):
         if key in known or value in ("", [], (), {}):
             continue
         line = ": ".join((str(key).replace("_", "-"), _dbus_unknown_value(value)))
-        unknown.append(CONTROL_CHARS_RE.sub("", line).strip())
+        unknown.append(sanitize_text(line, None))
     return [zone, *(line for key in order for line in blocks[key]), *unknown]
 
 
