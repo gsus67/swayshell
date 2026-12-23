@@ -2,16 +2,17 @@
 """Lectura y ajuste de pantallas y distribución de teclado mediante swaymsg.
 
 Subcomandos: status, layout-next, mode NAME WxH@Hz, scale NAME N, position NAME X Y,
-transform NAME VALOR, enable NAME, disable NAME, move NAME X Y, rotate NAME 0|90|180|270,
-apply JSON, apply-save JSON, restore JSON, save, rescue.
+transform NAME VALOR, enable NAME, disable NAME, vrr NAME on|off, move NAME X Y,
+rotate NAME 0|90|180|270, apply JSON, apply-save JSON, restore JSON, save, rescue.
+`vrr` (sincronización adaptable) responde "unsupported" si la salida no la admite; no es un error.
 `move` y `rotate` calculan la posición de todas las pantallas encendidas: sin huecos y desde 0 0
 (Xwayland puede fallar con coordenadas negativas).
 `apply` rechaza la orden entera si algo no cuadra; `restore` y `apply-save`, con los que el
 panel repone al cerrarse, omiten las pantallas ausentes o apagadas y reponen el resto.
 Una entrada de JSON puede llevar `make`, `model` y `serial` tal como los da `status`: si en el
 conector hay otro monitor, `apply` la trata como ausente y `restore` y `apply-save` la omiten.
-`mode`, `scale`, `position`, `move` y `rotate` admiten al final esos tres datos como objeto JSON y, con
-otro monitor en el conector, no ordenan nada.
+`mode`, `scale`, `position`, `move`, `rotate`, `enable`, `disable` y `vrr` admiten al final esos tres
+datos como objeto JSON y, con otro monitor en el conector, no ordenan nada.
 Todo valor recibido se valida antes de llegar a swaymsg; nunca se usa una shell.
 Cada cambio de pantalla se verifica releyendo get_outputs; si falla, se restaura el
 estado anterior. Nunca se apaga la última pantalla con imagen. Los cambios son en vivo;
@@ -70,7 +71,7 @@ MAX_COORDINATE = 1 << 20
 TRANSFORMS = ("normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270")
 # Qué monitor es, además de en qué conector está; no se ordena nada con ello.
 IDENTITY_KEYS = ("make", "model", "serial")
-SETTING_KEYS = frozenset(("active", "mode", "scale", "transform", "x", "y"))
+SETTING_KEYS = frozenset(("active", "mode", "scale", "transform", "x", "y", "vrr"))
 ENTRY_KEYS = SETTING_KEYS.union(("name",), IDENTITY_KEYS)
 ANGLES = ("0", "90", "180", "270")
 # Los giros de un cuarto de vuelta intercambian el ancho y el alto.
@@ -174,6 +175,10 @@ def parse_outputs(data):
                 modes.append(text)
             if len(modes) >= MAX_MODES:
                 break
+        # Sway no dice si la pantalla admite la sincronización adaptable: solo si está activa.
+        # Sin ese dato (salida apagada, sin el campo) `vrr` es None y no se puede cambiar.
+        sync = item.get("adaptive_sync_status")
+        vrr = {"enabled": True, "disabled": False}.get(sync) if active and isinstance(sync, str) else None
         if not active:
             scale, exact, transform, mode = None, None, "", ""
         else:
@@ -197,6 +202,7 @@ def parse_outputs(data):
             "width": width,
             "height": height,
             "transform": transform,
+            "vrr": vrr,
             "modes": modes,
         })
         if len(outputs) >= MAX_OUTPUTS:
@@ -311,6 +317,8 @@ def validate_entry(entry):
             number = entry.get(axis)
             if type(number) is not int or abs(number) > MAX_COORDINATE:
                 raise DisplayError(ERROR_POSITION)
+    if "vrr" in entry and type(entry["vrr"]) is not bool:
+        raise DisplayError(ERROR_LAYOUT)
     return entry
 
 
@@ -454,6 +462,8 @@ def settings_words(values):
             words += [key, value if isinstance(value, str) else f"{value:.6g}"]
     if "x" in values:
         words += ["position", str(values["x"]), str(values["y"])]
+    if "vrr" in values:
+        words += ["adaptive_sync", "on" if values["vrr"] else "off"]
     return words
 
 
@@ -481,6 +491,8 @@ def restore(executor, before, scales, custom, touched):
             for key in ("mode", "transform"):
                 if output[key]:
                     fields[key] = output[key]
+            if output["vrr"] is not None:
+                fields["vrr"] = output["vrr"]
         wanted[name] = fields
     # Primero se encienden y ajustan las que estaban encendidas; apagar va al final.
     for name, fields in wanted.items():
@@ -942,7 +954,33 @@ def single_entry(action, args):
         return {"name": name, "x": validate_coordinate(args[1]), "y": validate_coordinate(args[2])}
     if action == "scale":
         return {"name": name, "scale": float(validate_scale(args[1]))}
+    if action == "vrr":
+        if args[1] not in ("on", "off"):
+            raise DisplayError(ERROR_USAGE)
+        return {"name": name, "vrr": args[1] == "on"}
     return validate_entry({"name": name, action: args[1]})
+
+
+def set_vrr(executor, entry):
+    """Cambia la sincronización adaptable; `unsupported` si la salida no la admite.
+
+    Sway no anuncia si una salida la admite: se sabe porque, al pedirla, sigue sin activarse.
+    Entonces se repone lo anterior y no es un fallo. Sin el dato `adaptive_sync_status`, que
+    solo existe en una salida encendida, no se manda nada.
+    """
+    with output_lock():
+        for output in read_outputs(executor)[0]:
+            if (output["name"] == entry["name"] and same_monitor(entry, output)
+                    and output["active"] and output["vrr"] is None):
+                return {"ok": True, "unsupported": True}
+        try:
+            change_outputs(executor, [entry])
+        except DisplayError as error:
+            # change_outputs ya ha repuesto y comprobado el estado anterior antes de este error.
+            if error.key != ERROR_NOT_APPLIED or not entry["vrr"]:
+                raise
+            return {"ok": True, "unsupported": True}
+    return {"ok": True}
 
 
 def status(executor):
@@ -988,6 +1026,8 @@ def output_lines(outputs, scales, custom, keys):
             values["scale"] = scales.get(name, output["scale"])
             if output["x"] is not None:
                 values.update(x=output["x"], y=output["y"])
+            if output["vrr"] is not None:
+                values["vrr"] = output["vrr"]
             words = ["enable", *settings_words(values)]
             if name in custom:
                 words.insert(words.index("mode") + 1, "--custom")
@@ -1147,9 +1187,9 @@ def rescue(executor):
 
 
 # Subcomandos de una sola pantalla y su número de argumentos.
-ARGUMENTS = {"mode": 2, "scale": 2, "position": 3, "transform": 2, "enable": 1, "disable": 1}
+ARGUMENTS = {"mode": 2, "scale": 2, "position": 3, "transform": 2, "enable": 1, "disable": 1, "vrr": 2}
 # Las del panel: admiten además, al final, el monitor que se mostraba.
-IDENTIFIED = frozenset(("mode", "scale", "position", "move", "rotate"))
+IDENTIFIED = frozenset(("mode", "scale", "position", "move", "rotate", "enable", "disable", "vrr"))
 # Las que recolocan todas las pantallas encendidas, y su número de argumentos.
 ARRANGEMENTS = {"move": 3, "rotate": 2}
 
@@ -1169,6 +1209,8 @@ def run(argv, executor=default_executor):
         identity, args = parse_identity(args[-1]), args[:-1]
     if ARGUMENTS.get(action) == len(args):
         entry = {**single_entry(action, args), **identity}
+        if action == "vrr":
+            return set_vrr(executor, entry)
         apply_layout(executor, [entry], resized=entry["name"] if action in ("mode", "scale") else None)
         return {"ok": True}
     if ARRANGEMENTS.get(action) == len(args):

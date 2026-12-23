@@ -9,6 +9,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Pantallas: pestañas «Uso diario» y «Ajustes» en el panel (#214).** El panel de Pantallas y teclado se
+  divide en dos pestañas, manejables con el teclado: «Uso diario» (distribución de teclado, lienzo e
+  «Identificar») y «Ajustes», con lo del monitor elegido: encender o apagar (nunca el último encendido, lo
+  rechaza también el CLI), orientación con un icono por ángulo, resolución y frecuencia (solo los modos que
+  anuncia Sway; la frecuencia, si la resolución en uso tiene varias), escala y sincronización adaptable (VRR).
+  La sincronización adaptable solo se ofrece si Sway informa de su estado; si la pantalla no la admite, el
+  botón no se puede pulsar, se explica y no hay error ni cambio falso. Todo cambio que pueda dejar una pantalla
+  sin imagen conserva la cuenta atrás de 15 s, la vuelta atrás y el guardado. El CLI añade `vrr NOMBRE on|off`
+  (con `{"ok": true, "unsupported": true}` si no se admite), el campo `vrr` de `status` y de `apply`, y guarda
+  `adaptive_sync` solo si Sway lo informa; `enable`, `disable` y `vrr` aceptan el monitor mostrado. Textos nuevos
+  en es y en, iconos de orientación nuevos y pruebas del CLI y del panel.
 - **Pantallas: se colocan arrastrando sus rectángulos en un lienzo (#214).** El panel de Pantallas y teclado
   sustituye los botones Izquierda, Derecha, Encima y Debajo por un lienzo donde cada monitor encendido es un
   rectángulo a escala de su tamaño lógico (escala y giro incluidos) que enseña solo el número de la pantalla,

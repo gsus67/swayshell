@@ -179,6 +179,10 @@ class FakeSway:
                 output["transform"] = words.pop(0)
             elif word == "position":
                 output["rect"] = {**output["rect"], "x": int(words.pop(0)), "y": int(words.pop(0))}
+            elif word == "adaptive_sync":
+                # Una salida sin VRR (`no_vrr`) acepta la orden y sigue desactivada, como Sway.
+                on = words.pop(0) == "on" and not output.get("no_vrr")
+                output["adaptive_sync_status"] = "enabled" if on else "disabled"
             else:
                 raise AssertionError(word)
         # Como Sway: el `rect` mide el modo girado y dividido por la escala.
@@ -310,11 +314,22 @@ class ManifestTests(unittest.TestCase):
     def test_mode_change_reverts_unless_confirmed(self):
         panel = (MODULE_DIR / "Panel.qml").read_text()
         self.assertIn("readonly property int revertSeconds: 15", panel)
-        self.assertIn("onClicked: panel.changeMode(entry.modelData)", panel)
+        self.assertIn("onClicked: panel.setMode(entry.modelData, modelData, objectName)", panel)
+        self.assertIn("onClicked: panel.setSize(entry.modelData, modelData)", panel)
+        self.assertIn("onClicked: panel.setScale(entry.modelData, modelData)", panel)
+        self.assertIn("onClicked: panel.setVrr(entry.modelData, entry.modelData.vrr !== true)", panel)
+        self.assertIn("onClicked: panel.switchOutput(entry.modelData)", panel)
         self.assertNotIn('panel.apply(["mode", entry.modelData.name', panel)
-        self.assertIn('change(output, "mode", mode, ["mode", output.name, mode]);', panel)
-        self.assertIn('change(output, "scale", value, ["scale", output.name, String(value)]);', panel)
+        self.assertIn('change(output, "mode", mode, ["mode", output.name, mode], control);', panel)
+        self.assertIn('change(output, "scale", value, ["scale", output.name, String(value)], "displayScale" + value);',
+                      panel)
+        self.assertIn('change(output, "vrr", on, ["vrr", output.name, on ? "on" : "off"], "displayVrr");', panel)
         self.assertNotIn('panel.apply(["scale"', panel)
+        self.assertNotIn('panel.apply(["vrr"', panel)
+        # Encender o apagar también espera confirmación, y se repone al deshacer.
+        self.assertIn('apply([lighting ? "enable" : "disable", output.name, shown(output)]);', panel)
+        self.assertNotIn("changeMode", panel)
+        self.assertNotIn("changeScale", panel)
         self.assertIn("onCanceled: panel.revert()", panel)
         self.assertIn("onConfirmed: panel.keep()", panel)
         self.assertRegex(panel, r"panel\.revertLeft <= 0\)\s*panel\.revert\(\)")
@@ -323,8 +338,9 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("pending !== null", re.search(r"property bool busy:.*", panel).group(0))
         # El CLI solo acepta modos anunciados: desde uno personalizado no se podría volver.
         self.assertIn("return (output.modes ?? []).includes(spot(output)?.mode ?? output.mode);", panel)
-        self.assertIn('if (busy || mode === "" || output.mode === "" || mode === output.mode || !revertible(output))',
+        self.assertIn('if (busy || !output.active || mode === "" || output.mode === "" || mode === output.mode',
                       panel)
+        self.assertIn("|| !(output.modes ?? []).includes(mode) || !revertible(output))", panel)
         self.assertIn("&& panel.revertible(entry.modelData)", panel)
 
     def test_reads_on_open_and_on_sway_events_without_polling(self):
@@ -357,8 +373,12 @@ class ManifestTests(unittest.TestCase):
     def test_disabled_outputs_are_listed_without_mode_or_scale_controls(self):
         panel = (MODULE_DIR / "Panel.qml").read_text()
         self.assertIn('I18n.t("display.output_off")', panel)
-        self.assertEqual(panel.count("visible: entry.modelData.active\n"), 4)
-        self.assertIn("visible: !entry.modelData.active\n", panel)
+        # Los ajustes de un monitor encendido (`entry.settings`) no salen en uno apagado, que solo
+        # ofrece encenderlo; el aviso de apagado y el botón de encender sí.
+        self.assertIn("readonly property bool settings: listed && modelData.active", panel)
+        self.assertGreaterEqual(panel.count("visible: entry.settings"), 8)
+        self.assertNotIn("visible: entry.modelData.active\n", panel)
+        self.assertIn("visible: entry.listed && !entry.modelData.active\n", panel)
         # Solo se muestran los ajustes del monitor elegido, y la posición ya no son cuatro botones.
         self.assertNotIn("entry.modelData.active && panel.arrangeable", panel)
         self.assertIn("model: panel.outputs.filter(output => output.name === panel.chosen)", panel)
@@ -407,6 +427,10 @@ with (fixture / "lock").open("w") as lock:
             entries = [{"name": args[1], "scale": float(args[2]), "exact_scale": float(args[2])}]
         elif args[0] == "rotate":
             entries = [{"name": args[1], "transform": args[2]}]
+        elif args[0] == "vrr":
+            entries = [{"name": args[1], "vrr": args[2] == "on"}]
+        elif args[0] in ("enable", "disable"):
+            entries = [{"name": args[1], "active": args[0] == "enable"}]
         elif args[0] == "position":
             entries = [{"name": args[1], "x": int(args[2]), "y": int(args[3])}]
         elif args[0] == "move":
@@ -424,7 +448,7 @@ with (fixture / "lock").open("w") as lock:
             entries = [dict(entry, exact_scale=entry["scale"]) if "scale" in entry else entry
                        for entry in json.loads(args[1])]
         # Las órdenes de una pantalla llevan al final qué monitor se mostraba.
-        if args[0] in ("mode", "scale", "rotate", "position", "move"):
+        if args[0] in ("mode", "scale", "rotate", "position", "move", "vrr", "enable", "disable"):
             entries[0].update(json.loads(args[-1]))
         # «unrestored»: queda aplicado y el CLI no puede reponerlo.
         if behaviour in ("ok", "warn", "unrestored", "slow"):
@@ -468,6 +492,9 @@ elif behaviour == "slow":
     print(json.dumps({"ok": True}))
 elif behaviour == "same":
     print(json.dumps({"ok": True, "unchanged": True}))
+elif behaviour == "unsupported":
+    # La pantalla no admite lo pedido: no se aplica nada y el CLI lo dice sin dar error.
+    print(json.dumps({"ok": True, "unsupported": True}))
 elif behaviour == "warn":
     print(json.dumps({"ok": True, "warnings": ["display.warn_user_outputs", "other"]}))
 else:
@@ -505,8 +532,10 @@ ShellRoot {
         return null;
     }
 
+    // Con «*» al final, todos los que empiezan por ese nombre.
     function findAll(item: var, name: string): var {
-        let found = item.objectName === name && item.visible ? [item] : [];
+        const same = name.endsWith("*") ? item.objectName.startsWith(name.slice(0, -1)) : item.objectName === name;
+        let found = same && item.visible ? [item] : [];
         for (const child of item.children)
             found = found.concat(findAll(child, name));
         return found;
@@ -604,8 +633,23 @@ ShellRoot {
                 Quickshell.execDetached(["/usr/bin/touch", Quickshell.env("DISPLAY_FIXTURE") + "/ready"]);
             }
             else if (verb === "report") console.info("DISPLAY_CHANGES " + driver.changes);
-            else if (verb === "change") panel.changeMode(panel.outputs[Number(value)]);
+            // «change» pasa al modo siguiente de la lista que anuncia la pantalla N.
+            else if (verb === "change") {
+                const output = panel.outputs[Number(value)];
+                panel.setMode(output, output.modes[(output.modes.indexOf(output.mode) + 1) % output.modes.length],
+                    "displayMode");
+            }
             else if (verb === "retry") find(panel, "displayRetry").clicked();
+            else if (verb === "tab") panel.tab = Number(value);
+            // «look»: cuántos controles de cada clase se ven en la pestaña actual.
+            else if (verb === "look")
+                console.info("DISPLAY_LOOK " + ["displayCanvas", "displayIdentify", "displayChoose", "displayPower",
+                    "displayAngle*", "displayResolution*", "displayMode*", "displayScale*", "displayVrr",
+                    "displayLastOutput", "displayVrrNote", "displayConfirm"]
+                    .map(name => name + "=" + findAll(panel, name).length).join(" "));
+            // «can:control»: si el control está a la vista y se puede pulsar («none» si no se ve).
+            else if (verb === "can")
+                console.info("DISPLAY_CAN " + value + " " + (findAll(panel, value)[0]?.interactive ?? "none"));
             else if (verb === "identify") find(panel, "displayIdentify").clicked();
             else if (verb === "identifying")
                 // Si se están numerando las pantallas y si existe la carga de las ventanas.
@@ -614,18 +658,26 @@ ShellRoot {
             else if (verb === "offered")
                 // «reintento cambios»: si se ofrece reintentar y si se ofrece algún cambio.
                 console.info("DISPLAY_OFFERED " + (find(panel, "displayRetry") !== null) + " "
-                    + ["displayScale", "displayMode", "displayAngle90", "displayCanvas"]
-                        .some(name => findAll(panel, name).some(item => item.interactive)));
+                    + [0, 1].some(tab => {
+                        panel.tab = tab;
+                        return ["displayScale*", "displayMode*", "displayResolution*", "displayAngle90", "displayVrr",
+                                "displayPower", "displayCanvas"]
+                            .some(name => findAll(panel, name).some(item => item.interactive));
+                    }));
             else if (verb === "flip") panel.rotate(panel.outputs[Number(value)], "180");
             else if (verb === "expire") panel.revertLeft = 0;
             // «press» y «focus» llevan «objectName/índice de pantalla»; el panel solo muestra los
             // ajustes de la pantalla elegida, así que antes se elige. El lienzo se «pulsa» moviendo
             // la pantalla al sitio de las pruebas.
             else if (verb === "press" || verb === "focus") {
-                panel.Window.window.requestActivate();
+                // Sin ventana (arnés sin «window_driver») no hay foco que pedir: se pulsa igual.
+                panel.Window.window?.requestActivate();
                 const [name, index] = value.split("/");
                 const output = panel.outputs[Number(index)];
                 if (panel.pending === null) panel.selectedName = output.name;
+                // Los ajustes del monitor están en su pestaña; el lienzo y lo demás, en la primera.
+                if (/^display(Scale|Mode|Resolution|Angle|Vrr|Power)/.test(name)) panel.tab = 1;
+                else if (name !== "displayConfirm") panel.tab = 0;
                 const control = findAll(panel, name)[0];
                 if (!control) return;
                 control.forceActiveFocus(Qt.TabFocusReason);
@@ -662,7 +714,12 @@ ShellRoot {
             else if (verb === "held")
                 // El aviso de un modo que no se puede reponer, o «-» si no está a la vista.
                 console.info("DISPLAY_HELD " + (find(panel, "displayModeLost")?.text ?? "-"));
-            else if (verb === "scale") panel.changeScale(panel.outputs[Number(value ?? 0)]);
+            // «scale» pasa a la escala siguiente de las que ofrece el panel.
+            else if (verb === "scale") {
+                const output = panel.outputs[Number(value ?? 0)];
+                const index = panel.scales.findIndex(item => Math.abs(item - output.scale) < 0.01);
+                panel.setScale(output, panel.scales[(index + 1) % panel.scales.length]);
+            }
             else if (verb === "view") {
                 const view = find(panel, "displayScroll");
                 const buttons = find(panel, "displayConfirm");
@@ -948,7 +1005,7 @@ def back(first, second):
 
 def ordered(order):
     """La orden tal como la escribe el panel: las de una pantalla dicen además qué monitor mostraba."""
-    if order[0] not in ("mode", "scale", "rotate", "position", "move"):
+    if order[0] not in ("mode", "scale", "rotate", "position", "move", "vrr", "enable", "disable"):
         return order
     # Las pantallas del panel de pruebas no tienen marca, modelo ni serie.
     return [*order, '{"make":"","model":"","serial":""}']
@@ -1060,9 +1117,10 @@ class PanelRestoreTests(unittest.TestCase):
             # Queda primero el fallo del sondeo; este otro se informa aparte al acabar la prueba.
             self.addCleanup(self.fail, f"Además: {error}")
 
-    def run_panel(self, plan, steps, react=None, driver=DRIVER, view="Panel.qml", files=None, more=()):
+    def run_panel(self, plan, steps, react=None, driver=DRIVER, view="Panel.qml", files=None, more=(), fields=None):
         """`files` sustituye archivos del módulo (nombre: texto) o los añade; `more`, pantallas
-        además de las dos de siempre, como (nombre, modos, x)."""
+        además de las dos de siempre, como (nombre, modos, x); `fields`, campos de más que lee
+        cada pantalla (nombre: campos)."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shell = root / "shell"
@@ -1106,6 +1164,8 @@ class PanelRestoreTests(unittest.TestCase):
                         "transform": "normal"}
                        for name, modes, x in (("eDP-1", ["a1", "a2", "a3"], 0),
                                               ("HDMI-A-1", ["b1", "b2"], 1920), *more)]
+            for output in outputs:
+                output.update((fields or {}).get(output["name"], {}))
             state = {"plan": plan, "outputs": outputs}
             (root / "state.json").write_text(json.dumps(state), encoding="utf-8")
             log = root / "writes.log"
@@ -1604,14 +1664,14 @@ class PanelRestoreTests(unittest.TestCase):
             [self.B, edp], [], react=self.unplug_and_plug_again(1, returns=monitor))
         keyboard = "keyboard on the question"
         calls[keyboard] = partial(
-            self.check_writes, [], ["idle", "press:displayScale/1", "confirm", "ready", "serial:otro", "writes:2",
+            self.check_writes, [], ["idle", "press:displayScale1.2/1", "confirm", "ready", "serial:otro", "writes:2",
                                     "idle", "wait:5", "focused"],
             [["scale", "HDMI-A-1", "1.2"], edp], [], self.window_driver(),
             react=self.unplug_and_plug_again(1, returns=monitor))
         for name, result in self.at_once(calls).items():
             with self.subTest(case=name):
                 if name == keyboard:
-                    self.assertRegex(result(), r"DISPLAY_FOCUS \S+ display\w+ true")
+                    self.assertRegex(result(), r"DISPLAY_FOCUS \S+ display[\w.]+ true")
                 else:
                     self.assertIn('DISPLAY_ASKING false ""', result())
 
@@ -1818,8 +1878,8 @@ class PanelRestoreTests(unittest.TestCase):
         scale = ["scale", "HDMI-A-1", "1.2"]
         edp = applied({"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"})
         cases = {
-            "row": (["focus:displayScale/1"], [], []),
-            "question": (["press:displayScale/1", "confirm"], [scale], [edp]),
+            "row": (["focus:displayScale1.2/1"], [], []),
+            "question": (["press:displayScale1.2/1", "confirm"], [scale], [edp]),
         }
         done = self.at_once({
             name: partial(self.check_writes, [], ["idle", *steps, "wait:5", "ready", "gone:1", "wait:5", "focused"],
@@ -1827,11 +1887,12 @@ class PanelRestoreTests(unittest.TestCase):
             for name, (steps, writes, restored) in cases.items()})
         for name, result in done.items():
             with self.subTest(case=name):
-                self.assertIn("DISPLAY_FOCUS eDP-1 displayScale true", result())
+                # La pestaña de ajustes sigue a la vista: el teclado pasa al primer control de la fila.
+                self.assertIn("DISPLAY_FOCUS eDP-1 displayPower true", result())
 
     def test_disconnecting_a_screen_hides_the_canvas_and_the_choosers_without_losing_the_keyboard(self):
         # Con una sola pantalla se ocultan el lienzo, el botón de identificar y los de elegir monitor:
-        # si uno tenía el teclado, pasa a la primera fila de ajustes en vez de salirse del panel.
+        # si uno tenía el teclado, pasa a la primera pestaña en vez de salirse del panel.
         done = self.at_once({
             control: partial(self.check_writes, [], ["idle", f"focus:{control}/0", "wait:5", "ready", "gone:1",
                                                      "wait:5", "focused"],
@@ -1839,7 +1900,7 @@ class PanelRestoreTests(unittest.TestCase):
             for control in ("displayCanvas", "displayIdentify", "displayChoose")})
         for control, result in done.items():
             with self.subTest(control=control):
-                self.assertIn("DISPLAY_FOCUS eDP-1 displayScale true", result())
+                self.assertIn("DISPLAY_FOCUS - displayTabDaily true", result())
 
     def test_a_screen_changing_keeps_the_keyboard_on_the_monitor_button_of_that_screen(self):
         # Al releer se recrean los botones de elegir monitor: el teclado vuelve al de la misma pantalla.
@@ -1965,6 +2026,156 @@ class PanelRestoreTests(unittest.TestCase):
             with self.subTest(behaviour=behaviour):
                 self.assertIn(f"DISPLAY_STATE {cases[behaviour]}", result())
 
+    # Los controles que cuenta el paso «look», sin el prefijo «display» ni el asterisco.
+    LOOKED = ("Canvas", "Identify", "Choose", "Power", "Angle", "Resolution", "Mode", "Scale", "Vrr", "LastOutput",
+              "VrrNote", "Confirm")
+    SWITCH_OFF = ["disable", "HDMI-A-1"]
+    SWITCH_ON = ["enable", "HDMI-A-1"]
+    # Lo que repone un apagado: HDMI-A-1 encendido con lo que tenía; y un encendido: apagado otra vez.
+    SWITCH_OFF_BACK = applied(
+        {"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"},
+        {"name": "HDMI-A-1", "active": True, "x": 1920, "y": 0, "transform": "normal", "mode": "b1", "scale": 1})
+    SWITCH_ON_BACK = applied(
+        {"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"}, {"name": "HDMI-A-1", "active": False})
+    OFF = ["idle", "press:displayPower/1", "confirm"]
+    # Un apagado confirmado y guardado, para probar lo que viene después con HDMI-A-1 apagado.
+    OFF_KEPT = OFF + ["keep", "idle"]
+    VRR_ON = ["vrr", "eDP-1", "on"]
+    VRR_BACK = back({"vrr": False}, {})
+    ASKS_VRR = ["idle", "press:displayVrr/0"]
+    # HDMI-A-1 con resoluciones y frecuencias de verdad.
+    RATES = {"HDMI-A-1": {"mode": "1920x1080@60Hz",
+                          "modes": ["1920x1080@60Hz", "1920x1080@50Hz", "1280x720@60Hz"]}}
+
+    def looks(self, output):
+        """Lo que cuenta cada «look»: {control: cuántos se ven}."""
+        return [{name.removeprefix("display").rstrip("*"): int(count)
+                 for name, count in (item.split("=") for item in line.split())}
+                for line in self.logged(output, "DISPLAY_LOOK")]
+
+    def look(self, **counts):
+        return {name: counts.get(name, 0) for name in self.LOOKED}
+
+    def test_daily_use_and_settings_tabs_show_only_their_own_controls(self):
+        steps = ["idle", "look", "tab:1", "look", "can:displayPower", "can:displayVrr", "can:displayScale1.2", "tab:0",
+                 "look"]
+        output = self.check_writes([], steps, [], [])
+        daily = self.look(Canvas=1, Identify=1, Choose=2)
+        settings = self.look(Choose=2, Power=1, Angle=4, Resolution=3, Scale=4, Vrr=1, VrrNote=1)
+        self.assertEqual(self.looks(output), [daily, settings, daily])
+        # Sin que la pantalla diga cómo tiene la sincronización adaptable, no se ofrece.
+        self.assertEqual(self.logged(output, "DISPLAY_CAN"),
+                         ["displayPower true", "displayVrr false", "displayScale1.2 true"])
+
+    def test_a_switched_off_screen_chosen_offers_only_to_switch_it_on(self):
+        steps = self.OFF_KEPT + ["tab:1", "look", "can:displayPower", "tab:0", "look"]
+        output = self.check_writes([], steps, [self.SWITCH_OFF, self.SAVE], [])
+        self.assertEqual(self.looks(output), [self.look(Choose=2, Power=1),
+                                              self.look(Identify=1, Choose=2)])
+        self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayPower true"])
+        self.assertNotIn("TypeError", output)
+
+    def test_switching_a_screen_off_or_on_has_a_countdown_that_can_be_undone(self):
+        again = self.OFF_KEPT + ["press:displayPower/1", "confirm"]
+        # nombre: (guion del CLI, pasos, escrituras, reposiciones al cerrar)
+        cases = {
+            "off, countdown": ([], self.OFF, [self.SWITCH_OFF], [self.SWITCH_OFF_BACK]),
+            "off, countdown ran out": ([], self.OFF + ["expire", "writes:2", "idle"],
+                                       [self.SWITCH_OFF, self.SWITCH_OFF_BACK], []),
+            "off, canceled": ([], self.OFF + ["revert", "idle"], [self.SWITCH_OFF, self.SWITCH_OFF_BACK], []),
+            "off, kept": ([], self.OFF_KEPT, [self.SWITCH_OFF, self.SAVE], []),
+            "off, failed": (["fail"], ["idle", "press:displayPower/1", "idle"], [self.SWITCH_OFF], []),
+            "off, cancel failed": (["ok", "fail"], self.OFF + ["revert", "idle"],
+                                   [self.SWITCH_OFF, self.SWITCH_OFF_BACK], [self.SWITCH_OFF_BACK]),
+            "on, countdown": ([], again, [self.SWITCH_OFF, self.SAVE, self.SWITCH_ON], [self.SWITCH_ON_BACK]),
+            "on, countdown ran out": ([], again + ["expire", "writes:4", "idle"],
+                                      [self.SWITCH_OFF, self.SAVE, self.SWITCH_ON, self.SWITCH_ON_BACK], []),
+            "on, kept": ([], again + ["keep", "idle"],
+                         [self.SWITCH_OFF, self.SAVE, self.SWITCH_ON, self.SAVE], []),
+        }
+        self.check_table(cases)
+
+    def test_the_last_lit_screen_is_never_switched_off_from_the_panel(self):
+        steps = self.OFF_KEPT + ["press:displayPower/0", "wait:5", "written", "look", "can:displayPower"]
+        output = self.check_writes([], steps, [self.SWITCH_OFF, self.SAVE], [])
+        # Sin orden, y con el botón sin poder pulsarse y su razón a la vista.
+        self.assertIn("DISPLAY_WRITTEN 2", output)
+        self.assertEqual(self.looks(output), [self.look(Choose=2, Power=1, Angle=4, Resolution=3, Scale=4, Vrr=1,
+                                                        LastOutput=1, VrrNote=1)])
+        self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayPower false"])
+
+    def test_a_screen_that_goes_away_or_a_list_that_empties_leaves_the_settings_without_errors(self):
+        both_gone = ["idle", "tab:1", "unplug:1", "wait:5", "unplug:0", "wait:5", "look", "tab:0", "look", "state"]
+        cases = {
+            # La apagada elegida se desconecta: pasa a elegirse la que queda, que es la última encendida.
+            "chosen switched off": self.OFF_KEPT + ["tab:1", "unplug:1", "wait:5", "look"],
+            "the whole list": both_gone,
+            "while asking": ["idle", "press:displayScale1.2/1", "confirm", "tab:1", "unplug:1", "wait:5", "look"],
+        }
+        done = self.at_once({name: partial(self.run_panel, [], steps + ["close"]) for name, steps in cases.items()})
+        outputs = {name: result()[1] for name, result in done.items()}
+        for name, output in outputs.items():
+            with self.subTest(case=name):
+                for error in ("TypeError", "ReferenceError", "is not a function"):
+                    self.assertNotIn(error, output)
+        self.assertEqual(self.looks(outputs["chosen switched off"]),
+                         [self.look(Power=1, Angle=4, Resolution=3, Scale=4, Vrr=1, LastOutput=1, VrrNote=1)])
+        self.assertEqual(self.looks(outputs["the whole list"]), [self.look(), self.look()])
+        self.assertIn('DISPLAY_STATE  []', outputs["the whole list"])
+
+    def test_adaptive_sync_is_ordered_confirmed_reverted_and_saved_like_any_other_change(self):
+        cases = {
+            "countdown": ([], self.ASKS_VRR + ["confirm"], [self.VRR_ON], [self.VRR_BACK]),
+            "countdown ran out": ([], self.ASKS_VRR + ["confirm", "expire", "writes:2", "idle"],
+                                  [self.VRR_ON, self.VRR_BACK], []),
+            "canceled": ([], self.ASKS_VRR + ["confirm", "revert", "idle"], [self.VRR_ON, self.VRR_BACK], []),
+            "kept": ([], self.ASKS_VRR + ["confirm", "keep", "idle"], [self.VRR_ON, self.SAVE], []),
+            "failed": (["fail"], self.ASKS_VRR + ["idle"], [self.VRR_ON], []),
+        }
+        done = self.at_once({name: partial(self.check_writes, *case, fields={"eDP-1": {"vrr": False}})
+                             for name, case in cases.items()})
+        for name, result in done.items():
+            with self.subTest(case=name):
+                result()
+
+    def test_adaptive_sync_is_turned_off_with_the_same_control(self):
+        self.check_writes([], self.ASKS_VRR + ["confirm", "keep", "idle"],
+                          [["vrr", "eDP-1", "off"], self.SAVE], [], fields={"eDP-1": {"vrr": True}})
+
+    def test_adaptive_sync_a_screen_does_not_state_or_refuses_is_neither_ordered_nor_faked(self):
+        refused = self.check_writes(
+            ["unsupported"], self.ASKS_VRR + ["wait:25", "idle", "look", "can:displayVrr", "state"],
+            [self.VRR_ON], [], fields={"eDP-1": {"vrr": False}})
+        # Sin cuenta atrás ni pregunta ni error: el botón deja de poder pulsarse y se dice por qué.
+        self.assertEqual(self.looks(refused), [self.look(Choose=2, Power=1, Angle=4, Resolution=3, Scale=4, Vrr=1,
+                                                         VrrNote=1)])
+        self.assertEqual(self.logged(refused, "DISPLAY_CAN"), ["displayVrr false"])
+        self.assertIn("DISPLAY_STATE  []", refused)
+        unstated = self.check_writes([], self.ASKS_VRR + ["wait:5", "written"], [], [])
+        self.assertIn("DISPLAY_WRITTEN 0", unstated)
+
+    def test_resolution_and_refresh_rate_offer_only_what_the_screen_announces(self):
+        slower = ["mode", "HDMI-A-1", "1920x1080@50Hz"]
+        smaller = ["mode", "HDMI-A-1", "1280x720@60Hz"]
+        back_to = back({}, {"mode": "1920x1080@60Hz"})
+        choose = ["idle", "choose:1", "tab:1"]
+        cases = {
+            "rate": (choose + ["press:displayMode1920x1080@50Hz/1", "confirm", "expire", "writes:2", "idle"],
+                     [slower, back_to]),
+            "resolution": (choose + ["press:displayResolution1280x720/1", "confirm", "keep", "idle"],
+                           [smaller, self.SAVE]),
+            "the mode already in use": (choose + ["press:displayMode1920x1080@60Hz/1", "wait:5", "written"], []),
+        }
+        done = self.at_once({name: partial(self.check_writes, [], steps, writes, [], fields=self.RATES)
+                             for name, (steps, writes) in cases.items()})
+        for name, result in done.items():
+            with self.subTest(case=name):
+                result()
+        listing = self.check_writes([], ["idle", "choose:1", "tab:1", "look"], [], [], fields=self.RATES)
+        # Dos resoluciones y las dos frecuencias de la que se usa.
+        self.assertEqual(self.looks(listing), [self.look(Choose=2, Power=1, Angle=4, Resolution=2, Mode=2, Scale=4,
+                                                         Vrr=1, VrrNote=1)])
+
     def window_driver(self):
         # Para que haya foco, el panel tiene que estar en una ventana.
         driver = DRIVER.replace("    Loader {\n", "    FloatingWindow {\n    implicitWidth: 400\n"
@@ -1982,8 +2193,8 @@ class PanelRestoreTests(unittest.TestCase):
         }
         # control: (orden, orden que la deshace)
         controls = {
-            "displayScale": (["scale", "HDMI-A-1", "1.2"], back({}, {"scale": 1})),
-            "displayMode": (self.B, self.BACK_B),
+            "displayScale1.2": (["scale", "HDMI-A-1", "1.2"], back({}, {"scale": 1})),
+            "displayResolutionb2": (self.B, self.BACK_B),
             "displayAngle90": (["rotate", "HDMI-A-1", "90"], self.LAYOUT_BACK),
             "displayCanvas": (["move", "HDMI-A-1", "3840", "0"], self.LAYOUT_BACK),
         }
@@ -1995,7 +2206,7 @@ class PanelRestoreTests(unittest.TestCase):
             for control, (write, undo) in controls.items() for answer, steps in answers.items()}
         moved = ("the focus moved elsewhere is left there", None)
         calls[moved] = partial(
-            self.check_writes, [], ["idle", "press:displayAngle90/1", "confirm", "focus:displayMode/1", "expire",
+            self.check_writes, [], ["idle", "press:displayAngle90/1", "confirm", "focus:displayResolutionb2/1", "expire",
                                     "writes:2", "idle", "wait:5", "focused"],
             [["rotate", "HDMI-A-1", "90"], self.LAYOUT_BACK], [], driver)
         for case, result in self.at_once(calls).items():
@@ -2003,7 +2214,7 @@ class PanelRestoreTests(unittest.TestCase):
             with self.subTest(control=control, answer=answer):
                 output = result()
                 if case == moved:
-                    self.assertIn("DISPLAY_FOCUS HDMI-A-1 displayMode true", output)
+                    self.assertIn("DISPLAY_FOCUS HDMI-A-1 displayResolutionb2 true", output)
                     continue
                 # El lienzo está fuera de las filas de ajustes: el arnés no le atribuye ninguna pantalla («-»),
                 # pero sigue dentro del panel.
@@ -2144,8 +2355,8 @@ Item {
                                  (1, {"ok": False, "error": "display.error_unknown_output"}))
                 self.assertEqual(sway.commands, [])
 
-    def check_writes(self, plan, steps, writes, restored, driver=DRIVER, react=None):
-        got, output = self.run_panel(plan, steps + ["close"], driver=driver, react=react)
+    def check_writes(self, plan, steps, writes, restored, driver=DRIVER, react=None, fields=None):
+        got, output = self.run_panel(plan, steps + ["close"], driver=driver, react=react, fields=fields)
         self.assertEqual(got[:len(writes)], [ordered(order) for order in writes], got)
         # Las restauraciones van separadas y su orden no está garantizado. Al cerrar, lo que con el
         # panel abierto se repone con `apply` va como `restore`, que omite lo que ya no está.
@@ -2189,12 +2400,22 @@ class ParserTests(unittest.TestCase):
             "name": "HDMI-A-1", "make": "Dell", "model": "U2720Q", "serial": "AB12", "active": True, "power": True,
             "mode": "3840x2160", "scale": 1.5, "exact_scale": 1.5, "x": -1440, "y": 120, "width": 1440,
             "height": 2560,
-            "transform": "90", "modes": ["3840x2160"]})
+            "transform": "90", "vrr": None, "modes": ["3840x2160"]})
         self.assertEqual(outputs[2], {
             "name": "DP-9", "make": "X", "model": "Y", "serial": "Z1", "active": False, "power": False,
             "mode": "", "scale": None, "exact_scale": None, "x": None, "y": None, "width": None, "height": None,
-            "transform": "",
+            "transform": "", "vrr": None,
             "modes": ["1920x1080@60Hz"]})
+
+    def test_outputs_report_adaptive_sync_only_when_sway_states_it(self):
+        for status, vrr in (("enabled", True), ("disabled", False), ("on", None), (None, None), (1, None),
+                            (["enabled"], None), ({"a": 1}, None)):
+            with self.subTest(status=status):
+                item = dict(OUTPUTS[0], adaptive_sync_status=status)
+                self.assertIs(CLI.parse_outputs([item])[0]["vrr"], vrr)
+        # Una salida apagada no la describe, aunque Sway diga algo.
+        off = dict(OUTPUTS[0], active=False, adaptive_sync_status="enabled")
+        self.assertIsNone(CLI.parse_outputs([off])[0]["vrr"])
 
     def test_outputs_report_the_logical_size_only_when_it_is_usable(self):
         for width, height in ((0, 1080), (-1, 1080), (True, 1080), ("1920", 1080), (10 ** 9, 1080), (1.5, 1080)):
@@ -2765,6 +2986,10 @@ class WriteTests(unittest.TestCase):
     def words(self, sway):
         return [call[3:] for call in sway.commands]
 
+    def last_words(self, sway, name):
+        """Las palabras del último comando `output` dirigido a esa pantalla."""
+        return [words for words in self.words(sway) if words[1] == name][-1]
+
     def test_single_output_commands_are_applied_and_verified(self):
         for argv, expected, field, value in (
             (["position", "eDP-1", "-1920", "0"], ["position", "-1920", "0"], "x", -1920),
@@ -2811,6 +3036,99 @@ class WriteTests(unittest.TestCase):
         self.assertEqual((code, result["error"]), (1, "display.error_not_applied"))
         self.assertNotIn(["output", "eDP-1", "disable"], self.words(sway))
         self.assertTrue(sway.state()["eDP-1"]["active"])
+
+    IDENTITY = {"make": "Dell", "model": "U2720Q", "serial": "AB12"}
+
+    def synced(self, state="disabled", **extra):
+        """Dos pantallas encendidas; DP-1 informa de su sincronización adaptable."""
+        return [dict(screen("DP-1"), adaptive_sync_status=state, **self.IDENTITY, **extra), screen("DP-2", 1920)]
+
+    def test_adaptive_sync_is_set_and_verified_on_a_screen_that_supports_it(self):
+        for argv, state, expected in ((["vrr", "DP-1", "on"], "disabled", True),
+                                      (["vrr", "DP-1", "off"], "enabled", False)):
+            with self.subTest(argv=argv):
+                sway = FakeSway(outputs=self.synced(state))
+                self.assertEqual(run_main(argv, sway), (0, {"ok": True}))
+                self.assertEqual(self.words(sway), [["output", "DP-1", "adaptive_sync", argv[2]]])
+                self.assertIs(sway.state()["DP-1"]["vrr"], expected)
+                self.assertEqual(sway.calls[-1], [CLI.SWAYMSG, "-r", "-t", "get_outputs"])
+
+    def test_adaptive_sync_that_the_screen_does_not_take_is_reported_not_faked(self):
+        sway = FakeSway(outputs=self.synced(no_vrr=True))
+        # Sway responde bien y la salida sigue sin activarla: se repone y no es un fallo.
+        self.assertEqual(run_main(["vrr", "DP-1", "on"], sway), (0, {"ok": True, "unsupported": True}))
+        self.assertIs(sway.state()["DP-1"]["vrr"], False)
+        self.assertEqual(self.words(sway)[0], ["output", "DP-1", "adaptive_sync", "on"])
+        self.assertEqual(self.last_words(sway, "DP-1")[-2:], ["adaptive_sync", "off"])
+        self.assertTrue(all(item["power"] for item in sway.state().values()))
+
+    def test_adaptive_sync_is_not_ordered_without_the_screen_stating_it(self):
+        # Sin `adaptive_sync_status` no hay con qué comprobar el cambio: no se manda nada.
+        sway = FakeSway(outputs=[screen("DP-1"), screen("DP-2", 1920)])
+        self.assertEqual(run_main(["vrr", "DP-1", "on"], sway), (0, {"ok": True, "unsupported": True}))
+        self.assertEqual(sway.commands, [])
+
+    def test_turning_adaptive_sync_off_that_does_not_take_restores_it_and_fails(self):
+        sway = FakeSway(outputs=self.synced("enabled"), ignore={"adaptive_sync"})
+        code, result = run_main(["vrr", "DP-1", "off"], sway)
+        self.assertEqual((code, result), (1, {"ok": False, "error": "display.error_not_applied"}))
+        self.assertIs(sway.state()["DP-1"]["vrr"], True)
+
+    def test_adaptive_sync_rejects_a_disabled_screen_an_unknown_one_and_a_different_monitor(self):
+        wrong = json.dumps({**self.IDENTITY, "serial": "otro"})
+        for argv, outputs, error in (
+                (["vrr", "DP-9", "on"], OUTPUTS, "display.error_unknown_output"),
+                (["vrr", "DP-7", "on"], OUTPUTS, "display.error_unknown_output"),
+                (["vrr", "DP-1", "on", wrong], self.synced(), "display.error_unknown_output"),
+                (["vrr", "DP-1", "maybe"], self.synced(), "display.error_usage"),
+                (["vrr", "DP-1"], self.synced(), "display.error_usage"),
+                (["vrr", "DP-1;x", "on"], self.synced(), "display.error_invalid_name")):
+            with self.subTest(argv=argv):
+                sway = FakeSway(outputs=outputs)
+                self.assertEqual(run_main(argv, sway), (1, {"ok": False, "error": error}))
+                self.assertEqual(sway.commands, [])
+
+    def test_adaptive_sync_is_ordered_for_the_monitor_shown(self):
+        sway = FakeSway(outputs=self.synced())
+        self.assertEqual(run_main(["vrr", "DP-1", "on", json.dumps(self.IDENTITY)], sway), (0, {"ok": True}))
+        self.assertIs(sway.state()["DP-1"]["vrr"], True)
+
+    def test_enabling_and_disabling_take_the_identity_of_the_monitor_shown(self):
+        wrong = json.dumps({**self.IDENTITY, "model": "otro"})
+        for action in ("enable", "disable"):
+            with self.subTest(action=action):
+                sway = FakeSway(outputs=self.synced(), ignore=())
+                self.assertEqual(run_main([action, "DP-1", wrong], sway),
+                                 (1, {"ok": False, "error": "display.error_unknown_output"}))
+                self.assertEqual(sway.commands, [])
+        sway = FakeSway(outputs=self.synced())
+        self.assertEqual(run_main(["disable", "DP-1", json.dumps(self.IDENTITY)], sway), (0, {"ok": True}))
+        self.assertFalse(sway.state()["DP-1"]["active"])
+
+    def test_the_last_lit_screen_is_not_disabled_even_with_the_identity(self):
+        sway = FakeSway(outputs=[dict(screen("DP-1"), **self.IDENTITY), screen("DP-2", 1920, active=False)])
+        self.assertEqual(run_main(["disable", "DP-1", json.dumps(self.IDENTITY)], sway),
+                         (1, {"ok": False, "error": "display.error_last_output"}))
+        self.assertEqual(sway.commands, [])
+
+    def test_apply_takes_adaptive_sync_and_rejects_what_is_not_a_boolean(self):
+        sway = FakeSway(outputs=self.synced())
+        self.assertEqual(run_main(layout({"name": "DP-1", "vrr": True}), sway), (0, {"ok": True}))
+        self.assertIs(sway.state()["DP-1"]["vrr"], True)
+        for value in ("on", 1, None, [True]):
+            with self.subTest(value=value):
+                sway = FakeSway(outputs=self.synced())
+                self.assertEqual(run_main(layout({"name": "DP-1", "vrr": value}), sway),
+                                 (1, {"ok": False, "error": "display.error_invalid_layout"}))
+                self.assertEqual(sway.commands, [])
+
+    def test_a_failed_change_puts_adaptive_sync_back_with_the_rest(self):
+        # El cambio de DP-2 no llega a aplicarse: el de DP-1, que sí, se deshace.
+        sway = FakeSway(outputs=self.synced("enabled"), ignore={"1280x720@60Hz"})
+        argv = layout({"name": "DP-1", "vrr": False}, {"name": "DP-2", "mode": "1280x720@60Hz"})
+        self.assertEqual(run_main(argv, sway), (1, {"ok": False, "error": "display.error_not_applied"}))
+        self.assertIs(sway.state()["DP-1"]["vrr"], True)
+        self.assertEqual(self.last_words(sway, "DP-1")[-2:], ["adaptive_sync", "on"])
 
     def test_apply_sets_the_whole_layout(self):
         sway = FakeSway()
