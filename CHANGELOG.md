@@ -152,6 +152,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   espera ahora hasta unos 3 segundos, medidos con un reloj, a que el shell confirme el bloqueo
   (antes, 0,6 segundos de pausas más hasta 4 consultas de 5 segundos cada una, unos 20,6 en el
   peor caso), para que no lance `swaylock` mientras el shell todavía comprueba las herramientas.
+- **Los booleanos delicados de SELinux avisan antes de activarse (#291).** La
+  confirmación dice qué puede dejar de funcionar. `secure_mode_policyload` y
+  `secure_mode_insmod` solo se pueden activar hasta reiniciar: no se guardan ni se
+  ofrecen como reversión permanente, y una sugerencia de un aviso que lo pida ni se
+  aplica ni se puede copiar. También avisan `deny_ptrace`, `mmap_low_allowed`,
+  `ssh_sysadm_login` y `xdm_sysadm_login`; el criterio de la lista está en
+  `docs/SELINUX.md`. La ventana solo admite la vista previa si lleva el aviso que
+  corresponde a ese booleano y a ese valor (ni otro, ni ninguno si debe llevarlo).
+  `ssh_sysadm_login` y `xdm_sysadm_login` tienen cada uno su aviso, que describe solo lo
+  que abre ese booleano.
 - **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al
   hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
   conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese
@@ -268,6 +278,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Las pruebas de discos no dependen de la ruta temporal (#277).** Dan el mismo resultado
   aunque `TMPDIR` lleve puntos o espacios o pase por un enlace simbólico. No cambia el
   programa.
+- **El desplegable de energía de Eleven y Crystal ya no oculta Suspender e
+  Hibernar sin haberlas comprobado (#328).** Hibernar se consulta cada vez que se
+  pulsa el botón de energía (nunca al arrancar; en Primeros pasos, esa consulta
+  evita repetir la de la primera apertura del menú); la presencia de `systemctl`,
+  de la que depende Suspender, se comprueba una sola vez. Mientras no se han
+  comprobado salen atenuadas, y Hibernar también mientras dura cada nueva
+  consulta aunque una anterior dijera que no; solo se ocultan si el equipo no las
+  permite o la comprobación falla. La lista de acciones es fija: la respuesta
+  solo muestra u oculta esas dos, sin recrear el menú abierto ni perder la
+  selección del teclado.
 - **La desinstalación ya no deja atrás unidades editadas o enlazadas (#249).**
   `scripts/install.sh --uninstall` guarda una copia, deshabilita, quita y avisa también
   cuando `swayshell-polkit.service` o `swayshell.service` están modificadas o son un
@@ -445,6 +465,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   tabuladores al final de una línea, un archivo sin salto de línea final o con permiso de
   ejecución, un espacio al final de un nombre, directorios vacíos, enlaces, contenido que no
   es texto UTF-8 o más de 500 filas de terminal o 64 KiB.
+- **Actualizar: un error de Git ya no se muestra como historial desviado (#262).** Con el canal
+  estable, si Git falla al comparar el historial en una copia completa (por ejemplo, un objeto
+  dañado), la actualización se cancela sin tocar nada, como antes, pero ahora dice «No se pudo
+  inspeccionar la copia Git» y muestra el error de Git en vez de «El historial local se ha
+  desviado». En una instalación rápida (clon superficial) el historial ausente sigue
+  informándose como desviación.
 - **Un Intro adelantado ya no acepta (#237).** Las preguntas de sí o no descartan lo
   tecleado antes de mostrarse, así que un Intro pulsado durante una descarga no confirma.
 - **Iconos: `DOCTYPE` en cualquier codificación y validación al empaquetar (#237).** La

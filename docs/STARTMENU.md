@@ -508,12 +508,16 @@ En la lista Energía, Hibernar permanece visible: si logind no lo permite,
 selecciona la fila atenuada para ver qué revisar, y cada control queda
 deshabilitado si falta su herramienta. En cambio, el desplegable del botón de
 energía de los diseños Eleven y Crystal no muestra Suspender ni Hibernar cuando
-no están disponibles. Ese desplegable no hace ninguna consulta propia: usa lo
-que ya se comprobó, y hasta entonces cuenta ambas acciones como no disponibles.
-Por eso, en Primeros pasos, antes de que la consulta se haga (al pasar a otra
-sección, buscar o elegir una de las filas citadas), el desplegable oculta
-Suspender e Hibernar aunque el equipo las permita; aparecen cuando la consulta
-termina.
+no están disponibles. Ese desplegable consulta `CanHibernate` cada vez que se
+pulsa su botón, también en Primeros pasos, porque es una acción del usuario (si
+ya consultó, la primera apertura del menú no repite la consulta). Mientras no se
+ha comprobado, Suspender e Hibernar aparecen en él atenuadas; Hibernar vuelve a
+atenuarse mientras dura cada nueva consulta aunque una anterior dijera que no,
+mientras que Suspender depende de la presencia de `systemctl`, que se comprueba
+una sola vez y no se repite al volver a pulsar el botón. Desaparecen solo si la
+comprobación concluye que no están disponibles (un fallo o un tiempo agotado
+cuenta como no disponible). La respuesta solo muestra u oculta esas dos filas,
+sin recrear el menú abierto ni perder la selección del teclado.
 **Bloquear** desde el menú de Inicio o el panel `power` activa el bloqueo
 nativo, sin consultar `lock.backend`; si el nativo no está disponible o Sway lo
 rechaza, recurre a `swaylock`. En cambio, `swayshellctl lock` usa `swaylock -f`
@@ -599,14 +603,16 @@ que activan `power` explícitamente conservan el widget. El antiguo ajuste
   los tipos `.exe` y `.msi` que no tengan otra aplicación predeterminada (en
   ninguno si lo habías quitado) y registra además su generador de miniaturas; si
   falla, avisa y la actualización continúa. Si ya está al día, hay cambios
-  locales, el historial se ha desviado o el origen no coincide, el terminal
-  explica el motivo. Cuando la acción del menú termina bien (también si no había
-  nada que actualizar) y faltan herramientas de iconos (`wrestool`, `icotool` o
-  `bwrap`), ofrece instalar `icoutils` y `bubblewrap` mostrando el comando y
-  pidiendo confirmación. Si lo rechazas o la instalación no se completa, la
-  acción termina con un aviso de error, pero la actualización aplicada se
-  conserva. Rechazar la confirmación de la actualización deja intacta la copia
-  instalada.
+  locales, el historial se ha desviado, Git falla al comparar el historial en una
+  copia completa con el canal estable (el terminal muestra «No se pudo
+  inspeccionar la copia Git» y después el error de Git) o el origen no coincide,
+  el terminal explica el motivo. Cuando la acción del menú termina bien (también
+  si no había nada que actualizar) y faltan herramientas de iconos (`wrestool`,
+  `icotool` o `bwrap`), ofrece instalar `icoutils` y `bubblewrap` mostrando el
+  comando y pidiendo confirmación. Si lo rechazas o la instalación no se
+  completa, la acción termina con un aviso de error, pero la actualización
+  aplicada se conserva. Rechazar la confirmación de la actualización deja
+  intacta la copia instalada.
 - **Actualizar sistema** ejecuta `dnf --no-plugins upgrade` en Fedora si
   todos los repositorios habilitados con verificación de firmas usan los
   metalinks oficiales reconocidos de Fedora, incluidos los de Rawhide. La

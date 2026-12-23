@@ -81,8 +81,63 @@ eleva: el proceso corre siempre como usuario normal y solo el comando `setsebool
   entrecomillado es solo de visualización; el argv no lleva comillas).
 - Errores (`SelinuxError` con clave `selinux.*`): `boolean_invalid`, `boolean_unknown`,
   `privilege_unavailable`, `apply_failed` (además de `action_invalid`, `timeout`,
-  `root_unsupported` y `read_failed`) y `boolean_unchanged` (un cambio de sesión a un valor
-  que el booleano ya tiene). El éxito devuelve `selinux.boolean_applied`.
+  `root_unsupported` y `read_failed`), `boolean_unchanged` (un cambio de sesión a un valor
+  que el booleano ya tiene) y `boolean_session_only` (guardar uno que solo puede durar hasta
+  reiniciar). El éxito devuelve `selinux.boolean_applied`.
+
+#### Booleanos delicados
+
+La lista cerrada `DELICATE_BOOLEANS` recoge los que necesitan un aviso propio al ponerlos en
+`on`; ponerlos en `off` no avisa ni se restringe.
+
+Criterio de la lista (solo crece con un cambio revisado): un booleano es delicado cuando
+activarlo afecta a todo el sistema, no a un servicio, de una de estas cuatro maneras: quita el
+camino de vuelta (`secure_mode_policyload`, `secure_mode_insmod`), rompe programas con los
+que cuenta el propietario (`deny_execmem`, `deny_ptrace`, `secure_mode`), relaja una
+protección que comparten todos los programas (módulos del núcleo, memoria ejecutable, zona
+baja de memoria por debajo de `vm.mmap_min_addr`) o relaja el confinamiento de las sesiones
+de inicio de sesión (`ssh_sysadm_login`, `xdm_sysadm_login`). Los booleanos de un solo servicio
+(`httpd_*`, `samba_*`…) no se listan: la página ya muestra lo que hace cada uno.
+
+| Booleano | `warningKey` (`selinux.warn.*`) | ¿Se guarda con `-P`? |
+| --- | --- | --- |
+| `secure_mode_policyload` | `policyload` | No |
+| `secure_mode_insmod` | `insmod` | No |
+| `secure_mode` | `secure_mode` | Sí |
+| `deny_execmem` | `deny_execmem` | Sí |
+| `domain_kernel_load_modules` | `kernel_modules` | Sí |
+| `selinuxuser_execheap` | `exec_heap` | Sí |
+| `selinuxuser_execmod`, `selinuxuser_execstack` | `exec_memory` | Sí |
+| `deny_ptrace` | `ptrace` | Sí |
+| `mmap_low_allowed` | `mmap_low` | Sí |
+| `ssh_sysadm_login` | `ssh_sysadm_login` | Sí |
+| `xdm_sysadm_login` | `xdm_sysadm_login` | Sí |
+
+Cada aviso describe solo lo que permite ese booleano: `ssh_sysadm_login` abre únicamente
+SSH y `xdm_sysadm_login` únicamente el inicio de sesión gráfico, así que cada uno tiene su
+clave. Los avisos `exec_memory` y `exec_heap` describen lo que permite el booleano al
+ponerlo en `on`, no el cambio respecto a lo que el sistema traía. Comprobado en una máquina
+virtual con Fedora 45 y `selinux-policy-targeted` 45.23-1.fc45: de serie
+`selinuxuser_execmod=on`, `selinuxuser_execstack=on` y `selinuxuser_execheap=off`. Con
+`execmod` y `execstack` el aviso también sale al volver a `on`, el valor que ya traían, y su
+texto («algunas políticas lo traen activo de serie») admite que depende de la versión de la
+política sin afirmar que ponerlo en `on` degrade un estado normal. `selinuxuser_execheap`
+tiene su propia clave porque esa frase, propia de `exec_memory`, no le vale: su texto no
+habla de un valor de serie.
+
+`preview-boolean` añade `warningKey` solo cuando corresponde (`boolean_warning`); el servicio
+QML no admite la vista previa si su clave no es exactamente la que corresponde al booleano y
+al valor pedidos (`warningByBoolean`, la misma tabla que `DELICATE_BOOLEANS`): ni la clave de
+otro aviso, ni la ausencia de la clave cuando el booleano la exige, ni una clave al poner `off`
+o en un booleano no delicado. Lo mismo vale para la vista previa de una sugerencia de
+alerta. Para los dos sin `-P` (`session_only`), `build_set_boolean` rechaza el cambio
+permanente con `selinux.boolean_session_only`, así que no llega a `set-boolean` ni a la
+terminal: guardados, el arranque siguiente quedaría sin poder cargar política (ni cambiar
+booleanos o el modo) o sin cargar módulos del núcleo. `preview-apply-alert-fix` tampoco
+ofrece como reversión de un cambio permanente el regreso a uno de esos valores, ni ninguna
+reversión tras activar `secure_mode_policyload` (bloquea los booleanos hasta reiniciar);
+`set-boolean` marca esos casos con `canRevert: false` y la página de booleanos no ofrece
+«Revertir».
 
 Acciones del puente (`selinux_cli.py`), con lista blanca estricta de acción y número de
 argumentos (cualquier otra cosa da `selinux.action_invalid`; con UID 0, `selinux.root_unsupported`):
@@ -98,10 +153,19 @@ argumentos (cualquier otra cosa da `selinux.action_invalid`; con UID 0, `selinux
   debe ser un código conocido (`es` o `en`); cualquier otro devuelve 2 sin ejecutar nada.
   Aquí no se usa `systemd-run`: el agente necesita la terminal de control.
 
-El resultado es JSON con `ok`, `messageKey`, `command` (la vista previa) y
+El resultado es JSON con `ok`, `messageKey`, `command` (la vista previa),
 `previousValue` (el valor leído **antes** de aplicar, para ofrecer la reversión: el mismo
 `setsebool` con el valor contrario y el mismo `-P`, siempre como acción nueva con su
-propia confirmación; sin `-P` el cambio ya se pierde al reiniciar).
+propia confirmación; sin `-P` el cambio ya se pierde al reiniciar), `warningKey` (solo en
+`preview-boolean` y `preview-apply-alert-fix`, y solo si el booleano es delicado, véase
+arriba) y `canRevert`. `canRevert` aparece únicamente como `false` en `set-boolean` (y en
+`apply-alert-fix`, que pasa por él) cuando la reversión no se puede ofrecer (la vuelta al
+valor anterior guardada con `-P` sería rechazada por `selinux.boolean_session_only`, o
+`secure_mode_policyload` bloquea los booleanos hasta reiniciar). Solo la página de
+booleanos lo lee: entonces descarta `previousValue` y no muestra «Revertir». La página de
+avisos no lee `canRevert`: omite «Revertir» porque `preview-apply-alert-fix` ya devuelve
+`revert: null` según `can_revert_boolean`. En los demás cambios «Revertir» se ofrece con
+`previousValue`.
 
 Tres detalles de ejecución:
 
@@ -232,20 +296,19 @@ prueba por separado.
   `selinux.read_failed`, `selinux.timeout`, `selinux.output_too_large`,
   `selinux.root_unsupported`, `selinux.action_invalid`, `selinux.unavailable`,
   `selinux.boolean_invalid`, `selinux.boolean_unknown`, `selinux.privilege_unavailable`,
-  `selinux.apply_failed`, `selinux.boolean_unchanged`, las de contextos y puertos
-  (`selinux.path_invalid`, `selinux.type_invalid`, `selinux.port_invalid`,
-  `selinux.home_type_refused`, `selinux.context_failed`, `selinux.relabel_failed`,
-  `selinux.port_failed`, `selinux.path_symlink`), las ocho
-  `selinux.preflight.*`, las de las alertas y la vuelta a enforcing
-  (`selinux.alerts_missing`, `selinux.alerts_unreadable`,
-  `selinux.alert_not_applicable`, `selinux.enforcing_unchanged`, `selinux.mode_failed`)
-  y `selinux.interrupted` (las 33 del `ERROR_KEYS` del backend; una prueba compara ambas
-  listas); cualquier otra (desconocida, de un texto que
-  no es un error, o que no es una cadena) se muestra como `selinux.read_failed`. La
-  misma lista la aplica el puente (`error_key()` en `lib/swayshell/selinux.py`, usada por
-  `selinux_cli.py`) antes de imprimir el JSON.
-  Tras un tiempo agotado el servicio mata el proceso auxiliar, descarta cualquier
-  respuesta tardía y no admite otra lectura hasta que el proceso termina; si el
+  `selinux.apply_failed`, `selinux.boolean_unchanged`, `selinux.boolean_session_only`, las
+  de contextos y puertos (`selinux.path_invalid`, `selinux.type_invalid`,
+  `selinux.port_invalid`, `selinux.home_type_refused`, `selinux.context_failed`,
+  `selinux.relabel_failed`, `selinux.port_failed`, `selinux.path_symlink`), las de las
+  alertas y el modo (`selinux.alerts_missing`, `selinux.alerts_unreadable`,
+  `selinux.alert_not_applicable`, `selinux.enforcing_unchanged`, `selinux.mode_failed`),
+  las ocho `selinux.preflight.*` y `selinux.interrupted` (las 34 del `ERROR_KEYS` del
+  backend; una prueba compara ambas listas); cualquier otra (desconocida, de un texto que
+  no es un error, o que no es una cadena) se muestra como `selinux.read_failed`. La misma
+  lista la aplica el puente (`error_key()` en `lib/swayshell/selinux.py`, usada por
+  `selinux_cli.py`) antes de imprimir el JSON. Tras un tiempo agotado el servicio mata el
+  proceso auxiliar, descarta cualquier respuesta tardía y no admite otra lectura hasta que
+  el proceso termina; si el
   intérprete no puede arrancar, la lectura acaba como `selinux.read_failed`.
 - `shell/core/SelinuxSummaryView.qml` muestra el estado en una tarjeta: **Enforcing**
   (borde verde), **Permissive** (borde amarillo y la pastilla «Solo registro») y
@@ -279,6 +342,10 @@ filas.
   exactamente el cambio pendiente (`previewMatches`: mismo nombre, valor y duración, y una
   orden que cumple la forma `pkexec setsebool [-P] nombre valor`); el servicio también lo
   comprueba antes de lanzar `set-boolean`.
+- Al activar un booleano delicado (véase «Booleanos delicados»), la tarjeta muestra además
+  su aviso. Con «Permanente» en los que solo duran hasta reiniciar no hay orden que
+  confirmar: sale el motivo y se puede elegir «Hasta reiniciar». La tarjeta de la página de
+  avisos muestra el mismo aviso al aplicar, seguir o deshacer un cambio de booleano.
 - **Cancelar** (botón, Esc, otra página, un cambio ajeno o una lista que deja de ser válida)
   vacía el cambio pendiente y el interruptor vuelve al valor real que informa SELinux.
 - La interfaz no se eleva: solo `set-boolean` (el puente) lanza `pkexec setsebool`, y
@@ -631,7 +698,7 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
 - Un `relabelRetry` solo se acepta si su ruta es la base de la regla o está por debajo
   (`retryMatches`): una ruta ajena, un prefijo textual (`/srv/webextra`) o un ascendiente
   se descartan.
-- El resultado usa las claves de `errorKeys` (las mismas 33 que `ERROR_KEYS`) o la de
+- El resultado usa las claves de `errorKeys` (las mismas 34 que `ERROR_KEYS`) o la de
   éxito exacta de la acción; cualquier otra pasa a la clave genérica de la acción. Los
   textos están en `i18n/es.json` y `i18n/en.json` con las mismas claves.
 
@@ -865,7 +932,9 @@ contar la cabecera, menciona `fcontext` en esa forma (aunque esa
 sugerencia se rechace o quede fuera del límite), un `restorecon` sugerido nunca es `safe`
 (`reason_companion`): no se toma de `sealert`, porque el flujo añade su propio
 `restorecon -R`, derivado del patrón. Un nombre de booleano fuera de `known_names` da
-`reason_boolean_unknown`, y una regla que abriría a un servicio una carpeta personal entera
+`reason_boolean_unknown`. Un `setsebool -P` que active un booleano que solo puede durar
+hasta reiniciar (véase «Booleanos delicados») da `reason_session_only`: `advanced` y
+además no copiable. Una regla que abriría a un servicio una carpeta personal entera
 o algo oculto en ella (ver **Carpetas personales**) da `reason_home`.
 
 Las correcciones del adaptador (prefijo, ruta del programa, comillas, `1`/`0` a
@@ -893,8 +962,8 @@ de la interfaz se describe en «Página de avisos (PR 6c)».
 | Acción | Qué hace | Polkit |
 | --- | --- | --- |
 | `alerts` | `sealert -l '*'` como el usuario (y `getsebool -a` si hay avisos); clasifica cada sugerencia | No |
-| `preview-apply-alert-fix <true\|false> <sugerencia> [<locales> <política>]` | Comandos exactos de una sugerencia `safe` | No |
-| `apply-alert-fix <true\|false> <sugerencia> [<locales> <política>]` | Aplica esa sugerencia | Sí |
+| `preview-apply-alert-fix <true\|false> <sugerencia> [<locales> <política>]` | Comandos exactos de una sugerencia `safe`; si es un booleano delicado añade `warningKey` | No |
+| `apply-alert-fix <true\|false> <sugerencia> [<locales> <política>]` | Aplica esa sugerencia; en un booleano puede devolver `canRevert: false` (la página de avisos lo ignora: usa el `revert` de la vista previa) | Sí |
 | `preview-set-enforcing` | Comando para volver a `enforcing` | No |
 | `set-enforcing` | `pkexec setenforce 1`, solo desde `permissive` | Sí |
 

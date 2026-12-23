@@ -344,6 +344,22 @@ Item {
                 text: I18n.t("selinux.polkit_note")
             }
 
+            // What turning a delicate boolean on can break.
+            Text {
+                readonly property string key: view.selinux ? view.selinux.previewWarningKey || "" : ""
+                objectName: "selinuxBooleansWarning"
+                width: parent.width
+                visible: key !== ""
+                text: key !== "" ? I18n.t(key) : ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Theme.warning
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.labelFontSize
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+            }
+
             // A retry opens a terminal, where the system can ask for the password.
             SectionNote {
                 objectName: "selinuxBooleansTerminalNote"

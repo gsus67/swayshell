@@ -392,7 +392,7 @@ FocusScope {
             width: 44; height: 40
             focusPolicy: Qt.StrongFocus
             onActiveFocusChanged: if (activeFocus) layout.focusedControl = powerButton
-            onClicked: powerMenu.popup()
+            onClicked: { layout.controller.checkPower(); powerMenu.popup(); }
             Accessible.name: I18n.t("module.power.name")
             contentItem: IconGlyph { text: Icons.glyph("power"); color: Theme.text; slotSize: 24 }
             background: Rectangle {
@@ -403,12 +403,18 @@ FocusScope {
                 id: powerMenu
                 y: -height
                 Instantiator {
-                    model: layout.controller.powerActions.filter(entry =>
-                        !["suspend", "hibernate"].includes(entry.id) || layout.controller.power?.can(entry.id))
+                    // The list never changes: a check that ends only toggles `visible`, so the open
+                    // menu keeps its items (and the keyboard highlight).
+                    model: layout.controller.powerActions
                     delegate: MenuItem {
                         required property var modelData
                         text: modelData.label
-                        enabled: layout.controller.interactive(Object.assign({page: "energy"}, modelData))
+                        readonly property bool listed: !["suspend", "hibernate"].includes(modelData.id)
+                            || layout.controller.power?.offered(modelData.id) === true
+                        visible: listed
+                        height: listed ? implicitHeight : 0
+                        // A hidden item is not enabled either, so the keyboard skips it.
+                        enabled: listed && layout.controller.interactive(Object.assign({page: "energy"}, modelData))
                         onTriggered: layout.controller.activate(Object.assign({page: "energy"}, modelData))
                     }
                     onObjectAdded: (index, object) => powerMenu.insertItem(index, object)
