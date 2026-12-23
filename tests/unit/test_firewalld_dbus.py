@@ -739,7 +739,9 @@ class StatusTests(unittest.TestCase):
         self.assertTrue(rules[1]["unrecognized"])
 
     def test_an_unknown_dbus_key_with_leading_whitespace_never_passes_for_a_known_one(self):
-        for key in ("  services", "\tservices", " \t ports", "  target", "\trule x"):
+        for key in ("  services", "\tservices", " \t ports", "  target", "\trule x",
+                    "\vservices", "\xa0services", "\u2028services", "\v\xa0ports", "\u2028\xa0target",
+                    "\xa0rule x", "\u2028icmp-blocks"):
             with self.subTest(key=key):
                 self.client.get_zone_settings.return_value = zone_settings(**{key: "ssh"})
                 rules = self.public_rules()
