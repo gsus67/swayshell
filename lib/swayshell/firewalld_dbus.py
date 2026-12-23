@@ -38,6 +38,11 @@ METHODS = {
     "removeService": (ZONE_INTERFACE, "(ss)"),
 }
 
+# Reads that firewalld authorizes through Polkit, which may open the password dialog (#294).
+# Their limit is the `authorization_timeout` of the client, which a privileged read widens to the time
+# it takes to type the password; any other read keeps `timeout`.
+AUTHORIZED_READ_METHODS = frozenset({"getZoneSettings2"})
+
 WRITE_METHODS = frozenset({"addPort", "removePort", "addService", "removeService",
                            "setDefaultZone", "StartUnit", "changeZoneOfInterface"})
 
@@ -223,6 +228,8 @@ class FirewalldClient:
     def __init__(self, *, runner=None, timeout=READ_TIMEOUT_SECONDS, use_gio=True):
         self.runner = runner
         self.timeout = timeout
+        # The limit of one read that may wait for the password; the same as any read until a caller widens it.
+        self.authorization_timeout = timeout
         self.deadline = None
         self.gio = self.glib = None
         if use_gio:
@@ -243,7 +250,12 @@ class FirewalldClient:
         if method not in {"NameHasOwner", "StartUnit"} and not self.has_owner(ignore_deadline=writing):
             raise FirewalldDBusError("inactive")
         cancellable = None
-        call_timeout = WRITE_TIMEOUT_SECONDS if writing else self.timeout
+        if writing:
+            call_timeout = WRITE_TIMEOUT_SECONDS
+        elif method in AUTHORIZED_READ_METHODS:
+            call_timeout = self.authorization_timeout
+        else:
+            call_timeout = self.timeout
         try:
             budget = (self.deadline - time.monotonic()
                       if self.deadline is not None and not writing and not ignore_deadline

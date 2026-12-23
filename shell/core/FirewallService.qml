@@ -172,10 +172,11 @@ Scope {
         // again at every read), the question of whether the engine starts at boot (5 s at every read),
         // the D-Bus calls, each privileged command with the 14 s that follow its own limit (2 s to reap
         // the killed client, up to 10 s to stop its unit and 2 s to reap that stop command) and the
-        // reads after the change: 236 s for a rule that is not permanent, 317 s for one that is, plus
-        // 3 s for the start of the helper. The read that asks for authorization (status-auth) runs a
+        // reads after the change (each of them waits up to 45 s for the password when firewalld asks
+        // for it): 353 s for a rule that is not permanent, 474 s for one that is, plus 3 s for the
+        // start of the helper. The read that asks for authorization (status-auth) runs a
         // privileged command too and waits like a change; the others change nothing and keep 30 s.
-        deadline.interval = args.includes("--permanent") ? 320000 : privileged ? 239000 : 30000;
+        deadline.interval = args.includes("--permanent") ? 477000 : privileged ? 356000 : 30000;
         deadline.restart();
         process.command = ["/usr/bin/python3", "-B", helper, ...args];
         process.running = true;

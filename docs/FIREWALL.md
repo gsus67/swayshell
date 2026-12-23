@@ -43,20 +43,42 @@ Solo la acción explícita de encendido usa `StartUnit` para iniciar el servicio
 Se usa Gio/GLib cuando PyGObject está disponible. En caso contrario se busca
 `/usr/bin/gdbus` o `/bin/gdbus` y se ejecuta `gdbus call --system`, sin shell,
 con destino, objeto, interfaces y métodos fijos. Los argumentos de datos se
-codifican como cadenas GVariant; su respuesta se analiza como datos, sin
-ejecutarla. No se añaden dependencias. Cada consulta Gio tiene un plazo de
-3 segundos, incluida la conexión; gdbus usa un plazo de 3 segundos y el proceso
-se limita a 4 segundos. Las respuestas de texto se limitan a 1 MiB al analizarlas.
+codifican como cadenas GVariant; su respuesta se analiza como datos, sin ejecutarla.
+No se añaden dependencias. Cada consulta Gio tiene un plazo de 3 segundos, incluida
+la conexión; gdbus usa un plazo de 3 segundos y el proceso se limita a 4 segundos. La
+única excepción es `getZoneSettings2` en una lectura con privilegios: 45 s para toda
+la lectura (el proceso gdbus no pasa de ese tope), véase «Lecturas que piden la
+contraseña». Las respuestas de texto se limitan a 1 MiB al analizarlas.
 
 Si D-Bus no está disponible, deniega el acceso, agota el plazo o devuelve una
-respuesta inválida, se intenta la lectura existente mediante `firewall-cmd`.
+respuesta inválida, se intenta la lectura existente mediante `firewall-cmd` (salvo si
+vence `getZoneSettings2` con privilegios: véase «Lecturas que piden la contraseña»).
 El respaldo sin privilegios solo consulta `--state`, `--get-default-zone`,
 `--get-zones` y `--get-active-zones`; tampoco ejecuta `--list-all` ni
 `--list-all-zones`. Si tampoco se consigue leer el estado, `detail` distingue servicio D-Bus
 ausente, permiso denegado y timeout. Una lectura CLI de detalle correcta sustituye el
 error D-Bus. Se conserva la estructura JSON, las zonas predeterminada y activas,
 el orden de las reglas y los metadatos de reglas del sistema. El nuevo cliente
-D-Bus no solicita autenticación durante estas consultas.
+D-Bus no activa la autorización interactiva en estas consultas; aun así, en las
+lecturas de detalle firewalld puede pedir la contraseña a Polkit (véase «Lecturas
+que piden la contraseña»).
+
+### Lecturas que piden la contraseña
+
+Las lecturas de detalle (`privileged=True`: `getZoneSettings2`, `firewall-cmd
+--list-all-zones`, `--list-all` y `--permanent --list-all-zones`) pueden abrir el
+diálogo de Polkit, así que tienen tiempo para escribir la contraseña (#294): 45 s
+(`READ_PRIVILEGED_TIMEOUT_SECONDS`), como la lectura con `pkexec`, y no los 8 s de
+`DBUS_READ_SECONDS` ni los 5 s que tenían antes. Solo esas lecturas se amplían: el
+resto de consultas D-Bus conserva su plazo de 3 segundos. Si el plazo vence mientras
+el diálogo sigue abierto, la lectura no se da por fallida: se devuelve `ok=false`,
+`needsAuth=true`, `rulesLoaded=false` y `firewall.timeout`, igual que cuando falla la
+orden con `pkexec`, para poder pedir la autorización de nuevo. Eso vale para
+cualquier vencimiento durante el bucle de zonas (la llamada a `getZoneSettings2` y la
+comprobación previa de que firewalld sigue en el bus) y para el plazo comprobado al
+terminar el bucle; ninguno pasa a `firewall-cmd`, que abriría un segundo diálogo para
+la misma contraseña. Si vence la lectura de la configuración permanente, las reglas
+en ejecución se conservan y `permanentLoaded` queda en `false`.
 
 Si la lectura sin privilegios requiere autorización, las filas de reglas y las
 políticas Entrada/Salida muestran «Requiere autorización (pulsa Cargar reglas)».
@@ -365,29 +387,29 @@ no se pudo leer la configuración permanente; «Permanente» requiere elegirlo
 explícitamente. «Guardar permanente» no aparece marcado por defecto.
 Las reglas del sistema conservan su protección frente al borrado.
 
-La denegación o cancelación runtime impide la escritura permanente. Un timeout,
-NoReply o respuesta inválida nunca provoca un reintento de runtime ni una
-escritura permanente: se releen ambas configuraciones y se avisa de resultado
-incierto o parcial según lo observado. Las respuestas definitivas «ya existe»
-o «no existe» permiten completar la parte permanente de una operación idempotente.
-Si solo se aplicó una parte se avisa en español e inglés y se muestran las reglas
-reales. Si alguna lectura falla no se anuncia éxito. No se deshace runtime
-automáticamente; el usuario puede revisar el estado antes de reintentar.
-Cada escritura tiene un plazo de 60 segundos, pero el auxiliar hace más que escribir:
-detecta qué cortafuegos hay en uso (hasta 21 s: tres órdenes de 5 s y 2 s para recoger cada una si
-vence), llama a D-Bus, lee el estado antes y después del cambio (cada lectura pregunta
-además si el motor arranca al iniciar: `systemctl is-enabled`, hasta 5 s con los 2 s para
-recoger la orden) y, si una orden con
-privilegios vence, tarda 14 s más (2 s para recoger al cliente cortado, hasta 10 s para
-parar la unidad y 2 s para recoger esa orden). La interfaz mata al auxiliar al vencer su
-plazo, y entonces ya no puede pedir esa parada; por eso espera lo que suman, una tras
-otra, todas las órdenes del camino más lento: 236 s para un cambio con privilegios que
-no es permanente (una regla en ejecución) y 317 s para uno permanente, más 3 s para
-arrancar el auxiliar: 239 y 320 segundos en la interfaz. La lectura que pide autorización
-(`status-auth`) ejecuta también una orden con privilegios y espera lo mismo que ese cambio
-(239 s); cualquier otra lectura no cambia nada y conserva 30 s.
-`tests/unit/test_firewall_deadlines.py` suma ese peor caso a partir de las
-constantes y de las órdenes que el código ejecuta de verdad.
+La denegación o cancelación runtime impide la escritura permanente. Un timeout, NoReply o
+respuesta inválida nunca provoca un reintento de runtime ni una escritura permanente: se
+releen ambas configuraciones y se avisa de resultado incierto o parcial según lo
+observado. Las respuestas definitivas «ya existe» o «no existe» permiten completar la
+parte permanente de una operación idempotente. Si solo se aplicó una parte se avisa en
+español e inglés y se muestran las reglas reales. Si alguna lectura falla no se anuncia
+éxito. No se deshace runtime automáticamente; el usuario puede revisar el estado antes de
+reintentar. Cada escritura tiene un plazo de 60 segundos, pero el auxiliar hace más que
+escribir: detecta qué cortafuegos hay en uso (hasta 21 s: tres órdenes de 5 s y 2 s para
+recoger cada una si vence), llama a D-Bus, lee el estado antes y después del cambio (cada
+lectura pregunta además si el motor arranca al iniciar: `systemctl is-enabled`, hasta 5 s
+con los 2 s para recoger la orden) y, si una orden con privilegios vence, tarda 14 s más
+(2 s para recoger al cliente cortado, hasta 10 s para parar la unidad y 2 s para recoger
+esa orden). La interfaz mata al auxiliar al vencer su plazo, y entonces ya no puede pedir
+esa parada; por eso espera lo que suman, una tras otra, todas las órdenes del camino más
+lento (las lecturas con privilegios, que pueden abrir el diálogo de Polkit, esperan hasta
+45 s a la contraseña: ver «Lecturas que piden la contraseña»): 353 s para un cambio con
+privilegios que no es permanente (una regla en ejecución) y 474 s para uno permanente, más
+3 s para arrancar el auxiliar: 356 y 477 segundos en la interfaz. La lectura que pide
+autorización (`status-auth`) ejecuta también una orden con privilegios y espera lo mismo
+que ese cambio (356 s); cualquier otra lectura no cambia nada y conserva 30 s.
+`tests/unit/test_firewall_deadlines.py` suma ese peor caso a partir de las constantes y de
+las órdenes que el código ejecuta de verdad.
 
 Matar al cliente `systemd-run` no termina la unidad que lleva el `pkexec` (#288).
 Cada unidad tiene un nombre único (`swayshell-priv-<16 hex>.service`),
