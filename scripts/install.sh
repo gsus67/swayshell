@@ -146,8 +146,9 @@ paths += [home / name for name in (".bash_profile", ".bash_login", ".profile", "
 paths.append(config / "xdg-desktop-portal/sway-portals.conf")
 # The Windows-program handler (exe_handler.py install) writes the desktop launcher and the thumbnailer
 # under the data home, and the default-application lists and the opt-out marker under the configuration
-# home. It also deletes (never writes) the legacy swayshell-run-exe.sh script and its desktop file,
-# both under the data home and under ~/.local/share.
+# home. It also deletes the legacy swayshell-run-exe.sh script, under the data home and under
+# ~/.local/share, and the legacy desktop file under ~/.local/share only when that is not the data
+# home (under the data home that file is the launcher it writes). All of them are checked.
 legacy = home / ".local/share"
 paths += [data, data / "applications", data / "applications/swayshell-run-exe.desktop",
           data / "thumbnailers", data / "thumbnailers/swayshell-exe.thumbnailer",

@@ -336,6 +336,64 @@ class InstallTests(unittest.TestCase):
                         self.assertFalse(self.log.exists())
                     link.unlink()
 
+    def assert_rejected_before_writes(self, external, sentinel):
+        for arguments in (("--yes",), ("--dry-run",), ("--uninstall",)):
+            result = self.install(*arguments)
+            self.assertNotEqual(result.returncode, 0, arguments)
+            self.assertIn("fuera de HOME", result.stderr)
+            self.assertEqual(list(external.iterdir()), [sentinel])
+            self.assertEqual(sentinel.read_bytes(), b"unchanged")
+            self.assertFalse(self.log.exists())
+
+    def test_legacy_folders_linked_outside_home_are_rejected_before_writes(self):
+        self.env["XDG_DATA_HOME"] = str(self.home / "data")
+        legacy = self.home / ".local/share"
+        legacy.mkdir(parents=True)
+        with tempfile.TemporaryDirectory() as outside:
+            external = Path(outside)
+            sentinel = external / "sentinel"
+            sentinel.write_bytes(b"unchanged")
+            for relative in ("swayshell", "applications"):
+                with self.subTest(folder=relative):
+                    link = legacy / relative
+                    link.symlink_to(external, target_is_directory=True)
+                    self.assert_rejected_before_writes(external, sentinel)
+                    link.unlink()
+
+    def test_default_data_home_linked_outside_home_is_rejected_before_writes(self):
+        # XDG_DATA_HOME unset, empty or relative falls back to ~/.local/share.
+        legacy = self.home / ".local/share"
+        legacy.parent.mkdir(parents=True)
+        with tempfile.TemporaryDirectory() as outside:
+            external = Path(outside)
+            sentinel = external / "sentinel"
+            sentinel.write_bytes(b"unchanged")
+            for value in (None, "", "relative-data"):
+                with self.subTest(xdg_data_home=value):
+                    self.env.pop("XDG_DATA_HOME", None)
+                    if value is not None:
+                        self.env["XDG_DATA_HOME"] = value
+                    legacy.symlink_to(external, target_is_directory=True)
+                    self.assert_rejected_before_writes(external, sentinel)
+                    legacy.unlink()
+                    for relative in ("swayshell", "applications"):
+                        link = legacy / relative
+                        link.parent.mkdir(exist_ok=True)
+                        link.symlink_to(external, target_is_directory=True)
+                        self.assert_rejected_before_writes(external, sentinel)
+                        link.unlink()
+                        legacy.rmdir()
+
+    def test_relative_data_home_falls_back_to_the_default_folder(self):
+        self.env["XDG_DATA_HOME"] = "relative-data"
+        working = self.home / "working"
+        working.mkdir()
+        result = self.install("--dry-run", cwd=working)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("fuera de HOME", result.stderr)
+        self.assertEqual(list(working.iterdir()), [])
+        self.assertFalse((self.home / "relative-data").exists())
+
     def test_data_home_inside_home_stays_supported(self):
         self.env["XDG_DATA_HOME"] = str(self.home / "data")
         result = self.install("--dry-run")
