@@ -45,9 +45,10 @@ def has_foot_parent():
         return False
 
 
-def interrupt_on_window_close():
-    """Makes a closed window reach the program as a Ctrl+C does, so that the exit code still says
-    whether anything ran. Only the first signal raises: the next one must not cut that answer."""
+def interrupt_on_signals():
+    """Makes each signal that stops the program (Ctrl+C and a closed window: SIGINT, SIGHUP and
+    SIGTERM) raise KeyboardInterrupt, so that the exit code still says whether anything ran. Only
+    the first signal raises: the next one must not cut that answer."""
     raised = False
 
     def stop(_number, _frame):
@@ -97,6 +98,10 @@ def read_answer():
     interrupt its read, and would be seen to only once a key arrived, which after a `kill` may be
     never."""
     signal.signal(signal.SIGALRM, lambda _number, _frame: None)
+    # After signal.signal, which turns it back on: the tick must still wake the wait for a key
+    # (select is never restarted), but must not cut with EINTR what readline writes to a tty
+    # that is blocked.
+    signal.siginterrupt(signal.SIGALRM, False)
     try:
         signal.setitimer(signal.ITIMER_REAL, TICK, TICK)
         return input("$ ")
@@ -185,7 +190,7 @@ def main(arguments):
 if __name__ == "__main__":
     exit_code = None
     try:
-        interrupt_on_window_close()
+        interrupt_on_signals()
         exit_code = main(sys.argv[1:])
         ignore_signals()
     except KeyboardInterrupt:

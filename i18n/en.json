@@ -1992,7 +1992,7 @@
   "selinux.ctx_port_add_note": "A port rule lets a service that runs under a type use that port, for example SSH on 2222.",
   "selinux.ctx_port_number": "Port or range, for example 2222 or 8000-8010",
   "selinux.ports_loaded": "The local port rules were loaded.",
-  "selinux.ctx_access_httpd_sys_content_t": "Who gains access: the web server will be able to read the files; with httpd_enable_cgi, httpd_unified and httpd_builtin_scripting on, it will also be able to change and delete them.",
+  "selinux.ctx_access_httpd_sys_content_t": "Who gains access: the web server will be able to read the files; with httpd_unified and httpd_enable_cgi on, CGI scripts (httpd_sys_script_t) will also be able to change and delete them, and so will the server itself if httpd_builtin_scripting is on too.",
   "selinux.ctx_access_httpd_sys_rw_content_t": "Who gains access: the web server will be able to read, change and delete the files.",
   "selinux.ctx_access_httpd_cache_t": "Who gains access: the web server will be able to use the folder as a cache and read, change and delete what is in it.",
   "selinux.ctx_access_samba_share_t": "Who gains access: Samba (network shared folders) will be able to read the files and, if the share allows it, change and delete them.",

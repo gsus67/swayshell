@@ -2003,7 +2003,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 processes.append(self.sudo_process([int(argv[1] == closed_at)]))
                 return processes[-1]
 
-            module["interrupt_on_window_close"]()
+            module["interrupt_on_signals"]()
             with (
                 self.subTest(closed_at=closed_at),
                 patch("os.geteuid", return_value=1000),
@@ -2131,7 +2131,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             (both, 3, 3, 0),
         ):
             for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
-                module["interrupt_on_window_close"]()
+                module["interrupt_on_signals"]()
                 with (
                     self.subTest(suggestion=suggestion, call=call, number=number),
                     patch("os.geteuid", return_value=1000),
@@ -2151,6 +2151,24 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     self.assertEqual("Cancelled." in output.getvalue(), code == cancelled)
                     # The alarm of the prompt ends with it.
                     self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0))
+
+    def test_terminal_prompt_tick_does_not_cut_what_readline_writes_to_the_tty(self):
+        # signal.signal() turns SA_RESTART off for the signal, so the tick must turn it on again
+        # after installing its handler and before the timer starts: a tick without it ends a write
+        # to a blocked tty with EINTR, which readline does not retry.
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        calls = Mock()
+        with (
+            patch("signal.signal", calls.signal),
+            patch("signal.siginterrupt", calls.siginterrupt),
+            patch("signal.setitimer", calls.setitimer),
+            patch("builtins.input", calls.input),
+        ):
+            module["read_answer"]()
+        names = [call[0] for call in calls.mock_calls]
+        self.assertEqual(names, ["signal", "siginterrupt", "setitimer", "input", "setitimer"])
+        self.assertEqual(calls.siginterrupt.call_args.args, (signal.SIGALRM, False))
+        self.assertEqual(calls.signal.call_args.args[0], signal.SIGALRM)
 
     def test_terminal_prompt_signal_around_its_answer_leaves_it_as_it_is(self):
         cancelled = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")["CANCELLED"]

@@ -718,12 +718,15 @@ class BridgeTests(unittest.TestCase):
                                           "ampliarse quién|no des por hecho|do not assume")
 
     def test_the_access_warning_of_the_web_content_type_says_it_can_also_change_and_delete(self):
-        # With httpd_enable_cgi, httpd_unified and httpd_builtin_scripting on, the web server can
-        # also write to httpd_sys_content_t; the text names the three booleans.
-        clauses = {"es": "con httpd_enable_cgi, httpd_unified y httpd_builtin_scripting activados, "
-                         "también podrá cambiarlos y borrarlos",
-                   "en": "with httpd_enable_cgi, httpd_unified and httpd_builtin_scripting on, "
-                         "it will also be able to change and delete them"}
+        # Checked with sesearch on the targeted policy: CGI scripts (httpd_sys_script_t) read, write
+        # and delete httpd_sys_content_t with httpd_unified && httpd_enable_cgi, while httpd_t
+        # itself needs httpd_builtin_scripting too. The text must not say less than that.
+        clauses = {"es": "con httpd_unified y httpd_enable_cgi activados, los scripts CGI "
+                         "(httpd_sys_script_t) también podrán cambiarlos y borrarlos, y el propio "
+                         "servidor, si además está activado httpd_builtin_scripting",
+                   "en": "with httpd_unified and httpd_enable_cgi on, CGI scripts "
+                         "(httpd_sys_script_t) will also be able to change and delete them, and "
+                         "so will the server itself if httpd_builtin_scripting is on too"}
         for language, needed in clauses.items():
             catalog = json.loads((ROOT / f"i18n/{language}.json").read_text())
             with self.subTest(language=language):
