@@ -7,6 +7,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -19,9 +20,11 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell import firewall as fw
 from tests.unit.probe_process import run_in_group
+from tests.unit.ufw_guard import forbid_host_ufw_reads
 
 
 def setUpModule():
+    forbid_host_ufw_reads(fw)
     # These legacy tests exercise CLI fallback, even on hosts with PyGObject.
     # D-Bus transports and preference are simulated in test_firewalld_dbus.py.
     fallback = patch.object(fw, "FirewalldClient")
@@ -1203,6 +1206,547 @@ class FirewallParsingTests(unittest.TestCase):
         self.assertEqual(conf_off, {"active": False, "incoming": "reject", "outgoing": ""})
 
 
+# ufw's stock files, as its source ships them.
+STOCK_UFW_CONF = """# /etc/ufw/ufw.conf
+#
+
+# Set to yes to start on boot. If setting this remotely, be sure to add a rule
+# to allow your remote connection before starting ufw. Eg: 'ufw allow 22/tcp'
+ENABLED=no
+
+# Please use the 'ufw logging' command to set the loglevel. Eg: 'ufw logging
+# medium'. See 'man ufw' for more details.
+LOGLEVEL=low
+"""
+STOCK_UFW_DEFAULT = """# /etc/default/ufw
+#
+
+# Set to yes to apply rules to support IPv6 (no means only IPv6 on loopback
+# accepted). You will need to 'disable' and then 'enable' the firewall for
+# the changes to take affect.
+IPV6=yes
+
+DEFAULT_INPUT_POLICY="DROP"
+DEFAULT_OUTPUT_POLICY="ACCEPT"
+DEFAULT_FORWARD_POLICY="DROP"
+DEFAULT_APPLICATION_POLICY="SKIP"
+
+# By default, ufw only touches its own chains. Set this to 'yes' to have ufw
+# manage the built-in chains too. Warning: setting this to 'yes' will break
+# non-ufw managed firewall rules
+MANAGE_BUILTINS=no
+
+#
+# IPT backend
+#
+# only enable if using iptables backend
+IPT_SYSCTL=/etc/ufw/sysctl.conf
+
+#IPT_MODULES="nf_conntrack_ftp nf_nat_ftp nf_conntrack_netbios_ns"
+IPT_MODULES=""
+IPT_MODULES_EXTRA="nf_conntrack_ftp nf_nat_ftp"
+"""
+
+
+class FirewallBootStateTests(unittest.TestCase):
+    """Activating only starts the service: the status must say whether it starts at boot."""
+
+    SYSTEMCTL = "/usr/bin/systemctl"
+
+    def runner(self, answer, returncode=0, calls=None):
+        def run(argv, timeout=15):
+            if calls is not None:
+                calls.append(argv)
+            if argv[:2] == [self.SYSTEMCTL, "is-enabled"]:
+                return fw.CommandResult(returncode, answer)
+            return fw.CommandResult(1, "", "unexpected")
+        return run
+
+    def status(self, backend, answer, returncode=0, calls=None, ufw_conf="ENABLED=yes\n",
+               ufw_default=STOCK_UFW_DEFAULT, pkexec=False):
+        """read_status with private ufw files; None leaves that file unreadable."""
+        binary = "firewall_cmd" if backend == "firewalld" else "ufw"
+        binaries = {binary: "/usr/bin/x", "systemctl": self.SYSTEMCTL}
+        if pkexec:
+            binaries["pkexec"] = "/usr/bin/pkexec"
+        with tempfile.TemporaryDirectory() as directory:
+            conf = Path(directory) / "ufw.conf"
+            default = Path(directory) / "ufw"
+            for path, text in ((conf, ufw_conf), (default, ufw_default)):
+                if text is not None:
+                    path.write_bytes(text.encode("utf-8"))
+            return fw.read_status(binaries=binaries, runner=self.runner(answer, returncode, calls),
+                                  ufw_conf_path=conf, ufw_default_path=default)
+
+    def test_an_enabled_ufw_unit_is_not_enough_without_enabled_yes(self):
+        cases = (("ENABLED=yes\n", "enabled"), ("ENABLED=no\n", "conf_disabled"),
+                 ("# ENABLED=yes\n", "conf_disabled"), ("", "conf_disabled"), (None, "unknown"),
+                 ('ENABLED="yes"\n', "enabled"), ("ENABLED='YES'\n", "enabled"),
+                 ("ENABLED=Yes\n", "conf_disabled"), ("ENABLED=yes\nENABLED=no\n", "conf_disabled"))
+        for conf, expected in cases:
+            with self.subTest(conf=conf):
+                self.assertEqual(self.status("ufw", "enabled\n", ufw_conf=conf)["bootState"], expected)
+        # The unit comes first: with it disabled, the advice is still to enable it.
+        self.assertEqual(self.status("ufw", "disabled\n", 1, ufw_conf="ENABLED=no\n")["bootState"], "disabled")
+        # ufw's file says nothing about firewalld.
+        self.assertEqual(self.status("firewalld", "enabled\n", ufw_conf="ENABLED=no\n")["bootState"], "enabled")
+
+    def shell_loads(self, conf, default):
+        """Whether /bin/sh under "set -e", as ufw-init runs, ends up enabled with these files."""
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "conf").write_bytes(conf.encode("utf-8"))
+            (Path(directory) / "default").write_bytes(default.encode("utf-8"))
+            done = subprocess.run(  # noqa: S603 - fixed /bin/sh and script; sources a constant case of the test
+                ["/bin/sh", "-c", 'set -e; . ./default; . ./conf; printf %s "$ENABLED"'],
+                capture_output=True, env={}, cwd=directory, timeout=10, check=False)
+        return done.returncode == 0 and done.stdout in (b"yes", b"YES")
+
+    def assert_ufw_state(self, conf, default, expected, active=None):
+        """expected is True, False or None (not told); a told state must match the shell.
+
+        active is the live state; it follows expected unless the boot state is untold, where
+        it is ufw's own reading of the files (test_the_live_state_survives_an_untold_boot_state)."""
+        result = self.status("ufw", "enabled\n", ufw_conf=conf, ufw_default=default)
+        state = {True: "enabled", False: "conf_disabled", None: "unknown"}[expected]
+        self.assertEqual((result["bootState"], result["bootConfOff"]), (state, expected is False))
+        if expected is not None:
+            self.assertIs(result["active"], expected)
+        elif active is not None:
+            self.assertIs(result["active"], active)
+        if expected is not None:
+            self.assertIs(self.shell_loads(conf, default), expected)
+
+    def test_stock_ufw_files_are_understood(self):
+        self.assert_ufw_state(STOCK_UFW_CONF, STOCK_UFW_DEFAULT, False)
+        enabled = STOCK_UFW_CONF.replace("ENABLED=no", "ENABLED=yes")
+        self.assert_ufw_state(enabled, STOCK_UFW_DEFAULT, True)
+        parsed = fw.parse_ufw_config_files(enabled, STOCK_UFW_DEFAULT, include_routed=True)
+        self.assertEqual((parsed["incoming"], parsed["outgoing"], parsed["routed"]), ("deny", "allow", "deny"))
+
+    def test_a_line_that_would_abort_ufw_init_is_never_enabled(self):
+        for line in ("ENABLED = no", "\r", "\f", "\v", "\u00a0", "UID=5", "EUID=5", "PPID=5",
+                     "BASHOPTS=x", "SHELLOPTS=x", "BASH_VERSINFO=x", "PATH=/nonexistent", "IFS=a", "DATA_DIR=/x",
+                     "false", "X=a b", "ENABLED=yes # x", "ENABLED=yes#x", "  ENABLED=yes",
+                     "ENABLED=yes ", "export ENABLED=yes", 'X="a', "X=$Y", 'X="$(false)"', "X=a\\",
+                     'ENABLED=ye"s"', "X=~", "\u00d1=1", "X=\u00f1"):
+            with self.subTest(line=line):
+                self.assert_ufw_state("ENABLED=yes\n" + line + "\n", STOCK_UFW_DEFAULT, None)
+                self.assert_ufw_state("ENABLED=yes\n", STOCK_UFW_DEFAULT + line + "\n", None)
+
+    def test_a_nul_or_cr_byte_leaves_the_state_unknown(self):
+        for conf in ("ENABLED=yes\x00\n", "ENABLED=y\x00es\n", "# x\x00\nENABLED=yes\n",
+                     "ENABLED=yes\r\n", "ENABLED=yes\r", "# c\r\n\r\nENABLED=yes\r\n"):
+            with self.subTest(conf=conf):
+                self.assert_ufw_state(conf, STOCK_UFW_DEFAULT, None)
+
+    def test_the_live_state_survives_an_untold_boot_state(self):
+        beyond = 'IPT_MODULES="a" # x\n'
+        cases = (("ENABLED=yes\n", beyond, True),
+                 ("ENABLED=yes\r\n", STOCK_UFW_DEFAULT, True), ("ENABLED=yes\nunset ENABLED\n", STOCK_UFW_DEFAULT, True),
+                 ("LOGLEVEL=low\n", beyond + "ENABLED=yes\n", True), ("ENABLED=no\n", beyond, False),
+                 ("ENABLED=yes\nENABLED=no;\n", STOCK_UFW_DEFAULT, False), ("ENABLED=$X\n", STOCK_UFW_DEFAULT, False),
+                 (None, STOCK_UFW_DEFAULT, False))
+        for conf, default, active in cases:
+            with self.subTest(conf=conf, default=default):
+                self.assert_ufw_state(conf, default, None, active=active)
+
+    def test_default_ufw_is_sourced_before_ufw_conf(self):
+        crlf = STOCK_UFW_DEFAULT.replace("\n", "\r\n")
+        for default in (crlf, "\r\n"):
+            with self.subTest(default=default):
+                self.assert_ufw_state("ENABLED=yes\n", default, None)
+        unreadable = self.status("ufw", "enabled\n", ufw_default=None)
+        self.assertEqual((unreadable["bootState"], unreadable["bootConfOff"]), ("unknown", False))
+        only_default = STOCK_UFW_DEFAULT + "ENABLED=yes\n"
+        self.assert_ufw_state("LOGLEVEL=low\n", only_default, True)
+        self.assert_ufw_state("ENABLED=no\n", only_default, False)
+        self.assert_ufw_state("ENABLED=yes\n", STOCK_UFW_DEFAULT + "ENABLED=no\n", True)
+
+    def test_an_empty_ufw_conf_loads_nothing_whatever_the_default_says(self):
+        result = self.status("ufw", "enabled\n", ufw_conf="", ufw_default=STOCK_UFW_DEFAULT + "ENABLED=yes\n")
+        # ufw itself reads the yes of the other file: it is on now, but a restart loads nothing.
+        self.assertEqual((result["bootState"], result["active"]), ("conf_disabled", True))
+
+    def test_an_empty_default_ufw_loads_nothing_whatever_ufw_conf_says(self):
+        # ufw-init aborts on it: not told as unknown, but off at boot, and writing the line fixes nothing.
+        for conf, active in (("ENABLED=yes\n", True), ("ENABLED=no\n", False)):
+            with self.subTest(conf=conf):
+                result = self.status("ufw", "enabled\n", ufw_conf=conf, ufw_default="")
+                self.assertEqual((result["bootState"], result["bootConfOff"], result["bootConfFixable"],
+                                  result["active"]), ("conf_disabled", True, False, active))
+
+    def test_ufw_is_active_as_ufw_reads_it_whatever_ufw_init_loads(self):
+        # The strict reading is the boot state only: ufw reads Yes, and skips a quoted 'no'.
+        for conf, default in (("ENABLED=Yes\n", STOCK_UFW_DEFAULT),
+                              ("ENABLED='no'\n", STOCK_UFW_DEFAULT + "ENABLED=Yes\n"),
+                              ("LOGLEVEL=low\n", STOCK_UFW_DEFAULT + "ENABLED=Yes\n")):
+            with self.subTest(conf=conf, default=default):
+                result = self.status("ufw", "enabled\n", ufw_conf=conf, ufw_default=default)
+                self.assertEqual((result["active"], result["bootState"], result["bootConfOff"]),
+                                 (True, "conf_disabled", True))
+                self.assertIs(fw.parse_ufw_config_files(conf, default)["active"], True)
+        self.assertIs(fw.parse_ufw_config_files(None, STOCK_UFW_DEFAULT + "ENABLED=yes\n")["active"], False)
+
+    def test_a_masked_firewalld_cannot_be_activated(self):
+        masked = self.status("firewalld", "masked\n")
+        self.assertEqual((masked["bootState"], masked["canSetEnabled"]), ("masked", False))
+        for answer in ("enabled\n", "disabled\n"):
+            self.assertTrue(self.status("firewalld", answer)["canSetEnabled"])
+
+    def test_a_firewalld_masked_until_the_next_boot_cannot_be_activated_either(self):
+        # systemd refuses to start a unit with a mask in /run too: offering to activate it fails.
+        masked = self.status("firewalld", "masked-runtime\n")
+        self.assertEqual((masked["bootState"], masked["canSetEnabled"]), ("masked_runtime", False))
+        # ufw is turned on without its unit: the offer stays.
+        # (ufw is turned on through pkexec, firewalld without it.)
+        ufw = self.status("ufw", "masked-runtime\n", pkexec=True)
+        self.assertEqual((ufw["bootState"], ufw["canSetEnabled"]), ("unknown", True))
+
+    def test_ufw_enable_rewrites_the_line_only_when_ufw_reads_it_as_not_yes(self):
+        # ufw reads /etc/default/ufw and then ufw.conf for lines NAME=value or NAME="value" (not
+        # NAME='value'), the value in lower case; the shell does not: 'Yes' and 'no' differ for it.
+        stock = STOCK_UFW_DEFAULT
+        cases = (("ENABLED=no\n", stock, True), ("ENABLED='no'\n", stock, True), (STOCK_UFW_CONF, stock, True),
+                 ("ENABLED=\n", stock, True), ("ENABLED=Yes\n", stock, False), ("ENABLED='Yes'\n", stock, True),
+                 ("LOGLEVEL=low\n", stock, True), ("", stock, True), ("# ENABLED=yes\n", stock, True),
+                 ("ENABLED=yes\n", stock, False), ("ENABLED=no;\n", stock, False), (None, stock, False),
+                 # ufw does not read ENABLED='no' of ufw.conf, so it sees the yes of the other file.
+                 ("ENABLED='no'\n", stock + "ENABLED=yes\n", False), ("ENABLED=no\n", stock + "ENABLED=yes\n", True),
+                 ("ENABLED=\"no\"\n", stock + "ENABLED=yes\n", True))
+        for conf, default, expected in cases:
+            with self.subTest(conf=conf, default=default):
+                self.assertIs(self.status("ufw", "enabled\n", ufw_conf=conf, ufw_default=default)["bootConfFixable"],
+                              expected)
+        self.assertIs(self.status("firewalld", "enabled\n", ufw_conf="ENABLED=no\n")["bootConfFixable"], False)
+
+    def test_enabling_does_not_fix_a_conf_whose_last_line_has_no_line_break(self):
+        # With no ENABLED= line ufw appends ENABLED=yes to the file as it is: after a last line
+        # without a line break it is glued to that line, so the conf stays broken and the
+        # confirmation must keep the warning.
+        stock = STOCK_UFW_DEFAULT
+        cases = (("LOGLEVEL=low", False), ("# comment", False), ("LOGLEVEL=low\n", True),
+                 ("ENABLED=no", True), ("LOGLEVEL=low\nENABLED=no", True), ("ENABLED=no\nLOGLEVEL=low", True),
+                 ("ENABLED=", True), ("ENABLED='Yes'", True), ("# ENABLED=no", False), (" ENABLED=no", None))
+        for conf, expected in cases:
+            with self.subTest(conf=conf):
+                result = self.status("ufw", "enabled\n", ufw_conf=conf, ufw_default=stock)
+                if expected is None:  # leading blank not understood: nothing is told
+                    self.assertEqual((result["bootState"], result["bootConfFixable"]), ("unknown", False))
+                else:
+                    self.assertEqual((result["bootConfOff"], result["bootConfFixable"]), (True, expected))
+                    self.assertIs(fw.ufw_enable_repairs_conf(conf), expected)
+
+    def test_only_the_names_ufw_defines_are_read_from_its_files(self):
+        # The shell treats many other names as special (EXECIGNORE and FUNCNEST make ufw-init
+        # fail whatever the file says), so anything outside the closed list leaves the state untold.
+        for name in ("EXECIGNORE", "FUNCNEST", "GLOBIGNORE", "BASH_ENV", "LD_PRELOAD", "UID", "PATH", "IFS",
+                     "DATA_DIR", "HOME", "enabled", "Enabled", "FOO", "ENABLED2", "IPT_MODULES_OTHER"):
+            with self.subTest(name=name):
+                self.assert_ufw_state("ENABLED=yes\n", STOCK_UFW_DEFAULT + name + "=1\n", None)
+                self.assert_ufw_state("ENABLED=yes\n" + name + "=1\n", STOCK_UFW_DEFAULT, None)
+                self.assertIsNone(fw.ufw_files_enabled("ENABLED=yes\n", name + "=1\n" + STOCK_UFW_DEFAULT))
+        for name in sorted(fw.UFW_FILE_NAMES):
+            with self.subTest(name=name):
+                self.assert_ufw_state("ENABLED=yes\n", STOCK_UFW_DEFAULT + name + "=x\n", True)
+                self.assertIs(fw.ufw_files_enabled(name + "=x\nENABLED=yes\n", STOCK_UFW_DEFAULT), True)
+        # Every name of the stock files is in the list.
+        self.assertTrue({"ENABLED", "LOGLEVEL", "IPV6", "IPT_MODULES_EXTRA"} <= fw.UFW_FILE_NAMES)
+
+    def test_ufw_strips_both_kinds_of_quote_around_the_value_it_reads(self):
+        # ufw takes the value of a line NAME=value or NAME="value" and strips " and ' from its
+        # ends: ENABLED=yes' and ENABLED="yes' are yes for ufw, though not for the strict reading.
+        stock = STOCK_UFW_DEFAULT
+        cases = (("ENABLED=yes'\n", stock, True), ("ENABLED=\"yes'\n", stock, True),
+                 ("ENABLED=yes\"\n", stock, True), ("ENABLED=no'\n", stock, False),
+                 ("ENABLED=\"no'\n", stock, False), ("ENABLED=Yes'\n", stock, True),
+                 ("ENABLED=no\n", stock + "ENABLED=yes'\n", False), ("ENABLED=yes'\n", stock + "ENABLED=no\n", True),
+                 ("ENABLED=yes'\nENABLED=no'\n", stock, False))
+        for conf, default, active in cases:
+            with self.subTest(conf=conf, default=default):
+                self.assert_ufw_state(conf, default, None, active=active)
+                self.assertIs(fw.ufw_enable_rewrites(conf, default), not active)
+        self.assertEqual(self.select_backend("ENABLED=yes'\n", stock), "ufw")
+        self.assertEqual(self.select_backend("ENABLED=\"yes'\n", stock), "ufw")
+        self.assertEqual(self.select_backend("ENABLED=no'\n", stock), "firewalld")
+
+    def test_ufw_ends_a_line_at_a_lone_cr_and_at_nothing_else_beyond_lf_and_crlf(self):
+        # ufw opens the files as text with universal newlines: LF, CRLF and a lone CR end a line.
+        # Form feed, vertical tab, NEL and the Unicode separators do not.
+        stock = STOCK_UFW_DEFAULT
+        cases = (("ENABLED=no\rENABLED=yes\n", stock, True), ("ENABLED=yes\rENABLED=no\n", stock, False),
+                 ("ENABLED=no\r\nENABLED=yes\r\n", stock, True), ("ENABLED=yes\r\nENABLED=no\r\n", stock, False),
+                 ("LOGLEVEL=low\n", stock + "ENABLED=no\rENABLED=yes\n", True),
+                 ("ENABLED=no\n", stock + "ENABLED=yes\rLOGLEVEL=low\n", False),
+                 ("ENABLED=yes\n", stock + "ENABLED=no\r", True), ("ENABLED=yes\n", "ENABLED=no\rENABLED=yes\r", True),
+                 ("ENABLED=no\fENABLED=yes\n", stock, False), ("ENABLED=no\vENABLED=yes\n", stock, False),
+                 ("ENABLED=no\x85ENABLED=yes\n", stock, False), ("ENABLED=no\u2028ENABLED=yes\n", stock, False),
+                 ("ENABLED=no\x1cENABLED=yes\n", stock, False))
+        for conf, default, active in cases:
+            with self.subTest(conf=conf, default=default):
+                self.assert_ufw_state(conf, default, None, active=active)
+        self.assertEqual(self.select_backend("ENABLED=no\rENABLED=yes\n", stock), "ufw")
+        self.assertEqual(self.select_backend("ENABLED=yes\rENABLED=no\n", stock), "firewalld")
+        self.assertEqual(self.select_backend("ENABLED=no\fENABLED=yes\n", stock), "firewalld")
+
+    def select_backend(self, conf_text, default_text):
+        def run(argv, timeout=15):
+            return fw.CommandResult(3, "inactive\n")
+
+        with tempfile.TemporaryDirectory() as directory:
+            conf = Path(directory) / "ufw.conf"
+            default = Path(directory) / "ufw"
+            conf.write_bytes(conf_text.encode("utf-8"))
+            default.write_bytes(default_text.encode("utf-8"))
+            return fw.detect_backend({"firewall_cmd": "/usr/bin/x", "ufw": "/usr/sbin/ufw",
+                                      "systemctl": self.SYSTEMCTL}, runner=run,
+                                     ufw_conf_path=conf, ufw_default_path=default)
+
+    def test_an_enabled_ufw_selects_ufw_even_when_its_boot_state_is_untold(self):
+        self.assertEqual(self.select_backend("ENABLED=yes\n", STOCK_UFW_DEFAULT), "ufw")
+        self.assertEqual(self.select_backend("LOGLEVEL=low\n", "ENABLED=yes\n"), "ufw")
+        self.assertEqual(self.select_backend("ENABLED=yes\r\n", STOCK_UFW_DEFAULT), "ufw")
+        self.assertEqual(self.select_backend("ENABLED=yes\n", ""), "ufw")
+        self.assertEqual(self.select_backend("ENABLED=yes\n", 'IPT_MODULES="a" # x\n'), "ufw")
+        self.assertEqual(self.select_backend("ENABLED=no\n", 'IPT_MODULES="a" # x\n'), "firewalld")
+        self.assertEqual(self.select_backend("ENABLED=yes\nENABLED=no;\n", STOCK_UFW_DEFAULT), "firewalld")
+
+    def test_default_policies_are_not_reported_from_a_file_beyond_the_grammar(self):
+        for default in ('DEFAULT_INPUT_POLICY="DROP"\r\nDEFAULT_OUTPUT_POLICY=ACCEPT\r\n',
+                        'DEFAULT_INPUT_POLICY="DROP" # x\nDEFAULT_OUTPUT_POLICY=ACCEPT\n',
+                        'DEFAULT_INPUT_POLICY="DROP"\nDEFAULT_OUTPUT_POLICY=ACCEPT\nunset X\n'):
+            with self.subTest(default=default):
+                parsed = fw.parse_ufw_config_files("ENABLED=yes\n", default)
+                # Only the policies wait for a readable file; ufw.conf still says it is on.
+                self.assertEqual((parsed["active"], parsed["incoming"], parsed["outgoing"]), (True, "", ""))
+
+    def test_a_ufw_conf_beyond_plain_assignments_is_unknown(self):
+        cases = ("ENABLED=yes;\n", "export ENABLED=yes\n", "ENABLED=yes\nunset ENABLED\n",
+                 "ENABLED=yes\nENABLED=no;\n", 'X="\nENABLED=yes\n"\n', "if false; then\nENABLED=yes\nfi\n",
+                 "X=yes\nENABLED=$X\n", "ENABLED=yes\\\n", "ENABLED=yes\nENABLED = no; ENABLED=no\n",
+                 "ENABLED=yes\n. ./other\n", "ENABLED=yes ENABLED=no\n")
+        for conf in cases:
+            with self.subTest(conf=conf):
+                result = self.status("ufw", "enabled\n", ufw_conf=conf)
+                # Not told either way: neither "starts at boot" nor "lacks ENABLED=yes".
+                self.assertEqual((result["bootState"], result["bootConfOff"]), ("unknown", False))
+                # The rules cannot be told from the files; the live state is the one of the other test.
+                self.assertEqual((result["needsAuth"], result["rulesLoaded"]), (True, False))
+
+    def test_a_disabled_or_masked_ufw_unit_also_reports_the_missing_enabled_yes(self):
+        for answer in ("disabled\n", "masked\n", "not-found\n", "enabled\n"):
+            for conf, expected in (("ENABLED=no\n", True), ("", True), ("ENABLED=yes\n", False), (None, False)):
+                with self.subTest(answer=answer, conf=conf):
+                    self.assertIs(self.status("ufw", answer, ufw_conf=conf)["bootConfOff"], expected)
+        self.assertIs(self.status("firewalld", "disabled\n", ufw_conf="ENABLED=no\n")["bootConfOff"], False)
+
+    def test_an_empty_readable_ufw_conf_is_not_an_active_firewall(self):
+        def run(argv, timeout=15):
+            if argv[:2] == [self.SYSTEMCTL, "is-active"]:
+                return fw.CommandResult(0, "active\n")
+            return fw.CommandResult(1, "", "ERROR: You need to be root\n")
+
+        with tempfile.TemporaryDirectory() as directory:
+            conf = Path(directory) / "ufw.conf"
+            conf.write_text("", encoding="utf-8")
+            result = fw.read_status(binaries={"ufw": "/usr/sbin/ufw", "systemctl": self.SYSTEMCTL},
+                                    runner=run, ufw_conf_path=conf, ufw_default_path=os.devnull)
+        self.assertEqual((result["active"], result["rulesLoaded"], result["needsAuth"]), (False, True, False))
+
+    def active_unit_status(self, ufw_conf, ufw_default=STOCK_UFW_DEFAULT):
+        """read_status as a user without root: "ufw status" fails and ufw.service is active.
+
+        The unit stays active (RemainAfterExit) with ENABLED=no, so it says nothing about it."""
+        def run(argv, timeout=15):
+            if argv[:2] == [self.SYSTEMCTL, "is-active"]:
+                return fw.CommandResult(0, "active\n")
+            if argv[:2] == [self.SYSTEMCTL, "is-enabled"]:
+                return fw.CommandResult(0, "enabled\n")
+            return fw.CommandResult(1, "", "ERROR: You need to be root\n")
+
+        with tempfile.TemporaryDirectory() as directory:
+            conf = Path(directory) / "ufw.conf"
+            default = Path(directory) / "ufw"
+            for path, text in ((conf, ufw_conf), (default, ufw_default)):
+                if text is not None:
+                    path.write_bytes(text.encode("utf-8"))
+            return fw.read_status(binaries={"ufw": "/usr/sbin/ufw", "systemctl": self.SYSTEMCTL},
+                                  runner=run, ufw_conf_path=conf, ufw_default_path=default)
+
+    def test_an_active_unit_does_not_override_a_readable_ufw_conf(self):
+        # ufw reads these as off; only the strict reading of the boot state does not tell.
+        for conf, default in (("ENABLED=no \n", STOCK_UFW_DEFAULT), ("ENABLED=no # x\n", STOCK_UFW_DEFAULT),
+                              ("ENABLED=no\r\n", STOCK_UFW_DEFAULT), ("ENABLED=no\n", "unset X\n"),
+                              ("ENABLED=no\n", STOCK_UFW_DEFAULT + "ENABLED=no \n")):
+            with self.subTest(conf=conf, default=default):
+                result = self.active_unit_status(conf, default)
+                self.assertEqual((result["active"], result["bootState"]), (False, "unknown"))
+                self.assertTrue(result["needsAuth"])
+        # An unreadable ufw.conf says nothing: the unit is then the only evidence.
+        self.assertIs(self.active_unit_status(None)["active"], True)
+
+    def test_the_conf_disabled_notice_names_both_files_and_no_impossible_cause(self):
+        # An empty /etc/default/ufw also leaves no ENABLED=yes, and a CR never reads as "no":
+        # it leaves the state untold, so no notice of this kind can blame CRLF.
+        for language in ("en", "es"):
+            text = json.loads((ROOT / "i18n" / (language + ".json")).read_text(encoding="utf-8"))[
+                "firewall.boot_conf_disabled"]
+            with self.subTest(language=language):
+                for fragment in ("/etc/ufw/ufw.conf", "/etc/default/ufw", "sudoedit /etc/ufw/ufw.conf", "ENABLED=yes"):
+                    self.assertIn(fragment, text)
+                self.assertNotIn("CRLF", text)
+
+    def test_status_reports_whether_the_engine_starts_at_boot(self):
+        cases = (("enabled\n", 0, "enabled"), ("disabled\n", 1, "disabled"),
+                 ("enabled-runtime\n", 0, "disabled"), ("linked\n", 1, "disabled"),
+                 ("linked-runtime\n", 1, "disabled"), ("masked\n", 1, "masked"),
+                 ("not-found\n", 4, "unknown"), ("static\n", 0, "unknown"), ("", 1, "unknown"))
+        # A mask in /run keeps systemd from starting firewalld until the next boot. ufw is not
+        # activated through its unit, and that boot lifts the mask: nothing is told of it.
+        runtime = {"firewalld": "masked_runtime", "ufw": "unknown"}
+        for backend in ("firewalld", "ufw"):
+            for answer, code, expected in cases + (("masked-runtime\n", 1, runtime[backend]),):
+                with self.subTest(backend=backend, answer=answer):
+                    calls = []
+                    self.assertEqual(self.status(backend, answer, code, calls)["bootState"], expected)
+                    self.assertIn([self.SYSTEMCTL, "is-enabled", backend + ".service"], calls)
+
+    def test_without_systemctl_the_boot_state_is_unknown(self):
+        result = fw.read_status(binaries={"ufw": "/usr/bin/ufw"}, runner=self.runner("enabled"),
+                                ufw_conf_path=os.devnull, ufw_default_path=os.devnull)
+        self.assertEqual(result["bootState"], "unknown")
+
+    def test_without_an_engine_nothing_is_queried(self):
+        calls = []
+        result = fw.read_status(binaries={"systemctl": self.SYSTEMCTL}, exists=lambda path: False,
+                                runner=self.runner("enabled", calls=calls))
+        self.assertEqual(result["bootState"], "")
+        self.assertEqual(calls, [])
+
+    def test_activation_reports_the_boot_state_without_enabling_the_unit(self):
+        calls = []
+
+        def runner(argv, timeout=15):
+            calls.append(argv)
+            if argv[:2] == [self.SYSTEMCTL, "is-enabled"]:
+                return fw.CommandResult(1, "disabled\n")
+            if argv[-1] == "--state":
+                return fw.CommandResult(0, "running\n")
+            return fw.CommandResult(1, "", "unexpected")
+
+        result = fw.perform_action(
+            "set-enabled", ["on"], runner=runner, dbus_client=Mock(),
+            binaries={"firewall_cmd": "/usr/bin/firewall-cmd", "systemctl": self.SYSTEMCTL},
+        )
+        self.assertEqual((result["ok"], result["messageKey"], result["bootState"]),
+                         (True, "firewall.enabled_saved", "disabled"))
+        self.assertFalse([argv for argv in calls if "enable" in argv])
+
+    def test_each_ufw_file_is_read_once_per_query(self):
+        # One read of each: a change between two reads must not mix two versions of the files.
+        def run(argv, timeout=15):
+            if argv[:2] == [self.SYSTEMCTL, "is-enabled"]:
+                return fw.CommandResult(0, "enabled\n")
+            return fw.CommandResult(3, "inactive\n")
+
+        for binaries in ({"firewall_cmd": "/usr/bin/x", "ufw": "/usr/sbin/ufw"}, {"ufw": "/usr/sbin/ufw"}):
+            with self.subTest(binaries=sorted(binaries)), tempfile.TemporaryDirectory() as directory:
+                conf = Path(directory) / "ufw.conf"
+                default = Path(directory) / "ufw"
+                conf.write_text("ENABLED=yes\n", encoding="utf-8")
+                default.write_text(STOCK_UFW_DEFAULT, encoding="utf-8")
+                reads = []
+                real_read = fw._read_text_file
+
+                def counting(path, *args, **kwargs):
+                    reads.append(Path(path))
+                    return real_read(path, *args, **kwargs)
+
+                with patch.object(fw, "_read_text_file", counting):
+                    result = fw.read_status(binaries={**binaries, "systemctl": self.SYSTEMCTL}, runner=run,
+                                            ufw_conf_path=conf, ufw_default_path=default)
+                self.assertEqual(result["backend"], "ufw")
+                self.assertEqual(sorted(reads), sorted([conf, default]))
+
+    def terminal_lines(self, answer):
+        """What the terminal activation prints, in Spanish, for a backend answer."""
+        spec = importlib.util.spec_from_file_location("firewall_cli", ROOT / "shell/core/firewall_cli.py")
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        with patch.object(cli.sys.stdin, "isatty", return_value=True), \
+                patch.object(cli.os, "geteuid", return_value=1000), \
+                patch.object(cli, "detect_binaries", return_value={}), \
+                patch.object(cli, "main", return_value=answer), \
+                patch("builtins.print") as printed:
+            self.assertEqual(cli.terminal_main(["es", "set-enabled", "on"]), 0)
+        return [call.args[0] for call in printed.call_args_list]
+
+    def test_terminal_activation_prints_both_ufw_problems(self):
+        lines = self.terminal_lines({"ok": True, "messageKey": "firewall.enabled_saved", "backend": "ufw",
+                                     "bootState": "disabled", "bootConfOff": True})
+        self.assertEqual(len(lines), 3)
+        self.assertIn("sudo systemctl enable ufw", lines[1])
+        self.assertIn("ENABLED=yes", lines[2])
+        self.assertIn("sudoedit /etc/ufw/ufw.conf", lines[2])
+
+    def test_terminal_does_not_call_an_active_masked_firewalld_impossible_to_activate(self):
+        lines = self.terminal_lines({"ok": True, "messageKey": "firewall.enabled_saved", "backend": "firewalld",
+                                     "bootState": "masked", "active": True})
+        self.assertEqual(len(lines), 2)
+        self.assertIn("systemctl unmask firewalld", lines[1])
+        self.assertNotIn("no se puede activar", lines[1])
+
+    def test_terminal_says_a_runtime_masked_firewalld_cannot_be_activated(self):
+        lines = self.terminal_lines({"ok": True, "messageKey": "firewall.enabled_saved", "backend": "firewalld",
+                                     "bootState": "masked_runtime", "active": False})
+        self.assertEqual(len(lines), 2)
+        self.assertIn("no se puede activar", lines[1])
+        self.assertIn("systemctl unmask --runtime firewalld", lines[1])
+        self.assertNotIn("{unit}", lines[1])
+        # Already running, nothing is left to activate: the boot cannot be told.
+        running = self.terminal_lines({"ok": True, "messageKey": "firewall.enabled_saved", "backend": "firewalld",
+                                       "bootState": "masked_runtime", "active": True})
+        self.assertNotIn("no se puede activar", running[1])
+
+    def test_the_masked_notices_say_it_will_not_start_and_only_firewalld_cannot_be_activated(self):
+        for language in ("en", "es"):
+            catalog = json.loads((ROOT / "i18n" / (language + ".json")).read_text(encoding="utf-8"))
+            with self.subTest(language=language):
+                for key in ("firewall.boot_masked", "firewall.boot_masked_firewalld"):
+                    # A masked unit never starts: neither "may" nor "puede" is true of it.
+                    self.assertNotRegex(catalog[key], r"\bmay\b|puede quedar")
+                    self.assertIn("{unit}", catalog[key])
+                self.assertRegex(catalog["firewall.boot_masked"], r"will not start|no se iniciará")
+                self.assertRegex(catalog["firewall.boot_masked_firewalld"], r"cannot be activated|no se puede activar")
+                self.assertNotRegex(catalog["firewall.boot_masked"], r"cannot be activated|no se puede activar")
+                runtime = catalog["firewall.boot_masked_runtime_firewalld"]
+                self.assertIn("unmask --runtime {unit}", runtime)
+                self.assertRegex(runtime, r"cannot be activated now|no se puede activar ahora")
+
+    def test_terminal_activation_prints_the_boot_warning(self):
+        for state, unit in (("disabled", "firewalld"), ("masked", "ufw"), ("masked", "firewalld"),
+                            ("conf_disabled", "ufw"), ("unknown", "firewalld"), ("enabled", "firewalld")):
+            with self.subTest(state=state, unit=unit):
+                answer = {"ok": True, "messageKey": "firewall.enabled_saved",
+                          "bootState": state, "backend": unit}
+                lines = self.terminal_lines(answer)
+                if state == "enabled":
+                    self.assertEqual(len(lines), 1)
+                    continue
+                self.assertEqual(len(lines), 2)
+                self.assertIn("reiniciar", lines[1])
+                self.assertNotIn("{unit}", lines[1])
+                if state in {"disabled", "masked"}:
+                    self.assertIn("systemctl enable " + unit, lines[1])
+                if state == "conf_disabled":
+                    # ufw may believe it is enabled and leave the file alone: ask for an edit.
+                    self.assertIn("sudoedit /etc/ufw/ufw.conf", lines[1])
+                    self.assertNotIn("ufw enable", lines[1])
+                    self.assertIn("ENABLED=yes", lines[1])
+                    self.assertNotIn("systemctl", lines[1])
+                # A masked firewalld cannot be started; ufw --force enable does not go through its unit.
+                self.assertEqual("no se puede activar" in lines[1], (state, unit) == ("masked", "firewalld"))
+
+
 class FirewallWorkflowTests(unittest.TestCase):
     def test_authorized_firewalld_lists_active_and_default_zone_rules(self):
         cmd = "/usr/bin/firewall-cmd"
@@ -1264,7 +1808,8 @@ class FirewallWorkflowTests(unittest.TestCase):
                 return fw.CommandResult(0, UFW_VERBOSE_SAMPLE)
             return fw.CommandResult(1, "", "unexpected")
 
-        status = fw.read_status(binaries={"ufw": "/usr/bin/ufw"}, runner=runner)
+        status = fw.read_status(binaries={"ufw": "/usr/bin/ufw"}, runner=runner,
+                                ufw_conf_path=os.devnull, ufw_default_path=os.devnull)
         policies = {rule["direction"]: rule for rule in status["rules"] if rule["kind"] == "policy"}
         self.assertEqual({direction: rule["action"] for direction, rule in policies.items()},
                          {"in": "deny", "out": "allow", "fwd": "disabled"})
@@ -1369,14 +1914,14 @@ class FirewallWorkflowTests(unittest.TestCase):
             self.assertEqual(rejected["messageKey"], "firewall.port_invalid")
             self.assertFalse(any(c[0] == "/usr/bin/pkexec" for c in calls[before:]))
 
-    def _ufw_set_enabled_on(self, conf_text):
-        """Run ufw set-enabled on; the readback reads ufw.conf with conf_text."""
+    def _ufw_set_enabled_on(self, conf_text, default_text='DEFAULT_INPUT_POLICY="DROP"\n'):
+        """Run ufw set-enabled on; the readback reads ufw.conf and /etc/default/ufw with these texts."""
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             ufw_conf = base / "ufw.conf"
             ufw_default = base / "ufw"
             ufw_conf.write_text(conf_text, encoding="utf-8")
-            ufw_default.write_text('DEFAULT_INPUT_POLICY="DROP"\n', encoding="utf-8")
+            ufw_default.write_text(default_text, encoding="utf-8")
             bins = {
                 "firewall_cmd": "", "ufw": "/usr/bin/ufw", "pkexec": "/usr/bin/pkexec",
                 "systemctl": "/usr/bin/systemctl", "systemd_run": "", "foot": "/usr/bin/foot",
@@ -1401,6 +1946,18 @@ class FirewallWorkflowTests(unittest.TestCase):
         self.assertTrue(result["active"])
         self.assertTrue(result["ok"])
         self.assertEqual(result["messageKey"], "firewall.enabled_saved")
+
+    def test_ufw_set_enabled_on_succeeds_when_boot_files_are_beyond_the_strict_reading(self):
+        # Whether ufw starts at boot is untold here; that it is on now is not.
+        for default in ('IPT_MODULES="a" # x\n', "", 'DEFAULT_INPUT_POLICY="DROP"\r\n', "unset X\n"):
+            with self.subTest(default=default):
+                result = self._ufw_set_enabled_on("ENABLED=yes\n", default)
+                self.assertEqual((result["ok"], result["active"], result["messageKey"]),
+                                 (True, True, "firewall.enabled_saved"))
+        # Nothing is told on now when ufw.conf does not say it either.
+        result = self._ufw_set_enabled_on("ENABLED=no\n", 'IPT_MODULES="a" # x\n')
+        self.assertEqual((result["ok"], result["active"], result["messageKey"]),
+                         (False, False, "firewall.change_uncertain"))
 
     def test_ufw_set_enabled_on_is_uncertain_when_state_unchanged(self):
         result = self._ufw_set_enabled_on("ENABLED=no\n")
@@ -1503,8 +2060,14 @@ class FirewallWorkflowTests(unittest.TestCase):
         res = fw.perform_action("save-permanent", [], binaries=bins, runner=no_agent_runner)
         self.assertFalse(res["ok"])
         self.assertEqual(res["messageKey"], "firewall.polkit_agent_missing")
-        privileged_calls = [c for c in calls if c[0] == "/usr/bin/systemd-run"]
+        # Selected by pkexec, not by the wrapper, so an unwrapped privileged command is caught too.
+        privileged_calls = [c for c in calls if "/usr/bin/pkexec" in c]
         self.assertEqual(len(privileged_calls), 1)
+        # The boot query only reads: no systemd-run, no pkexec.
+        self.assertEqual(
+            [c for c in calls if "is-enabled" in c],
+            [["/usr/bin/systemctl", "is-enabled", "firewalld.service"]],
+        )
         self.assertEqual(
             privileged_calls[0][:6],
             ["/usr/bin/systemd-run", "--user", "--pipe", "--quiet", "--collect", "--wait"],
@@ -1531,9 +2094,15 @@ class FirewallWorkflowTests(unittest.TestCase):
             status_calls.append(argv)
             return fw.CommandResult(127, "", "Error opening current controlling terminal for the process: No such device\n")
 
-        status = fw.read_status(privileged=True, binaries=ufw_bins, runner=ufw_no_agent)
+        status = fw.read_status(privileged=True, binaries=ufw_bins, runner=ufw_no_agent,
+                                ufw_conf_path=os.devnull, ufw_default_path=os.devnull)
         self.assertFalse(status["ok"])
         self.assertEqual(status["messageKey"], "firewall.polkit_agent_missing")
+        boot_query = ["/usr/bin/systemctl", "is-enabled", "ufw.service"]
+        self.assertEqual(status_calls.count(boot_query), 1)
+        # Everything besides the unprivileged boot query is the single wrapped command.
+        status_calls = [argv for argv in status_calls if argv != boot_query]
+        self.assertEqual(len(status_calls), 1)
         self.assertEqual(
             status_calls[0][:6],
             ["/usr/bin/systemd-run", "--user", "--pipe", "--quiet", "--collect", "--wait"],
