@@ -19,6 +19,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   permite o la comprobación falla. La lista de acciones es fija: la respuesta
   solo muestra u oculta esas dos, sin recrear el menú abierto ni perder la
   selección del teclado.
+- **Una salida muy grande de `sealert` ya no hace perder todos los avisos de SELinux (#300).**
+  Si `sealert -l '*'` imprimía más de 1 MiB, la lectura se descartaba entera y la pantalla de
+  avisos daba error. Ahora se conservan los avisos que llegaron completos, se descarta solo el
+  que quedó cortado en el límite y se marca `truncated` con el aviso «Hay más avisos de los que
+  se muestran». Si ni siquiera hay un aviso completo en el primer MiB, sigue dando
+  `selinux.output_too_large`.
 - **Los cambios de anclados, recientes y «Más» se guardan en el orden en que se hacen
   (#304).** Un cambio pedido justo al terminar de guardarse otro podía adelantarse al que ya
   esperaba: por ejemplo, al abrir y cerrar «Más» seguido, podía quedar abierto.
