@@ -23,6 +23,26 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   un botón de monitor tienen el teclado y la lectura los recrea o los oculta (por ejemplo, al desconectar
   una pantalla), el foco vuelve al mismo control o, si ya no existe, a la primera fila de ajustes, en vez de
   salirse del panel.
+- **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
+  pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
+  modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del
+  usuario podía ejecutarse en su lugar. Ahora solo se usan `/usr/bin/ss`, `/usr/sbin/ss` y
+  `/usr/bin/journalctl`, como el resto de herramientas del cortafuegos y como exige
+  `docs/DISENO-SELINUX-FIREWALL.md`; si ninguna existe, la pestaña indica que la herramienta
+  falta. Nuevas pruebas comprueban las rutas fijas y que un programa del mismo nombre en
+  `PATH` no las sustituye, y se retira la excepción de `shutil.which` de las reglas del
+  proyecto. El instalador declara además el paquete que provee `ss` (`iproute` en Fedora,
+  `iproute2` en Arch), con una prueba que fija ambos nombres.
+- **Las pestañas de red se declaran como el resto de grupos de opciones
+  (#370).** Las pestañas Wi-Fi, Punto de acceso y Cableada fijaban a mano
+  `Accessible.checkable` y `Accessible.checked` sin usar `checkable`, `checked`
+  ni `groupChoice` de `IconButton`, así que la pestaña actual no seguía las
+  reglas del grupo de opciones. Ahora
+  declaran `checkable: true`, `checked: highlighted` y `groupChoice: true`,
+  igual que las del cortafuegos y SELinux. La prueba estática de grupos cubre
+  esas pestañas, y otra impide que cualquier `IconButton` vuelva a fijar
+  `Accessible.checkable` o `Accessible.checked` por su cuenta (el resto de
+  usos de esas propiedades son controles que no son `IconButton`).
 - **Pruebas: el CLI falso de las pantallas ya no deja `state.json` a medias al morir con el panel (#368).**
   `test_layout_changes_are_saved_only_after_confirming` (caso «closed while saving») volvió a fallar con
   `[] != [['save']]` tras #361. La causa no era el panel, que relanzaba el guardado: el CLI falso

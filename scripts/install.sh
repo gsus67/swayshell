@@ -306,7 +306,7 @@ detect_package_manager() {
             [findmnt]=util-linux [lsblk]=util-linux [mount]=util-linux
             [udisksctl]=udisks2 [xdg-open]=xdg-utils
             [qrencode]=qrencode [wl-copy]=wl-clipboard [lspci]=pciutils [fwupdmgr]=fwupd
-            [firewall-cmd]=firewalld [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl
+            [firewall-cmd]=firewalld [ss]=iproute [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl
             [systemd-run]=systemd [pkexec]=polkit [udevadm]=systemd-udev [nmcli]=NetworkManager [curl]=curl [ping]=iputils
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [pactl]=pulseaudio-utils [swaylock]=swaylock
             [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
@@ -351,7 +351,7 @@ detect_package_manager() {
             [findmnt]=util-linux [lsblk]=util-linux [mount]=util-linux
             [udisksctl]=udisks2 [xdg-open]=xdg-utils
             [qrencode]=qrencode [wl-copy]=wl-clipboard [lspci]=pciutils [fwupdmgr]=fwupd
-            [firewall-cmd]=firewalld [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl
+            [firewall-cmd]=firewalld [ss]=iproute2 [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl
             [systemd-run]=systemd [pkexec]=polkit [udevadm]=systemd [nmcli]=networkmanager [curl]=curl [ping]=iputils
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [pactl]=libpulse [swaylock]=swaylock
             [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
@@ -513,7 +513,12 @@ collect_optionals() {
     collect_optional hotspot qrencode wl-copy:wl-clipboard
     collect_optional network nmcli:NetworkManager curl ping:iputils
     collect_optional wireguard wg:WireGuard
-    collect_optional firewall firewall-cmd:firewalld
+    # ss comes from iproute2 in Arch and from iproute in Fedora.
+    if has_command dnf; then
+        collect_optional firewall firewall-cmd:firewalld ss:iproute
+    else
+        collect_optional firewall firewall-cmd:firewalld ss:iproute2
+    fi
     collect_optional drivers lspci:pciutils
     collect_optional firmware fwupdmgr:fwupd
     collect_optional power powerprofilesctl:power-profiles-daemon
