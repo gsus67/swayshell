@@ -217,9 +217,16 @@ Aplica el cambio con `swayshellctl apply`. `swayshellctl lock` usa swaylock
 con `pgrep`, `systemd-run` y el entorno de sesión (`WAYLAND_DISPLAY` y
 `SWAYSOCK`). Si falta alguno de esos requisitos, intenta el bloqueo nativo
 si está disponible. Con `"quickshell"`, intenta primero el nativo y recurre a
-swaylock si no confirma el bloqueo. El nativo requiere una instancia de
-Quickshell con `WlSessionLock` y, para autenticar, `systemd-run` y `unix_chkpwd`
-(cuentas locales `pam_unix`). Consulta [Energía](STARTMENU.md#energía).
+swaylock si el shell no llega a pedir el bloqueo. El nativo requiere una instancia
+de Quickshell con `WlSessionLock` y, para autenticar, `systemd-run` y `unix_chkpwd`
+(cuentas locales `pam_unix`); si faltan, intenta swaylock y, cuando este falla o no
+termina en 3 segundos, bloquea igualmente sin poder verificar la contraseña. Solo
+queda sin bloquear si Sway rechaza además ese bloqueo y swaylock vuelve a fallar.
+Cuando `swayshellctl lock` pide el bloqueo al shell, solo espera su confirmación
+unos 0,6 segundos (más lo que tarden las consultas), pero el primer bloqueo del
+shell puede tardar 5 (2 de comprobación y 3 de respaldo). Si entretanto swaylock
+tampoco puede actuar, la orden devuelve un error aunque el shell bloquee la sesión
+después. Consulta [Energía](STARTMENU.md#energía).
 
 El instalador no activa ni inicia servicios del sistema (NetworkManager,
 firewalld, fwupd, power-profiles-daemon): solo instala los paquetes. Si un
@@ -237,9 +244,12 @@ ejecutarlo y usa los repositorios verificados del sistema. Para registrar
 las aplicaciones predeterminadas usa el idioma configurado en swayshell,
 luego `LANG` y, si ese idioma no está disponible, español.
 
-**mise** es una dependencia. Si falta, la instalación se ofrece en una
-terminal flotante durante la instalación en Sway o al iniciar swayshell por
-primera vez. La terminal muestra los comandos y espera confirmación.
+**mise** es una dependencia. Si falta, el instalador interactivo de terminal la
+ofrece en una terminal flotante cuando hay una sesión de Sway. En los demás
+casos (fuera de Sway, con `--yes` o desde la ventana del instalador) solo avisa:
+instálala desde **Instalar → Desarrollo → mise**. La terminal muestra los
+comandos y espera confirmación. swayshell no la busca ni la propone al
+arrancar.
 
 Las entradas de **Instalar** ofrecen las dependencias que falten. Si hace
 falta preparar Flatpak o Flathub, pulsa **Actualizar** en su ventana para ver
