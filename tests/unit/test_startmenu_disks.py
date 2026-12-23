@@ -1748,20 +1748,6 @@ class HiddenRootTests(unittest.TestCase):
         self.assertEqual(ownership.hidden_root_uids(self.directory / "ausente", self.directory / "ausente"),
                          frozenset())
 
-    def test_btop_owned_by_hidden_root_is_offered_only_to_the_menu(self):
-        helper = runpy.run_path(str(MODULE / "maintenance.py"))
-        real_stat, hidden = os.stat, self.uid + 1
-
-        def shown(path, *args, **kwargs):
-            return SimpleNamespace(st_mode=real_stat(path, *args, **kwargs).st_mode, st_uid=hidden)
-
-        # Un ejecutable real del sistema, con su dueño tal como se ve desde dentro del servicio.
-        tool = os.path.realpath("/usr/bin/true")
-        with patch.object(ownership, "hidden_root_uids", return_value=frozenset({hidden})), \
-                patch.object(os, "stat", side_effect=shown):
-            self.assertIsNone(helper["trusted_btop"](tool))
-            self.assertEqual(helper["trusted_btop"](tool, display=True), tool)
-
 
 # En un proceso aparte: un espacio de usuarios como el del servicio, donde root se ve como 65534.
 USER_NAMESPACE_SCRIPT = """
@@ -1794,7 +1780,6 @@ for action in ("open", "unmount"):
     assert disk_actions.act(action, "sda1", runner=lambda *a, **k: done, listing=lambda: [row]) == ""
 helper = runpy.run_path(str(Path(sys.argv[1]) / "maintenance.py"))
 assert helper["trusted_btop"]("/usr/bin/true") is None
-assert helper["trusted_btop"]("/usr/bin/true", display=True)
 """
 
 

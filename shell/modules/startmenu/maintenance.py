@@ -35,7 +35,7 @@ import exe_handler
 import exe_thumbnail
 import windows_vm
 from webicons import CACHE_EXTENSIONS, bundled_icons, favicon, resolve_icons
-from swayshell import distro, ownership, shell_update, vpn
+from swayshell import distro, shell_update, vpn
 from swayshell.config import atomic_json, configured_language, identifier, load_json, xdg_dir
 from swayshell.i18n import confirm, current_language, t, using_language
 from swayshell.manifest import MODULE_SOURCE_FILE, discover, plain_text
@@ -641,7 +641,7 @@ def capabilities(*, include_removals=False):
         "foot": foot,
         "terminal": foot and available(SUDO),
         "ssh": ssh,
-        "btop": bool(task_manager_binary(display=True)),
+        "btop": bool(task_manager_binary()),
         "fastfetch": available(FASTFETCH),
         "shell_update": shell_update.available(installed_checkout()),
         "fzf": available(FZF),
@@ -2106,14 +2106,13 @@ def execute_catalog(action, app=""):
                            warning="startmenu.aur_warning" if category == "aur" else "")
 
 
-def trusted_btop(path, *, display=False):
-    """display: solo para el menú; dentro del servicio root se ve con otro UID (swayshell.ownership)."""
+def trusted_btop(path):
     if not path or not os.path.isabs(path):
         return None
     try:
         resolved = os.path.realpath(path, strict=True)
         info = os.stat(resolved)
-        trusted_uids = (0, os.getuid(), *(ownership.hidden_root_uids() if display else ()))
+        trusted_uids = (0, os.getuid())
         if (not stat.S_ISREG(info.st_mode) or info.st_uid not in trusted_uids
                 or info.st_mode & 0o022 or not os.access(resolved, os.X_OK)):
             return None
@@ -2126,8 +2125,8 @@ def trusted_btop(path, *, display=False):
     return resolved
 
 
-def task_manager_binary(*, display=False):
-    return trusted_btop(BTOP, display=display) or trusted_btop(shutil.which("btop"), display=display)
+def task_manager_binary():
+    return trusted_btop(BTOP) or trusted_btop(shutil.which("btop"))
 
 
 def execute_task_manager(value=""):

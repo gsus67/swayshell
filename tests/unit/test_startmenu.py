@@ -1439,17 +1439,23 @@ ShellRoot {
                 root.require(reasons() === Array(4).fill("startmenu.disks_mnt_link").join(","),
                     "A disk behind a rejected /mnt link must name the link: " + reasons());
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {disks: [{
-                    name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "/var/mnt/DATA",
+                    name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "",
                     status: "startmenu.disks_mnt_absent", status_args: {name: "/var/mnt"},
-                    enabled: false, actionable: false, system: false, mnt_link: true
+                    enabled: false, actionable: false, system: false, mnt_link: false,
+                    boot_link: true, mnt_missing: true
                 }]});
+                // Estado real de entries(): sin montar y sin mnt_link; solo montar al iniciar y reparar nombran la carpeta.
+                const absentText = I18n.t("startmenu.disks_mnt_absent", {name: "/var/mnt"});
                 const absentRow = panel.diskRows[0].description;
                 const absentReasons = actions()
                     .map(entry => panel.reasonText(Object.assign({page: diskId}, entry)));
-                root.require(absentRow.includes("/var/mnt") && !absentRow.includes("{")
-                    && absentReasons.length === 4
-                    && absentReasons.every(text => text.includes("/var/mnt") && !text.includes("{")),
-                    "The missing /mnt folder must be named in the menu row and in every reason: "
+                root.require(absentText.includes("/var/mnt") && !absentText.includes("{")
+                    && absentText !== I18n.t("startmenu.disks_mnt_link")
+                    && absentRow === absentText && absentReasons.length === 4
+                    && absentReasons[2] === absentText && absentReasons[3] === absentText
+                    && absentReasons[0] === ""
+                    && absentReasons[1] === I18n.t("startmenu.disks_not_mounted"),
+                    "The missing /mnt folder must be named in the menu row and in the boot and repair reasons: "
                     + absentRow + " | " + absentReasons.join(" | "));
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {disks: [{
                     name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "/var/mnt/DATA",

@@ -29,7 +29,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   lo montado en rutas del sistema sigue siendo «Partición del sistema». Desde dentro del
   servicio aislado, los archivos de `root` (y los de cualquier usuario sin correspondencia) se ven
   con el UID de desbordamiento: se admite solo
-  para mostrar el menú (incluida la disponibilidad de `btop`) y para abrir y desmontar; lo que
+  para mostrar el menú y para abrir y desmontar; lo que
   escribe como `root` sigue exigiendo que el dueño sea `root`. Si `/mnt` es el enlace admitido
   pero falta la carpeta `/var/mnt`, tanto el menú como «montar al iniciar» lo dicen, con el
   comando para crearla, en vez de culpar al enlace. Con ese enlace, «montar al iniciar» escribe
