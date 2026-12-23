@@ -1626,7 +1626,7 @@ class FirewallParsingTests(unittest.TestCase):
                 self.assertFalse(rules[1]["removable"])
 
     def test_a_literal_digest_comment_never_shares_the_id_of_a_hidden_one(self):
-        digest = fw._comment_id_part("\u200b")
+        digest = fw._id_part("\u200b")
         self.assertTrue(digest.startswith("~"))
         status = fw.parse_ufw_status(
             "Status: active\n\nTo                         Action      From\n"
@@ -1636,6 +1636,45 @@ class FirewallParsingTests(unittest.TestCase):
         ids = [r["id"] for r in status["rules"]]
         self.assertEqual(len(ids), 2)
         self.assertEqual(len(set(ids)), 2)
+
+    def test_ids_do_not_collide_when_target_and_source_join_with_a_colon(self):
+        # "2001:db8::1" + "2" and "2001:db8::1:2" + "" would both read "2001:db8::1:2" once joined with ":".
+        status = fw.parse_ufw_status(
+            "Status: active\n\nTo                         Action      From\n"
+            "--                         ------      ----\n"
+            "2001:db8::1                ALLOW IN    2\n"
+            "2001:db8::1:2              ALLOW IN    Anywhere\n")
+        ids = [r["id"] for r in status["rules"]]
+        self.assertEqual(len(ids), 2)
+        self.assertEqual(len(set(ids)), 2)
+
+    def test_a_port_range_target_is_digested_in_the_id_and_does_not_collide(self):
+        # A range ("1000:2000/tcp") holds a ":" too, so it is digested like an IPv6 address. Before, the range
+        # rule joined to "ufw:allow:in:1000:2000/tcp:Anywhere", the very id of the rule "1000" from "2000/tcp"
+        # with the comment "Anywhere" (target ":" source ":" comment); now they are two distinct ids.
+        status = fw.parse_ufw_status(
+            "Status: active\n\nTo                         Action      From\n"
+            "--                         ------      ----\n"
+            "1000:2000/tcp              ALLOW IN    Anywhere\n"
+            "1000                       ALLOW IN    2000/tcp                   # Anywhere\n"
+            "22/tcp                     ALLOW IN    Anywhere\n")
+        ids = {r["target"]: r["id"] for r in status["rules"]}
+        self.assertEqual(len(status["rules"]), 3)
+        self.assertEqual(len(set(ids.values())), 3)
+        self.assertTrue(ids["1000:2000/tcp"].startswith("ufw:allow:in:~"))
+        self.assertEqual(ids["22/tcp"], "ufw:allow:in:22/tcp:Anywhere")
+
+    def test_ids_carry_no_invisible_characters_from_target_or_source(self):
+        status = fw.parse_ufw_status(
+            "Status: active\n\nTo                         Action      From\n"
+            "--                         ------      ----\n"
+            "22/tcp                     ALLOW IN    \u200b10.0.0.1\n"
+            "22/tcp                     ALLOW IN    10.0.0.1\n"
+            "\u202e22/tcp                 ALLOW IN    Anywhere\n")
+        ids = [r["id"] for r in status["rules"]]
+        self.assertEqual(len(set(ids)), len(ids))
+        for rule_id in ids:
+            self.assertEqual(rule_id, fw.sanitize_text(rule_id, None))
 
     def test_an_unterminated_escape_string_marks_the_field_as_cut(self):
         status = fw.parse_ufw_status(UFW_VERBOSE_SAMPLE + (
@@ -2697,7 +2736,7 @@ class FirewallWorkflowTests(unittest.TestCase):
         self.assertNotIn("WlrKeyboardFocus.Exclusive", window_qml)
 
         service_qml = (ROOT / "shell/core/FirewallService.qml").read_text(encoding="utf-8")
-        self.assertIn('args.includes("--permanent") ? 320000 : privileged ? 239000 : 30000', service_qml)
+        self.assertIn('args.includes("--permanent") ? 477000 : privileged ? 356000 : 30000', service_qml)
         # The old 15000 deadline is gone. It is matched as a whole number so that a longer value which
         # merely ends in those digits (for example 315000) would not count as the old one.
         self.assertIsNone(re.search(r"(?<!\d)15000(?!\d)", service_qml))
