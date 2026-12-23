@@ -26,8 +26,9 @@ system can change between the last look and the moment the privileged command wa
 The window is narrowed, not closed: the mode is read first and the walk of the path and the read of
 the mounts come last, right before the command is launched (and again before the relabel step of a
 rule that was just applied or removed); a test fixes that order. What remains is the time the Polkit
-prompt and the start of the privileged command take to launch `restorecon`, in which someone who can write in a parent folder
-could replace a component of the path with a link or mount something below the folder.
+prompt and the start of the privileged command take to launch `restorecon`, in which someone who
+can write in a parent folder could replace a component of the path with a link or mount something
+below the folder.
 `restorecon` has no option that refuses links in the path it is given, and it applies the label
 the policy gives to the real file it reaches, never one chosen by the user, so the worst case is
 that files outside the folder asked for get their default labels back. `restorecon -x` (do not

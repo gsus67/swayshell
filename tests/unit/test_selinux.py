@@ -2477,10 +2477,11 @@ class ContextBackendTests(unittest.TestCase):
         # (pkexec) is left: the mode is read first, the walk of the path and the read of the mounts
         # come after it, and nothing else runs in between (the read of the files of rules of a rule
         # that is added is instrumented too, and is the only other event). A rule + relabel looks
-        # again before its second step, which has its own walk after its own read of the mode. The removal of a rule
-        # and the fix of an alert that adds one go through the same two steps. The number of
-        # privileged steps is fixed per case (a relabel has one, the others two), so a step that
-        # lost its own look would show up as a different count or as a step without its read.
+        # again before its second step, which has its own walk after its own read of the mode. The
+        # removal of a rule and the fix of an alert that adds one go through the same two steps. The
+        # number of privileged steps is fixed per case (a relabel has one, the others two), so a
+        # step that lost its own look would show up as a different count or as a step without its
+        # read.
         def alert_fix(*args, **options):
             return se.apply_alert_fix("false", FCONTEXT_FIX, *args, **options)
 
