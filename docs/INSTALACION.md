@@ -228,7 +228,10 @@ unos 3 segundos (el plazo de la comprobación de herramientas del primer bloqueo
 agotan sus plazos, ese primer bloqueo puede tardar 5 segundos (2 de comprobación y
 3 de respaldo). Si entretanto swaylock
 tampoco puede actuar, la orden devuelve un error aunque el shell bloquee la sesión
-después. Consulta [Energía](STARTMENU.md#energía).
+después. Lo mismo ocurre si el shell tarda más de ese margen en lanzar su respaldo:
+la orden y el shell pueden lanzar `swaylock` a la vez, el segundo no puede bloquear
+porque la sesión ya lo está y la orden devuelve un error aunque la sesión esté
+bloqueada. Consulta [Energía](STARTMENU.md#energía).
 
 El instalador no activa ni inicia servicios del sistema (NetworkManager,
 firewalld, fwupd, power-profiles-daemon): solo instala los paquetes. Si un

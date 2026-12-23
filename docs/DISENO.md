@@ -216,8 +216,8 @@ la pantalla activa. El shell conserva `NoNewPrivileges=yes`; la clave se verific
 en un ayudante aparte de una unidad transitoria del gestor de usuario
 (`systemd-run --user --pipe --quiet --collect --wait -- <unix_chkpwd> <usuario> nonull`,
 buscando `unix_chkpwd` en `/usr/bin` y `/usr/sbin`); este diseño cubre solo cuentas
-locales (`pam_unix`). Al arrancar el shell no se comprueba ninguna de las dos
-herramientas (`/usr/bin/test -x`): se hace en el primer bloqueo, que espera la
+locales (`pam_unix`). Al arrancar el shell no se comprueba (con `/usr/bin/test -x`)
+ninguna de las dos herramientas: se hace en el primer bloqueo, que espera la
 respuesta antes de tomar `WlSessionLock`. La única excepción es un arranque con un
 bloqueo pendiente de recuperar (el marcador descrito más abajo): ese bloqueo se pide
 enseguida y comprueba las herramientas entonces. Si ya consta que falta una, no

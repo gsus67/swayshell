@@ -452,7 +452,8 @@ def ipc_is_locked(timeout=IPC_QUERY_TIMEOUT):
 # lo busca con pgrep. Reduce la carrera, no la elimina: si el shell tarda más en lanzarlo,
 # ambos pueden lanzar swaylock a la vez. El plazo se mide con un reloj monotónico (no es un
 # número de intentos) y cada consulta se acota a lo que queda, con un mínimo de
-# LOCK_CONFIRM_MIN_QUERY: el total nunca supera LOCK_CONFIRM_WINDOW más ese mínimo.
+# LOCK_CONFIRM_MIN_QUERY: el total apenas supera LOCK_CONFIRM_WINDOW más ese mínimo, sin
+# contar lo que cuesta lanzar y terminar cada consulta de `quickshell ipc`.
 LOCK_CONFIRM_TOOLS_S = 2.0
 LOCK_CONFIRM_MARGIN_S = 1.0
 LOCK_CONFIRM_WINDOW = LOCK_CONFIRM_TOOLS_S + LOCK_CONFIRM_MARGIN_S
