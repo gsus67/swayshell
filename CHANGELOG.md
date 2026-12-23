@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Pruebas: los módulos de plazos también usan el perfil aislado (#347).** Los módulos
+  `test_firewall_deadlines`, `test_privileged_timeout` y `test_selinux_deadlines` importaban
+  código del proyecto sin cargar antes `tests.unit.profile_env`, así que, ejecutados solos o con
+  un `discover` sin `-t .`, podían tocar las carpetas del perfil real de quien lanza las pruebas.
+  Ahora cada uno carga el perfil temporal antes de importar nada del proyecto, como el resto de
+  módulos de pruebas (#270).
 - **SELinux: la vista previa de una solución de puerto se anula si Contextos cambia sus listas
   (#330).** La vista previa de una solución de Avisos que cambia un puerto se calcula con las
   listas de puertos de Contextos, y aplicarla reutiliza esas mismas listas. Hasta ahora solo lo
