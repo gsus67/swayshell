@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **CI: el job de pruebas unitarias admite hasta 60 minutos (#336).** La suite ya tarda entre
+  26 y 30 minutos y el límite de 30 del job `unit` en `.github/workflows/unit.yml` la
+  cancelaba al rozarlo. Se sube a 60 minutos, que sigue cortando un panel colgado mucho antes
+  que el límite de GitHub (6 h).
 - **Cortafuegos: se avisa si puede quedar apagado tras reiniciar (#293).** «Activar
   cortafuegos» no habilita el servicio al arrancar. La tarjeta de estado muestra ahora si
   `firewalld` o `ufw` se inicia al arrancar; si no está habilitado, está enmascarado o no se

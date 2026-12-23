@@ -17,7 +17,8 @@ jobs:
   unit:
     runs-on: ubuntu-latest
     # Un panel colgado no debe retener el runner hasta el límite de GitHub (6 h).
-    timeout-minutes: 30
+    # La suite ya tarda 26-30 min: 60 deja margen sin dejar el job colgado horas.
+    timeout-minutes: 60
     # Imagen oficial de Fedora: Quickshell sale de los repositorios oficiales,
     # asi las pruebas QML se ejecutan en lugar de omitirse.
     container:
