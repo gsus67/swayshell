@@ -741,8 +741,9 @@ class FirewallActivityTests(unittest.TestCase):
                 with self.subTest(kind=kind), patch.dict(os.environ, {"PATH": directory}), \
                         patch.object(shutil, "which", side_effect=AssertionError("PATH searched")), \
                         patch.object(fw, "run_argv") as runner:
-                    # Nothing exists at the fixed paths: a program found through PATH must not stand in for it.
-                    result = fw.read_activity(kind, exists=lambda _path: False)
+                    # Nothing exists at the fixed paths, but the fakes in the PATH directory do exist:
+                    # a lookup through PATH would find and run one, so it must not stand in for the fixed path.
+                    result = fw.read_activity(kind, exists=lambda path: Path(path).parent == Path(directory))
                     self.assertEqual(result[kind], [])
                     self.assertEqual(result[kind + "MessageKey"], "firewall." + kind + "_missing")
                     runner.assert_not_called()
