@@ -698,7 +698,6 @@ class MaintenanceTests(unittest.TestCase):
         self.assertIn('const command = ThemedTerminal.maintenance(action, Theme, I18n);', qml)
         self.assertRegex(qml, r'launch\(\[\.\.\.command, "--",\s*'
                               r'"/usr/bin/python3", "-B", helper, entrypoint, I18n\.selectedLanguage, action, value\]')
-        self.assertIn('maintenance.run("offer-mise", "")', qml)
 
     def test_window_close_buttons_have_localized_names_and_keyboard_activation(self):
         ui = (ROOT / "shell/ui/IconButton.qml").read_text(encoding="utf-8")
@@ -800,7 +799,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     self.assertTrue(argv[4])
                     # Reviewing an AUR recipe scrolls back, whatever history foot.ini keeps.
                     self.assertEqual("scrollback.lines=10000" in argv, action == "install-aur")
-                    if action in {"install-mise", "offer-mise"}:
+                    if action == "install-mise":
                         self.assertEqual(argv[4], f"{install} · mise")
                     elif action == "update-mise":
                         self.assertEqual(argv[4], f"{update} · {'Herramientas' if lang == 'es' else 'Tools'}")
@@ -1851,7 +1850,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
 
     def test_mise_actions_require_a_floating_terminal_and_an_empty_value(self):
         main = self.helper["main"]
-        for action in ("install-mise", "update-mise", "offer-mise", "corsair-hub",
+        for action in ("install-mise", "update-mise", "corsair-hub",
                        "xbox-cloud-gaming", "geforce-now", "heroic", "roblox",
                        "localsend", "remove-localsend", "bitwarden", "remove-bitwarden",
                        "rustdesk", "remove-rustdesk", "windows-vm", "stop-windows-vm",
@@ -2439,24 +2438,49 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 run.assert_not_called()
                 prompt.assert_not_called()
 
-    def test_first_start_offers_mise_only_once(self):
+    def test_starting_the_shell_never_looks_for_mise_nor_offers_it(self):
+        sources = {name: (ROOT / "shell" / name).read_text(encoding="utf-8")
+                   for name in ("shell.qml", "core/MaintenanceService.qml", "core/ThemedTerminal.js")}
+        for name, source in sources.items():
+            with self.subTest(source=name):
+                for leftover in ("mise-pending", "offer-mise", "offerMise"):
+                    self.assertNotIn(leftover, source)
+        # The only thing the service may run by itself is the probe, which the session instance turns off.
+        service = sources["core/MaintenanceService.qml"]
+        self.assertEqual(service.count("Process {"), 2)
+        self.assertEqual(re.findall(r"\brunning:\s*([^\n]+)", service), ["maintenance.probeOnStart"])
+        for starter in ("Component.onCompleted", "Timer"):
+            self.assertNotIn(starter, service)
+        shell = sources["shell.qml"]
+        self.assertRegex(shell, r"id: sessionMaintenance\s+probeOnStart: false\n")
+        self.assertEqual(set(re.findall(r"sessionMaintenance\.(\w+)", shell)), {"openComputer", "openTaskManager"})
+
+    def test_mise_is_installed_from_the_menu_and_never_offered_unprompted(self):
         main = self.helper["main"]
+        install = Mock(return_value=None)
         with (
             tempfile.TemporaryDirectory() as state,
             patch.dict(os.environ, {"XDG_STATE_HOME": state}),
             patch.dict(main.__globals__, {
-                "has_foot_parent": lambda: True, "mise_binary": lambda: None, "install_mise": Mock(return_value=None),
+                "has_foot_parent": lambda: True, "mise_binary": lambda: None, "install_mise": install,
             }),
             patch("os.geteuid", return_value=1000),
             patch("sys.stdin.isatty", return_value=True),
             patch("sys.stdout", new_callable=io.StringIO),
         ):
-            self.assertEqual(main(["mise-pending"]), 0)
-            self.assertEqual(main(["run-floating", "en", "offer-mise", ""]), 0)
-            self.assertEqual(main(["mise-pending"]), 1)
-            self.assertEqual(main(["run-floating", "en", "offer-mise", ""]), 0)
-            main.__globals__["install_mise"].assert_called_once()
-            self.assertEqual(stat.S_IMODE((Path(state) / "swayshell/mise-offered").stat().st_mode), 0o600)
+            self.assertEqual(main(["mise-pending"]), 2)
+            self.assertEqual(main(["run-floating", "en", "offer-mise", ""]), 2)
+            install.assert_not_called()
+            self.assertEqual(os.listdir(state), [])
+            main(["run-floating", "en", "install-mise", ""])
+            install.assert_called_once_with()
+
+    def test_the_installer_message_points_to_the_menu_entry(self):
+        for language in ("es", "en"):
+            with self.subTest(language=language):
+                messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+                path = " → ".join(messages[f"startmenu.{key}"] for key in ("install", "development", "mise"))
+                self.assertIn(path, messages["install.mise_dependency"])
 
     def test_mise_update_previews_commands_then_runs_both_updates_if_confirmed(self):
         main = self.helper["main"]
