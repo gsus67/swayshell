@@ -9,10 +9,22 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Cerrar un panel con una acción pendiente ya no da errores (#267).** Lo que un panel, una
-  ventana o un servicio dejaba para justo después (devolver el foco a una fila, releer un
-  dato o aplicar un cambio) se descarta si el objeto se cierra antes, en vez de fallar con
-  un `TypeError`.
+- **Cortafuegos: se avisa si puede quedar apagado tras reiniciar (#293).** «Activar
+  cortafuegos» no habilita el servicio al arrancar. La tarjeta de estado muestra ahora si
+  `firewalld` o `ufw` se inicia al arrancar; si no está habilitado, está enmascarado o no se
+  puede comprobar, lo advierte también en la confirmación y en la activación desde la
+  terminal, con la orden para habilitarlo cuando corresponde. Con `ufw` se comprueba además
+  que quede `ENABLED=yes` tras leer `/etc/default/ufw` y `/etc/ufw/ufw.conf`, sin el cual no
+  carga reglas (también si el servicio no está habilitado), y se pide editar la línea, salvo
+  en la confirmación cuando `ufw enable` ya escribe `ENABLED=yes` (según la lectura que hace
+  UFW de los dos archivos, y no si `ufw.conf` carece de línea `ENABLED=` y su última línea no
+  acaba en salto de línea, porque UFW pegaría ahí la suya). Solo se interpretan líneas vacías,
+  comentarios y `NOMBRE=valor` con los nombres que define UFW (lista cerrada), sin nada que la
+  shell pueda expandir o ejecutar; con cualquier otra cosa (también finales
+  de línea CRLF o bytes nulos) el arranque queda sin comprobar, pero no el estado actual ni
+  la elección del motor, que siguen la lectura propia de UFW. Con `firewalld` enmascarado y
+  detenido se avisa de que no se puede activar.
+  SwayShell no cambia la habilitación.
 - **SELinux: con el sufijo de subcarpetas escrito, el formulario ya lo explica (#314).** Si en
   «Añadir una regla de contexto de archivos» la ruta ya termina en `(/.*)?`, la opción «Incluir
   todo lo que hay dentro» aparece marcada y bloqueada, y una nota dice que el sufijo no se añade
@@ -70,6 +82,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   que quedó cortado en el límite y se marca `truncated` con el aviso «Hay más avisos de los que
   se muestran». Si ni siquiera hay un aviso completo en el primer MiB, sigue dando
   `selinux.output_too_large`.
+- **Cerrar un panel con una acción pendiente ya no da errores (#267).** Lo que un panel, una
+  ventana o un servicio dejaba para justo después (devolver el foco a una fila, releer un
+  dato o aplicar un cambio) se descarta si el objeto se cierra antes, en vez de fallar con
+  un `TypeError`.
 - **Los cambios de anclados, recientes y «Más» se guardan en el orden en que se hacen
   (#304).** Un cambio pedido justo al terminar de guardarse otro podía adelantarse al que ya
   esperaba: por ejemplo, al abrir y cerrar «Más» seguido, podía quedar abierto.

@@ -81,13 +81,39 @@ Item {
     // Confirming is allowed only once the exact preview of this very action has loaded.
     readonly property bool previewReady: Boolean(confirming && firewall && !firewall.previewLoading
         && !firewall.previewFailed && firewall.previewSteps && firewall.previewSteps.length > 0)
+    // What the systemd unit says about the next boot; empty when it is enabled or was not read.
+    readonly property string unitWarning: {
+        const state = firewall ? firewall.bootState : "";
+        if (state === "disabled")
+            return I18n.t("firewall.boot_disabled", {unit: firewall.backend});
+        // systemd refuses to start a masked unit; ufw is activated without going through its own.
+        if (state === "masked")
+            return firewall.backend === "firewalld" && !firewall.active
+                ? I18n.t("firewall.boot_masked_firewalld", {unit: firewall.backend})
+                : I18n.t("firewall.boot_masked", {unit: firewall.backend});
+        // Masked until the next boot (firewalld only): it cannot be started now.
+        if (state === "masked_runtime")
+            return firewall.active ? I18n.t("firewall.boot_unknown")
+                : I18n.t("firewall.boot_masked_runtime_firewalld", {unit: firewall.backend});
+        return state === "unknown" ? I18n.t("firewall.boot_unknown") : "";
+    }
+    // ufw's files without ENABLED=yes, whatever the unit says. The advice is to edit
+    // ufw.conf: ufw takes "Yes" as enabled and so never rewrites the line.
+    readonly property string confWarning: firewall
+        && (firewall.bootConfOff || firewall.bootState === "conf_disabled")
+        ? I18n.t("firewall.boot_conf_disabled") : ""
+    // Why the firewall may be off after a restart.
+    readonly property string bootWarning: [unitWarning, confWarning].filter(Boolean).join("\n")
     readonly property string confirmationText: {
         if (!pendingConfirmation)
             return "";
         if (pendingConfirmation.kind === "save-permanent")
             return I18n.t("firewall.confirm_save_permanent");
-        if (pendingConfirmation.kind === "activate")
-            return I18n.t("firewall.confirm_activate");
+        if (pendingConfirmation.kind === "activate") {
+            // Activating rewrites a fixable ufw.conf line: no edit is asked for here.
+            const warning = firewall && firewall.bootConfFixable ? unitWarning : bootWarning;
+            return I18n.t("firewall.confirm_activate") + (warning ? " " + warning : "");
+        }
         if (pendingConfirmation.kind === "zone")
             return I18n.t("firewall.confirm_zone", {zone: pendingConfirmation.zone});
         if (pendingConfirmation.kind === "interface") {
@@ -557,6 +583,18 @@ Item {
                         detail: view.firewall && view.firewall.active ? I18n.t("firewall.badge_active") : I18n.t("firewall.badge_inactive")
                         accessibleDescription: detail
                     }
+                }
+
+                Text {
+                    objectName: "firewallBootState"
+                    width: parent.width
+                    visible: Boolean(view.firewall && view.firewall.bootState)
+                    text: view.bootWarning || I18n.t("firewall.boot_enabled")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: view.bootWarning ? Theme.warning : Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
                 }
 
                 Text {
