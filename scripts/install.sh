@@ -500,7 +500,12 @@ collect_optionals() {
     collect_optional hotspot qrencode wl-copy:wl-clipboard
     collect_optional network nmcli:NetworkManager curl ping:iputils
     collect_optional wireguard wg:WireGuard
-    collect_optional firewall firewall-cmd:firewalld ss:iproute2
+    # ss comes from iproute2 in Arch and from iproute in Fedora.
+    if has_command dnf; then
+        collect_optional firewall firewall-cmd:firewalld ss:iproute
+    else
+        collect_optional firewall firewall-cmd:firewalld ss:iproute2
+    fi
     collect_optional drivers lspci:pciutils
     collect_optional firmware fwupdmgr:fwupd
     collect_optional power powerprofilesctl:power-profiles-daemon
