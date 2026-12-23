@@ -690,9 +690,13 @@ ejecuta `bin/swayshellctl apply`.
   1–4 segundos; sysfs conserva el intervalo configurado. Las consultas salen
   con el muestreo, en el primer tic en que ya ha pasado entero el mínimo (5
   segundos, o el intervalo configurado si es mayor): con tics puntuales, con 1
-  segundo se separan 5, con 2 o 3 segundos, 6, y con 4 segundos, 8; si el tic
-  llega algo antes, la consulta espera al siguiente. Desactivar y volver a
-  activar `nvidia` no salta ese mínimo. Esta es la política mínima de consumo,
+  segundo se separan 5, con 2 o 3 segundos, 6, y con 4 segundos, 8. Solo los
+  tics del muestreo tienen una tolerancia del 10 % de esa espera (500 ms con
+  5 segundos, 1 s con 10): un tic que llega algo antes, porque el temporizador
+  se desvía, ya consulta; por eso con 1 segundo un tic a los 4,5 s consulta, y
+  uno a los 4,4 s espera al siguiente. Cualquier otra petición (p. ej. volver a
+  activar `nvidia`) exige la espera entera: desactivar y volver a activar
+  `nvidia` no salta ese mínimo. Esta es la política mínima de consumo,
   independiente de la visibilidad del widget o panel.
   El mínimo y el backoff se miden con un reloj monótono: cambiar la hora del
   sistema no los acorta ni los alarga, y el tiempo en suspensión no cuenta.

@@ -13,7 +13,7 @@ Item {
     property bool launched: false // The first query has no previous launch to wait for.
     property int backoff: 0 // Failure wait, counted by sinceFailure.
     property int retryDelay: 30000
-    property int tickTolerance: 500 // ms; a timer tick may come this much before the minimum.
+    property int tickTolerancePercent: 10 // A timer tick may come this much of the wait before it.
     property var nvidiaCards: []
     // Declared in the module settings: nothing is executed to find out what is installed.
     readonly property bool nvidiaEnabled: settings.nvidia === true
@@ -42,11 +42,13 @@ Item {
         generation++;
         if (!nvidiaEnabled || startFailed || pending || process.running || sinceFailure.elapsedMs() < backoff) return;
         // NVIDIA queries can wake a suspended dGPU, even when sysfs is available.
-        // Timer ticks drift by a few hundred ms: without the tolerance a tick that lands just
-        // short of the minimum is skipped and the query waits for the next one (5 s become 10 s).
-        // Only ticks get it; any other request keeps the full minimum.
-        const slack = tick === true ? tickTolerance : 0;
-        if (launched && sinceLaunch.elapsedMs() + slack < Math.max(5, Model.interval(settings.interval)) * 1000) return;
+        // Timer ticks drift (coarse timers up to 5 %, and each tick is served late by a different
+        // amount): without a tolerance larger than that, a tick that lands just short of the wait
+        // is skipped and the query waits for the next one (5 s become 10 s).
+        // Only ticks get it; any other request keeps the full wait.
+        const wait = Math.max(5, Model.interval(settings.interval)) * 1000;
+        const slack = tick === true ? wait * tickTolerancePercent / 100 : 0;
+        if (launched && sinceLaunch.elapsedMs() + slack < wait) return;
         launched = true;
         sinceLaunch.restartMs();
         pending = true;

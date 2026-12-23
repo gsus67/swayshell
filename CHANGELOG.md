@@ -9,11 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **La consulta NVIDIA con intervalos de 5 s o más ya no se salta tics (#278).** Los tics del
-  temporizador se desvían unos 250 ms y la consulta, que exige 5 s como mínimo entre dos,
-  esperaba al tic siguiente (5 s pasaban a 10 s). Ahora el tic admite 500 ms de tolerancia
-  y el periodo real es el configurado; cualquier otra petición (p. ej. volver a declarar
-  NVIDIA) sigue exigiendo los 5 s completos.
+- **La consulta NVIDIA ya no se salta tics (#278).** Los tics del temporizador se desvían
+  (unos 250 ms con 5 s, hasta un 5 % del intervalo) y la consulta, que exige como mínimo 5 s
+  o el intervalo entre dos, esperaba al tic siguiente (5 s pasaban a 10 s, y con intervalos
+  de 1 a 4 s un tic a los 4,95 s pasaba a unos 6 s). Ahora el tic admite una tolerancia del
+  10 % de la espera (500 ms con 5 s, 1 s con 10 s) y el periodo real es el configurado;
+  cualquier otra petición (p. ej. volver a declarar NVIDIA) sigue exigiendo la espera entera.
 - **SELinux: con el sufijo de subcarpetas escrito, el formulario ya lo explica (#314).** Si en
   «Añadir una regla de contexto de archivos» la ruta ya termina en `(/.*)?`, la opción «Incluir
   todo lo que hay dentro» aparece marcada y bloqueada, y una nota dice que el sufijo no se añade
