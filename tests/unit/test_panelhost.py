@@ -16,6 +16,54 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import run_in_group
 
 
+def outside_strings(text):
+    """(index, character, depth) of each character outside a string, with the bracket depth it sits at."""
+    depth, quote, escaped = 0, "", False
+    for index, char in enumerate(text):
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = ""
+            continue
+        if char in "\"'`":
+            quote = char
+            continue
+        if char in ")]}":
+            depth -= 1
+        yield index, char, depth
+        if char in "([{":
+            depth += 1
+
+
+def split_outside(text, separator):
+    """Splits at the separator characters that are outside strings and brackets."""
+    parts, start = [], 0
+    for index, char, depth in outside_strings(text):
+        if char == separator and depth == 0:
+            parts.append(text[start:index])
+            start = index + 1
+    parts.append(text[start:])
+    return parts
+
+
+def annotated_defaults(text):
+    """(line, parameter) of each `name: type = value` parameter in the `function` signatures of a QML text."""
+    found = []
+    for match in re.finditer(r"\bfunction\b\s*\w*\s*\(", text):
+        rest = text[match.end():]
+        end = next((index for index, char, depth in outside_strings(rest) if char == ")" and depth == -1), None)
+        if end is None:
+            continue
+        for parameter in split_outside(rest[:end], ","):
+            head, *default = split_outside(parameter, "=")
+            if default and ":" in head:
+                found.append((text.count("\n", 0, match.start()) + 1, " ".join(parameter.split())))
+    return found
+
+
 def probe_host():
     """PanelHost en una ventana normal de 800x600, con teclado y ratón de prueba."""
     host = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
@@ -556,12 +604,35 @@ ShellRoot {
                 with self.subTest(immediate=name):
                     self.assertEqual((report[name]["loaded"], report[name]["window"]), (False, False))
 
-    def test_startmenu_functions_with_defaults_have_no_type_annotations(self):
-        panel = (ROOT / "shell/modules/startmenu/Panel.qml").read_text(encoding="utf-8")
-        signatures = re.findall(r"\bfunction\s+\w+\s*\([^)]*\)\s*(?::\s*\w+)?", panel)
-        for signature in signatures:
-            if "=" in signature:
-                self.assertNotIn(":", signature)
+    def test_no_qml_parameter_with_a_default_value_has_a_type_annotation(self):
+        # One criterion for every QML file: Qt rejects `name: type = value` ("Type annotations on default
+        # parameters are not supported", also checked in the real-Theme probe below), so a parameter
+        # with a default is never annotated. The other parameters and the return type may be
+        # (`function run(action: string, value = ""): void`), which is what tests rely on when they
+        # extract methods with `): type {`.
+        files = sorted([*ROOT.glob("shell/**/*.qml"), *ROOT.glob("tests/smoke/**/*.qml")])
+        self.assertGreater(len(files), 50)
+        found = []
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            for line, parameter in annotated_defaults(text):
+                found.append(f"{path.relative_to(ROOT)}:{line}: {parameter}")
+        self.assertEqual(found, [])
+
+    def test_the_annotated_default_finder_tells_the_two_forms_apart(self):
+        text = (
+            "function a(x: int = 1) {}\n"
+            "function b(x, y: string = \")\") {}\n"
+            "function c(x: var, y = foo(1, 2)): void {}\n"
+            "function d(x = {a: 1}, y: bool = false): bool {}\n"
+            "function (z: real = 0.5) {}\n"
+            "function ok(x: var, y: bool, z = \"a: b\", w = null): string {}\n"
+            "function e(\n    x: int,\n    y: int = 2\n) {}\n"
+        )
+        self.assertEqual(annotated_defaults(text), [
+            (1, "x: int = 1"), (2, 'y: string = ")"'), (4, "y: bool = false"), (5, "z: real = 0.5"),
+            (7, "y: int = 2"),
+        ])
 
     def test_panel_host_renders_panel_as_item_inside_backdrop_without_popup_window(self):
         source = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
