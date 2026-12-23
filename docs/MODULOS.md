@@ -687,7 +687,11 @@ ejecuta `bin/swayshellctl apply`.
   Consultar NVIDIA puede despertar una dGPU, y muestrearla puede impedir que se
   suspenda. Se aplica un mínimo global de
   5 segundos entre lanzamientos, incluso con sysfs disponible y ajustes de
-  1–4 segundos; sysfs conserva el intervalo configurado. Desactivar y volver a
+  1–4 segundos; sysfs conserva el intervalo configurado. Las consultas salen
+  con el muestreo, en el primer tic en que ya ha pasado entero el mínimo (5
+  segundos, o el intervalo configurado si es mayor): con tics puntuales, con 1
+  segundo se separan 5, con 2 o 3 segundos, 6, y con 4 segundos, 8; si el tic
+  llega algo antes, la consulta espera al siguiente. Desactivar y volver a
   activar `nvidia` no salta ese mínimo. Esta es la política mínima de consumo,
   independiente de la visibilidad del widget o panel.
   El mínimo y el backoff se miden con un reloj monótono: cambiar la hora del
@@ -728,6 +732,10 @@ entre pantallas y los widgets se ocultan con `available=false` si falta su
 herramienta o hardware. Las configuraciones que habilitan explícitamente
 `power` conservan el widget. El [menú de inicio](STARTMENU.md) carga también
 el servicio de energía para la categoría Sistema.
+
+Las esperas de reintento de Bluetooth, luz nocturna, brillo y perfiles de
+energía no avanzan mientras el equipo está suspendido: al reanudar se cumple lo
+que quedaba.
 
 ```sh
 bin/swayshellctl enable battery brightness bluetooth nightlight power
@@ -883,7 +891,10 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   a que pases de sección, busques o elijas una fila que lo requiera (véase
   [Energía](STARTMENU.md#energía)). Solicita `Hibernate` a logind mediante
   `/usr/bin/busctl`. Salvo Bloquear, cada acción exige pulsar Confirmar entre
-  400 ms y 5 segundos después de elegirla. Cancelar recibe el foco inicial.
+  400 ms y 5 segundos después de elegirla. Ambos plazos los miden
+  temporizadores, así que atrasar el reloj no los alarga; además, Confirmar no
+  ejecuta nada si según el reloj del sistema ya pasaron los 5 segundos (por
+  ejemplo, al reanudar tras una suspensión). Cancelar recibe el foco inicial.
   Cancelar o cerrar el panel elimina la confirmación.
 
 Las lecturas sysfs usan `FileView` sin procesos; fuentes inválidas se reintentan

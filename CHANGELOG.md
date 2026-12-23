@@ -22,6 +22,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   espera ahora hasta unos 3 segundos, medidos con un reloj, a que el shell confirme el bloqueo
   (antes, 0,6 segundos de pausas más hasta 4 consultas de 5 segundos cada una, unos 20,6 en el
   peor caso), para que no lance `swaylock` mientras el shell todavía comprueba las herramientas.
+- **Las esperas ya no se alargan si el reloj retrocede (#268).** Los reintentos de Bluetooth,
+  luz nocturna, perfiles de energía y brillo y la protección de 400 ms contra el doble clic
+  al confirmar apagar, reiniciar y demás acciones de energía ya no comparan horas del
+  sistema: los miden temporizadores monótonos, así que atrasar el reloj, poco o mucho, no
+  los alarga. Ninguno avanza con el equipo suspendido: al reanudar queda por cumplir lo que
+  faltaba de la espera. La confirmación de energía, además, no ejecuta nada si según el
+  reloj ya pasaron sus 5 segundos.
 - **Red: una lectura fallida ya no dice que falta nmcli o NetworkManager (#272, #301).**
   Si falla una consulta del estado de la red, o la respuesta de estado o de radio no se
   entiende, el panel avisa, conserva lo que ya sabía y lo vuelve a intentar en el
