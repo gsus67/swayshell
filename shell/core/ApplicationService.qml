@@ -144,9 +144,7 @@ Scope {
             if (catalog.processId > 0)
                 catalog.signal(9);
             catalog.running = false;
-            // A queued refresh is still owed: the killed process restarts it on exit, and here if it never started.
-            if (!catalog.running && apps.refreshPending)
-                reloadQueued.restart();
+            // A queued refresh is still owed: the killed process restarts it from onExited.
         }
     }
 

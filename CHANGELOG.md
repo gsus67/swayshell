@@ -15,7 +15,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   comprobar (como las herramientas de IA de terminal) conservan su estado. El estado se
   mantiene hasta que una lectura termina bien. Tampoco se ofrece instalar
   antes de la primera respuesta, y las filas de catálogo de sus páginas (Instalar, Mensajería,
-  Juegos, IA…) quedan inactivas con «Comprobando…» mientras el sistema comprueba lo instalado,
+  Juegos, IA…) quedan inactivas con «Comprobando herramientas del sistema…» mientras el sistema comprueba lo instalado,
   como ya hacía la búsqueda. El paso de la máquina Windows de Primeros pasos también aparece como
   «Desconocido», y si falta /dev/kvm se muestra ese motivo en vez de «Desconocido» y del aviso
   de lista no leída. Además, un refresco pedido mientras otro estaba en curso ya

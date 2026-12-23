@@ -10,7 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT))
-from tests.unit.probe_process import run_in_group
+from tests.unit.probe_process import run_in_group  # noqa: E402
 
 # Stands in for apps.py: each run does the next step of the plan, "hang", "fail" or the id it lists.
 FAKE_APPS = r'''import json, os, sys, time
@@ -99,14 +99,12 @@ ShellRoot {
 
     ApplicationService {
         id: service
-        // The deadline has just given up and the killed process has not exited yet.
+        // The deadline has just given up and is still killing the process: it has not exited, whatever the event order.
         onFailedChanged: if (root.scenario === "late" && failed && !root.asked) {
             root.asked = true;
-            Qt.callLater(() => {
-                service.refresh();
-                if (!service.refreshPending)
-                    root.fail("the request did not arrive while the killed process was running");
-            });
+            service.refresh();
+            if (!service.refreshPending)
+                root.fail("the request did not arrive while the killed process was running");
         }
     }
 
