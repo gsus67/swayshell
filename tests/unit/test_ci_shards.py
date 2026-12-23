@@ -1,9 +1,7 @@
 """El reparto de las pruebas unitarias entre shards cubre cada módulo exactamente una vez (#338)."""
 import contextlib
-import fnmatch
 import importlib.util
 import io
-import os
 import subprocess
 import sys
 import tempfile
@@ -19,29 +17,59 @@ SCRIPT = ROOT / "tests" / "ci_shards.py"
 TOTALS = range(1, 7)
 
 
+STUB = "import unittest\n\n\nclass StubTest(unittest.TestCase):\n    def test_stub(self):\n        pass\n"
+
+# Descubrimiento real de unittest en un intérprete aparte (`-I`: sin la raíz del repo ni el cwd en sys.path), para no
+# tocar `sys.path` ni `sys.modules` del resto de la suite. Imprime el módulo de cada prueba hallada.
+REAL_DISCOVERY = """
+import sys
+import unittest
+
+root = sys.argv[1]
+found = set()
+
+
+def walk(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            walk(item)
+        elif type(item).__name__ == "_FailedTest":
+            sys.exit("importación fallida: " + item.id())
+        else:
+            found.add(type(item).__module__)
+
+
+walk(unittest.defaultTestLoader.discover(root + "/tests/unit", pattern="test*.py", top_level_dir=root))
+print("\\n".join(sorted(found)))
+"""
+
+
+def write_module(path: Path, content: str = "") -> None:
+    """Escribe `path`; un `test*.py` lleva una prueba para que `unittest` lo cuente al descubrirlo."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    is_test = path.name.startswith("test") and path.suffix == ".py"
+    path.write_text(STUB if is_test else content, encoding="utf-8")
+
+
 def fake_tree(root: Path, names: list[str]) -> Path:
-    """Crea `tests/unit/<nombre>.py` vacíos bajo `root` y devuelve `root`."""
+    """Crea `tests/unit/<nombre>.py` (con los paquetes `tests` y `tests.unit`) bajo `root` y devuelve `root`."""
     unit = root / "tests" / "unit"
-    unit.mkdir(parents=True)
+    for package in (root / "tests", unit):
+        write_module(package / "__init__.py")
     for name in names:
-        (unit / f"{name}.py").write_text("", encoding="utf-8")
+        write_module(unit / f"{name}.py")
     return root
 
 
 def unittest_modules(root: Path) -> list[str]:
-    """Módulos `test*.py` de `tests/unit` según la regla de `unittest discover`, sin usar `ci_shards`.
-
-    Los archivos se toman por el patrón; una subcarpeta solo se recorre si es un paquete (tiene `__init__.py`).
-    """
-    names = []
-    base = root / "tests" / "unit"
-    for directory, subdirs, files in os.walk(base):
-        subdirs[:] = [name for name in subdirs if (Path(directory) / name / "__init__.py").is_file()]
-        for file in files:
-            if fnmatch.fnmatchcase(file, "test*.py"):
-                relative = (Path(directory) / file).relative_to(root).with_suffix("")
-                names.append(".".join(relative.parts))
-    return sorted(names)
+    """Módulos con pruebas que halla el `unittest.defaultTestLoader.discover` real sobre `root`, ordenados."""
+    done = subprocess.run(  # noqa: S603 - this interpreter, fixed script, no shell
+        [sys.executable, "-I", "-B", "-c", REAL_DISCOVERY, str(root)],
+        capture_output=True, text=True, timeout=120, check=False, cwd=root,
+    )
+    if done.returncode != 0:
+        raise AssertionError(f"unittest discover falló: {done.stderr}")
+    return done.stdout.split()
 
 
 def run_main(argv: list[str], root: Path = ROOT) -> tuple[int, str, str]:
@@ -53,7 +81,14 @@ def run_main(argv: list[str], root: Path = ROOT) -> tuple[int, str, str]:
 
 class DiscoveryTest(unittest.TestCase):
     def test_discovers_every_test_module_of_the_suite(self):
-        expected = unittest_modules(ROOT)
+        # Se replica la estructura de `tests/unit` (cada .py, con una prueba en los test*.py) en un árbol temporal y
+        # `unittest` lo descubre de verdad: importar la suite real tendría efectos colaterales.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for source in (ROOT / "tests" / "unit").rglob("*.py"):
+                write_module(root / source.relative_to(ROOT))
+            write_module(root / "tests" / "__init__.py")
+            expected = unittest_modules(root)
         self.assertGreater(len(expected), 50)
         self.assertEqual(ci_shards.discover(), expected)
 
@@ -75,12 +110,13 @@ class DiscoveryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = fake_tree(Path(tmp), ["test_a", "test_b", "helper", "layout"])
             (root / "tests" / "unit" / "layout.test.js").write_text("", encoding="utf-8")
-            self.assertEqual(ci_shards.discover(root), ["tests.unit.test_a", "tests.unit.test_b"])
-            (root / "tests" / "unit" / "test_new_feature.py").write_text("", encoding="utf-8")
-            self.assertEqual(
-                ci_shards.discover(root),
-                ["tests.unit.test_a", "tests.unit.test_b", "tests.unit.test_new_feature"],
-            )
+            expected = ["tests.unit.test_a", "tests.unit.test_b"]
+            self.assertEqual(ci_shards.discover(root), expected)
+            self.assertEqual(unittest_modules(root), expected)
+            write_module(root / "tests" / "unit" / "test_new_feature.py")
+            expected.append("tests.unit.test_new_feature")
+            self.assertEqual(ci_shards.discover(root), expected)
+            self.assertEqual(unittest_modules(root), expected)
 
     def test_modules_of_subpackages_are_discovered_too(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -89,9 +125,9 @@ class DiscoveryTest(unittest.TestCase):
             deeper = sub / "deeper"
             deeper.mkdir(parents=True)
             for package in (sub, deeper):
-                (package / "__init__.py").write_text("", encoding="utf-8")
-            (sub / "test_deep.py").write_text("", encoding="utf-8")
-            (deeper / "test_deepest.py").write_text("", encoding="utf-8")
+                write_module(package / "__init__.py")
+            write_module(sub / "test_deep.py")
+            write_module(deeper / "test_deepest.py")
             expected = [
                 "tests.unit.nested.deeper.test_deepest", "tests.unit.nested.test_deep", "tests.unit.test_a",
             ]
@@ -104,10 +140,10 @@ class DiscoveryTest(unittest.TestCase):
             plain = root / "tests" / "unit" / "plain"
             nested = plain / "nested"
             nested.mkdir(parents=True)
-            (plain / "test_hidden.py").write_text("", encoding="utf-8")
+            write_module(plain / "test_hidden.py")
             # Con `__init__.py` solo en la subcarpeta, la carpeta intermedia sin él corta el recorrido.
-            (nested / "__init__.py").write_text("", encoding="utf-8")
-            (nested / "test_hidden_too.py").write_text("", encoding="utf-8")
+            write_module(nested / "__init__.py")
+            write_module(nested / "test_hidden_too.py")
             self.assertEqual(ci_shards.discover(root), ["tests.unit.test_a"])
             self.assertEqual(unittest_modules(root), ["tests.unit.test_a"])
 

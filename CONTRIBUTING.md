@@ -76,22 +76,24 @@ tarde un tercio: `tests/ci_shards.py` descubre los módulos `tests/unit/test*.py
 en exactamente un shard, así que un módulo nuevo entra solo. Para ver o ejecutar lo que corre un
 shard:
 
-```sh
-# Cambia el 1 por el shard (de 1 a 3). Si el reparto falla o el shard queda vacío, se detiene
-# sin ejecutar nada (una sustitución vacía ejecutaría la suite entera).
+```bash
+# Cambia el 1 por el shard (de 1 a 3). Si el reparto falla o el shard queda vacío, avisa y se
+# detiene sin ejecutar nada (una sustitución vacía ejecutaría la suite entera).
 (
   set -euo pipefail
   selection=$(python3 -B tests/ci_shards.py 1 3)
   mapfile -t modules <<< "$selection"
-  [[ ${#modules[@]} -gt 0 && -n ${modules[0]} ]]
+  if [[ ${#modules[@]} -eq 0 || -z ${modules[0]} ]]; then
+    echo "El shard no recibe ningún módulo: no se ejecuta nada." >&2
+    exit 1
+  fi
   python3 -m unittest "${modules[@]}"
 )
 ```
 
 El check `unit` es el resumen de los tres shards: falla si algún shard falla, se cancela o se
-omite. Si añades un
-módulo muy lento (decenas de segundos), apunta su duración en `WEIGHTS` de `tests/ci_shards.py`
-para mantener los shards equilibrados.
+omite. Si añades un módulo muy lento (decenas de segundos), apunta su duración en `WEIGHTS` de
+`tests/ci_shards.py` para mantener los shards equilibrados.
 
 Revisa las omisiones: ciertas pruebas de interfaz necesitan ejecutables que
 pueden faltar en el equipo. Un test omitido no valida ese comportamiento.

@@ -172,8 +172,6 @@ class CiPolicyTest(unittest.TestCase):
         text = (WORKFLOWS / "unit.yml").read_text(encoding="utf-8")
         blocks = jobs(text)
         self.assertEqual(sorted(blocks), ["unit", "unit-shard"])
-        for job in ("unit-shard", "unit"):
-            self.assertNotRegex(blocks[job], r"continue-on-error", job)
         self.assertNotRegex(text, r"continue-on-error")
 
     def test_unit_actions_are_pinned_by_sha(self):
