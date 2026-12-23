@@ -331,7 +331,7 @@ FocusScope {
                 padding: 2
                 focusPolicy: Qt.StrongFocus
                 onActiveFocusChanged: if (activeFocus) layout.focusedControl = powerButton
-                onClicked: powerMenu.popup()
+                onClicked: { layout.controller.power?.refreshHibernate(); powerMenu.popup(); }
                 Accessible.name: I18n.t("module.power.name")
                 contentItem: Item {
                     IconGlyph {
@@ -365,7 +365,7 @@ FocusScope {
                     y: -height
                     Instantiator {
                         model: layout.controller.powerActions.filter(entry =>
-                            !["suspend", "hibernate"].includes(entry.id) || layout.controller.power?.can(entry.id))
+                            !["suspend", "hibernate"].includes(entry.id) || layout.controller.power?.offered(entry.id))
                         delegate: MenuItem {
                             required property var modelData
                             text: modelData.label

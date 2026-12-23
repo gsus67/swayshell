@@ -28,6 +28,14 @@ Item {
         if (action === "hibernate" && (hibernateProbe.busy || !hibernateProbe.allowed)) return false;
         return runnerFor(Model.powerCommand(action))?.exists === true;
     }
+    // Whether a menu may list the action: true while it has not been checked yet (nothing is
+    // checked before a menu opens), false only once the check found it unavailable.
+    function offered(action): bool {
+        const runner = runnerFor(Model.powerCommand(action));
+        if (!runner) return can(action);
+        if (runner.missing) return false;
+        return action !== "hibernate" || !hibernateProbe.done || hibernateProbe.allowed;
+    }
     // Called when a panel or menu that lists the actions opens: nothing is checked or read before.
     function refreshHibernate(): void {
         systemctl.check(); busctl.check();
@@ -89,6 +97,7 @@ Item {
         id: hibernateProbe
         executable: busctl.executable
         property bool allowed: false
-        onFinished: (code, data) => { allowed = code === 0 && data.trim() === 's "yes"'; }
+        property bool done: false
+        onFinished: (code, data) => { allowed = code === 0 && data.trim() === 's "yes"'; done = true; }
     }
 }

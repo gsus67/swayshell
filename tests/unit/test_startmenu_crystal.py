@@ -73,6 +73,7 @@ ShellRoot {
         property string lockReason: ""
         function refreshHibernate() {}
         function can(action) { return action !== "hibernate" && action !== "suspend"; }
+        function offered(action) { return can(action); }
         function needsConfirmation(action) { return action !== "lock"; }
         function arm(action) { armedAction = action; }
         function cancel() { armedAction = ""; }

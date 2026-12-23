@@ -739,6 +739,70 @@ ShellRoot {
         self.assertIn("STEP 2 -1 0", output)
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_power_menus_offer_sleep_actions_until_checked_unavailable(self):
+        # «Sin comprobar» no es «no disponible»: can() es false sin comprobar, offered() no oculta hasta saberlo.
+        def prepare(root):
+            mock = root / "mock"
+            mock.mkdir()
+            (mock / "HardwareModel.js").symlink_to(ROOT / "shell/core/HardwareModel.js")
+            service = (ROOT / "shell/core/PowerService.qml").read_text()
+            service = service.replace("import Quickshell.I3\n", "").replace("I3.", "fakeI3.")
+            service = service.replace("Core.WallpaperService", "WallpaperService")
+            (mock / "PowerService.qml").write_text(service[:service.rindex("}")] + '''
+    QtObject { id: fakeI3; readonly property string socketPath: "fake-sway.sock" }
+}
+''')
+            (mock / "WallpaperService.qml").write_text('''import QtQuick
+QtObject {
+    property string lockReason: ""
+    property bool probeLock: true
+    readonly property bool running: false
+    signal finished(string action, string message)
+}
+''')
+            (mock / "LocalRunner.qml").write_text(r'''import QtQuick
+Item {
+    required property string executable
+    property bool exists: false
+    property bool checked: false
+    readonly property bool missing: checked && !exists
+    property bool busy: false
+    property int probes: 0
+    signal finished(int code, string data)
+    function check() { exists = executable === "/usr/bin/busctl"; checked = true; }
+    function run(args) {
+        if (args[5] === "CanHibernate") finished(0, probes++ === 0 ? 's "no"' : 's "yes"');
+        return true;
+    }
+}
+''')
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock" as Mock
+ShellRoot {
+    Mock.PowerService { id: power }
+    function state(): string {
+        return [power.can("suspend"), power.offered("suspend"), power.can("hibernate"), power.offered("hibernate")].join(",");
+    }
+    Timer {
+        interval: 100; running: true
+        onTriggered: {
+            console.log("BEFORE " + state());  // created, nothing checked
+            power.refreshHibernate();
+            console.log("DENIED " + state());  // systemctl missing, hibernate answered "no"
+            power.refreshHibernate();
+            console.log("ALLOWED " + state()); // hibernate answered "yes"
+            Qt.quit();
+        }
+    }
+}
+''', prepare)
+        self.assertIn("BEFORE false,true,false,true", output)
+        self.assertIn("DENIED false,false,false,false", output)
+        self.assertIn("ALLOWED false,false,true,true", output)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_power_confirmation_without_real_commands(self):
         def prepare(root):
             mock = root / "mock"

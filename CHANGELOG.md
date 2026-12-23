@@ -9,6 +9,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El desplegable de energía de Eleven y Crystal ya no oculta Suspender e Hibernar sin haberlas comprobado (#328).** Se comprueban al abrir el desplegable (nunca al arrancar) y solo se ocultan si el equipo no las permite.
 - **Actualizar funciona con la instalación rápida (#245).** Con un clon `--depth 1` por
   delante del último release, el canal estable decía que el historial se había desviado.
   Ahora consulta también la historia completa de `main` en el repositorio temporal y avisa

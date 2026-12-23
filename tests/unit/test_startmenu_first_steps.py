@@ -316,6 +316,7 @@ ShellRoot {
         property string lockReason: ""
         function refreshHibernate() { root.hibernateChecks++; }
         function can(action) { return true; }
+        function offered(action) { return can(action); }
         function needsConfirmation(action) { return action !== "lock"; }
         function cancel() { armedAction = ""; }
     }
@@ -433,6 +434,7 @@ ShellRoot {
         property string lockReason: ""
         function refreshHibernate() {}
         function can(action) { return true; }
+        function offered(action) { return can(action); }
         function needsConfirmation(action) { return action !== "lock"; }
         function cancel() { armedAction = ""; }
     }
