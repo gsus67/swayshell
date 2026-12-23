@@ -2602,6 +2602,11 @@ RPM_SIGNATURE_OK = re.compile(r"^\S.*: (?:\S+ )*signatures OK$", re.MULTILINE)
 
 
 def install_chatgpt_rpm(args, target):
+    # Antes de descargar hasta 512 MiB: sin repositorios oficiales no hay instalación posible.
+    context = dnf_install_context()
+    if context is None:
+        print(t("startmenu.ai_no_official_repos"))
+        return 1
     with tempfile.TemporaryDirectory(prefix="swayshell-ai-") as directory:
         path = Path(directory) / target.rsplit("/", 1)[-1]
         with path.open("x+b") as package:
@@ -2643,10 +2648,6 @@ def install_chatgpt_rpm(args, target):
                 print(t("startmenu.ai_rpm_unsigned"))
                 return 1
 
-            context = dnf_install_context()
-            if context is None:
-                print(t("startmenu.maintenance_unavailable"))
-                return 1
             print(t("startmenu.ai_package_install"))
             if not confirm_ai_install("chatgpt"):
                 return None

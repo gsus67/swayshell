@@ -1734,6 +1734,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 confirm = Mock(return_value=True)
                 with patch.dict(install.__globals__, {
                     "available": lambda _: verifier, "confirm_ai_install": confirm,
+                    "dnf_install_context": lambda: ("/usr/bin/dnf5", ("fedora",)),
                 }), patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()):
                     self.assertNotEqual(install(["download"], "https://example.invalid/test.rpm"), 0)
                 confirm.assert_not_called()
@@ -1862,10 +1863,16 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 confirm = Mock(return_value=True)
                 with patch.dict(install.__globals__, {
                     "available": lambda _: True, "confirm_ai_install": confirm,
-                    "dnf_install_context": lambda: context,
-                }), patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()):
+                    "dnf_install_context": lambda context=context: context,
+                }), patch("subprocess.run", side_effect=run) as process, \
+                        patch("sys.stdout", new=io.StringIO()) as out:
                     self.assertEqual(install(["download"], "https://example.invalid/test.rpm"), 0 if accepted else 1)
                 self.assertEqual(confirm.called, accepted)
+                if not accepted:
+                    # Sin repositorios oficiales no se descarga nada y el aviso dice el motivo.
+                    process.assert_not_called()
+                    self.assertIn(install.__globals__["t"]("startmenu.ai_no_official_repos"), out.getvalue())
+                    self.assertNotIn(install.__globals__["t"]("startmenu.maintenance_unavailable"), out.getvalue())
                 self.assertEqual(len(installs), int(accepted))
                 if accepted:
                     self.assertEqual(installs[0][:-1], [
@@ -1874,11 +1881,13 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
 
         changed = iter([("/usr/bin/dnf5", ("fedora",)), ("/usr/bin/dnf5", ("fedora", "copr"))])
         installs.clear()
+        confirm = Mock(return_value=True)
         with patch.dict(install.__globals__, {
-            "available": lambda _: True, "confirm_ai_install": Mock(return_value=True),
+            "available": lambda _: True, "confirm_ai_install": confirm,
             "dnf_install_context": lambda: next(changed),
         }), patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()):
             self.assertEqual(install(["download"], "https://example.invalid/test.rpm"), 1)
+        confirm.assert_called_once()
         self.assertEqual(installs, [])
 
     def test_terminal_requires_confirmation_and_rechecks_the_timezone(self):
