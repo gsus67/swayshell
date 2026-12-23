@@ -299,21 +299,60 @@ class InstallTests(unittest.TestCase):
                         self.assertEqual(list(external.iterdir()), [sentinel])
                         self.assertFalse(self.log.exists())
                     link.unlink()
-            for relative in ("applications/swayshell-run-exe.desktop", "thumbnailers/swayshell-exe.thumbnailer"):
+            for relative in ("applications/swayshell-run-exe.desktop", "thumbnailers/swayshell-exe.thumbnailer",
+                             "swayshell/swayshell-run-exe.sh"):
                 with self.subTest(file=relative):
                     link = data_home / relative
                     link.parent.mkdir(parents=True, exist_ok=True)
                     link.symlink_to(sentinel)
-                    result = self.install("--dry-run")
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("fuera de HOME", result.stderr)
-                    self.assertEqual(sentinel.read_bytes(), b"unchanged")
+                    for arguments in (("--yes",), ("--dry-run",), ("--uninstall",)):
+                        result = self.install(*arguments)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("fuera de HOME", result.stderr)
+                        self.assertEqual(sentinel.read_bytes(), b"unchanged")
+                        self.assertFalse(self.log.exists())
+                    link.unlink()
+
+    def test_legacy_and_configuration_files_linked_outside_home_are_rejected_before_writes(self):
+        self.env["XDG_DATA_HOME"] = str(self.home / "data")
+        with tempfile.TemporaryDirectory() as outside:
+            external = Path(outside)
+            sentinel = external / "sentinel"
+            sentinel.write_bytes(b"unchanged")
+            for base, relative in ((self.home / ".local/share", "swayshell/swayshell-run-exe.sh"),
+                                   (self.home / ".local/share", "applications/swayshell-run-exe.desktop"),
+                                   (self.config_home, "mimeapps.list"),
+                                   (self.config_home, "sway-mimeapps.list"),
+                                   (self.config_home, "swayshell/exe-handler-opt-out")):
+                with self.subTest(file=relative, base=base):
+                    link = base / relative
+                    link.parent.mkdir(parents=True, exist_ok=True)
+                    link.symlink_to(sentinel)
+                    for arguments in (("--yes",), ("--dry-run",), ("--uninstall",)):
+                        result = self.install(*arguments)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("fuera de HOME", result.stderr)
+                        self.assertEqual(sentinel.read_bytes(), b"unchanged")
+                        self.assertFalse(self.log.exists())
                     link.unlink()
 
     def test_data_home_inside_home_stays_supported(self):
         self.env["XDG_DATA_HOME"] = str(self.home / "data")
         result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("fuera de HOME", result.stderr)
+
+    def test_data_links_inside_home_stay_supported(self):
+        data_home = self.home / "data"
+        actual = self.home / "dotfiles/applications"
+        actual.mkdir(parents=True)
+        data_home.mkdir()
+        (data_home / "applications").symlink_to(actual, target_is_directory=True)
+        self.env["XDG_DATA_HOME"] = str(data_home)
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("fuera de HOME", result.stderr)
+        self.assertIn(str(actual), result.stdout)
 
     def test_destination_errors_use_configured_language(self):
         with tempfile.TemporaryDirectory() as outside:
