@@ -15,6 +15,20 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   otra vez. Si la ruta no es válida solo se muestra el error del campo: la opción queda libre y
   sin nota. Si es una carpeta personal entera o algo oculto en ella, con un tipo que no es
   `user_home_t`, el campo sigue explicando el rechazo.
+- **Primeros pasos ya no escanea las aplicaciones y el menú Inicio lo hace como mucho una vez
+  por apertura (#263).** La guía que se abre al iniciar sesión no ejecuta `apps.py`. La lista
+  se actualiza una sola vez en cada apertura, para mostrar lo recién instalado: al abrir el
+  menú o, si se abre en Primeros pasos, al salir de la guía hacia cualquier vista o al
+  buscar; si ya hay un escaneo en marcha, no se pide otro. Ocultar el menú tras un selector
+  de archivos y volver a mostrarlo no cuenta como otra apertura. Si un escaneo colgado se dio
+  por perdido y su proceso aún no ha terminado, lo que se pida después se atiende cuando
+  termina, en vez de perderse. Con barra de tareas se usa su lista, sin crear una segunda; sin
+  ella, el menú lee la suya. Mientras la lee, también al volver a leerla, no ofrece instalar lo
+  que no consta como instalado: quizá ya está.
+  El paso de la guía para Windows abre la máquina instalada o, si se quitó conservando los
+  datos, la vuelve a crear, aunque la lista de la barra aún sea la antigua. Ni ese paso ni la
+  fila de Windows del menú ofrecen abrirla hasta que responde la comprobación del sistema. Un
+  archivo ajeno con el nombre de su acceso directo sigue siendo una aplicación más.
 - **Una salida muy grande de `sealert` ya no hace perder todos los avisos de SELinux (#300).**
   Si `sealert -l '*'` imprimía más de 1 MiB, la lectura se descartaba entera y la pantalla de
   avisos daba error. Ahora se conservan los avisos que llegaron completos, se descarta solo el
@@ -166,10 +180,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   interactivo en una sesión de Sway o desde **Instalar → Desarrollo → mise**. El aviso del
   instalador indica esa entrada del menú. **Primeros pasos**, que se abre al iniciar sesión,
   tampoco comprueba ya la hibernación ni el mantenimiento hasta que pasas a otra sección,
-  buscas o eliges una fila que lo necesita (**Ver tus archivos** o la de una instalación de
-  Windows a medias); al abrirse sigue leyendo la configuración y las aplicaciones instaladas,
-  y mira `~/.local/state/swayshell/windows-vm.json` para saber si esa instalación quedó a
-  medias. Si existe `~/.local/state/swayshell/mise-offered`, ya no se usa y puedes borrarlo.
+  buscas o eliges una fila que lo necesita (**Ver tus archivos** o la de Windows); al abrirse
+  sigue leyendo la configuración y, solo con el diseño Eleven o Crystal y sin barra de
+  tareas, las aplicaciones fijadas y recientes (no escanea las instaladas, véase arriba), y
+  mira `~/.local/state/swayshell/windows-vm.json` para saber si hay una máquina de Windows
+  (instalada, a medias o quitada conservando sus datos).
+  Si existe `~/.local/state/swayshell/mise-offered`, ya no se usa y puedes borrarlo.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con
