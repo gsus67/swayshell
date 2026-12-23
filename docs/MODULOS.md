@@ -888,9 +888,10 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   [Energía](STARTMENU.md#energía) del menú de Inicio la fila permanece visible y
   atenuada. Si falta `/usr/bin/systemctl`, ese desplegable también oculta
   Suspender, mientras que el panel y la lista la muestran desactivada. Mientras
-  no se haya comprobado `CanHibernate` ni la presencia de `/usr/bin/systemctl`,
-  el desplegable no oculta nada: Suspender e Hibernar salen atenuadas hasta que
-  llega la respuesta, y solo desaparecen si concluye que no están disponibles (un
+  una de las dos comprobaciones (`CanHibernate` para Hibernar, la presencia de
+  `/usr/bin/systemctl` para Suspender) siga sin hacerse, el desplegable no oculta
+  esa acción: sale atenuada hasta que llega la respuesta, y solo desaparece si
+  concluye que no está disponible (un
   fallo o un tiempo agotado de la consulta cuenta como no disponible). Esa
   comprobación se hace cada vez que se pulsa el botón de energía (también en
   Primeros pasos, porque es una acción del usuario) y, mientras dura, Hibernar
