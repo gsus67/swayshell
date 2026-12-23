@@ -13,6 +13,29 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
   conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese
   hilo. Ahora el cierre espera a que termine. Solo cambian las pruebas.
+- **«Ejecutar con Proton» ya no instala una copia sin uso del lanzador (#266).** El registro
+  copiaba `run-exe.sh` como `swayshell-run-exe.sh`: desde v0.1.0-beta.1 hasta v0.1.26,
+  siempre en `~/.local/share/swayshell/`, desde donde la ejecutaba el `.desktop`; desde
+  v0.1.27, en `$XDG_DATA_HOME/swayshell/`, ya sin usarla. Ahora solo se instala el
+  `.desktop`, y la copia propia que quedó en cualquiera de las dos rutas se borra como
+  último paso al instalar, registrar o quitar la asociación; si la operación falla, no se
+  borra nada antiguo y la limpieza queda para la siguiente que termine bien, salvo al
+  quitarla si el `.desktop` ya se borró y falla la actualización de la base de
+  aplicaciones: la operación termina con error, pero la copia se limpia igualmente. Con un
+  `XDG_DATA_HOME` distinto de `~/.local/share`, se borra a la vez el `.desktop` antiguo
+  propio que aún ejecutaba la copia y se actualiza la base de aplicaciones de su carpeta.
+  Los archivos ajenos y los enlaces se conservan, y la copia de `~/.local/share` también si
+  ese `.desktop` antiguo es un enlace, o si es ajeno y aún la ejecuta. Si el borrado de los
+  archivos antiguos o la actualización de su carpeta fallan, ese fallo no interrumpe la
+  operación. Si la asociación está excluida, instalar o actualizar no borra nada: la
+  limpieza se hace al volver a registrarla (el menú solo ofrece quitarla mientras sigue
+  registrada). Además, una salida no UTF-8 de las herramientas XDG (por ejemplo, el nombre
+  de un archivo) ya no interrumpe la operación.
+- **La prueba de redes guardadas ya no falla al azar en CI (#264).** El `nmcli` falso de las
+  pruebas reescribía sus perfiles en el sitio mientras un borrado desacoplado y una lectura
+  corrían a la vez; la lectura podía fallar y el servicio quedaba en «nmcli o NetworkManager
+  no disponible». Ahora sustituye cada archivo de una vez y la prueba espera a que termine
+  el borrado. No cambia el panel.
 - **Actualizar funciona con la instalación rápida (#245).** Con un clon `--depth 1` por
   delante del último release, el canal estable decía que el historial se había desviado.
   Ahora consulta también la historia completa de `main` en el repositorio temporal y avisa
