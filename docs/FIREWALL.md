@@ -254,8 +254,10 @@ parar la unidad y 2 s para recoger esa orden). La interfaz mata al auxiliar al v
 plazo, y entonces ya no puede pedir esa parada; por eso espera lo que suman, una tras
 otra, todas las órdenes del camino más lento: 231 s para un cambio con privilegios que
 no es permanente (una regla en ejecución) y 312 s para uno permanente, más 3 s para
-arrancar el auxiliar: 234 y 315 segundos en la interfaz. Una lectura no cambia nada y
-conserva 30 s. `tests/unit/test_firewall_deadlines.py` suma ese peor caso a partir de las
+arrancar el auxiliar: 234 y 315 segundos en la interfaz. La lectura que pide autorización
+(`status-auth`) ejecuta también una orden con privilegios y espera lo mismo que ese cambio
+(234 s); cualquier otra lectura no cambia nada y conserva 30 s.
+`tests/unit/test_firewall_deadlines.py` suma ese peor caso a partir de las
 constantes y de las órdenes que el código ejecuta de verdad.
 
 Matar al cliente `systemd-run` no termina la unidad que lleva el `pkexec` (#288).

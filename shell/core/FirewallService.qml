@@ -156,7 +156,9 @@ Scope {
         // again at every read), the D-Bus calls, each privileged command with the 14 s that follow its
         // own limit (2 s to reap the killed client, up to 10 s to stop its unit and 2 s to reap that
         // stop command) and the reads after the change: 231 s for a rule that is not permanent, 312 s
-        // for one that is, plus 3 s for the start of the helper. A read changes nothing and keeps 30 s.
+        // for one that is, plus 3 s for the start of the helper. The read that asks for authorization
+        // (status-auth) runs a privileged command too and waits like a change; the others change
+        // nothing and keep 30 s.
         deadline.interval = args.includes("--permanent") ? 315000 : privileged ? 234000 : 30000;
         deadline.restart();
         process.command = ["/usr/bin/python3", "-B", helper, ...args];
@@ -500,11 +502,18 @@ Scope {
                 const parsed = JSON.parse(response);
                 if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.ok === "boolean") {
                     applyResponse(parsed);
+                    const unconfirmed = change && (parsed.messageKey === "firewall.change_uncertain"
+                        || parsed.messageKey === "firewall.timeout_uncertain");
                     // No state came with it: the helper broke halfway through the change.
-                    if (change && parsed.messageKey === "firewall.change_uncertain" && typeof parsed.backend !== "string")
+                    if (unconfirmed && parsed.messageKey === "firewall.change_uncertain" && typeof parsed.backend !== "string") {
                         markUnconfirmed();
-                    else
+                    } else {
+                        // The helper read the state itself: the warning is kept, as after the other paths,
+                        // while the connections and logs tabs are opened.
+                        if (unconfirmed)
+                            uncertainKey = parsed.messageKey;
                         keepUncertain();
+                    }
                     pendingRequest = [];
                     return;
                 }

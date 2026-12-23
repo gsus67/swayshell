@@ -15,6 +15,7 @@ import sys
 import syslog
 
 SYSTEMCTL = "/usr/bin/systemctl"
+SYSTEMD_RUN = "/usr/bin/systemd-run"
 UNIT_PREFIX = "swayshell-priv-"
 # The manager's limit comes after the caller's, which is the one that reports the result.
 BACKSTOP_SECONDS = 5
@@ -33,7 +34,9 @@ def unit_flags(timeout):
 
 
 def stop_argv(wrapped):
-    """The argv that stops the unit named in `wrapped`, or [] when it carries none of ours."""
+    """The argv that stops the unit named in `wrapped`, or [] when it is not a `systemd-run` call of ours."""
+    if not wrapped or wrapped[0] != SYSTEMD_RUN:
+        return []
     for item in wrapped:
         if item == "--":
             break

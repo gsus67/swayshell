@@ -32,11 +32,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   privilegiada que vence suma 14 s (recoger al cliente cortado, parar la unidad y recoger
   esa orden; 20 s en SELinux). Esa suma es de 231 s en el camino más lento de un cambio no
   permanente y de 312 s en uno permanente; la interfaz espera 234 y 315 s, 3 s más para
-  arrancar el auxiliar, en lugar de los 89 y 174 s anteriores, que no lo cubrían, para que
+  arrancar el auxiliar, en lugar de los 75 y 160 s anteriores, que no lo cubrían, para que
   llegue a pedir la parada. En SELinux la espera también suma las lecturas del modo
   (`getenforce`, hasta 10 s) que preceden a cada paso: una regla con reetiquetado espera
   500 s (510 s al eliminarla) y el arreglo de una alerta con regla de archivos 505 s, no
-  los 490 y 495 s que quedaban por debajo de lo que el auxiliar puede tardar. Pruebas
+  los 470 y 475 s que quedaban por debajo de lo que el auxiliar puede tardar. Pruebas
   nuevas suman esos peores casos con las órdenes que el código ejecuta, también las rutas
   de firewalld y SELinux que antes solo se calculaban a mano. El diario dice «output
   truncated» cuando la parada de SELinux escribió demasiado, y no «could not run». El
@@ -45,6 +45,37 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   se pudo parar) da resultado incierto, no fallo. Abrir la pestaña de conexiones o de registros mientras
   se resuelve un cambio ya no cancela la relectura ni borra el aviso: esas listas esperan a
   que termine y no lo quitan.
+- **Las esperas ya no se alargan si el reloj retrocede (#268).** Los reintentos de Bluetooth,
+  luz nocturna, perfiles de energía y brillo y la protección de 400 ms contra el doble clic
+  al confirmar apagar, reiniciar y demás acciones de energía ya no comparan horas del
+  sistema: los miden temporizadores monótonos, así que atrasar el reloj, poco o mucho, no
+  los alarga. Ninguno avanza con el equipo suspendido: al reanudar queda por cumplir lo que
+  faltaba de la espera. La confirmación de energía, además, no ejecuta nada si según el
+  reloj ya pasaron sus 5 segundos.
+- **Red: una lectura fallida ya no dice que falta nmcli o NetworkManager (#272, #301).**
+  Si falla una consulta del estado de la red, o la respuesta de estado o de radio no se
+  entiende, el panel avisa, conserva lo que ya sabía y lo vuelve a intentar en el
+  siguiente refresco periódico; las consultas de los SSID de las redes guardadas y de los
+  detalles de la conexión, si fallan, no detienen el refresco (la de la lista de perfiles
+  guardados sí). «nmcli o NetworkManager no disponible» queda para cuando no hay nmcli o
+  el servicio no está en marcha, también si eso se descubre en esas consultas, al cambiar
+  Wi-Fi o al guardar un perfil. Si el IPv4 ya se había guardado, el aviso es que no se
+  pudo reaplicar. Al empezar una acción se retira el aviso anterior, para que se vea lo
+  que pasa con ella. Las lecturas posteriores que fallen ya no sustituyen el aviso que dejó
+  la acción (tampoco si agotan el tiempo límite o el tamaño), salvo que descubran la ausencia de
+  nmcli o NetworkManager. Un aviso de tiempo límite o de tamaño que dejó una lectura no
+  oculta que falta nmcli o NetworkManager ni que no se pudo leer el IPv4; el que dejó una
+  acción solo cede ante la ausencia, salvo el de que no se pudo reaplicar el IPv4
+  guardado, que tampoco cede. Lo que dice un alta Wi-Fi (contraseña errónea, perfil
+  temporal sin borrar…) se conserva incluso entonces, también en los ajustes rápidos.
+  Estos muestran ahora el aviso de la red tal cual, en vez de decir que no se pudo cambiar
+  el estado de Wi-Fi ante cualquier fallo, también cuando solo había fallado una lectura;
+  lo muestran con NetworkManager disponible y un adaptador Wi-Fi leído, o si lo dejó un
+  alta Wi-Fi (en los demás casos se ve en el panel de red). Si no se puede leer el punto
+  de acceso activo para mostrar el QR o copiar la contraseña, el aviso lo dice así y no
+  habla de perfiles ni de Wi-Fi. Si un punto de acceso no se puede activar y el borrado de
+  su perfil agota el tiempo límite o el tamaño, se conserva el aviso del primer fallo.
+
 - **Primeros pasos ya no escanea las aplicaciones y el menú Inicio lo hace como mucho una vez
   por apertura (#263).** La guía que se abre al iniciar sesión no ejecuta `apps.py`. La lista
   se actualiza una sola vez en cada apertura, para mostrar lo recién instalado: al abrir el

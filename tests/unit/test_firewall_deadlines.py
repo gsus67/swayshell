@@ -214,6 +214,12 @@ class WorstCaseTests(unittest.TestCase):
         # Every path counted as permanent needs more than any other change, or the tiers are not tiers.
         self.assertGreater(permanent, privileged_ms)
 
+    def test_the_read_that_asks_for_authorization_waits_like_a_change(self):
+        # status-auth runs a privileged command (its sums are in PRIVILEGED): a 30 s deadline would cut it.
+        text = (ROOT / "shell/core/FirewallService.qml").read_text(encoding="utf-8")
+        self.assertIn('run(["status-auth"], true)', text)
+        self.assertGreater(self.qml_deadlines()[1], PRIVILEGED["status-auth, ufw"] * 1000)
+
     def test_the_documentation_gives_the_deadlines_of_the_interface(self):
         permanent, privileged_ms, other = self.qml_deadlines()
         text = " ".join((ROOT / "docs/FIREWALL.md").read_text(encoding="utf-8").split())

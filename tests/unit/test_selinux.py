@@ -594,8 +594,8 @@ class ImportAndSurfaceTests(unittest.TestCase):
                      "lib/swayshell/privileged_unit.py"):
             source = (ROOT / path).read_text()
             paths = set(re.findall(r"(?<![\w.~-])/(?:usr/)?s?bin/[\w.+-]*", source))
-            if path.endswith("/privileged_unit.py"):  # only the stop of the transient unit
-                self.assertEqual(paths, {"/usr/bin/systemctl"})
+            if path.endswith("/privileged_unit.py"):  # the stop of the transient unit and the call it stops
+                self.assertEqual(paths, {"/usr/bin/systemctl", "/usr/bin/systemd-run"})
             elif path.endswith("/selinux.py"):
                 self.assertEqual(paths, {f"/usr/{directory}/{name}" for directory in ("sbin", "bin")
                                          for name in ("sestatus", "getenforce", "getsebool", "setsebool",

@@ -511,10 +511,14 @@ STUB_HELPER = '''import json, os, sys
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "calls.log"), "a") as log:
     log.write(sys.argv[1] + "\\n")
 if sys.argv[1] == "add-port":
-    sys.stdout.write("not json")
-    sys.exit(1)
+    ANSWER
 print(json.dumps({"ok": True}))
 '''
+
+# The change ends without an answer, or with the answer of a helper that read the state itself.
+NO_ANSWER = 'sys.stdout.write("not json")\n    sys.exit(1)'
+STATE_ANSWER = ('print(json.dumps({"ok": False, "messageKey": "KEY", "backend": "firewalld", '
+                '"available": True, "active": True}))\n    sys.exit(0)')
 
 HARNESS = '''import QtQuick
 import Quickshell
@@ -532,15 +536,15 @@ ShellRoot {
             try {
                 if (!started) {
                     started = true;
-                    // The change ends without an answer; the person opens the activity tab meanwhile.
+                    // The person opens the activity tab while the change is being resolved.
                     if (!service.run(["add-port", "80", "tcp"], true)) throw new Error("run");
                     view.currentTab = 2;
                     return;
                 }
                 if (ticks > 300) throw new Error("timeout");
                 if (!service.settled || view.activityPending) return;
-                if (service.uncertainKey !== "firewall.change_uncertain" || !service.messageIsError
-                        || service.messageKey !== "firewall.change_uncertain")
+                if (service.uncertainKey !== "KEY" || !service.messageIsError
+                        || service.messageKey !== "KEY")
                     throw new Error("the warning was lost: " + service.messageKey + " / " + service.uncertainKey);
                 console.log("FIREWALL_REREAD_OK");
             } catch (error) { console.log("FIREWALL_TEST_FAILED", error); }
@@ -552,10 +556,9 @@ ShellRoot {
 
 
 class UncertainChangeWithActivityTabTests(unittest.TestCase):
-    """A change that nobody confirmed is read again and keeps its warning, whatever tab is open."""
+    """A change that nobody confirmed keeps its warning, whatever tab is open."""
 
-    @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
-    def test_opening_the_activity_tab_during_a_change_does_not_take_the_reread_away(self):
+    def run_harness(self, answer, key):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             shell = base / "shell"
@@ -568,8 +571,9 @@ class UncertainChangeWithActivityTabTests(unittest.TestCase):
             for entry in (ROOT / "shell/core").iterdir():
                 if entry.name != "firewall_cli.py":
                     (core / entry.name).symlink_to(entry)
-            (core / "firewall_cli.py").write_text(STUB_HELPER, encoding="utf-8")
-            (shell / "shell.qml").write_text(HARNESS, encoding="utf-8")
+            (core / "firewall_cli.py").write_text(STUB_HELPER.replace("ANSWER", answer.replace("KEY", key)),
+                                                  encoding="utf-8")
+            (shell / "shell.qml").write_text(HARNESS.replace("KEY", key), encoding="utf-8")
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "HOME": directory, "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory,
@@ -580,9 +584,34 @@ class UncertainChangeWithActivityTabTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, output)
             self.assertIn("FIREWALL_REREAD_OK", output)
             self.assertNotIn("FIREWALL_TEST_FAILED", output)
-            # The change, the re-read of its state and only then the activity the person asked for.
-            calls = (core / "calls.log").read_text(encoding="utf-8").split()
-            self.assertEqual(calls, ["add-port", "status", "connections"])
+            return (core / "calls.log").read_text(encoding="utf-8").split()
+
+    @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
+    def test_opening_the_activity_tab_during_a_change_does_not_take_the_reread_away(self):
+        # The change, the re-read of its state and only then the activity the person asked for.
+        self.assertEqual(self.run_harness(NO_ANSWER, "firewall.change_uncertain"),
+                         ["add-port", "status", "connections"])
+
+    @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
+    def test_an_uncertain_answer_that_carries_the_state_keeps_its_warning_too(self):
+        # The helper read the state itself (the deadline of its command, or a write nobody confirmed):
+        # the interface asks nothing more, and the activity tab does not clear the warning either.
+        for key in ("firewall.timeout_uncertain", "firewall.change_uncertain"):
+            with self.subTest(key=key):
+                self.assertEqual(self.run_harness(STATE_ANSWER, key), ["add-port", "connections"])
+
+
+class StopArgvTests(unittest.TestCase):
+    UNIT = "--unit=swayshell-priv-0123456789abcdef.service"
+
+    def test_only_a_systemd_run_call_of_ours_is_stopped(self):
+        stop = [SYSTEMCTL, "--user", "stop", "swayshell-priv-0123456789abcdef.service"]
+        self.assertEqual(privileged_unit.stop_argv([SYSTEMD_RUN, "--user", self.UNIT, "--", PKEXEC]), stop)
+        for wrapped in ([], [PKEXEC, self.UNIT, "--", "x"], ["/opt/evil/systemd-run", self.UNIT, "--", "x"],
+                        [SYSTEMD_RUN, "--user", "--", PKEXEC], [SYSTEMD_RUN, "--", self.UNIT],
+                        [SYSTEMD_RUN, "--user", "--unit=other.service", "--", PKEXEC]):
+            with self.subTest(wrapped=wrapped):
+                self.assertEqual(privileged_unit.stop_argv(wrapped), [])
 
 
 if __name__ == "__main__":
