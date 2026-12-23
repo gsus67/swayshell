@@ -844,9 +844,15 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   botón de energía de los diseños Eleven y Crystal ocultan la acción; en la lista
   [Energía](STARTMENU.md#energía) del menú de Inicio la fila permanece visible y
   atenuada. Si falta `/usr/bin/systemctl`, ese desplegable también oculta
-  Suspender, mientras que el panel y la lista la muestran desactivada. El
-  servicio no consulta `CanHibernate` al arrancar: solo al abrir el panel de
-  energía o el menú de Inicio. Solicita `Hibernate` a logind mediante
+  Suspender, mientras que el panel y la lista la muestran desactivada. Ese
+  desplegable no consulta nada por su cuenta: mientras no se haya comprobado
+  `CanHibernate` ni la presencia de `/usr/bin/systemctl`, cuenta ambas acciones
+  como no disponibles y las oculta, aunque el equipo las permita. El servicio no
+  consulta `CanHibernate` al arrancar: solo al abrir el panel de energía o el
+  menú de Inicio, salvo en Primeros pasos, donde espera a que pases de sección,
+  busques o elijas una fila que lo requiera (véase
+  [Energía](STARTMENU.md#energía)); hasta entonces el desplegable sigue sin
+  mostrar Suspender ni Hibernar. Solicita `Hibernate` a logind mediante
   `/usr/bin/busctl`. Salvo Bloquear, cada acción exige pulsar Confirmar entre
   400 ms y 5 segundos después de elegirla. Cancelar recibe el foco inicial.
   Cancelar o cerrar el panel elimina la confirmación.

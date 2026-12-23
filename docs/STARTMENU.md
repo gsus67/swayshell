@@ -443,7 +443,12 @@ En la lista Energía, Hibernar permanece visible: si logind no lo permite,
 selecciona la fila atenuada para ver qué revisar, y cada control queda
 deshabilitado si falta su herramienta. En cambio, el desplegable del botón de
 energía de los diseños Eleven y Crystal no muestra Suspender ni Hibernar cuando
-no están disponibles.
+no están disponibles. Ese desplegable no hace ninguna consulta propia: usa lo
+que ya se comprobó, y hasta entonces cuenta ambas acciones como no disponibles.
+Por eso, en Primeros pasos, antes de que la consulta se haga (al pasar a otra
+sección, buscar o elegir una de las filas citadas), el desplegable oculta
+Suspender e Hibernar aunque el equipo las permita; aparecen cuando la consulta
+termina.
 **Bloquear** desde el menú de Inicio o el panel `power` activa el bloqueo
 nativo, sin consultar `lock.backend`; si el nativo no está disponible o Sway lo
 rechaza, recurre a `swaylock`. En cambio, `swayshellctl lock` usa `swaylock -f`
