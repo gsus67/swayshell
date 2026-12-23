@@ -71,9 +71,11 @@ ShellRoot {
         property bool busy: false
         property string message: ""
         property string lockReason: ""
-        function refreshHibernate() {}
+        property int refreshes: 0
+        property bool checked: false
+        function refreshHibernate() { refreshes++; }
         function can(action) { return action !== "hibernate" && action !== "suspend"; }
-        function offered(action) { return can(action); }
+        function offered(action) { return !checked && ["hibernate", "suspend"].includes(action) || can(action); }
         function needsConfirmation(action) { return action !== "lock"; }
         function arm(action) { armedAction = action; }
         function cancel() { armedAction = ""; }
@@ -120,11 +122,20 @@ ShellRoot {
                     const powerButton = loader.item.controls().slice(-1)[0];
                     root.check(powerButton.objectName === "crystalPower", "Power closes the strip");
                     powerButton.forceActiveFocus();
+                    // The panel's own deferred probe may already have checked once.
+                    const before = power.refreshes;
                     keys.keyClick(Qt.Key_Return);
                     root.check(loader.item.energyMenu.visible, "Keyboard opens power menu");
-                    root.check(loader.item.energyMenu.count === 4, "Unavailable sleep actions hidden");
+                    root.check(power.refreshes === before + 1, "Opening the menu checks hibernation once");
+                    root.check(loader.item.energyMenu.count === 6, "Sleep actions are listed until checked");
                     keys.keyClick(Qt.Key_Escape);
                     root.check(!loader.item.energyMenu.visible, "Escape closes power menu");
+                    power.checked = true;
+                    keys.keyClick(Qt.Key_Return);
+                    root.check(power.refreshes === before + 2, "Each opening checks hibernation again");
+                    root.check(loader.item.energyMenu.count === 4, "Unavailable sleep actions hidden once checked");
+                    keys.keyClick(Qt.Key_Escape);
+                    root.check(!loader.item.energyMenu.visible, "Escape closes power menu again");
                     const strip = loader.item.controls().map(c => c.objectName);
                     root.check(panel.categories.filter(c => c.id !== "energy")
                         .every(c => strip.includes("crystal-" + c.id)), "Every category is in the strip");

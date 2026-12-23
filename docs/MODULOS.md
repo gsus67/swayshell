@@ -189,8 +189,10 @@ Con el tema `eleven`, Inicio activa el **diseño Eleven**: búsqueda con lupa,
 anclados paginados, recomendaciones con subtítulo en dos columnas, categorías
 plegadas en «Más opciones» y pie con avatar y energía. Reutiliza el mismo catálogo, buscador, lanzador, submenús y confirmaciones.
 Las categorías conservan Actualizar y Sistema, incluido el acceso a las acciones
-de seguridad. Suspender e Hibernar solo aparecen en el desplegable si el servicio
-las permite. Un clic derecho en una aplicación (también en búsqueda o Todas las
+de seguridad. Suspender e Hibernar aparecen en el desplegable mientras no se han
+comprobado (la comprobación se hace al pulsar el botón de energía) y desaparecen
+solo si esa comprobación concluye que el servicio no las permite; si falla o
+agota el tiempo, cuentan como no disponibles. Un clic derecho en una aplicación (también en búsqueda o Todas las
 aplicaciones) permite anclarla o desanclarla. Las recomendaciones priorizan las
 aplicaciones abiertas recientemente y completan el espacio con el catálogo.
 Escape conserva su función de cancelar, borrar, volver o cerrar; Tab recorre
@@ -867,9 +869,10 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   Reiniciar (`/usr/bin/systemctl reboot`) y Apagar (`/usr/bin/systemctl poweroff`). Cerrar sesión usa
   `I3.dispatch("exit")` de Quickshell. La unidad de usuario pasa a Quickshell
   el socket de Sway como `I3SOCK`.
-- Hibernar aparece si `CanHibernate` de logind devuelve `yes`. El servicio lo
-  consulta solo al abrir el panel o un menú que liste las acciones, nunca al
-  arrancar, y solicita `Hibernate` a logind mediante `/usr/bin/busctl`. Salvo
+- Hibernar está disponible si `CanHibernate` de logind devuelve `yes`; un fallo
+  o un tiempo agotado de la consulta cuenta como no disponible. El servicio lo
+  consulta solo al abrir el panel o un menú que liste las acciones (también al
+  pulsar el botón de energía de Eleven y Crystal), nunca al arrancar, y solicita `Hibernate` a logind mediante `/usr/bin/busctl`. Salvo
   Bloquear, cada acción exige pulsar Confirmar entre 400 ms y 5 segundos
   después de elegirla. Cancelar recibe el foco inicial. Cancelar o cerrar el
   panel elimina la confirmación.

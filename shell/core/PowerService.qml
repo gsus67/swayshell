@@ -29,7 +29,8 @@ Item {
         return runnerFor(Model.powerCommand(action))?.exists === true;
     }
     // Whether a menu may list the action: true while it has not been checked yet (nothing is
-    // checked before a menu opens), false only once the check found it unavailable.
+    // checked before a menu opens), false once the check found it unavailable. A check that
+    // fails or times out counts as unavailable (allowed stays false once done is set).
     function offered(action): bool {
         const runner = runnerFor(Model.powerCommand(action));
         if (!runner) return can(action);
