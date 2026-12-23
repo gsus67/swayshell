@@ -13,8 +13,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   contexto de archivos» escribías la ruta con el sufijo de subcarpetas (`/srv/web(/.*)?`), la
   regla resultaba `/srv/web(/.*)?(/.*)?` y se rechazaba como ruta no válida sin explicar por
   qué. Ahora la ruta se usa tal cual, la opción «Incluir todo lo que hay dentro» aparece
-  marcada y una nota explica que el sufijo no se añade otra vez; la ruta que reetiquetar por
-  defecto es la carpeta sin el sufijo.
+  marcada y bloqueada, y una nota explica que el sufijo no se añade otra vez; si la ruta no
+  es válida solo se muestra el error del campo y la opción queda libre, sin nota; la ruta que
+  reetiquetar por defecto es la carpeta sin el sufijo.
 - **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si
   faltaba la primera vez, abría por su cuenta una terminal para instalarlo (en Fedora, desde
   un repositorio de terceros). Ahora solo se ofrece cuando lo pides: desde el instalador

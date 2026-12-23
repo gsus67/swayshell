@@ -1812,7 +1812,12 @@ ShellRoot {
         // An invalid path with the suffix gets the error, not the note, and no valid request.
         idleView.filePath = "/etc(/.*)?";
         check("form_typed_suffix_invalid", idleView.fileTypedSuffix && idleView.filePathInvalid && !idleView.fileValid
-            && !shown(idleView, "selinuxCtxFileSuffixNote"));
+            && !idleView.fileSuffixFixed && !shown(idleView, "selinuxCtxFileSuffixNote"));
+        // Nothing is fixed then: the option is free and shows what was chosen (here on), no lock left unexplained.
+        check("form_typed_suffix_invalid_free", subfolders.checked && subfolders.interactive);
+        idleView.fileSubfolders = false;
+        check("form_typed_suffix_invalid_off", !subfolders.checked && subfolders.interactive);
+        idleView.fileSubfolders = true;
         idleView.filePath = "/srv/web";
         check("form_suffix_note_gone", !idleView.fileTypedSuffix && !shown(idleView, "selinuxCtxFileSuffixNote")
             && idleView.fileRequest.pattern === "/srv/web(/.*)?" && subfolders.interactive && subfolders.checked);

@@ -102,6 +102,9 @@ Item {
     // A path typed with the subfolders suffix already (/srv/web(/.*)?) is used as it is: the suffix is
     // not added a second time, whatever the option says, and the note under the field says so.
     readonly property bool fileTypedSuffix: Contexts.splitPattern(filePath.trim()).suffix
+    // The suffix fixes the option (checked, locked, with its note) only while the path is valid: an invalid
+    // path shows the field error, and the option goes back to what the user chose, free and without note.
+    readonly property bool fileSuffixFixed: fileTypedSuffix && !filePathInvalid
     readonly property var fileRequest: ({
         action: "set-context",
         pattern: filePath.trim() + (fileSubfolders && !fileTypedSuffix ? "(/.*)?" : ""),
@@ -653,15 +656,15 @@ Item {
                     objectName: "selinuxCtxFileSubfolders"
                     Accessible.name: I18n.t("selinux.ctx_file_subfolders")
                     entries: [{value: "yes", label: I18n.t("selinux.ctx_file_subfolders")}]
-                    current: view.fileSubfolders || view.fileTypedSuffix ? "yes" : ""
+                    current: view.fileSubfolders || view.fileSuffixFixed ? "yes" : ""
                     prefix: "selinuxCtxFileSubfolders_"
-                    locked: view.fileTypedSuffix
+                    locked: view.fileSuffixFixed
                     onChosen: view.fileSubfolders = !view.fileSubfolders
                 }
 
                 SectionNote {
                     objectName: "selinuxCtxFileSuffixNote"
-                    visible: view.fileTypedSuffix && !view.filePathInvalid
+                    visible: view.fileSuffixFixed
                     text: I18n.t("selinux.ctx_file_suffix_typed")
                 }
 

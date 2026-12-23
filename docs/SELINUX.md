@@ -494,9 +494,10 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
   cerrada del backend: un campo con texto que el puente rechazaría se marca como no
   válido y su botón no se habilita. Si la ruta ya se escribe con el sufijo `(/.*)?`, se
   usa tal cual y no se le añade otro: «Incluir todo lo que hay dentro» se muestra
-  marcado pero desactivado (conserva el foco y expone «No disponible ahora»), una nota
-  explica por qué (no sale si la ruta no es válida) y, al reetiquetar al guardar, la
-  ruta de reetiquetado es la carpeta base sin el sufijo.
+  marcado pero desactivado (conserva el foco y expone «No disponible ahora») y una nota
+  explica por qué; si la ruta no es válida no se fija nada: la opción vuelve a lo que
+  eligió el usuario, queda libre y sin nota, y solo se muestra el error del campo. Al
+  reetiquetar al guardar, la ruta de reetiquetado es la carpeta base sin el sufijo.
 - **Puertos**: añadir una regla (TCP o UDP, puerto o rango, uno de los 6 tipos) y quitar
   una regla de la lista cargada. La lista de reglas locales no se lee sola: el paso
   explícito «Cargar personalizaciones completas (autorización)» pide la vista previa de
