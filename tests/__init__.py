@@ -7,9 +7,9 @@ It also gives the run its own XDG_DATA_HOME, XDG_STATE_HOME, XDG_CACHE_HOME and 
 program a test starts, such as flatpak (`flatpak/repo`) or the QML test runner (`qmlcache`, input method
 settings), writes in a throwaway directory and not in the profile of whoever runs the tests.
 
-The directory is removed when the run ends, also when a signal stops it: SIGTERM and SIGHUP remove it, restore
-their default action and are raised again, so the run stops at once, ends by the signal and runs no more tests.
-Only SIGKILL leaves the directory.
+The directory is removed when the run ends, also when a signal stops it: SIGTERM, SIGHUP and SIGQUIT remove it,
+restore their default action and are raised again, so the run stops at once, ends by the signal and runs no more
+tests. What nothing can clean up leaves the directory: SIGKILL, a crash (SIGSEGV, SIGABRT) and os._exit.
 
 MISE_DATA_DIR and MISE_CONFIG_DIR keep pointing at the profile of the caller (set to where mise looks by default
 when they are unset), so a run started through a mise shim still finds its interpreter.
@@ -58,6 +58,9 @@ def detach_terminal():
             signal.signal(signal.SIGHUP, previous)
 
 
+# The signals that end a run without any `finally`: the probes of the tests end their groups on the same ones.
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
+
 XDG_DIRECTORIES = (
     ("XDG_DATA_HOME", "data"), ("XDG_STATE_HOME", "state"), ("XDG_CACHE_HOME", "cache"),
     ("XDG_CONFIG_HOME", "config"),
@@ -100,7 +103,7 @@ def isolate_profile():
     keep_mise_directories()
     root = Path(tempfile.mkdtemp(prefix="swayshell-tests-"))
     atexit.register(remove_profile, root, os.getpid())
-    for number in (signal.SIGTERM, signal.SIGHUP):
+    for number in STOP_SIGNALS:
         if signal.getsignal(number) == signal.SIG_DFL:  # one the caller ignores (nohup) stays ignored
             signal.signal(number, functools.partial(stop_cleanly, root, os.getpid()))
     for variable, name in XDG_DIRECTORIES:
@@ -111,4 +114,4 @@ def isolate_profile():
 
 builtins.input = refuse_input
 detach_terminal()
-ISOLATED_PROFILE = isolate_profile()
+isolate_profile()

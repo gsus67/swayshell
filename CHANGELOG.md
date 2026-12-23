@@ -17,9 +17,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   real, y estas últimas comprueban que no deja nada; la prueba de `probe` ejecuta el archivo como
   guion con todos los programas simulados, `git` incluido) e importar el paquete `tests` da a la
   ejecución su propio `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` y `XDG_CONFIG_HOME` en un
-  directorio temporal que se borra al terminar, también si una señal (`SIGTERM`, `SIGHUP`) detiene
-  la ejecución (se borra y la señal sigue su curso: la ejecución se detiene al momento, sin que la
-  prueba en curso la tome por un error ni se lancen las siguientes); solo `SIGKILL` lo deja.
+  directorio temporal que se borra al terminar, también si una señal (`SIGTERM`, `SIGHUP`,
+  `SIGQUIT`) detiene la ejecución (se borra y la señal sigue su curso: la ejecución se detiene al
+  momento, sin que la prueba en curso la tome por un error ni se lancen las siguientes); lo dejan
+  `SIGKILL`, un fallo como `SIGSEGV` o `SIGABRT` y `os._exit`. Las pruebas del sondeo de procesos
+  comprueban que las ejecuciones hijas, detenidas por señal, no dejan ningún directorio.
   `MISE_DATA_DIR` y `MISE_CONFIG_DIR` siguen apuntando a tu perfil, para que una ejecución lanzada
   desde un shim de mise encuentre su intérprete. Eso exige importar el paquete: un `discover` sin
   `-t .` o un solo módulo no lo garantizan, las guías ejecutan la suite con

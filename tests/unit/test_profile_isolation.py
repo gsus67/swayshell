@@ -18,7 +18,7 @@ from pathlib import Path
 
 import tests
 from tests import XDG_DIRECTORIES
-from tests.unit.probe_process import popen_in_group, read_line, run_in_group
+from tests.unit.probe_process import STOP_SIGNALS, popen_in_group, read_line, run_in_group
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "shell/modules/startmenu"
@@ -26,10 +26,14 @@ MODULE = ROOT / "shell/modules/startmenu"
 # A unittest run that imports the tests, with the signal handlers the caller would have, over a module whose
 # first test waits and whose second one leaves a mark if the run goes on.
 RUN = """
+import ctypes
 import signal
 import sys
 import unittest
 
+# PR_SET_DUMPABLE off: dying from SIGQUIT must not leave a core dump behind.
+if ctypes.CDLL(None).prctl(4, ctypes.c_ulong(0)):
+    sys.exit("prctl failed")
 signal.signal(getattr(signal, sys.argv[2]), signal.SIG_DFL)
 sys.path.insert(0, sys.argv[1])
 import tests
@@ -154,7 +158,7 @@ class ProfileIsolationTests(unittest.TestCase):
                     self.assertFalse(any("swayshell-tests-" in value for value in printed.values()))
 
     def test_a_signal_stops_the_run_and_removes_the_throwaway_profile(self):
-        for name in ("SIGTERM", "SIGHUP"):
+        for name in (signal.Signals(number).name for number in tests.STOP_SIGNALS):
             with self.subTest(signal=name), tempfile.TemporaryDirectory() as directory:
                 (Path(directory) / "waiting_tests.py").write_text(WAITING_TESTS, encoding="utf-8")
                 mark = Path(directory) / "continued"
@@ -184,7 +188,11 @@ class ProfileIsolationTests(unittest.TestCase):
         # run would use the profile of the caller.
         command = re.compile(r"unittest discover\b[^`\n]*")
         found = []
-        guides = [ROOT / "CONTRIBUTING.md", ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md"))]
+        guides = [
+            *(ROOT / name for name in ("AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md")),
+            *sorted((ROOT / "docs").rglob("*.md")),
+            *sorted((ROOT / ".github").rglob("*.yml")),
+        ]
         for guide in guides:
             for line in guide.read_text(encoding="utf-8").splitlines():
                 found.extend((guide.name, match.group()) for match in command.finditer(line))
@@ -192,6 +200,10 @@ class ProfileIsolationTests(unittest.TestCase):
         for path, text in found:
             with self.subTest(path=path, command=text):
                 self.assertRegex(text, r"-t \.(\s|$)")
+
+    def test_the_stop_signals_are_the_ones_the_probes_end_their_groups_on(self):
+        self.assertEqual(tests.STOP_SIGNALS, STOP_SIGNALS)
+        self.assertIn(signal.SIGQUIT, tests.STOP_SIGNALS)
 
 
 if __name__ == "__main__":

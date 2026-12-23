@@ -22,7 +22,7 @@ python3 -m unittest discover -s tests/unit -t .
 
 Importar el paquete `tests` da a la ejecución su propio `XDG_DATA_HOME`, `XDG_STATE_HOME`,
 `XDG_CACHE_HOME` y `XDG_CONFIG_HOME` en un directorio temporal que se borra al terminar (también
-con `SIGTERM` o `SIGHUP`; solo `SIGKILL` lo deja), de modo que ninguna prueba escribe en tu perfil
+con `SIGTERM`, `SIGHUP` o `SIGQUIT`; lo dejan `SIGKILL`, un fallo como `SIGSEGV` o `SIGABRT` y `os._exit`), de modo que ninguna prueba escribe en tu perfil
 (#318). Por eso el comando lleva `-t .`: sin él, o al lanzar un solo módulo, el paquete puede no
 importarse y la ejecución usaría tu perfil. Para un módulo concreto usa
 `python3 -m unittest tests.unit.<módulo>`, que sí lo importa. Si ejecutas la suite a través de un
