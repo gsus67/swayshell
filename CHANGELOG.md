@@ -12,8 +12,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Si no se puede leer la lista de aplicaciones, Inicio ya no ofrece instalarlas (#313).**
   Las aplicaciones que se reconocen por su acceso directo y no constan como instaladas aparecen
   como «Desconocido», sin acción, y el pie avisa del fallo; las que no tienen acceso directo que
-  comprobar (como las herramientas de IA de terminal) conservan su estado. El estado se
-  mantiene hasta que una lectura termina bien. Tampoco se ofrece instalar
+  comprobar (como las herramientas de IA de terminal) conservan su estado. Inicio vuelve a
+  leer la lista cada vez que se abre: un fallo se mantiene hasta que una lectura termina bien, y
+  mientras ninguna lo haya hecho cada apertura muestra «Cargando aplicaciones…» hasta que
+  responde o vence su plazo de 5 s. Tampoco se ofrece instalar
   antes de la primera respuesta, y las filas de catálogo de sus páginas (Instalar, Mensajería,
   Juegos, IA…) quedan inactivas con «Comprobando herramientas del sistema…» mientras el sistema comprueba lo instalado,
   como ya hacía la búsqueda. El paso de la máquina Windows de Primeros pasos también aparece como

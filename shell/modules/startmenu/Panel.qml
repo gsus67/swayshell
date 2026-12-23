@@ -1178,7 +1178,12 @@ FocusScope {
         const state = catalogState(entry);
         if (state === "unknown")
             return "startmenu.apps_unknown";
-        return state !== "loading" ? "" : maintenance.loading ? "startmenu.maintenance_loading" : "startmenu.loading";
+        return state !== "loading" ? "" : loadingReason();
+    }
+
+    // What a catalog row waits for: the system probe first, then the application list. Rows and page say the same.
+    function loadingReason(): string {
+        return maintenance.loading ? "startmenu.maintenance_loading" : "startmenu.loading";
     }
 
     function catalogLauncher(entry: var): var {
@@ -1201,7 +1206,8 @@ FocusScope {
     }
 
     function catalogContext(removing, labels) {
-        return {removing, labels, isRemoval: isRemovalRow, state: catalogState, catalogRow: catalogRowFor};
+        return {removing, labels, isRemoval: isRemovalRow, state: catalogState, catalogRow: catalogRowFor,
+            loadingLabel: () => I18n.t(loadingReason())};
     }
 
     // The uninstall row of the same catalog app. Apps without a supported uninstaller have none.

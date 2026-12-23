@@ -42,7 +42,14 @@ class CatalogRefreshTests(unittest.TestCase):
             source = service.read_text(encoding="utf-8")
             # Only the catalog deadline, shortened so the probe does not wait for the real one.
             self.assertEqual(source.count("interval: 5000"), 1)
-            service.write_text(source.replace("interval: 5000", "interval: 3000"), encoding="utf-8")
+            source = source.replace("interval: 5000", "interval: 3000")
+            # A hook right after the deadline stops the process: it was asked to end but has not exited yet.
+            marker = "            catalog.running = false;\n"
+            self.assertEqual(source.count(marker), 1)
+            source = source.replace(marker, marker + "            apps.deadlineKilled();\n")
+            flag = "    property bool refreshPending: false\n"
+            self.assertEqual(source.count(flag), 1)
+            service.write_text(source.replace(flag, flag + "    signal deadlineKilled()\n"), encoding="utf-8")
             helper = root / "modules/startmenu/apps.py"
             helper.parent.mkdir(parents=True)
             helper.write_text(FAKE_APPS, encoding="utf-8")
@@ -99,8 +106,8 @@ ShellRoot {
 
     ApplicationService {
         id: service
-        // The deadline has just given up and is still killing the process: it has not exited, whatever the event order.
-        onFailedChanged: if (root.scenario === "late" && failed && !root.asked) {
+        // The deadline has stopped the process, which has not exited yet: a request made now is still owed.
+        onDeadlineKilled: if (root.scenario === "late" && !root.asked) {
             root.asked = true;
             service.refresh();
             if (!service.refreshPending)

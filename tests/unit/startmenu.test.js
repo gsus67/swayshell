@@ -106,6 +106,11 @@ const loadingRows = Search.contextual(Search.search(catalogIndex, "root", "claud
 });
 assert.deepEqual(action(loadingRows), [["claude", "ai", "", "Cargando"]]);
 assert.equal(loadingRows[0].displayOnly, true);
+// A row says what it waits for: the label of the context decides, not always the system probe's.
+const waitingRows = Search.contextual(Search.search(catalogIndex, "root", "claude"), {
+    removing: false, isRemoval, state: () => "loading", labels: catalogLabels, loadingLabel: () => "Cargando aplicaciones",
+});
+assert.deepEqual(action(waitingRows), [["claude", "ai", "", "Cargando aplicaciones"]]);
 // Remove section: only removals of what is installed; a CLI without uninstaller gets an informative row.
 assert.deepEqual(action(catalogRows("codex", {"ai:codex": "installed"}, {removing: true})),
     [["codex", "remove-ai", "remove", "Eliminar"]]);
@@ -279,6 +284,9 @@ assert.ok(panel.includes('maintenance.run("open-ai", id)'));
 assert.ok(panel.includes('app: "ai:" + id'));
 assert.ok(panel.includes("Search.catalogState(entry"));
 assert.ok(panel.includes("catalogRow: catalogRowFor"));
+// Search rows and the page footer name the same wait, from one function.
+assert.ok(panel.includes("loadingLabel: () => I18n.t(loadingReason())"));
+assert.ok(panel.includes('return state !== "loading" ? "" : loadingReason();'));
 assert.ok(panel.includes('"signal.desktop"') && panel.includes('"heroic.desktop"'));
 assert.ok(panel.includes("[maintenanceData.corsair_hub_id]"));
 assert.ok(panel.includes('catalogEntry("tools", appItem(id, "startmenu.rustdesk"'));

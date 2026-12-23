@@ -64,7 +64,8 @@ function search(index, page, query, enabled = entry => !entry.disabled, locale) 
 // Adapts global results to what the user can do with each catalog app (entries carrying `app`).
 // context: {removing, isRemoval(row), state(row) -> "installed" | "present" | "missing" | "loading" | "unknown",
 //           labels: {install, open, remove, loading, installed, unknown},
-//           catalogRow(row) -> catalog row of the same app | null}.
+//           catalogRow(row) -> catalog row of the same app | null,
+//           loadingLabel(row) -> what a loading row waits for, when that is not always labels.loading (optional)}.
 // Inside Remove only removal rows survive. Elsewhere one row per app offers install, open or nothing while the
 // state is loading or unknown; its removal twin is dropped. A plain application row that belongs to a catalog app
 // is replaced by that app's row (keeping the application id in `appId` for pinning), so each app shows once.
@@ -94,10 +95,11 @@ function contextual(rows, context) {
             next = row;
         } else if (!context.isRemoval(entry)) {
             const state = context.state(entry);
+            const detail = state === "present" ? context.labels.installed
+                : state === "loading" && context.loadingLabel ? context.loadingLabel(entry) : context.labels[state];
             // "present" means installed but with nothing to open: shown, never offered again.
             next = ["loading", "present", "unknown"].includes(state)
-                ? Object.assign({}, entry, {catalogAction: "", displayOnly: true,
-                    detail: state === "present" ? context.labels.installed : context.labels[state]})
+                ? Object.assign({}, entry, {catalogAction: "", displayOnly: true, detail})
                 : Object.assign({}, entry, state === "installed"
                     ? {catalogAction: "open", detail: context.labels.open}
                     : {catalogAction: "install", detail: context.labels.install});
