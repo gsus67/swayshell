@@ -403,10 +403,9 @@ Esos comandos son los de un `/mnt` normal. Si `/mnt` es un enlace de root a
 (`/var/mnt/<nombre>`), que es la que aparece en `restorecon` y en las
 comprobaciones; la regla de `semanage` se escribe con `/mnt/<nombre>` cuando la
 política de SELinux declara `/var/mnt` equivalente a `/mnt` (no al revés) y, si
-no, con `/var/mnt/<nombre>`. Se
-revisan las reglas y equivalencias locales escritas con cualquiera de las dos
-rutas. Una equivalencia local entre `/var/mnt` y `/mnt` detiene siempre la
-reparación.
+no, con `/var/mnt/<nombre>`. Se revisan las reglas y equivalencias locales
+escritas con cualquiera de las dos rutas. Una equivalencia local entre
+`/var/mnt` y `/mnt` detiene siempre la reparación.
 
 Ese mismo enlace cuenta para el resto de acciones: los discos montados en
 `/var/mnt` no figuran como partición del sistema, así que se pueden **Abrir** y
@@ -438,10 +437,10 @@ iniciar** lo dicen, sin culpar al enlace: se crea con
 
 El servicio de Swayshell corre aislado y desde dentro los archivos de `root` se
 ven con el UID de desbordamiento del sistema (normalmente 65534), igual que los
-de cualquier otro usuario sin correspondencia en ese espacio de usuarios. Ese UID se
-admite como dueño solo para mostrar el menú y para **Abrir** y **Desmontar**;
-**Montar al iniciar** y la reparación se ejecutan en el terminal, fuera del
-servicio, y exigen que el dueño sea `root`.
+de cualquier otro usuario sin correspondencia en ese espacio de usuarios. Ese
+UID se admite como dueño solo para mostrar el menú y para **Abrir** y
+**Desmontar**; **Montar al iniciar** y la reparación se ejecutan en el
+terminal, fuera del servicio, y exigen que el dueño sea `root`.
 
 Se detiene sin cambiar nada si la consulta falla o si alguna regla o
 equivalencia local puede afectar a `/mnt/<nombre>` o a algo dentro: `semanage`
