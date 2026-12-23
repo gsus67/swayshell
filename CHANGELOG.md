@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al
+  hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
+  conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese
+  hilo. Ahora el cierre espera a que termine. Solo cambian las pruebas.
 - **SELinux: un tipo de servicio ya no abre una carpeta personal entera ni las ocultas
   (#290).** Las reglas sobre `/home/<usuario>`, sobre sus carpetas y archivos ocultos (como `.ssh`
   o `.netrc`) o sobre lo que hay dentro de esas carpetas solo admiten `user_home_t`; el
