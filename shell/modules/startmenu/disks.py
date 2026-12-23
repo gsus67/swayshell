@@ -307,11 +307,13 @@ def entries(*, rows=None, fstab=FSTAB, runner=None, mount_root=MOUNT_ROOT):
     behind = rejected_bases(mount_root, real_root)
     # Enlace admitido a una carpeta que no existe: nada puede estar montado detrás y el motivo es esa carpeta.
     absent = behind is not None and missing_target(mount_root, display=True) is not None
+    # Una sola vez por lista: is_system no vuelve a mirar /mnt por cada fila.
+    bases = behind if behind is not None else ((str(real_root),) if real_root else ())
     menu = []
     for row in listing:
         uuid = row.get("uuid") or ""
         enabled = valid_uuid(uuid) and uuid in marked
-        system = is_system(row, mount_root, display=True, bases=behind)
+        system = is_system(row, mount_root, display=True, bases=bases)
         # Solo parece del sistema por estar tras un enlace no admitido: el motivo es el enlace
         # (también para Abrir y Desmontar, que no funcionan por ese enlace).
         mnt_link = behind is not None and not system and is_system(row, mount_root, bases=())

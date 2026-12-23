@@ -1397,6 +1397,18 @@ class IconRepairTests(DisksLayout):
         self.assertEqual(len(menu), 4)
         self.assertEqual(work.call_count, 1)
 
+    def test_the_menu_works_out_the_link_once_per_listing_whatever_mnt_is(self):
+        rows = [self.row(uuid=f"1234-ABC{n}", mountpoint=f"/run/media/user/D{n}") for n in range(4)]
+        self.fstab.write_text("")
+        for name in ("plain folder", "accepted link"):
+            with self.subTest(mnt=name):
+                if name == "accepted link":
+                    self.link_mount_root()
+                with patch.object(disks, "linked_root", wraps=disks.linked_root) as work:
+                    menu = disks.entries(rows=rows, fstab=self.fstab, mount_root=self.mount_root)
+                self.assertEqual(len(menu), 4)
+                self.assertEqual(work.call_count, 1)
+
     def test_mount_at_boot_writes_nothing_through_a_link_that_is_not_accepted(self):
         self.link_mount_root()
         self.fstab.write_text("")
