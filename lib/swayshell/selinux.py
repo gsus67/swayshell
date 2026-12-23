@@ -1327,6 +1327,12 @@ def _alert_fix(label_rule, suggestion):
     return result["fields"]
 
 
+def _refuse_port_lists_of_other_fix(fields, local_ports, policy_ports):
+    """Only a port suggestion takes the rules of the ports: any other one refuses them."""
+    if fields["operation"] != "port" and (local_ports is not None or policy_ports is not None):
+        raise SelinuxError("selinux.action_invalid")
+
+
 def _boolean_fix_scope(fields):
     return "permanent" if fields["persistent"] else "session"
 
@@ -1335,10 +1341,12 @@ def preview_alert_fix(label_rule, suggestion, *, binaries=None, run=None, euid=N
                       local_ports=None, policy_ports=None):
     """What `apply_alert_fix` would run for one safe suggestion. Runs only the reads of its checks.
 
-    `local_ports` and `policy_ports` are only used (and then required) by a port suggestion.
+    `local_ports` and `policy_ports` are only used (and then required) by a port suggestion; any
+    other one refuses them (`selinux.action_invalid`).
     """
     _require_user(euid)
     fields = _alert_fix(label_rule, suggestion)
+    _refuse_port_lists_of_other_fix(fields, local_ports, policy_ports)
     binaries, run = _start(binaries, euid, run)
     operation = fields["operation"]
     if operation == "boolean":
@@ -1369,10 +1377,12 @@ def apply_alert_fix(label_rule, suggestion, *, binaries=None, run=None, euid=Non
     """Apply one safe suggestion through the same validated change the other pages use.
 
     The argv is built from the typed fields with the detected binaries; no text of `sealert` is
-    ever run. `local_ports` and `policy_ports` are only used (and then required) by a port suggestion.
+    ever run. `local_ports` and `policy_ports` are only used (and then required) by a port suggestion;
+    any other one refuses them (`selinux.action_invalid`).
     """
     _require_user(euid)
     fields = _alert_fix(label_rule, suggestion)
+    _refuse_port_lists_of_other_fix(fields, local_ports, policy_ports)
     operation = fields["operation"]
     options = {"binaries": binaries, "run": run, "euid": euid, "env": env}
     if operation == "boolean":

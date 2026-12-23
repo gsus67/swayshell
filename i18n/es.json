@@ -1810,6 +1810,8 @@
   "security.invalid_shell": "El inicio automático requiere un shell de acceso válido incluido en /etc/shells; no se permiten nologin ni false.",
   "security.failed": "No se pudo cambiar el inicio automático. Comprueba que el servicio swayshell-polkit está activo. La autorización puede haberse cancelado o la configuración no pertenece a este shell. Se han conservado los archivos existentes.",
   "security.saved": "Ajuste guardado. Se aplicará en el próximo acceso mediante SDDM.",
+  "security.probe_failed": "No se pudo leer el estado del inicio automático, así que no se sabe si está activado. Vuelve a leerlo. Si sigue fallando, revisa como administrador el archivo /etc/sddm.conf.d/zz-swayshell-autologin.conf. Si es un enlace o no lo escribió este panel, desactivar desde aquí no lo quita: si no lo quieres, bórralo en una terminal con: sudo rm -i /etc/sddm.conf.d/zz-swayshell-autologin.conf",
+  "security.retry": "Volver a leer el estado",
   "startmenu.disks_restore_failed": "La operación falló y no se pudo confirmar la restauración de /etc/fstab. Revisa el archivo y su copia antes de reiniciar.",
   "startmenu.disks_backup_failed": "No se pudo crear la copia de /etc/fstab. No se modificó el archivo.",
   "install.optional_disks": "Permite consultar, montar y abrir discos.",

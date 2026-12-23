@@ -2193,6 +2193,23 @@ ShellRoot {
         check("f_rules_ends_and_limit", same(sf.rulesFor(vf.portRequest).policy, [touching])
             && sf.rulesFor({action: "set-port", protocol: "tcp", port: "3000-3299",
                 type: "ssh_port_t"}).policy.length === 256);
+        // More than 256 rules overlap a wide range: the cut keeps exactly 256, in whatever order the
+        // policy lists them, and at most the few generic ranges are of a generic type, so what is
+        // sent still holds rules that are a conflict (the helper answers it, see PortTests).
+        const genericTypes = ["reserved_port_t", "hi_reserved_port_t", "unreserved_port_t", "ephemeral_port_t"];
+        const genericRanges = [{type: "reserved_port_t", protocol: "tcp", port: "1-511"},
+            {type: "hi_reserved_port_t", protocol: "tcp", port: "512-1023"},
+            {type: "unreserved_port_t", protocol: "tcp", port: "1024-32767"},
+            {type: "ephemeral_port_t", protocol: "tcp", port: "32768-60999"},
+            {type: "unreserved_port_t", protocol: "tcp", port: "61001-65535"}];
+        const wide = {action: "set-port", protocol: "tcp", port: "1-65535", type: "ssh_port_t"};
+        const notGeneric = rules => rules.filter(rule => genericTypes.indexOf(rule.type) < 0).length;
+        sf.policyPorts = genericRanges.concat(longList);
+        const cutFirst = sf.rulesFor(wide).policy;
+        sf.policyPorts = longList.concat(genericRanges);
+        const cutLast = sf.rulesFor(wide).policy;
+        check("f_rules_cut_keeps_conflicts", cutFirst.length === 256 && cutLast.length === 256
+            && notGeneric(cutFirst) >= 256 - genericRanges.length && notGeneric(cutLast) === 256);
         sf.policyPorts = portPolicy;
         named(vf, "selinuxCtxPortReview").clicked();
         const askedF = argv(sf.previewCommand);

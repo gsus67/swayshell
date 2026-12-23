@@ -3303,8 +3303,10 @@ class AlertListTests(unittest.TestCase):
 class AlertFixTests(unittest.TestCase):
     def fix(self, function, suggestion, label_rule="false", run=None, **options):
         run = run or ScriptedRun()
+        # Only a port suggestion takes the lists of the ports: any other one refuses them.
+        lists = NO_PORTS if isinstance(suggestion, str) and "semanage port" in suggestion else {}
         return function(label_rule, suggestion, binaries=ALERT_BINARIES, run=run, readers=readers(),
-                        **USER, **{**NO_PORTS, **options}), run
+                        **USER, **{**lists, **options}), run
 
     def test_a_port_fix_is_refused_without_the_lists_or_over_an_existing_rule(self):
         for function in (se.preview_alert_fix, se.apply_alert_fix):
@@ -3483,9 +3485,10 @@ class AlertFixTests(unittest.TestCase):
                 (PORT_FIX, [[PKEXEC, SEMANAGE, "port", "-a", "-t", "http_port_t", "-p", "tcp", "8080"]])):
             run = (runner({GETSEBOOL: done(GETSEBOOL_NORMAL), SYSTEMD_RUN: done("")})
                    if suggestion == BOOLEAN_FIX else ScriptedRun())
+            lists = NO_PORTS if suggestion == PORT_FIX else {}
             with self.subTest(suggestion=suggestion):
                 result = se.apply_alert_fix("false", suggestion, binaries=binaries, run=run, readers=readers(),
-                                            env=session, **NO_PORTS, **USER)
+                                            env=session, **lists, **USER)
                 self.assertTrue(result["ok"])
                 wrapped = [(call, options) for call, options in zip(run.calls, run.options)
                            if call[0] == SYSTEMD_RUN]
@@ -3590,6 +3593,14 @@ class AlertBridgeTests(unittest.TestCase):
             self.assertEqual(run.privileged(), privileged)
         self.assertEqual(self.call(["set-enforcing"], ScriptedRun()),
                          {"ok": False, "messageKey": "selinux.enforcing_unchanged"})
+
+    def test_the_port_lists_are_refused_for_a_fix_that_is_not_a_port(self):
+        for action in ("preview-apply-alert-fix", "apply-alert-fix"):
+            for suggestion in (BOOLEAN_FIX, RESTORECON_FIX, FCONTEXT_FIX):
+                for lists in (["[]", "[]"], ['[{"type":"http_port_t","protocol":"tcp","port":"80"}]', "[]"]):
+                    with self.subTest(action=action, suggestion=suggestion[:20], lists=len(lists[0])):
+                        self.assertEqual(self.call([action, "false", suggestion, *lists], no_run),
+                                         {"ok": False, "messageKey": "selinux.action_invalid"})
 
     def test_no_other_argument_shape_runs_anything(self):
         for arguments in (["alerts", "-a"], ["set-enforcing", "0"], ["set-enforcing", "1"],

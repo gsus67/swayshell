@@ -750,6 +750,21 @@ class PortTests(unittest.TestCase):
             with self.subTest(protocol=protocol, port=port):
                 reject(self, "selinux.preflight.conflict", self.add, protocol, port, [])
 
+    def test_a_list_cut_at_256_overlapping_rules_still_answers_conflict(self):
+        # The interface sends at most 256 of the rules that overlap a range, in the order of the policy.
+        # Only the few generic ranges are not a conflict, so any cut of more rules than they are holds
+        # one that is: the order (generic first or last) cannot hide it.
+        generic = self.POLICY[:5]
+        others = [("http_port_t", "tcp", str(3000 + n)) for n in range(300)]
+        self.assertLess(len(generic), 256)
+        for name, policy in (("generic first", generic + others), ("generic last", others + generic)):
+            with self.subTest(order=name):
+                cut = policy[:256]
+                self.assertEqual(len(cut), 256)
+                reject(self, "selinux.preflight.conflict", self.add, "tcp", "1-65535", [], cut)
+        # Only generic ranges overlapping (what is left when nothing else shares the port) pass.
+        self.assertEqual(self.add("tcp", "40000-40010", [], generic), {"mode": "enforcing"})
+
     def test_the_very_range_of_a_generic_rule_of_the_policy_is_a_conflict(self):
         for port in ("1-511", "512-1023", "1024-32767", "32768-60999", "61001-65535"):
             with self.subTest(port=port):
