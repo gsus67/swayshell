@@ -6,6 +6,7 @@ service state writes use D-Bus/Polkit; other writes use validated pkexec argumen
 """
 
 from dataclasses import dataclass
+import hashlib
 import ipaddress
 import os
 from pathlib import Path
@@ -57,6 +58,7 @@ FIREWALLD_PORT_RE = re.compile(r"([1-9][0-9]{0,4})(?:-([1-9][0-9]{0,4}))?/(tcp|u
 UFW_TARGET_RE = re.compile(r"([1-9][0-9]{0,4})(?::([1-9][0-9]{0,4}))?(?:/(tcp|udp))?", re.ASCII)
 SERVICE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}", re.ASCII)
 ZONE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", re.ASCII)
+HEADER_ANNOTATION_RE = re.compile(r"(\S*[^\s:])\s+\((?:default|active)(?:, (?:default|active))*\)")
 CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 # Kernel names have at most 15 bytes. "+" (a firewalld wildcard), "/", ":" and spaces are refused.
 INTERFACE_NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.@-]{0,14}", re.ASCII)
@@ -69,14 +71,32 @@ UFW_RULE_LINE_RE = re.compile(
     r"(?P<source>.+)$",
     re.ASCII,
 )
+# The other lines `ufw status` prints above its table (the status and default lines are parsed).
+UFW_PREAMBLE_RE = re.compile(
+    r"(?:logging|registro|new profiles|perfiles nuevos|nuevos perfiles)\s*:"
+    r"|(?:to\s+action\s+from|hasta\s+acci[oó]n\s+desde)$",
+    re.IGNORECASE,
+)
 UFW_DEFAULT_IN_RE = re.compile(r"\b(allow|deny|reject)\s*\((?:incoming|entrante)\)", re.IGNORECASE)
 UFW_DEFAULT_OUT_RE = re.compile(r"\b(allow|deny|reject)\s*\((?:outgoing|saliente)\)", re.IGNORECASE)
 UFW_DEFAULT_ROUTED_RE = re.compile(r"\b(allow|deny|reject|disabled)\s*\((?:routed|enrutado)\)", re.IGNORECASE)
+UFW_DEFAULT_PART_RE = re.compile(
+    r"(?:allow|deny|reject)\s*\((?:incoming|entrante|outgoing|saliente)\)"
+    r"|(?:allow|deny|reject|disabled)\s*\((?:routed|enrutado)\)", re.IGNORECASE)
+UFW_STATES = {"active": True, "activo": True, "inactive": False, "inactivo": False}
+# Keys that follow a zone name in the listing of active zones.
+FIREWALLD_BINDING_KEYS = ("interfaces", "sources")
 FIREWALLD_LIST_KINDS = {
     "interfaces": "interface", "sources": "source", "protocols": "protocol",
     "forward-ports": "forward-port", "source-ports": "source-port", "icmp-blocks": "icmp-block",
 }
 FIREWALLD_FLAG_KINDS = ("forward", "masquerade", "icmp-block-inversion")
+# Shown only when they differ from the default, 0.
+FIREWALLD_PRIORITY_KINDS = ("ingress-priority", "egress-priority")
+# They describe the zone and are not settings.
+FIREWALLD_METADATA_KEYS = ("summary", "description", "short", "version")
+# Longest text read for one field. A longer one is cut with an ellipsis and marked "truncated".
+READ_LIMIT = 2048
 
 UFW_FILE_POLICY_MAP = {
     "ACCEPT": "allow",
@@ -176,6 +196,18 @@ def sanitize_text(value, limit=120):
         return ""
     cleaned = CONTROL_CHARS_RE.sub("", value).strip()
     return cleaned[:limit]
+
+
+def _read_text(value):
+    """A field that was read, and whether it had to be cut; a cut one ends in an ellipsis."""
+    cleaned = sanitize_text(value, None)
+    if len(cleaned) <= READ_LIMIT:
+        return cleaned, False
+    return cleaned[:READ_LIMIT - 1] + "\u2026", True
+
+
+def _cut_mark(cut):
+    return {"truncated": True} if cut else {}
 
 
 def _check_port_number(text):
@@ -479,26 +511,55 @@ def parse_firewalld_zones(text):
     return zones
 
 
+def _firewalld_header(line):
+    """The zone named on a header line, alone or followed by "(default, active)"; None otherwise."""
+    name, *rest = line.split(maxsplit=1)
+    annotation = rest[0].strip() if rest else ""
+    if ".." in name or not ZONE_NAME_RE.fullmatch(name):
+        return None
+    if annotation:
+        if not (annotation.startswith("(") and annotation.endswith(")")):
+            return None
+        if {part.strip() for part in annotation[1:-1].split(",")} - {"default", "active"}:
+            return None
+    return name
+
+
+def _full_match(shown, value):
+    """What to compare between configurations when the shown text is not the whole value."""
+    return {} if shown == value else {"match": [_digest(value)]}
+
+
+def _id_suffix(shown, value):
+    return "" if shown == value else "#" + _digest(value)[:16]
+
+
 def parse_firewalld_list_all(text):
+    """Read one zone's listing. A line that is not understood is kept as an unrecognized entry."""
     zone = ""
     target = ""
+    target_cut = False
     interfaces = []
     sources = []
     services = []
     ports = []
     rich_rules = []
     settings = []
+    unknown = []
     section = ""
 
-    for raw_line in (text or "").splitlines():
+    # Only "\n" ends a line: a Unicode line separator inside a value must not start another one.
+    for raw_line in (text or "").split("\n"):
         stripped = raw_line.strip()
         if not stripped:
             continue
         if not raw_line.startswith((" ", "\t")):
             section = ""
-            header_zone = stripped.split(" ", 1)[0]
-            if ".." not in header_zone and ZONE_NAME_RE.fullmatch(header_zone):
-                zone = header_zone
+            name = _firewalld_header(stripped)
+            if not zone and name:
+                zone = name
+            else:
+                unknown.append(stripped)
             continue
         if section == "rich rules" and stripped.startswith("rule "):
             rich_rules.append(stripped)
@@ -506,91 +567,112 @@ def parse_firewalld_list_all(text):
         if section == "forward-ports" and stripped.startswith("port="):
             settings.append(("forward-port", stripped))
             continue
-        if ":" not in stripped:
+        # Items listed under a key are indented further than the keys.
+        if raw_line.startswith(("\t", "    ")):
+            unknown.append(": ".join((section, stripped)) if section else stripped)
             continue
-        key, raw_value = stripped.split(":", 1)
+        key, separator, raw_value = stripped.partition(":")
+        if not separator:
+            section = ""
+            unknown.append(stripped)
+            continue
         key = key.strip().lower()
         value = raw_value.strip()
         section = key
         if key == "target":
-            target = sanitize_text(value, 32)
+            target, target_cut = _read_text(value)
         elif key == "interfaces":
-            interfaces = list(map(sanitize_text, value.split()))
-            settings.extend(("interface", interface) for interface in interfaces)
+            interfaces = [_read_text(item)[0] for item in value.split()]
+            settings.extend(("interface", item) for item in value.split())
         elif key == "sources":
-            sources = list(map(sanitize_text, value.split()))
-            settings.extend(("source", source) for source in sources)
+            sources = [_read_text(item)[0] for item in value.split()]
+            settings.extend(("source", item) for item in value.split())
+        # Reading keeps every entry: the write validators only decide what can be removed.
         elif key == "services":
-            for token in value.split():
-                if SERVICE_NAME_RE.fullmatch(token) and token not in services:
-                    services.append(token)
+            services = list(dict.fromkeys([*services, *value.split()]))
         elif key == "ports":
-            for token in value.split():
-                if FIREWALLD_PORT_RE.fullmatch(token):
-                    try:
-                        validate_firewalld_port_spec(token)
-                    except FirewallError:
-                        continue
-                    if token not in ports:
-                        ports.append(token)
+            ports = list(dict.fromkeys([*ports, *value.split()]))
         elif key == "rich rules":
             if value:
                 rich_rules.append(value)
         elif key in FIREWALLD_LIST_KINDS:
             settings.extend((FIREWALLD_LIST_KINDS[key], item) for item in value.split())
-        elif key in FIREWALLD_FLAG_KINDS and value == "yes":
-            settings.append((key, ""))
+        elif key in FIREWALLD_FLAG_KINDS and value in {"yes", "no", ""}:
+            if value == "yes":
+                settings.append((key, ""))
+        elif key in FIREWALLD_PRIORITY_KINDS and re.fullmatch(r"-?[0-9]+", value):
+            if value.strip("-0"):
+                settings.append((key, value))
+        elif value and key not in FIREWALLD_METADATA_KEYS:
+            unknown.append(stripped)
 
     rules = []
     for svc in services:
+        name, cut = _read_text(svc)
+        writable = not cut and _accepted(validate_firewalld_service, svc)
         rules.append({
-            "id": "".join(("service:", svc)),
+            "id": "".join(("service:", name, _id_suffix(name, svc))),
             "kind": "service",
-            "target": svc,
+            "target": name,
             "protocol": "",
             "action": "allow",
             "direction": "in",
             "from": "",
             "families": "",
-            "removable": True,
+            "removable": writable,
+            **({} if writable else {"unrecognized": True}),
+            **_full_match(name, svc),
+            **_cut_mark(cut),
         })
     for port_spec in ports:
-        proto = port_spec.rsplit("/", 1)[1]
+        spec, cut = _read_text(port_spec)
+        writable = not cut and _accepted(validate_firewalld_port_spec, port_spec)
         rules.append({
-            "id": "".join(("port:", port_spec)),
+            "id": "".join(("port:", spec, _id_suffix(spec, port_spec))),
             "kind": "port",
-            "target": port_spec,
-            "protocol": proto,
+            "target": spec,
+            "protocol": port_spec.rsplit("/", 1)[1] if writable else "",
             "action": "allow",
             "direction": "in",
             "from": "",
             "families": "",
-            "removable": True,
+            "removable": writable,
+            **({} if writable else {"unrecognized": True}),
+            **_full_match(spec, port_spec),
+            **_cut_mark(cut),
         })
     for index, rich in enumerate(rich_rules):
+        shown, cut = _read_text(rich)
         rules.append({
             "id": "".join(("rich:", str(index))),
             "kind": "rich",
-            "target": sanitize_text(rich, 2048),
+            "target": shown,
             "protocol": "",
             "action": "rule",
             "direction": "",
             "from": "",
             "families": "",
             "removable": False,
+            **_cut_mark(cut),
         })
 
     for kind, value in settings:
+        shown, cut = _read_text(value)
         rules.append({
-            "id": ":".join((kind, value)),
+            "id": ":".join((kind, shown)) + _id_suffix(shown, value),
             "kind": kind,
-            "target": sanitize_text(value),
+            "target": shown,
             "removable": False,
+            **_cut_mark(cut),
         })
+
+    rules.extend(_unrecognized_entry(line, "".join(("unrecognized:", str(index))))
+                 for index, line in enumerate(unknown))
 
     return {
         "zone": zone,
         "target": target,
+        **({"target_truncated": True} if target_cut else {}),
         "interfaces": interfaces,
         "sources": sources,
         "services": services,
@@ -599,18 +681,55 @@ def parse_firewalld_list_all(text):
     }
 
 
-def _firewalld_zone_sections(text):
+def _firewalld_zone_sections(text, stray=None, first_keys=("target",), annotated_wins=True):
+    """Lines per zone. What belongs to no zone is added to ``stray`` instead of being dropped.
+
+    A header is an unindented zone name followed by one of the ``first_keys`` of a zone, so that
+    another line printed in the middle of a zone never starts one. With ``annotated_wins``, an
+    annotated header stays the header when other unindented lines separate it from that key. It is
+    for listings where every zone has keys: the listing of active zones can name the default zone
+    alone, right before the next one.
+    """
+    stray = [] if stray is None else stray
+    lines = text.split("\n")
+    headers = {}
+    refused = set()
+    run = []
+    for index, line in enumerate(lines):
+        if line.strip() and not line[0].isspace():
+            run.append(index)
+            continue
+        if run and line.strip().partition(":")[0] in first_keys:
+            chosen = run[-1]
+            if annotated_wins:
+                chosen = next((i for i in run if "(" in lines[i] and _firewalld_header(lines[i])), chosen)
+            name = _firewalld_header(lines[chosen])
+            if name:
+                headers[chosen] = name
+            else:
+                refused.add(chosen)
+        run = []
+
     sections = {}
     zone = ""
-    for line in text.splitlines():
-        if line and not line[0].isspace():
-            parts = line.split(maxsplit=1)
-            candidates = parse_firewalld_zones(parts[0])
-            zone = candidates[0] if candidates else ""
-            if zone:
-                sections[zone] = [line]
+    prefix = ""
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if index in headers:
+            zone, prefix = headers[index], ""
+            sections.setdefault(zone, [line])
+        elif index in refused:
+            # What follows belongs to a header that names no zone, not to the previous one.
+            zone, prefix = "", line.split()[0].rstrip(":") + ": "
+            stray.append(stripped)
+        elif not stripped:
+            continue
+        elif not line[0].isspace():
+            stray.append(stripped)
         elif zone:
             sections[zone].append(line)
+        else:
+            stray.append(prefix + stripped)
     return sections
 
 
@@ -651,6 +770,7 @@ def _firewalld_zone_rules(zone, lines, vendor_dir):
             "target": parsed["target"],
             "system": parsed["target"] == "default",
             "removable": False,
+            **_cut_mark(parsed.get("target_truncated", False)),
         })
     for rule in parsed["rules"]:
         rule["system"] = rule.get("system", False) or (rule["kind"], rule["target"]) in factory
@@ -672,16 +792,55 @@ def _strip_v6_suffix(text):
     return cleaned, False
 
 
-def _is_valid_ufw_target(target):
+def _accepted(validator, value):
+    """Whether a write validator accepts a value that was read. Reading never discards it."""
     try:
-        validate_ufw_target(target)
-        return True
+        validator(value)
     except FirewallError:
         return False
+    return True
+
+
+def _digest(text):
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _unrecognized_entry(line, entry_id):
+    shown, cut = _read_text(line)
+    # A header that names no zone is the same header with or without its annotation.
+    header = HEADER_ANNOTATION_RE.fullmatch(line)
+    compared = header[1] if header else line
+    # "key: a b" and one line per item are the same configuration.
+    key, separator, rest = compared.partition(": ")
+    listed = separator and not any(char.isspace() for char in key)
+    # Under a refused header a line reads "zone: key: a b": each key is compared on its own.
+    name, nested, values = rest.partition(": ")
+    if nested and not any(char.isspace() for char in name):
+        key, rest = key + ": " + name, values
+    # A rich rule is one value: its words never stand for those of another rule.
+    match = [_digest(key + "\0" + token) for token in rest.split()] if listed and not rest.startswith("rule ") else []
+    return {
+        "id": entry_id,
+        "kind": "rule",
+        "target": shown,
+        "protocol": "",
+        "action": "",
+        "direction": "",
+        "from": "",
+        "families": "",
+        "removable": False,
+        "unrecognized": True,
+        "match": match or [_digest(compared)],
+        **_cut_mark(cut),
+    }
+
+
+def _unrecognized_ufw_line(line, index):
+    return _unrecognized_entry(line, "".join(("ufw:unrecognized:", str(index))))
 
 
 def parse_ufw_status(text):
-    active = False
+    active = None  # Unknown until a status line is understood.
     incoming = ""
     outgoing = ""
     routed = ""
@@ -689,16 +848,19 @@ def parse_ufw_status(text):
     rules = []
     by_key = {}
 
-    for raw_line in (text or "").splitlines():
+    for raw_line in (text or "").split("\n"):
         line = raw_line.strip()
         if not line:
             continue
         lower = line.lower()
-        if lower.startswith(("status:", "estado:")):
+        if not in_table and lower.startswith(("status:", "estado:")):
             state_val = lower.split(":", 1)[1].strip()
-            active = state_val in {"active", "activo"}
+            if state_val in UFW_STATES:
+                active = UFW_STATES[state_val]
+            else:
+                rules.append(_unrecognized_ufw_line(line, len(rules)))
             continue
-        if lower.startswith(("default:", "predeterminado:")):
+        if not in_table and lower.startswith(("default:", "predeterminado:")):
             match_in = UFW_DEFAULT_IN_RE.search(line)
             match_out = UFW_DEFAULT_OUT_RE.search(line)
             match_routed = UFW_DEFAULT_ROUTED_RE.search(line)
@@ -708,29 +870,37 @@ def parse_ufw_status(text):
                 outgoing = match_out.group(1).lower()
             if match_routed:
                 routed = match_routed.group(1).lower()
+            if not all(UFW_DEFAULT_PART_RE.fullmatch(part.strip())
+                       for part in line.split(":", 1)[1].split(",")):
+                rules.append(_unrecognized_ufw_line(line, len(rules)))
             continue
         if line.startswith("--") and set(line.replace(" ", "")) == {"-"}:
             in_table = True
             continue
         if not in_table:
+            # Without the table separator every rule would end up here.
+            if not UFW_PREAMBLE_RE.match(line):
+                rules.append(_unrecognized_ufw_line(line, len(rules)))
             continue
 
         match = UFW_RULE_LINE_RE.match(line)
         if not match:
+            rules.append(_unrecognized_ufw_line(line, len(rules)))
             continue
         raw_to = match.group("to").strip()
         action = match.group("action").lower()
         raw_dir = (match.group("direction") or "IN").lower()
-        raw_from, _, comment = match.group("source").partition(" # ")
-        comment = sanitize_text(comment, 160)
+        raw_from, _, raw_comment = match.group("source").partition(" # ")
+        comment, comment_cut = _read_text(raw_comment)
 
         target, to_v6 = _strip_v6_suffix(raw_to)
         source, from_v6 = _strip_v6_suffix(raw_from)
         is_v6 = to_v6 or from_v6
 
-        clean_target = sanitize_text(target, 80)
-        clean_source = sanitize_text(source, 80)
+        clean_target, target_cut = _read_text(target)
+        clean_source, source_cut = _read_text(source)
         if not clean_target:
+            rules.append(_unrecognized_ufw_line(line, len(rules)))
             continue
 
         proto = ""
@@ -746,9 +916,10 @@ def parse_ufw_status(text):
             and target == clean_target
             and source == clean_source
             and not comment
-            and _is_valid_ufw_target(clean_target)
+            and _accepted(validate_ufw_target, clean_target)
         )
-        dedup_key = (action, raw_dir, target, source, comment)
+        # The whole comment: two rules that differ only past the cut are still two rules.
+        dedup_key = (action, raw_dir, target, source, sanitize_text(raw_comment, None))
         if dedup_key in by_key:
             existing = by_key[dedup_key]
             if is_v6 and existing["families"] == "IPv4":
@@ -759,7 +930,7 @@ def parse_ufw_status(text):
 
         rule = {
             "id": "ufw:" + ":".join(dedup_key if comment else dedup_key[:-1]),
-            "kind": "port" if _is_valid_ufw_target(clean_target) else "rule",
+            "kind": "port" if _accepted(validate_ufw_target, clean_target) else "rule",
             "target": clean_target,
             "protocol": proto,
             "action": action,
@@ -768,6 +939,7 @@ def parse_ufw_status(text):
             "families": "IPv6" if is_v6 else "IPv4",
             "removable": removable,
             "comment": comment,
+            **_cut_mark(target_cut or source_cut or comment_cut),
         }
         by_key[dedup_key] = rule
         rules.append(rule)
@@ -1184,6 +1356,18 @@ def _classify_privileged_failure(result):
     return "firewall.action_failed"
 
 
+def _dbus_unknown_value(value):
+    """One line of text for a setting this version does not know, whatever its type."""
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, dict):
+        return " ".join("=".join((str(key), _dbus_unknown_value(item))) for key, item in value.items())
+    if isinstance(value, (list, tuple)):
+        return " ".join("/".join(map(_dbus_unknown_value, item)) if isinstance(item, (list, tuple))
+                        else _dbus_unknown_value(item) for item in value)
+    return str(value)
+
+
 def _dbus_zone_lines(zone, settings):
     """Adapt typed runtime settings to the existing rule/metadata parser."""
     if not isinstance(settings, dict):
@@ -1199,32 +1383,60 @@ def _dbus_zone_lines(zone, settings):
             raise FirewalldDBusError("failed")
         return value
 
-    lines = [zone, "  target: " + text(settings.get("target", "default"))]
-    for key in ("interfaces", "sources", "services", "protocols", "icmp-blocks"):
-        lines.append("  " + key + ": " + " ".join(text(item) for item in sequence(settings.get(key, []))))
-    for key in ("ports", "source-ports"):
+    # The dictionary keys use underscores; the generated lines use the names firewall-cmd prints.
+    # firewalld always sends the target and the booleans, and leaves empty lists out.
+    if not {"target", "masquerade", "forward", "icmp_block_inversion"} <= settings.keys():
+        raise FirewalldDBusError("failed")
+    target = text(settings["target"])
+    lines = [zone, "  target: " + target]
+    # A list is joined with spaces, so an item that is not one word is shown on its own.
+    # An empty target or rich rule would leave no entry, so it is shown on its own too.
+    unknown = [] if target.strip() else ["target:"]
+
+    def words(name, items):
+        kept = []
+        for item in items:
+            if item.split() == [item]:
+                kept.append(item)
+            else:
+                unknown.append((name + ": " + item).strip())
+        return " ".join(kept)
+
+    for name in ("interfaces", "sources", "services", "protocols", "icmp-blocks"):
+        items = sequence(settings.get(name.replace("-", "_"), []))
+        lines.append("  " + name + ": " + words(name, [text(item) for item in items]))
+    for name in ("ports", "source-ports"):
         ports = []
-        for pair in sequence(settings.get(key, [])):
+        for pair in sequence(settings.get(name.replace("-", "_"), [])):
             if len(sequence(pair)) != 2:
                 raise FirewalldDBusError("failed")
             ports.append("/".join(text(item) for item in pair))
-        lines.append("  " + key + ": " + " ".join(ports))
-    for key in FIREWALLD_FLAG_KINDS:
-        enabled = settings.get(key, False)
+        lines.append("  " + name + ": " + words(name, ports))
+    for name in FIREWALLD_FLAG_KINDS:
+        enabled = settings[name.replace("-", "_")]
         if not isinstance(enabled, bool):
             raise FirewalldDBusError("failed")
-        lines.append("  " + key + ": " + ("yes" if enabled else "no"))
+        lines.append("  " + name + ": " + ("yes" if enabled else "no"))
     lines.append("  forward-ports:")
-    for forward in sequence(settings.get("forward-ports", [])):
+    for forward in sequence(settings.get("forward_ports", [])):
         if len(sequence(forward)) != 4:
             raise FirewalldDBusError("failed")
         lines.append("    " + ":".join(key + "=" + text(item) for key, item in
                                       zip(("port", "proto", "toport", "toaddr"), forward)))
     lines.append("  rich rules:")
-    lines.extend("    " + text(rule) for rule in sequence(settings.get("rich_rules", [])))
+    for rule in map(text, sequence(settings.get("rules_str", []))):
+        if rule.strip():
+            lines.append("    " + rule)
+        else:
+            unknown.append("rich rules:")
+    for name in FIREWALLD_PRIORITY_KINDS:
+        priority = settings.get(name.replace("-", "_"), 0)
+        if type(priority) is not int:  # A boolean is not a priority.
+            raise FirewalldDBusError("failed")
+        lines.append("  " + name + ": " + str(priority))
     # firewall-cmd's list-all order determines the order of setting rules in JSON.
-    order = ("target", "icmp-block-inversion", "interfaces", "sources", "services",
-             "ports", "protocols", "forward", "masquerade", "forward-ports",
+    order = ("target", *FIREWALLD_PRIORITY_KINDS, "icmp-block-inversion", "interfaces", "sources",
+             "services", "ports", "protocols", "forward", "masquerade", "forward-ports",
              "source-ports", "icmp-blocks", "rich rules")
     blocks = {}
     key = ""
@@ -1233,7 +1445,15 @@ def _dbus_zone_lines(zone, settings):
             key = line.strip().split(":", 1)[0]
             blocks[key] = []
         blocks[key].append(line)
-    return [zone, *(line for key in order for line in blocks[key])]
+    known = {name.replace("-", "_") for name in (*order, *FIREWALLD_METADATA_KEYS)} - {"rich rules"}
+    known.add("rules_str")
+    # Unindented lines are never read as a key, so an unknown one cannot pass for a known one.
+    for key, value in settings.items():
+        if key in known or value in ("", [], (), {}):
+            continue
+        line = ": ".join((str(key).replace("_", "-"), _dbus_unknown_value(value)))
+        unknown.append(CONTROL_CHARS_RE.sub("", line).strip())
+    return [zone, *(line for key in order for line in blocks[key]), *unknown]
 
 
 def _interface_list(bound, default_zone):
@@ -1274,7 +1494,7 @@ def _dbus_bindings(active):
     return bound
 
 
-def _cli_bindings(sections):
+def _cli_bindings(sections, stray=()):
     """Interfaces per zone from the indented "interfaces:" line of each zone section."""
     bound = {}
     for zone, lines in sections.items():
@@ -1282,7 +1502,19 @@ def _cli_bindings(sections):
             key, separator, value = line.strip().partition(":")
             if separator and key == "interfaces":
                 bound.update(dict.fromkeys(value.split(), zone))
+    # An interface listed under a header that names no zone is assigned, to an unknown one.
+    for line in stray:
+        match = re.fullmatch(r"(?:[^\s:]+: )?interfaces:(.*)", line)
+        if match:
+            for name in match[1].split():
+                bound.setdefault(name, "")
     return bound
+
+
+def _cli_active_zones(text):
+    stray = []
+    sections = _firewalld_zone_sections(text, stray, FIREWALLD_BINDING_KEYS, annotated_wins=False)
+    return list(sections), _cli_bindings(sections, stray)
 
 
 def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, privileged=False):
@@ -1376,13 +1608,11 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
 
     if not privileged:
         active_res = runner([firewall_cmd, "--get-active-zones"], timeout=3)
-        active_zones = [line.strip() for line in active_res.stdout.splitlines()
-                        if line and not line[0].isspace()]
-        active_zones = parse_firewalld_zones(" ".join(active_zones)) if active_res.returncode == 0 else []
+        active_zones = []
         # Unreadable bindings are unknown: never present them as the default zone.
         if active_res.returncode == 0:
-            payload["interfaces"] = _interface_list(
-                _cli_bindings(_firewalld_zone_sections(active_res.stdout)), default_zone)
+            active_zones, bound = _cli_active_zones(active_res.stdout)
+            payload["interfaces"] = _interface_list(bound, default_zone)
         payload.update(needsAuth=True, rulesLoaded=False, rules=[], incoming="", outgoing="",
                        ruleZones=list(dict.fromkeys(([default_zone] if default_zone else []) + active_zones)))
         payload["zones"] = list(dict.fromkeys([*payload["zones"], *payload["ruleZones"]]))
@@ -1402,20 +1632,23 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
             return payload
 
     payload["needsAuth"] = result.returncode != 0 and _needs_auth_error(result)
-    sections = _firewalld_zone_sections(result.stdout) if result.returncode == 0 else {}
+    stray = []
+    sections = _firewalld_zone_sections(result.stdout, stray) if result.returncode == 0 else {}
     # The full listing names every binding; a partial one does not.
-    bound = _cli_bindings(sections) if sections else None
+    bound = _cli_bindings(sections, stray) if sections else None
     if not default_zone:
         default_zone = next((zone for zone, lines in sections.items() if "(default" in lines[0]), "")
     if bound is None:
         active_res = runner([firewall_cmd, "--get-active-zones"], timeout=3)
         if active_res.returncode == 0:
-            bound = _cli_bindings(_firewalld_zone_sections(active_res.stdout))
+            bound = _cli_active_zones(active_res.stdout)[1]
     if not sections or default_zone not in sections:
         zone_flag = ["--zone=" + default_zone] if default_zone else []
         default_result = runner([firewall_cmd, *zone_flag, "--list-all"], timeout=5)
         if default_result.returncode == 0:
-            default_sections = _firewalld_zone_sections(default_result.stdout)
+            default_stray = []
+            default_sections = _firewalld_zone_sections(default_result.stdout, default_stray)
+            stray.extend([line for line in default_stray if line not in stray])
             if default_sections:
                 default_zone = next(iter(default_sections))
                 sections.update(default_sections)
@@ -1445,8 +1678,15 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
     payload["rules"] = [
         rule for zone in rule_zones for rule in _firewalld_zone_rules(zone, sections[zone], vendor_dir)
     ]
-    payload["rulesLoaded"] = bool(rule_zones)
+    payload["rules"] += [_unrecognized_entry(line, "".join(("unrecognized:", str(index))))
+                         for index, line in enumerate(stray)]
+    payload["rulesLoaded"] = bool(rule_zones or stray)
     return payload
+
+
+def _compared_with_permanent(rule):
+    """Entries listed from the permanent configuration too: an unrecognized one is never left out."""
+    return rule["kind"] in {"port", "service"} or rule.get("unrecognized", False)
 
 
 def _read_permanent(payload, bins, runner, vendor_dir):
@@ -1455,23 +1695,31 @@ def _read_permanent(payload, bins, runner, vendor_dir):
     if not payload["active"] or not payload["rulesLoaded"] or not bins.get("firewall_cmd"):
         return payload
     result = runner([bins["firewall_cmd"], "--permanent", "--list-all-zones"], timeout=5)
-    sections = _firewalld_zone_sections(result.stdout) if result.returncode == 0 else {}
+    stray = []
+    sections = _firewalld_zone_sections(result.stdout, stray) if result.returncode == 0 else {}
     if not sections or any(zone not in sections for zone in payload["ruleZones"]):
         return payload
     permanent = [rule for zone in payload["ruleZones"]
                  for rule in _firewalld_zone_rules(zone, sections[zone], vendor_dir)
-                 if rule["kind"] in {"port", "service"}]
+                 if _compared_with_permanent(rule)]
+    permanent += [_unrecognized_entry(line, "".join(("unrecognized:", str(index))))
+                  for index, line in enumerate(stray)]
+    # Unrecognized ids are positions, which mean something else in the other configuration.
+    for rule in permanent:
+        if rule["kind"] == "rule":
+            rule["id"] = "permanent:" + rule["id"]
 
     def identity(rule):
-        return rule["zone"], rule["kind"], rule["target"]
+        # The whole value, not the text cut for display.
+        return {(rule.get("zone", ""), rule["kind"], item) for item in rule.get("match") or [rule["target"]]}
 
-    runtime_ids = {identity(rule) for rule in payload["rules"]}
-    permanent_ids = {identity(rule) for rule in permanent}
+    runtime_ids = set().union(*map(identity, payload["rules"]))
+    permanent_ids = set().union(*map(identity, permanent))
     for rule in payload["rules"]:
-        if rule["kind"] in {"port", "service"}:
-            rule.update(runtime=True, permanent=identity(rule) in permanent_ids)
+        if _compared_with_permanent(rule):
+            rule.update(runtime=True, permanent=identity(rule) <= permanent_ids)
     for rule in permanent:
-        rule.update(runtime=identity(rule) in runtime_ids, permanent=True)
+        rule.update(runtime=identity(rule) <= runtime_ids, permanent=True)
     payload.update(permanentRules=permanent, permanentLoaded=True)
     return payload
 
@@ -1540,6 +1788,8 @@ def read_status(
         parsed = parse_ufw_status(status_res.stdout)
         for key in ("incoming", "outgoing", "routed"):
             parsed[key] = parsed[key] or conf[key]
+        if parsed["active"] is None:
+            parsed["active"] = conf["active"]
         _set_ufw_rules(payload, parsed)
         payload["rulesLoaded"] = True
         return payload

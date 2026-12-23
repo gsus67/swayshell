@@ -31,7 +31,7 @@ Scope {
         "selinux.root_unsupported", "selinux.action_invalid", "selinux.unavailable",
         "selinux.boolean_invalid", "selinux.boolean_unknown", "selinux.privilege_unavailable",
         "selinux.apply_failed", "selinux.boolean_unchanged", "selinux.path_invalid", "selinux.type_invalid",
-        "selinux.port_invalid", "selinux.context_failed", "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
+        "selinux.port_invalid", "selinux.home_type_refused", "selinux.context_failed", "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
         "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
         "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
         "selinux.preflight.read_failed", "selinux.alerts_missing", "selinux.alerts_unreadable",

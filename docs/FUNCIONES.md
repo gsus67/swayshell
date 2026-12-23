@@ -17,7 +17,7 @@ centrados. Los módulos se pueden activar, desactivar y reordenar en vivo.
 | Menú de inicio (`startmenu`) | Búsqueda y lanzamiento de aplicaciones, Instalar y Eliminar, Actualizar swayshell, Apariencia con fondos de escritorio y bloqueo, Módulos, Sistema y Energía. |
 | Ajustes (`settings`) | Módulos, Pantalla, Zona horaria y Sway desde el engranaje de la barra. |
 | Controles individuales | Audio (`audio`, con secciones Salida y Entrada, donde se elige dispositivo y puerto físico, y Fuentes por aplicación hasta 150 %), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`), energía (`power`) y pantallas y teclado (`display`, desactivado por defecto). El panel de red muestra el tráfico y la conexión, incluye una pantalla completa de test de velocidad en vivo (latencia sin carga y con carga, rampa de tamaños con P90 y datos del servidor, contactando la red solo al pulsar el botón), permite elegir el DNS y configurar IPv4 en Wi-Fi y Cableado. También permite gestionar y compartir el hotspot por QR. El panel de Bluetooth busca equipos solo cuando se pide, los empareja con confirmación de código y los olvida previa confirmación. |
-| Monitorización | CPU (`cpu`), memoria (`memory`), GPU (`gpu`) y temperatura de CPU (`temperature`). |
+| Monitorización | CPU (`cpu`), memoria (`memory`), GPU (`gpu`; las lecturas de NVIDIA requieren [declararla](MODULOS.md#monitorización-opcional)) y temperatura de CPU (`temperature`). |
 | Temas | Retro terminal (predeterminado), Cielo, [CrystalShell](TEMAS.md#tema-crystalshell) y [Eleven](TEMAS.md#tema-eleven), que añade paneles flotantes, mosaicos de Ajustes rápidos, calendario e historial de notificaciones. |
 | Dock (opcional, apagado por defecto) | Aplicaciones ancladas y abiertas en una franja que se coloca en cualquier borde, con ocultación automática opcional ([Dock](MODULOS.md#dock)). |
 | Disposiciones | [Eleven](TEMAS.md#disposición-eleven) y [Crystal](TEMAS.md#disposición-crystal) reorganizan la barra al elegir su tema o al aplicarlas, y se pueden deshacer. Crystal además enciende el Dock. |
@@ -101,7 +101,7 @@ formato. El español (`es`) es el idioma principal y predeterminado de la
 interfaz y de la CLI. Puedes cambiar a inglés (`en`) con
 `swayshellctl set lang en` y volver con `swayshellctl set lang es`.
 
-- `lock.backend` elige `swaylock` (primario y predeterminado) o `quickshell` (nativo). Si faltan requisitos de swaylock, se intenta el nativo disponible; con `quickshell`, swaylock sirve de respaldo. Consulta [los requisitos de bloqueo](INSTALACION.md#backend-de-bloqueo).
+- `lock.backend` elige para `swayshellctl lock` entre `swaylock` (primario y predeterminado) y `quickshell` (nativo); Bloquear desde el menú o el panel `power` usa el nativo, con `swaylock` como respaldo. Si faltan requisitos de swaylock, se intenta el nativo disponible; con `quickshell`, swaylock sirve de respaldo. Consulta [los requisitos de bloqueo](INSTALACION.md#backend-de-bloqueo).
 - `bar.position` permite colocar la barra arriba (`top`), a la derecha (`right`), abajo (`bottom`) o a la izquierda (`left`).
 - `swayshellctl list` muestra el estado, la posición y las dependencias de los
   módulos.
