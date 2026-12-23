@@ -1286,6 +1286,10 @@ FocusScope {
                 return "";
             return maintenance.launching ? "settings.working" : maintenanceData.foot ? "" : "startmenu.foot_missing";
         }
+        // A missing /dev/kvm explains itself before an unknown state and before the generic terminal checks.
+        if ((entry.id === "windows-vm" || entry.id === "repair-windows-vm")
+                && !maintenance.loading && maintenanceData.windows_vm_reason)
+            return maintenanceData.windows_vm_reason;
         const applications = applicationsReason(entry);
         if (applications)
             return applications;
@@ -1298,11 +1302,14 @@ FocusScope {
             if (maintenance.launching) return "settings.working";
             if (entry.id === "step-files")
                 return maintenanceData.thunar ? "" : "startmenu.thunar_missing";
-            // Without a launcher the step installs: only a list that was read can say there is none.
+            // Without /dev/kvm nothing is installed. Without a launcher the step installs: only a list that was
+            // read can say there is none.
+            if (maintenanceData.windows_vm_reason)
+                return maintenanceData.windows_vm_reason;
             const machine = applicationsReason(windowsVmEntry("windows-vm"));
             if (machine)
                 return machine;
-            return maintenanceData.windows_vm_reason || Requirements.actionReason("windows-vm",
+            return Requirements.actionReason("windows-vm",
                 {loading: false, launching: false, foot: maintenanceData.foot,
                     terminal: maintenanceData.terminal}) || "";
         }
@@ -1349,10 +1356,6 @@ FocusScope {
             if (!maintenanceData.lutris) return "startmenu.lutris_missing";
             return maintenanceData.foot ? "" : "startmenu.foot_missing";
         }
-        // A missing /dev/kvm explains itself before the generic terminal checks.
-        if ((entry.id === "windows-vm" || entry.id === "repair-windows-vm")
-                && !maintenance.loading && maintenanceData.windows_vm_reason)
-            return maintenanceData.windows_vm_reason;
         const actionReason = Requirements.actionReason(entry.id,
             {loading: maintenance.loading, launching: maintenance.launching,
                 foot: maintenanceData.foot, terminal: maintenanceData.terminal});

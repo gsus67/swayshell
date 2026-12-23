@@ -983,6 +983,33 @@ ShellRoot {
         require(unknown && unknown.detail === I18n.t("startmenu.state_unknown") && !panel.interactive(unknown)
             && panel.reasonText(unknown) === I18n.t("startmenu.apps_unknown"),
             "A page row of unknown state must say so and install nothing");
+        // Battle.net is found by its launcher, not by the catalog: it is unknown too.
+        panel.setPage("install-gaming");
+        const battle = panel.menuEntries.find(entry => entry.id === "battlenet");
+        require(battle && battle.unknownState && battle.detail === I18n.t("startmenu.state_unknown")
+            && !panel.interactive(battle) && panel.reasonText(battle) === I18n.t("startmenu.apps_unknown"),
+            "Battle.net must be unknown, not installable, when the application list failed");
+        panel.apps.failed = read;
+        // Until apps.py has answered once nothing is offered to install: not Battle.net, not an app of the catalog.
+        const readLoaded = panel.apps.loaded;
+        const readLoading = panel.apps.loading;
+        panel.apps.loaded = false;
+        panel.apps.loading = true;
+        const waiting = panel.menuEntries.find(entry => entry.id === "battlenet");
+        require(waiting && !panel.interactive(waiting) && panel.reasonText(waiting) === I18n.t("startmenu.loading"),
+            "Battle.net must not offer installing before the first answer");
+        panel.setPage("install-messaging");
+        const pending = panel.menuEntries.find(entry => entry.id === "element");
+        require(pending && !panel.interactive(pending) && panel.reasonText(pending) === I18n.t("startmenu.loading"),
+            "A catalog app must not offer installing before the first answer");
+        search.text = "element";
+        rows = panel.visibleEntries.filter(entry => entry.app === "messaging:element");
+        require(rows.length === 1 && rows[0].displayOnly && !rows[0].catalogAction && !panel.interactive(rows[0]),
+            "Search must not offer installing before the first answer");
+        search.clear();
+        panel.apps.loaded = readLoaded;
+        panel.apps.loading = readLoading;
+        panel.apps.failed = true;
         const data = panel.testMaintenance.data;
         panel.testMaintenance.data = Object.assign({}, data,
             {removals: Object.assign({}, data.removals, {windows_vm: true})});
@@ -991,6 +1018,12 @@ ShellRoot {
         require(machine && !panel.interactive(machine)
             && panel.unavailableReason(machine) === "startmenu.apps_unknown",
             "The guide must not install a machine of unknown state");
+        // Without /dev/kvm that is what the machine says, before the unknown state of the list.
+        panel.testMaintenance.data = Object.assign({}, data, {windows_vm_reason: "startmenu.windows_vm_kvm"});
+        require(panel.unavailableReason(machine) === "startmenu.windows_vm_kvm"
+            && panel.unavailableReason(panel.windowsVmEntry("windows-vm")) === "startmenu.windows_vm_kvm"
+            && panel.unavailableReason(panel.windowsVmEntry("repair-windows-vm")) === "startmenu.windows_vm_kvm",
+            "A missing /dev/kvm must be said before an unknown application list");
         panel.testMaintenance.data = data;
         panel.setPage("root");
         panel.apps.failed = read;

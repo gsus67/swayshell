@@ -77,7 +77,9 @@ juegos y herramientas) y muestra una sola fila por aplicación:
   **Battle.net** y para el paso de la máquina Windows de **Primeros pasos**. Las
   entradas sin acceso directo que comprobar (como las herramientas de IA de
   terminal, que tienen su propia comprobación, o las que no declaran ninguno)
-  conservan su estado y siguen ofreciendo **Instalar**. El estado se mantiene
+  conservan su estado: ofrecen **Instalar** si no están instaladas y **Abrir**
+  si su comprobación dice que ya lo están. Si /dev/kvm falta, el motivo de la
+  máquina Windows se muestra antes que el aviso de lista no leída. El estado se mantiene
   hasta que una lectura termina bien; Inicio vuelve a leer la lista cada vez que
   se abre.
 

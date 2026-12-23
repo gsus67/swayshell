@@ -1549,6 +1549,8 @@ señales mediante `qs.core` o `services`.
 - `ApplicationService.qml` consulta el catálogo y lanza aplicaciones. Un
   refresco pedido mientras otro lee se hace al terminar ese, también si vence el
   plazo; tras un error, `failed` se mantiene hasta que una lectura termina bien.
+  `loaded` pasa a verdadero con la primera lectura correcta y ya no vuelve a
+  falso: hasta entonces nada dice qué hay instalado.
 - `ConfigurationService.qml` lee la configuración y comparte el borrador de módulos.
 - `ConfigurationWriterService.qml` ejecuta el guardado en una unidad de usuario.
 - `MaintenanceService.qml` consulta las capacidades y abre el terminal con el adaptador de mantenimiento.
