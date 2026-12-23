@@ -264,6 +264,57 @@ class InstallTests(unittest.TestCase):
                         self.assertFalse(self.log.exists())
                     link.unlink()
 
+    def test_data_home_outside_home_is_rejected_before_writes(self):
+        with tempfile.TemporaryDirectory() as outside:
+            external = Path(outside)
+            sentinel = external / "sentinel"
+            sentinel.write_bytes(b"unchanged")
+            self.env["XDG_DATA_HOME"] = str(external)
+            for arguments in (("--yes",), ("--dry-run",), ("--uninstall",)):
+                with self.subTest(arguments=arguments):
+                    result = self.install(*arguments)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("fuera de HOME", result.stderr)
+                    self.assertIn(str(external), result.stderr)
+                    self.assertEqual(list(external.iterdir()), [sentinel])
+                    self.assertEqual(sentinel.read_bytes(), b"unchanged")
+                    self.assertFalse(self.log.exists())
+
+    def test_data_destinations_linked_outside_home_are_rejected_before_writes(self):
+        data_home = self.home / "data"
+        self.env["XDG_DATA_HOME"] = str(data_home)
+        with tempfile.TemporaryDirectory() as outside:
+            external = Path(outside)
+            sentinel = external / "sentinel"
+            sentinel.write_bytes(b"unchanged")
+            for relative in ("applications", "thumbnailers", "swayshell"):
+                with self.subTest(parent=relative):
+                    link = data_home / relative
+                    link.parent.mkdir(parents=True, exist_ok=True)
+                    link.symlink_to(external, target_is_directory=True)
+                    for arguments in (("--yes",), ("--dry-run",), ("--uninstall",)):
+                        result = self.install(*arguments)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("fuera de HOME", result.stderr)
+                        self.assertEqual(list(external.iterdir()), [sentinel])
+                        self.assertFalse(self.log.exists())
+                    link.unlink()
+            for relative in ("applications/swayshell-run-exe.desktop", "thumbnailers/swayshell-exe.thumbnailer"):
+                with self.subTest(file=relative):
+                    link = data_home / relative
+                    link.parent.mkdir(parents=True, exist_ok=True)
+                    link.symlink_to(sentinel)
+                    result = self.install("--dry-run")
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("fuera de HOME", result.stderr)
+                    self.assertEqual(sentinel.read_bytes(), b"unchanged")
+                    link.unlink()
+
+    def test_data_home_inside_home_stays_supported(self):
+        self.env["XDG_DATA_HOME"] = str(self.home / "data")
+        result = self.install("--dry-run")
+        self.assertNotIn("fuera de HOME", result.stderr)
+
     def test_destination_errors_use_configured_language(self):
         with tempfile.TemporaryDirectory() as outside:
             self.config_home.mkdir()

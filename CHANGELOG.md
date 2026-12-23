@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Instalador: también se valida `XDG_DATA_HOME` (#259).** `check_destinations` comprobaba que
+  configuración, estado y caché resolvieran dentro de `HOME`, pero no `XDG_DATA_HOME`, donde el
+  controlador de programas de Windows escribe el lanzador (`applications/`), el generador de
+  miniaturas (`thumbnailers/`) y el script heredado (`swayshell/`). Ahora el instalador rechaza,
+  antes de escribir, un `XDG_DATA_HOME` o cualquiera de esos destinos que resuelva fuera de `HOME`,
+  y lo mismo para `mimeapps.list` y `swayshell/exe-handler-opt-out` bajo `XDG_CONFIG_HOME`. Los
+  enlaces que apuntan dentro de `HOME` se siguen admitiendo.
 - **SELinux: la vista previa de una solución de puerto se anula si Contextos cambia sus listas
   (#330).** La vista previa de una solución de Avisos que cambia un puerto se calcula con las
   listas de puertos de Contextos, y aplicarla reutiliza esas mismas listas. Hasta ahora solo lo

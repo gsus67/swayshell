@@ -137,12 +137,19 @@ def xdg(name, fallback):
 config = xdg("XDG_CONFIG_HOME", ".config")
 state = xdg("XDG_STATE_HOME", ".local/state")
 cache = xdg("XDG_CACHE_HOME", ".cache")
-paths = [config, config / "swayshell", config / "swayshell/modules",
+data = xdg("XDG_DATA_HOME", ".local/share")
+paths =[config, config / "swayshell", config / "swayshell/modules",
          config / "systemd/user", config / "sway/config", config / "foot/foot.ini",
          config / "foot/swayshell-theme.ini", config / "sway-bar", home / ".local/bin",
          state / "swayshell", cache / "swayshell", home / ".sway/config"]
 paths += [home / name for name in (".bash_profile", ".bash_login", ".profile", ".zprofile")]
 paths.append(config / "xdg-desktop-portal/sway-portals.conf")
+# The Windows-program handler (exe_handler.py install) writes the launcher, its thumbnailer and the
+# application list under the data home, and the default-application list under the configuration home.
+paths += [data, data / "applications", data / "applications/swayshell-run-exe.desktop",
+          data / "thumbnailers", data / "thumbnailers/swayshell-exe.thumbnailer",
+          data / "swayshell/swayshell-run-exe.sh", config / "mimeapps.list",
+          config / "swayshell/exe-handler-opt-out"]
 paths.append(Path(os.environ.get("ZDOTDIR") or str(home)) / ".zprofile")
 for path in paths:
     try:
