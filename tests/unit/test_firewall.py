@@ -2053,14 +2053,20 @@ class FirewallBootStateTests(unittest.TestCase):
                 self.assertEqual(result["backend"], "ufw")
                 self.assertEqual(sorted(reads), sorted([conf, default]))
 
+    @staticmethod
+    def load_firewall_cli():
+        """A fresh copy of the terminal firewall script, loaded from its path."""
+        spec = importlib.util.spec_from_file_location("firewall_cli", ROOT / "shell/core/firewall_cli.py")
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        return cli
+
     def terminal_lines(self, answer):
         """What the terminal activation prints, in Spanish, for a backend answer.
 
         The backend is the one the answer names, detected once here as in the real run.
         """
-        spec = importlib.util.spec_from_file_location("firewall_cli", ROOT / "shell/core/firewall_cli.py")
-        cli = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cli)
+        cli = self.load_firewall_cli()
         detected = answer.get("backend", "none")
         with patch.object(cli.sys.stdin, "isatty", return_value=True), \
                 patch.object(cli.os, "geteuid", return_value=1000), \
@@ -2075,18 +2081,17 @@ class FirewallBootStateTests(unittest.TestCase):
 
     def test_terminal_refuses_what_the_detected_backend_does_not_take(self):
         # The check uses the detected backend: ufw has no zones, so a zone action is refused.
-        spec = importlib.util.spec_from_file_location("firewall_cli", ROOT / "shell/core/firewall_cli.py")
-        cli = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cli)
+        cli = self.load_firewall_cli()
         for backend, action, code in (("ufw", ["set-zone", "public"], 2), ("firewalld", ["set-enabled", "on"], 0)):
             with self.subTest(backend=backend, action=action), \
                     patch.object(cli.sys.stdin, "isatty", return_value=True), \
                     patch.object(cli.os, "geteuid", return_value=1000), \
                     patch.object(cli, "detect_binaries", return_value={}), \
-                    patch.object(cli, "detect_backend", return_value=backend), \
+                    patch.object(cli, "detect_backend", return_value=backend) as detect, \
                     patch.object(cli, "main", return_value={"ok": True, "backend": backend}) as run, \
                     patch("builtins.print") as printed:
                 self.assertEqual(cli.terminal_main(["es", *action]), code)
+                detect.assert_called_once()
                 self.assertEqual(run.called, code == 0)
                 if code:
                     self.assertEqual(printed.call_args.args[0], "La acción solicitada no es válida.")
