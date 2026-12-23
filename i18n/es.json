@@ -1994,6 +1994,7 @@
   "selinux.ctx_file_add_title": "Añadir una regla de contexto de archivos",
   "selinux.ctx_file_path": "Carpeta o archivo, por ejemplo /srv/web",
   "selinux.ctx_file_subfolders": "Incluir todo lo que hay dentro",
+  "selinux.ctx_file_suffix_typed": "La ruta ya termina en (/.*)?, así que ya incluye todo lo que hay dentro: se usa tal cual y el sufijo no se añade otra vez.",
   "selinux.ctx_file_relabel": "Reetiquetar los archivos existentes al guardar la regla",
   "selinux.ctx_file_relabel_path": "Ruta que reetiquetar (vacío: la misma carpeta)",
   "selinux.ctx_file_remove_title": "Quitar una regla de contexto de archivos",
