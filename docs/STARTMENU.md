@@ -542,20 +542,20 @@ recurre a swaylock si están disponibles sus requisitos. La llamada directa
 `quickshell ipc -p …/shell/shell.qml call swayshell lock` activa el nativo.
 
 En su primer bloqueo, el nativo comprueba `systemd-run` y `unix_chkpwd`. Si falta
-alguno o la comprobación no responde en 2 segundos, intenta el respaldo con
-swaylock (necesita `swaylock`, `pgrep`, `systemd-run` y el entorno de sesión) y, si
-ese respaldo falla o no termina en 3 segundos, bloquea de forma nativa igualmente.
-La sesión solo queda sin bloquear si Sway rechaza también ese bloqueo y swaylock
-vuelve a fallar. Cuando de verdad falta `systemd-run` o
-`unix_chkpwd`, esa pantalla muestra un aviso y no puede verificar la contraseña:
-desde una TTY, instala lo que falte y ejecuta `systemctl --user restart swayshell`.
-Tampoco se ejecuta `id -un` al arrancar: lo lanza el bloqueo (también el de
-recuperación) antes de esas comprobaciones. Como prima sobre `$USER` y `$LOGNAME`,
-mientras esa consulta está pendiente no se verifica la contraseña: se descarta lo
-escrito, sin guardarlo, y se avisa («Comprobando el usuario; vuelve a escribir la
-contraseña», `lock.username_pending`). Tiene un plazo de 2 segundos: vencido, se le
-envía SIGKILL si ya tiene pid (si no, se cancela su arranque), se ignora su salida
-tardía y la verificación recurre a `$USER`/`$LOGNAME`.
+alguno o la comprobación no responde en 2 segundos, intenta el respaldo con swaylock
+(necesita `swaylock`, `pgrep`, `systemd-run` y el entorno de sesión) y, si ese
+respaldo falla o no termina en 3 segundos, bloquea de forma nativa igualmente. La
+sesión solo queda sin bloquear si Sway rechaza también ese bloqueo y swaylock vuelve
+a fallar. Cuando de verdad falta `systemd-run` o `unix_chkpwd`, esa pantalla muestra
+un aviso y no puede verificar la contraseña: desde una TTY, instala lo que falte y
+ejecuta `systemctl --user restart swayshell`. Tampoco se ejecuta `id -un` al
+arrancar: lo lanza el bloqueo (también el de recuperación) antes de esas
+comprobaciones. Como prima sobre `$USER` y `$LOGNAME`, mientras esa consulta está
+pendiente no se verifica la contraseña: se descarta lo escrito, sin guardarlo, y se
+avisa («Comprobando el usuario; vuelve a escribir la contraseña»,
+`lock.username_pending`). Tiene un plazo de 2 segundos: vencido, se le envía SIGKILL
+si ya tiene pid (si no, se cancela su arranque), se ignora su salida tardía y la
+verificación recurre a `$USER`/`$LOGNAME`.
 
 Si el shell cae o se reinicia mientras la sesión está bloqueada, Sway mantiene el
 bloqueo y el nuevo shell detecta el marcador de sesión en `$XDG_RUNTIME_DIR` para

@@ -18,15 +18,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   vuelve a escribir la contraseña») y se descarta lo escrito, sin guardarlo. La consulta
   tiene plazo (2 s): vencido, deja de contar como pendiente y, si el proceso ya tiene pid,
   se le envía SIGKILL (si aún no lo tiene, se cancela su arranque), y la verificación
-  recurre a `$USER`/`$LOGNAME` aunque el proceso tarde en morir o no muera (su salida
-  tardía se ignora y, mientras siga vivo, no se relanza). Así un `id -un` colgado
-  (NSS/sssd) no impide verificar la contraseña; que el desbloqueo prospere sigue dependiendo
-  de que respondan las comprobaciones de autenticación. La comprobación de recuperación del
-  bloqueo (`lock-state check`) se mantiene al arrancar a propósito: es de seguridad, y si el
-  shell cayó con la sesión bloqueada debe volver a bloquearla sin esperar a que alguien lo
-  pida. Pruebas del arranque sin `id -un`, de la recuperación al arrancar, de la
-  verificación pendiente con aviso, de `id -un` colgado y de uno que sigue vivo tras el
-  plazo.
+  recurre a `$USER`/`$LOGNAME` aunque el proceso tarde en morir o no muera (su salida tardía
+  se ignora y, mientras siga vivo, no se relanza). Así un `id -un` colgado (NSS/sssd) no
+  impide verificar la contraseña; que el desbloqueo prospere sigue dependiendo de que
+  respondan las comprobaciones de autenticación. La comprobación de recuperación del bloqueo
+  (`lock-state check`) se mantiene al arrancar a propósito: es de seguridad, y si el shell
+  cayó con la sesión bloqueada debe volver a bloquearla sin esperar a que alguien lo pida.
+  Pruebas del arranque sin `id -un`, de la recuperación al arrancar, de la verificación
+  pendiente con aviso, de `id -un` colgado y de uno que sigue vivo tras el plazo.
 - **CI: el job de pruebas unitarias admite hasta 60 minutos (#336).** La suite ya tarda entre
   26 y 30 minutos y el límite de 30 del job `unit` en `.github/workflows/unit.yml` la
   cancelaba al rozarlo. Se sube a 60 minutos, que sigue cortando un panel colgado mucho antes
