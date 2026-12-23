@@ -399,9 +399,14 @@ class FirewallTerminalCliTests(unittest.TestCase):
         self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", "a \u200b b \u202e c")), "a b c")
         # A window-title sequence (BEL or ST terminated, or cut off) leaves nothing behind.
         for title, expected in (("\x1b]0;title\x07x", "ERROR: x"), ("\x1b]2;title\x1b\\x", "ERROR: x"),
-                                ("\x1b]0;title", "ERROR:")):
+                                ("\x1b]0;title", "ERROR:"), ("\x1b]0;t\x1bXok", "ERROR: ok"),
+                                ("\x1b]0;t\x1b[31mok", "ERROR: ok"), ("\x1b]0;t\x1b", "ERROR:"),
+                                ("\x9d0;title\x07x", "ERROR: x"), ("\x9d0;title\x9cx", "ERROR: x"),
+                                ("\x90q\x9cx", "ERROR: x")):
             with self.subTest(title=title):
                 self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", "ERROR: " + title)), expected)
+        # 8-bit CSI (U+009B) is a colour sequence too, not a visible "31m".
+        self.assertEqual(fw.sanitize_activity_text("a\x9b31mred\x9b0m b"), "ared b")
         self.assertEqual(len(fw._failure_detail(fw.CommandResult(1, said * 20, ""))), 140)
         # A stderr with only whitespace must not hide the real error printed on stdout.
         self.assertEqual(

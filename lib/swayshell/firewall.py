@@ -874,9 +874,14 @@ def sanitize_activity_text(value, limit=512):
     if not isinstance(value, str):
         return ""
     value = value[:4096]
-    value = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", value)
-    # String commands (OSC window title, DCS, SOS, PM, APC) end with BEL or ESC \; an unterminated one runs to the end.
-    value = re.sub(r"\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\|$)", "", value)
+    # CSI is ESC [ or the 8-bit control U+009B; the string controls below also have 8-bit forms.
+    value = re.sub(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]", "", value)
+    # String commands (OSC window title, DCS, SOS, PM, APC; 8-bit U+0090/0098/009D-009F) end with BEL, ESC \ or
+    # U+009C; an unterminated one runs to the end. Another escape inside one aborts it and is consumed as a short
+    # sequence, so the real text after it survives.
+    value = re.sub(
+        r"(?:\x1b[\]PX^_]|[\x90\x98\x9d\x9e\x9f])[^\x07\x1b\x9c]*"
+        r"(?:\x07|\x9c|\x1b(?:\[[0-?]*[ -/]*[@-~]|[ -/]*[0-~])|\x1b?$)", "", value)
     # Any other escape: charset selection such as ESC ( B (tput sgr0) and two-character ones.
     value = re.sub(r"\x1b[ -/]*[0-~]", "", value)
     return "".join(char for char in value if not unicodedata.category(char).startswith("C")).strip()[:limit]
