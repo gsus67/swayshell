@@ -11,7 +11,8 @@ SIGNALS = (signal.SIGINT, *WINDOW_CLOSED)
 # the top of the program, before its other imports and before any function of it runs (and only
 # when it is the program, not when it is imported). They are blocked while the handlers go in, so
 # one that arrives in between is delivered, and noted, as soon as the last handler is there. Only
-# Python's own startup, before this line, stays outside. main goes on noting in the same set.
+# Python's own startup and the few lines above (they only define constants and wait for nothing)
+# stay outside. main goes on noting in the same set.
 NOTED = set() if __name__ == "__main__" else None
 
 

@@ -23,7 +23,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   llegue en medio se anota al terminar), y no desde un punto posterior; solo el arranque del
   propio Python y esas primeras líneas quedan fuera; el programa sigue lanzando
   `KeyboardInterrupt` solo hasta la respuesta, ahora dentro de una protección de `main`, y desde
-  la respuesta solo anota; (4) el ignorar las señales del final, ahora dentro de un `finally`,
+  la respuesta solo anota; (4) se ignoran las señales del final, ahora dentro de un `finally`,
   también para el temporizador de espera, por si una señal cortó la lectura antes de pararlo;
   (5) la comprobación previa a cada orden, también a la primera (tras un `sudo -v` que termina bien
   con la ventana ya cerrada), mira si la terminal ya se ha colgado y, en ese caso, la anota como

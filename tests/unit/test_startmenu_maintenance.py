@@ -57,6 +57,10 @@ class FakeRun:
 class MaintenanceTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch("sys.stdin.isatty", return_value=True))
+        # window_gone reads the descriptor of stdin: here a character device that never hangs up,
+        # not the one of the process running the tests (whatever state its terminal is in).
+        quiet = self.enterContext(open(os.devnull, "rb"))
+        self.enterContext(patch("sys.stdin.fileno", return_value=quiet.fileno()))
         # The terminal prompt takes these over and, a program of its own, gives none back.
         for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM, signal.SIGALRM):
             self.addCleanup(signal.signal, number, signal.getsignal(number))
@@ -2519,9 +2523,9 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         module_codes = runpy.run_path(helper)
         # The handlers go in with the signals blocked, and the mask is put back right after: a
         # signal raised up to then stays pending and is noted as soon as the last handler is in
-        # (and Python's own startup stays outside). From the first line after that the handlers
-        # are installed, so every line of the program counts, also its module level before
-        # `if __name__`.
+        # (Python's own startup and the lines before the handlers, which block nothing, stay
+        # outside). From the first line after that the handlers are installed, so every line of the
+        # program counts, also its module level before `if __name__`.
         restored = next(number for number, text in enumerate(source.splitlines(), 1)
                         if text.strip().startswith("signal.pthread_sigmask(signal.SIG_SETMASK"))
         install = "sudo dnf install setroubleshoot-server"
@@ -2707,7 +2711,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 # the program, so that no hang up can reach whatever gets the pid it leaves.
                 gate, release = os.pipe()
                 popen(["/bin/sh", "-c",
-                       'echo $$ > "$2.pid"; read go; '
+                       'echo $$ > "$2.pid"; read -r go; '
                        'while [ ! -e "$2.stop" ] && kill -HUP "$1" 2>/dev/null; '
                        'do [ -e "$2" ] || : > "$2"; done',
                        "sh", str(os.getpid()), sent], stdin=gate, stdout=subprocess.DEVNULL,
