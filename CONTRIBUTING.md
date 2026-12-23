@@ -20,15 +20,16 @@ Desde la raíz del repositorio, ejecuta la suite con la biblioteca estándar:
 python3 -m unittest discover -s tests/unit -t .
 ```
 
-Importar el paquete `tests` da a la ejecución su propio `XDG_DATA_HOME`, `XDG_STATE_HOME`,
+Las pruebas de Python tienen dos capas de aislamiento. La primera la da el paquete `tests`:
+importarlo da a la ejecución su propio `XDG_DATA_HOME`, `XDG_STATE_HOME`,
 `XDG_CACHE_HOME` y `XDG_CONFIG_HOME` en un directorio temporal que se borra al terminar (también
 con `SIGTERM`, `SIGHUP` o `SIGQUIT`; lo dejan `SIGKILL`, un fallo como `SIGSEGV` o `SIGABRT`,
 `os._exit` y las demás señales cuya acción por defecto termina el proceso y que Python no cambia,
 por ejemplo `SIGUSR1`, `SIGUSR2`, `SIGALRM`, `SIGXCPU`, `SIGVTALRM` y `SIGPROF`; no lo dejan
 `SIGINT`, que Python convierte en `KeyboardInterrupt` y deja correr la limpieza final, ni `SIGPIPE`
-y `SIGXFSZ`, que Python ignora, así que no detienen la ejecución). Eso es todo lo que se garantiza:
-solo cambian esas cuatro variables, en el entorno de la ejecución y en el de lo que ella lance.
-No se garantiza que ninguna prueba escriba en tu perfil:
+y `SIGXFSZ`, que Python ignora, así que no detienen la ejecución). Esta capa, por sí sola, solo
+garantiza eso: solo cambian esas cuatro variables, en el entorno de la ejecución y en el de lo que
+ella lance. Con solo esta capa no se garantiza que ninguna prueba escriba en tu perfil:
 - `HOME` y `XDG_RUNTIME_DIR` no cambian, así que una ruta fija bajo `$HOME` sigue siendo la de tu
   perfil.
 - Una prueba que vacía el entorno (`patch.dict(os.environ, {}, clear=True)`) deja de ver la
@@ -39,12 +40,23 @@ No se garantiza que ninguna prueba escriba en tu perfil:
   confianza que da a un `mise.toml` vive en su estado, así que queda en el directorio temporal y
   no en tu perfil.
 
-Por eso el comando lleva `-t .`: sin él el paquete puede no importarse y la ejecución usaría tu
-perfil. Para un módulo concreto, desde la raíz del repositorio, usa
-`python3 -m unittest tests.unit.<módulo>` o `python3 -m unittest tests/unit/<módulo>.py` (unittest
-convierte esa ruta relativa en el nombre con puntos): ambos importan el paquete.
-`python3 tests/unit/<módulo>.py` ejecuta el archivo como guion y no lo garantiza. Las pruebas no
-deben apoyarse en este aislamiento para ejecutar un `flatpak` real: simulan el programa.
+La segunda capa es el paquete `tests.unit` (véase «Perfil desechable»): al importarlo (lo que
+importa también `tests`) mueve toda la ejecución a una `HOME` temporal, sin ninguna variable
+`XDG_*` heredada. Las cuatro de la primera capa dejan de usarse (las carpetas XDG pasan a ser las
+de por defecto dentro de esa `HOME`), aunque la primera capa sigue creando y borrando la suya.
+Así queda cubierto `HOME` y se da a la ejecución un `XDG_RUNTIME_DIR` privado; no lo están una
+prueba que vacíe el entorno ni las carpetas de mise.
+
+Toda ejecución de las pruebas de Python carga las dos capas, porque cada módulo importa
+`tests.unit.profile_env` antes de importar código del proyecto y
+`tests/unit/test_profile_isolation.py` falla si uno no lo hace: da igual cómo se lance. El comando
+lleva `-t .` para que `discover` importe los módulos como `tests.unit.<módulo>`, con ambos paquetes
+cargados antes de cualquiera. Para un módulo concreto, desde la raíz del repositorio, sirven
+`python3 -m unittest tests.unit.<módulo>`, `python3 -m unittest tests/unit/<módulo>.py` (unittest
+convierte esa ruta relativa en el nombre con puntos) y `python3 tests/unit/<módulo>.py` (el archivo
+se ejecuta como guion, pero su primera importación carga las capas). Un programa que no sea un
+módulo de pruebas y solo importe `tests` obtiene únicamente la primera. Las pruebas no deben
+apoyarse en este aislamiento para ejecutar un `flatpak` real: simulan el programa.
 
 Las pruebas de la lógica de la barra en JavaScript se ejecutan con Node.js:
 
@@ -59,10 +71,52 @@ Para una regresión concreta, por ejemplo la política de CI:
 python3 -m unittest tests.unit.test_ci_workflows
 ```
 
-Revisa las omisiones: ciertas pruebas de interfaz necesitan ejecutables y una
-sesión gráfica adecuados. Un test omitido no valida ese comportamiento.
+Revisa las omisiones: ciertas pruebas de interfaz necesitan ejecutables que
+pueden faltar en el equipo. Un test omitido no valida ese comportamiento.
 Los dobles de procesos verifican decisiones locales, sin probar la instalación
 real ni la política de autorización del equipo.
+
+### Perfil desechable
+
+Las pruebas de Python no usan tu perfil: `tests/unit/profile_env.py` las pasa a
+una `HOME` temporal, sin ninguna variable `XDG_*` heredada (solo define un
+`XDG_RUNTIME_DIR` privado) y sin las variables que llevan a tu sesión o a tus
+archivos, entre ellas `DBUS_SESSION_BUS_ADDRESS`, `SWAYSOCK`, `WINEPREFIX`,
+`PULSE_*`, `PIPEWIRE_*`, `SSH_AUTH_SOCK`, `GNUPGHOME`, `GIT_CONFIG_GLOBAL`,
+`PYTHONUSERBASE` y `NOTIFY_SOCKET`.
+Solo `MISE_DATA_DIR` y `MISE_CONFIG_DIR` siguen apuntando a tus carpetas, para
+que los ejecutables gestionados con mise encuentren sus herramientas.
+
+Las pruebas no usan tu sesión gráfica, aunque la tengas abierta: se eliminan
+`DISPLAY` y `WAYLAND_DISPLAY` y Qt dibuja fuera de pantalla
+(`QT_QPA_PLATFORM=offscreen`).
+
+Todo módulo de pruebas nuevo debe cargar ese aislamiento antes de importar o
+ejecutar código del proyecto, porque al lanzar un solo archivo no se carga por
+sí solo:
+
+```python
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+```
+
+`ruff.toml` no aplica E402 (importaciones fuera de lugar) a `tests/`: ni esa línea
+ni las importaciones que la siguen necesitan `noqa: E402`; la línea solo lleva
+`F401` porque `profile_env` se importa por su efecto.
+
+Antes de esa importación solo puede haber la documentación del módulo,
+importaciones de la biblioteca estándar, `ROOT` y rutas derivadas de él, textos
+literales, `shutil.which("…")` y `sys.path.insert` con una ruta del repositorio.
+`tests/unit/test_profile_isolation.py` falla si un módulo no lo cumple. Si una
+prueba necesita además un perfil vacío para ella sola, usa `isolate_profile` o
+`isolated_environment` de `tests/unit/profile_env.py`.
+
+Un proceso hijo de una ejecución ya aislada reutiliza su perfil: así, si una
+prueba lo detiene con una señal, no quedan carpetas temporales sin borrar. La
+ejecución principal borra su perfil al terminar y también cuando la interrumpen
+`SIGTERM`, `SIGHUP` o `SIGQUIT` (por ejemplo un tiempo máximo); un fallo al
+borrarlo se escribe en la salida de errores. Solo `SIGKILL` y un fallo del propio
+proceso (como `SIGSEGV`) lo dejan en el directorio temporal (`sws-*`).
 
 ## Depurar la interfaz
 

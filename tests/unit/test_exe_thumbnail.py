@@ -15,6 +15,9 @@ import zlib
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit.profile_env import isolate_profile
+
 sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
 import exe_thumbnail
 
@@ -63,6 +66,7 @@ class ExeThumbnailTests(unittest.TestCase):
     def setUp(self):
         self.addCleanup(os.umask, os.umask(0o077))
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        isolate_profile(self)
         self.enterContext(patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root / "user data")}))
         self.enterContext(patch.object(exe_thumbnail, "resource", autospec=True))
 

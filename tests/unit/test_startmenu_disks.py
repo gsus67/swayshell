@@ -17,12 +17,15 @@ from unittest.mock import patch
 import warnings
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
 MODULE = ROOT / "shell/modules/startmenu"
 sys.path.insert(0, str(MODULE))
-import disks  # noqa: E402
-import disk_actions  # noqa: E402
-from swayshell import ownership  # noqa: E402
-from swayshell.i18n import using_language  # noqa: E402
+import disks
+import disk_actions
+from swayshell import ownership
+from swayshell.i18n import using_language
 
 REQUIRED_KEYS = (
     "startmenu.disks", "startmenu.disks_enable", "startmenu.disks_disable", "startmenu.disks_at_boot",

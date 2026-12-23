@@ -14,10 +14,13 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
 sys.path.insert(0, str(ROOT / "lib"))
 
-from swayshell import sway_reload  # noqa: E402
-from swayshell.sway_config import ConfigBusy, config_lock  # noqa: E402
+from swayshell import sway_reload
+from swayshell.sway_config import ConfigBusy, config_lock
 
 KEYS = (
     "sway.config_invalid", "sway.validate_unavailable", "sway.validate_timeout", "sway.reload_failed",

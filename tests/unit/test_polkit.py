@@ -17,6 +17,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import popen_in_group, read_until_closed, run_in_group
 from tests.unit.qml_source import deferred_handler
 CORE = ROOT / "shell" / "core"

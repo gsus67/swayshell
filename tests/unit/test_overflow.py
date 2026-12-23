@@ -15,15 +15,17 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 SHELL = ROOT / "shell"
 QS = shutil.which("quickshell") or shutil.which("qs")
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
 CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
 GLOBALS = CLI["publish"].__globals__
 ConfigError = CLI["ConfigError"]
 validate_config = CLI["validate_config"]
-from swayshell.config import remove_module_references  # noqa: E402 - the CLI run puts lib on sys.path
-from swayshell.manifest import discover  # noqa: E402
-from swayshell.resolve import resolve  # noqa: E402
-sys.path.insert(0, str(ROOT))
-from tests.unit.probe_process import run_in_group  # noqa: E402
+from swayshell.config import remove_module_references
+from swayshell.manifest import discover
+from swayshell.resolve import resolve
+from tests.unit.probe_process import run_in_group
 
 
 def defaults():

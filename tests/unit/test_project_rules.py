@@ -77,10 +77,14 @@ import warnings
 from pathlib import Path
 from urllib.parse import unquote
 
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
+# isort: split
 import tests
 from tests.unit.probe_process import run_in_group
 
-ROOT = Path(__file__).resolve().parents[2]
 SCANNED_DIRS = (".github/", "bin/", "config/", "docs/", "examples/", "i18n/", "lib/",
                 "scripts/", "shell/", "systemd/", "themes/")
 EXCLUDED_FILES = ("AGENTS.md", "CHANGELOG.md")  # state the rules and their history, quoting the terms

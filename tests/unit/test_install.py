@@ -16,12 +16,14 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit.profile_env import isolated_environment
+
 sys.path.insert(0, str(ROOT / "lib"))
 from swayshell import shell_update
 from swayshell.foot_theme import stub_ini, theme_ini
 
-sys.path.insert(0, str(ROOT))
-from tests.unit.probe_process import popen_in_group, run_in_group  # noqa: E402
+from tests.unit.probe_process import popen_in_group, run_in_group
 
 # Executables of the base system the installer already requires (systemd, coreutils, util-linux,
 # PAM, bash), so they need no package of their own.
@@ -54,14 +56,11 @@ class InstallTests(unittest.TestCase):
         self.config_home = self.home / "config"
         self.state_home = self.home / "state"
         self.env = {
-            **os.environ,
-            "HOME": str(self.home),
+            **isolated_environment(self.home),
             "XDG_CONFIG_HOME": str(self.config_home),
             "XDG_STATE_HOME": str(self.state_home),
             "XDG_CACHE_HOME": str(self.home / "cache"),
         }
-        for key in ("SWAYSOCK", "WAYLAND_DISPLAY", "DISPLAY", "ZDOTDIR"):
-            self.env.pop(key, None)
         self.env["SHELL"] = "/bin/bash"
         self.tools = self.home / "bin"
         self.tools.mkdir()

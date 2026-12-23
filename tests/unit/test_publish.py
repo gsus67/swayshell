@@ -3,13 +3,18 @@ import os
 from pathlib import Path
 import runpy
 import signal
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from unittest.mock import patch
 
-CLI = runpy.run_path(str(Path(__file__).resolve().parents[2] / "bin/swayshellctl"))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
+CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
 from swayshell.config import ConfigError, atomic_json, load_json
 
 publish = CLI["publish"]

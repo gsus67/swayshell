@@ -17,10 +17,12 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit.profile_env import isolate_profile, isolated_environment
+
 sys.path.insert(0, str(ROOT / "lib"))
 HELPER = runpy.run_path(str(ROOT / "scripts/installer_ui.py"))
-sys.path.insert(0, str(ROOT))
-from tests.unit.probe_process import popen_in_group, run_in_group  # noqa: E402
+from tests.unit.probe_process import popen_in_group, run_in_group
 CATALOG = {
     "lang": "es", "theme": "eleven", "ttyLogin": True,
     "themes": [{"id": "eleven"}, {"id": "other"}],
@@ -31,6 +33,7 @@ CATALOG = {
 
 class InstallerProtocolTests(unittest.TestCase):
     def setUp(self):
+        isolate_profile(self)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
@@ -190,13 +193,11 @@ class InstallScriptWindowTests(unittest.TestCase):
         self.tools.mkdir()
         self.config = self.home / "config"
         self.env = {
-            **os.environ, "HOME": str(self.home), "SHELL": "/bin/bash", "LANG": "es_ES.UTF-8",
+            **isolated_environment(self.home, self.runtime), "SHELL": "/bin/bash", "LANG": "es_ES.UTF-8",
             "XDG_CONFIG_HOME": str(self.config), "XDG_STATE_HOME": str(self.home / "state"),
-            "XDG_CACHE_HOME": str(self.home / "cache"), "XDG_RUNTIME_DIR": str(self.runtime),
+            "XDG_CACHE_HOME": str(self.home / "cache"),
             "PATH": f"{self.tools}{os.pathsep}{os.defpath}",
         }
-        for key in ("SWAYSOCK", "WAYLAND_DISPLAY", "DISPLAY", "ZDOTDIR"):
-            self.env.pop(key, None)
         for name in ("sway", "swaybg", "foot", "swaymsg"):
             self.executable(name, "exit 0\n")
         # No running swayshell unit; a display manager is active, so no console login question.
@@ -494,11 +495,9 @@ class InstallerWindowProbe(unittest.TestCase):
     def test_preview_walks_through_the_steps_without_qml_errors(self):
         with tempfile.TemporaryDirectory() as directory:
             env = {
-                **os.environ, "QT_QPA_PLATFORM": "offscreen", "XDG_RUNTIME_DIR": directory,
+                **isolated_environment(directory, directory),
                 "XDG_CONFIG_HOME": str(Path(directory) / "config"), "SWAYSHELL_INSTALLER_AUTO": "1",
             }
-            for key in ("WAYLAND_DISPLAY", "SWAYSOCK"):
-                env.pop(key, None)
             result = run_in_group(
                 [str(ROOT / "bin/swayshellctl"), "installer-preview"],
                 env=env, timeout=30,

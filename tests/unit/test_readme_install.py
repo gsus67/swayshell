@@ -6,10 +6,14 @@ branch, so the copy lands on `main` tracking origin, which the menu update and t
 
 import json
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
 URL = "https://github.com/gsus67/swayshell.git"
 DESTINATION = "~/.local/share/swayshell-src"
 INSTALLER = f"{DESTINATION}/scripts/install.sh"

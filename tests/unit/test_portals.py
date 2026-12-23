@@ -1,10 +1,13 @@
 import configparser
 from pathlib import Path
 import re
+import sys
 import unittest
 
-
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
 PACKAGES = (
     "xdg-desktop-portal", "xdg-desktop-portal-wlr", "xdg-desktop-portal-gtk",
     "gnome-keyring", "libsecret",

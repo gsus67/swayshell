@@ -14,9 +14,12 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
 sys.path.insert(0, str(ROOT / "lib"))
 
-from swayshell import audio_ports  # noqa: E402
+from swayshell import audio_ports
 
 CARD = "alsa_card.pci-0000_00_1f.3"
 SINK = "alsa_output.pci-0000_00_1f.3.analog-stereo"

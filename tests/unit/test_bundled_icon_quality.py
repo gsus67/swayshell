@@ -13,6 +13,9 @@ from xml.etree import ElementTree
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
 MODULE = ROOT / "shell/modules/startmenu"
 BUNDLE = ROOT / "shell/icons/web"
 SHAPES = {"path", "rect", "circle", "ellipse", "polygon", "polyline", "line"}

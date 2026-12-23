@@ -1,0 +1,4 @@
+# Una prueba carga su perfil desechable antes de importar código del proyecto (ver CONTRIBUTING.md), así que
+# sus importaciones llegan después de `sys.path.insert` y de otras sentencias: E402 no aplica a las pruebas.
+[lint.per-file-ignores]
+"tests/**" = ["E402"]

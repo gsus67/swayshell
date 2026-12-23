@@ -16,11 +16,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
 CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
 GLOBALS = CLI["publish"].__globals__
 ConfigError = CLI["ConfigError"]
-from swayshell.config import screen_off_minutes  # noqa: E402 - the CLI run puts lib on sys.path
-from swayshell.i18n import using_language  # noqa: E402
+from swayshell.config import screen_off_minutes
+from swayshell.i18n import using_language
 
 LOCKED = subprocess.CompletedProcess([], 0)
 

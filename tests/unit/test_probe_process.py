@@ -10,10 +10,11 @@ import threading
 import unittest
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import (STOP_SIGNALS, end_group, group_running, lock_within, popen_in_group,
                                       read_line, read_until_closed, reap, run_in_group)
-
-ROOT = Path(__file__).resolve().parents[2]
 
 # Keeps creating files in the given directory, for longer than any leader below stays;
 # bounded so a failing test cannot leave it forever.
@@ -122,18 +123,21 @@ class ProbeProcessTests(unittest.TestCase):
             with self.subTest(signal=signum.name, threaded=source is THREADED_RUNNER), \
                     tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
                 command = [sys.executable, "-c", source, LEAVES_WRITER, LATE_WRITER, directory, "30"]
-                # The run imports the tests package, which makes its throwaway profile in the temporary
-                # directory: here one this test owns, so a profile left behind shows.
+                # The run imports the tests package, which makes its XDG directories (swayshell-tests-*) in the
+                # temporary directory: here one this test owns, so what is left behind shows. It also imports
+                # tests.unit, which inherits the throwaway HOME of this run (environment copied below, with its
+                # marker) and so makes no HOME of its own (sws-*): only the package's directories are made.
                 temporary = Path(directory) / "tmp"
                 temporary.mkdir()
                 environment = {**os.environ, "TMPDIR": str(temporary)}
                 with popen_in_group(command, stdout=subprocess.PIPE, cwd=ROOT, env=environment) as runner:
                     writer = int(read_line(runner.stdout, timeout=20))
-                    self.assertTrue(list(temporary.glob("swayshell-tests-*")))  # the run made its profile
+                    self.assertTrue(list(temporary.glob("swayshell-tests-*")))  # the run made its XDG directories
+                    self.assertEqual(list(temporary.glob("sws-*")), [])  # and no HOME of its own
                     runner.send_signal(signum)
                     self.assertEqual(runner.wait(timeout=15), -signum)
                     self.assert_stopped(writer, directory)
-                    self.assertEqual(list(temporary.iterdir()), [])  # and the stop removed it
+                    self.assertEqual(sorted(path.name for path in temporary.iterdir()), [])  # and the stop removed them
 
     def test_the_previous_signal_handlers_come_back(self):
         before = [signal.getsignal(signum) for signum in STOP_SIGNALS]

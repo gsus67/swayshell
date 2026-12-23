@@ -1,11 +1,14 @@
 import importlib.util
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
 SPEC = importlib.util.spec_from_file_location("system_details", ROOT / "shell/modules/about/system_details.py")
 details = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(details)

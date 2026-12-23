@@ -15,21 +15,28 @@ SIGUSR1, SIGUSR2, SIGALRM, SIGXCPU, SIGVTALRM and SIGPROF. SIGINT does not leave
 KeyboardInterrupt and the final cleanup runs), nor do SIGPIPE and SIGXFSZ (Python ignores them, so they do not
 stop the run).
 
-That is all it guarantees: only those four variables change, in the environment of the run and of what it starts.
-It does not guarantee that no test writes in the profile of the caller:
-- HOME and XDG_RUNTIME_DIR do not change, so a path fixed under $HOME is still in the profile.
+That is the first of two layers, and all this package guarantees by itself: only those four variables change, in
+the environment of the run and of what it starts. The second layer is the `tests.unit` package (`profile_env`,
+#258), which imports this one and then moves the whole run to a throwaway HOME with no XDG_* variable at all, so
+the four directories made here stop being used (the XDG directories default to folders inside that HOME) and are
+still created and removed. A program that imports only `tests` gets just this layer, which does not guarantee
+that no test writes in the profile of the caller:
+- HOME and XDG_RUNTIME_DIR do not change, so a path fixed under $HOME is still in the profile (`tests.unit` does
+  change them).
 - A test that empties the environment (`patch.dict(os.environ, {}, clear=True)`) does not see the redirection
-  while it lasts.
+  while it lasts (nor does it see the throwaway HOME of `tests.unit`).
 - MISE_DATA_DIR and MISE_CONFIG_DIR keep pointing at the profile of the caller (set to where mise looks by default
   when they are unset), so a run started through a mise shim still finds its interpreter; mise may write there
   (installing a tool, changing its settings). Its state and cache do move, and the trust it gives to a mise.toml
   lives in its state, so it is kept in the throwaway directory and not in your profile.
 
-The package must be imported: run the suite from the repository root with `discover -s tests/unit -t .`
-(a bare `-s tests/unit`, or `python3 tests/unit/<module>.py`, which runs the file as a script, is not guaranteed
-to import it; from the root, `python3 -m unittest tests.unit.<module>` and `python3 -m unittest
-tests/unit/<module>.py` do, as unittest turns the relative path into the dotted name). The tests themselves must
-not rely on this to run a real flatpak: they fake the program.
+Every test module imports `tests.unit.profile_env` before any project code, and so both layers, however the run
+is launched (`tests/unit/test_profile_isolation.py` fails for a module that does not): `discover -s tests/unit
+-t .` (the documented command: it imports the modules as `tests.unit.<module>`, with both packages loaded before
+any of them), a bare `-s tests/unit`, `python3 -m unittest tests.unit.<module>`, `python3 -m unittest
+tests/unit/<module>.py` (unittest turns the relative path into the dotted name) and `python3
+tests/unit/<module>.py`, which runs the file as a script. The tests themselves must not rely on this to run a
+real flatpak: they fake the program.
 """
 
 import atexit
