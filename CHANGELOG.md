@@ -9,12 +9,22 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Actualizar: un error de Git ya no se muestra como historial desviado (#262).** Con el canal
-  estable, si Git falla al comparar el historial en una copia completa (por ejemplo, un objeto
-  dañado), la actualización se cancela sin tocar nada, como antes, pero ahora dice «No se pudo
-  inspeccionar la copia Git» y muestra el error de Git en vez de «El historial local se ha
-  desviado». En una instalación rápida (clon superficial) el historial ausente sigue
-  informándose como desviación.
+- **Cortafuegos: se avisa si puede quedar apagado tras reiniciar (#293).** «Activar
+  cortafuegos» no habilita el servicio al arrancar. La tarjeta de estado muestra ahora si
+  `firewalld` o `ufw` se inicia al arrancar; si no está habilitado, está enmascarado o no se
+  puede comprobar, lo advierte también en la confirmación y en la activación desde la
+  terminal, con la orden para habilitarlo cuando corresponde. Con `ufw` se comprueba además
+  que quede `ENABLED=yes` tras leer `/etc/default/ufw` y `/etc/ufw/ufw.conf`, sin el cual no
+  carga reglas (también si el servicio no está habilitado), y se pide editar la línea, salvo
+  en la confirmación cuando `ufw enable` ya escribe `ENABLED=yes` (según la lectura que hace
+  UFW de los dos archivos, y no si `ufw.conf` carece de línea `ENABLED=` y su última línea no
+  acaba en salto de línea, porque UFW pegaría ahí la suya). Solo se interpretan líneas vacías,
+  comentarios y `NOMBRE=valor` con los nombres que define UFW (lista cerrada), sin nada que la
+  shell pueda expandir o ejecutar; con cualquier otra cosa (también finales
+  de línea CRLF o bytes nulos) el arranque queda sin comprobar, pero no el estado actual ni
+  la elección del motor, que siguen la lectura propia de UFW. Con `firewalld` enmascarado y
+  detenido se avisa de que no se puede activar.
+  SwayShell no cambia la habilitación.
 - **SELinux: con el sufijo de subcarpetas escrito, el formulario ya lo explica (#314).** Si en
   «Añadir una regla de contexto de archivos» la ruta ya termina en `(/.*)?`, la opción «Incluir
   todo lo que hay dentro» aparece marcada y bloqueada, y una nota dice que el sufijo no se añade
@@ -249,6 +259,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   tabuladores al final de una línea, un archivo sin salto de línea final o con permiso de
   ejecución, un espacio al final de un nombre, directorios vacíos, enlaces, contenido que no
   es texto UTF-8 o más de 500 filas de terminal o 64 KiB.
+- **Actualizar: un error de Git ya no se muestra como historial desviado (#262).** Con el canal
+  estable, si Git falla al comparar el historial en una copia completa (por ejemplo, un objeto
+  dañado), la actualización se cancela sin tocar nada, como antes, pero ahora dice «No se pudo
+  inspeccionar la copia Git» y muestra el error de Git en vez de «El historial local se ha
+  desviado». En una instalación rápida (clon superficial) el historial ausente sigue
+  informándose como desviación.
 - **Un Intro adelantado ya no acepta (#237).** Las preguntas de sí o no descartan lo
   tecleado antes de mostrarse, así que un Intro pulsado durante una descarga no confirma.
 - **Iconos: `DOCTYPE` en cualquier codificación y validación al empaquetar (#237).** La
