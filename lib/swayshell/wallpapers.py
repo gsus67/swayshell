@@ -450,7 +450,7 @@ def ipc_is_locked(timeout=IPC_QUERY_TIMEOUT):
 # margen. Pasado ese plazo el propio shell lanza el respaldo con swaylock y `isLocked` sigue
 # siendo falso; el margen deja tiempo a que ese swaylock exista cuando `lock_session_fallback`
 # lo busca con pgrep. Reduce la carrera, no la elimina: si el shell tarda más en lanzarlo,
-# ambos pueden lanzar swaylock a la vez. El plazo se mide con un reloj monotónico (no es un
+# ambos pueden lanzar swaylock a la vez. El plazo se mide con un reloj monótono (no es un
 # número de intentos) y cada consulta se acota a lo que queda, con un mínimo de
 # LOCK_CONFIRM_MIN_QUERY: el total no supera LOCK_CONFIRM_WINDOW más ese mínimo, sin
 # contar lo que cuesta lanzar y terminar cada consulta de `quickshell ipc`. La pausa y el
