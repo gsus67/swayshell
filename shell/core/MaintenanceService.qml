@@ -9,16 +9,15 @@ Scope {
 
     readonly property string helper: Quickshell.shellPath("modules/startmenu/maintenance.py")
     property bool probeOnStart: true
-    property bool offerMiseOnStart: false
     property var data: ({})
     property bool loading: true
     readonly property bool launching: terminal.running
     signal launchFinished(bool success, bool files)
 
     function run(action: string, value: string): void {
-        if (!data.foot && action !== "offer-mise")
+        if (!data.foot)
             return;
-        const entrypoint = ["install-ai", "remove-ai", "open-ai", "install-mise", "update-mise", "offer-mise", "corsair-hub", "run-exe",
+        const entrypoint = ["install-ai", "remove-ai", "open-ai", "install-mise", "update-mise", "corsair-hub", "run-exe",
             "register-run-exe", "unregister-run-exe", "install-tool", "remove-tool",
             "xbox-cloud-gaming", "geforce-now", "heroic", "roblox", "bitwarden", "remove-bitwarden", "rustdesk", "remove-rustdesk", "localsend", "remove-localsend",
             "remove-game", "remove-mise", "remove-proton-ge", "remove-run-exe", "remove-umu-launcher", "remove-windows-vm", "remove-wine", "windows-vm", "stop-windows-vm", "open-windows-vm", "repair-windows-vm"].includes(action)
@@ -32,15 +31,6 @@ Scope {
         const command = ThemedTerminal.maintenance(action, Theme, I18n);
         if (command.length)
             launch([...command, "--", "/usr/bin/python3", "-B", helper, entrypoint, I18n.selectedLanguage, action, value]);
-    }
-
-    Process {
-        command: ["/usr/bin/python3", "-B", maintenance.helper, "mise-pending"]
-        running: maintenance.offerMiseOnStart
-        onExited: (code, status) => {
-            if (code === 0 && status === 0)
-                maintenance.run("offer-mise", "");
-        }
     }
 
     function openComputer(): void {

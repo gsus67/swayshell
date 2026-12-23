@@ -16,7 +16,6 @@ const maintenanceTitles = {
     "install-messaging": ["startmenu.install", "startmenu.messaging"],
     "install-mise": ["startmenu.install", "startmenu.mise"],
     "install-web-apps": ["startmenu.install", "startmenu.web_apps"],
-    "offer-mise": ["startmenu.install", "startmenu.mise"],
     "remove": ["startmenu.remove", "startmenu.packages"],
     "remove-ai": ["startmenu.remove", "startmenu.ai"],
     "remove-aur": ["startmenu.remove", "startmenu.aur"],

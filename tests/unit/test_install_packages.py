@@ -721,6 +721,7 @@ class InstallerPackagesTests(unittest.TestCase):
                 result = self.install(*args)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("mise es una dependencia", result.stderr)
+                self.assertIn("Instalar → Desarrollo → mise", result.stderr)
                 self.assertFalse(self.log.exists())
 
     def test_optional_fonts_declines_no_and_eof_from_tty_and_continues(self):

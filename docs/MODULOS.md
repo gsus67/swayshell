@@ -1550,6 +1550,7 @@ señales mediante `qs.core` o `services`.
 - `ConfigurationService.qml` lee la configuración y comparte el borrador de módulos.
 - `ConfigurationWriterService.qml` ejecuta el guardado en una unidad de usuario.
 - `MaintenanceService.qml` consulta las capacidades y abre el terminal con el adaptador de mantenimiento.
+- `WindowsVmState.qml` mira si existe el estado de una instalación de la máquina de Windows.
 - `KeybindingsService.qml` lee los atajos de Sway y guarda las reasignaciones.
 - `SystemInfoService.qml` consulta la información local y abre fastfetch.
 - `WorkspaceService.qml` publica datos de espacios de trabajo y encapsula su activación por IPC.

@@ -423,7 +423,6 @@ ShellRoot {
     MaintenanceService {
         id: sessionMaintenance
         probeOnStart: false
-        offerMiseOnStart: root.loadedRevision !== "" && Boolean(Quickshell.env("SWAYSOCK"))
         onLaunchFinished: (success, files) => {
             if (!success)
                 Quickshell.execDetached(["/usr/bin/notify-send", "--",

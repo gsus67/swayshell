@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shlex
 import shutil
 import subprocess
 import sys
@@ -175,6 +176,242 @@ class PanelTests(unittest.TestCase):
 
     def test_dismissed_page_stays_reachable_without_the_dismiss_row(self):
         self.probe({"firstSteps": {"dismissed": True}})
+
+
+@unittest.skipUnless(QS, "Quickshell requerido")
+class LoginQueryTests(unittest.TestCase):
+    """The guide opens at every login, so showing it must not probe the system."""
+
+    def run_guide(self, scenario):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = root / "shell"
+            session.mkdir()
+            for name in ("core", "modules"):
+                shutil.copytree(ROOT / "shell" / name, session / name)
+            for name in ("ui", "icons"):
+                (session / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            for name in ("i18n", "themes", "lib", "config"):
+                (root / name).symlink_to(ROOT / name, target_is_directory=True)
+            # What opening the menu reads: each program records that it ran.
+            (root / "bin").mkdir()
+            control = root / "bin/swayshellctl"
+            control.write_text('#!/bin/sh\necho "swayshellctl $*" >> "$GUIDE_READS"\n'
+                               f'exec {shlex.quote(str(ROOT / "bin/swayshellctl"))} "$@"\n', encoding="utf-8")
+            control.chmod(0o700)
+            (session / "modules/startmenu/apps.py").write_text(STUB_CATALOG, encoding="utf-8")
+            (session / "shell.qml").write_text(LOGIN_PROBE, encoding="utf-8")
+            (session / "modules/startmenu/maintenance.py").write_text(STUB_HELPER, encoding="utf-8")
+            launcher = root / "systemd-run"
+            launcher.write_text('#!/bin/sh\necho "launch $*" >> "$GUIDE_LOG"\n', encoding="utf-8")
+            launcher.chmod(0o700)
+            service = session / "core/MaintenanceService.qml"
+            source = service.read_text(encoding="utf-8")
+            self.assertIn('"/usr/bin/systemd-run"', source)
+            service.write_text(source.replace("/usr/bin/systemd-run", str(launcher)), encoding="utf-8")
+            (root / "state/swayshell").mkdir(parents=True)
+            (root / "state/swayshell/windows-vm.json").write_text("{}")
+            log = root / "queries.log"
+            reads = root / "reads.log"
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": str(root / "home-config"),
+                   "XDG_STATE_HOME": str(root / "state"), "GUIDE_LOG": str(log), "GUIDE_SCENARIO": scenario,
+                   "GUIDE_READS": str(reads),
+                   # By file URL, as the shell loads module panels: their sibling types resolve.
+                   "GUIDE_PANEL": (session / "modules/startmenu/Panel.qml").as_uri()}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = run_in_group([QS, "-p", str(session / "shell.qml"), "--no-color"], timeout=30, env=env)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn("LOGIN_OK", output)
+            self.assertNotIn("TypeError", output)
+            self.assertNotIn("ReferenceError", output)
+            self.reads = set(reads.read_text().splitlines()) if reads.exists() else set()
+            return log.read_text().splitlines() if log.exists() else []
+
+    def test_showing_the_guide_probes_nothing(self):
+        self.assertEqual(self.run_guide("guide"), [])
+        # docs/STARTMENU.md names what opening the guide does read.
+        self.assertEqual(self.reads, {"apps.py", "swayshellctl list --settings"})
+
+    def test_searching_drops_the_windows_step_that_was_waiting(self):
+        # Typing, or typing and erasing again, before the probe answers.
+        for scenario in ("typed", "erased"):
+            with self.subTest(scenario=scenario):
+                self.assertEqual(self.run_guide(scenario), ["probe"])
+
+    def test_a_windows_step_whose_row_goes_away_is_forgotten(self):
+        self.assertEqual(self.run_guide("gone"), ["probe"])
+
+    def test_the_windows_step_asks_first_and_then_opens(self):
+        queries = self.run_guide("windows")
+        self.assertEqual([line.split()[0] for line in queries[:2]], ["probe", "launch"], queries)
+        self.assertIn("windows-vm", queries[1])
+
+    def test_the_files_step_asks_first_and_then_opens(self):
+        # No Thunar launcher in the catalog, as when the user hid it: the probe decides.
+        queries = self.run_guide("files")
+        self.assertEqual([line.split()[0] for line in queries], ["probe", "launch"], queries)
+        self.assertIn("/usr/bin/thunar computer:///", queries[1])
+
+    def test_a_missing_thunar_is_reported_only_after_asking(self):
+        self.assertEqual(self.run_guide("no-thunar"), ["probe"])
+
+    def test_choosing_another_step_drops_the_one_that_was_waiting(self):
+        self.assertEqual(self.run_guide("replaced"), ["probe"])
+
+    def test_the_menu_reaches_quickshell_only_through_the_core(self):
+        for path in (ROOT / "shell/modules/startmenu").glob("*.qml"):
+            with self.subTest(path=path.name):
+                self.assertNotIn("import Quickshell", path.read_text(encoding="utf-8"))
+
+    def test_searching_or_opening_start_asks_once(self):
+        for scenario in ("search", "start"):
+            with self.subTest(scenario=scenario):
+                self.assertEqual(self.run_guide(scenario), ["probe"])
+
+    def test_a_menu_closed_at_once_asks_nothing(self):
+        # Closed in the same turn it opened: nothing deferred may outlive the panel.
+        self.assertEqual(self.run_guide("closed"), [])
+
+
+STUB_HELPER = r'''
+import json
+import os
+import sys
+
+with open(os.environ["GUIDE_LOG"], "a", encoding="utf-8") as log:
+    log.write(sys.argv[1] + "\n")
+found = os.environ["GUIDE_SCENARIO"] != "gone"
+print(json.dumps({"foot": True, "terminal": True, "windows_vm": found, "removals": {"windows_vm": found},
+                  "thunar": os.environ["GUIDE_SCENARIO"] != "no-thunar"}))
+'''
+
+
+STUB_CATALOG = r'''
+import os
+
+with open(os.environ["GUIDE_READS"], "a", encoding="utf-8") as log:
+    log.write("apps.py\n")
+print("[]")
+'''
+
+
+LOGIN_PROBE = r'''
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    id: root
+    readonly property string scenario: Quickshell.env("GUIDE_SCENARIO")
+    property int hibernateChecks: 0
+    function check(value, message) { if (!value) throw new Error(message); }
+    function row(id) { return loader.item.visibleEntries.find(entry => entry.id === id); }
+    function app(id) { return {id: id, name: id, path: "/nonexistent", generic: "", keywords: [], icon: ""}; }
+    QtObject {
+        id: power
+        property string armedAction: ""
+        property bool busy: false
+        property string message: ""
+        property string lockReason: ""
+        function refreshHibernate() { root.hibernateChecks++; }
+        function can(action) { return true; }
+        function needsConfirmation(action) { return action !== "lock"; }
+        function cancel() { armedAction = ""; }
+    }
+    QtObject {
+        id: apps
+        property var entries: [root.app("foot.desktop")]
+        property var pinnedIds: []
+        property var recentIds: []
+        property bool moreOpen: false
+        property bool preferencesFailed: false
+        property bool loading: false
+        property bool failed: false
+        signal launchFinished(bool success, var origin)
+        function appIcon(ids, candidates, generic, themeFirst) { return ""; }
+        function refresh() {}
+        function launch(entry, origin) {}
+        function togglePinned(entry) {}
+        function setMoreOpen(open) {}
+    }
+    Window {
+        visible: true; width: 800; height: 700
+        Loader { id: loader }
+    }
+    Timer {
+        running: true; interval: 100; repeat: true
+        property int phase: 0
+        property int ticks: 0
+        property int settled: 0
+        onTriggered: {
+            if (++ticks > 200) { console.error("LOGIN_TIMEOUT", phase); Qt.exit(1); return; }
+            try {
+                if (phase === 0) {
+                    // As shell.qml does: the panel is created and its page named right after.
+                    loader.setSource(Quickshell.env("GUIDE_PANEL"), {settings: ({}),
+                        screen: ({name: "OUT-1", width: 800, height: 700}),
+                        services: ({power: power, taskbar: ({applications: apps}),
+                            openModule: () => true})});
+                    if (root.scenario === "closed")
+                        loader.active = false;
+                    else if (root.scenario !== "start")
+                        loader.item.setPage("first-steps");
+                    phase = 1;
+                } else if (root.scenario === "closed") {
+                    if (++settled === 10) {
+                        root.check(root.hibernateChecks === 0, "A closed menu asks nothing");
+                        console.log("LOGIN_OK"); Qt.quit();
+                    }
+                } else if (phase === 1 && ++settled === 10) {
+                    const panel = loader.item;
+                    if (root.scenario === "start") {
+                        root.check(root.hibernateChecks === 1, "Start asks on opening");
+                    } else {
+                        root.check(root.hibernateChecks === 0, "The guide asks nothing");
+                        root.check(!!root.row("step-windows"), "An unfinished install keeps its row");
+                        // The catalog omits a hidden launcher: it cannot tell that Thunar is missing.
+                        root.check(panel.unavailableReason(root.row("step-files")) === "",
+                            "No launcher listed is not a reason to dim the files step");
+                        if (["files", "no-thunar", "replaced"].includes(root.scenario)) {
+                            panel.activate(root.row("step-files"));
+                            root.check(panel.pendingStep === "step-files", "The files step waits for the probe");
+                            if (root.scenario === "replaced")
+                                panel.activate(root.row("step-wifi"));
+                        } else if (root.scenario === "search") {
+                            panel.searchField.text = "firefox";
+                        } else if (root.scenario !== "guide") {
+                            root.check(panel.interactive(root.row("step-windows")), "The row can be chosen");
+                            panel.activate(root.row("step-windows"));
+                            root.check(panel.pendingStep === "step-windows", "The step waits for the probe");
+                            if (root.scenario === "typed" || root.scenario === "erased")
+                                panel.searchField.text = "firefox";
+                            if (root.scenario === "erased")
+                                panel.searchField.text = "";
+                        }
+                    }
+                    phase = 2;
+                    settled = 0;
+                // Waits for the probe, or for the launch that closes the menu, not just for a delay.
+                } else if (phase === 2 && (root.scenario === "guide"
+                        || (["windows", "files"].includes(root.scenario) ? loader.item.closing
+                            : loader.item.maintenanceData.foot === true)) && ++settled === 20) {
+                    root.check(root.hibernateChecks === (root.scenario === "guide" ? 0 : 1), "One hibernation check");
+                    root.check(loader.item.pendingStep === "", "Nothing is left waiting");
+                    if (["typed", "erased", "gone", "no-thunar", "replaced"].includes(root.scenario))
+                        root.check(!loader.item.closing, "The dropped step does not open anything");
+                    if (root.scenario === "no-thunar")
+                        root.check(loader.item.unavailableReason(root.row("step-files")) === "startmenu.thunar_missing",
+                            "Once asked, a missing Thunar dims the files step");
+                    console.log("LOGIN_OK"); Qt.quit();
+                }
+            } catch (error) {
+                console.error("LOGIN_FAIL", phase, error); Qt.exit(1);
+            }
+        }
+    }
+}
+'''
 
 
 PROBE = r'''
