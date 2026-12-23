@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 NODE = shutil.which("node")
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import run_in_group
 UUID = "aabbccdd-1111-2222-3333-444444444444"
 # "nmcli --terse --escape yes ... device show" prints in multiline mode, where values are
