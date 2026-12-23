@@ -20,6 +20,46 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   cerrar. Ahora el CLI guarda el estado de forma atómica (archivo temporal y `os.replace`) y anota la
   escritura después, y una prueba nueva comprueba que un CLI muerto al guardar deja el estado entero y
   la escritura sin anotar. El panel no cambia.
+- **Docs: referencias de línea actualizadas en `docs/DISENO-SELINUX-FIREWALL.md` (#349).**
+  Los rangos citados de `firewall.py`, `firewalld_dbus.py`, `FirewallView.qml`, `Icons.qml` y
+  `FirewallService.qml` (activación, envoltorio privilegiado, órdenes `argv`, llamadas D-Bus y
+  lecturas de `systemctl`) habían derivado del código; ahora apuntan a las líneas actuales y cada
+  rango empieza y acaba en el límite del bloque que cita, sin líneas en blanco ni cortes a mitad
+  de bloque. La prueba `test_design_line_references_point_at_the_code_they_name` lee todas las
+  citas `archivo:N`, `archivo:N-M` y `archivo:N,M-K` del documento, también la forma abreviada
+  `:N-M` (sin nombre de archivo, que continúa el archivo de la cita anterior, a lo sumo una línea
+  más arriba), y para cada una comprueba que el rango existe en el archivo, que su primera y su
+  última línea son las esperadas y que contiene el texto que nombra. Una cita sin entrada en la
+  prueba, o una entrada que el documento ya no cita, hace fallar la prueba; el analizador de citas
+  tiene su propia prueba (`test_design_line_citations_include_the_short_form`).
+- **Los botones no disponibles se ven apagados y la casilla de riesgo del
+  cortafuegos muestra su estado (#366).** `IconButton` atenúa por sí mismo,
+  con `Theme.disabledControlOpacity`, todo botón con `interactive` en falso,
+  salvo los rótulos que nunca fueron un control (`staticDisplay`). Se quitan
+  las copias de esa misma atenuación en cada uso (cortafuegos, SELinux, red,
+  formulario IPv4…), que así dejan de poder olvidarse. Solo la opción actual de
+  un grupo (marcada `groupChoice`, `checkable` y `checked`) no se atenúa por
+  ser la actual; una casilla o un conmutador (`checkable` a secas, como la
+  casilla de riesgo, «Nueva regla» o «Reglas avanzadas» del cortafuegos) se
+  atenúa igual que cualquier botón cuando no se puede usar. Los paneles de
+  energía, batería (perfiles) y audio (silenciar) ya no fijan su propia
+  opacidad, y los botones de módulo del editor de la barra se ven atenuados
+  mientras el editor no está listo. Una prueba estática impide que un
+  `IconButton` vuelva a fijar una opacidad que repita la atenuación o deje
+  parecer usable un botón que no lo es, y otra que `groupChoice` falte en un
+  grupo o aparezca en una casilla. La casilla «Entiendo el riesgo y quiero
+  continuar» del cortafuegos muestra ahora un icono de casilla vacía o marcada
+  (`checkbox-off` y `checkbox-on`, con su glifo Unicode y el de Nerd Font), no
+  solo el cambio de color.
+- **Cortafuegos: el identificador de una regla de `ufw` ya no colisiona ni lleva caracteres
+  invisibles (#351).** El id unía destino y origen con `:` tal cual, de modo que `2001:db8::1`
+  con origen `2` y `2001:db8::1:2` daban el mismo id, y los caracteres invisibles o secuencias
+  de escape de esos campos entraban en él. Ahora un campo con `:` (una dirección IPv6), con
+  caracteres sin limpiar o que empiece por `~` se sustituye por un resumen (digest) del original,
+  como ya se hacía con el comentario. Esto cambia también el id de los rangos de puertos
+  (`1000:2000/tcp`, que llevan `:`) y de las direcciones IPv6; los ids de las reglas normales
+  (`22/tcp`, `Anywhere`) no cambian. Pruebas cubren la colisión, los rangos de puertos y los
+  caracteres invisibles.
 - **QML: un solo criterio para las firmas con valores por defecto y anotaciones de tipo (#350).**
   Varias firmas mezclan ambas cosas (`Icons.batteryIcon(percent: real, charging: bool, status = ""): string`,
   `Theme.controlFill`, `VpnService.run`, `PackageWindow.openCatalog`, `MaintenanceService.launch`,

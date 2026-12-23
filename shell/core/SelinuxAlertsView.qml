@@ -732,6 +732,7 @@ Item {
                 highlighted: view.filter === "all"
                 checkable: true
                 checked: highlighted
+                groupChoice: true
                 onClicked: view.filter = "all"
             }
             ActionButton {
@@ -740,6 +741,7 @@ Item {
                 highlighted: view.filter === "fixable"
                 checkable: true
                 checked: highlighted
+                groupChoice: true
                 onClicked: view.filter = "fixable"
             }
         }
