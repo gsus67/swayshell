@@ -23,6 +23,33 @@ from swayshell.config import validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
 from tests.unit.probe_process import run_in_group
+from tests.unit.qml_source import bare, block_end
+
+
+def without_deferred_calls(source):
+    """The source, without comments or string contents, minus the Timers that are only a deferred call.
+
+    Such a block holds nothing but an id, a zero interval and the handler: a running or repeat one stays,
+    and so does one whose handler arms a Timer, which would be polling with no delay.
+    """
+    source = bare(source)
+    header = re.compile(r"\bTimer\s*\{\s*(?:id: \w+\s+)?interval: 0\s+onTriggered:\s*")
+    # From the last one, so the positions of the earlier ones stay valid.
+    for match in reversed(list(header.finditer(source))):
+        end = match.end()
+        if source.startswith("{", end):
+            end = block_end(source, end) + 1
+        else:
+            call = re.compile(r"[\w.?]+\([^()\n]*\)").match(source, end)
+            if not call:
+                continue
+            end = call.end()
+        if re.search(r"\b(?:start|restart|running)\b", source[match.end():end]):
+            continue
+        close = re.compile(r"\s*\}").match(source, end)
+        if close:
+            source = source[:match.start()] + source[close.end():]
+    return source
 
 
 class QuickSettingsTests(unittest.TestCase):
@@ -85,10 +112,11 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
                 backlight.write_text(script)
                 backlight.chmod(0o700)
             # A Timer added to the panel, whatever its interval, would fire during the waits of the probes
-            # below: every interval outside Backlight.qml (shortened separately) becomes 100 ms.
+            # below: every interval outside Backlight.qml (shortened separately) becomes 100 ms. A zero
+            # one is a deferred call started by a signal, not a schedule.
             for name in ("QuickSettings.qml", "Panel.qml", "Widget.qml", "GammaProbe.qml"):
                 source = mod / name
-                source.write_text(re.sub(r"interval:\s*\d+", "interval: 100", source.read_text()))
+                source.write_text(re.sub(r"interval:\s*[1-9]\d*", "interval: 100", source.read_text()))
             component = mod / "Backlight.qml"
             component.write_text(component.read_text()
                                  .replace('"/usr/bin/brightnessctl"', json.dumps(str(backlight)))
@@ -128,10 +156,37 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
     def test_the_panel_declares_no_timer_that_could_start_the_gamma_check(self):
         # Only the brightness reader polls; a Timer elsewhere would reach refresh() on a schedule.
         timer = re.compile(r"\b(?:Timer|SystemClock)\s*\{")
+        # A deferred call (no delay, neither running nor repeat) is not a schedule.
+        deferred = {}
         for path in sorted(MODULE.glob("*.qml")):
             with self.subTest(file=path.name):
-                found = bool(timer.search(path.read_text(encoding="utf-8")))
-                self.assertEqual(found, path.name == "Backlight.qml")
+                source = path.read_text(encoding="utf-8")
+                left = timer.findall(without_deferred_calls(source))
+                self.assertEqual(bool(left), path.name == "Backlight.qml")
+                exempt = len(timer.findall(bare(source))) - len(left)
+                if exempt:
+                    deferred[path.name] = exempt
+        # A handler can also arm a Timer through a function: a new deferred call is reviewed here.
+        self.assertEqual(deferred, {"Backlight.qml": 1, "Panel.qml": 2})
+
+    def test_a_zero_timer_that_arms_a_timer_is_not_taken_for_a_deferred_call(self):
+        for handler in ("later.start()", "restart()", "{ controls.checkGamma(); later.restart(); }",
+                        "{ controls.checkGamma(); running = true; }", "{ Qt.callLater(later.start); }"):
+            source = f"Item {{ Timer {{\n id: later\n interval: 0\n onTriggered: {handler}\n }} }}"
+            with self.subTest(source=source):
+                self.assertEqual(without_deferred_calls(source), source)
+
+    def test_a_zero_timer_that_runs_or_repeats_is_not_taken_for_a_deferred_call(self):
+        for handler in ("onTriggered: controls.checkGamma()", "onTriggered: { controls.checkGamma(); }"):
+            deferred = f"Item {{ Timer {{\n id: later\n interval: 0\n {handler}\n }} }}"
+            with self.subTest(source=deferred):
+                self.assertNotIn("Timer", without_deferred_calls(deferred))
+            for extra in ("running: true", "repeat: true"):
+                for body in (f"{extra}\n interval: 0\n {handler}", f"interval: 0\n {extra}\n {handler}",
+                             f"interval: 0\n {handler}\n {extra}"):
+                    source = f"Item {{ Timer {{\n {body}\n }} }}"
+                    with self.subTest(source=source):
+                        self.assertEqual(without_deferred_calls(source), source)
 
     def test_a_late_close_of_the_outgoing_panel_and_a_missing_guard_are_fixed_in_the_source(self):
         panel = (MODULE / "Panel.qml").read_text(encoding="utf-8")
@@ -1767,6 +1822,8 @@ ShellRoot {
                     }
                 } else if (root.minimal ? root.verifyMinimal() : root.verifyFull()) {
                     unloading = bar.item.quickSettings;
+                    if (!root.minimal)
+                        root.rebuildFocusedRows();
                     panel.active = false;
                     bar.active = false;
                 }
@@ -1776,6 +1833,20 @@ ShellRoot {
                 return;
             }
             running = true;
+        }
+    }
+
+    // Both lists rebuild while one of their rows has the focus, and the panel closes in the same turn:
+    // what was deferred until the new rows exist must go away with it (issue #267; a TypeError or a
+    // ReferenceError in the output fails the run).
+    function rebuildFocusedRows() {
+        for (const [list, name, model, key] of [["wifiList", "wifiNetwork", network, "networks"],
+                ["bluetoothList", "bluetoothDevice", bluetooth, "devices"]]) {
+            const rows = findAll(find(panel.item, list), name);
+            const last = rows[rows.length - 1];
+            last.forceActiveFocus();
+            require(last.activeFocus, "la fila no toma el foco antes de cerrar: " + list);
+            model[key] = model[key].slice(0, -1);
         }
     }
 

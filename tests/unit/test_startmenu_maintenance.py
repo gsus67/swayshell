@@ -60,6 +60,10 @@ class FakeRun:
 class MaintenanceTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch("sys.stdin.isatty", return_value=True))
+        # window_gone reads the descriptor of stdin: here a character device that never hangs up,
+        # not the one of the process running the tests (whatever state its terminal is in).
+        quiet = self.enterContext(open(os.devnull, "rb"))
+        self.enterContext(patch("sys.stdin.fileno", return_value=quiet.fileno()))
         # The terminal prompt takes these over and, a program of its own, gives none back.
         for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM, signal.SIGALRM):
             self.addCleanup(signal.signal, number, signal.getsignal(number))
@@ -2173,6 +2177,27 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         self.assertEqual(calls.siginterrupt.call_args.args, (signal.SIGALRM, False))
         self.assertEqual(calls.signal.call_args.args[0], signal.SIGALRM)
 
+    def test_terminal_prompt_ignore_signals_stops_the_tick_and_ignores_every_signal(self):
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        watched = (*module["SIGNALS"], signal.SIGALRM)
+        before = {number: signal.getsignal(number) for number in watched}
+        for number in watched:
+            self.addCleanup(signal.signal, number, before[number])
+        # Registered after the restores: cleanups run in reverse, so the tick stops first, while
+        # SIGALRM still has the harmless handler below and not the default action (which ends us).
+        self.addCleanup(signal.setitimer, signal.ITIMER_REAL, 0)
+        # A tick armed, as when a signal cut read_answer before it stopped it.
+        signal.signal(signal.SIGALRM, lambda _number, _frame: None)
+        signal.setitimer(signal.ITIMER_REAL, 60)
+        self.assertGreater(signal.getitimer(signal.ITIMER_REAL)[0], 0)
+
+        module["ignore_signals"]()
+
+        self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0))
+        for number in watched:
+            with self.subTest(number=number):
+                self.assertEqual(signal.getsignal(number), signal.SIG_IGN)
+
     def test_terminal_prompt_signal_around_its_answer_leaves_it_as_it_is(self):
         cancelled = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")["CANCELLED"]
         suggestion = "sudo dnf install setroubleshoot-server"
@@ -2311,11 +2336,394 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 self.assertEqual("Cancelled." in output.getvalue(), code == cancelled)
 
     def test_terminal_prompt_closed_window_says_whether_anything_ran(self):
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        # (where the window is closed, how, how sudo ends, exit code, what happens to the signals)
+        self.close_the_window_on_the_prompt((
+            ("prompt", "close", "eof", module["CANCELLED"], "free"),
+            ("prompt", "term", "eof", module["CANCELLED"], "free"),
+            # A signal taken by another thread, which readline does not notice.
+            ("prompt", "unnoticed", "eof", module["CANCELLED"], "free"),
+            # sudo reads the end of the terminal where it asks for the password.
+            ("password", "close", "eof", module["CANCELLED"], "free"),
+            ("command", "close", "eof", module["INTERRUPTED"], "free"),
+            # A package transaction outlasts the hang up: the terminal ends by killing the program.
+            ("command", "close", "transaction", -module["KILLED"], "free"),
+        ))
+
+    def test_terminal_prompt_closed_window_is_known_when_sudo_ends_before_the_signal(self):
+        """Sudo and the signal of the closed window race, and under load the program may see sudo
+        end first (#310). Holding the signals back makes that order certain: the hung up
+        terminal alone has to say the window was closed."""
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        self.close_the_window_on_the_prompt((
+            ("password", "close", "eof", module["CANCELLED"], "held"),
+            ("command", "close", "eof", module["INTERRUPTED"], "held"),
+            # `sudo -v` ends well with the window closed: the first command must not start either
+            # (nothing ran: cancelled, not interrupted).
+            ("password", "close", "chain", module["CANCELLED"], "held"),
+            # The first of two commands ends well while the window is closed: the second must not
+            # start, though no signal ever arrives.
+            ("command", "close", "chain", module["INTERRUPTED"], "held"),
+        ))
+
+    def test_terminal_prompt_closed_window_is_known_when_the_signal_is_missed(self):
+        """A signal that arrives just before readline (or the wait for sudo) blocks sets the flag
+        Python reads but interrupts nothing, and the program would sleep through it (#310). Here
+        the signals always go to another thread, which is that order made certain: the program
+        has to wake itself up. Without a hang up of the terminal (`term`), nothing else tells."""
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        self.close_the_window_on_the_prompt((
+            ("prompt", "term", "eof", module["CANCELLED"], "lost"),
+            ("prompt", "close", "eof", module["CANCELLED"], "lost"),
+            ("password", "close", "eof", module["CANCELLED"], "lost"),
+            ("command", "close", "eof", module["INTERRUPTED"], "lost"),
+        ))
+
+    def test_terminal_prompt_closed_window_cannot_kill_it_while_python_ends(self):
+        """Python puts the default action back on the signals it handled while it finishes, and
+        the hang ups of a closed window keep coming (foot sends them to the whole group): one
+        that arrived then killed the program with SIGHUP (-1) instead of its code. Here they come
+        without pause from the moment the code is known."""
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        self.close_the_window_on_the_prompt((
+            ("prompt", "close", "eof", module["CANCELLED"], "flood"),
+            ("command", "close", "eof", module["INTERRUPTED"], "flood"),
+        ))
+
+    def test_terminal_prompt_window_gone_is_only_a_hung_up_terminal(self):
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        master, slave = pty.openpty()
+        reader, writer = os.pipe()
+        os.close(writer)  # a pipe whose writer ended reports a hang up too, and is no window
+        try:
+            with patch("sys.stdin", SimpleNamespace(fileno=lambda: slave)):
+                self.assertFalse(module["window_gone"]())
+                os.close(master)
+                master = None
+                self.assertTrue(module["window_gone"]())
+            with patch("sys.stdin", SimpleNamespace(fileno=lambda: reader)):
+                self.assertFalse(module["window_gone"]())
+        finally:
+            if master is not None:
+                os.close(master)
+            os.close(slave)
+            os.close(reader)
+
+    def test_terminal_prompt_window_closed_before_the_call_is_checked_is_a_cancellation(self):
+        """A window closed before main checks its terminal leaves one that is hung up and no
+        longer says it is a tty. Nothing ran, so that is a cancellation (125) and not a refused
+        call (2), whether the terminal says so or a signal was noted; a call that is not on a
+        terminal at all, with nothing noted, stays refused (#310)."""
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        suggestion = "sudo dnf install setroubleshoot-server"
+        master, slave = pty.openpty()
+        reader, writer = os.pipe()
+        os.close(writer)
+        os.close(master)  # the window is closed: the slave end is left hung up
+        try:
+            # (the descriptor standing for stdin, what was noted, exit code)
+            for descriptor, noted, code in (
+                (slave, set(), module["CANCELLED"]),            # hung up: the terminal tells
+                (reader, {signal.SIGHUP}, module["CANCELLED"]),  # the signal tells
+                (reader, set(), 2),                             # no terminal, no window
+            ):
+                # isatty is False, as it is on a hung up terminal; the descriptor is real
+                stdin = SimpleNamespace(isatty=lambda: False, fileno=lambda d=descriptor: d)
+                with (
+                    self.subTest(descriptor=descriptor, noted=noted),
+                    patch("sys.stdin", stdin),
+                    patch("sys.stdout", new_callable=io.StringIO) as written,
+                    patch("os.geteuid", return_value=1000),
+                    patch("os.path.samefile", return_value=True),
+                ):
+                    self.assertEqual(module["main"](["en", suggestion], noted), code)
+                    if code == module["CANCELLED"]:
+                        self.assertIn("Cancelled", written.getvalue())
+        finally:
+            os.close(slave)
+            os.close(reader)
+
+    def test_terminal_prompt_handler_of_the_window_never_waits_for_a_lock(self):
+        """A signal can arrive while the main thread holds any lock, and its handler runs on that
+        very thread: one that waited for a lock would never return (a first handler cut by a
+        second hang up). The program keeps its state in plain variables and a set, so nothing
+        here waits today; this guards that it stays so: Event, Condition and Semaphore are
+        replaced before it loads by stand-ins that wait for a lock the main thread holds while
+        the signals arrive, so any return to one of them would hang."""
+        program = textwrap.dedent("""
+            import os, runpy, signal, sys, threading, time
+            lock = threading.Lock()
+            class Locked:
+                def __init__(self, *_arguments, **_keywords):
+                    pass
+                def set(self):
+                    with lock:
+                        pass
+                def is_set(self):
+                    with lock:
+                        return False
+                def wait(self, timeout=None):
+                    with lock:
+                        return False
+                def clear(self):
+                    with lock:
+                        pass
+                def acquire(self, *_arguments, **_keywords):
+                    with lock:
+                        return True
+                def release(self):
+                    with lock:
+                        pass
+                def notify(self, *_arguments):
+                    with lock:
+                        pass
+            threading.Event = threading.Condition = threading.Semaphore = Locked
+            module = runpy.run_path(sys.argv[1])
+            module["interrupt_on_signals"]()
+            with lock:
+                try:
+                    os.kill(os.getpid(), signal.SIGHUP)
+                    time.sleep(5)
+                except KeyboardInterrupt:
+                    print("RAISED", flush=True)
+                os.kill(os.getpid(), signal.SIGHUP)
+                os.kill(os.getpid(), signal.SIGTERM)
+                os.kill(os.getpid(), signal.SIGINT)
+                time.sleep(0.3)
+                received = module["note_signals"]()
+                os.kill(os.getpid(), signal.SIGHUP)
+                time.sleep(0.3)
+                print("SURVIVED", sorted(received) == [signal.SIGHUP], flush=True)
+            os._exit(0)
+        """)
+        try:
+            result = subprocess.run([sys.executable, "-I", "-B", "-c", program,  # noqa: S603 - this interpreter and a local fixture
+                                     str(ROOT / "shell/core/terminal_prompt.py")],
+                                    capture_output=True, text=True, timeout=10, check=False)
+        except subprocess.TimeoutExpired:
+            self.fail("the handler of the closed window waited for a lock held by the program")
+        self.assertEqual(result.stdout.split(), ["RAISED", "SURVIVED", "True"], result.stderr)
+
+    def test_terminal_prompt_window_found_gone_answers_before_a_late_hang_up(self):
+        """When sudo ends first, the hung up terminal says the window was closed and the answer
+        is a Ctrl+C. A hang up that arrives afterwards, while the message is being written, must
+        not raise: the program ends with its code and says it was interrupted (#310)."""
+        program = textwrap.dedent("""
+            import os, runpy, signal, subprocess, sys, time
+            from types import SimpleNamespace
+            from unittest.mock import Mock
+            module = runpy.run_path(sys.argv[1])
+            scope = module["main"].__globals__
+            suggestion = "sudo dnf install setroubleshoot-server"
+            module["interrupt_on_signals"]()
+            os.geteuid = lambda: 1000
+            os.path.samefile = lambda first, second: True
+            sys.stdin = SimpleNamespace(isatty=lambda: True)
+            statuses = iter([0, 1])  # the password is accepted, then the command fails
+            closed = []
+            def wait():
+                status = next(statuses)
+                if status:
+                    closed.append(True)  # the window closes while the command runs
+                return status
+            subprocess.Popen = lambda argv: Mock(wait=wait)
+            import builtins
+            builtins.input = lambda prompt="": suggestion
+            scope["window_gone"] = lambda: bool(closed)  # sudo ended first: only the terminal tells
+            real_say = scope["say"]
+            def late(key):
+                if key == "startmenu.terminal_interrupted":
+                    os.kill(os.getpid(), signal.SIGHUP)  # the next hang up of the window
+                    time.sleep(0.2)
+                real_say(key)
+            scope["say"] = late
+            try:
+                code = module["main"](["en", suggestion])
+            except KeyboardInterrupt:
+                code = "UNCAUGHT"
+            print("CODE", code, flush=True)
+            os._exit(0)
+        """)
+        result = subprocess.run([sys.executable, "-I", "-B", "-c", program,  # noqa: S603 - this interpreter and a local fixture
+                                 str(ROOT / "shell/core/terminal_prompt.py")],
+                                capture_output=True, text=True, timeout=20, check=False)
+        self.assertIn("CODE 130", result.stdout, result.stderr)
+        self.assertIn("Interrupted.", result.stdout)
+
+    def test_terminal_prompt_window_found_gone_is_an_answer(self):
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        scope = module["main"].__globals__
+        # (how sudo ended, whether the terminal is hung up, a signal noted, stopped, what is noted)
+        for ending, gone, noted, stopped, expected in (
+            (1, True, None, True, {signal.SIGHUP}),    # sudo failed first: the terminal tells
+            (1, False, None, False, set()),            # a plain failure
+            (0, True, None, False, set()),             # it ended well: a hung up terminal is late news
+            (1, False, signal.SIGINT, True, {signal.SIGINT}),
+            (-signal.SIGHUP, False, None, True, set()),  # its status says it
+        ):
+            received = set() if noted is None else {noted}
+            with (
+                self.subTest(ending=ending, gone=gone, noted=noted),
+                patch.dict(scope, {"window_gone": lambda gone=gone: gone}),
+            ):
+                self.assertIs(module["stopped"](ending, received), stopped)
+                self.assertEqual(received, expected)
+
+    def test_terminal_prompt_a_signal_on_any_line_still_gives_the_code(self):
+        """The first signal of a closed window can land on any line of the program, also the ones
+        that settle its code (the `except`, the `finally`, leaving the language context): it must
+        come out as that code, never as a KeyboardInterrupt that ends the program with the signal
+        (#310). Here it is raised, one after the other, on every line the program runs, in each
+        way it can end; where it lands decides only whether a command had started."""
+        helper = str(ROOT / "shell/core/terminal_prompt.py")
+        source = Path(helper).read_text(encoding="utf-8")
+        program = compile(source, helper, "exec")
+        module_codes = runpy.run_path(helper)
+        # The handlers go in with the signals blocked, and the mask is put back right after: a
+        # signal raised up to then stays pending and is noted as soon as the last handler is in
+        # (Python's own startup and the lines before the handlers, which block nothing, stay
+        # outside). From the first line after that the handlers are installed, so every line of the
+        # program counts, also its module level before `if __name__`.
+        restored = next(number for number, text in enumerate(source.splitlines(), 1)
+                        if text.strip().startswith("signal.pthread_sigmask(signal.SIG_SETMASK"))
+        install = "sudo dnf install setroubleshoot-server"
+        both = "sudo dnf install firewalld && sudo systemctl enable --now firewalld"
+        # (suggestion, what is typed, the status of each sudo that starts)
+        for suggestion, typed, waits in (
+            (install, install, [0, 0]),   # installed
+            (install, "", []),            # said no
+            (install, install, [1]),      # wrong password
+            (install, install, [0, 1]),   # the command failed
+            (both, both, [0, 0, 0]),      # both installed
+            (both, both, [0, 0, 1]),      # the second failed
+        ):
+            for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+                landed = 0
+                for line in range(1, 1000):
+                    seen = []
+
+                    def local(frame, what, _argument, line=line, seen=seen, number=number):
+                        if what == "line" and (frame.f_code.co_name != "<module>" or frame.f_lineno > restored):
+                            seen.append(frame.f_lineno)
+                            if len(seen) == line:
+                                signal.raise_signal(number)
+                        return local
+
+                    def trace(frame, what, argument, local=local):
+                        return local(frame, what, argument) if frame.f_code.co_filename == helper else None
+
+                    steps = iter(waits)
+                    started = []
+
+                    def popen(argv, steps=steps, started=started):
+                        started.append(argv)
+                        return Mock(wait=Mock(return_value=next(steps)))
+
+                    with (
+                        patch("sys.argv", [helper, "en", suggestion]),
+                        patch("sys.path", list(sys.path)),  # the program inserts its own path: do not accumulate
+                        patch("os.geteuid", return_value=1000),
+                        patch("os.path.samefile", return_value=True),
+                        patch("sys.stdin.isatty", return_value=True),
+                        patch("readline.insert_text"),
+                        patch("readline.set_startup_hook"),
+                        patch("subprocess.Popen", side_effect=popen),
+                        patch("builtins.input", return_value=typed),
+                        patch("sys.stdout", new_callable=io.StringIO),
+                    ):
+                        result = self.traced(
+                            trace, lambda: exec(program, {"__name__": "__main__", "__file__": helper}))  # noqa: S102 - the program under test
+                    if len(seen) < line:
+                        break  # the program has no more lines than that: all of them were tried
+                    landed += 1
+                    with self.subTest(suggestion=suggestion, typed=typed, waits=waits, number=number,
+                                      line=seen[line - 1]):
+                        self.assertIsInstance(result, int, "the signal must come out as an exit code")
+                        # The code says how far the program had got when the signal was noted.
+                        # A finished installation is a success, whatever arrives after it.
+                        commands = suggestion.count("&&") + 1
+                        if not started:
+                            expected = {module_codes["CANCELLED"]}
+                        elif len(started) == 1:  # only the password: nothing ran
+                            expected = {module_codes["CANCELLED"]} | ({1} if waits[0] else set())
+                        elif len(started) - 1 == commands and waits[-1] == 0:
+                            expected = {0}
+                        elif waits[len(started) - 1] == 0:  # the next command was kept from starting
+                            expected = {module_codes["INTERRUPTED"]}
+                        else:
+                            expected = {1, module_codes["INTERRUPTED"]}  # it failed, or was stopped as well
+                        self.assertIn(result, expected)
+                self.assertGreater(landed, 20, "the program should have many lines to land on")
+                self.assertLess(line, 999, "the range of lines is too short for the program")
+
+    def run_the_terminal_prompt(self, module, suggestion, typed, popen):
+        """main() on the stand-ins of the user, the terminal and sudo; (code, what it printed)."""
+        with (
+            patch("os.geteuid", return_value=1000),
+            patch("os.path.samefile", return_value=True),
+            patch("sys.stdin.isatty", return_value=True),
+            patch("readline.insert_text"),
+            patch("readline.set_startup_hook"),
+            patch("subprocess.Popen", side_effect=popen),
+            patch("builtins.input", return_value=typed),
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+        ):
+            try:
+                return module["main"](["en", suggestion]), output.getvalue()
+            except KeyboardInterrupt:
+                self.fail("a stop must come out as an exit code")
+
+    def test_terminal_prompt_a_stop_while_sudo_cannot_start_is_a_cancellation(self):
+        """Popen failing after a stop had been noted: nothing ran, so it is what the window
+        answers (125), not an "exec failed" (1). A plain failure stays 1."""
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        install = "sudo dnf install setroubleshoot-server"
+        both = "sudo dnf install firewalld && sudo systemctl enable --now firewalld"
+
+        def failing(number):
+            def start(*_arguments):
+                if number is not None:
+                    os.kill(os.getpid(), number)  # noted while sudo is being started
+                raise PermissionError
+            return start
+
+        def starts(*steps):
+            """Each step is a process that ends with 0, or a signal (or None) and a failure."""
+            queue = iter(steps)
+
+            def popen(*_arguments):
+                step = next(queue)
+                if step == "ok":
+                    return Mock(wait=Mock(return_value=0))
+                return failing(step[0])()
+            return popen
+
+        # (suggestion, steps of the Popen calls, code, message)
+        for suggestion, steps, code, message in (
+            # At the password: the user closed the window, nothing ran.
+            (install, [(signal.SIGHUP,)], 125, "Cancelled."),
+            (install, [(signal.SIGTERM,)], 125, "Cancelled."),
+            (install, [(signal.SIGINT,)], 125, "Cancelled."),
+            # At the first command: still nothing ran.
+            (install, ["ok", (signal.SIGHUP,)], 125, "Cancelled."),
+            # At the second one the first did run.
+            (both, ["ok", "ok", (signal.SIGHUP,)], 130, "Interrupted."),
+            (both, ["ok", "ok", (signal.SIGINT,)], 130, "Interrupted."),
+            # Without a stop it is a failure of the launch.
+            (install, [(None,)], 1, "Could not run"),
+        ):
+            with self.subTest(suggestion=suggestion, steps=steps):
+                result, printed = self.run_the_terminal_prompt(
+                    module, suggestion, suggestion, starts(*steps))
+                self.assertEqual(result, code)
+                self.assertIn(message, printed)
+
+    def close_the_window_on_the_prompt(self, cases):
         """The real program on a real pty, closed as a terminal window closes it. No sudo runs: a
         Python process stands for it. The real one is root, so the signals of the user do not reach
         it: the stand-in ignores them and ends, if at all, when the terminal is gone."""
-        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
-        suggestion = "sudo dnf install setroubleshoot-server"
+        single = "sudo dnf install setroubleshoot-server"
+        both = "sudo dnf install firewalld && sudo systemctl enable --now firewalld"
         asleep = textwrap.dedent("""
             import os, signal, sys, time
             signal.signal(signal.SIGHUP, signal.SIG_IGN)
@@ -2329,20 +2737,60 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             except OSError:
                 pass
             time.sleep(0.2)  # a command takes a moment to end: the signal reaches the program first
-            sys.exit(1)
+            sys.exit(0 if sys.argv[1] == 'chain' else 1)  # chain: the first of two ends well
         """)
         program = textwrap.dedent("""
-            import os, runpy, signal, subprocess, sys, threading, time
+            import atexit, os, runpy, signal, subprocess, sys, threading, time
             os.path.samefile = lambda first, second: True
             # A signal taken by another thread does not interrupt the read of readline: what happens
             # to one that lands just before readline blocks, and here every time.
             signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGUSR1])
             def take():
+                # Not this thread that takes the signals of the closed window (see `mode` below).
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGHUP, signal.SIGTERM})
                 signal.sigwait([signal.SIGUSR1])
                 time.sleep(0.3)  # readline is back in its read
+                # The one signal this thread does take: blocked, the one it sends itself would
+                # stay pending here and no program could ever notice it.
+                signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
                 signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
             threading.Thread(target=take, daemon=True).start()
-            popen, helper, sleeping, ending, asleep, suggestion = subprocess.Popen, *sys.argv[1:]
+            popen, helper, sleeping, ending, asleep, suggestion, mode, sent = subprocess.Popen, *sys.argv[1:]
+            if mode == "lost":  # the signals of the closed window go to this thread, not the main one
+                threading.Thread(target=threading.Event().wait, daemon=True).start()
+            if mode in ("held", "lost"):
+                # held: the signals stay pending and never arrive; lost: they arrive, but elsewhere
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGHUP, signal.SIGTERM})
+            if mode == "flood":
+                # Hang ups without pause, from the moment the program leaves with its code. The
+                # flooder lives in a session of its own: in the group of the window it would die
+                # with the first hang up of the close, and the flood would never come.
+                # The file `sent` says that a hang up was sent to the program while it was alive:
+                # the flooder writes it only if, right after a `kill` that succeeded, the program
+                # is not a zombie (`kill` also succeeds on a zombie, which never gets anything).
+                # The program waits for that file at exit (up to 5 s) so that it is alive when the
+                # first hang up is sent, however loaded the machine is. The test ends the flooder
+                # (the file `sent.stop`, then waits for the pid in `sent.pid` to go) before it
+                # reaps the program, so that no hang up can reach whatever gets the pid it leaves.
+                gate, release = os.pipe()
+                popen(["/bin/sh", "-c",
+                       'echo $$ > "$2.pid"; read -r _;'
+                       'while [ ! -e "$2.stop" ] && kill -HUP "$1" 2>/dev/null; do '
+                       '[ -e "$2" ] || { if read -r line < "/proc/$1/stat"; then '
+                       'case "$line" in *") Z "*) ;; *) : > "$2";; esac; fi; } 2>/dev/null; done',
+                       "sh", str(os.getpid()), sent], stdin=gate, stdout=subprocess.DEVNULL,
+                      stderr=subprocess.DEVNULL, start_new_session=True)
+                def wait_for_the_flood():
+                    # At exit, in the shutdown of Python: alive until a hang up has been sent.
+                    deadline = time.monotonic() + 5
+                    while not os.path.exists(sent) and time.monotonic() < deadline:
+                        time.sleep(0.005)
+                atexit.register(wait_for_the_flood)
+                leave = sys.exit
+                def exit_flooded(code=None):
+                    os.write(release, b"\\n")
+                    leave(code)
+                sys.exit = exit_flooded
             def stand_in(argv):
                 here = (argv[1] == "-v") == (sleeping == "password")
                 return popen([sys.executable, "-c", asleep if here else "", ending])
@@ -2351,26 +2799,19 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             runpy.run_path(helper, run_name="__main__")
         """)
         helper = str(ROOT / "shell/core/terminal_prompt.py")
-        # (where the window is closed, how, how sudo ends, exit code)
-        for where, how, ending, code in (
-            ("prompt", "close", "eof", module["CANCELLED"]),
-            ("prompt", "term", "eof", module["CANCELLED"]),
-            ("prompt", "unnoticed", "eof", module["CANCELLED"]),
-            # sudo reads the end of the terminal where it asks for the password.
-            ("password", "close", "eof", module["CANCELLED"]),
-            ("command", "close", "eof", module["INTERRUPTED"]),
-            # A package transaction outlasts the hang up: the terminal ends by killing the program.
-            ("command", "close", "transaction", -module["KILLED"]),
-        ):
-            with self.subTest(where=where, how=how, ending=ending):
+        scratch = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for number, (where, how, ending, code, mode) in enumerate(cases):
+            sent = scratch / str(number)
+            suggestion = both if ending == "chain" else single
+            with self.subTest(where=where, how=how, ending=ending, mode=mode):
                 child, master = pty.fork()
                 if child == 0:
                     os.execv(sys.executable,  # noqa: S606 - this interpreter and a local fixture
                              [sys.executable, "-B", "-c", program, helper, where, ending, asleep,
-                              suggestion])
+                              suggestion, mode, str(sent)])
                 status = None
                 try:
-                    def read_until(marker):
+                    def read_until(marker, master=master):
                         seen = b""
                         deadline = time.monotonic() + 10
                         while marker not in seen and time.monotonic() < deadline:
@@ -2378,12 +2819,34 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                                 seen += os.read(master, 1024)
                         self.assertIn(marker, seen)
 
-                    def wait_for_end(seconds):
+                    def stop_flood(mode=mode, sent=sent):
+                        """Ends the flooder while the program is still unreaped (a zombie keeps its
+                        pid), so that no hang up can reach whatever gets that pid next."""
+                        if mode != "flood":
+                            return
+                        pid_file = sent.with_name(sent.name + ".pid")
+                        sent.with_name(sent.name + ".stop").touch()
+                        deadline = time.monotonic() + 10
+                        while time.monotonic() < deadline:
+                            try:
+                                flooder = int(pid_file.read_text())
+                                state = Path(f"/proc/{flooder}/stat").read_text().rpartition(")")[2].split()[0]
+                            except FileNotFoundError:
+                                return  # never started, or gone
+                            except (OSError, ValueError, IndexError):
+                                state = ""  # the pid is being written: look again
+                            if state == "Z":
+                                return
+                            time.sleep(0.02)
+
+                    def wait_for_end(seconds, child=child):
                         deadline = time.monotonic() + seconds
                         while time.monotonic() < deadline:
-                            done, result = os.waitpid(child, os.WNOHANG)
-                            if done:
-                                return result
+                            # Looks without reaping: the program keeps its pid until the flood is over.
+                            if os.waitid(os.P_PID, child, os.WEXITED | os.WNOHANG | os.WNOWAIT):
+                                stop_flood()
+                                # It has ended (seen above): reaping it does not wait.
+                                return os.waitpid(child, os.WNOHANG)[1]
                             time.sleep(0.02)
                         return None
 
@@ -2414,12 +2877,15 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     # pty.fork made it the leader: what it started goes with it.
                     if status is None:
                         os.kill(child, signal.SIGKILL)  # even if it has not made its session yet
+                        stop_flood()
                         end_group(child)
                         reap(child, timeout=10)
                     elif group_running(child):
                         end_group(child)
                 self.assertIsNotNone(status)
                 self.assertEqual(os.waitstatus_to_exitcode(status), code)
+                if mode == "flood":
+                    self.assertTrue(sent.exists(), "no hang up was sent to the program while it was alive")
 
     def test_terminal_prompt_only_admits_the_fedora_commands(self):
         helper = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")

@@ -137,9 +137,84 @@ class LockIntegrationTests(unittest.TestCase):
     @patch("swayshell.wallpapers.time.sleep")
     @patch("swayshell.wallpapers.ipc_is_locked", side_effect=[False, True])
     def test_confirm_shell_locked_checks_is_locked_after_delay(self, check, sleep):
-        self.assertTrue(bg.confirm_shell_locked(delay=0.1, attempts=3))
+        self.assertTrue(bg.confirm_shell_locked(delay=0.1, window=3))
         self.assertEqual(check.call_count, 2)
         self.assertEqual(sleep.call_count, 2)
+
+    @staticmethod
+    def _fake_clock(query_seconds):
+        """A monotonic clock that only moves when the code sleeps or runs an IPC query."""
+        clock = {"now": 1000.0, "queries": 0}
+
+        def sleep(seconds):
+            clock["now"] += seconds
+
+        def is_locked(timeout=5):
+            clock["queries"] += 1
+            clock["now"] += min(query_seconds, timeout)  # a subprocess is killed at its timeout
+            return False
+
+        return clock, sleep, is_locked
+
+    def _run_confirm(self, query_seconds):
+        clock, sleep, is_locked = self._fake_clock(query_seconds)
+        with patch("swayshell.wallpapers.time.monotonic", side_effect=lambda: clock["now"]), \
+                patch("swayshell.wallpapers.time.sleep", side_effect=sleep), \
+                patch("swayshell.wallpapers.ipc_is_locked", side_effect=is_locked):
+            start = clock["now"]
+            result = bg.confirm_shell_locked()
+        return result, clock["now"] - start, clock["queries"]
+
+    def test_confirm_shell_locked_total_wait_is_bounded_even_with_slow_queries(self):
+        # El plazo es de tiempo, no de intentos: con consultas instantáneas, lentas (1 s) o que
+        # agotan su plazo (5 s) la espera total no supera la ventana más el mínimo de una consulta.
+        limit = bg.LOCK_CONFIRM_WINDOW + bg.LOCK_CONFIRM_MIN_QUERY
+        for query_seconds in (0.0, 0.5, 1.0, 5.0):
+            with self.subTest(query_seconds=query_seconds):
+                result, elapsed, queries = self._run_confirm(query_seconds)
+                self.assertFalse(result)
+                self.assertGreater(queries, 0)
+                self.assertGreaterEqual(elapsed, bg.LOCK_CONFIRM_WINDOW - 1e-6)
+                self.assertLessEqual(elapsed, limit + 1e-6)
+
+    def test_confirm_shell_locked_rejects_a_non_positive_delay_or_window(self):
+        # Sin pausa se lanzarían consultas sin descanso; sin plazo no se consultaría nunca.
+        for kwargs in ({"delay": 0}, {"delay": -1}, {"window": 0}, {"window": -1},
+                       {"delay": float("nan")}, {"window": float("nan")}):
+            with self.subTest(**kwargs), \
+                    patch("swayshell.wallpapers.ipc_is_locked") as check, \
+                    patch("swayshell.wallpapers.time.sleep") as sleep:
+                with self.assertRaises(ValueError):
+                    bg.confirm_shell_locked(**kwargs)
+                check.assert_not_called()
+                sleep.assert_not_called()
+
+    def test_confirm_shell_locked_bounds_each_query_by_the_time_left(self):
+        timeouts = []
+        clock = {"now": 0.0}
+
+        def is_locked(timeout=5):
+            timeouts.append(timeout)
+            clock["now"] += timeout
+            return False
+
+        with patch("swayshell.wallpapers.time.monotonic", side_effect=lambda: clock["now"]), \
+                patch("swayshell.wallpapers.time.sleep", side_effect=lambda s: clock.update(now=clock["now"] + s)), \
+                patch("swayshell.wallpapers.ipc_is_locked", side_effect=is_locked):
+            bg.confirm_shell_locked(delay=0.15, window=3.0)
+        self.assertGreater(len(timeouts), 0)
+        self.assertTrue(all(0 < value <= bg.IPC_QUERY_TIMEOUT for value in timeouts))
+        self.assertLessEqual(clock["now"], 3.0 + bg.LOCK_CONFIRM_MIN_QUERY + 1e-6)
+
+    def test_ipc_is_locked_passes_its_timeout_to_the_query(self):
+        with patch("swayshell.wallpapers.quickshell_executable", return_value="/usr/bin/quickshell"), \
+                patch("swayshell.wallpapers.shell_path", return_value=Path("/x/shell.qml")), \
+                patch("swayshell.wallpapers.subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, stdout="true\n")
+            self.assertTrue(bg.ipc_is_locked(timeout=1.25))
+            self.assertEqual(run.call_args.kwargs["timeout"], 1.25)
+            run.side_effect = subprocess.TimeoutExpired("qs", 1.25)
+            self.assertFalse(bg.ipc_is_locked(timeout=1.25))
 
     def test_lock_state_marker_tracks_current_sway_session_only(self):
         with tempfile.TemporaryDirectory() as runtime_dir:
@@ -341,6 +416,89 @@ class LockIntegrationTests(unittest.TestCase):
             self.assertEqual(data["current"]["desktop"]["color"], "#223344")
             self.assertEqual(data["current"]["lock"]["path"], "")
 
+    @staticmethod
+    def _qml_function(source, signature):
+        start = source.index(f"    function {signature}")
+        end = source.index("\n    }\n", start)
+        return source[start:end]
+
+    def test_lock_screen_does_not_probe_auth_tools_at_startup(self):
+        # Regla 2 (#320): `/usr/bin/test -x` no se ejecuta al arrancar el shell. Solo lo lanza
+        # lock() la primera vez que se bloquea (también el rescate de un bloqueo previo, que
+        # llama a lock() desde checkLockRecovery).
+        source = (ROOT / "shell/core/LockScreen.qml").read_text(encoding="utf-8")
+        completed = re.search(r"Component\.onCompleted:\s*\{(.*?)\n    \}", source, re.DOTALL)
+        self.assertIsNotNone(completed)
+        self.assertNotIn("probeAuthTools", completed.group(1))
+        self.assertNotIn("startNextHelperProbe", completed.group(1))
+        # Fuera de su definición, solo lock() lanza la comprobación.
+        callers = [m.start() for m in re.finditer(r"\bprobeAuthTools\(\)", source)]
+        definition = source.index("function probeAuthTools()")
+        outside = [pos for pos in callers if pos != definition + len("function ")]
+        self.assertEqual(len(outside), 1)
+        lock_body = self._qml_function(source, "lock(): void")
+        self.assertIn("probeAuthTools();", lock_body)
+        self.assertIn(outside[0], range(source.index(lock_body), source.index(lock_body) + len(lock_body)))
+
+    def test_lock_screen_first_lock_waits_but_is_bounded_and_never_left_unlocked(self):
+        # #320/#247: esperar a la comprobación no puede dejar la sesión sin bloquear. Cada
+        # resultado reanuda el bloqueo y, si alguno no llega, un plazo recurre al respaldo.
+        source = (ROOT / "shell/core/LockScreen.qml").read_text(encoding="utf-8")
+        lock_body = self._qml_function(source, "lock(): void")
+        self.assertLess(lock_body.index("lockAwaitingTools = true;"), lock_body.index("probeAuthTools();"))
+        self.assertLess(lock_body.index("probeAuthTools();"), lock_body.index("continueLock();"))
+        # Todo punto que da por comprobada una herramienta reanuda el bloqueo (por la señal).
+        self.assertIn("onSystemdRunCheckedChanged: continueLock()", source)
+        self.assertIn("onHelperCheckedChanged: continueLock()", source)
+        # Si ya consta que falta una herramienta no se espera a la otra: decide LockAuth.lockStep.
+        step = self._qml_function(source, "continueLock(): void")
+        self.assertIn("LockAuth.lockStep(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath)", step)
+        self.assertLess(step.index('step === "fallback"'), step.index('step === "lock"'))
+        self.assertIn("triggerFallbackLock(true);", step)
+        self.assertLess(step.index("stopFallback();"), step.index("takeNativeLock();"))
+        # Plazos: el temporizador usa la constante y al vencer recurre al respaldo.
+        deadline = re.search(r"interval: LockAuth\.TOOLS_TIMEOUT_MS(.*?)\n    \}", source, re.DOTALL)
+        self.assertIsNotNone(deadline)
+        self.assertIn("running: lockScreen.lockAwaitingTools", deadline.group(1))
+        self.assertIn("lockScreen.triggerFallbackLock(true);", deadline.group(1))
+        # La espera al compositor del propio shell usa su constante; `swayshellctl` no la usa
+        # (espera TOOLS_TIMEOUT_MS más un margen, ver wallpapers.LOCK_CONFIRM_WINDOW).
+        self.assertIn("interval: LockAuth.LOCK_VERIFY_MS", source)
+
+    def test_lock_screen_native_lock_is_taken_in_a_single_place(self):
+        source = (ROOT / "shell/core/LockScreen.qml").read_text(encoding="utf-8")
+        # El bloqueo nativo se toma en un único punto, que solo se alcanza desde
+        # continueLock (con las dos herramientas presentes) o desde el último recurso.
+        self.assertEqual(source.count("sessionLock.locked = true;"), 1)
+        take = self._qml_function(source, "takeNativeLock(): void")
+        self.assertIn("sessionLock.locked = true;", take)
+        self.assertEqual(len(re.findall(r"\btakeNativeLock\(\);", source)), 3)
+        # Sin herramientas comprobadas, tras el último recurso, authenticate() prueba la ruta
+        # pendiente aprobada para que la sesión se pueda desbloquear; nunca otra.
+        authenticate = self._qml_function(source, "authenticate(secret: string): void")
+        self.assertIn("LockAuth.UNIX_CHKPWD_PATHS[helperProbeIndex]", authenticate)
+        self.assertIn("LockAuth.buildCommand(effectiveHelper, currentUsername)", authenticate)
+
+    def test_lock_confirmation_window_outlasts_the_tools_deadline_with_a_margin(self):
+        # La confirmación de `swayshellctl lock` debe esperar el plazo de la comprobación del
+        # primer bloqueo (TOOLS_TIMEOUT_MS) y un margen: pasado el plazo el respaldo lo lanza
+        # el shell, y `isLocked` sigue siendo falso mientras.
+        auth = (ROOT / "shell/core/LockAuth.js").read_text(encoding="utf-8")
+        tools_ms = int(re.search(r"TOOLS_TIMEOUT_MS = (\d+);", auth).group(1))
+        self.assertEqual(bg.LOCK_CONFIRM_TOOLS_S * 1000, tools_ms)
+        self.assertGreaterEqual(bg.LOCK_CONFIRM_MARGIN_S, 0.5)
+        self.assertEqual(bg.LOCK_CONFIRM_WINDOW, bg.LOCK_CONFIRM_TOOLS_S + bg.LOCK_CONFIRM_MARGIN_S)
+        result, elapsed, _ = self._run_confirm(0.0)
+        self.assertFalse(result)
+        self.assertGreater(elapsed * 1000, tools_ms + 500)
+        clock, sleep, _ = self._fake_clock(0.0)
+        answers = iter([False] * 9 + [True])
+        with patch("swayshell.wallpapers.time.monotonic", side_effect=lambda: clock["now"]), \
+                patch("swayshell.wallpapers.time.sleep", side_effect=sleep), \
+                patch("swayshell.wallpapers.ipc_is_locked", side_effect=lambda timeout=5: next(answers)) as check:
+            self.assertTrue(bg.confirm_shell_locked())
+        self.assertEqual(check.call_count, 10)
+
     def test_lock_i18n_and_security_invariants(self):
         es = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
         en = json.loads((ROOT / "i18n/en.json").read_text(encoding="utf-8"))
@@ -382,10 +540,13 @@ class LockIntegrationTests(unittest.TestCase):
             r"LockAuth\.resolveUsername\(\s*probedUsername,\s*Quickshell\.env\(\"USER\"\)",
         )
         self.assertIn("if (!probedUsername && !userProbe.running)", lock_screen)
-        self.assertIn("LockAuth.authToolsMissing", lock_screen)
+        # La decisión sobre las herramientas vive en LockAuth.lockStep (que usa authToolsMissing)
+        # y continueLock() la consulta antes de tomar el bloqueo nativo.
+        self.assertRegex(lock_auth, r"function lockStep\([^)]*\)\s*\{\s*if \(authToolsMissing\(")
+        continue_lock = self._qml_function(lock_screen, "continueLock(): void")
         self.assertLess(
-            lock_screen.index("LockAuth.authToolsMissing("),
-            lock_screen.index("sessionLock.locked = true;"),
+            continue_lock.index("LockAuth.lockStep("),
+            continue_lock.index("takeNativeLock();"),
         )
         self.assertIn("LockAuth.buildCommand", lock_screen)
         self.assertIn("LockAuth.takePayload", lock_screen)
@@ -691,6 +852,15 @@ ShellRoot {
                 "        if (!check(LockAuth.authToolsMissing(true, true, true, '/tmp/unix_chkpwd'), 'invalid unix_chkpwd path must block WlSessionLock')) return;\n"
                 "        if (!check(LockAuth.authToolsMissing(false, false, true, ''), 'checked missing helper blocks even if runner probe pending')) return;\n"
                 "        if (!check(LockAuth.authToolsMissing(true, false, false, ''), 'checked missing runner blocks even if helper probe pending')) return;\n"
+                "        const good = '/usr/bin/unix_chkpwd';\n"
+                "        if (!check(LockAuth.lockStep(false, false, false, '') === 'wait', 'nothing probed yet must wait')) return;\n"
+                "        if (!check(LockAuth.lockStep(true, true, false, '') === 'wait', 'pending helper probe must wait')) return;\n"
+                "        if (!check(LockAuth.lockStep(false, false, true, good) === 'wait', 'pending runner probe must wait')) return;\n"
+                "        if (!check(LockAuth.lockStep(true, false, false, '') === 'fallback', 'known missing runner falls back without waiting for the helper probe')) return;\n"
+                "        if (!check(LockAuth.lockStep(false, false, true, '') === 'fallback', 'known missing helper falls back without waiting for the runner probe')) return;\n"
+                "        if (!check(LockAuth.lockStep(true, true, true, '/tmp/unix_chkpwd') === 'fallback', 'invalid helper path falls back')) return;\n"
+                "        if (!check(LockAuth.lockStep(true, true, true, good) === 'lock', 'both tools present may open the native lock')) return;\n"
+                "        if (!check(LockAuth.TOOLS_TIMEOUT_MS > 0 && LockAuth.TOOLS_TIMEOUT_MS <= 2000 && LockAuth.FALLBACK_TIMEOUT_MS > 0 && LockAuth.LOCK_VERIFY_MS > 0, 'lock deadlines must be short and bounded')) return;\n"
                 "        LockAuth.begin('secret-once');\n"
                 "        const once = LockAuth.takePayload();\n"
                 "        if (!check(once === 'secret-once\\0' && once.length === 12 && once.charCodeAt(11) === 0, 'payload must end with NUL')) return;\n"

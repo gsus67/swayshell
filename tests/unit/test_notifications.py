@@ -13,6 +13,11 @@ QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import run_in_group
+from tests.unit.qml_source import bare, trigger_handlers
+
+
+def remembers_from_a_timer(source):
+    return any(re.search(r"\bremember\b", handler) for handler in trigger_handlers(bare(source)))
 
 
 class NotificationTests(unittest.TestCase):
@@ -33,7 +38,7 @@ class NotificationTests(unittest.TestCase):
     def test_notifications_are_tracked_and_bounded(self):
         for fragment in ("NotificationServer {", "notification.tracked = true",
                          "server.trackedNotifications.values", "maximumVisible: 5",
-                         "Qt.callLater(service.enforceLimit)", "notification.dismiss()",
+                         "limitLater.start()", "onTriggered: service.enforceLimit()", "notification.dismiss()",
                          "function isCritical(notification)",
                          "Math.max(0, maximumVisible - (notifications.length - normal.length))",
                          "normal.slice(Math.max(0, normal.length - room))",
@@ -175,7 +180,18 @@ class NotificationTests(unittest.TestCase):
         self.assertIn(".filter(notification => !service.silenced || service.isCritical(notification))",
                       self.service)
         self.assertIn("service.remember(notification);", self.service)
-        self.assertNotRegex(self.service, r"callLater\([^)]*remember")
+        # A deferred or timed remember() would merge a burst into one history entry.
+        self.assertNotIn("callLater", self.service)
+        self.assertFalse(remembers_from_a_timer(self.service))
+
+    def test_a_timed_remember_is_found_however_the_handler_is_written(self):
+        for handler in ("service.remember(n)", "remember(n)", "() => service.remember(n)",
+                        "{ service.remember(n); }", "{ if (n) { count++; } service.remember(n); }",
+                        "{\n for (const n of queue) {\n service.remember(n);\n }\n }"):
+            with self.subTest(handler=handler):
+                self.assertTrue(remembers_from_a_timer(f"Timer {{\n onTriggered: {handler}\n }}"))
+        self.assertFalse(remembers_from_a_timer(
+            "Timer {\n onTriggered: service.enforceLimit()\n }\n onNotification: service.remember(n)"))
 
     def test_history_view_is_plain_text_and_translated(self):
         view = (ROOT / "shell/modules/clock/ElevenNotifications.qml").read_text()

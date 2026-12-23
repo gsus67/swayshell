@@ -130,7 +130,13 @@ FocusScope {
             controller.close();
     }
 
-    Component.onCompleted: Qt.callLater(focusCurrentPage)
+    // Deferred until the page is laid out. A Timer child is dropped with the window.
+    Timer {
+        id: focusPageLater
+        interval: 0
+        onTriggered: rootItem.focusCurrentPage()
+    }
+    Component.onCompleted: focusPageLater.start()
     Keys.onEscapePressed: event => {
         handleEscape();
         event.accepted = true;

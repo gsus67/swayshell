@@ -20,6 +20,7 @@ from swayshell.config import validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
 from tests.unit.probe_process import run_in_group
+from tests.unit.qml_source import deferred_handler
 
 
 @unittest.skipUnless(NODE, "node requerido para probar los modelos JavaScript usados por QML")
@@ -357,7 +358,7 @@ class AudioBindingTests(unittest.TestCase):
                 const service = {Pipewire: pipewire, PwNodeType: nodeTypes, Levels: levels,
                                  Icons: {glyph: name => name}, PackagedIcons,
                                  Quickshell: iconQuickshell, deferred,
-                                 Qt: {callLater: call => deferred.push(call)},
+                                 portsLater: {start: () => deferred.push(service.nextPorts)},
                                  portReader: {running: false, arguments: [], text: ''},
                                  awaitTimer: {running: false, restart() { this.running = true; },
                                               stop() { this.running = false; }}};
@@ -423,6 +424,10 @@ class AudioBindingTests(unittest.TestCase):
             input=script, text=True, capture_output=True, check=True, timeout=5,
         )
         return json.loads(result.stdout)
+
+    def test_the_timer_faked_by_the_scenarios_is_the_one_that_reads_the_next_ports(self):
+        service = (ROOT / "shell/core/AudioService.qml").read_text()
+        self.assertEqual(deferred_handler(service, "portsLater"), "audio.nextPorts()")
 
     def test_widget_stays_available_before_sync_and_without_default_nodes(self):
         self.assertEqual(self.scenario("""

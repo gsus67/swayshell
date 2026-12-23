@@ -31,6 +31,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   otra vez. Si la ruta no es válida solo se muestra el error del campo: la opción queda libre y
   sin nota. Si es una carpeta personal entera o algo oculto en ella, con un tipo que no es
   `user_home_t`, el campo sigue explicando el rechazo.
+- **SELinux: añadir un puerto compara rangos y las reglas de la política (#299).** Antes de
+  añadir una etiqueta de puerto hay que cargar en Contextos → Puertos las reglas locales y las
+  de la política (cada lectura pide autorización); para quitarla, las locales. Sin ellas el
+  cambio se rechaza, también desde una sugerencia de Avisos. Se considera conflicto compartir
+  un puerto con una regla local, repetir un puerto o rango de la política, o solaparse con una
+  regla suya de un tipo no genérico. Las listas se descartan tras un resultado incierto, un
+  intento en la terminal o un cambio de puerto lanzado desde Avisos, y entonces deshacer o
+  reintentar pide cargarlas de nuevo. Quitar una regla descarta solo la de la política, que hay
+  que volver a cargar antes de añadir un puerto (también para deshacer esa baja). Una regla
+  local quitada puede no poderse volver a añadir desde aquí (tampoco deshaciendo la baja) si
+  choca con la política o con otra regla local; la confirmación de la baja lo avisa antes. El
+  ayudante rechaza las listas de reglas en una solución de Avisos que no sea de un puerto.
 - **Las esperas ya no se alargan si el reloj retrocede (#268).** Los reintentos de Bluetooth,
   luz nocturna, perfiles de energía y brillo y la protección de 400 ms contra el doble clic
   al confirmar apagar, reiniciar y demás acciones de energía ya no comparan horas del
@@ -62,6 +74,35 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   habla de perfiles ni de Wi-Fi. Si un punto de acceso no se puede activar y el borrado de
   su perfil agota el tiempo límite o el tamaño, se conserva el aviso del primer fallo.
 
+- **Discos admite que `/mnt` sea un enlace del sistema (#281).** Si `/mnt` es un enlace de
+  root a `/var/mnt`, absoluto o relativo (`var/mnt`), los discos montados ahí ofrecen
+  **Reparar iconos y miniaturas**, ya no figuran como partición del sistema (se pueden abrir,
+  desmontar y montar al iniciar) y «montar al iniciar» reconoce como ocupado un punto escrito
+  en `/etc/fstab` con la ruta real. Para montar al iniciar, la carpeta del punto de montaje
+  (`/mnt/<nombre>`, que con el enlace es la real `/var/mnt/<nombre>`) no debe existir o debe
+  estar vacía: un disco ya montado justo en ella y con contenido hay que desmontarlo antes.
+  La reparación opera sobre la ruta real `/var/mnt/<nombre>` y escribe la regla de SELinux
+  con `/mnt/<nombre>` solo si la política declara `/var/mnt` equivalente a `/mnt` (no al
+  revés) y, si no, con `/var/mnt/<nombre>`. Con cualquier otro destino, una cadena de enlaces
+  o carpetas que otros puedan modificar, «montar al iniciar» y la reparación no cambian nada;
+  tampoco se admiten enlaces dentro de `/mnt`.
+  «Montar al iniciar» explica con avisos propios que el problema es el enlace de `/mnt`, una
+  carpeta que no está vacía o una cuyo contenido no se puede leer, permite corregir una línea
+  ya escrita aunque el disco esté montado tras un enlace no admitido y compara los puntos de
+  `/etc/fstab` sin tener en cuenta barras repetidas o finales. Un disco ya montado detrás de
+  un enlace no admitido, en la carpeta real que el enlace nombra (`/var/mnt/<nombre>`), muestra
+  en el menú el aviso del enlace en vez de «Partición del sistema», sin permitir abrirlo,
+  desmontarlo ni activar su montaje al iniciar; un disco sin montar también avisa del enlace en
+  vez de ofrecer el montaje al iniciar. Si el enlace lleva a otra carpeta (`/var`, `/home`…),
+  lo montado en rutas del sistema sigue siendo «Partición del sistema».
+  Desde dentro del servicio aislado, los archivos de `root` (y los de cualquier usuario sin
+  correspondencia) se ven con el UID de desbordamiento: se admite solo para mostrar el menú y
+  para abrir y desmontar; lo que se escribe como `root` sigue exigiendo que el dueño sea `root`.
+  Si `/mnt` es el enlace admitido pero falta la carpeta `/var/mnt`, tanto el menú como
+  «montar al iniciar» lo dicen, con el comando para crearla, en vez de culpar al enlace. Con
+  ese enlace, «montar al iniciar» escribe en `/etc/fstab`, crea y monta la ruta real
+  `/var/mnt/<nombre>` (no `/mnt/<nombre>`), para que `findmnt --verify` no avise de una ruta
+  no canónica. Comprobado con pruebas unitarias; todavía no en una Fedora con `/mnt` enlazado.
 - **Primeros pasos ya no escanea las aplicaciones y el menú Inicio lo hace como mucho una vez
   por apertura (#263).** La guía que se abre al iniciar sesión no ejecuta `apps.py`. La lista
   se actualiza una sola vez en cada apertura, para mostrar lo recién instalado: al abrir el
@@ -82,6 +123,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   que quedó cortado en el límite y se marca `truncated` con el aviso «Hay más avisos de los que
   se muestran». Si ni siquiera hay un aviso completo en el primer MiB, sigue dando
   `selinux.output_too_large`.
+- **Cerrar un panel con una acción pendiente ya no da errores (#267).** Lo que un panel, una
+  ventana o un servicio dejaba para justo después (devolver el foco a una fila, releer un
+  dato o aplicar un cambio) se descarta si el objeto se cierra antes, en vez de fallar con
+  un `TypeError`.
 - **Los cambios de anclados, recientes y «Más» se guardan en el orden en que se hacen
   (#304).** Un cambio pedido justo al terminar de guardarse otro podía adelantarse al que ya
   esperaba: por ejemplo, al abrir y cerrar «Más» seguido, podía quedar abierto.
@@ -94,6 +139,19 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   último cambio, y no muestra estado, motivo ni sesiones ni ofrece activar. Permite volver
   a leerlo y, salvo que el programa rechace la cuenta, desactivar. Una nueva lectura
   retira la confirmación pendiente.
+- **El bloqueo de pantalla ya no sondea al arrancar (#247, #320).** El shell ejecutaba al
+  iniciarse una comprobación (`/usr/bin/test -x`) de `systemd-run` y `unix_chkpwd`; ahora la
+  hace en el primer bloqueo (la única excepción es un arranque que recupera un bloqueo
+  pendiente, porque bloquea enseguida). Ese bloqueo espera la respuesta antes de tomar la
+  sesión: si ya consta que falta una herramienta no espera a la otra, y si falta alguna o no
+  responde en 2 segundos, intenta `swaylock` (que también necesita `pgrep` y `systemd-run`)
+  y, si ese respaldo falla o no termina en 3 segundos, toma el bloqueo nativo, aunque sin
+  `systemd-run` o `unix_chkpwd` esa pantalla no puede verificar la contraseña. La sesión solo
+  queda sin bloquear si Sway rechaza también ese bloqueo nativo y el respaldo vuelve a
+  fallar. Un respaldo detenido no puede lanzar `swaylock` más tarde. `swayshellctl lock`
+  espera ahora hasta unos 3 segundos, medidos con un reloj, a que el shell confirme el bloqueo
+  (antes, 0,6 segundos de pausas más hasta 4 consultas de 5 segundos cada una, unos 20,6 en el
+  peor caso), para que no lance `swaylock` mientras el shell todavía comprueba las herramientas.
 - **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al
   hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
   conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese
@@ -173,6 +231,22 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Las pruebas de discos no dependen de la ruta temporal (#277).** Dan el mismo resultado
   aunque `TMPDIR` lleve puntos o espacios o pase por un enlace simbólico. No cambia el
   programa.
+- **La desinstalación ya no deja atrás unidades editadas o enlazadas (#249).**
+  `scripts/install.sh --uninstall` guarda una copia, deshabilita, quita y avisa también
+  cuando `swayshell-polkit.service` o `swayshell.service` están modificadas o son un
+  enlace y el enlace `app` apunta a este repositorio. Antes dejaba sin decir nada una
+  `swayshell-polkit.service` editada o enlazada, y una `swayshell.service` enlazada o no
+  reconocida, incluso tras retirar el enlace `app` del que dependen, y la reinstalación se
+  detenía por una unidad sin gestionar. En cambio, una `swayshell.service` editada pero
+  reconocida (conservaba las líneas `WorkingDirectory` y `ExecStart` del proyecto) ya se
+  deshabilitaba, se copiaba con un aviso y se quitaba, incluso con un enlace `app` ajeno;
+  ahora, en ese último caso, se conserva. Si el enlace `app` no es el de este repositorio,
+  las unidades editadas, enlazadas o no reconocidas se conservan con un aviso, y reintentar
+  no repite copias idénticas. La previsualización indica las unidades que quitaría, las que
+  conservaría, las copias que haría y las idénticas que ya existen. Los ajustes de
+  `swayshell.service.d/` y
+  `swayshell-polkit.service.d/` se conservan y se avisa de su ruta. Al instalar, de un
+  enlace roto `sway-bar.service` también se guarda una copia antes de retirarlo.
 - **«Ejecutar con Proton» ya no instala una copia sin uso del lanzador (#266).** El registro
   copiaba `run-exe.sh` como `swayshell-run-exe.sh`: desde v0.1.0-beta.1 hasta v0.1.26,
   siempre en `~/.local/share/swayshell/`, desde donde la ejecutaba el `.desktop`; desde
@@ -196,6 +270,46 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   corrían a la vez; la lectura podía fallar y el servicio quedaba en «nmcli o NetworkManager
   no disponible». Ahora sustituye cada archivo de una vez y la prueba espera a que termine
   el borrado. No cambia el panel.
+- **La terminal de instalación distingue «cancelado» de «interrumpido» al cerrar la ventana,
+  aunque la señal de cierre llegue tarde o a la vez que el fin de `sudo` (#310).** Al cerrar la
+  ventana la señal de cierre competía con el fin de `sudo`, y la prueba
+  `test_terminal_prompt_closed_window_says_whether_anything_ran` fallaba de forma intermitente.
+  Ahora: (1) si `sudo` termina con error antes de que llegue la señal, el programa
+  comprueba también si la terminal ya se ha colgado y, en ese caso, cuenta el cierre como la señal
+  que fue (`window_gone` y `stopped`); (2) una parada que llega mientras se lanza `sudo` (dentro
+  de `Popen`) se anota y se cuenta cuando el proceso ya existe, y si además `Popen` falla se
+  cuenta como la parada que fue (125 si no se había ejecutado nada, 130 si ya se había ejecutado
+  algún comando) y no como «no se pudo ejecutar»; (3) las señales se anotan desde que se
+  instalan los manejadores, en cuanto el programa define las constantes de señal tras
+  `import signal` y antes de los demás imports (bloqueadas mientras se instalan, así que una que
+  llegue en medio se anota al terminar), y no desde un punto posterior; solo el arranque del
+  propio Python y esas primeras líneas quedan fuera; el programa sigue lanzando
+  `KeyboardInterrupt` solo hasta la respuesta, ahora dentro de una protección de `main`, y desde
+  la respuesta solo anota; (4) se ignoran las señales del final, ahora dentro de un `finally`,
+  también para el temporizador de espera, por si una señal cortó la lectura antes de pararlo;
+  (5) la comprobación previa a cada orden, también a la primera (tras un `sudo -v` que termina bien
+  con la ventana ya cerrada), mira si la terminal ya se ha colgado y, en ese caso, la anota como
+  `SIGHUP` y no lanza la orden aunque la señal aún no haya llegado (nada se ejecutó: cancelado);
+  (6) si la ventana se cierra antes de que el programa compruebe su terminal, esta ya no se
+  reconoce como tal (`isatty()` da falso): si hay una señal anotada o la terminal está colgada,
+  el resultado es cancelado (125), no «llamada rechazada» (2), y el panel no lo muestra como un
+  error.
+
+  Una señal que llega entre esa comprobación y el arranque de `sudo` no impide que esa orden
+  empiece (queda dicho en el código), pero en ningún caso cambia el resultado de lo que ya
+  terminó bien.
+
+  Pruebas: una lanza cada una de las señales (`SIGINT`, `SIGHUP`, `SIGTERM`) en cada
+  línea de ejecución del programa desde la primera tras restaurar la máscara de señales (también
+  las del nivel de módulo anteriores a `if __name__`), en seis escenarios (6×3 casos de señal en
+  cada línea), y comprueba que el código es siempre uno de los esperados; otras cierran la
+  ventana de una terminal real con la señal libre, retenida (nunca llega), perdida (dirigida a
+  otro hilo) y en inundación de cuelgues (sin pausa durante la salida; la prueba exige que algún
+  cuelgue se enviara al programa estando vivo, no ya zombi, y el emisor queda fuera del grupo de
+  la ventana), y con una cadena de dos órdenes de las que la primera termina bien; otras
+  comprueban qué es una terminal colgada, que un cierre confirmado solo por la terminal cuenta
+  como respuesta y que el manejador de la ventana no espera ningún cerrojo.
+
 - **Actualizar funciona con la instalación rápida (#245).** Con un clon `--depth 1` por
   delante del último release, el canal estable decía que el historial se había desviado.
   Ahora consulta también la historia completa de `main` en el repositorio temporal y avisa
@@ -212,15 +326,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `bin/swayshellctl apply --setting gpu nvidia true`; se respeta el mínimo de 5 segundos
   entre consultas. Las esperas se miden con un reloj monótono: cambiar la hora del sistema
   ya no detiene las consultas ni adelanta ninguna.
-- **El bloqueo de pantalla ya no sondea al arrancar (#247).** El shell ejecutaba al iniciarse
-  una comprobación de `systemd-run` y `unix_chkpwd`; ahora la hace en el primer bloqueo (la
-  única excepción es un arranque que recupera un bloqueo pendiente, porque bloquea
-  enseguida). Ese bloqueo espera la respuesta antes de tomar la sesión: si falta alguna
-  herramienta o no responde en 2 segundos, intenta `swaylock` (que también necesita `pgrep`
-  y `systemd-run`) y, si ese respaldo falla o no termina en 3 segundos, toma el bloqueo
-  nativo, aunque sin `systemd-run` o `unix_chkpwd` esa pantalla no puede verificar la
-  contraseña. La sesión solo queda sin bloquear si Sway rechaza también ese bloqueo nativo
-  y el respaldo vuelve a fallar. Un respaldo detenido no puede lanzar `swaylock` más tarde.
 - **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si
   faltaba la primera vez, abría por su cuenta una terminal para instalarlo (en Fedora, desde
   un repositorio de terceros). Ahora solo se ofrece cuando lo pides: desde el instalador

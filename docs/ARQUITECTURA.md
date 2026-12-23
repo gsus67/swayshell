@@ -38,8 +38,12 @@ temas incluidos y `config/config.default.json` los valores iniciales.
 ## Instalación y actualización
 
 `scripts/bootstrap.sh` obtiene y verifica una publicación antes de ejecutar
-su instalador. `scripts/install.sh` administra enlaces, la unidad de usuario
-y bloques de configuración; comprueba pertenencia durante la desinstalación.
+su instalador. `scripts/install.sh` administra enlaces, las unidades de usuario
+`swayshell.service` y `swayshell-polkit.service` y bloques de configuración. Al
+desinstalar solo quita los enlaces que apuntan a este repositorio y las unidades
+que reconoce como publicadas por el proyecto; una unidad editada o enlazada se
+retira, con copia previa, únicamente si el enlace `app` es de este repositorio, y
+en otro caso se conserva con un aviso.
 Ambos rechazan root al principio, antes de las llamadas auxiliares.
 
 `lib/swayshell/shell_update.py` gestiona las actualizaciones del checkout Git:
