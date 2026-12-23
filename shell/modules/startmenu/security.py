@@ -7,6 +7,7 @@ import pwd
 import re
 import subprocess
 import sys
+import traceback
 
 DROPIN = Path("/etc/sddm.conf.d/zz-swayshell-autologin.conf")
 SESSION_ROOTS = (Path("/usr/share/wayland-sessions"), Path("/usr/share/xsessions"))
@@ -101,14 +102,24 @@ if __name__ == "__main__":
 '''
 
 
+def read_enabled(dropin):
+    """Only an absent file means disabled; anything unreadable or foreign is unknown."""
+    if dropin.is_symlink():
+        raise ValueError("drop-in is a symbolic link")
+    try:
+        text = dropin.read_text()
+    except FileNotFoundError:
+        return False
+    if not text.startswith(MARKER + "[Autologin]\n"):
+        raise ValueError("drop-in is not managed by this shell")
+    return True
+
+
 def probe(*, dropin=DROPIN, roots=SESSION_ROOTS, shells=Path("/etc/shells")):
     sessions = sorted({entry.name for root in roots for entry in root.glob("*.desktop")
                        if not entry.is_symlink() and entry.is_file() and TOKEN.fullmatch(entry.name)
                        and ".." not in entry.name})
-    try:
-        text = dropin.read_text() if not dropin.is_symlink() else ""
-    except (OSError, UnicodeError):
-        text = ""
+    enabled = read_enabled(dropin)
     user = ""
     reason = "security.invalid_account"
     try:
@@ -124,20 +135,22 @@ def probe(*, dropin=DROPIN, roots=SESSION_ROOTS, shells=Path("/etc/shells")):
     except (KeyError, OSError, UnicodeError):
         pass
     return {"user": user, "sessions": sessions, "canEnable": not reason, "reason": reason,
-            "enabled": text.startswith(MARKER + "[Autologin]\n")}
+            "enabled": enabled}
 
 
 def change(action, user, session, *, runner=None, state=None):
     runner = runner or subprocess.run
-    state = probe() if state is None else state
     if action not in {"enable", "disable"}:
         return "security.failed"
-    if action == "enable" and not state.get("canEnable", False):
-        return state.get("reason") or "security.invalid_account"
-    if action == "enable" and (user != state["user"] or not TOKEN.fullmatch(user)
-                               or session not in state["sessions"] or not TOKEN.fullmatch(session)
-                               or ".." in session):
-        return "security.invalid"
+    # Disabling only reduces risk, so it never depends on reading the current state.
+    if action == "enable":
+        state = probe() if state is None else state
+        if not state.get("canEnable", False):
+            return state.get("reason") or "security.invalid_account"
+        if (user != state["user"] or not TOKEN.fullmatch(user)
+                or session not in state["sessions"] or not TOKEN.fullmatch(session)
+                or ".." in session):
+            return "security.invalid"
     # The privileged program revalidates ownership, identity and session files.
     args = ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet",
             "--collect", "--expand-environment=no", "--service-type=exec", "--",
@@ -152,10 +165,17 @@ def change(action, user, session, *, runner=None, state=None):
 
 
 def main(argv):
-    if argv == ["probe"]:
-        print(json.dumps(probe()))
-        return 0
-    error = change(*argv) if len(argv) == 3 else "security.invalid"
+    if os.geteuid() == 0:
+        print(json.dumps({"error": "security.invalid_account"}))
+        return 1
+    try:
+        if argv == ["probe"]:
+            print(json.dumps(probe()))
+            return 0
+        error = change(*argv) if len(argv) == 3 else "security.invalid"
+    except Exception:  # noqa: BLE001 - CLI boundary: the interface always expects JSON.
+        traceback.print_exc()
+        error = "security.failed"
     print(json.dumps({"error": error}))
     return bool(error)
 
