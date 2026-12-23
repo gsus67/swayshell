@@ -407,6 +407,7 @@ Item {
                 highlighted: choices.current === modelData.value
                 checkable: true
                 checked: highlighted
+                groupChoice: true
                 interactive: view.idle && !choices.locked
                 color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                 onClicked: if (interactive) choices.chosen(modelData.value)
@@ -453,6 +454,7 @@ Item {
                     highlighted: view.tab === modelData
                     checkable: true
                     checked: highlighted
+                    groupChoice: true
                     Accessible.role: Accessible.PageTab
                     // A decision or a running action keeps the page where it is.
                     interactive: view.idle

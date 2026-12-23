@@ -239,9 +239,11 @@ class ShellSourceTests(unittest.TestCase):
         redundant = re.compile(
             r"opacity:\s*interactive\s*(?:\|\|\s*highlighted\s*)?\?\s*1\s*:\s*(?:Core\.)?Theme\.disabledControlOpacity\b")
         own = strip_qml_comments((ROOT / "shell/ui/IconButton.qml").read_text(encoding="utf-8"))
-        # The choice already selected stays full by itself: only checkable and checked, never
-        # `highlighted` (a focused Confirm that cannot be used is highlighted and must stay dim).
-        self.assertRegex(own, r"opacity:\s*staticDisplay\s*\|\|\s*interactive\s*\|\|\s*\(checkable\s*&&\s*checked\)"
+        # The option already selected in a group stays full by itself: only groupChoice, checkable and
+        # checked, never `highlighted` (a focused Confirm that cannot be used is highlighted and
+        # must stay dim) and never checkable alone (a box or a switch dims when it cannot be used).
+        self.assertRegex(own, r"opacity:\s*staticDisplay\s*\|\|\s*interactive\s*\|\|"
+                              r"\s*\(groupChoice\s*&&\s*checkable\s*&&\s*checked\)"
                               r"\s*\?\s*1\s*:\s*Theme\.disabledControlOpacity")
         for path in sorted((ROOT / "shell").rglob("*.qml")):
             source = strip_qml_comments(path.read_text(encoding="utf-8"))
@@ -328,7 +330,36 @@ class ShellSourceTests(unittest.TestCase):
             for marker in markers:
                 with self.subTest(file=name, group=marker):
                     self.assertRegex(source, marker + r"(?:[^\n]*\n){0,10}?[^\n]*\bcheckable: true\n"
-                                                     r"(?:[^\n]*\n){0,3}?[^\n]*\bchecked: highlighted\b")
+                                                     r"(?:[^\n]*\n){0,3}?[^\n]*\bchecked: highlighted\b\n"
+                                                     r"[^\n]*\bgroupChoice: true\n")
+
+    def test_group_choice_marks_the_options_of_a_group_and_never_a_box_or_a_switch(self):
+        # #366: the exception that keeps the current option full is only for the options of a group.
+        # The risk box, the new-rule switch and the advanced switch are checkable alone and dim.
+        alone = {"view.riskAcknowledged", "view.editorOpen", "view.advancedOpen"}
+        found_alone = set()
+        groups = 0
+        for path in sorted((ROOT / "shell").rglob("*.qml")):
+            # The installer's Toggle is a Controls button of its own, not an IconButton.
+            if path.name in {"IconButton.qml", "installer.qml"}:
+                continue
+            lines = strip_qml_comments(path.read_text(encoding="utf-8")).splitlines()
+            for number, line in enumerate(lines):
+                if line.strip() != "checkable: true":
+                    continue
+                following = [part.strip() for part in lines[number + 1:number + 3]]
+                with self.subTest(path=path.name, line=number + 1):
+                    checked = following[0]
+                    if checked in {"checked: highlighted", "checked: current"}:
+                        self.assertEqual(following[1], "groupChoice: true")
+                        groups += 1
+                    else:
+                        value = checked.removeprefix("checked: ")
+                        self.assertIn(value, alone)
+                        self.assertNotEqual(following[1], "groupChoice: true")
+                        found_alone.add(value)
+        self.assertGreater(groups, 20)
+        self.assertEqual(found_alone, alone)
 
     def test_risk_acknowledgement_shows_an_empty_or_ticked_box(self):
         source = strip_qml_comments((ROOT / "shell/core/FirewallView.qml").read_text(encoding="utf-8"))
@@ -779,14 +810,16 @@ ShellRoot {
     IconButton { id: waiting; label: "Waiting"; interactive: false }
     IconButton { id: info; label: "13:45"; interactive: false; staticDisplay: true }
     IconButton { id: chosen; label: "Chosen"; interactive: false; opacity: 1 }
-    IconButton { id: picked; label: "Picked"; interactive: false; checkable: true; checked: true; highlighted: true }
-    IconButton { id: other; label: "Other"; interactive: false; checkable: true; checked: false }
+    IconButton { id: picked; label: "Picked"; interactive: false; checkable: true; checked: true; groupChoice: true; highlighted: true }
+    IconButton { id: other; label: "Other"; interactive: false; checkable: true; checked: false; groupChoice: true }
+    IconButton { id: box; label: "Risk"; interactive: false; checkable: true; checked: true; highlighted: true }
+    IconButton { id: marked; label: "Marked"; interactive: false; checked: true; groupChoice: true }
     IconButton { id: focused; label: "Confirm"; interactive: false; highlighted: true }
     Timer {
         interval: 100; running: true
         onTriggered: {
             const first = [ready.opacity, waiting.opacity, info.opacity, chosen.opacity,
-                picked.opacity, other.opacity, focused.opacity];
+                picked.opacity, other.opacity, focused.opacity, box.opacity, marked.opacity];
             waiting.interactive = true;
             ready.interactive = false;
             picked.checked = false;
@@ -812,8 +845,9 @@ ShellRoot {
             payload = next(line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line)
             first, dimmed, now_ready, now_waiting, now_picked, now_other = json.loads(payload)
             # Ready, unavailable, a label, an instance of its own, then the selected choice (full only
-            # for being selected), another choice, and a highlighted button that is only focused.
-            self.assertEqual(first, [1, dimmed, 1, 1, 1, dimmed, dimmed])
+            # for being selected in a group), another choice, a highlighted button that is only
+            # focused, a ticked box (checkable alone, so it dims) and a group option not checkable.
+            self.assertEqual(first, [1, dimmed, 1, 1, 1, dimmed, dimmed, dimmed, dimmed])
             self.assertLess(dimmed, 1)
             self.assertEqual((now_ready, now_waiting), (1, dimmed))
             self.assertEqual((now_picked, now_other), (dimmed, 1))

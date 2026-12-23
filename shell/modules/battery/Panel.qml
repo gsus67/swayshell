@@ -207,6 +207,7 @@ Item {
                         // The profile in use is not unavailable for being the current one.
                         checkable: true
                         checked: highlighted
+                        groupChoice: true
                         Accessible.role: Accessible.RadioButton
                         onClicked: if (interactive) panel.profiles.setProfile(modelData.id)
                     }

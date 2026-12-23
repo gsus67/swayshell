@@ -147,6 +147,7 @@ Flickable {
                     highlighted: root.selectedSession === modelData
                     checkable: true
                     checked: highlighted
+                    groupChoice: true
                     interactive: !writer.running && !root.confirming
                     onClicked: root.selectedSession = modelData
                 }

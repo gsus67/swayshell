@@ -373,6 +373,7 @@ Item {
                         && (panel.network.profiles.length > 0 || panel.network.wiredProfiles.length > 0)
                     checkable: true
                     checked: highlighted
+                    groupChoice: true
                     Accessible.role: Accessible.RadioButton
                     onClicked: {
                         if (modelData.mode === "custom" && panel.draftDnsMode !== "custom")

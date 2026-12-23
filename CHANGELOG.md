@@ -14,16 +14,20 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   con `Theme.disabledControlOpacity`, todo botón con `interactive` en falso,
   salvo los rótulos que nunca fueron un control (`staticDisplay`). Se quitan
   las copias de esa misma atenuación en cada uso (cortafuegos, SELinux, red,
-  formulario IPv4…), que así dejan de poder olvidarse; la opción actual de un
-  grupo (marcada `checkable` y `checked`) no se atenúa por ser la actual. Los
-  paneles de energía, batería (perfiles) y audio (silenciar) ya no fijan su
-  propia opacidad, y los botones de módulo del editor de la barra se ven
-  atenuados mientras el editor no está listo. Una prueba estática impide que
-  un `IconButton` vuelva a fijar una opacidad que repita la atenuación o deje
-  parecer usable un botón que no lo es. La casilla «Entiendo
-  el riesgo y quiero continuar» del cortafuegos muestra ahora un icono de
-  casilla vacía o marcada (`checkbox-off` y `checkbox-on`, con su glifo
-  Unicode y el de Nerd Font), no solo el cambio de color.
+  formulario IPv4…), que así dejan de poder olvidarse. Solo la opción actual de
+  un grupo (marcada `groupChoice`, `checkable` y `checked`) no se atenúa por
+  ser la actual; una casilla o un conmutador (`checkable` a secas, como la
+  casilla de riesgo, «Nueva regla» o «Reglas avanzadas» del cortafuegos) se
+  atenúa igual que cualquier botón cuando no se puede usar. Los paneles de
+  energía, batería (perfiles) y audio (silenciar) ya no fijan su propia
+  opacidad, y los botones de módulo del editor de la barra se ven atenuados
+  mientras el editor no está listo. Una prueba estática impide que un
+  `IconButton` vuelva a fijar una opacidad que repita la atenuación o deje
+  parecer usable un botón que no lo es, y otra que `groupChoice` falte en un
+  grupo o aparezca en una casilla. La casilla «Entiendo el riesgo y quiero
+  continuar» del cortafuegos muestra ahora un icono de casilla vacía o marcada
+  (`checkbox-off` y `checkbox-on`, con su glifo Unicode y el de Nerd Font), no
+  solo el cambio de color.
 - **SELinux: la ventana entre la comprobación previa y `restorecon` queda fijada por una
   prueba y su riesgo residual, documentado (#292).** Entre la comprobación de la ruta
   (enlaces y montajes) y el arranque de `restorecon` siempre queda un hueco: el de `pkexec`

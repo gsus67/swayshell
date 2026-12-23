@@ -154,6 +154,7 @@ Item {
                         highlighted: page.current === minutes
                         checkable: true
                         checked: highlighted
+                        groupChoice: true
                         interactive: !snapshot.busy && !!snapshot.writer && !snapshot.failed
                         onClicked: if (interactive)
                             snapshot.writer.saveSetting("screen-off", minutes === 0 ? "never" : String(minutes))

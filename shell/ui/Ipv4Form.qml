@@ -94,6 +94,7 @@ Rectangle {
                 highlighted: form.method === "auto"
                 checkable: true
                 checked: highlighted
+                groupChoice: true
                 onClicked: form.chooseMethod("auto")
             }
             IconButton {
@@ -104,6 +105,7 @@ Rectangle {
                 highlighted: form.method === "manual"
                 checkable: true
                 checked: highlighted
+                groupChoice: true
                 onClicked: form.chooseMethod("manual")
             }
         }

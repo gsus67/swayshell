@@ -287,7 +287,9 @@ se activa con Intro o Espacio. Si el rótulo de un botón se repite, su nombre
 accesible dice sobre qué actúa (`description` en `IconButton`, con
 `accessibleNameLimit` mayor si el nombre puede ser largo). Una elección entre
 varias publica `checkable` y `checked`, porque `highlighted` solo cambia el aspecto,
-y su grupo tiene nombre. Un campo no válido explica el motivo real, y los títulos
+y su grupo tiene nombre; además marca `groupChoice` para que la opción actual no se
+atenúe aunque no se pueda pulsar (una casilla o un conmutador no lo lleva y se atenúa
+cuando no se puede usar). Un campo no válido explica el motivo real, y los títulos
 usan `Accessible.Heading` y no se recortan con puntos suspensivos. En Cortafuegos,
 al cerrar una confirmación el foco vuelve a quien la pidió o, si ese control ya no
 está, a **Recargar**.

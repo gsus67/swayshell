@@ -462,6 +462,7 @@ Item {
                     interactive: view.readyToMutate && policyRow.currentPolicy !== modelData
                     checkable: true
                     checked: highlighted
+                    groupChoice: true
                     Accessible.role: Accessible.RadioButton
                     onClicked: if (policyButton.interactive) {
                         view.armConfirmation({
@@ -717,6 +718,7 @@ Item {
                         highlighted: Boolean(view.pendingConfirmation && view.pendingConfirmation.permanent) === (index === 1)
                         checkable: true
                         checked: highlighted
+                        groupChoice: true
                         interactive: view.canMutateNow && (index === 0 || view.firewall.canSavePermanent !== false)
                         onClicked: if (interactive) view.pendingConfirmation = Object.assign({}, view.pendingConfirmation, {permanent: index === 1})
                     }
@@ -814,6 +816,7 @@ Item {
                     highlighted: view.currentTab === index
                     checkable: true
                     checked: highlighted
+                    groupChoice: true
                     Accessible.role: Accessible.PageTab
                     onClicked: view.currentTab = index
                 }
@@ -881,6 +884,7 @@ Item {
                                 highlighted: view.firewall && view.firewall.zone === modelData
                                 checkable: true
                                 checked: highlighted
+                                groupChoice: true
                                 color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                                 interactive: view.readyToMutate && view.firewall.canSetZone !== false && !highlighted
                                 onClicked: view.armConfirmation({kind: "zone", zone: modelData})
@@ -926,6 +930,7 @@ Item {
                                 highlighted: Boolean(view.currentInterface && view.currentInterface.name === modelData.name)
                                 checkable: true
                                 checked: highlighted
+                                groupChoice: true
                                 color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                                 onClicked: view.selectedInterface = modelData.name
                             }
@@ -964,6 +969,7 @@ Item {
                                 highlighted: Boolean(view.currentInterface && view.currentInterface.zone === modelData)
                                 checkable: true
                                 checked: highlighted
+                                groupChoice: true
                                 color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                                 // The current zone stays available: after a partial change it
                                 // is the only way to retry saving it from here.
@@ -1163,6 +1169,7 @@ Item {
                                 highlighted: view.addMode === 0
                                 checkable: true
                                 checked: highlighted
+                                groupChoice: true
                                 color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                                 onClicked: view.addMode = 0
                             }
@@ -1172,6 +1179,7 @@ Item {
                                 highlighted: view.addMode === 1
                                 checkable: true
                                 checked: highlighted
+                                groupChoice: true
                                 color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                                 onClicked: view.addMode = 1
                             }
@@ -1215,6 +1223,7 @@ Item {
                                             highlighted: view.protocol === modelData
                                             checkable: true
                                             checked: highlighted
+                                            groupChoice: true
                                             color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                                             onClicked: view.protocol = modelData
                                         }
@@ -1266,6 +1275,7 @@ Item {
                                         highlighted: view.selectedService === modelData.id
                                         checkable: true
                                         checked: highlighted
+                                        groupChoice: true
                                         color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                                         onClicked: view.selectedService = modelData.id
                                     }
@@ -1328,6 +1338,7 @@ Item {
                             highlighted: view.firewall.ruleZone === modelData
                             checkable: true
                             checked: highlighted
+                            groupChoice: true
                             interactive: view.rulesEditable && !highlighted
                             onClicked: view.firewall.ruleZone = modelData
                         }
