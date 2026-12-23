@@ -13,6 +13,25 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
   conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese
   hilo. Ahora el cierre espera a que termine. Solo cambian las pruebas.
+- **Pantallas: posición y rotación desde el panel (parte 5, refs #214).** El panel gira cada
+  pantalla y, con dos o más encendidas, la coloca a la izquierda, derecha, encima o debajo de
+  las demás (`display_cli.py place` y `rotate`, que calculan las posiciones con el tamaño
+  lógico). Los cambios de escala, modo, posición y giro piden confirmación: a los 15 s, o al
+  cancelar o cerrar el panel, vuelve lo anterior (si al cerrarlo una pantalla ya no está o está
+  apagada, vuelve en las demás); al confirmar, se guarda la disposición (antes, la escala se
+  aplicaba sin preguntar ni guardar). Si cambia el tamaño de una pantalla, las vecinas se
+  recolocan sin huecos ni solapes, y las superpuestas o espejadas se mueven juntas.
+  Si un cambio no se puede deshacer, solo se ofrece reintentarlo, y el de una pantalla
+  desconectada se repone cuando vuelve a su conector; si vuelve sin anunciar su modo anterior,
+  se avisa y no se guarda hasta cambiar algo en ella y conservarlo. Lo pendiente solo se repone
+  al mismo monitor en el mismo conector: si ahí aparece otro, a ese no se le repone nada y lo
+  pendiente espera a que vuelva el suyo; si eso pasa mientras se pregunta por esa pantalla, la
+  pregunta se cierra sin guardar. Pedir el lado que ya ocupa no pregunta nada y el panel se
+  desplaza cuando no cabe. A una pantalla repuesta sin sitio conocido se le busca uno que
+  comparta borde con otra y no la pise (si no cambia su giro, puede seguir duplicándola); si
+  tampoco se repone la posición de ninguna otra, además todas quedan unidas entre sí y sin
+  huecos. Si las pantallas no se pueden releer tras una orden, el panel ofrece volver a
+  leerlas y no cambia ni guarda nada hasta conseguirlo.
 - **Las pruebas de discos no dependen de la ruta temporal (#277).** Dan el mismo resultado
   aunque `TMPDIR` lleve puntos o espacios o pase por un enlace simbólico. No cambia el
   programa.
@@ -127,8 +146,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   por «marca modelo serie», conserva las desconectadas, comprueba el contenido con
   `sway --validate` antes de escribirlo y avisa si tu configuración tiene líneas `output`
   propias. Si una guardada como apagada deja el equipo sin ninguna encendida al cargar la
-  configuración, `swayshellctl display-rescue` las enciende. El panel todavía no ofrece
-  guardar.
+  configuración, `swayshellctl display-rescue` las enciende.
 - **Red: los datos IPv6 ya no se cortan en los detalles de conexión (#223).** `nmcli` solo
   escapa los `:` en la salida tabular; `device show` y `connection show` de un perfil usan el
   modo multilínea, y ahí cada línea se separa únicamente por el primer `:`. Sin IPv4, la
@@ -162,8 +180,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   admite dos decimales. Cada cambio de pantalla se comprueba releyendo las salidas y, si
   falla, se restaura el estado anterior; nunca se apaga la última pantalla con imagen.
   También falla si otra pantalla pierde la imagen o cambia de modo sin haberlo pedido. Los
-  cambios son en vivo y no tienen todavía controles en el panel. El panel no ofrece cambiar
-  de modo si la pantalla usa uno que no anuncia.
+  cambios son en vivo. El panel no ofrece cambiar de modo si la pantalla usa uno que no
+  anuncia.
 - **Un solo botón para red, volumen y batería en Eleven y CrystalShell (#222).** La barra
   ya no repite los módulos sueltos cuyo icono muestra Ajustes rápidos, y vuelven al cambiar
   de tema. Sus paneles siguen disponibles desde sus atajos y órdenes, y Ajustes rápidos
