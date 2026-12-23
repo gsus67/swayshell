@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **ChatGPT: la instalación del RPM se limita a los repositorios oficiales y excluye el
+  kernel (#380).** El `sudo dnf5 install` del RPM de ChatGPT no restringía `--repo=` ni
+  llevaba `--exclude=kernel,kernel-*` (la instalación de umu sí), así que sus dependencias
+  podían resolverse desde cualquier repositorio habilitado y arrastrar el kernel. Ahora
+  usa `dnf_install_context()`, añade ambas opciones y `--` antes de la ruta, y rechaza la
+  instalación si los repositorios oficiales cambian tras la confirmación. Nueva prueba
+  que lo fija y actualización de `docs/STARTMENU.md`.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del

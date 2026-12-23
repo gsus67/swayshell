@@ -1027,7 +1027,10 @@ npm, el terminal muestra el comando completo y pregunta antes de ejecutarlo.
   trae `digests OK`, sin `signatures OK`), no instala. Que pase no garantiza el
   origen: en un RPM firmado no se comprueba qué clave concreta lo firmó; revisa
   lo que muestra el terminal antes de confirmar. Instala con `dnf5
-  --no-plugins`. La descarga se elimina al terminar. La opción aparece en
+  --no-plugins`, limitado a los repositorios oficiales de Fedora
+  (`--repo=…`), con `--exclude=kernel,kernel-*` y `--` antes de la ruta del
+  RPM; si esos repositorios cambian entre la confirmación y la instalación,
+  no instala. La descarga se elimina al terminar. La opción aparece en
   sistemas y arquitecturas compatibles. [ChatGPT para
   Linux](https://learn.chatgpt.com/docs/linux/linux-app)
 - OpenCode usa npm con el prefijo de usuario `~/.local` (`opencode-ai`), incluye

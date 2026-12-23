@@ -1643,7 +1643,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         execute = self.helper["execute_ai"]
         available = lambda path: str(path).startswith("/usr/bin/")
         with (
-            patch.dict(execute.__globals__, {"available": available, "package_context": lambda _: ("/usr/bin/dnf5", ())}),
+            patch.dict(execute.__globals__, {"available": available, "package_context": lambda _: ("/usr/bin/dnf5", ("fedora", "updates"))}),
             patch("shutil.which", return_value=None),
             patch("sys.stdout", new_callable=io.StringIO) as output,
             patch("builtins.input") as prompt,
@@ -1698,7 +1698,9 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                             if args[1] == "-qip":
                                 return Mock(returncode=0, stdout="Name : ChatGPT\x1b\n")
                             return Mock(returncode=0, stdout=f"/proc/self/fd/{fd}: digests signatures OK\n", stderr="")
-                        self.assertEqual(args[:-1], ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", "install"])
+                        self.assertEqual(args[:-2], ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins",
+                                                     "--repo=fedora,updates", "--exclude=kernel,kernel-*", "install"])
+                        self.assertEqual(args[-2], "--")
                         self.assertEqual(Path(args[-1]), rpm)
                         return Mock(returncode=install_code)
 
@@ -1766,6 +1768,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 confirm = Mock(return_value=True)
                 with patch.dict(install.__globals__, {
                     "available": lambda _: True, "confirm_ai_install": confirm,
+                    "dnf_install_context": lambda: ("/usr/bin/dnf5", ("fedora",)),
                 }), patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()) as out:
                     status = install(["download"], "https://example.invalid/test.rpm")
                 installed = any(args[0] == install.__globals__["SUDO"] for args in calls)
@@ -1796,8 +1799,10 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             return Mock(returncode=0, stdout=f"/proc/self/fd/{fd}: {output}\n", stderr="")
 
         confirm = Mock(return_value=True)
-        with patch.dict(install.__globals__, {"available": lambda _: True, "confirm_ai_install": confirm}), \
-                patch.dict(os.environ, {"LC_ALL": "es_ES.UTF-8"}), \
+        with patch.dict(install.__globals__, {
+                    "available": lambda _: True, "confirm_ai_install": confirm,
+                    "dnf_install_context": lambda: ("/usr/bin/dnf5", ("fedora",)),
+                }), patch.dict(os.environ, {"LC_ALL": "es_ES.UTF-8"}), \
                 patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()):
             self.assertEqual(install(["download"], "https://example.invalid/test.rpm"), 0)
         self.assertEqual([option for option, _ in rpm_calls], ["-qip", "-K"])
@@ -1828,11 +1833,53 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 return Mock(returncode=0, stdout=f"/proc/self/fd/{fd}: digests signatures OK\n", stderr="")
             return Mock(returncode=0, stdout="Name : Example\n")
 
-        with patch.dict(install.__globals__, {"available": lambda _: True, "confirm_ai_install": Mock(return_value=True)}), \
-                patch("subprocess.run", side_effect=run) as process, patch("sys.stdout", new=io.StringIO()):
+        with patch.dict(install.__globals__, {
+            "available": lambda _: True, "confirm_ai_install": Mock(return_value=True),
+            "dnf_install_context": lambda: ("/usr/bin/dnf5", ("fedora",)),
+        }), patch("subprocess.run", side_effect=run) as process, patch("sys.stdout", new=io.StringIO()):
             self.assertEqual(install(["download"], "https://example.invalid/test.rpm"), 1)
             self.assertEqual(process.call_count, 3)
         self.assertFalse(package_path.parent.exists())
+
+    def test_rpm_install_is_limited_to_official_repositories_and_excludes_the_kernel(self):
+        install = self.helper["install_chatgpt_rpm"]
+        installs = []
+
+        def run(args, **kwargs):
+            if args == ["download"]:
+                kwargs["stdout"].write(b"test rpm")
+                kwargs["stdout"].flush()
+            elif args[0] == install.__globals__["SUDO"]:
+                installs.append(args)
+            elif args[1] == "-K":
+                fd, = kwargs["pass_fds"]
+                return Mock(returncode=0, stdout=f"/proc/self/fd/{fd}: digests signatures OK\n", stderr="")
+            return Mock(returncode=0, stdout="Name : Example\n")
+
+        for context, accepted in ((None, False), (("/usr/bin/dnf5", ("fedora", "updates")), True)):
+            with self.subTest(context=context):
+                installs.clear()
+                confirm = Mock(return_value=True)
+                with patch.dict(install.__globals__, {
+                    "available": lambda _: True, "confirm_ai_install": confirm,
+                    "dnf_install_context": lambda: context,
+                }), patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()):
+                    self.assertEqual(install(["download"], "https://example.invalid/test.rpm"), 0 if accepted else 1)
+                self.assertEqual(confirm.called, accepted)
+                self.assertEqual(len(installs), int(accepted))
+                if accepted:
+                    self.assertEqual(installs[0][:-1], [
+                        "/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", "--repo=fedora,updates",
+                        "--exclude=kernel,kernel-*", "install", "--"])
+
+        changed = iter([("/usr/bin/dnf5", ("fedora",)), ("/usr/bin/dnf5", ("fedora", "copr"))])
+        installs.clear()
+        with patch.dict(install.__globals__, {
+            "available": lambda _: True, "confirm_ai_install": Mock(return_value=True),
+            "dnf_install_context": lambda: next(changed),
+        }), patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()):
+            self.assertEqual(install(["download"], "https://example.invalid/test.rpm"), 1)
+        self.assertEqual(installs, [])
 
     def test_terminal_requires_confirmation_and_rechecks_the_timezone(self):
         run = self.helper["execute"]
