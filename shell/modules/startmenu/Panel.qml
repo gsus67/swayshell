@@ -741,7 +741,7 @@ FocusScope {
     // An opening is an instance of this panel, which PanelHost loads anew each time. Visibility plays no part:
     // the panel hidden behind a file picker and shown again is still the same opening.
     // wanted: a step of the guide that cannot be decided without the list.
-    function requestCatalogue(wanted = false): void {
+    function requestCatalogue(wanted = false) {
         if (page === "first-steps" && !filtering && !wanted)
             return;
         // Our own list may still be unread: the taskbar went away while the menu was open.
