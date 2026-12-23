@@ -164,21 +164,48 @@ import Quickshell.Io
 import qs.core
 ShellRoot {
     SensorSource { id: source; directory: DIRECTORY }
-    FileView { id: writer; path: INPUT; printErrors: false }
+    FileView {
+        id: writer
+        path: INPUT
+        printErrors: false
+        // The reload is requested only once the write has finished, so the
+        // source never re-reads a half written or still old file.
+        onSaved: source.generation++
+        onSaveFailed: probe.finish("saveFailed")
+    }
+    // Event driven probe: each phase waits until source.readings reflect the
+    // expected value, with a hard deadline per phase (a failure ends at once
+    // and reports what was actually read).
     Timer {
-        interval: 250; repeat: true; running: true
+        id: probe
+        interval: 25; repeat: true; running: true
         property int phase: 0
+        property int waited: 0
         property var snapshots: []
+        readonly property int deadline: 2500
+        readonly property var expected: [[55], [65], []]
+        function finish(reason) {
+            running = false;
+            if (reason) console.log("PROBE " + reason);
+            console.log("RESULT " + JSON.stringify(snapshots));
+            Qt.quit();
+        }
         onTriggered: {
-            snapshots.push(source.readings.map(row => row.temperature));
-            if (phase === 0) writer.setText("65000");
-            else if (phase === 2) writer.setText("invalid");
-            else if (phase === 4) {
-                console.log("RESULT " + JSON.stringify(snapshots));
-                Qt.quit();
+            const current = source.readings.map(row => row.temperature);
+            waited += interval;
+            if (JSON.stringify(current) !== JSON.stringify(expected[phase])) {
+                if (waited >= deadline) {
+                    snapshots.push(current);
+                    finish("timeout in phase " + phase);
+                }
+                return;
             }
-            source.generation++;
+            snapshots.push(current);
             phase++;
+            waited = 0;
+            if (phase === 1) writer.setText("65000");
+            else if (phase === 2) writer.setText("invalid");
+            else finish("");
         }
     }
 }
@@ -197,9 +224,7 @@ ShellRoot {
                 self.assertNotIn(error, output)
             payload = next(line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line)
             snapshots = json.loads(payload)
-            self.assertEqual(snapshots[0], [55], output)
-            self.assertEqual(snapshots[2], [65], output)
-            self.assertEqual(snapshots[4], [], output)
+            self.assertEqual(snapshots, [[55], [65], []], output)
 
 
     @unittest.skipUnless(QS, "quickshell requerido")
