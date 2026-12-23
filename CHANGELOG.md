@@ -9,33 +9,22 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Cortafuegos: la terminal comprueba sus argumentos y muestra el error (#295).** El
-  reintento en terminal rechaza, antes de ejecutar nada, un idioma, una acción o un número de
-  argumentos no válidos y lo dice. Cuando un cambio o **Recargar** fallan, además del
-  mensaje enseña la salida del comando que falló, y ya no termina en silencio si no pudo
-  leer las reglas. La ventana muestra lo mismo bajo el mensaje de error, también al fallar
-  la lectura privilegiada de `ufw`: la segunda causa llega aparte, traducida, y el resto es
-  la salida del comando en una sola línea y sin caracteres de control. Ya no incluye la
-  palabra «timeout», ni una clave sin traducir, ni el texto fijo en inglés de D-Bus, ni el
-  de un `OSError` cuando el comando no pudo arrancar; usa la salida de error y, si está
-  vacía, la estándar.
-- **Cortafuegos: la terminal solo acepta lo que la ventana envía a su backend (#295).** Una
-  vez detectado el backend, `firewall_cli.py --terminal` rechaza con «La acción solicitada
-  no es válida» (código 2) las acciones del otro (`set-policy` y `remove-rule` solo con
-  `ufw`; `set-zone`, `set-interface`, `remove-port`, `remove-service` y `save-permanent` solo
-  con firewalld), con firewalld las acciones con ámbito (`add-port`, `add-service`,
-  `remove-port`, `remove-service` y `set-interface`) sin el `--runtime`/`--permanent` final
-  y, con `ufw`, una zona o un `--runtime`/`--permanent` en `add-port` o
-  `add-service`. La lectura `status-auth` no necesita comprobarlo.
-- **Cortafuegos: Conexiones y Registros quitan más secuencias de terminal (#295).** Además de
-  las secuencias CSI (colores) que ya se quitaban, el texto de ambas listas pierde las
-  cadenas de control (OSC, DCS, SOS, PM y APC), la selección de juego de caracteres (como
-  `ESC ( B`) y la CSI y los introductores de 8 bits; antes su contenido llegaba a pantalla
-  como texto suelto.
-- **Cortafuegos: un comando terminado por la señal SIGHUP ya no se muestra como «tiempo
-  agotado» (#295).** El código de salida -1 de ese caso se confundía con un tiempo agotado en
-  las lecturas de Conexiones y Registros, en el clasificador de fallos con privilegios y en las
-  llamadas a firewalld por `gdbus`; ahora se informa como un fallo del comando.
+- **Cortafuegos: se avisa si puede quedar apagado tras reiniciar (#293).** «Activar
+  cortafuegos» no habilita el servicio al arrancar. La tarjeta de estado muestra ahora si
+  `firewalld` o `ufw` se inicia al arrancar; si no está habilitado, está enmascarado o no se
+  puede comprobar, lo advierte también en la confirmación y en la activación desde la
+  terminal, con la orden para habilitarlo cuando corresponde. Con `ufw` se comprueba además
+  que quede `ENABLED=yes` tras leer `/etc/default/ufw` y `/etc/ufw/ufw.conf`, sin el cual no
+  carga reglas (también si el servicio no está habilitado), y se pide editar la línea, salvo
+  en la confirmación cuando `ufw enable` ya escribe `ENABLED=yes` (según la lectura que hace
+  UFW de los dos archivos, y no si `ufw.conf` carece de línea `ENABLED=` y su última línea no
+  acaba en salto de línea, porque UFW pegaría ahí la suya). Solo se interpretan líneas vacías,
+  comentarios y `NOMBRE=valor` con los nombres que define UFW (lista cerrada), sin nada que la
+  shell pueda expandir o ejecutar; con cualquier otra cosa (también finales
+  de línea CRLF o bytes nulos) el arranque queda sin comprobar, pero no el estado actual ni
+  la elección del motor, que siguen la lectura propia de UFW. Con `firewalld` enmascarado y
+  detenido se avisa de que no se puede activar.
+  SwayShell no cambia la habilitación.
 - **SELinux: con el sufijo de subcarpetas escrito, el formulario ya lo explica (#314).** Si en
   «Añadir una regla de contexto de archivos» la ruta ya termina en `(/.*)?`, la opción «Incluir
   todo lo que hay dentro» aparece marcada y bloqueada, y una nota dice que el sufijo no se añade
@@ -118,6 +107,33 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   recuerda que las de las claves SSH y GPG ya cuentan como contenido personal al que los
   servicios llegan con los mismos booleanos. Una regla antigua de ese tipo se puede quitar,
   pero no se ofrece reponerla.
+- **Cortafuegos: la terminal comprueba sus argumentos y muestra el error (#295).** El
+  reintento en terminal rechaza, antes de ejecutar nada, un idioma, una acción o un número de
+  argumentos no válidos y lo dice. Cuando un cambio o **Recargar** fallan, además del
+  mensaje enseña la salida del comando que falló, y ya no termina en silencio si no pudo
+  leer las reglas. La ventana muestra lo mismo bajo el mensaje de error, también al fallar
+  la lectura privilegiada de `ufw`: la segunda causa llega aparte, traducida, y el resto es
+  la salida del comando en una sola línea y sin caracteres de control. Ya no incluye la
+  palabra «timeout», ni una clave sin traducir, ni el texto fijo en inglés de D-Bus, ni el
+  de un `OSError` cuando el comando no pudo arrancar; usa la salida de error y, si está
+  vacía, la estándar.
+- **Cortafuegos: la terminal solo acepta lo que la ventana envía a su backend (#295).** Una
+  vez detectado el backend, `firewall_cli.py --terminal` rechaza con «La acción solicitada
+  no es válida» (código 2) las acciones del otro (`set-policy` y `remove-rule` solo con
+  `ufw`; `set-zone`, `set-interface`, `remove-port`, `remove-service` y `save-permanent` solo
+  con firewalld), con firewalld las acciones con ámbito (`add-port`, `add-service`,
+  `remove-port`, `remove-service` y `set-interface`) sin el `--runtime`/`--permanent` final
+  y, con `ufw`, una zona o un `--runtime`/`--permanent` en `add-port` o
+  `add-service`. La lectura `status-auth` no necesita comprobarlo.
+- **Cortafuegos: Conexiones y Registros quitan más secuencias de terminal (#295).** Además de
+  las secuencias CSI (colores) que ya se quitaban, el texto de ambas listas pierde las
+  cadenas de control (OSC, DCS, SOS, PM y APC), la selección de juego de caracteres (como
+  `ESC ( B`) y la CSI y los introductores de 8 bits; antes su contenido llegaba a pantalla
+  como texto suelto.
+- **Cortafuegos: un comando terminado por la señal SIGHUP ya no se muestra como «tiempo
+  agotado» (#295).** El código de salida -1 de ese caso se confundía con un tiempo agotado en
+  las lecturas de Conexiones y Registros, en el clasificador de fallos con privilegios y en las
+  llamadas a firewalld por `gdbus`; ahora se informa como un fallo del comando.
 - **SELinux: una ruta escrita con `(/.*)?` al final ya no desactiva el botón de la regla
   (#290).** Si la ruta ya termina en ese sufijo, la casilla de incluir lo que hay dentro no lo
   añade otra vez (antes la regla quedaba duplicada, el formulario no la aceptaba y el botón se

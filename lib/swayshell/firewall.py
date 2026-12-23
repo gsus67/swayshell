@@ -982,25 +982,105 @@ def parse_ufw_status(text):
     }
 
 
+# ufw-init sources /etc/default/ufw and then ufw.conf with the shell, under "set -e": a line
+# that fails aborts the load. The shell is not imitated. Only blank lines, comments and
+# NAME=value are read, the value bare or wholly quoted, with nothing to interpret. A CR, a
+# NUL or anything else leaves the state untold.
+UFW_BLANK_RE = re.compile(r"[ \t]*(?:#[^\r\x00]*)?")
+UFW_BARE_CHARS = r"A-Za-z0-9_./:,+=@%\-"
+UFW_ASSIGNMENT_RE = re.compile(
+    r"([A-Za-z_][A-Za-z0-9_]*)="
+    r"(?:([" + UFW_BARE_CHARS + r"]*)|'([ " + UFW_BARE_CHARS + r"]*)'|\"([ " + UFW_BARE_CHARS + r"]*)\")")
+# Only the names ufw itself defines in these two files are accepted. The shell gives special
+# meaning to many others (UID, PATH, IFS, DATA_DIR, EXECIGNORE, FUNCNEST, GLOBIGNORE, BASH_ENV,
+# LD_PRELOAD...): assigning them is refused or breaks the commands ufw-init runs afterwards, so
+# a closed list is safer than a list of the ones known to do it.
+UFW_FILE_NAMES = frozenset({
+    "ENABLED", "LOGLEVEL", "IPV6", "DEFAULT_INPUT_POLICY", "DEFAULT_OUTPUT_POLICY", "DEFAULT_FORWARD_POLICY",
+    "DEFAULT_APPLICATION_POLICY", "MANAGE_BUILTINS", "IPT_SYSCTL", "IPT_MODULES", "IPT_MODULES_EXTRA"})
+
+
+def _ufw_assignments(text):
+    """(name, value) per assignment of a ufw file; None if unread or any line is not understood."""
+    if text is None:
+        return None
+    assignments = []
+    for line in text.split("\n"):
+        if UFW_BLANK_RE.fullmatch(line):
+            continue
+        match = UFW_ASSIGNMENT_RE.fullmatch(line)
+        if not match or match.group(1) not in UFW_FILE_NAMES:
+            return None
+        assignments.append((match.group(1), next(value for value in match.groups()[1:] if value is not None)))
+    return assignments
+
+
+def ufw_files_enabled(ufw_conf_text, default_ufw_text):
+    """Whether ufw-init loads rules with these two files; None when that cannot be told."""
+    conf = _ufw_assignments(ufw_conf_text)
+    defaults = _ufw_assignments(default_ufw_text)
+    if conf is None or defaults is None:
+        return None
+    # ufw-init exits with status 1 on either empty file and loads no rules: ufw is not
+    # started at boot.
+    if not ufw_conf_text or not default_ufw_text:
+        return False
+    # The only two spellings ufw-init accepts; ufw.conf is sourced last.
+    return dict(defaults + conf).get("ENABLED") in ("yes", "YES")
+
+
+# ufw reads ENABLED on its own, apart from the shell: the lines of /etc/default/ufw and then of
+# ufw.conf that start NAME=value or NAME="value" (a value in single quotes is not one), the
+# name and the value in lower case with double and single quotes stripped from both ends, the
+# last one winning. It reads the files as text with universal newlines: a lone CR ends a line
+# as well as LF and CRLF. It writes ENABLED=yes unless that says yes.
+UFW_OWN_LINE_RE = re.compile(r'\w+="?\w+"?')
+UFW_OWN_BREAK_RE = re.compile(r"\r\n|\r|\n")
+
+
+def ufw_reads_enabled(ufw_conf_text, default_ufw_text):
+    """Whether ufw itself reads ENABLED as yes in these two files (what "ufw status" goes by)."""
+    enabled = ""
+    for text in (default_ufw_text, ufw_conf_text):
+        for line in UFW_OWN_BREAK_RE.split(text or ""):
+            if UFW_OWN_LINE_RE.match(line):
+                name, value = line.strip().split("=")[:2]
+                if name.lower() == "enabled":
+                    enabled = value.lower().strip("\"'")
+    return enabled == "yes"
+
+
+def ufw_enable_rewrites(ufw_conf_text, default_ufw_text):
+    """Whether "ufw enable" writes ENABLED=yes: ufw does not read the line as yes."""
+    return not ufw_reads_enabled(ufw_conf_text, default_ufw_text)
+
+
+UFW_SET_LINE_RE = re.compile(r"ENABLED=")
+
+
+def ufw_enable_repairs_conf(ufw_conf_text):
+    """Whether the ENABLED=yes that "ufw enable" writes ends up as a line of its own in ufw.conf.
+
+    ufw rewrites a line that starts with ENABLED= (upper case) and, with none, appends the line
+    to the file as it is: if the last line has no line break the new one is glued to it, and
+    ufw.conf stays broken however many times ufw is enabled. An empty file has no last line.
+    """
+    text = ufw_conf_text or ""
+    if not text or text.endswith(("\n", "\r")):
+        return True
+    return any(UFW_SET_LINE_RE.match(line) for line in UFW_OWN_BREAK_RE.split(text))
+
+
 def parse_ufw_config_files(ufw_conf_text, default_ufw_text, *, include_routed=False):
-    active = False
+    # Whether it starts at boot (ufw_files_enabled) is one question and whether it is on now
+    # another: the second is ufw's own reading of the files, whatever the strict one says. An
+    # unreadable ufw.conf says nothing, so it is not on.
+    active = ufw_conf_text is not None and ufw_reads_enabled(ufw_conf_text, default_ufw_text)
     incoming = ""
     outgoing = ""
     routed = ""
-    for raw_line in (ufw_conf_text or "").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        if key.strip() == "ENABLED":
-            active = value.strip().strip('"').strip("'").lower() == "yes"
-    for raw_line in (default_ufw_text or "").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        key = key.strip()
-        mapped = UFW_FILE_POLICY_MAP.get(value.strip().strip('"').strip("'").upper(), "")
+    for key, value in _ufw_assignments(default_ufw_text) or ():
+        mapped = UFW_FILE_POLICY_MAP.get(value.upper(), "")
         if key == "DEFAULT_INPUT_POLICY" and mapped:
             incoming = mapped
         elif key == "DEFAULT_OUTPUT_POLICY" and mapped:
@@ -1184,14 +1264,33 @@ def _missing_polkit_agent_error(result):
     return any(marker in combined for marker in POLKIT_AGENT_MISSING_MARKERS)
 
 
-def _read_text_file(path):
+def _read_text_file(path, unreadable):
     try:
-        return Path(path).read_text(encoding="utf-8", errors="replace")
+        # Newlines untranslated: the shell keeps the CR of a CRLF file in the value.
+        with open(path, encoding="utf-8", errors="replace", newline="") as handle:
+            return handle.read()
     except OSError:
-        return ""
+        return unreadable
 
 
-def detect_backend(binaries=None, *, runner=run_argv, ufw_conf_path=UFW_CONF_PATH):
+def _ufw_file_reader(ufw_conf_path, ufw_default_path):
+    """A function giving (ufw.conf, /etc/default/ufw) as text, None when unreadable.
+
+    The files are read the first time it is called and never again: one query sees one version
+    of them, even if they change meanwhile.
+    """
+    cache = []
+
+    def read():
+        if not cache:
+            cache.append((_read_text_file(ufw_conf_path, None), _read_text_file(ufw_default_path, None)))
+        return cache[0]
+
+    return read
+
+
+def detect_backend(binaries=None, *, runner=run_argv, ufw_conf_path=UFW_CONF_PATH,
+                   ufw_default_path=UFW_DEFAULT_PATH, ufw_files=None):
     bins = detect_binaries() if binaries is None else binaries
     has_fwd = bool(bins.get("firewall_cmd"))
     has_ufw = bool(bins.get("ufw"))
@@ -1215,10 +1314,47 @@ def detect_backend(binaries=None, *, runner=run_argv, ufw_conf_path=UFW_CONF_PAT
         if ufw_unit.returncode == 0 and ufw_unit.stdout.strip() == "active":
             return "ufw"
 
-    conf = parse_ufw_config_files(_read_text_file(ufw_conf_path), "")
+    read_files = ufw_files or _ufw_file_reader(ufw_conf_path, ufw_default_path)
+    conf = parse_ufw_config_files(*read_files())
     if conf["active"]:
         return "ufw"
     return "firewalld"
+
+
+def read_boot_state(backend, binaries, runner, ufw_files):
+    """Whether the engine comes up at boot, as (state, conf_off, conf_fixable).
+
+    State is enabled, disabled, masked, masked_runtime (firewalld only), conf_disabled or
+    unknown. Activating does not enable the unit, so this says what a restart will do.
+    ufw.service loads no rules unless ufw's files leave ENABLED=yes: conf_off reports that whatever the unit says, and an enabled
+    unit then reads as conf_disabled. conf_fixable says that activating rewrites the line.
+    Read-only and unprivileged: nothing is ever enabled from here.
+    """
+    enabled, fixable = None, False
+    if backend == "ufw":
+        conf_text, default_text = ufw_files()
+        enabled = ufw_files_enabled(conf_text, default_text)
+        # An empty /etc/default/ufw stops ufw-init whatever ufw.conf says: writing the line fixes nothing.
+        # Nor does it when the line is glued to a last line of ufw.conf that has no line break.
+        fixable = (enabled is False and bool(default_text) and ufw_enable_rewrites(conf_text, default_text)
+                   and ufw_enable_repairs_conf(conf_text))
+    conf_off = enabled is False
+    if not binaries.get("systemctl"):
+        return "unknown", conf_off, fixable
+    state = runner([binaries["systemctl"], "is-enabled", backend + ".service"], timeout=3).stdout.strip()
+    if state == "enabled" and backend == "ufw":
+        if enabled is None:
+            return "unknown", conf_off, fixable
+        return ("conf_disabled" if conf_off else state), conf_off, fixable
+    if state in {"enabled", "masked"}:
+        return state, conf_off, fixable
+    # A mask in /run is lifted by the next boot, but until then systemd refuses to start the unit.
+    # ufw is activated without going through its unit, so for it the answer stays unknown.
+    if state == "masked-runtime" and backend == "firewalld":
+        return "masked_runtime", conf_off, fixable
+    # "enabled-runtime" and "linked" units are not started by the next boot.
+    disabled = state in {"disabled", "enabled-runtime", "linked", "linked-runtime"}
+    return ("disabled" if disabled else "unknown"), conf_off, fixable
 
 
 def public_common_services():
@@ -1234,6 +1370,9 @@ def _base_payload(backend, binaries, exists=available):
         "backend": backend,
         "available": backend in BACKENDS,
         "active": False,
+        "bootState": "",
+        "bootConfOff": False,
+        "bootConfFixable": False,
         "zone": "",
         "zones": [],
         "ruleZones": [],
@@ -1658,10 +1797,17 @@ def read_status(
     if firewalld_zone:
         validate_zone(firewalld_zone)
     bins = detect_binaries(exists) if binaries is None else binaries
-    backend = detect_backend(bins, runner=runner, ufw_conf_path=ufw_conf_path)
+    ufw_files = _ufw_file_reader(ufw_conf_path, ufw_default_path)
+    backend = detect_backend(bins, runner=runner, ufw_files=ufw_files)
     payload = _base_payload(backend, bins, exists=exists)
     if backend == "none":
         return payload
+    payload["bootState"], payload["bootConfOff"], payload["bootConfFixable"] = read_boot_state(
+        backend, bins, runner, ufw_files)
+    if backend == "firewalld" and payload["bootState"] in {"masked", "masked_runtime"}:
+        # systemd refuses to start a masked unit, also one masked only until the next boot:
+        # activating cannot work until it is unmasked.
+        payload["canSetEnabled"] = False
 
     if backend == "firewalld":
         if firewalld_cli:
@@ -1676,8 +1822,11 @@ def read_status(
 
     # backend == "ufw"
     ufw = bins["ufw"]
-    ufw_conf_text = _read_text_file(ufw_conf_path)
-    conf = parse_ufw_config_files(ufw_conf_text, _read_text_file(ufw_default_path), include_routed=True)
+    # None when unreadable: an empty file is read.
+    ufw_conf_text, ufw_default_text = ufw_files()
+    # Unreadable, or beyond what is read of them: the files do not say whether ufw is on.
+    conf_unknown = ufw_files_enabled(ufw_conf_text, ufw_default_text) is None
+    conf = parse_ufw_config_files(ufw_conf_text, ufw_default_text, include_routed=True)
     _set_ufw_rules(payload, conf)
     if privileged:
         if not bins.get("pkexec"):
@@ -1701,12 +1850,14 @@ def read_status(
         payload["rulesLoaded"] = True
         return payload
 
-    # The readable configuration still supplies default policies.
-    if not ufw_conf_text and bins.get("systemctl"):
+    # The readable configuration still supplies default policies. The unit is asked only when
+    # ufw.conf cannot be read at all: ufw.service stays active (RemainAfterExit) with ENABLED=no,
+    # so its answer must never replace ufw's own reading of a file that is there.
+    if ufw_conf_text is None and bins.get("systemctl"):
         unit = runner([bins["systemctl"], "is-active", "ufw.service"], timeout=5)
         if unit.returncode == 0 and unit.stdout.strip() == "active":
             payload["active"] = True
-    if payload["active"] or not ufw_conf_text:
+    if payload["active"] or conf_unknown:
         payload["needsAuth"] = True
         payload["rulesLoaded"] = False
     else:
@@ -2020,7 +2171,7 @@ def perform_action(
     """Run one change. `backend` is the one the caller already detected and validated the change for."""
     bins = detect_binaries(exists) if binaries is None else binaries
     if backend is None:
-        backend = detect_backend(bins, runner=runner, ufw_conf_path=ufw_conf_path)
+        backend = detect_backend(bins, runner=runner, ufw_conf_path=ufw_conf_path, ufw_default_path=ufw_default_path)
     if backend == "none":
         payload = _base_payload("none", bins, exists=exists)
         payload["ok"] = False
