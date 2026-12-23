@@ -142,11 +142,13 @@ El resultado es JSON con `ok`, `messageKey`, `command` (la vista previa),
 `setsebool` con el valor contrario y el mismo `-P`, siempre como acción nueva con su
 propia confirmación; sin `-P` el cambio ya se pierde al reiniciar), `warningKey` (solo en
 `preview-boolean` y `preview-apply-alert-fix`, y solo si el booleano es delicado, véase arriba)
-y `canRevert`. `canRevert` aparece únicamente como `false` en `set-boolean` y `apply-alert-fix`
-(que pasa por `set-boolean`) cuando la reversión no se puede ofrecer (la
+y `canRevert`. `canRevert` aparece únicamente como `false` en `set-boolean` (y en `apply-alert-fix`,
+que pasa por él) cuando la reversión no se puede ofrecer (la
 vuelta al valor anterior guardada con `-P` sería rechazada por `selinux.boolean_session_only`, o
-`secure_mode_policyload` bloquea los booleanos hasta reiniciar); entonces la página descarta
-`previousValue` y no muestra «Revertir». En los demás cambios «Revertir» se ofrece con `previousValue`.
+`secure_mode_policyload` bloquea los booleanos hasta reiniciar). Solo la página de booleanos lo lee:
+entonces descarta `previousValue` y no muestra «Revertir». La página de avisos no lee `canRevert`:
+omite «Revertir» porque `preview-apply-alert-fix` ya devuelve `revert: null` según
+`can_revert_boolean`. En los demás cambios «Revertir» se ofrece con `previousValue`.
 
 Tres detalles de ejecución:
 
@@ -841,7 +843,7 @@ de la interfaz se describe en «Página de avisos (PR 6c)».
 | --- | --- | --- |
 | `alerts` | `sealert -l '*'` como el usuario (y `getsebool -a` si hay avisos); clasifica cada sugerencia | No |
 | `preview-apply-alert-fix <true\|false> <sugerencia>` | Comandos exactos de una sugerencia `safe`; si es un booleano delicado añade `warningKey` | No |
-| `apply-alert-fix <true\|false> <sugerencia>` | Aplica esa sugerencia; en un booleano puede devolver `canRevert: false` | Sí |
+| `apply-alert-fix <true\|false> <sugerencia>` | Aplica esa sugerencia; en un booleano puede devolver `canRevert: false` (la página de avisos lo ignora: usa el `revert` de la vista previa) | Sí |
 | `preview-set-enforcing` | Comando para volver a `enforcing` | No |
 | `set-enforcing` | `pkexec setenforce 1`, solo desde `permissive` | Sí |
 
