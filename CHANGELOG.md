@@ -238,6 +238,46 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   corrían a la vez; la lectura podía fallar y el servicio quedaba en «nmcli o NetworkManager
   no disponible». Ahora sustituye cada archivo de una vez y la prueba espera a que termine
   el borrado. No cambia el panel.
+- **La terminal de instalación distingue «cancelado» de «interrumpido» al cerrar la ventana,
+  aunque la señal de cierre llegue tarde o a la vez que el fin de `sudo` (#310).** Al cerrar la
+  ventana la señal de cierre competía con el fin de `sudo`, y la prueba
+  `test_terminal_prompt_closed_window_says_whether_anything_ran` fallaba de forma intermitente.
+  Ahora: (1) si `sudo` termina con error antes de que llegue la señal, el programa
+  comprueba también si la terminal ya se ha colgado y, en ese caso, cuenta el cierre como la señal
+  que fue (`window_gone` y `stopped`); (2) una parada que llega mientras se lanza `sudo` (dentro
+  de `Popen`) se anota y se cuenta cuando el proceso ya existe, y si además `Popen` falla se
+  cuenta como la parada que fue (125 si no se había ejecutado nada, 130 si ya se había ejecutado
+  algún comando) y no como «no se pudo ejecutar»; (3) las señales se anotan desde que se
+  instalan los manejadores, en cuanto el programa define las constantes de señal tras
+  `import signal` y antes de los demás imports (bloqueadas mientras se instalan, así que una que
+  llegue en medio se anota al terminar), y no desde un punto posterior; solo el arranque del
+  propio Python y esas primeras líneas quedan fuera; el programa sigue lanzando
+  `KeyboardInterrupt` solo hasta la respuesta, ahora dentro de una protección de `main`, y desde
+  la respuesta solo anota; (4) se ignoran las señales del final, ahora dentro de un `finally`,
+  también para el temporizador de espera, por si una señal cortó la lectura antes de pararlo;
+  (5) la comprobación previa a cada orden, también a la primera (tras un `sudo -v` que termina bien
+  con la ventana ya cerrada), mira si la terminal ya se ha colgado y, en ese caso, la anota como
+  `SIGHUP` y no lanza la orden aunque la señal aún no haya llegado (nada se ejecutó: cancelado);
+  (6) si la ventana se cierra antes de que el programa compruebe su terminal, esta ya no se
+  reconoce como tal (`isatty()` da falso): si hay una señal anotada o la terminal está colgada,
+  el resultado es cancelado (125), no «llamada rechazada» (2), y el panel no lo muestra como un
+  error.
+
+  Una señal que llega entre esa comprobación y el arranque de `sudo` no impide que esa orden
+  empiece (queda dicho en el código), pero en ningún caso cambia el resultado de lo que ya
+  terminó bien.
+
+  Pruebas: una lanza cada una de las señales (`SIGINT`, `SIGHUP`, `SIGTERM`) en cada
+  línea de ejecución del programa desde la primera tras restaurar la máscara de señales (también
+  las del nivel de módulo anteriores a `if __name__`), en seis escenarios (6×3 casos de señal en
+  cada línea), y comprueba que el código es siempre uno de los esperados; otras cierran la
+  ventana de una terminal real con la señal libre, retenida (nunca llega), perdida (dirigida a
+  otro hilo) y en inundación de cuelgues (sin pausa durante la salida; la prueba exige que algún
+  cuelgue se enviara al programa estando vivo, no ya zombi, y el emisor queda fuera del grupo de
+  la ventana), y con una cadena de dos órdenes de las que la primera termina bien; otras
+  comprueban qué es una terminal colgada, que un cierre confirmado solo por la terminal cuenta
+  como respuesta y que el manejador de la ventana no espera ningún cerrojo.
+
 - **Actualizar funciona con la instalación rápida (#245).** Con un clon `--depth 1` por
   delante del último release, el canal estable decía que el historial se había desviado.
   Ahora consulta también la historia completa de `main` en el repositorio temporal y avisa
