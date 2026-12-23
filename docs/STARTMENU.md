@@ -166,11 +166,12 @@ swayshell, las aplicaciones fijadas y recientes (solo con el diseño Eleven o co
 diseño Crystal, y sin barra de tareas) y el archivo `windows-vm.json`, que indica si
 hay una máquina de Windows (instalada, a medio instalar o quitada conservando sus
 datos). No escanea las aplicaciones instaladas: eso ocurre, como mucho una vez por
-apertura, al salir de la guía o al buscar. Las comprobaciones de hibernación y mantenimiento se hacen al pasar a
-otra sección, al buscar, al elegir **Ver tus archivos** o al elegir la fila de
-Windows. Esas dos filas preguntan primero y abren con la respuesta; si falta lo
-que necesitan, quedan atenuadas con el motivo. Si empiezas a buscar o eliges otro
-paso antes de que llegue la respuesta, no se abren: vuelve a elegir la fila.
+apertura, al salir de la guía o al buscar. Las comprobaciones de hibernación y
+mantenimiento se hacen al pasar a otra sección, al buscar, al elegir **Ver tus
+archivos** o al elegir la fila de Windows. Esas dos filas preguntan primero y abren
+con la respuesta; si falta lo que necesitan, quedan atenuadas con el motivo. Si
+empiezas a buscar o eliges otro paso antes de que llegue la respuesta, no se abren:
+vuelve a elegir la fila.
 
 En cada inicio de sesión, `swayshellctl first-steps` espera al shell y abre
 Inicio en esta página. **No mostrar al iniciar sesión** lo desactiva; la elección
