@@ -435,6 +435,7 @@ class StopFailureTests(unittest.TestCase):
                 (fw.CommandResult(5), None),
                 (fw.CommandResult(1), "exit status 1"),
                 (fw.CommandResult(-1, "", "timeout", timed_out=True), "timed out"),
+                (fw.CommandResult(-1, "", "Hangup"), "exit status -1"),
                 (fw.CommandResult(-1, interrupted=True), "interrupted"),
                 (fw.CommandResult(-2, "", "missing", os_error=True), "could not run")):
             def runner(argv, timeout=15):

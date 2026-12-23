@@ -291,6 +291,9 @@ class FirewalldClient:
                 raise FirewalldDBusError("timeout" if writing else "failed")
             if getattr(result, "timed_out", False):
                 raise FirewalldDBusError("timeout")
+            if self.runner is None and writing and result.returncode < 0:
+                # subprocess.run sets no interrupted flag: a gdbus write killed by a signal is as unknown as a time-out.
+                raise FirewalldDBusError("timeout")
             if result.returncode:
                 raise _error(result.stderr, writing=writing)
             return parse_reply(result.stdout)

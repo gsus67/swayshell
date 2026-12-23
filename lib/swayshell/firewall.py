@@ -552,7 +552,7 @@ def _run_privileged(runner, argv, binaries, *, no_new_privs, timeout=WRITE_TIMEO
             privileged_unit.report_stop_failure(stop[-1], "could not run")
         elif stopped.interrupted:
             privileged_unit.report_stop_failure(stop[-1], "interrupted")
-        elif stopped.returncode == -1:
+        elif stopped.timed_out:
             privileged_unit.report_stop_failure(stop[-1], "timed out")
         elif stopped.returncode not in privileged_unit.STOP_DONE:
             privileged_unit.report_stop_failure(stop[-1], "exit status " + str(stopped.returncode))
