@@ -85,7 +85,7 @@ PERMANENT = {
                         + READ_FIREWALLD_PRIVILEGED + PERMANENT_READ),
 }
 
-TIMED_OUT = fw.CommandResult(-1, "", "timeout")
+TIMED_OUT = fw.CommandResult(-1, "", "timeout", timed_out=True)
 AUTH = fw.CommandResult(1, "", "Authorization failed")
 
 

@@ -1585,6 +1585,8 @@ ShellRoot {
         check("no_retry_unchanged", !svcB.canRetryInTerminal && !shown(viewB, "selinuxBooleansRetryTerminal"));
         check("no_retry_other_error", !svcC.canRetryInTerminal && !shown(viewC, "selinuxBooleansRetryTerminal"));
         check("no_retry_unknown", !shown(viewD, "selinuxBooleansRetryTerminal"));
+        svcD.completeApply(0, 0, JSON.stringify({ok: false, messageKey: "selinux.apply_failed"}));
+        svcD.applyBooleansOutput(0, 0, listOutput(small));
         // A change the bridge marks with canRevert:false (the way back would be refused or would always
         // fail) is reported as done, but the page keeps no way back and offers no "Revert" button. Each
         // answer has a service of its own: a started helper never answers, so one service runs one change.
@@ -1603,8 +1605,6 @@ ShellRoot {
         check("revert_applying", svcH.applying && svcH.lastRequest.name === "zzz_other");
         svcH.completeApply(0, 0, appliedOutput("off"));
         check("revert_without_flag", svcH.applied.previousValue === "off" && shown(viewH, "selinuxBooleansRevert"));
-        svcD.completeApply(0, 0, JSON.stringify({ok: false, messageKey: "selinux.apply_failed"}));
-        svcD.applyBooleansOutput(0, 0, listOutput(small));
         const retry = named(viewD, "selinuxBooleansRetryTerminal");
         check("retry_offered", svcD.canRetryInTerminal && retry.visible && retry.interactive
             && shown(viewD, "selinuxBooleansResult") && retry.label === I18n.t("selinux.retry_terminal"));

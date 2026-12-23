@@ -96,7 +96,7 @@ class FirewallTimeoutTests(UnitAssertions):
                              ("add-port", ["80", "tcp", "public", "--permanent"]),
                              ("set-interface", ["eth0", "public", "--permanent"])):
             with self.subTest(action=action):
-                state, calls = self.run_action(action, args, fw.CommandResult(-1, "", "timeout"))
+                state, calls = self.run_action(action, args, fw.CommandResult(-1, "", "timeout", timed_out=True))
                 write = next(call for call in calls if call[0] == SYSTEMD_RUN)
                 self.assert_bounded_unit(write, 60)
                 self.assert_stopped(calls, write)
@@ -119,7 +119,7 @@ class FirewallTimeoutTests(UnitAssertions):
             calls.append(list(argv))
             if argv[:3] == [SYSTEMCTL, "--user", "stop"]:
                 return fw.CommandResult(0)
-            return fw.CommandResult(-1, "", "timeout")
+            return fw.CommandResult(-1, "", "timeout", timed_out=True)
 
         status = fw.read_status(privileged=True, binaries={**BINS, "firewall_cmd": "", "ufw": "/usr/bin/ufw"},
                                 runner=runner)
@@ -137,7 +137,7 @@ class FirewallTimeoutTests(UnitAssertions):
     def test_a_timed_out_permanent_rule_that_the_reread_confirms_is_reported_as_done(self):
         # The documented exception: both copies show the change, so nothing uncertain is left.
         listed = "public\n  target: default\n  interfaces: \n  services: \n  ports: 80/tcp\n"
-        timeout = fw.CommandResult(-1, "", "timeout")
+        timeout = fw.CommandResult(-1, "", "timeout", timed_out=True)
         for action, args, copy, key in (
                 ("add-port", ["80", "tcp", "public", "--permanent"], listed, "firewall.rule_added"),
                 ("remove-port", ["80/tcp", "public", "--permanent"], self.EMPTY, "firewall.rule_removed")):
@@ -434,11 +434,12 @@ class StopFailureTests(unittest.TestCase):
                 (fw.CommandResult(0), None),
                 (fw.CommandResult(5), None),
                 (fw.CommandResult(1), "exit status 1"),
-                (fw.CommandResult(-1, "", "timeout"), "timed out"),
+                (fw.CommandResult(-1, "", "timeout", timed_out=True), "timed out"),
                 (fw.CommandResult(-1, interrupted=True), "interrupted"),
                 (fw.CommandResult(-2, "", "missing", os_error=True), "could not run")):
             def runner(argv, timeout=15):
-                return fw.CommandResult(-1, "", "timeout") if argv[0] == SYSTEMD_RUN else stopped
+                return (fw.CommandResult(-1, "", "timeout", timed_out=True) if argv[0] == SYSTEMD_RUN
+                        else stopped)
 
             with self.subTest(reason=reason):
                 lines = self.traced(lambda: fw._run_privileged(

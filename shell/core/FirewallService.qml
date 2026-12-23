@@ -54,6 +54,8 @@ Scope {
     property bool busy: false
     property string messageKey: ""
     property bool messageIsError: false
+    // A second cause (a catalog key) and what the failed command said; both show under the message.
+    property string causeKey: ""
     property string detail: ""
 
     property var pendingRequest: []
@@ -157,6 +159,7 @@ Scope {
             uncertainKey = "";
         messageKey = uncertainKey;
         messageIsError = uncertainKey !== "";
+        causeKey = "";
         detail = "";
         timedOut = false;
         rereadPending = false;
@@ -216,6 +219,8 @@ Scope {
 
     // The argv builders below are shared by the real actions and by the preview,
     // so what the confirmation shows is built from the same arguments that run.
+    // The terminal helper (firewall_cli.py, TERMINAL_ACTIONS) accepts only these actions and
+    // argument counts; tests/unit/test_firewall.py compares both, so change them together.
     function scopeArgs(permanent: bool): var {
         return backend === "firewalld" ? [permanent ? "--permanent" : "--runtime"] : [];
     }
@@ -288,8 +293,11 @@ Scope {
             return false;
         const args = portArgs(portValue, protocol, permanent);
         if (!args) {
+            // A local validation: the cause and detail of an earlier failure must not show under this message.
             messageKey = "firewall.port_invalid";
             messageIsError = true;
+            causeKey = "";
+            detail = "";
             return false;
         }
         return run(args, true);
@@ -429,6 +437,9 @@ Scope {
         resetActivity(errorKey);
         messageKey = errorKey;
         messageIsError = true;
+        // applyResponse sets the cause and detail the helper gave right after this call.
+        causeKey = "";
+        detail = "";
     }
 
     function applyResponse(data: var): void {
@@ -496,6 +507,7 @@ Scope {
         messageIsError = data.ok === false;
         if (messageIsError)
             failRequest(messageKey || "firewall.action_failed");
+        causeKey = typeof data.causeKey === "string" ? data.causeKey : "";
         detail = typeof data.detail === "string" ? data.detail : "";
         if (messageKey === "firewall.polkit_agent_missing")
             authRetry = pendingRequest;

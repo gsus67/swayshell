@@ -19,6 +19,7 @@ QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell import firewall as fw
+from swayshell.i18n import t, using_language
 from tests.unit.probe_process import run_in_group
 from tests.unit.ufw_guard import forbid_host_ufw_reads
 
@@ -259,6 +260,369 @@ class FirewallBridgeTests(unittest.TestCase):
             self.assertFalse(keys - data.keys(), (language, keys - data.keys()))
 
 
+class FirewallTerminalCliTests(unittest.TestCase):
+    """The terminal helper validates what it is given and shows why a change failed (#295)."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("firewall_terminal_cli", ROOT / "shell/core/firewall_cli.py")
+        cls.cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.cli)
+
+    def run_terminal(self, arguments, result=None, *, tty=True, euid=1000, backend="none"):
+        """Return (exit code, printed lines, the mocked `main`)."""
+        printed = []
+        result = {"ok": True, "messageKey": "firewall.rule_added"} if result is None else result
+        with patch.object(self.cli.os, "geteuid", return_value=euid), \
+                patch.object(self.cli.sys, "stdin", Mock(isatty=lambda: tty)), \
+                patch.object(self.cli, "detect_binaries", return_value={"systemd_run": "/usr/bin/systemd-run"}), \
+                patch.object(self.cli, "detect_backend", return_value=backend) as self.detect, \
+                patch.object(self.cli, "main", return_value=result) as main, \
+                patch("builtins.print", side_effect=lambda *values: printed.append(" ".join(map(str, values)))):
+            code = self.cli.terminal_main(arguments)
+        return code, printed, main
+
+    def test_every_change_the_window_sends_is_accepted(self):
+        for action in (
+            ["status-auth"], ["set-enabled", "on"], ["set-zone", "home"], ["save-permanent"],
+            ["set-interface", "eth0", "home", "--permanent"], ["set-interface", "eth0", "home"],
+            ["set-policy", "incoming", "deny"],
+            ["add-port", "80", "tcp"], ["add-port", "80", "tcp", "home", "--runtime"],
+            ["remove-port", "80/tcp", "home", "--permanent"], ["add-service", "ssh", "home", "--runtime"],
+            ["remove-service", "ssh", "home"], ["remove-rule", "allow", "in", "22/tcp"],
+        ):
+            with self.subTest(action=action):
+                code, printed, main = self.run_terminal(
+                    ["en", *action], {"ok": True, "messageKey": "firewall.rule_added", "rulesLoaded": True})
+                self.assertEqual(code, 0)
+                if action == ["status-auth"]:
+                    main.assert_called_once_with(action, binaries={"systemd_run": ""})
+                else:
+                    main.assert_called_once_with(action, binaries={"systemd_run": ""}, backend="none")
+                with using_language("en"):
+                    self.assertEqual(printed, [t("firewall.rule_added")])
+
+    def test_bad_arguments_are_rejected_before_anything_runs(self):
+        for action in (
+            ["unknown"], ["status"], ["connections"], ["logs"], ["preview", "ufw", "", "set-enabled", "on"],
+            ["status-auth", "extra"], ["set-enabled"], ["set-enabled", "off"], ["set-zone"],
+            ["set-zone", "home", "extra"], ["save-permanent", "extra"], ["set-interface", "eth0"],
+            ["set-interface", "eth0", "home", "extra"], ["set-policy", "incoming"],
+            ["add-port", "80"], ["add-port", "80", "tcp", "home", "extra"],
+            ["add-port", "80", "tcp", "home", "--permanent", "--permanent"], ["remove-port"],
+            ["remove-port", "80/tcp", "home", "extra"], ["add-service"], ["remove-service", "ssh", "home", "extra"],
+            ["remove-rule", "allow", "in"], ["set-zone", "--permanent"],
+            # The window always sends the zone of the rule it removes.
+            ["remove-port", "80/tcp"], ["remove-service", "ssh"], ["remove-port", "80/tcp", "--permanent"],
+            ["remove-service", "ssh", "--runtime"],
+            # An option is only accepted as the last argument of an action that has a scope.
+            ["add-port", "80", "--permanent", "tcp"], ["add-service", "--runtime", "ssh"],
+            ["remove-port", "80/tcp", "--permanent", "home"], ["set-interface", "eth0", "--permanent", "home"],
+            ["set-zone", "home", "--permanent"], ["set-zone", "home", "--runtime"],
+            ["set-enabled", "on", "--permanent"], ["save-permanent", "--permanent"],
+            ["set-policy", "incoming", "deny", "--runtime"], ["remove-rule", "allow", "in", "22/tcp", "--permanent"],
+        ):
+            with self.subTest(action=action):
+                code, printed, main = self.run_terminal(["en", *action])
+                self.assertEqual(code, 2)
+                main.assert_not_called()
+                self.assertEqual(printed, ["The requested action is not valid."])
+
+    def test_each_backend_accepts_only_what_the_window_sends_to_it(self):
+        firewalld = (
+            ["set-enabled", "on"], ["set-zone", "home"], ["set-interface", "eth0", "home", "--permanent"],
+            ["add-port", "80", "tcp", "--permanent"], ["add-port", "80", "tcp", "home", "--runtime"],
+            ["add-service", "ssh", "home", "--permanent"], ["remove-port", "80/tcp", "home", "--permanent"],
+            ["remove-service", "ssh", "home", "--runtime"], ["save-permanent"],
+            # The zone is left out when there is none, but the scope flag is always there.
+            ["add-service", "ssh", "--runtime"],
+        )
+        # Without the final scope flag the window never sends these to firewalld.
+        unscoped = (
+            ["add-port", "80", "tcp"], ["add-port", "80", "tcp", "home"], ["add-service", "ssh"],
+            ["add-service", "ssh", "home"], ["remove-port", "80/tcp", "home"], ["remove-service", "ssh", "home"],
+            ["set-interface", "eth0", "home"],
+        )
+        ufw = (
+            ["set-enabled", "on"], ["set-policy", "incoming", "deny"], ["add-port", "80", "tcp"],
+            ["add-service", "ssh"], ["remove-rule", "allow", "in", "22/tcp"],
+        )
+        every = [list(action) for action in (*firewalld, *ufw, *unscoped)]
+        for backend, accepted in (("firewalld", firewalld), ("ufw", ufw)):
+            for action in every:
+                with self.subTest(backend=backend, action=action):
+                    code, printed, main = self.run_terminal(["en", *action], backend=backend)
+                    if action in accepted:
+                        self.assertEqual(code, 0)
+                        # The backend that validated the change is handed on: it is not detected again.
+                        main.assert_called_once_with(action, binaries={"systemd_run": ""}, backend=backend)
+                        self.detect.assert_called_once()
+                    else:
+                        self.assertEqual(code, 2)
+                        main.assert_not_called()
+                        self.assertEqual(printed, ["The requested action is not valid."])
+
+    def test_the_backend_is_not_asked_for_the_reading_and_none_leaves_the_message_to_the_backend(self):
+        code, _printed, main = self.run_terminal(
+            ["en", "status-auth"], {"ok": True, "messageKey": "", "rulesLoaded": True}, backend="ufw")
+        self.assertEqual(code, 0)
+        main.assert_called_once()
+        self.detect.assert_not_called()
+        code, _printed, main = self.run_terminal(["en", "add-port", "80", "tcp", "home", "--permanent"], backend="none")
+        self.assertEqual(code, 0)
+        main.assert_called_once()
+
+    def test_the_detected_backend_reaches_the_change_and_never_the_reading(self):
+        with patch.object(self.cli.os, "geteuid", return_value=1000), \
+                patch.object(self.cli, "perform_action", return_value={"ok": True}) as perform, \
+                patch.object(self.cli, "read_status", return_value={"ok": True}) as read:
+            self.cli._main(["add-port", "80", "tcp"], binaries={}, backend="ufw")
+            perform.assert_called_once_with("add-port", ["80", "tcp"], backend="ufw", binaries={})
+            self.cli._main(["status-auth"], binaries={}, backend="ufw")
+            read.assert_called_once_with(privileged=True, binaries={})
+
+    def test_a_change_given_its_backend_does_not_detect_it_again(self):
+        with patch.object(fw, "detect_backend", side_effect=AssertionError("detected twice")):
+            result = fw.perform_action("add-port", ["80", "tcp"], binaries={}, backend="none")
+        self.assertEqual(result["messageKey"], "firewall.backend_unsupported")
+
+    def test_a_backend_that_was_not_detected_never_takes_the_ufw_path(self):
+        with patch.object(fw, "run_argv", side_effect=AssertionError("ran a command")):
+            result = fw.perform_action("add-port", ["80", "tcp"], binaries={}, backend="bogus")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["messageKey"], "firewall.action_invalid")
+
+    def test_unknown_language_is_rejected(self):
+        code, printed, main = self.run_terminal(["fr", "set-zone", "home"])
+        self.assertEqual(code, 2)
+        main.assert_not_called()
+        # An unknown language prints the message in the default language, never a raw key.
+        with using_language("fr"):
+            expected = t("firewall.action_invalid")
+        self.assertNotEqual(expected, "firewall.action_invalid")
+        self.assertEqual(printed, [expected])
+
+    def test_terminal_actions_match_the_argument_builders_of_the_window(self):
+        qml = (ROOT / "shell/core/FirewallService.qml").read_text(encoding="utf-8")
+        literals = re.findall(r'\["([a-z]+(?:-[a-z]+)+)"((?:, [^\]]*)?)\]', qml)
+        remove = re.findall(r'\["remove-" \+ rule\.kind((?:, [^\]]*)?)\]', qml)
+        self.assertEqual(len(remove), 1)
+        self.assertIn('["service", "port"].includes(rule.kind)', qml)
+        literals += [("remove-" + kind, remove[0]) for kind in ("service", "port")]
+        self.assertEqual({name for name, _rest in literals}, set(self.cli.TERMINAL_ACTIONS))
+        for name, rest in literals:
+            with self.subTest(action=name):
+                items = [item.strip() for item in rest.split(",") if item.strip()]
+                fixed = [item for item in items if not item.startswith("...")]
+                zone = sum(item.startswith("...zoneArgs") for item in items)
+                fewest, most = self.cli.TERMINAL_ACTIONS[name]
+                # The counts are exactly what the window sends, no looser.
+                self.assertEqual((fewest, most), (len(fixed), len(fixed) + zone))
+                # The scope flag is accepted exactly where the window ends the arguments with it.
+                scoped = any(item.startswith("...scopeArgs") for item in items)
+                self.assertEqual(name in self.cli.SCOPED_ACTIONS, scoped)
+        self.assertEqual(
+            {name for name, rest in literals if "...scopeArgs" in rest}, set(self.cli.SCOPED_ACTIONS),
+        )
+
+    def test_needs_a_language_an_action_a_terminal_and_a_normal_user(self):
+        for arguments, options in (
+            ([], {}), (["en"], {}), (["en", "save-permanent"], {"tty": False}),
+            (["en", "save-permanent"], {"euid": 0}),
+        ):
+            with self.subTest(arguments=arguments, options=options):
+                code, printed, main = self.run_terminal(arguments, **options)
+                self.assertEqual((code, printed), (2, []))
+                main.assert_not_called()
+
+    def test_a_failed_change_shows_the_message_and_what_the_command_said(self):
+        result = {"ok": False, "messageKey": "firewall.action_failed", "detail": "ERROR: Bad port"}
+        code, printed, _main = self.run_terminal(["en", "add-port", "80", "tcp"], result)
+        self.assertEqual(code, 1)
+        self.assertEqual(printed, ["Could not complete the firewall operation.", "ERROR: Bad port"])
+
+    def test_a_cause_inside_the_detail_is_translated_and_not_repeated(self):
+        cases = (
+            ("firewall.interface_partial", "firewall.auth_failed: Not authorized",
+             ["firewall.interface_partial", "firewall.auth_failed"], ["Not authorized"]),
+            ("firewall.polkit_agent_missing", "firewall.polkit_agent_missing: No session",
+             ["firewall.polkit_agent_missing"], ["No session"]),
+            ("firewall.auth_cancelled", "firewall.auth_cancelled", ["firewall.auth_cancelled"], []),
+            ("firewall.rule_partial", "firewall.timeout", ["firewall.rule_partial", "firewall.timeout"], []),
+        )
+        for key, detail, keys, plain in cases:
+            with self.subTest(detail=detail):
+                code, printed, _main = self.run_terminal(
+                    ["es", "set-interface", "eth0", "home", "--permanent"],
+                    {"ok": False, "messageKey": key, "detail": detail})
+                with using_language("es"):
+                    expected = [t(item) for item in keys] + plain
+                self.assertEqual((code, printed), (1, expected))
+
+    def test_the_window_gets_the_cause_apart_and_no_fixed_english_text(self):
+        dbus = next(iter(self.cli.ERROR_MESSAGES.values()))
+        cases = (
+            # (messageKey, detail the backend built, causeKey and detail the window must get)
+            ("firewall.interface_partial", "firewall.auth_failed: Not authorized",
+             "firewall.auth_failed", "Not authorized"),
+            ("firewall.rule_partial", "firewall.timeout", "firewall.timeout", ""),
+            ("firewall.auth_cancelled", "firewall.auth_cancelled", "", ""),
+            ("firewall.runtime_denied", dbus, "", ""),
+            ("firewall.runtime_uncertain", dbus + "; ERROR: Bad port", "", "ERROR: Bad port"),
+            ("firewall.action_failed", "firewall.no_such_key: boom", "", "firewall.no_such_key: boom"),
+            ("firewall.action_failed", "ERROR: Bad port", "", "ERROR: Bad port"),
+        )
+        for key, detail, cause, said in cases:
+            with self.subTest(detail=detail):
+                result = self.cli.window_result({"ok": False, "messageKey": key, "detail": detail})
+                self.assertEqual((result["causeKey"], result["detail"]), (cause, said))
+                self.assertEqual(result["messageKey"], key)
+                # The terminal prints the same two parts.
+                _code, printed, _main = self.run_terminal(
+                    ["en", "set-zone", "home"], {"ok": False, "messageKey": key, "detail": detail})
+                with using_language("en"):
+                    self.assertEqual(printed[1:], ([t(cause)] if cause else []) + ([said] if said else []))
+
+    def test_the_window_result_leaves_successes_and_results_without_detail_alone(self):
+        for result in ({"ok": True, "messageKey": "firewall.rule_added", "detail": "x"},
+                       {"ok": False, "messageKey": "firewall.action_failed"}):
+            with self.subTest(result=result):
+                self.assertEqual(self.cli.window_result(result), result)
+
+    def test_a_detail_that_only_looks_like_a_key_is_what_the_command_said(self):
+        for detail in ("firewall.no_such_key: boom", "firewall.: boom", "firewall.no such key: boom", "firewall.no_such_key"):
+            with self.subTest(detail=detail):
+                code, printed, _main = self.run_terminal(
+                    ["en", "set-zone", "home"],
+                    {"ok": False, "messageKey": "firewall.action_failed", "detail": detail})
+                with using_language("en"):
+                    self.assertEqual((code, printed), (1, [t("firewall.action_failed"), detail]))
+
+    def test_rules_that_could_not_be_read_are_not_a_silent_success(self):
+        for extra, key in (
+            ({"backend": "ufw"}, "firewall.rules_unavailable"),
+            ({"backend": "none"}, "firewall.backend_unsupported"),
+        ):
+            with self.subTest(extra=extra):
+                code, printed, _main = self.run_terminal(
+                    ["en", "status-auth"], {"ok": True, "messageKey": "", "rulesLoaded": False, **extra})
+                with using_language("en"):
+                    self.assertEqual((code, printed), (1, [t(key)]))
+
+    def test_failed_commands_report_what_they_said_on_one_line(self):
+        bins = {"ufw": "/usr/sbin/ufw", "pkexec": "/usr/bin/pkexec"}
+
+        def runner(argv, *, timeout):
+            if "/usr/bin/pkexec" in argv:
+                return fw.CommandResult(1, "", "ERROR: first line\nsecond\tline\x1b\n")
+            return fw.CommandResult(1, "", "ERROR: You need to be root")
+
+        missing = Path("/nonexistent")
+        for result in (
+            fw.read_status(privileged=True, binaries=bins, runner=runner, no_new_privs=False,
+                           ufw_conf_path=missing, ufw_default_path=missing),
+            fw.perform_action("set-enabled", ["on"], binaries=bins, runner=runner, no_new_privs=False,
+                              ufw_conf_path=missing, ufw_default_path=missing),
+        ):
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["detail"], "ERROR: first line second line")
+
+    def test_command_output_loses_format_characters_and_colour_leftovers(self):
+        said = "ERROR: \u202egnorw\u200b \x1b[31mred\x1b[0m \ufeffend"
+        self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", said)), "ERROR: gnorw red end")
+        # Removing a format character between two spaces must not leave a double space.
+        self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", "a \u200b b \u202e c")), "a b c")
+        # A window-title sequence (BEL or ST terminated, or cut off) leaves nothing behind.
+        for title, expected in (("\x1b]0;title\x07x", "ERROR: x"), ("\x1b]2;title\x1b\\x", "ERROR: x"),
+                                ("\x1b]0;title", "ERROR:"), ("\x1b]0;t\x1b=ok", "ERROR: ok"),
+                                ("\x1b]0;t\x1bXok", "ERROR:"),
+                                ("\x1b]0;t\x1b[31mok", "ERROR: ok"), ("\x1b]0;t\x1b", "ERROR:"),
+                                ("\x9d0;title\x07x", "ERROR: x"), ("\x9d0;title\x9cx", "ERROR: x"),
+                                ("\x90q\x9cx", "ERROR: x")):
+            with self.subTest(title=title):
+                self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", "ERROR: " + title)), expected)
+        # A string command aborted by another ESC (even one that starts no sequence), DEL, U+009C or a newline
+        # never leaves its content visible, and the text after the abort survives.
+        for title, expected in (("\x1b]0;secret\x1b\x1b\nok", "ERROR: ok"), ("\x1b]0;secret\x1b\x7fok", "ERROR: ok"),
+                                ("\x1b]0;secret\x1b\x9cok", "ERROR: ok"), ("\x1b]0;secret\x1b\nok", "ERROR: ok"),
+                                ("\x1b]0;secret\x1b\x1b]0;more\x07ok", "ERROR: ok"),
+                                ("\x1b]0;a\x1b]0;title\x07ok", "ERROR: ok"),
+                                ("\x1b]0;a\x1bPsecret\x1b\\ok", "ERROR: ok"),
+                                ("\x1b]0;a\x1b_secret\x07ok", "ERROR: ok"),
+                                ("\x1b]0;secret\n", "ERROR:"), ("\x1bPsecret\x1b\x1b", "ERROR:")):
+            with self.subTest(title=title):
+                self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", "ERROR: " + title)), expected)
+        # CAN, SUB and the other 8-bit controls abort a string command; the text that follows is not swallowed.
+        for abort in ("\x18", "\x1a", "\x85", "\x80", "\x9a"):
+            with self.subTest(abort=abort):
+                self.assertEqual(fw.sanitize_activity_text("a\x1b]0;secret" + abort + "bc"), "abc")
+                self.assertEqual(fw.sanitize_activity_text("a\x9d0;secret" + abort + "bc"), "abc")
+        # An aborting 8-bit control that opens another sequence starts it: a CSI is removed, a string swallows.
+        self.assertEqual(fw.sanitize_activity_text("a\x1b]0;secret\x9b31mbc"), "abc")
+        self.assertEqual(fw.sanitize_activity_text("a\x1b]0;secret\x9d0;more\x07bc"), "abc")
+        # Escapes are removed before whitespace is collapsed: "ESC, newline, text" is not "ESC space text".
+        for spoken, expected in (("a\x1b\nb c", "a b c"), ("a\x1b \n b", "a b"), ("a\x1b\t\x1b\nbc", "a bc"),
+                                 ("a\x1b]0;t\x1b\n b", "a b")):
+            with self.subTest(said=spoken):
+                self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", spoken)), expected)
+        # 8-bit CSI (U+009B) is a colour sequence too, not a visible "31m".
+        self.assertEqual(fw.sanitize_activity_text("a\x9b31mred\x9b0m b"), "ared b")
+        self.assertEqual(len(fw._failure_detail(fw.CommandResult(1, said * 20, ""))), 140)
+        # A stderr with only whitespace must not hide the real error printed on stdout.
+        self.assertEqual(
+            fw._failure_detail(fw.CommandResult(1, "ERROR: real cause", "\n")), "ERROR: real cause")
+        self.assertEqual(
+            fw._failure_detail(fw.CommandResult(1, "ignored", "stderr cause\n")), "stderr cause")
+        # A stderr with only escapes, controls or invisible characters says nothing either: stdout gives the cause.
+        for empty in ("\x1b[0m", "\x1b[31m\x1b[0m\n", "\x1b]0;title\x07", "\x1b[31", "\x07\x08",
+                      "\u200b\u202e", "\x9b31m"):
+            with self.subTest(stderr=empty):
+                self.assertEqual(
+                    fw._failure_detail(fw.CommandResult(1, "ERROR: real cause", empty)), "ERROR: real cause")
+                self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", empty)), "")
+        # A colour sequence that never gets its final byte leaves no digits visible.
+        for cut, expected in (("a\x1b[31", "a"), ("a\x1b[", "a"), ("a\x1b[31\x1b[0mb", "ab"), ("a\x9b31", "a"),
+                              ("a\x1b[1;3", "a"), ("a\x1b[31\x07b", "ab")):
+            with self.subTest(cut=cut):
+                self.assertEqual(fw.sanitize_activity_text(cut), expected)
+                self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", cut)), expected)
+
+    def test_run_argv_marks_an_expired_timeout_and_only_that(self):
+        # run_argv starts the child with Popen and returns at the deadline: a real child is the honest probe.
+        result = fw.run_argv([sys.executable, "-I", "-c", "import time; time.sleep(20)"], timeout=0.2)
+        self.assertTrue(result.timed_out)
+        self.assertFalse(result.os_error)
+        self.assertEqual(fw._failure_detail(result), "")
+        self.assertEqual(fw._classify_privileged_failure(result), "firewall.timeout")
+        # A command killed by a signal has the same return code but is not a timeout.
+        hangup = ("import os, signal, sys; sys.stderr.write('Hangup'); sys.stderr.flush(); "
+                  "os.kill(os.getpid(), signal.SIGHUP)")
+        result = fw.run_argv([sys.executable, "-I", "-c", hangup], timeout=10)
+        self.assertFalse(result.timed_out)
+        self.assertTrue(result.interrupted)
+        self.assertEqual(fw._failure_detail(result), "Hangup")
+
+    def test_our_own_markers_and_dbus_texts_are_not_shown_as_command_output(self):
+        self.assertEqual(fw._failure_detail(fw.CommandResult(-1, "", "timeout", timed_out=True)), "")
+        # A process killed by SIGHUP also gives -1, but what it said is its own output.
+        self.assertEqual(fw._failure_detail(fw.CommandResult(-1, "", "said")), "said")
+        # A command that could not start has only Python's English OSError text, with a path.
+        self.assertEqual(fw._failure_detail(fw.CommandResult(
+            -2, "", "[Errno 2] No such file or directory: '/usr/bin/pkexec'", os_error=True)), "")
+        dbus_text = str(fw.FirewalldDBusError("denied"))
+        for detail, plain in (
+            (dbus_text, []),
+            ("command said no; " + dbus_text, ["command said no"]),
+            ("firewall.auth_failed: " + dbus_text, []),
+        ):
+            with self.subTest(detail=detail):
+                code, printed, _main = self.run_terminal(
+                    ["en", "set-zone", "home"],
+                    {"ok": False, "messageKey": "firewall.auth_failed", "detail": detail})
+                with using_language("en"):
+                    self.assertEqual((code, printed), (1, [t("firewall.auth_failed"), *plain]))
+
+
 class FirewallActivityTests(unittest.TestCase):
     SOCKETS = (
         'tcp LISTEN 0 128 127.0.0.1:22 0.0.0.0:* users:(("<b>ssh</b>",pid=1,fd=3))\n'
@@ -316,6 +680,25 @@ class FirewallActivityTests(unittest.TestCase):
     def test_display_text_keeps_markup_removes_escapes_and_controls_and_limits_length(self):
         value = '\x1b[31m<b>name</b>\x00\x7f\u202e$(id); `whoami`'
         self.assertEqual(fw.sanitize_activity_text(value), '<b>name</b>$(id); `whoami`')
+        self.assertEqual(fw.sanitize_activity_text("a\x1b]0;title\x07b\x1b]2;t\x1b\\c\x1b]0;cut"), "abc")
+        # Charset selection (tput sgr0), string commands other than OSC and two-character escapes leave no residue.
+        for raw, clean in (
+            ("\x1b(B\x1b[mError: x", "Error: x"), ("\x1bPdata\x1b\\ok", "ok"), ("\x1b_app\x07ok", "ok"),
+            ("\x1b^pm\x1b\\ok", "ok"), ("\x1bXsos\x1b\\ok", "ok"), ("a\x1b=b\x1b7c\x1bMd", "abcd"),
+            ("a\x1b)0b\x1b#8c", "abc"), ("tail\x1b", "tail"), ("cut\x1bPunterminated", "cut"),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(fw.sanitize_activity_text(raw), clean)
+        # An unterminated string command cut by an ESC that opens another one: the second is swallowed too (not left
+        # visible), while an ESC that starts a short sequence is still consumed with it and the text survives.
+        for raw, clean in (
+            ("\x1b]0;a\x1b]0;title\x07text", "text"), ("\x1b]0;a\x1bPsecret\x1b\\text", "text"),
+            ("\x1b]0;a\x1bXsos\x1b\\text", "text"), ("\x1b]0;a\x1b^pm\x1b\\text", "text"),
+            ("\x1b]0;a\x1b]0;b\x1b]0;c\x07text", "text"), ("\x1bPa\x1b]0;b\x07text", "text"),
+            ("\x1b]0;a\x1b(Btext", "text"), ("\x1b]0;a\x1b=text", "text"), ("\x1b]0;a\x1b[31mtext", "text"),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(fw.sanitize_activity_text(raw), clean)
         self.assertEqual(len(fw.sanitize_activity_text("x" * 5000)), 512)
         self.assertEqual(fw.sanitize_activity_text(None), "")
         rows = fw.parse_connections('tcp LISTEN 0 0 *:22 *:* ' + value + 'x' * 5000)["connections"]
@@ -362,15 +745,18 @@ class FirewallActivityTests(unittest.TestCase):
             (1, "", "No journal files were opened due to insufficient permissions.", "logs_denied", []),
             (0, "entry", "Hint: You are currently not seeing messages from other users and the system.", "logs_denied", ["entry"]),
             (1, "stale entry", "broken journal", "logs_failed", []),
-            (-1, "", "timeout", "timeout", []),
+            (-1, "", "timeout", "timeout", [], True),
+            (-1, "", "Hangup", "logs_failed", []),
             (-2, "", "missing", "logs_failed", []),
             (0, "-- No entries --", "", "", []),
             (0, "firewalld: Permission denied opening configuration", "", "", ["firewalld: Permission denied opening configuration"]),
         )
-        for code, stdout, stderr, key, rows in cases:
+        for code, stdout, stderr, key, rows, *expired in cases:
             with self.subTest(code=code, stderr=stderr):
                 result = fw.read_activity("logs", which=lambda _: "/usr/bin/journalctl",
-                                          runner=lambda argv, timeout: fw.CommandResult(code, stdout, stderr))
+                                          runner=lambda argv, timeout, code=code, stdout=stdout, stderr=stderr,
+                                          expired=expired: fw.CommandResult(
+                                              code, stdout, stderr, timed_out=bool(expired)))
                 self.assertEqual(result["logs"], rows)
                 self.assertEqual(result["logsMessageKey"], "firewall." + key if key else "")
         result = fw.read_activity("connections", which=lambda _: "/usr/bin/ss",
@@ -1667,18 +2053,58 @@ class FirewallBootStateTests(unittest.TestCase):
                 self.assertEqual(result["backend"], "ufw")
                 self.assertEqual(sorted(reads), sorted([conf, default]))
 
-    def terminal_lines(self, answer):
-        """What the terminal activation prints, in Spanish, for a backend answer."""
+    @staticmethod
+    def load_firewall_cli():
+        """A fresh copy of the terminal firewall script, loaded from its path."""
         spec = importlib.util.spec_from_file_location("firewall_cli", ROOT / "shell/core/firewall_cli.py")
         cli = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cli)
+        return cli
+
+    def terminal_lines(self, answer):
+        """What the terminal activation prints, in Spanish, for a backend answer.
+
+        The backend is the one the answer names, detected once here as in the real run.
+        """
+        cli = self.load_firewall_cli()
+        detected = answer.get("backend", "none")
         with patch.object(cli.sys.stdin, "isatty", return_value=True), \
                 patch.object(cli.os, "geteuid", return_value=1000), \
                 patch.object(cli, "detect_binaries", return_value={}), \
-                patch.object(cli, "main", return_value=answer), \
+                patch.object(cli, "detect_backend", return_value=detected) as detect, \
+                patch.object(cli, "main", return_value=answer) as run, \
                 patch("builtins.print") as printed:
-            self.assertEqual(cli.terminal_main(["es", "set-enabled", "on"]), 0)
+            # A failed change exits with 1, a successful one with 0.
+            self.assertEqual(cli.terminal_main(["es", "set-enabled", "on"]), 0 if answer.get("ok") else 1)
+        detect.assert_called_once()
+        self.assertEqual(run.call_args.kwargs["backend"], detected)
         return [call.args[0] for call in printed.call_args_list]
+
+    def test_terminal_refuses_what_the_detected_backend_does_not_take(self):
+        # The check uses the detected backend: ufw has no zones, so a zone action is refused.
+        cli = self.load_firewall_cli()
+        for backend, action, code in (("ufw", ["set-zone", "public"], 2), ("firewalld", ["set-enabled", "on"], 0)):
+            with self.subTest(backend=backend, action=action), \
+                    patch.object(cli.sys.stdin, "isatty", return_value=True), \
+                    patch.object(cli.os, "geteuid", return_value=1000), \
+                    patch.object(cli, "detect_binaries", return_value={}), \
+                    patch.object(cli, "detect_backend", return_value=backend) as detect, \
+                    patch.object(cli, "main", return_value={"ok": True, "backend": backend}) as run, \
+                    patch("builtins.print") as printed:
+                self.assertEqual(cli.terminal_main(["es", *action]), code)
+                detect.assert_called_once()
+                self.assertEqual(run.called, code == 0)
+                if code:
+                    self.assertEqual(printed.call_args.args[0], "La acción solicitada no es válida.")
+
+    def test_terminal_failed_activation_prints_the_errors_and_the_boot_warning(self):
+        lines = self.terminal_lines({"ok": False, "messageKey": "firewall.change_uncertain", "backend": "ufw",
+                                     "detail": "ufw: not enabled", "bootState": "disabled", "bootConfOff": True})
+        self.assertEqual(len(lines), 4)
+        self.assertIn("No se pudo confirmar el cambio", lines[0])
+        self.assertEqual(lines[1], "ufw: not enabled")
+        self.assertIn("sudo systemctl enable ufw", lines[2])
+        self.assertIn("ENABLED=yes", lines[3])
 
     def test_terminal_activation_prints_both_ufw_problems(self):
         lines = self.terminal_lines({"ok": True, "messageKey": "firewall.enabled_saved", "backend": "ufw",
@@ -2009,8 +2435,13 @@ class FirewallWorkflowTests(unittest.TestCase):
             "firewall.auth_cancelled",
         )
         self.assertEqual(
-            fw._classify_privileged_failure(fw.CommandResult(-1, "", "timeout")),
+            fw._classify_privileged_failure(fw.CommandResult(-1, "", "timeout", timed_out=True)),
             "firewall.timeout",
+        )
+        # A process killed by a signal also gives -1: that is not a timeout.
+        self.assertEqual(
+            fw._classify_privileged_failure(fw.CommandResult(-1, "", "Hangup")),
+            "firewall.action_failed",
         )
 
         bins = {
@@ -2264,6 +2695,7 @@ ShellRoot {
         readonly property bool settled: !busy
         property string messageKey: ""
         property bool messageIsError: false
+        property string causeKey: ""
         property string detail: ""
         property var calls: []
         property var previews: []
@@ -2454,7 +2886,49 @@ ShellRoot {
                 && mockSvc.calls.length === callsBeforeInactive + 1;
             const activateHiddenWhenActive = mockSvc.active && !activate.visible;
 
+            // A failed action shows what the command said, one line under the message.
+            const failureDetail = root.findBy(confirmView, item => item.objectName === "firewallFailureDetail");
+            const detailHiddenWithoutFailure = Boolean(failureDetail) && !failureDetail.visible;
+            mockSvc.messageIsError = true;
+            mockSvc.detail = "ERROR: <b>said</b>";
+            const detailShownOnFailure = failureDetail.visible && failureDetail.text === "ERROR: <b>said</b>"
+                && failureDetail.textFormat === Text.PlainText;
+            // The cause arrives apart as a catalog key and is translated here, before what the command said.
+            mockSvc.causeKey = "firewall.auth_failed";
+            mockSvc.detail = "Not authorized";
+            const causeTranslatedBeforeDetail = failureDetail.visible
+                && failureDetail.text === I18n.t("firewall.auth_failed") + "\nNot authorized";
+            mockSvc.detail = "";
+            const causeShownAlone = failureDetail.visible && failureDetail.text === I18n.t("firewall.auth_failed");
+            mockSvc.causeKey = "";
+            mockSvc.detail = "ERROR: <b>said</b>";
+            mockSvc.busy = true;
+            const detailHiddenWhileBusy = !failureDetail.visible;
+            mockSvc.busy = false;
+            mockSvc.detail = "";
+            const detailHiddenWhenEmpty = !failureDetail.visible;
+            mockSvc.messageIsError = false;
+
             svc.pendingRequest = ["add-port", "8080", "tcp"];
+            svc.applyResponse({ok: false, messageKey: "firewall.rule_partial",
+                               causeKey: "firewall.timeout", detail: "said"});
+            const serviceKeepsCauseApart = svc.causeKey === "firewall.timeout" && svc.detail === "said";
+            svc.applyResponse({ok: false, messageKey: "firewall.rule_partial", causeKey: 7, detail: 7});
+            const serviceIgnoresNonTextCause = svc.causeKey === "" && svc.detail === "";
+            // A port rejected locally must not show the cause and detail of an earlier failure under "invalid port".
+            svc.applyResponse({ok: false, messageKey: "firewall.rule_partial",
+                               causeKey: "firewall.timeout", detail: "said"});
+            const serviceDetail = root.findBy(view, item => item.objectName === "firewallFailureDetail");
+            const failureDetailBeforeInvalid = Boolean(serviceDetail) && serviceDetail.visible
+                && svc.causeKey === "firewall.timeout";
+            const invalidPortRejected = svc.addPort("99999", "tcp", false) === false
+                && svc.messageKey === "firewall.port_invalid" && svc.messageIsError;
+            const invalidPortClearsCause = svc.causeKey === "" && svc.detail === "" && !serviceDetail.visible;
+            // Failures without a response (timeout, helper not started) never keep an older cause either.
+            svc.causeKey = "firewall.auth_failed";
+            svc.detail = "older";
+            svc.failRequest("firewall.timeout");
+            const failRequestClearsCause = svc.causeKey === "" && svc.detail === "" && svc.messageKey === "firewall.timeout";
             svc.applyResponse({ok: false, messageKey: "firewall.polkit_agent_missing"});
             const authRetryOffersOriginalRequest = svc.authRetry.join(" ") === "add-port 8080 tcp";
             view.portText = "8080";
@@ -2758,11 +3232,23 @@ ShellRoot {
                 activateCanceled,
                 activateDispatches,
                 activateHiddenWhenActive,
+                detailHiddenWithoutFailure,
+                detailShownOnFailure,
+                causeTranslatedBeforeDetail,
+                causeShownAlone,
+                detailHiddenWhileBusy,
+                detailHiddenWhenEmpty,
                 previewShown,
                 previewCleared,
                 previewBlocksConfirmUntilLoaded,
                 previewArgsMatchRun,
                 previewMatchGuard,
+                serviceKeepsCauseApart,
+                serviceIgnoresNonTextCause,
+                failureDetailBeforeInvalid,
+                invalidPortRejected,
+                invalidPortClearsCause,
+                failRequestClearsCause,
                 authRetryOffersOriginalRequest,
                 successfulPortClearsField
             ];

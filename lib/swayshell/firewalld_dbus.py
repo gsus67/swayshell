@@ -42,22 +42,25 @@ WRITE_METHODS = frozenset({"addPort", "removePort", "addService", "removeService
                            "setDefaultZone", "StartUnit", "changeZoneOfInterface"})
 
 
+ERROR_MESSAGES = {
+    "unavailable": "firewalld D-Bus service is unavailable",
+    "inactive": "firewalld service is stopped",
+    "denied": "Permission denied accessing firewalld over D-Bus",
+    "timeout": "Timeout accessing firewalld over D-Bus",
+    "failed": "Invalid or failed firewalld D-Bus operation",
+    "cancelled": "Firewalld authorization cancelled",
+    "already_enabled": "Firewalld rule already enabled",
+    "not_enabled": "Firewalld rule not enabled",
+    "invalid_zone": "Firewalld rejected the zone",
+}
+
+
 class FirewalldDBusError(ValueError):
     """A stable error category with a human-readable, non-remote message."""
 
     def __init__(self, kind):
         self.kind = kind
-        super().__init__({
-            "unavailable": "firewalld D-Bus service is unavailable",
-            "inactive": "firewalld service is stopped",
-            "denied": "Permission denied accessing firewalld over D-Bus",
-            "timeout": "Timeout accessing firewalld over D-Bus",
-            "failed": "Invalid or failed firewalld D-Bus operation",
-            "cancelled": "Firewalld authorization cancelled",
-            "already_enabled": "Firewalld rule already enabled",
-            "not_enabled": "Firewalld rule not enabled",
-            "invalid_zone": "Firewalld rejected the zone",
-        }[kind])
+        super().__init__(ERROR_MESSAGES[kind])
 
 
 def _error(error, *, writing=False):
@@ -283,10 +286,11 @@ class FirewalldClient:
                 )
             else:
                 result = self.runner(argv, timeout=min(call_timeout + 1, budget))
-            if result.returncode == -1:
+            if getattr(result, "interrupted", False):
                 # A read ended by a signal simply failed; a write stays as unknown as a time-out.
-                raise FirewalldDBusError(
-                    "failed" if getattr(result, "interrupted", False) and not writing else "timeout")
+                raise FirewalldDBusError("timeout" if writing else "failed")
+            if getattr(result, "timed_out", False):
+                raise FirewalldDBusError("timeout")
             if result.returncode:
                 raise _error(result.stderr, writing=writing)
             return parse_reply(result.stdout)
