@@ -51,9 +51,9 @@ DEFERRED_TIMERS = {
     "core/BarDrag.qml": {"settleLater": [
         "{ if (!mover.running && deadline.running) { deadline.stop(); saveError.restart(); } }"]},
     "core/BluetoothView.qml": {"placeKeyboardLater": ["view.placeKeyboard()"]},
+    "core/FirewallService.qml": {"rereadLater": ["service.rereadAfterUncertain()"]},
     "core/FirewallView.qml": {"activityLater": ["view.loadActivity()"], "keepFocusLater": ["view.keepFocus()"],
                               "restoreFocusLater": ["view.restoreFocus()"]},
-    "core/FirewallService.qml": {"rereadLater": ["service.rereadAfterUncertain()"]},
     "core/LockBox.qml": {"focusLater": ["box.focusInput()"]},
     "core/NightlightService.qml": {"toggleLater": ["service.toggle()"]},
     "core/NotificationService.qml": {"limitLater": ["service.enforceLimit()"]},
