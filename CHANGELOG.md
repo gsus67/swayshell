@@ -12,9 +12,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Discos: no se sobrescriben los cambios de `/etc/fstab` hechos mientras se espera la
   confirmación (#379).** `/etc/fstab` se leía antes de confirmar y no se volvía a comparar
   antes de instalar la versión preparada, de modo que un cambio hecho durante la espera se
-  perdía. Ahora, tras la copia de seguridad, esta se compara con el texto original y, si
-  difiere, se aborta sin tocar el archivo y se avisa (código 6, `startmenu.disks_fstab_changed`).
-  Una prueba nueva modifica el archivo en mitad de la espera y comprueba que se conserva.
+  perdía. Ahora, justo antes de reemplazarlo, se lee de nuevo `/etc/fstab` y se compara con el
+  texto original (no con la copia, que `sudo` crea ilegible para el usuario) y, si difiere, se
+  aborta sin tocar el archivo, se retiran el archivo preparado y el punto creado y se avisa
+  (`FSTAB_CHANGED`, código 10, `startmenu.disks_fstab_changed`; el 6 sigue siendo `MNT_LINK`).
+  Las pruebas cambian el archivo durante la espera y tras los pasos previos, con las tres
+  acciones (activar, reparar y desactivar), y comprueban que se conserva.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del

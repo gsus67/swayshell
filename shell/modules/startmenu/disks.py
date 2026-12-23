@@ -60,6 +60,8 @@ MNT_LINK = 6
 POINT_BUSY = 7
 MNT_MISSING = 8
 POINT_UNREADABLE = 9
+# /etc/fstab cambió tras leerlo para preparar el cambio: se aborta sin tocarlo.
+FSTAB_CHANGED = 10
 MARKER = "# swayshell:"
 # Sin esta opción gvfs oculta el montaje fstab y no aparece en el gestor de archivos.
 GVFS_SHOW = "x-gvfs-show"
@@ -470,6 +472,8 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
         "media": row["fstype"] in MEDIA_FSTYPES,
         "original": text,
         "backup": backup,
+        "fstab": fstab,
+        "staged": staged,
     }
 
 
@@ -495,6 +499,8 @@ def build_repair(uuid, text, *, fstab=FSTAB, backup=BACKUP, staged=STAGED):
         "repair": True,
         "original": text,
         "backup": backup,
+        "fstab": fstab,
+        "staged": staged,
     }
 
 
@@ -526,6 +532,8 @@ def build_disable(uuid, *, fstab=FSTAB, backup=BACKUP, staged=STAGED):
         "media": True,
         "original": text,
         "backup": backup,
+        "fstab": fstab,
+        "staged": staged,
     }
 
 
@@ -541,31 +549,38 @@ def run_step(runner, args, data=None):
 
 
 def apply(plan, runner):
-    """Ejecuta el plan; ante cualquier fallo restaura la copia y quita el punto creado."""
+    """Ejecuta el plan; ante un fallo restaura la copia y quita el punto creado.
+
+    Justo antes de reemplazar fstab se lee de nuevo /etc/fstab y se compara con el texto con el que
+    se preparó el cambio. Si difiere (se editó durante la confirmación o durante los pasos previos)
+    devuelve FSTAB_CHANGED sin reemplazarlo ni restaurar la copia, que pisaría ese cambio: solo
+    retira el archivo preparado y el punto creado. Entre esa lectura y el mv queda una ventana
+    mínima que fstab, sin bloqueo propio, no permite cerrar.
+    """
+    backup_args = backup_step(plan["fstab"], plan["backup"])[0]
+    replace_args = replace_step(plan["staged"], plan["fstab"])[0]
     backed_up = False
     point_created = False
 
-    def rollback():
-        if not backed_up:
-            return 5
-        restored = succeeded(run_step(runner, plan["restore"]))
+    def clean(restore):
+        restored = succeeded(run_step(runner, plan["restore"])) if restore else True
         cleaned = succeeded(run_step(runner, plan["cleanup"]))
         if point_created:
             cleaned = succeeded(run_step(runner, plan["unmountpoint"])) and cleaned
-        return 1 if restored and cleaned else 4
+        return restored and cleaned
 
-    for index, (args, data) in enumerate(plan["commands"]):
+    for args, data in plan["commands"]:
+        if args == replace_args and read_fstab(plan["fstab"]) != plan["original"]:
+            clean(False)
+            return FSTAB_CHANGED
         if not succeeded(run_step(runner, args, data)):
-            return rollback()
-        backed_up = backed_up or index == 0
-        if index == 0 and read_fstab(plan["backup"]) != plan["original"]:
-            # Cambió mientras se esperaba la confirmación: instalar la versión preparada lo perdería.
-            return 6
+            return (1 if clean(True) else 4) if backed_up else 5
+        backed_up = backed_up or args == backup_args
         if MKDIR in args and plan.get("created"):
             point_created = True
     for args in (plan["verify"], plan.get("mount")):
         if args and not succeeded(run_step(runner, args)):
-            return rollback()
+            return 1 if clean(True) else 4
     return 0
 
 
@@ -921,7 +936,7 @@ def run(action, value, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
         return None
     result = apply(plan, runner)
     print(t({4: "startmenu.disks_restore_failed", 5: "startmenu.disks_backup_failed",
-             6: "startmenu.disks_fstab_changed"}.get(
+             FSTAB_CHANGED: "startmenu.disks_fstab_changed"}.get(
         result, "startmenu.disks_rolled_back")) if result else
           t("startmenu.disks_repaired" if plan.get("repair") else "startmenu.disks_enabled"
             if action == MOUNT_AT_BOOT else "startmenu.disks_disabled", name=plan["name"]))

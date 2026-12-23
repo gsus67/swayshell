@@ -795,24 +795,94 @@ class StagedVerificationTests(DisksLayout):
                 self.assertNotIn(disks.t("startmenu.disks_restore_failed"), out.getvalue())
             self.assertNotIn(disks.t("startmenu.disks_rolled_back"), out.getvalue())
 
-    def test_fstab_changed_while_waiting_for_confirmation_is_kept(self):
-        for action in disks.ACTIONS:
-            self.fstab.write_text("" if action == disks.MOUNT_AT_BOOT else
-                                  disks.fstab_line("1234-ABCD", "/mnt/data", "exfat", 1000, 1000) + "\n")
-            runner = FakeRunner()
+    def changed_scenarios(self):
+        """(nombre, acción, texto de fstab, fila): activar, reparar la línea sin x-gvfs-show y desactivar."""
+        old = ("UUID=1234-ABCD /mnt/datos ext4 nofail,x-systemd.device-timeout=5 0 0"
+               " # swayshell:1234-ABCD\n")
+        line = disks.fstab_line("1234-ABCD", "/mnt/DATOS", "exfat", 1000, 1000) + "\n"
+        return (("enable", disks.MOUNT_AT_BOOT, "# original\n", self.row()),
+                ("repair", disks.MOUNT_AT_BOOT, "# propio\n" + old,
+                 self.row(fstype="ext4", mountpoint="/mnt/datos")),
+                ("disable", disks.REMOVE_AT_BOOT, line, self.row()))
 
-            def edit_during_wait(*args):
-                self.fstab.write_text(self.fstab.read_text() + "# editado a mano\n")
-                return ""
+    def run_changed(self, action, row, edit_after):
+        """Ejecuta la acción editando fstab a mano al terminar «edit_after» ('wait' o una herramienta)."""
+        runner = FakeRunner()
 
-            with patch("builtins.input", side_effect=edit_during_wait), \
-                    patch("sys.stdout", new_callable=io.StringIO) as out:
-                self.assertEqual(disks.run(action, "1234-ABCD", 1000, 1000, rows=[self.row()],
-                                           runner=runner, **self.paths()), 6)
-            self.assertIn("# editado a mano", self.fstab.read_text())
-            self.assertFalse(any("/usr/bin/mv" in call for call in runner.calls))
-            self.assertIn(disks.t("startmenu.disks_fstab_changed"), out.getvalue())
-            self.assertNotIn(disks.t("startmenu.disks_rolled_back"), out.getvalue())
+        def edit():
+            self.fstab.write_text(self.fstab.read_text() + "# editado a mano\n")
+
+        def run(args, **kwargs):
+            result = runner(args, **kwargs)
+            if edit_after != "wait" and edit_after in args:
+                edit()
+            return result
+
+        def answer(*args):
+            if edit_after == "wait":
+                edit()
+            return ""
+
+        with patch("builtins.input", side_effect=answer), patch("sys.stdout", new_callable=io.StringIO) as out:
+            code = disks.run(action, "1234-ABCD", 1000, 1000, rows=[row], runner=run, **self.paths())
+        return code, runner, out.getvalue()
+
+    def test_fstab_changed_before_the_replacement_is_kept_in_every_action(self):
+        self.assertNotIn(disks.FSTAB_CHANGED, {disks.MNT_LINK, disks.POINT_BUSY, disks.MNT_MISSING,
+                                               disks.POINT_UNREADABLE, 0, 1, 2, 3, 4, 5})
+        point = self.mount_root / "DATOS"
+        for name, action, text, row in self.changed_scenarios():
+            steps = ["wait", disks.CP, disks.INSTALL, disks.FINDMNT]
+            if name == "enable":
+                steps.insert(3, disks.MKDIR)
+            for step in steps:
+                with self.subTest(case=name, edited_after=step):
+                    self.fstab.write_text(text)
+                    self.staged.unlink(missing_ok=True)
+                    code, runner, shown = self.run_changed(action, row, step)
+                    self.assertEqual(code, disks.FSTAB_CHANGED)
+                    self.assertEqual(self.fstab.read_text(), text + "# editado a mano\n")
+                    self.assertFalse(any("/usr/bin/mv" in call for call in runner.calls))
+                    restores = [call for call in runner.calls
+                                if disks.CP in call and call[-1] == str(self.fstab)]
+                    self.assertEqual(restores, [])
+                    self.assertFalse(self.staged.exists())
+                    self.assertFalse(point.exists())
+                    self.assertEqual(runner.mounts, [])
+                    self.assertIn(disks.t("startmenu.disks_fstab_changed"), shown)
+                    self.assertNotIn(disks.t("startmenu.disks_rolled_back"), shown)
+                    self.assertNotIn(disks.t("startmenu.disks_mnt_link_unchanged"), shown)
+
+    def test_unchanged_fstab_applies_even_if_the_backup_is_unreadable_for_the_user(self):
+        # sudo cp crea la copia con umask 077: el usuario no puede leerla, y una anterior puede ser 0600.
+        real_read = disks.read_fstab
+
+        def read(path):
+            self.assertNotEqual(Path(path), self.backup)
+            return real_read(path)
+
+        for name, action, text, row in self.changed_scenarios():
+            with self.subTest(case=name):
+                self.fstab.write_text(text)
+                self.backup.write_text("# copia anterior\n")
+                self.backup.chmod(0o600)
+                runner = FakeRunner()
+
+                def run(args, **kwargs):
+                    result = runner(args, **kwargs)
+                    if disks.CP in args:
+                        self.backup.chmod(0o000)
+                    return result
+
+                with patch("builtins.input", return_value=""), patch.object(disks, "read_fstab", read), \
+                        patch("sys.stdout", new_callable=io.StringIO) as out:
+                    code = disks.run(action, "1234-ABCD", 1000, 1000, rows=[row], runner=run, **self.paths())
+                self.backup.chmod(0o600)
+                self.assertEqual(code, 0)
+                self.assertEqual(self.backup.read_text(), text)
+                self.assertNotIn(disks.t("startmenu.disks_fstab_changed"), out.getvalue())
+                self.assertTrue(any("/usr/bin/mv" in call for call in runner.calls))
+                shutil.rmtree(self.mount_root / "DATOS", ignore_errors=True)
 
     def test_both_actions_verify_before_replacing_fstab(self):
         for action in disks.ACTIONS:
