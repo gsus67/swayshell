@@ -13,7 +13,6 @@ import os
 from pathlib import Path
 import re
 import shlex
-import shutil
 import subprocess
 import time
 import unicodedata
@@ -40,6 +39,8 @@ PKEXEC_PATHS = ("/usr/bin/pkexec",)
 SYSTEMCTL_PATHS = ("/usr/bin/systemctl", "/bin/systemctl")
 SYSTEMD_RUN_PATHS = ("/usr/bin/systemd-run",)
 FOOT_PATHS = ("/usr/bin/foot",)
+SS_PATHS = ("/usr/bin/ss", "/usr/sbin/ss")
+JOURNALCTL_PATHS = ("/usr/bin/journalctl",)
 WRITE_TIMEOUT_SECONDS = 60
 KILL_WAIT_SECONDS = 2  # reaping a killed child; one that refused the signal is left behind
 # A read of firewalld that may ask Polkit for the password (#294): the time to type it, like a write.
@@ -1317,20 +1318,20 @@ def parse_firewall_logs(text):
             if (cleaned := sanitize_activity_text(line, 1024)) and cleaned != "-- No entries --"]
 
 
-def read_activity(kind, *, runner=run_argv, which=None):
+def read_activity(kind, *, runner=run_argv, exists=available):
     """Read sockets or the firewalld journal without authentication or backend calls."""
     commands = {
-        "connections": ("ss", ["-H", "-tunap"], parse_connections),
-        "logs": ("journalctl", ["-u", "firewalld", "-n", "100", "--no-pager", "-o", "short"], parse_firewall_logs),
+        "connections": (SS_PATHS, ["-H", "-tunap"], parse_connections),
+        "logs": (JOURNALCTL_PATHS, ["-u", "firewalld", "-n", "100", "--no-pager", "-o", "short"], parse_firewall_logs),
     }
     if kind not in commands:
         raise FirewallError("firewall.action_failed")
-    name, arguments, parser = commands[kind]
+    paths, arguments, parser = commands[kind]
     payload = {"ok": True, kind: [], kind + "MessageKey": ""}
     if kind == "connections":
         payload["connectionsTruncated"] = False
-    binary = (which or shutil.which)(name)
-    if not binary or not os.path.isabs(binary):
+    binary = first_executable(paths, exists)  # fixed absolute paths: PATH is never searched
+    if not binary:
         payload[kind + "MessageKey"] = "firewall." + kind + "_missing"
         return payload
     result = runner([binary, *arguments], timeout=8)

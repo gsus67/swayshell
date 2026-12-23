@@ -950,10 +950,10 @@ APPROVED_PROGRAM_PATHS = frozenset(
         fwupdmgr fzf gcc gdbus getenforce getsebool gh ghb gimp gio git google-chrome google-chrome-beta google-chrome-stable
         google-chrome-unstable gsettings icotool inkscape install journalctl jq kdenlive krita lsblk lspci lutris
         make makepkg matchpathcon mise mkdir mount mv nmcli node notify-send npm nvim obs paccache pacman pacman-conf pactl paru
-        pip3 pkexec podman python3 restorecon rg rm rmdir rpm sdl-freerdp sdl-freerdp3 sealert semanage sestatus setenforce setsebool stat sudo sudoedit swaymsg systemctl systemd-run
+        pip3 pkexec podman python3 restorecon rg rm rmdir rpm sdl-freerdp sdl-freerdp3 sealert semanage sestatus setenforce setsebool ss stat sudo sudoedit swaymsg systemctl systemd-run
         thunar timedatectl top udevadm udisksctl ufw umu-run update-desktop-database wg wrestool xdg-mime xdg-open
         xdg-settings xdg-terminal-exec xfconf-query xfreerdp xfreerdp3 yay""".split()]
-    + [f"/usr/sbin/{name}" for name in ("firewall-cmd", "getenforce", "getsebool", "matchpathcon", "restorecon", "semanage", "sestatus", "setenforce", "setsebool", "sshd", "ufw")]
+    + [f"/usr/sbin/{name}" for name in ("firewall-cmd", "getenforce", "getsebool", "matchpathcon", "restorecon", "semanage", "sestatus", "setenforce", "setsebool", "ss", "sshd", "ufw")]
     + [f"/bin/{name}" for name in ("firewall-cmd", "gdbus", "systemctl", "ufw")]
     + [f"/sbin/{name}" for name in ("firewall-cmd", "ufw")]
     + ["/usr/local/bin/umu-run"])
@@ -968,7 +968,6 @@ APPROVED_DYNAMIC_WHICH = {
     (MAINTENANCE, "ai_open_check"): ("shutil.which(binary)",),
     ("lib/swayshell/wallpapers.py", "executable"): ("shutil.which(name)",),
     ("lib/swayshell/system_information.py", "package_installed"): ("shutil.which(tool)",),  # pacman or rpm
-    ("lib/swayshell/firewall.py", "read_activity"): ("which or shutil.which",),  # ss and journalctl
 }
 RUN_CALLS = ("run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput")
 OS_PROGRAM_CALL = re.compile(r"(?:exec[lv]p?e?|spawn[lv]p?e?|posix_spawnp?)")

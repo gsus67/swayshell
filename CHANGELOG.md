@@ -9,6 +9,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
+  pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
+  modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del
+  usuario podía ejecutarse en su lugar. Ahora solo se usan `/usr/bin/ss`, `/usr/sbin/ss` y
+  `/usr/bin/journalctl`, como el resto de herramientas del cortafuegos y como exige
+  `docs/DISENO-SELINUX-FIREWALL.md`; si ninguna existe, la pestaña indica que la herramienta
+  falta. Nuevas pruebas comprueban las rutas fijas y que un programa del mismo nombre en
+  `PATH` no las sustituye, y se retira la excepción de `shutil.which` de las reglas del
+  proyecto. El instalador declara además el paquete que provee `ss` (`iproute` en Fedora,
+  `iproute2` en Arch), con una prueba que fija ambos nombres.
 - **Las pestañas de red se declaran como el resto de grupos de opciones
   (#370).** Las pestañas Wi-Fi, Punto de acceso y Cableada fijaban a mano
   `Accessible.checkable` y `Accessible.checked` sin usar `checkable`, `checked`
