@@ -380,6 +380,30 @@ class EnableTests(DisksLayout):
         self.assertEqual(runner.calls, [])
         self.assertEqual(self.fstab.read_text(), "")
 
+    def test_a_mount_point_whose_stat_fails_is_not_taken_for_missing(self):
+        self.fstab.write_text("")
+        point = self.mount_root / "DATOS"
+        point.mkdir()
+        runner = FakeRunner()
+        real_lstat = disks.Path.lstat
+
+        def lstat(path, *args, **kwargs):
+            if path == point:
+                raise PermissionError(13, "Permission denied")
+            return real_lstat(path, *args, **kwargs)
+
+        # Si no se puede ni consultar la carpeta no se propone crearla: se avisa de que no se lee.
+        for language in ("es", "en"):
+            with self.subTest(language=language), using_language(language), \
+                    patch.object(disks.Path, "lstat", lstat), \
+                    patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(disks.run(disks.MOUNT_AT_BOOT, "1234-ABCD", 1000, 1000, rows=[self.row()],
+                                           runner=runner, **self.paths()), disks.POINT_UNREADABLE)
+                self.assertEqual(out.getvalue().strip(),
+                                 disks.t("startmenu.disks_point_unreadable", name=str(point)))
+        self.assertEqual(runner.calls, [])
+        self.assertEqual(self.fstab.read_text(), "")
+
     def test_only_an_attempted_action_says_that_nothing_was_changed(self):
         for language, phrase in (("es", "no se ha cambiado nada"), ("en", "nothing was changed")):
             with self.subTest(language=language), using_language(language):

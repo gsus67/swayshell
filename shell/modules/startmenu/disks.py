@@ -392,11 +392,19 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
     taken = {str(point), str((real_root or mount_root) / name)}
     if point.parent != mount_root or taken & used_mountpoints(text):
         return 2, None
-    created = not point.exists()
-    if point.is_symlink():
+    # Solo «no existe» autoriza crearla: cualquier otro fallo del stat no dice nada de la carpeta.
+    try:
+        info = point.lstat()
+    except FileNotFoundError:
+        info, created = None, True
+    except OSError:
+        return POINT_UNREADABLE, {"name": str(point)}
+    else:
+        created = False
+    if info is not None and stat.S_ISLNK(info.st_mode):
         return 2, None
     try:
-        busy = not created and (not point.is_dir() or any(point.iterdir()))
+        busy = not created and (not stat.S_ISDIR(info.st_mode) or any(point.iterdir()))
     except OSError:
         # Sin poder listarla no se puede dar por vacía ni por ocupada.
         return POINT_UNREADABLE, {"name": str(point)}
