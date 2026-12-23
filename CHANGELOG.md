@@ -482,6 +482,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   clasifican redondeados a 8 bits como los reduce Qt: un alfa de 128 o menos no se ve. Al
   clasificar el color no se vuelven a comprobar los índices de la paleta.
 
+- **La consulta NVIDIA ya no se salta tics (#278).** Los tics del temporizador se desvían
+  (unos 250 ms con 5 s, hasta un 5 % del intervalo) y la consulta, que exige como mínimo 5 s
+  o el intervalo entre dos, esperaba al tic siguiente (5 s pasaban a 10 s, y con
+  1 s un tic a los 4,95 s pasaba al siguiente, a unos 6 s). Ahora el tic admite una
+  tolerancia del 10 % de la espera (500 ms con 5 s, 1 s con 10 s) y el periodo real es el
+  configurado; cualquier otra petición (p. ej. volver a declarar NVIDIA) sigue exigiendo la
+  espera entera.
 - **Pantallas: guardar la disposición (parte 4, refs #214).** `display_cli.py save` escribe las
   pantallas conectadas en `outputs.conf`, que el instalador incluye en su bloque de la
   configuración de Sway (vuelve a ejecutarlo en una instalación anterior). Identifica cada una
