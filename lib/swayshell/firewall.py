@@ -209,8 +209,10 @@ def _failure_detail(result):
     if result.timed_out or result.os_error:
         return ""
     said = result.stderr if (result.stderr or "").strip() else result.stdout
-    # Removing format characters can leave runs of spaces: collapse them after sanitizing.
-    return " ".join(sanitize_activity_text(" ".join((said or "").split()), 140).split())
+    # Escapes go before the whitespace is collapsed: joining first would turn "ESC, newline, x" into the escape
+    # "ESC space x" and eat real text. Removing format characters can leave runs of spaces: collapse again.
+    stripped = _strip_terminal_sequences(said) if isinstance(said, str) else ""
+    return " ".join(_drop_controls(" ".join(stripped.split())).split())[:140].strip()
 
 
 def _read_text(value):
@@ -1041,23 +1043,37 @@ ACTIVITY_LIMIT = 100
 ACTIVITY_OUTPUT_LIMIT = 1024 * 1024
 
 
+# String commands (OSC window title, DCS, SOS, PM, APC; ESC ] P X ^ _ or the 8-bit U+0090/0098/009D-009F) end with
+# BEL or ST (ESC \ or U+009C); an unterminated one runs to the end. As in a terminal's parser, CAN, SUB, ESC and any
+# other 8-bit control abort one, so the real text after it survives. An aborting ESC goes with the short sequence it
+# starts (ESC [ ... final, ESC X, ESC ( B) or alone when no sequence follows (ESC ESC, DEL, a newline); a C1 control
+# is left in place because it may open a new sequence, and the controls still left are dropped afterwards.
+_STRING_SEQUENCE_RE = re.compile(
+    r"(?:\x1b[\]PX^_]|[\x90\x98\x9d\x9e\x9f])[^\x07\x18\x1a\x1b\x80-\x9f]*"
+    r"(?:\x07|\x9c|[\x18\x1a]|\x1b(?:\[[0-?]*[ -/]*[@-~]|[ -/]*[0-~])?|(?=[\x80-\x9b\x9d-\x9f])|\Z)")
+# CSI is ESC [ or the 8-bit control U+009B.
+_CSI_RE = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]")
+# Any other escape: charset selection such as ESC ( B (tput sgr0) and two-character ones.
+_SHORT_ESCAPE_RE = re.compile(r"\x1b[ -/]*[0-~]")
+
+
+def _strip_terminal_sequences(value):
+    """Text without terminal escape sequences (cut to 4096 characters first); other controls stay."""
+    # String commands go first: a colour sequence inside one must not be removed beforehand, or the string would
+    # swallow the text after it.
+    value = _STRING_SEQUENCE_RE.sub("", value[:4096])
+    return _SHORT_ESCAPE_RE.sub("", _CSI_RE.sub("", value))
+
+
+def _drop_controls(value):
+    return "".join(char for char in value if not unicodedata.category(char).startswith("C"))
+
+
 def sanitize_activity_text(value, limit=512):
     """Bound untrusted display text, removing terminal escapes and controls; markup remains literal."""
     if not isinstance(value, str):
         return ""
-    value = value[:4096]
-    # String commands (OSC window title, DCS, SOS, PM, APC; 8-bit U+0090/0098/009D-009F) end with BEL, ESC \ or
-    # U+009C; an unterminated one runs to the end. Another escape inside one aborts it and is consumed as a short
-    # sequence, so the real text after it survives. They go first: a colour sequence inside one must not be
-    # removed beforehand, or the string would swallow the text after it.
-    value = re.sub(
-        r"(?:\x1b[\]PX^_]|[\x90\x98\x9d\x9e\x9f])[^\x07\x1b\x9c]*"
-        r"(?:\x07|\x9c|\x1b(?:\[[0-?]*[ -/]*[@-~]|[ -/]*[0-~])|\x1b?\Z)", "", value)
-    # CSI is ESC [ or the 8-bit control U+009B.
-    value = re.sub(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]", "", value)
-    # Any other escape: charset selection such as ESC ( B (tput sgr0) and two-character ones.
-    value = re.sub(r"\x1b[ -/]*[0-~]", "", value)
-    return "".join(char for char in value if not unicodedata.category(char).startswith("C")).strip()[:limit]
+    return _drop_controls(_strip_terminal_sequences(value)).strip()[:limit]
 
 
 def _socket_endpoint(value):

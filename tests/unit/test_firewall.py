@@ -470,6 +470,27 @@ class FirewallTerminalCliTests(unittest.TestCase):
                                 ("\x90q\x9cx", "ERROR: x")):
             with self.subTest(title=title):
                 self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", "ERROR: " + title)), expected)
+        # A string command aborted by another ESC (even one that starts no sequence), DEL, U+009C or a newline
+        # never leaves its content visible, and the text after the abort survives.
+        for title, expected in (("\x1b]0;secret\x1b\x1b\nok", "ERROR: ok"), ("\x1b]0;secret\x1b\x7fok", "ERROR: ok"),
+                                ("\x1b]0;secret\x1b\x9cok", "ERROR: ok"), ("\x1b]0;secret\x1b\nok", "ERROR: ok"),
+                                ("\x1b]0;secret\x1b\x1b]0;more\x07ok", "ERROR: ok"),
+                                ("\x1b]0;secret\n", "ERROR:"), ("\x1bPsecret\x1b\x1b", "ERROR:")):
+            with self.subTest(title=title):
+                self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", "ERROR: " + title)), expected)
+        # CAN, SUB and the other 8-bit controls abort a string command; the text that follows is not swallowed.
+        for abort in ("\x18", "\x1a", "\x85", "\x80", "\x9a"):
+            with self.subTest(abort=abort):
+                self.assertEqual(fw.sanitize_activity_text("a\x1b]0;secret" + abort + "bc"), "abc")
+                self.assertEqual(fw.sanitize_activity_text("a\x9d0;secret" + abort + "bc"), "abc")
+        # An aborting 8-bit control that opens another sequence starts it: a CSI is removed, a string swallows.
+        self.assertEqual(fw.sanitize_activity_text("a\x1b]0;secret\x9b31mbc"), "abc")
+        self.assertEqual(fw.sanitize_activity_text("a\x1b]0;secret\x9d0;more\x07bc"), "abc")
+        # Escapes are removed before whitespace is collapsed: "ESC, newline, text" is not "ESC space text".
+        for spoken, expected in (("a\x1b\nb c", "a b c"), ("a\x1b \n b", "a b"), ("a\x1b\t\x1b\nbc", "a bc"),
+                                 ("a\x1b]0;t\x1b\n b", "a b")):
+            with self.subTest(said=spoken):
+                self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", spoken)), expected)
         # 8-bit CSI (U+009B) is a colour sequence too, not a visible "31m".
         self.assertEqual(fw.sanitize_activity_text("a\x9b31mred\x9b0m b"), "ared b")
         self.assertEqual(len(fw._failure_detail(fw.CommandResult(1, said * 20, ""))), 140)
