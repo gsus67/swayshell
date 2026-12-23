@@ -456,7 +456,7 @@ tema para escribir la contraseña en la pantalla activa. El shell conserva
 transitoria del gestor de usuario (`systemd-run` + `unix_chkpwd`, solo cuentas
 locales `pam_unix`), enviando la contraseña únicamente por `stdin` y aplicando
 una pausa de 2 segundos tras cada intento fallido. `swayshellctl lock` respeta
-`lock.backend`; con el nativo verifica `isLocked` durante unos 2 segundos y, si el
+`lock.backend`; con el nativo verifica `isLocked` durante 3 segundos como máximo y, si el
 shell no está disponible o no ha llegado a pedir el bloqueo, recurre a swaylock si
 están disponibles sus requisitos. La llamada directa
 `quickshell ipc -p …/shell/shell.qml call swayshell lock` activa el nativo.

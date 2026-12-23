@@ -241,9 +241,10 @@ comprobar las herramientas.
 `IpcHandler` expone `lock()` e `isLocked()` en el destino `swayshell`.
 `isLocked()` es verdadero cuando el shell ha pedido el bloqueo nativo y Sway no lo
 ha rechazado; no espera a que el compositor lo confirme. Cuando se usa el backend
-nativo, los puntos de entrada comprueban `isLocked()` durante unos 2 segundos (más
-que el plazo de la comprobación de herramientas, para no lanzar `swaylock` mientras
-el shell todavía la espera) y recurren a `swaylock` cuando el shell no está
+nativo, los puntos de entrada comprueban `isLocked()` durante 3 segundos como máximo,
+medidos con un reloj (ninguna consulta lenta los alarga: 2 del plazo de la comprobación
+de herramientas y 1 de margen, para no lanzar `swaylock` mientras el shell todavía la
+espera o lanza su respaldo) y recurren a `swaylock` cuando el shell no está
 disponible o sigue siendo falso. Si el shell
 cae o se reinicia con la sesión bloqueada, un marcador privado en
 `$XDG_RUNTIME_DIR` asociado a la sesión activa de Sway permite al nuevo shell

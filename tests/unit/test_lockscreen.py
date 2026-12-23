@@ -135,9 +135,72 @@ class LockIntegrationTests(unittest.TestCase):
     @patch("swayshell.wallpapers.time.sleep")
     @patch("swayshell.wallpapers.ipc_is_locked", side_effect=[False, True])
     def test_confirm_shell_locked_checks_is_locked_after_delay(self, check, sleep):
-        self.assertTrue(bg.confirm_shell_locked(delay=0.1, attempts=3))
+        self.assertTrue(bg.confirm_shell_locked(delay=0.1, window=3))
         self.assertEqual(check.call_count, 2)
         self.assertEqual(sleep.call_count, 2)
+
+    @staticmethod
+    def _fake_clock(query_seconds):
+        """A monotonic clock that only moves when the code sleeps or runs an IPC query."""
+        clock = {"now": 1000.0, "queries": 0}
+
+        def sleep(seconds):
+            clock["now"] += seconds
+
+        def is_locked(timeout=5):
+            clock["queries"] += 1
+            clock["now"] += min(query_seconds, timeout)  # a subprocess is killed at its timeout
+            return False
+
+        return clock, sleep, is_locked
+
+    def _run_confirm(self, query_seconds):
+        clock, sleep, is_locked = self._fake_clock(query_seconds)
+        with patch("swayshell.wallpapers.time.monotonic", side_effect=lambda: clock["now"]), \
+                patch("swayshell.wallpapers.time.sleep", side_effect=sleep), \
+                patch("swayshell.wallpapers.ipc_is_locked", side_effect=is_locked):
+            start = clock["now"]
+            result = bg.confirm_shell_locked()
+        return result, clock["now"] - start, clock["queries"]
+
+    def test_confirm_shell_locked_total_wait_is_bounded_even_with_slow_queries(self):
+        # El plazo es de tiempo, no de intentos: con consultas instantáneas, lentas (1 s) o que
+        # agotan su plazo (5 s) la espera total no supera la ventana más el mínimo de una consulta.
+        limit = bg.LOCK_CONFIRM_WINDOW + bg.LOCK_CONFIRM_MIN_QUERY
+        for query_seconds in (0.0, 0.5, 1.0, 5.0):
+            with self.subTest(query_seconds=query_seconds):
+                result, elapsed, queries = self._run_confirm(query_seconds)
+                self.assertFalse(result)
+                self.assertGreater(queries, 0)
+                self.assertGreaterEqual(elapsed, bg.LOCK_CONFIRM_WINDOW - 1e-6)
+                self.assertLessEqual(elapsed, limit + 1e-6)
+
+    def test_confirm_shell_locked_bounds_each_query_by_the_time_left(self):
+        timeouts = []
+        clock = {"now": 0.0}
+
+        def is_locked(timeout=5):
+            timeouts.append(timeout)
+            clock["now"] += timeout
+            return False
+
+        with patch("swayshell.wallpapers.time.monotonic", side_effect=lambda: clock["now"]), \
+                patch("swayshell.wallpapers.time.sleep", side_effect=lambda s: clock.update(now=clock["now"] + s)), \
+                patch("swayshell.wallpapers.ipc_is_locked", side_effect=is_locked):
+            bg.confirm_shell_locked(delay=0.15, window=3.0)
+        self.assertGreater(len(timeouts), 0)
+        self.assertTrue(all(0 < value <= bg.IPC_QUERY_TIMEOUT for value in timeouts))
+        self.assertLessEqual(clock["now"], 3.0 + bg.LOCK_CONFIRM_MIN_QUERY + 1e-6)
+
+    def test_ipc_is_locked_passes_its_timeout_to_the_query(self):
+        with patch("swayshell.wallpapers.quickshell_executable", return_value="/usr/bin/quickshell"), \
+                patch("swayshell.wallpapers.shell_path", return_value=Path("/x/shell.qml")), \
+                patch("swayshell.wallpapers.subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, stdout="true\n")
+            self.assertTrue(bg.ipc_is_locked(timeout=1.25))
+            self.assertEqual(run.call_args.kwargs["timeout"], 1.25)
+            run.side_effect = subprocess.TimeoutExpired("qs", 1.25)
+            self.assertFalse(bg.ipc_is_locked(timeout=1.25))
 
     def test_lock_state_marker_tracks_current_sway_session_only(self):
         with tempfile.TemporaryDirectory() as runtime_dir:
@@ -350,7 +413,7 @@ class LockIntegrationTests(unittest.TestCase):
         # lock() la primera vez que se bloquea (también el rescate de un bloqueo previo, que
         # llama a lock() desde checkLockRecovery).
         source = (ROOT / "shell/core/LockScreen.qml").read_text(encoding="utf-8")
-        completed = re.search(r"Component\.onCompleted:\s*\{(.*?)\n    \}", source, re.S)
+        completed = re.search(r"Component\.onCompleted:\s*\{(.*?)\n    \}", source, re.DOTALL)
         self.assertIsNotNone(completed)
         self.assertNotIn("probeAuthTools", completed.group(1))
         self.assertNotIn("startNextHelperProbe", completed.group(1))
@@ -380,11 +443,12 @@ class LockIntegrationTests(unittest.TestCase):
         self.assertIn("triggerFallbackLock(true);", step)
         self.assertLess(step.index("stopFallback();"), step.index("takeNativeLock();"))
         # Plazos: el temporizador usa la constante y al vencer recurre al respaldo.
-        deadline = re.search(r"interval: LockAuth\.TOOLS_TIMEOUT_MS(.*?)\n    \}", source, re.S)
+        deadline = re.search(r"interval: LockAuth\.TOOLS_TIMEOUT_MS(.*?)\n    \}", source, re.DOTALL)
         self.assertIsNotNone(deadline)
         self.assertIn("running: lockScreen.lockAwaitingTools", deadline.group(1))
         self.assertIn("lockScreen.triggerFallbackLock(true);", deadline.group(1))
-        # La espera al compositor sale de la misma constante que usa `swayshellctl`.
+        # La espera al compositor del propio shell usa su constante; `swayshellctl` no la usa
+        # (espera TOOLS_TIMEOUT_MS más un margen, ver wallpapers.LOCK_CONFIRM_WINDOW).
         self.assertIn("interval: LockAuth.LOCK_VERIFY_MS", source)
 
     def test_lock_screen_native_lock_is_the_only_way_to_open_the_session(self):
@@ -401,18 +465,23 @@ class LockIntegrationTests(unittest.TestCase):
         self.assertIn("LockAuth.UNIX_CHKPWD_PATHS[helperProbeIndex]", authenticate)
         self.assertIn("LockAuth.buildCommand(effectiveHelper, currentUsername)", authenticate)
 
-    def test_lock_confirmation_window_outlasts_the_tools_deadline(self):
-        # La confirmación de `swayshellctl lock` debe esperar más que el plazo de la
-        # comprobación del primer bloqueo; pasado ese plazo el respaldo lo lanza el shell.
+    def test_lock_confirmation_window_outlasts_the_tools_deadline_with_a_margin(self):
+        # La confirmación de `swayshellctl lock` debe esperar el plazo de la comprobación del
+        # primer bloqueo (TOOLS_TIMEOUT_MS) y un margen: pasado el plazo el respaldo lo lanza
+        # el shell, y `isLocked` sigue siendo falso mientras.
         auth = (ROOT / "shell/core/LockAuth.js").read_text(encoding="utf-8")
-        tools = int(re.search(r"TOOLS_TIMEOUT_MS = (\d+);", auth).group(1))
-        with patch("swayshell.wallpapers.time.sleep") as sleep, \
-                patch("swayshell.wallpapers.ipc_is_locked", return_value=False):
-            self.assertFalse(bg.confirm_shell_locked())
-        waited_ms = sum(call.args[0] for call in sleep.call_args_list) * 1000
-        self.assertGreater(waited_ms, tools)
-        with patch("swayshell.wallpapers.time.sleep"), \
-                patch("swayshell.wallpapers.ipc_is_locked", side_effect=[False] * 9 + [True]) as check:
+        tools_ms = int(re.search(r"TOOLS_TIMEOUT_MS = (\d+);", auth).group(1))
+        self.assertEqual(bg.LOCK_CONFIRM_TOOLS_S * 1000, tools_ms)
+        self.assertGreaterEqual(bg.LOCK_CONFIRM_MARGIN_S, 0.5)
+        self.assertEqual(bg.LOCK_CONFIRM_WINDOW, bg.LOCK_CONFIRM_TOOLS_S + bg.LOCK_CONFIRM_MARGIN_S)
+        result, elapsed, _ = self._run_confirm(0.0)
+        self.assertFalse(result)
+        self.assertGreater(elapsed * 1000, tools_ms + 500)
+        clock, sleep, _ = self._fake_clock(0.0)
+        answers = iter([False] * 9 + [True])
+        with patch("swayshell.wallpapers.time.monotonic", side_effect=lambda: clock["now"]), \
+                patch("swayshell.wallpapers.time.sleep", side_effect=sleep), \
+                patch("swayshell.wallpapers.ipc_is_locked", side_effect=lambda timeout=5: next(answers)) as check:
             self.assertTrue(bg.confirm_shell_locked())
         self.assertEqual(check.call_count, 10)
 
