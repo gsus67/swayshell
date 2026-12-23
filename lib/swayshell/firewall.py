@@ -1208,7 +1208,7 @@ def _missing_polkit_agent_error(result):
     return any(marker in combined for marker in POLKIT_AGENT_MISSING_MARKERS)
 
 
-def _read_text_file(path, unreadable=""):
+def _read_text_file(path, unreadable):
     try:
         # Newlines untranslated: the shell keeps the CR of a CRLF file in the value.
         with open(path, encoding="utf-8", errors="replace", newline="") as handle:

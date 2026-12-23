@@ -172,7 +172,10 @@ entender, `bootConfOff` es falso y con la unidad habilitada `bootState` es
 
 Que no se sepa si arranca con el equipo no es que esté apagado, ni lo contrario:
 `active` (si está encendido ahora) y la elección del motor no dependen de esa
-lectura estricta, que solo decide `bootState` y `bootConfOff`. `active` es lo que
+lectura estricta, que decide `bootState`, `bootConfOff` y `bootConfFixable`, y
+también si hace falta autorización y si las reglas están cargadas
+(`needsAuth`, `rulesLoaded`); las políticas predeterminadas tampoco salen de un
+`/etc/default/ufw` que no se entienda. `active` es lo que
 lee UFW por su cuenta, también cuando los dos archivos se entienden (un
 `ENABLED=Yes` está encendido para UFW aunque no cargue reglas al arrancar):
 de `/etc/default/ufw` y después de
@@ -188,9 +191,11 @@ página, el tabulador vertical y los separadores Unicode no la acaban.
 Con `ufw.conf` ilegible, la lectura no dice nada y `active` es falso, salvo que
 `ufw status` no responda sin privilegios y `systemctl is-active ufw.service`
 diga `active` (solo al usar la ventana). Con `ufw.conf` legible, aunque la
-lectura estricta no lo entienda, la unidad no se consulta: `ufw.service` sigue
-activa (`RemainAfterExit`) con `ENABLED=no` y no dice si el cortafuegos está
-encendido. Cada consulta lee `/etc/ufw/ufw.conf` y `/etc/default/ufw` una sola
+lectura estricta no lo entienda, la unidad no decide `active`: `ufw.service`
+sigue activa (`RemainAfterExit`) con `ENABLED=no` y no dice si el cortafuegos
+está encendido. Solo la elección del motor, con los dos cortafuegos instalados
+y firewalld parado, consulta `systemctl is-active ufw.service` antes de leer
+los archivos. Cada consulta lee `/etc/ufw/ufw.conf` y `/etc/default/ufw` una sola
 vez, a lo sumo: el motor, `bootState`, `bootConfOff` y `active` salen de la
 misma copia, aunque los archivos cambien mientras tanto.
 
