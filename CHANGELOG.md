@@ -18,8 +18,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   el servicio no está en marcha, también si eso se descubre en esas consultas, al cambiar
   Wi-Fi o al guardar un perfil. Si el IPv4 ya se había guardado, el aviso es que no se
   pudo reaplicar. Al empezar una acción se retira el aviso anterior, para que se vea lo
-  que pasa con ella. Las lecturas que la siguen que fallan ya no sustituyen lo que dejó
-  (tampoco si agotan el tiempo límite o el tamaño), salvo que descubran la ausencia de
+  que pasa con ella. Las lecturas posteriores que fallen ya no sustituyen el aviso que dejó
+  la acción (tampoco si agotan el tiempo límite o el tamaño), salvo que descubran la ausencia de
   nmcli o NetworkManager. Un aviso de tiempo límite o de tamaño que dejó una lectura no
   oculta que falta nmcli o NetworkManager ni que no se pudo leer el IPv4; el que dejó una
   acción solo cede ante la ausencia, salvo el de que no se pudo reaplicar el IPv4
