@@ -32,6 +32,25 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   queda como «Desconocido» o «Cargando aplicaciones…» (o «Comprobando herramientas del
   sistema…» si aún se comprueba el sistema), sin ejecutar nada. Si falta /dev/kvm se muestra
   ese motivo en vez de «Desconocido» y del aviso de lista no leída.
+- **Pruebas: los módulos de plazos también usan el perfil aislado (#347).** Los módulos
+  `test_firewall_deadlines`, `test_privileged_timeout` y `test_selinux_deadlines` no cargaban
+  `tests.unit.profile_env` antes de importar código del proyecto, que es el orden que exige
+  `test_profile_isolation` (y esa prueba fallaba por ello). El riesgo real sobre el perfil
+  afectaba a `test_firewall_deadlines`: ejecutado como guion, o como único módulo cargado,
+  no se aislaba y podía tocar las carpetas del perfil real de quien lanza las pruebas; en un
+  `discover` completo ya quedaba aislado porque otros módulos cargan `tests.unit`
+  (`tests/unit/__init__.py`) antes que él; `test_privileged_timeout` y `test_selinux_deadlines`
+  tampoco ponían en riesgo el perfil. Ahora cada uno carga el perfil temporal antes de importar
+  nada del proyecto, como el resto de módulos de pruebas (#270).
+- **SELinux: la vista previa de una solución de puerto se anula si Contextos cambia sus listas
+  (#330).** La vista previa de una solución de Avisos que cambia un puerto se calcula con las
+  listas de puertos de Contextos, y aplicarla reutiliza esas mismas listas. Hasta ahora solo lo
+  impedían las condiciones de la vista de Avisos; ahora la ventana descarta esa vista previa en
+  cuanto cambia la lista local o la de la política (se leen, se descartan o se actualizan), de modo
+  que no se puede aplicar con listas distintas de las que se mostraron. Con la tarjeta de
+  confirmación abierta, la vista de Avisos vuelve a pedir la vista previa con las listas nuevas
+  (también si estaba rechazada), así que la tarjeta no queda sin pasos ni motivo. Una solución
+  que ya se está aplicando, las de booleanos y la vuelta a Enforcing no se tocan.
 - **CI: el job de pruebas unitarias admite hasta 60 minutos (#336).** La suite ya tarda entre
   26 y 30 minutos y el límite de 30 del job `unit` en `.github/workflows/unit.yml` la
   cancelaba al rozarlo. Se sube a 60 minutos, que sigue cortando un panel colgado mucho antes
