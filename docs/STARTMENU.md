@@ -439,26 +439,37 @@ Apagar. El menú consulta `CanHibernate` de logind cada vez que se abre, salvo e
 [Primeros pasos](#primeros-pasos): allí espera a que pases a otra sección,
 busques o elijas **Ver tus archivos** o la fila de Windows de una instalación que
 quedó a medias.
-Hibernar permanece visible. Si logind no lo permite, selecciona la fila
-atenuada para ver qué revisar. Cada control queda deshabilitado si falta su herramienta.
-**Bloquear** usa `swaylock -f` como backend primario y predeterminado, en una
-unidad transitoria de systemd de usuario (`systemd-run`), con `pgrep` para
-comprobar si ya está activo. `lock.backend` en `config.json` permite elegir
-`"swaylock"` (predeterminado) o `"quickshell"` (bloqueo nativo). Si faltan
-herramientas o el entorno de sesión requerido por swaylock, se intenta el
-bloqueo nativo si está disponible.
+En la lista Energía, Hibernar permanece visible: si logind no lo permite,
+selecciona la fila atenuada para ver qué revisar, y cada control queda
+deshabilitado si falta su herramienta. En cambio, el desplegable del botón de
+energía de los diseños Eleven y Crystal no muestra Suspender ni Hibernar cuando
+no están disponibles. Ese desplegable no hace ninguna consulta propia: usa lo
+que ya se comprobó, y hasta entonces cuenta ambas acciones como no disponibles.
+Por eso, en Primeros pasos, antes de que la consulta se haga (al pasar a otra
+sección, buscar o elegir una de las filas citadas), el desplegable oculta
+Suspender e Hibernar aunque el equipo las permita; aparecen cuando la consulta
+termina.
+**Bloquear** desde el menú de Inicio o el panel `power` activa el bloqueo
+nativo, sin consultar `lock.backend`; si el nativo no está disponible o Sway lo
+rechaza, recurre a `swaylock`. En cambio, `swayshellctl lock` usa `swaylock -f`
+como backend primario y predeterminado, en una unidad transitoria de systemd de
+usuario (`systemd-run`), con `pgrep` para comprobar si ya está activo.
+`lock.backend` en `config.json` permite elegir para ese comando `"swaylock"`
+(predeterminado) o `"quickshell"` (bloqueo nativo). Si faltan herramientas o el
+entorno de sesión requerido por swaylock, se intenta el bloqueo nativo si está
+disponible.
 
 El bloqueo nativo de Quickshell (`WlSessionLock` mediante `ext-session-lock`)
-es una opción explícita y un respaldo: muestra en cada pantalla el fondo
-actual desenfocado y ligeramente oscurecido, con una única caja centrada del
-tema para escribir la contraseña en la pantalla activa. El shell conserva
-`NoNewPrivileges=yes`; la clave se verifica en un ayudante aparte de una unidad
-transitoria del gestor de usuario (`systemd-run` + `unix_chkpwd`, solo cuentas
-locales `pam_unix`), enviando la contraseña únicamente por `stdin` y aplicando
-una pausa de 2 segundos tras cada intento fallido. `swayshellctl lock` respeta
-`lock.backend`; con el nativo verifica `isLocked` tras un breve retardo y, si el
-shell no está disponible o no ha llegado a pedir el bloqueo, recurre a swaylock si
-están disponibles sus requisitos. La llamada directa
+muestra en cada pantalla el fondo actual desenfocado y ligeramente oscurecido,
+con una única caja centrada del tema para escribir la contraseña en la pantalla
+activa. El shell conserva `NoNewPrivileges=yes`; la clave se verifica en un
+ayudante aparte de una unidad transitoria del gestor de usuario (`systemd-run` +
+`unix_chkpwd`, solo cuentas locales `pam_unix`), enviando la contraseña
+únicamente por `stdin` y aplicando una pausa de 2 segundos tras cada intento
+fallido. `swayshellctl lock` respeta `lock.backend`; con el nativo verifica
+`isLocked` tras un breve retardo y, si el shell no está disponible o no ha
+llegado a pedir el bloqueo, recurre a swaylock si están disponibles sus
+requisitos. La llamada directa
 `quickshell ipc -p …/shell/shell.qml call swayshell lock` activa el nativo.
 
 En su primer bloqueo, el nativo comprueba `systemd-run` y `unix_chkpwd`. Si falta
