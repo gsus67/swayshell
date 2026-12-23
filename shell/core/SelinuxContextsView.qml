@@ -99,11 +99,14 @@ Item {
         : labelResult ? I18n.t("selinux.ctx_label_" + labelResult.status) : ""
 
     // The requests of the forms, as the helper takes them.
+    // A path typed with the subfolders suffix already (/srv/web(/.*)?) is used as it is: the suffix is
+    // not added a second time, whatever the option says, and the note under the field says so.
+    readonly property bool fileTypedSuffix: Contexts.splitPattern(filePath.trim()).suffix
     readonly property var fileRequest: ({
         action: "set-context",
-        pattern: filePath.trim() + (fileSubfolders ? "(/.*)?" : ""),
+        pattern: filePath.trim() + (fileSubfolders && !fileTypedSuffix ? "(/.*)?" : ""),
         type: fileType,
-        relabelPath: fileRelabel ? (fileRelabelPath.trim() || filePath.trim()) : null
+        relabelPath: fileRelabel ? (fileRelabelPath.trim() || Contexts.patternBase(filePath.trim())) : null
     })
     readonly property var removeRequest: ({action: "remove-context", pattern: removePattern.trim()})
     readonly property var relabelRequest: ({action: "relabel", path: relabelPath.trim(), scope: relabelScope})
@@ -648,9 +651,15 @@ Item {
                     objectName: "selinuxCtxFileSubfolders"
                     Accessible.name: I18n.t("selinux.ctx_file_subfolders")
                     entries: [{value: "yes", label: I18n.t("selinux.ctx_file_subfolders")}]
-                    current: view.fileSubfolders ? "yes" : ""
+                    current: view.fileSubfolders || view.fileTypedSuffix ? "yes" : ""
                     prefix: "selinuxCtxFileSubfolders_"
                     onChosen: view.fileSubfolders = !view.fileSubfolders
+                }
+
+                SectionNote {
+                    objectName: "selinuxCtxFileSuffixNote"
+                    visible: view.fileTypedSuffix
+                    text: I18n.t("selinux.ctx_file_suffix_typed")
                 }
 
                 SectionNote {

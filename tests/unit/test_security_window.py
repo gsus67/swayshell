@@ -1790,7 +1790,21 @@ ShellRoot {
                                            relabelPath: null}));
         idleView.fileSubfolders = false;
         check("form_no_subfolders", idleView.fileRequest.pattern === "/srv/web");
+        check("form_suffix_note_hidden", !shown(idleView, "selinuxCtxFileSuffixNote"));
         idleView.fileSubfolders = true;
+        // A path typed with the suffix is not given a second one, and the note says why.
+        idleView.filePath = "/srv/web(/.*)?";
+        check("form_typed_suffix", idleView.fileTypedSuffix && idleView.fileValid && !idleView.filePathInvalid
+            && idleView.fileRequest.pattern === "/srv/web(/.*)?" && shown(idleView, "selinuxCtxFileSuffixNote"));
+        idleView.fileSubfolders = false;
+        check("form_typed_suffix_option_off", idleView.fileRequest.pattern === "/srv/web(/.*)?" && idleView.fileValid);
+        idleView.fileSubfolders = true;
+        idleView.fileRelabel = true;
+        check("form_typed_suffix_relabel", idleView.fileValid && idleView.fileRequest.relabelPath === "/srv/web");
+        idleView.fileRelabel = false;
+        idleView.filePath = "/srv/web";
+        check("form_suffix_note_gone", !idleView.fileTypedSuffix && !shown(idleView, "selinuxCtxFileSuffixNote")
+            && idleView.fileRequest.pattern === "/srv/web(/.*)?");
         for (const bad of ["/etc/passwd", "/srv/web; reboot", "/srv/../etc", "srv/web", "/usr/share", "/srv/a+b"]) {
             idleView.filePath = bad;
             check("form_invalid_" + bad, !idleView.fileValid && !named(idleView, "selinuxCtxFileReview").interactive);
