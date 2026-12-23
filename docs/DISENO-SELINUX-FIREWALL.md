@@ -554,21 +554,30 @@ las escrituras: `setsebool`, `semanage fcontext -a`/`-d`, `semanage port
      que empieza por `origen/`). El destino se ignora (con `/var/home /home` o
      `/etc/extensions/* /` no se bloquearía todo `/home` ni todas las rutas), y
      el origen se corta en su primer componente que no es un nombre plano (`*`).
-   - **Puertos:** no hay archivo legible, así que las reglas locales se piden
-     con una acción **explícita y privilegiada**, `list-local-ports`
-     (`pkexec semanage port -l -C`, con el mismo transporte `systemd-run --user`,
-     `argv` validado, plazo de 75 s y claves de error propias). Es una lectura:
-     nunca se lanza sola ni al abrir la ventana, y su orden exacto se muestra
-     como en cualquier acción privilegiada. La interfaz pasa el resultado
-     (`rules`, una lista de `{type, protocol, port}`) como último parámetro
-     opcional JSON de `preview-port`/`set-port`/`preview-remove-port`/`remove-port`
-     y el puente lo vuelve a validar (`decode_local_ports`: forma exacta, tipos y
-     puertos con la gramática de la fila **Puerto**, tope de reglas y de tamaño).
-     **Aplicar no vuelve a listar** (no hay una segunda confirmación de Polkit):
-     sin esos datos no se compara nada y `semanage` rechaza por sí mismo un
-     duplicado o una regla que no existe (`selinux.port_failed`). Las reglas
-     `sctp` y `dccp` de la lista se ignoran: ninguna acción las toca y no deben
-     bloquear las de `tcp` y `udp`.
+   - **Puertos:** no hay archivo legible, así que las reglas se piden con dos
+     acciones **explícitas y privilegiadas**, `list-local-ports`
+     (`pkexec semanage port -l -C`) y `list-policy-ports` (`pkexec semanage
+     port -l`), con el mismo transporte `systemd-run --user`, `argv` validado,
+     plazo de 75 s y claves de error propias. Son lecturas: nunca se lanzan
+     solas ni al abrir la ventana, y su orden exacto se muestra como en
+     cualquier acción privilegiada. La interfaz pasa el resultado (listas de
+     `{type, protocol, port}`) como parámetros JSON finales: el alta
+     (`preview-port`/`set-port`) lleva la local y, de la política, las reglas
+     que comparten algún puerto con el nuevo (como mucho 256); la baja
+     (`preview-remove-port`/`remove-port`), solo la local. El puente las vuelve
+     a validar (`decode_local_ports`: forma exacta, tipos y puertos con la
+     gramática de la fila **Puerto**, tope de reglas y de tamaño). **Aplicar no
+     vuelve a listar** (no hay otra confirmación de Polkit). Sin las listas
+     necesarias se rechaza (`selinux.preflight.ports_not_loaded`): no se cuenta
+     con que `semanage` rechace un duplicado, porque puede modificar la regla
+     existente. El alta es un conflicto si una regla local del mismo protocolo
+     comparte algún puerto con la nueva, si la política tiene ese mismo puerto
+     o rango, o si una regla de la política comparte algún puerto y su tipo no
+     es uno de los genéricos (`reserved_port_t`, `hi_reserved_port_t`,
+     `unreserved_port_t`, `ephemeral_port_t`). La baja exige una regla local
+     con exactamente ese puerto o rango. Las reglas `sctp` y `dccp` de las
+     listas se ignoran: ninguna acción las toca y no deben bloquear las de
+     `tcp` y `udp`.
 
 | Operación | Gramática admitida (todo lo demás se rechaza) |
 | --- | --- |
@@ -579,7 +588,7 @@ las escrituras: `setsebool`, `semanage fcontext -a`/`-d`, `semanage port
 | **Carpetas personales** (alta de regla) | Ruta y tipo se validan también **juntos**: todo tipo de la lista salvo `user_home_t` deja entrar a un servicio, así que se rechaza (`selinux.home_type_refused`) sobre `/home/<usuario>` entero y sobre cualquier ruta de `/home` con un componente que empiece por `.` (la carpeta oculta y lo que contiene, y también un archivo oculto suelto, como `/home/ana/.netrc`), con o sin `(/.*)?`. La baja no se limita, para poder quitar reglas antiguas. La confirmación dice quién gana acceso con cada tipo, y con `user_home_t` sobre una de esas rutas avisa de que puede sustituir etiquetas más específicas, y recuerda que las de las claves SSH y GPG ya cuentan como contenido personal al que los servicios llegan con los mismos booleanos (conocido por la política, no comprobado en un equipo real). Límites: solo se mira la ruta y `/home/<nombre>` se toma por una carpeta personal, sin consultar las cuentas: con carpetas anidadas, `/home/dominio/ana` admite todos los tipos sin ese aviso; y `/home/ana/docs(/.*)?` abarca también las subcarpetas ocultas. |
 | **Puerto** (`semanage port -a -t -p`) | **Protocolo:** solo `tcp` o `udp` (minúsculas). **Puerto:** entero decimal de 1 a 65535 sin signo ni ceros a la izquierda, o rango `N-M` con 1 ≤ N < M ≤ 65535. **Tipo:** elemento de una lista cerrada, inicialmente `ssh_port_t`, `http_port_t`, `dns_port_t`, `smtp_port_t`, `vnc_port_t` y `syncthing_port_t`. |
 | **Quitar etiqueta de archivos** (`semanage fcontext -d`) | `argv` = `[pkexec, semanage, "fcontext", "-d", <expresión>]`. Un único indicador `-d` y un único argumento posicional: la **expresión** del patrón, con exactamente la gramática del patrón de `semanage fcontext -a` (misma ruta absoluta, sin `+`, mismo sufijo `(/.*)?` opcional, mismas raíces permitidas) y con cada `.` escapado como `\.` igual que en el alta. Sin `-t`, sin `-a`, sin `-D` (borrado total de reglas locales), sin `-m` ni ningún otro indicador. Que el patrón exista como regla **local** es una comprobación previa (lectura de `file_contexts.local`, igualdad exacta de cadena con la expresión escapada, tal como `semanage` la guardó; véase la capa 2), no del validador. En una tarjeta son dos pasos: `semanage fcontext -d <patrón>` y `restorecon -R <ruta base>`; si el primero falla no se ejecuta el segundo, y si la carpeta ya no existe solo se ejecuta el primero. |
-| **Quitar etiqueta de puerto** (`semanage port -d`) | `argv` = `[pkexec, semanage, "port", "-d", "-p", <tcp\|udp>, <puerto>]`. Protocolo y puerto o rango con la gramática de la fila **Puerto**; sin `-t`, sin `-a`, sin `-D`, sin `-m`. Que el par protocolo/puerto exista como regla **local** es una comprobación previa contra las reglas que la acción `list-local-ports` devolvió a la interfaz (igualdad exacta; véase la capa 2), no del validador y no una lectura de `semanage port -l -C` como usuario. Sin esos datos no se compara y `semanage` rechaza por sí mismo la regla ausente. |
+| **Quitar etiqueta de puerto** (`semanage port -d`) | `argv` = `[pkexec, semanage, "port", "-d", "-p", <tcp\|udp>, <puerto>]`. Protocolo y puerto o rango con la gramática de la fila **Puerto**; sin `-t`, sin `-a`, sin `-D`, sin `-m`. Que el par protocolo/puerto exista como regla **local** es una comprobación previa contra las reglas que la acción `list-local-ports` devolvió a la interfaz (igualdad exacta; véase la capa 2), no del validador y no una lectura de `semanage port -l -C` como usuario. Sin esos datos se rechaza (`selinux.preflight.ports_not_loaded`). |
 | **Volver a Enforcing** (`setenforce 1`) | `argv` = `[pkexec, setenforce, "1"]`: exactamente un argumento posicional cuyo valor es la cadena literal `1`. Se rechazan `0`, `Enforcing`, `enforcing`, `Permissive`, `permissive`, `Disabled`, `-1`, `01`, `1 ` (con espacio), vacío, cualquier indicador y cualquier argumento adicional. `validate_set_enforcing()` no recibe ningún parámetro de usuario: el valor `1` es una constante del módulo. Que el modo actual sea `Permissive` es una comprobación previa (`getenforce`): con `Enforcing` no hay nada que hacer y con `Disabled` el botón no existe. |
 | **Reglas comunes** | Un solo valor por argumento (el `argv` nunca se concatena en una cadena); sin ejecutar en un intérprete de shell; el `argv` lo construye únicamente el validador, con `pkexec` como primer elemento y rutas absolutas de binarios oficiales; la vista previa se obtiene del mismo `argv` con `shlex.join` (el entrecomillado es solo de visualización, para que **Copiar** sea seguro en un intérprete; el `argv` ejecutado no contiene comillas); la lista de tipos solo se amplía mediante un PR que la modifique. |
 
@@ -651,7 +660,9 @@ expresión regular, base igual o bajo el origen de una equivalencia de `subs` y
 `subs_dist` con el `subs_dist` real de Fedora, sin bloquear `/home` ni
 `/mnt`); montaje anidado dentro de la carpeta de `restorecon -R`; regla a
 quitar que no figura en `file_contexts.local` o en las reglas de puertos pasadas
-(por ejemplo, una regla del sistema); reglas `sctp`/`dccp` que no bloquean;
+(por ejemplo, una regla del sistema); alta o baja de puerto sin las listas
+necesarias; puertos y rangos que se solapan con reglas locales o de la
+política; reglas `sctp`/`dccp` que no bloquean;
 `setenforce 1` con el
 modo en `Enforcing` o `Disabled`; cambio del sistema entre la confirmación y la
 ejecución (la segunda comprobación bloquea).
@@ -1165,10 +1176,11 @@ textual `\uFE0E`.
     única con acceso al sistema): enlaces simbólicos por componente (`os.lstat`),
     conflictos y existencia de la regla a quitar con las reglas locales de
     archivos (lectura de `file_contexts.local`, `.subs` y `.subs_dist` de la
-    política de `/etc/selinux/config`, con lectores inyectables), reglas locales
-    de puertos recibidas como parámetro (`list_local_ports` las obtiene con
-    `pkexec semanage port -l -C`; `check_port_add`/`check_port_remove` no
-    ejecutan `semanage`), montajes anidados (`/proc/self/mounts`) y modo actual
+    política de `/etc/selinux/config`, con lectores inyectables), reglas de
+    puertos locales y de la política recibidas como parámetros
+    (`list_local_ports` y `list_policy_ports` las obtienen con `pkexec semanage
+    port -l -C` y `-l`; `check_port_add`/`check_port_remove` no ejecutan
+    `semanage`), montajes anidados (`/proc/self/mounts`) y modo actual
     (`getenforce`, el único programa que lanza). Funciones: `check_mode`,
     `check_file_context_add`, `check_file_context_remove`, `check_port_add`,
     `check_port_remove`, `check_relabel` y `parse_local_ports`. Se ejecutan tras
@@ -1191,8 +1203,10 @@ textual `\uFE0E`.
     `preview-remove-context`/`remove-context` (`semanage fcontext -d` +
     `restorecon -R`), `preview-port`/`set-port`, `preview-remove-port`/
     `remove-port`, `preview-relabel`/`relabel`, `preview-list-local-ports`/
-    `list-local-ports` (lectura privilegiada explícita) y `--terminal`; después
-    vendrán `alerts`, `apply-alert-fix` y `set-enforcing` (solo `setenforce 1`).
+    `list-local-ports` y `preview-list-policy-ports`/`list-policy-ports`
+    (lecturas privilegiadas explícitas), `list-file-rules` y `check-label`
+    (lecturas como el usuario) y `--terminal`; después vendrán `alerts`,
+    `apply-alert-fix` y `set-enforcing` (solo `setenforce 1`).
 - **Modificación en `lib/swayshell/firewall.py` y `lib/swayshell/firewalld_dbus.py`**:
   - Exponer `preview_command(argv)` en `firewall.py` sobre el `argv` real
     (`pkexec` + `firewall-cmd` en las escrituras permanentes y `--runtime-to-permanent`;

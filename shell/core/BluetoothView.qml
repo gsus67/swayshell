@@ -98,7 +98,12 @@ Column {
     onPromptChanged: {
         codeField.textInput.text = "";
         codeRejected = false;
-        Qt.callLater(view.placeKeyboard);
+        placeKeyboardLater.start();
+    }
+    Timer {
+        id: placeKeyboardLater
+        interval: 0
+        onTriggered: view.placeKeyboard()
     }
     Component.onCompleted: { pairingShown = pairing; syncPaired(); sync(foundList, foundRows, found); }
     // Closing the view stops whatever it started.

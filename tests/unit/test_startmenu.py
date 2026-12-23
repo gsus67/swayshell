@@ -2376,6 +2376,49 @@ ShellRoot {
                 root.require(reasons() === Array(4).fill("startmenu.disks_system_partition").join(","),
                     "A system partition must disable every action: " + reasons());
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {disks: [{
+                    name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "/var/mnt/DATA",
+                    status: "startmenu.disks_mnt_link", enabled: false, actionable: false, system: false,
+                    mnt_link: true
+                }]});
+                root.require(reasons() === Array(4).fill("startmenu.disks_mnt_link").join(","),
+                    "A disk behind a rejected /mnt link must name the link: " + reasons());
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {disks: [{
+                    name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "",
+                    status: "startmenu.disks_mnt_absent", status_args: {name: "/var/mnt"},
+                    enabled: false, actionable: false, system: false, mnt_link: false,
+                    boot_link: true, mnt_missing: true
+                }]});
+                // Estado real de entries(): sin montar y sin mnt_link; solo montar al iniciar y reparar nombran la carpeta.
+                const absentText = I18n.t("startmenu.disks_mnt_absent", {name: "/var/mnt"});
+                const absentRow = panel.diskRows[0].description;
+                const absentReasons = actions()
+                    .map(entry => panel.reasonText(Object.assign({page: diskId}, entry)));
+                root.require(absentText.includes("/var/mnt") && !absentText.includes("{")
+                    && absentText !== I18n.t("startmenu.disks_mnt_link")
+                    && absentRow === absentText && absentReasons.length === 4
+                    && absentReasons[2] === absentText && absentReasons[3] === absentText
+                    && absentReasons[0] === ""
+                    && absentReasons[1] === I18n.t("startmenu.disks_not_mounted"),
+                    "The missing /mnt folder must be named in the menu row and in the boot and repair reasons: "
+                    + absentRow + " | " + absentReasons.join(" | "));
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {disks: [{
+                    name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "/var/mnt/DATA",
+                    status: "startmenu.disks_at_boot", enabled: true, actionable: true, system: false,
+                    mnt_link: true
+                }]}, {foot: true, terminal: true});
+                root.require(reasons() === "startmenu.disks_mnt_link,startmenu.disks_mnt_link,,"
+                    + "startmenu.disks_already_shown",
+                    "Its own line must stay removable while open and unmount are blocked: " + reasons());
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {disks: [{
+                    name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "",
+                    status: "startmenu.disks_mnt_link", enabled: false, actionable: false, system: false,
+                    boot_link: true
+                }]});
+                root.require(reasons() === ",startmenu.disks_not_mounted,startmenu.disks_mnt_link,"
+                    + "startmenu.disks_mnt_link",
+                    "An unmounted disk behind a rejected /mnt link must say why boot and repair do nothing: "
+                    + reasons());
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {disks: [{
                     name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "",
                     status: "startmenu.disks_in_fstab", enabled: false, actionable: false, system: false
                 }]});

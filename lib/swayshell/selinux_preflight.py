@@ -16,9 +16,10 @@ needs the policy store (`/var/lib/selinux`), which only root can open, so it is 
 - The local file-context rules and equivalences are plain text files that anyone can read:
   `file_contexts.local`, `file_contexts.subs` and `file_contexts.subs_dist` of the active policy
   (its name comes from SELINUXTYPE of the SELinux configuration, checked against a closed list).
-- The local port rules cannot be read without privileges. They are loaded by an explicit,
-  privileged action of the bridge (`selinux.list_local_ports`) and handed to the port checks as
-  `local_ports`; without them the checks do not compare and `semanage` itself refuses a duplicate.
+- The port rules cannot be read without privileges. The local ones and the ones of the whole
+  policy are loaded by explicit, privileged actions of the bridge (`selinux.list_local_ports`,
+  `selinux.list_policy_ports`) and handed to the port checks as `local_ports` and `policy_ports`;
+  without the lists a check needs, it refuses the change.
 
 Each failure is a `SelinuxError` with one of PREFLIGHT_KEYS. A file that cannot be read or does not
 parse, a command that fails, times out or whose output is cut is `selinux.preflight.read_failed`:
@@ -33,7 +34,7 @@ from . import selinux as se
 PREFLIGHT_KEYS = frozenset({
     "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
     "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
-    "selinux.preflight.read_failed",
+    "selinux.preflight.read_failed", "selinux.preflight.ports_not_loaded",
 })
 MOUNTS_PATH = "/proc/self/mounts"
 MOUNTS_LIMIT = 4 * 1024 * 1024
@@ -54,6 +55,9 @@ FILE_TYPES = {"--": "regular file", "-d": "directory", "-c": "character device",
 # Rules of these protocols are listed by `semanage port -l -C` but are not tcp or udp: they are
 # ignored (no port action here can conflict with them) instead of blocking the tcp and udp ones.
 OTHER_PORT_PROTOCOLS = ("sctp", "dccp")
+# The types the policy gives to whole blocks of ports that no service has: sharing a port with one
+# of their ranges is the normal case of a new rule, not a conflict (the very same range is one).
+GENERIC_PORT_TYPES = frozenset({"reserved_port_t", "hi_reserved_port_t", "unreserved_port_t", "ephemeral_port_t"})
 LIST_HEADER = "SELinux"
 
 
@@ -192,15 +196,25 @@ def parse_equivalences(text):
     return pairs
 
 
+def _equivalences_in(reader, directory):
+    equivalences = []
+    for name in EQUIVALENCE_FILES:
+        equivalences.extend(parse_equivalences(_read_optional(reader, directory + "/" + name)))
+    return equivalences
+
+
+def read_equivalences(reader=None):
+    """The `(source, target)` equivalences of the active policy, without reading its local rules."""
+    reader = reader or read_text
+    return _equivalences_in(reader, "/".join((STORE_ROOT, policy_type(reader), FILES_DIRECTORY)))
+
+
 def read_file_context_rules(reader=None):
     """(rules, equivalences) of this machine, read as the user from the files of the active policy."""
     reader = reader or read_text
     directory = "/".join((STORE_ROOT, policy_type(reader), FILES_DIRECTORY))
     rules = parse_local_file_contexts(_read_optional(reader, directory + "/" + LOCAL_RULES_FILE))
-    equivalences = []
-    for name in EQUIVALENCE_FILES:
-        equivalences.extend(parse_equivalences(_read_optional(reader, directory + "/" + name)))
-    return rules, equivalences
+    return rules, _equivalences_in(reader, directory)
 
 
 def parse_local_ports(text_lines):
@@ -529,15 +543,33 @@ def check_file_context_remove(pattern, binaries, run, read_text=None):
     raise _fail("selinux.preflight.rule_missing")
 
 
-def check_port_add(protocol, port, binaries, run, local_ports=None):
-    """Before `port -a`: mode, and no rule of `local_ports` for exactly the same protocol and port.
+def _ports_overlap(first, second):
+    """True when two port specs (`N` or `N-M`) share at least one port."""
+    low, _, high = first.partition("-")
+    other_low, _, other_high = second.partition("-")
+    return int(low) <= int(other_high or other_low) and int(other_low) <= int(high or low)
 
-    `local_ports` (a list of (type, protocol, port) from the privileged load) is optional: without
-    it nothing is compared here and `semanage` refuses the duplicate by itself.
+
+def check_port_add(protocol, port, binaries, run, local_ports=None, policy_ports=None):
+    """Before `port -a`: mode, and no existing rule of that protocol that the new one would change.
+
+    Both lists of (type, protocol, port) from the privileged loads are required, `local_ports`
+    (`semanage port -l -C`) and `policy_ports` (`semanage port -l`, whole or only the rules that
+    share a port with `port`, which the interface cuts to 256): without one of them it is
+    `ports_not_loaded`. `semanage port -a` cannot be relied on to refuse an existing rule (it may
+    modify it instead).
+
+    A conflict is a local rule that shares any port with the new one, a rule of the policy for the
+    very same port or range, or one that shares a port with it unless its type is one of the
+    generic ones (GENERIC_PORT_TYPES), whose ranges cover every port nobody else has.
     """
     se.validate_remove_port(protocol, port)
+    if local_ports is None or policy_ports is None:
+        raise _fail("selinux.preflight.ports_not_loaded")
     mode = check_mode(binaries, run)
-    if any(found[1:] == (protocol, port) for found in local_ports or ()):
+    if any(found == protocol and _ports_overlap(spec, port) for _, found, spec in local_ports) or any(
+            found == protocol and (spec == port or (kind not in GENERIC_PORT_TYPES and _ports_overlap(spec, port)))
+            for kind, found, spec in policy_ports):
         raise _fail("selinux.preflight.conflict")
     return {"mode": mode}
 
@@ -545,14 +577,13 @@ def check_port_add(protocol, port, binaries, run, local_ports=None):
 def check_port_remove(protocol, port, binaries, run, local_ports=None):
     """Before `port -d`. Answers `{"type": <its SELinux type>}` of the rule in `local_ports`.
 
-    With `local_ports` the rule must be in it (`rule_missing` otherwise). Without them the rule is
-    not checked here (`semanage` refuses one that is not local) and the type is unknown (`""`), so
-    no reversion is offered.
+    The local list is required (`ports_not_loaded` without it) and the rule must be in it, with
+    the very same port or range (`rule_missing` otherwise).
     """
     se.validate_remove_port(protocol, port)
-    check_mode(binaries, run)
     if local_ports is None:
-        return {"type": ""}
+        raise _fail("selinux.preflight.ports_not_loaded")
+    check_mode(binaries, run)
     for selinux_type, found_protocol, spec in local_ports:
         if (found_protocol, spec) == (protocol, port):
             return {"type": selinux_type}
