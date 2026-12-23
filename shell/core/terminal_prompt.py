@@ -1,10 +1,34 @@
 """Offer a fixed command at an editable terminal prompt."""
 
+import signal
+
+# What stops the program: a closed window (the terminal hangs up and ends its program) and Ctrl+C.
+WINDOW_CLOSED = (signal.SIGHUP, signal.SIGTERM)
+SIGNALS = (signal.SIGINT, *WINDOW_CLOSED)
+
+# Until a handler is put, Ctrl+C is Python's own KeyboardInterrupt (and a closed window ends the
+# program with its signal) wherever it lands. So the signals are noted from here on, straight at
+# the top of the program, before its other imports and before any function of it runs (and only
+# when it is the program, not when it is imported). They are blocked while the handlers go in, so
+# one that arrives in between is delivered, and noted, as soon as the last handler is there. Only
+# Python's own startup, before this line, stays outside. main goes on noting in the same set.
+NOTED = set() if __name__ == "__main__" else None
+
+
+def note_in_noted(number, _frame):
+    NOTED.add(number)
+
+
+if NOTED is not None:
+    _before = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
+    for _number in SIGNALS:
+        signal.signal(_number, note_in_noted)
+    signal.pthread_sigmask(signal.SIG_SETMASK, _before)
+
 import os
 from pathlib import Path
 import readline
 import select
-import signal
 import stat
 import subprocess
 import sys
@@ -22,25 +46,6 @@ DNF_INSTALL = ("/usr/bin/dnf", "install")
 CANCELLED = 125
 INTERRUPTED = 128 + signal.SIGINT
 KILLED = signal.SIGKILL
-# Closing the window hangs up the terminal and ends its program.
-WINDOW_CLOSED = (signal.SIGHUP, signal.SIGTERM)
-# What stops the program: a closed window and Ctrl+C.
-SIGNALS = (signal.SIGINT, *WINDOW_CLOSED)
-
-# Until a handler is put, Ctrl+C is Python's own KeyboardInterrupt (and a closed window ends the
-# program with its signal) wherever it lands. So the signals are noted from here on, straight at
-# the top level, before any function of the program runs, as no line of a function can be run
-# before the handler is there (and only when it is the program, not when it is imported). main
-# goes on noting in the same set.
-NOTED = set() if __name__ == "__main__" else None
-
-
-def note_in_noted(number, _frame):
-    NOTED.add(number)
-
-
-for _number in SIGNALS if NOTED is not None else ():
-    signal.signal(_number, note_in_noted)
 # How sudo ends when it is stopped rather than failing.
 STOPPED = (INTERRUPTED, -signal.SIGINT, *(-number for number in WINDOW_CLOSED))
 # How often, in seconds, the wait for the answer wakes up to see to the signals.

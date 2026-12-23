@@ -2506,7 +2506,9 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         source = Path(helper).read_text(encoding="utf-8")
         program = compile(source, helper, "exec")
         module_codes = runpy.run_path(helper)
-        # Before this line the program only defines itself: nothing runs there to land on.
+        # Before this line the program only installs its handlers and defines itself: there a
+        # signal is blocked until the handlers are in (and Python's own startup stays outside),
+        # so there is no line of it to land on from here.
         guard = next(number for number, text in enumerate(source.splitlines(), 1)
                      if text.startswith("if __name__"))
         install = "sudo dnf install setroubleshoot-server"

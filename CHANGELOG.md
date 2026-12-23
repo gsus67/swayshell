@@ -17,14 +17,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   que fue (`window_gone` y `stopped`); (2) una parada que llega mientras se lanza `sudo` (dentro
   de `Popen`) se anota y se cuenta cuando el proceso ya existe, y si además `Popen` falla se
   cuenta como la parada que fue (125 si no se había ejecutado nada, 130 si ya se había ejecutado
-  algún comando) y no como «no se pudo ejecutar»; (3) una señal puede llegar en cualquier línea
-  del programa sin cambiar el código: solo hasta la respuesta del usuario una señal lanza
-  `KeyboardInterrupt`, y toda esa parte está dentro de una protección de `main`; desde la
-  respuesta, y fuera de esa protección, las señales solo se anotan y nunca lanzan nada, de modo
-  que ninguna puede sustituir un código ya decidido ni matar el programa con `SIGINT` (una
-  instalación terminada sigue siendo un 0 si la última orden terminó bien, aunque llegue una
-  señal después); (4) al terminar, el programa ignora `SIGINT`, `SIGHUP`, `SIGTERM` y `SIGALRM`,
-  también si algo falla, para que una señal tardía no lo mate mientras Python termina. Una señal
+  algún comando) y no como «no se pudo ejecutar»; (3) las señales se anotan desde la primera
+  línea del programa, justo después de `import signal` y antes de los demás imports (bloqueadas
+  mientras se instalan los manejadores, así que una que llegue en medio se anota al terminar),
+  y no desde un punto posterior; solo el arranque del propio Python queda fuera; el programa
+  sigue lanzando `KeyboardInterrupt` solo hasta la respuesta, ahora dentro de una protección de
+  `main`, y desde la respuesta solo anota; (4) el ignorar las señales
+  del final, ahora dentro de un `finally`, también para el temporizador de espera, por si una
+  señal cortó la lectura antes de pararlo. Una señal
   que llega entre la comprobación previa a una orden y el arranque de `sudo` no impide que esa
   orden empiece (queda dicho en el código), pero en ningún caso cambia el resultado de lo que ya
   terminó bien. Pruebas: una lanza cada una de las señales (`SIGINT`, `SIGHUP`, `SIGTERM`) en cada
