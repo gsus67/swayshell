@@ -26,9 +26,9 @@ con `SIGTERM`, `SIGHUP` o `SIGQUIT`; lo dejan `SIGKILL`, un fallo como `SIGSEGV`
 `os._exit` y las demás señales cuya acción por defecto termina el proceso y que Python no cambia,
 por ejemplo `SIGUSR1`, `SIGUSR2`, `SIGALRM`, `SIGXCPU`, `SIGVTALRM` y `SIGPROF`; no lo dejan
 `SIGINT`, que Python convierte en `KeyboardInterrupt` y deja correr la limpieza final, ni `SIGPIPE`
-y `SIGXFSZ`, que Python ignora y no detienen la ejecución). Eso es todo lo que se garantiza: solo
-cambian esas cuatro variables, en el entorno de la ejecución y en el de lo que ella lance. No se
-garantiza que ninguna prueba escriba en tu perfil:
+y `SIGXFSZ`, que Python ignora, así que no detienen la ejecución). Eso es todo lo que se garantiza:
+solo cambian esas cuatro variables, en el entorno de la ejecución y en el de lo que ella lance.
+No se garantiza que ninguna prueba escriba en tu perfil:
 - `HOME` y `XDG_RUNTIME_DIR` no cambian, así que una ruta fija bajo `$HOME` sigue siendo la de tu
   perfil.
 - Una prueba que vacía el entorno (`patch.dict(os.environ, {}, clear=True)`) deja de ver la

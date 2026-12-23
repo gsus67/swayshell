@@ -254,7 +254,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
     cuya acción por defecto termina el proceso y que Python no cambia, por ejemplo `SIGUSR1`,
     `SIGUSR2`, `SIGALRM`, `SIGXCPU`, `SIGVTALRM` y `SIGPROF`. No lo dejan `SIGINT`, que Python
     convierte en `KeyboardInterrupt` y deja correr la limpieza final, ni `SIGPIPE` y `SIGXFSZ`,
-    que Python ignora y no detienen la ejecución.
+    que Python ignora, así que no detienen la ejecución.
   - Las pruebas del sondeo de procesos comprueban que las ejecuciones hijas, detenidas por
     señal, no dejan ningún directorio.
 
