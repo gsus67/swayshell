@@ -5,6 +5,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -358,12 +359,34 @@ class FirewallTerminalCliTests(unittest.TestCase):
     def test_command_output_loses_format_characters_and_colour_leftovers(self):
         said = "ERROR: \u202egnorw\u200b \x1b[31mred\x1b[0m \ufeffend"
         self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", said)), "ERROR: gnorw red end")
+        # Removing a format character between two spaces must not leave a double space.
+        self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", "a \u200b b \u202e c")), "a b c")
+        # A window-title sequence (BEL or ST terminated, or cut off) leaves nothing behind.
+        for title, expected in (("\x1b]0;title\x07x", "ERROR: x"), ("\x1b]2;title\x1b\\x", "ERROR: x"),
+                                ("\x1b]0;title", "ERROR:")):
+            with self.subTest(title=title):
+                self.assertEqual(fw._failure_detail(fw.CommandResult(1, "", "ERROR: " + title)), expected)
         self.assertEqual(len(fw._failure_detail(fw.CommandResult(1, said * 20, ""))), 140)
         # A stderr with only whitespace must not hide the real error printed on stdout.
         self.assertEqual(
             fw._failure_detail(fw.CommandResult(1, "ERROR: real cause", "\n")), "ERROR: real cause")
         self.assertEqual(
             fw._failure_detail(fw.CommandResult(1, "ignored", "stderr cause\n")), "stderr cause")
+
+    def test_run_argv_marks_an_expired_timeout_and_only_that(self):
+        expired = subprocess.TimeoutExpired("cmd", 1)
+        with patch.object(fw.subprocess, "run", side_effect=expired):
+            result = fw.run_argv(["/usr/bin/true"])
+        self.assertTrue(result.timed_out)
+        self.assertFalse(result.os_error)
+        self.assertEqual(fw._failure_detail(result), "")
+        self.assertEqual(fw._classify_privileged_failure(result), "firewall.timeout")
+        # A command killed by a signal has the same return code but is not a timeout.
+        killed = subprocess.CompletedProcess(["x"], -1, "", "Hangup")
+        with patch.object(fw.subprocess, "run", return_value=killed):
+            result = fw.run_argv(["/usr/bin/true"])
+        self.assertFalse(result.timed_out)
+        self.assertEqual(fw._failure_detail(result), "Hangup")
 
     def test_our_own_markers_and_dbus_texts_are_not_shown_as_command_output(self):
         self.assertEqual(fw._failure_detail(fw.CommandResult(-1, "", "timeout", timed_out=True)), "")
@@ -443,6 +466,7 @@ class FirewallActivityTests(unittest.TestCase):
     def test_display_text_keeps_markup_removes_escapes_and_controls_and_limits_length(self):
         value = '\x1b[31m<b>name</b>\x00\x7f\u202e$(id); `whoami`'
         self.assertEqual(fw.sanitize_activity_text(value), '<b>name</b>$(id); `whoami`')
+        self.assertEqual(fw.sanitize_activity_text("a\x1b]0;title\x07b\x1b]2;t\x1b\\c\x1b]0;cut"), "abc")
         self.assertEqual(len(fw.sanitize_activity_text("x" * 5000)), 512)
         self.assertEqual(fw.sanitize_activity_text(None), "")
         rows = fw.parse_connections('tcp LISTEN 0 0 *:22 *:* ' + value + 'x' * 5000)["connections"]
@@ -489,15 +513,17 @@ class FirewallActivityTests(unittest.TestCase):
             (1, "", "No journal files were opened due to insufficient permissions.", "logs_denied", []),
             (0, "entry", "Hint: You are currently not seeing messages from other users and the system.", "logs_denied", ["entry"]),
             (1, "stale entry", "broken journal", "logs_failed", []),
-            (-1, "", "timeout", "timeout", []),
+            (-1, "", "timeout", "timeout", [], True),
+            (-1, "", "Hangup", "logs_failed", []),
             (-2, "", "missing", "logs_failed", []),
             (0, "-- No entries --", "", "", []),
             (0, "firewalld: Permission denied opening configuration", "", "", ["firewalld: Permission denied opening configuration"]),
         )
-        for code, stdout, stderr, key, rows in cases:
+        for code, stdout, stderr, key, rows, *expired in cases:
             with self.subTest(code=code, stderr=stderr):
                 result = fw.read_activity("logs", which=lambda _: "/usr/bin/journalctl",
-                                          runner=lambda argv, timeout: fw.CommandResult(code, stdout, stderr))
+                                          runner=lambda argv, timeout: fw.CommandResult(
+                                              code, stdout, stderr, timed_out=bool(expired)))
                 self.assertEqual(result["logs"], rows)
                 self.assertEqual(result["logsMessageKey"], "firewall." + key if key else "")
         result = fw.read_activity("connections", which=lambda _: "/usr/bin/ss",
@@ -1269,8 +1295,13 @@ class FirewallWorkflowTests(unittest.TestCase):
             "firewall.auth_cancelled",
         )
         self.assertEqual(
-            fw._classify_privileged_failure(fw.CommandResult(-1, "", "timeout")),
+            fw._classify_privileged_failure(fw.CommandResult(-1, "", "timeout", timed_out=True)),
             "firewall.timeout",
+        )
+        # A process killed by a signal also gives -1: that is not a timeout.
+        self.assertEqual(
+            fw._classify_privileged_failure(fw.CommandResult(-1, "", "Hangup")),
+            "firewall.action_failed",
         )
 
         bins = {
@@ -1698,6 +1729,20 @@ ShellRoot {
                 && mockSvc.calls.length === callsBeforeInactive + 1;
             const activateHiddenWhenActive = mockSvc.active && !activate.visible;
 
+            // A failed action shows what the command said, one line under the message.
+            const failureDetail = root.findBy(confirmView, item => item.objectName === "firewallFailureDetail");
+            const detailHiddenWithoutFailure = Boolean(failureDetail) && !failureDetail.visible;
+            mockSvc.messageIsError = true;
+            mockSvc.detail = "ERROR: <b>said</b>";
+            const detailShownOnFailure = failureDetail.visible && failureDetail.text === "ERROR: <b>said</b>"
+                && failureDetail.textFormat === Text.PlainText;
+            mockSvc.busy = true;
+            const detailHiddenWhileBusy = !failureDetail.visible;
+            mockSvc.busy = false;
+            mockSvc.detail = "";
+            const detailHiddenWhenEmpty = !failureDetail.visible;
+            mockSvc.messageIsError = false;
+
             svc.pendingRequest = ["add-port", "8080", "tcp"];
             svc.applyResponse({ok: false, messageKey: "firewall.polkit_agent_missing"});
             const authRetryOffersOriginalRequest = svc.authRetry.join(" ") === "add-port 8080 tcp";
@@ -2002,6 +2047,10 @@ ShellRoot {
                 activateCanceled,
                 activateDispatches,
                 activateHiddenWhenActive,
+                detailHiddenWithoutFailure,
+                detailShownOnFailure,
+                detailHiddenWhileBusy,
+                detailHiddenWhenEmpty,
                 previewShown,
                 previewCleared,
                 previewBlocksConfirmUntilLoaded,

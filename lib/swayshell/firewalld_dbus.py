@@ -284,7 +284,7 @@ class FirewalldClient:
                 )
             else:
                 result = self.runner(argv, timeout=min(call_timeout + 1, budget))
-            if result.returncode == -1:
+            if getattr(result, "timed_out", False):
                 raise FirewalldDBusError("timeout")
             if result.returncode:
                 raise _error(result.stderr, writing=writing)

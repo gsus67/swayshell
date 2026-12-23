@@ -463,6 +463,21 @@ Item {
                         Accessible.role: Accessible.StaticText
                         Accessible.name: text
                     }
+
+                    Text {
+                        objectName: "firewallFailureDetail"
+                        width: parent.width
+                        visible: Boolean(view.firewall && view.firewall.messageIsError && !view.firewall.busy
+                                         && view.firewall.detail)
+                        text: view.firewall ? Theme.plainText(view.firewall.detail, 140) : ""
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: Theme.muted
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.labelFontSize
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: text
+                    }
                 }
             }
 

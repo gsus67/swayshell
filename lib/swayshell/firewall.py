@@ -189,7 +189,8 @@ def _failure_detail(result):
     if result.timed_out or result.os_error:
         return ""
     said = result.stderr if (result.stderr or "").strip() else result.stdout
-    return sanitize_activity_text(" ".join((said or "").split()), 140)
+    # Removing format characters can leave runs of spaces: collapse them after sanitizing.
+    return " ".join(sanitize_activity_text(" ".join((said or "").split()), 140).split())
 
 
 def _check_port_number(text):
@@ -874,6 +875,8 @@ def sanitize_activity_text(value, limit=512):
         return ""
     value = value[:4096]
     value = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", value)
+    # Operating-system commands (window title...) end with BEL or ESC \; an unterminated one runs to the end.
+    value = re.sub(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)", "", value)
     return "".join(char for char in value if not unicodedata.category(char).startswith("C")).strip()[:limit]
 
 
@@ -951,7 +954,7 @@ def read_activity(kind, *, runner=run_argv, which=None):
     if denied:
         payload[kind + "MessageKey"] = "firewall." + kind + "_denied"
     elif result.returncode != 0:
-        payload[kind + "MessageKey"] = "firewall.timeout" if result.returncode == -1 else "firewall." + kind + "_failed"
+        payload[kind + "MessageKey"] = "firewall.timeout" if result.timed_out else "firewall." + kind + "_failed"
     if result.returncode == 0:
         if kind == "connections":
             payload.update(parser(result.stdout))
@@ -1046,7 +1049,7 @@ def _base_payload(backend, binaries, exists=available):
 def _classify_privileged_failure(result):
     if result.os_error or result.returncode == -2:
         return "firewall.action_failed"
-    if result.returncode == -1:
+    if result.timed_out:
         return "firewall.timeout"
     if _missing_polkit_agent_error(result):
         return "firewall.polkit_agent_missing"
