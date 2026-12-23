@@ -472,7 +472,10 @@ class StopFailureTests(unittest.TestCase):
 class UiDeadlineTests(unittest.TestCase):
     """The interface waits for the helper, which after its own limit may still be stopping the unit."""
 
-    STOP_MS = privileged_unit.STOP_CLIENT_SECONDS * 1000
+    # After the deadline the helper reaps the killed client, runs the (bounded) stop and reaps that
+    # command: each module waits its own KILL_WAIT_SECONDS for both reaps.
+    FIREWALL_STOP_MS = (2 * fw.KILL_WAIT_SECONDS + privileged_unit.STOP_CLIENT_SECONDS) * 1000
+    SELINUX_STOP_MS = (2 * se.KILL_WAIT_SECONDS + privileged_unit.STOP_CLIENT_SECONDS) * 1000
 
     def read(self, name):
         return (ROOT / "shell/core" / name).read_text(encoding="utf-8")
@@ -482,7 +485,7 @@ class UiDeadlineTests(unittest.TestCase):
                           self.read("FirewallService.qml"))
         self.assertIsNotNone(found)
         self.assertEqual((int(found.group(1)), int(found.group(2))),
-                         (160000 + self.STOP_MS, 75000 + self.STOP_MS))
+                         (160000 + self.FIREWALL_STOP_MS, 75000 + self.FIREWALL_STOP_MS))
 
     def test_selinux_deadlines_include_the_stop(self):
         # Each base is the helper's limit plus the margin for its own reads, or that margin alone.
@@ -494,7 +497,14 @@ class UiDeadlineTests(unittest.TestCase):
             with self.subTest(property=prop):
                 found = re.search(r"property int " + prop + r": (\d+)", self.read(name))
                 self.assertIsNotNone(found)
-                self.assertEqual(int(found.group(1)), base + self.STOP_MS)
+                self.assertEqual(int(found.group(1)), base + self.SELINUX_STOP_MS)
+
+    def test_the_documented_margin_is_the_real_one(self):
+        # The docs must not promise less than the helper may take after its deadline.
+        firewall = (ROOT / "docs/FIREWALL.md").read_text(encoding="utf-8")
+        selinux = (ROOT / "docs/SELINUX.md").read_text(encoding="utf-8")
+        self.assertIn("hasta %d segundos de margen" % (self.FIREWALL_STOP_MS // 1000), firewall)
+        self.assertIn("incluidos los %d s que puede tardar" % (self.SELINUX_STOP_MS // 1000), selinux)
 
 
 if __name__ == "__main__":

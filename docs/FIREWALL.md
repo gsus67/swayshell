@@ -193,8 +193,9 @@ reales. Si alguna lectura falla no se anuncia éxito. No se deshace runtime
 automáticamente; el usuario puede revisar el estado antes de reintentar.
 Cada escritura tiene un plazo de 60 segundos; la UI reserva hasta 170 segundos
 para la operación compuesta y sus lecturas, y 85 para cualquier otra petición con
-privilegios. Ambos plazos cuentan los hasta 10 segundos que puede tardar la parada
-de la unidad.
+privilegios. Cada plazo suma hasta 14 segundos de margen (lo máximo que puede tardar el
+auxiliar tras vencer el suyo: 2 s para recoger al cliente cortado, hasta 10 s para parar
+la unidad y 2 s para recoger esa orden): 174 y 89 segundos en la interfaz.
 
 Matar al cliente `systemd-run` no termina la unidad que lleva el `pkexec` (#288).
 Cada unidad tiene un nombre único (`swayshell-priv-<16 hex>.service`),

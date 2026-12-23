@@ -1987,7 +1987,7 @@ ShellRoot {
             && sa.previewSteps[0].command === rule && !sa.applying);
         va.confirmPending();
         const ranA = argv(sa.applyCommand);
-        check("a_started", sa.applying && !va.confirming && va.busy && !va.idle && sa.applyIntervalMs === 180000
+        check("a_started", sa.applying && !va.confirming && va.busy && !va.idle && sa.applyIntervalMs === 190000
             && sa.lastSteps === 1 && ranA.length === 6 && ranA[3] === "set-context" && ranA[4] === pattern
             && ranA[5] === "httpd_sys_content_t" && shown(va, "selinuxCtxWorking") && root.closedA === 1
             && named(va, "selinuxCtxWorking").text === I18n.t("selinux.ctx_working")
@@ -2024,7 +2024,7 @@ ShellRoot {
             && sb.previewResult.command === rule + String.fromCharCode(10) + bin + "restorecon -R /srv/web/sub");
         vb.confirmPending();
         const ranB = argv(sb.applyCommand);
-        check("b_started", sb.applying && sb.applyIntervalMs === 480000 && sb.lastSteps === 2 && ranB.length === 7
+        check("b_started", sb.applying && sb.applyIntervalMs === 490000 && sb.lastSteps === 2 && ranB.length === 7
             && ranB[3] === "set-context" && ranB[6] === "/srv/web/sub");
         done(sb, {ok: true, messageKey: "selinux.context_relabeled", command: rule});
         check("b_done", sb.applyOk && sb.applyMessageKey === "selinux.context_relabeled" && !sb.applyPartial
@@ -2036,7 +2036,7 @@ ShellRoot {
         pv(si, [removeRule, restore], setBack);
         vi.confirmPending();
         const ranI = argv(si.applyCommand);
-        check("i_started", si.applying && si.applyIntervalMs === 480000 && si.lastSteps === 2 && ranI.length === 5
+        check("i_started", si.applying && si.applyIntervalMs === 490000 && si.lastSteps === 2 && ranI.length === 5
             && ranI[3] === "remove-context" && ranI[4] === pattern);
         done(si, {ok: true, messageKey: "selinux.context_removed_relabeled", command: removeRule});
         check("i_done", si.applyOk && vi.showResult && named(vi, "selinuxCtxResultText").text
@@ -2052,7 +2052,7 @@ ShellRoot {
         pv(sc, [restore], null);
         vc.confirmPending();
         const ranC = argv(sc.applyCommand);
-        check("c_started", sc.applying && sc.applyIntervalMs === 320000 && ranC.length === 6 && ranC[3] === "relabel"
+        check("c_started", sc.applying && sc.applyIntervalMs === 330000 && ranC.length === 6 && ranC[3] === "relabel"
             && ranC[4] === "/srv/web" && ranC[5] === "recursive");
         const again = {action: "relabel", path: "/srv/web", scope: "recursive"};
         done(sc, {ok: false, messageKey: "selinux.timeout", partial: true, retry: again});
@@ -2099,7 +2099,7 @@ ShellRoot {
             && se.previewResult.revert === null && se.previewSteps[0].command === bin + "semanage port -l -C");
         ve.confirmPending();
         const ranE = argv(se.applyCommand);
-        check("e_started", se.applying && se.applyIntervalMs === 95000 && ranE.length === 4 && ranE[3] === "list-local-ports"
+        check("e_started", se.applying && se.applyIntervalMs === 105000 && ranE.length === 4 && ranE[3] === "list-local-ports"
             && named(ve, "selinuxCtxPortsMessage").text === I18n.t("selinux.ctx_ports_loading"));
         done(se, {ok: true, messageKey: "", command: "semanage port -l -C",
             rules: [{type: "ssh_port_t", protocol: "tcp", port: "2222"}, {type: "http_port_t", protocol: "tcp", port: "8080"},
@@ -2147,7 +2147,7 @@ ShellRoot {
         check("f_preview", sf.previewReady && vf.canConfirmPending && same(sf.previewResult.rules, sshRules));
         vf.confirmPending();
         const ranF = argv(sf.applyCommand);
-        check("f_started", sf.applying && sf.applyIntervalMs === 180000 && sf.lastSteps === 1 && ranF.length === 8
+        check("f_started", sf.applying && sf.applyIntervalMs === 190000 && sf.lastSteps === 1 && ranF.length === 8
             && ranF[3] === "set-port" && ranF[4] === "tcp" && ranF[5] === "2222" && ranF[6] === "ssh_port_t"
             && ranF[7] === JSON.stringify(sshRules));
         done(sf, {ok: true, messageKey: "selinux.port_applied", command: "x"});
@@ -2177,7 +2177,7 @@ ShellRoot {
         pv(sg, [bin + "semanage port -d -p udp 2222"], setPort);
         vg.confirmPending();
         const ranG = argv(sg.applyCommand);
-        check("g_started", sg.applying && sg.applyIntervalMs === 180000 && ranG.length === 7 && ranG[3] === "remove-port"
+        check("g_started", sg.applying && sg.applyIntervalMs === 190000 && ranG.length === 7 && ranG[3] === "remove-port"
             && ranG[4] === "udp" && ranG[5] === "2222" && ranG[6] === JSON.stringify([
                 {type: "ssh_port_t", protocol: "tcp", port: "2222"}, {type: "ssh_port_t", protocol: "udp", port: "2222"}]));
         done(sg, {ok: true, messageKey: "selinux.port_removed", command: "x"});
@@ -2840,7 +2840,7 @@ ShellRoot {
             && so.previewResult.revert === null && so.previewSteps[0].command === bin + "semanage port -l");
         vo.confirmPending();
         const ranPolicy = argv(so.applyCommand);
-        check("r_policy_started", so.applying && so.applyIntervalMs === 95000 && ranPolicy.length === 4
+        check("r_policy_started", so.applying && so.applyIntervalMs === 105000 && ranPolicy.length === 4
             && ranPolicy[3] === "list-policy-ports" && named(vo, "selinuxCtxPolicyMessage").text
             === I18n.t("selinux.ctx_policy_loading") && vo.loadingPolicy);
         const policyRules = [{type: "http_port_t", protocol: "tcp", port: "80"}, {type: "http_port_t", protocol: "tcp", port: "443"},
@@ -4737,12 +4737,12 @@ ShellRoot {
 
     function intervals() {
         check("default_limits", free.alertsTimeoutMs === 90000 && free.actionPreviewTimeoutMs === 30000
-            && free.actionMarginMs === 25000);
+            && free.actionMarginMs === 35000);
         const rows = [
-            [intervalPermanent, booleanFields, 185000],
-            [intervalSession, Object.assign({}, booleanFields, {persistent: false}), 100000],
-            [intervalRestorecon, restorecon, 325000], [intervalContext, context, 485000],
-            [intervalPort, port, 185000], [intervalMode, {operation: "enforcing"}, 100000],
+            [intervalPermanent, booleanFields, 195000],
+            [intervalSession, Object.assign({}, booleanFields, {persistent: false}), 110000],
+            [intervalRestorecon, restorecon, 335000], [intervalContext, context, 495000],
+            [intervalPort, port, 195000], [intervalMode, {operation: "enforcing"}, 110000],
         ];
         intervalMode.applyOutput(0, 0, summary("permissive"));
         rows.forEach((row, index) => {
@@ -5861,7 +5861,7 @@ ShellRoot {
 
         self.run_qml(qml, "REREAD []", after=after, patches={"FirewallService.qml": [
             ("readonly property string helper:", "property string helper:"),
-            ('deadline.interval = args.includes("--permanent") ? 170000 : privileged ? 85000 : 30000;',
+            ('deadline.interval = args.includes("--permanent") ? 174000 : privileged ? 89000 : 30000;',
              "deadline.interval = 2000;"),
         ]})
 

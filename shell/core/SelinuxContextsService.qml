@@ -23,8 +23,9 @@ Scope {
     property int timeoutMs: 15000
     // The helper allows 160 s to a rule, 300 s to a relabel and 75 s to the read of the local port
     // rules, each with its own deadline; the interface waits that long plus this margin, which
-    // includes the 10 s the helper may need to stop the unit of a step that timed out.
-    property int marginMs: 20000
+    // includes the 20 s the helper may need to stop the unit of a step that timed out (5 s to reap the
+    // killed client, up to 10 s to stop its unit and 5 s to reap that stop command).
+    property int marginMs: 30000
 
     // The same keys as ERROR_KEYS in lib/swayshell/selinux.py. Any other value is a failure of the
     // kind of the request, never the raw key.

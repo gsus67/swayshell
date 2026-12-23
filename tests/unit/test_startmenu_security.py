@@ -1,5 +1,6 @@
 """SDDM opt-in tests: temporary files and injected runners only."""
 
+import io
 import json
 import os
 from pathlib import Path
@@ -205,6 +206,27 @@ class SecurityTests(unittest.TestCase):
                               ("alice", "../sway.desktop")):
             self.assertEqual(security.change("enable", user, session, runner=runner, state=state), "security.invalid")
         runner.assert_not_called()
+
+    def test_failures_before_anything_runs_are_failed_not_uncertain(self):
+        # Nothing was started, so the page must not warn that the change may have been applied.
+        runner = Mock()
+        for failure in (OSError("unreadable"), UnicodeError("bad"), ValueError("bad"), KeyError("user")):
+            with self.subTest(failure=failure), patch.object(security, "probe", side_effect=failure):
+                self.assertEqual(security.change("disable", "", "", runner=runner), "security.failed")
+        with patch.object(security, "privileged_unit", None):
+            self.assertEqual(security.change("disable", "", "", runner=runner, state={}), "security.failed")
+        # A state without the keys the request needs.
+        self.assertEqual(security.change("enable", "alice", "sway.desktop", runner=runner,
+                                         state={"canEnable": True}), "security.failed")
+        runner.assert_not_called()
+
+    def test_main_answers_with_json_when_the_change_cannot_start(self):
+        output = io.StringIO()
+        with patch.object(security, "probe", side_effect=OSError("unreadable")), \
+                patch.object(sys, "stdout", output):
+            status = security.main(["disable", "", ""])
+        self.assertEqual(json.loads(output.getvalue()), {"error": "security.failed"})
+        self.assertTrue(status)
 
     def test_process_failures_are_visible_and_translated(self):
         runner = Mock(side_effect=OSError("failed"))

@@ -23,7 +23,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   informa como fallo seguro sino como incierta. Tampoco un proceso auxiliar que muere o
   responde algo ilegible durante un cambio (el cortafuegos relee además el estado y mantiene
   el aviso), y un fallo al leer el estado del inicio automático ya no tapa el resultado del
-  cambio. En el cortafuegos, un proceso que rechaza la señal ya no retiene la respuesta.
+  cambio. En el cortafuegos, un proceso que rechaza la señal ya no retiene la respuesta. La interfaz
+  espera ahora al auxiliar lo que este puede tardar tras su plazo (recoger al cliente cortado,
+  parar la unidad y recoger esa orden: 14 s en el cortafuegos y 20 s en SELinux), para que
+  llegue a pedir la parada, y el inicio automático avisa de fallo, no de resultado incierto,
+  cuando falla antes de lanzar nada.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

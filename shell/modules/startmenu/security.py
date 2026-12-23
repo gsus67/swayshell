@@ -9,7 +9,10 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
-from swayshell import privileged_unit  # noqa: E402
+try:
+    from swayshell import privileged_unit  # noqa: E402
+except ImportError:  # A broken install: no change can be made, and none was started.
+    privileged_unit = None
 
 DROPIN = Path("/etc/sddm.conf.d/zz-swayshell-autologin.conf")
 SESSION_ROOTS = (Path("/usr/share/wayland-sessions"), Path("/usr/share/xsessions"))
@@ -149,11 +152,11 @@ def run_client(args, *, stdin, stdout, stderr, timeout):
     return subprocess.CompletedProcess(args, process.returncode)
 
 
-def change(action, user, session, *, runner=None, state=None):
-    runner = runner or run_client
-    state = probe() if state is None else state
-    if action not in {"enable", "disable"}:
+def prepare(action, user, session, state):
+    """The argv of the change, or an error key; nothing has been started yet."""
+    if action not in {"enable", "disable"} or privileged_unit is None:
         return "security.failed"
+    state = probe() if state is None else state
     if action == "enable" and not state.get("canEnable", False):
         return state.get("reason") or "security.invalid_account"
     if action == "enable" and (user != state["user"] or not TOKEN.fullmatch(user)
@@ -161,11 +164,22 @@ def change(action, user, session, *, runner=None, state=None):
                                or ".." in session):
         return "security.invalid"
     # The privileged program revalidates ownership, identity and session files.
-    args = ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet",
+    return ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet",
             "--collect", "--expand-environment=no", "--service-type=exec",
             *privileged_unit.unit_flags(CHANGE_TIMEOUT_SECONDS), "--",
             "/usr/bin/pkexec", "/usr/bin/python3", "-I", "-c", ROOT_HELPER,
             action, user if action == "enable" else "", session if action == "enable" else ""]
+
+
+def change(action, user, session, *, runner=None, state=None):
+    runner = runner or run_client
+    try:
+        args = prepare(action, user, session, state)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, UnicodeError):
+        # Failed before anything ran: the change was not made, so it is not "uncertain".
+        return "security.failed"
+    if isinstance(args, str):
+        return args
     try:
         # Only the status is used: no output is kept, so none can grow or fail to decode.
         result = runner(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
