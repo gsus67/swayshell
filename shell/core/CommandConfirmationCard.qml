@@ -23,7 +23,11 @@ SecurityCard {
     // Items the owner adds (for example the duration selector) appear above the preview.
     default property alias extra: extraSlot.data
 
+    // A control the owner puts in `extra` that the keyboard reaches along with the buttons.
+    property Item extraStop: null
     readonly property Item focusedButton: confirmation.focusedButton
+    readonly property Item cancelItem: confirmation.cancelItem
+    readonly property Item confirmItem: confirmation.confirmItem
     // A step the terminal can run as is: a pkexec argv, or the gdbus command of a D-Bus call.
     function stepCommand(step: var, withDbus: bool): string {
         if (step.type === "argv")
@@ -312,6 +316,7 @@ SecurityCard {
                 objectName: card.buttonsObjectName
                 anchors.right: parent.right
                 active: card.active
+                extraStop: card.extraStop
                 canConfirm: card.canConfirm && card.previewReady
                 onCanceled: card.canceled()
                 onConfirmed: card.confirmed()

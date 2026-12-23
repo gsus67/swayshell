@@ -11,6 +11,13 @@ Row {
     property int buttonHeight: Theme.rowHeight
     // What is being confirmed; announced with «Cancel», which takes the keyboard when the prompt opens.
     property string question: ""
+    // A control above the buttons that joins the keyboard cycle while it is visible (for example
+    // the acknowledgement of a dangerous change): Tab goes Cancel, Confirm, it, Cancel; Shift+Tab
+    // the other way and Up reaches it. It points back to these buttons with `cancelItem`/`confirmItem`.
+    property Item extraStop: null
+    readonly property Item stop: extraStop && extraStop.visible ? extraStop : null
+    readonly property Item cancelItem: cancelButton
+    readonly property Item confirmItem: confirmButton
     readonly property Item focusedButton: confirmButton.focus ? confirmButton : cancelButton
     readonly property bool settling: exitGuard.running
     signal canceled()
@@ -37,6 +44,8 @@ Row {
         label: I18n.t("common.cancel")
         description: row.question === "" ? "" : label + ". " + row.question
         other: confirmButton
+        KeyNavigation.tab: confirmButton
+        KeyNavigation.backtab: row.stop ? row.stop : confirmButton
         onClicked: if (row.active) row.canceled()
     }
 
@@ -44,6 +53,8 @@ Row {
         id: confirmButton
         label: I18n.t("common.confirm")
         other: cancelButton
+        KeyNavigation.tab: row.stop ? row.stop : cancelButton
+        KeyNavigation.backtab: cancelButton
         urgent: true
         interactive: row.active && row.canConfirm
         onClicked: if (interactive) row.confirmed()
@@ -55,10 +66,8 @@ Row {
         highlighted: focus
         KeyNavigation.left: cancelButton
         KeyNavigation.right: confirmButton
-        KeyNavigation.up: other
+        KeyNavigation.up: row.stop ? row.stop : other
         KeyNavigation.down: other
-        KeyNavigation.tab: other
-        KeyNavigation.backtab: other
         Keys.onReturnPressed: event => row.activate(event)
         Keys.onEnterPressed: event => row.activate(event)
         // Taken here: left unaccepted it would click in IconButton and again in a panel that
