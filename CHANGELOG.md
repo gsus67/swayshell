@@ -15,6 +15,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   otra vez. Si la ruta no es válida solo se muestra el error del campo: la opción queda libre y
   sin nota. Si es una carpeta personal entera o algo oculto en ella, con un tipo que no es
   `user_home_t`, el campo sigue explicando el rechazo.
+- **Una salida muy grande de `sealert` ya no hace perder todos los avisos de SELinux (#300).**
+  Si `sealert -l '*'` imprimía más de 1 MiB, la lectura se descartaba entera y la pantalla de
+  avisos daba error. Ahora se conservan los avisos que llegaron completos, se descarta solo el
+  que quedó cortado en el límite y se marca `truncated` con el aviso «Hay más avisos de los que
+  se muestran». Si ni siquiera hay un aviso completo en el primer MiB, sigue dando
+  `selinux.output_too_large`.
 - **Los cambios de anclados, recientes y «Más» se guardan en el orden en que se hacen
   (#304).** Un cambio pedido justo al terminar de guardarse otro podía adelantarse al que ya
   esperaba: por ejemplo, al abrir y cerrar «Más» seguido, podía quedar abierto.
