@@ -664,9 +664,9 @@ de rango dejan el módulo afectado con error. Después de editar, ejecuta
   segundos entre lanzamientos, incluso con sysfs disponible y ajustes de 1–4
   segundos; sysfs conserva el intervalo configurado. Las consultas salen con
   el muestreo, en el primer tic en que ya ha pasado entero el mínimo (5
-  segundos, o el intervalo configurado si es mayor): con tics puntuales, con 2
-  o 3 segundos se separan 6, y con 4 segundos, 8; si el tic llega algo antes,
-  la consulta espera al siguiente. El tiempo se mide con un reloj monótono,
+  segundos, o el intervalo configurado si es mayor): con tics puntuales, con 1
+  segundo se separan 5, con 2 o 3 segundos, 6, y con 4 segundos, 8; si el tic
+  llega algo antes, la consulta espera al siguiente. El tiempo se mide con un reloj monótono,
   así que atrasar el reloj del sistema no alarga la espera; el tiempo
   suspendido no cuenta. Esta es la política mínima de consumo, independiente
   de la visibilidad del widget o panel.

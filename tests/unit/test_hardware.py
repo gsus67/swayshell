@@ -316,10 +316,10 @@ ShellRoot {
         interval: 300; running: true
         onTriggered: {
             brightness.adjust(-1);
-            console.log("WRITE_ERROR " + (brightness.message !== "" && brightness.writeBackoff.running));
+            console.log("WRITE_ERROR " + (brightness.message !== "" && brightness.writeBlocked));
             brightness.adjust(-1);
             console.log("RETRY_MESSAGE " + (brightness.message !== ""));
-            brightness.writeBackoff.stop();
+            brightness.endWriteWait();
             brightness.change(72);
             Qt.quit();
         }
@@ -361,9 +361,9 @@ ShellRoot {
         interval: 300; running: true
         onTriggered: {
             brightness.adjust(-1);
-            console.log("FIRST " + JSON.stringify([brightness.messageKey, brightness.writeBackoff.running, brightness.writeRetry]));
+            console.log("FIRST " + JSON.stringify([brightness.messageKey, brightness.writeBlocked, brightness.writeRetry]));
             brightness.adjust(-1);
-            console.log("SECOND " + JSON.stringify([brightness.messageKey, brightness.writeBackoff.running, brightness.writable]));
+            console.log("SECOND " + JSON.stringify([brightness.messageKey, brightness.writeBlocked, brightness.writable]));
             Qt.quit();
         }
     }

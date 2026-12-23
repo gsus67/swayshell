@@ -49,8 +49,6 @@ Item {
         retryWait.restart();
         retryDelay = Math.min(300000, retryDelay * 2);
     }
-    // Counts elapsed time, so a clock set back cannot stretch the wait after a failed reading.
-    Timer { id: retryWait }
 
     // A reading asked for from outside (the panel opening) drops the old notice, and the change it
     // was about, with the mode read before, unless that change is still running.
@@ -184,6 +182,9 @@ Item {
             }
         }
     }
+
+    // Counts elapsed time, so a clock set back cannot stretch the wait after a failed reading.
+    Timer { id: retryWait }
 
     // Created when a refresh is first asked for (the panel opening), so neither the existence
     // check nor a reading runs at startup.

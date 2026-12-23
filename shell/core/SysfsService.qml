@@ -9,8 +9,8 @@ Item {
     id: service
     required property var settings
     property bool batteryMode: true
-    // The wait after a refused write. A Timer counts elapsed time, so a clock set back cannot stretch it.
-    readonly property alias writeBackoff: writeWait
+    // Writes are paused after a refused one. A Timer counts elapsed time, so a clock set back cannot stretch the wait.
+    readonly property bool writeBlocked: writeWait.running
     property int writeRetry: 30000
     property string directory: batteryMode ? "/sys/class/power_supply" : "/sys/class/backlight"
     property string messageKey: ""
@@ -30,6 +30,12 @@ Item {
     // The brightness tool is not looked for before the first write: that run() probes it then.
     readonly property bool writable: !batteryMode && writerLoader.item !== null && !writerLoader.item.missing
     readonly property bool writing: writerLoader.item?.busy ?? false
+
+    // Ends the wait after a refused write, and the doubling of it.
+    function endWriteWait(): void {
+        writeWait.stop();
+        writeRetry = 30000;
+    }
 
     function adjust(direction): void {
         writeBrightness(direction, false);
@@ -70,7 +76,7 @@ Item {
                     writeWait.restart();
                     service.writeRetry = Math.min(300000, service.writeRetry * 2);
                 } else {
-                    service.messageKey = ""; writeWait.stop(); service.writeRetry = 30000;
+                    service.messageKey = ""; service.endWriteWait();
                 }
                 for (let i = 0; i < sources.count; i++) {
                     const entry = sources.itemAt(i);
