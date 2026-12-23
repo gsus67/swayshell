@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic
 import qs.core
 import qs.ui
 
@@ -15,22 +16,129 @@ Item {
     property string readError: ""
     property string writeError: ""
     readonly property string error: writeError || readError
-    // Tras escribir, la vista no es fiable hasta la siguiente lectura.
+    // Tras escribir, la vista no es fiable hasta la siguiente lectura que salga bien.
     property bool stale: false
     // Lectura pedida mientras otra seguía en curso (podría ser anterior a la escritura).
     property bool recheck: false
-    // Cambio de modo a la espera de confirmación: {name, mode, previous}.
-    property var pendingMode: null
-    // Pantalla -> último modo confirmado, mientras pueda no ser el aplicado. Se borra al
-    // conservar un modo o cuando una escritura acierta a restablecerlo.
-    property var confirmedModes: ({})
+    // Cambio a la espera de confirmación: {name, make, model, serial, control} del monitor por el
+    // que se pregunta y además `layout: true` en posición y giro, o {field: "mode"|"scale", value,
+    // previous} en modo y escala. `control` es el objectName de quien lo pidió.
+    property var pending: null
+    // Otro monitor ha pasado por el conector del cambio pendiente con su orden en marcha: aunque
+    // vuelva el anterior, no se pregunta y se deshace al acabar la orden.
+    property bool displaced: false
+    onPendingChanged: if (pending === null) displaced = false
+    // Lo último confirmado, mientras pueda no ser lo aplicado: [{name, make, model, serial, x, y,
+    // transform}] de las pantallas encendidas, más `mode` y `scale` en las que se han cambiado, o
+    // null. Se vacía al conservar un cambio o cuando deja de haber algo que reponer. Siempre se
+    // reasigna.
+    property var confirmed: null
+    // Entradas de lo confirmado que aún no se pueden reponer: las de monitores ausentes de su
+    // conector y el modo que uno presente ya no anuncia. Siempre se reasigna.
+    property var owed: []
+    // Lo que se puede reponer; el resto de cada entrada dice de qué monitor es.
+    readonly property var settingKeys: ["x", "y", "transform", "mode", "scale"]
+    // Deuda de modo de una pantalla presente que no lo anuncia: mientras quede, no se guarda.
+    readonly property var held: owed.find(entry => panel.lost(entry)) ?? null
+    // La deuda de la que se avisa: durante una confirmación manda la pregunta.
+    readonly property var warned: pending === null ? held : null
+    // Otra pantalla retiene el guardado: la pregunta no puede prometerlo.
+    readonly property bool withheld: pending !== null
+        && owed.some(entry => !panel.sameMonitor(entry, pending) && panel.lost(entry))
+    // Reintento pedido y aún sin releer: su botón sigue a la vista, y con él el foco.
+    property bool retrying: false
+    // Guardado en marcha: si el panel se cierra, hay que relanzarlo.
+    property bool saving: false
+    // Guardado aceptado que espera a que se pueda reponer lo confirmado.
+    property bool unsaved: false
+    // Avisos del último guardado.
+    property var notices: []
+    readonly property bool arrangeable: outputs.filter(output => output.active).length > 1
     readonly property int revertSeconds: 15
     property int revertLeft: 0
-    readonly property bool confirmingMode: pendingMode !== null && revertCountdown.running
-    readonly property bool busy: writer.running || stale || pendingMode !== null
+    readonly property bool confirming: pending !== null && !displaced && revertCountdown.running
+    readonly property bool busy: writer.running || stale || pending !== null
+    // La última lectura falló: lo que se tiene no vale y se ofrece leer otra vez.
+    readonly property bool unread: stale && readError !== ""
+    // Falló recolocar una pantalla que ya coincidía en lo demás: tampoco se guarda así.
+    property bool misplaced: false
+    readonly property bool unplaced: misplaced && confirmed !== null
+    // Queda un cambio sin deshacer: solo se ofrece reintentarlo.
+    readonly property bool unsettled: !busy && (unreverted() || unplaced)
 
     implicitWidth: Math.round(Theme.fieldWidth * 1.5) + 2 * Theme.spacing
-    implicitHeight: contents.implicitHeight + 2 * Theme.spacing
+    // Con varias pantallas no cabe: a partir de aquí se desplaza.
+    implicitHeight: Math.min(520, contents.implicitHeight + 2 * Theme.spacing)
+
+    // Los errores y avisos salen arriba del todo.
+    onErrorChanged: if (error !== "" && pending === null) scroll.contentY = 0
+    onNoticesChanged: if (notices.length > 0) scroll.contentY = 0
+
+    // El último modo perdido del que se ha avisado: al cerrarse una pregunta vuelve el mismo
+    // aviso, y eso no mueve la vista.
+    property string announced: ""
+    onHeldChanged: if (held === null) announced = ""
+    onWarnedChanged: {
+        if (warned === null)
+            return;
+        const warning = JSON.stringify([identity(warned), warned.mode]);
+        if (warning !== announced)
+            scroll.contentY = 0;
+        announced = warning;
+    }
+
+    // Con el teclado, lo enfocado no puede quedar fuera de la vista.
+    readonly property Item focusedItem: panel.Window.activeFocusItem
+    onFocusedItemChanged: Qt.callLater(panel.revealFocus)
+
+    // Desplaza lo justo para que de `first` a `last` quede a la vista; si no cabe, manda el final.
+    function reveal(first: var, last: var): void {
+        const top = first.mapToItem(contents, 0, 0).y;
+        const bottom = last.mapToItem(contents, 0, last.height).y;
+        scroll.contentY = Math.max(0, Math.min(scroll.contentY, top), bottom - scroll.height);
+    }
+
+    function revealFocus(): void {
+        for (let item = focusedItem; item; item = item.parent) {
+            if (item === contents) {
+                reveal(focusedItem, focusedItem);
+                return;
+            }
+        }
+    }
+
+    function revealConfirmation(): void {
+        for (let index = 0; index < rows.count; index++) {
+            const row = rows.itemAt(index);
+            if (row?.asking)
+                row.showQuestion();
+        }
+    }
+
+    // Al cerrarse la pregunta, el teclado vuelve al control que la abrió.
+    function giveBackFocus(asked: var): void {
+        for (let index = 0; index < rows.count; index++) {
+            const row = rows.itemAt(index);
+            if (row && sameMonitor(row.modelData, asked))
+                row.giveBackFocus(asked.control);
+        }
+    }
+
+    function focusInside(): bool {
+        for (let item = panel.Window.activeFocusItem; item; item = item.parent) {
+            if (item === contents)
+                return true;
+        }
+        return false;
+    }
+
+    // Lo enfocado ya no existe: el teclado pasa a la primera fila que quede.
+    function focusRows(reason: int): void {
+        let control = undefined;
+        for (let index = 0; control === undefined && index < rows.count; index++)
+            control = rows.controls(rows.itemAt(index))[0];
+        (control ?? rows.controls(contents)[0] ?? panel).forceActiveFocus(reason);
+    }
 
     function errorKey(key: string): string {
         return key.startsWith("display.error_") ? key : "display.error_swaymsg";
@@ -46,47 +154,368 @@ Item {
     function apply(args: var): void {
         if (writer.running)
             return;
+        // Si lo leído coincide con lo confirmado, no queda nada que reponer. Antes se aparta lo
+        // de los monitores que ya no están: la lectura puede no haberse repasado aún. Salvo que
+        // falte recolocar, aunque todo coincida: porque la orden es esa reposición con un guardado
+        // esperando, o porque ya falló, sea cual sea la orden de ahora. Hasta que salga bien no
+        // se olvida, por si falla o se cierra el panel entretanto.
+        if (pending === null && !stale) {
+            defer();
+            if (!unreverted() && !misplaced && !(args[0] === "apply" && (saving || unsaved)))
+                confirmed = null;
+        }
         writeError = "";
+        notices = [];
         writer.arguments = args;
         writer.running = true;
     }
 
+    function spot(output: var): var {
+        return confirmed?.find(entry => panel.sameMonitor(output, entry));
+    }
+
+    // De qué monitor es algo: el conector solo no basta.
+    function identity(item: var): var {
+        return {name: item.name, make: item.make, model: item.model, serial: item.serial};
+    }
+
+    // Último argumento de una orden de una pantalla: qué monitor se mostraba.
+    function shown(output: var): string {
+        return JSON.stringify({make: output.make, model: output.model, serial: output.serial});
+    }
+
+    // `saved` es de este monitor y no de otro que ocupe ahora su conector.
+    function sameMonitor(output: var, saved: var): bool {
+        return output.name === saved.name
+            && ["make", "model", "serial"].every(key => output[key] === saved[key]);
+    }
+
+    // Otro monitor en el conector por el que se pregunta: la pregunta se cierra sin guardar y se
+    // deshace el cambio. Con la orden aún en marcha no se puede deshacer nada: se anota y se hace
+    // en la lectura que la sigue, haya lo que haya entonces en el conector. No se descarta nada:
+    // lo de cada monitor le espera hasta que vuelva.
+    function checkAsked(): void {
+        if (pending === null)
+            return;
+        if (!displaced && !outputs.some(output => output.name === pending.name && !sameMonitor(output, pending)))
+            return;
+        if (writer.running)
+            displaced = true;
+        else
+            revert();
+    }
+
+    // Posiciones y giros a la vista.
+    function snapshot(): var {
+        return outputs.filter(output => output.active).map(output => {
+            const entry = identity(output);
+            if (output.x !== null) {
+                entry.x = output.x;
+                entry.y = output.y;
+            }
+            if (output.transform)
+                entry.transform = output.transform;
+            return entry;
+        });
+    }
+
+    // El monitor de `entry` está encendido en su conector.
+    function present(entry: var): bool {
+        return outputs.some(output => output.active && sameMonitor(output, entry));
+    }
+
+    // La pantalla está, pero ni usa ni anuncia el modo de `saved`: no se puede reponer.
+    function lost(saved: var): bool {
+        return saved.mode !== undefined && outputs.some(output => output.active && sameMonitor(output, saved)
+            && output.mode !== saved.mode && !(output.modes ?? []).includes(saved.mode));
+    }
+
+    // Lo confirmado de un monitor que ya no está en su conector, y el modo que uno presente ya no
+    // anuncia, se le debe hasta que se pueda reponer. Lo que ya se le debía manda: es lo último
+    // confirmado.
+    function defer(): void {
+        const left = [];
+        let debts = owed;
+        for (const entry of confirmed ?? []) {
+            let due = entry;
+            if (present(entry)) {
+                if (!lost(entry)) {
+                    left.push(entry);
+                    continue;
+                }
+                const rest = Object.assign({}, entry);
+                delete rest.mode;
+                left.push(rest);
+                due = Object.assign(identity(entry), {mode: entry.mode});
+            }
+            const older = debts.find(other => panel.sameMonitor(other, entry));
+            debts = debts.filter(other => other !== older).concat(Object.assign({}, due, older));
+        }
+        if (debts === owed)
+            return;
+        owed = debts;
+        confirmed = left.length > 0 ? left : null;
+    }
+
+    // Lo que se debía a las pantallas que han vuelto pasa otra vez a lo confirmado, salvo el modo
+    // que ya no anuncian.
+    function recall(): bool {
+        const back = [];
+        const debts = [];
+        for (const entry of owed) {
+            if (!present(entry)) {
+                debts.push(entry);
+            } else if (lost(entry)) {
+                const rest = Object.assign({}, entry);
+                delete rest.mode;
+                if (settingKeys.some(key => rest[key] !== undefined))
+                    back.push(rest);
+                debts.push(Object.assign(identity(entry), {mode: entry.mode}));
+            } else {
+                back.push(entry);
+            }
+        }
+        if (back.length === 0)
+            return false;
+        const merged = back.map(entry => Object.assign({}, spot(entry), entry));
+        owed = debts;
+        confirmed = (confirmed ?? []).filter(entry => !back.some(other => other.name === entry.name)).concat(merged);
+        return true;
+    }
+
+    // La orden que repone lo debido a las pantallas que han vuelto desde la última lectura, o null
+    // si no ha vuelto ninguna. Con un guardado en marcha, lo que vuelve se recoloca aunque en lo
+    // demás ya coincida, como al conservar un cambio.
+    function restoreOwedBack(): var {
+        defer();
+        if (!recall())
+            return null;
+        const args = restoreArgs();
+        if (args === null)
+            confirmed = null;
+        return args;
+    }
+
+    function saveNow(): void {
+        // Un modo sin reponer no lo ha confirmado nadie: el guardado espera.
+        unsaved = held !== null;
+        if (unsaved)
+            return;
+        saving = true;
+        apply(["save"]);
+    }
+
+    // Tras leer sin ningún cambio en curso: se aparta lo de las ausentes, se repone lo de las
+    // que vuelven y, si ya no queda nada sin deshacer, se hace el guardado que esperaba.
+    function settleDebts(): void {
+        if (pending !== null || writer.running)
+            return;
+        defer();
+        if (recall()) {
+            // Con un guardado esperando, lo que vuelve se recoloca aunque en lo demás ya coincida,
+            // también si otra pantalla lo retiene todavía: al soltarlo ya no se sabría de esta.
+            const args = unreverted() || unsaved ? restoreArgs() : null;
+            if (args !== null) {
+                // Un `save` ya aplazado no se pierde: la reposición lo sigue haciendo.
+                saving = saving || unsaved;
+                apply(args);
+                return;
+            }
+            if (unreverted())
+                return;
+            confirmed = null;
+        }
+        if (unsaved && !unplaced && !unreverted())
+            saveNow();
+    }
+
+    function retry(): void {
+        retrying = true;
+        defer();
+        recall();
+        const args = restoreArgs();
+        if (args !== null) {
+            apply(args);
+            return;
+        }
+        // No queda nada que se pueda reponer. Lo que no se ha podido deshacer no se guarda.
+        if (unreverted())
+            unsaved = false;
+        confirmed = null;
+        misplaced = false;
+        if (unsaved && held === null)
+            saveNow();
+        else
+            refresh();
+    }
+
     // Solo se cambia el modo si el anterior se puede reponer: el CLI no acepta uno no anunciado.
     function revertible(output: var): bool {
-        return (output.modes ?? []).includes(confirmedModes[output.name] ?? output.mode);
+        return (output.modes ?? []).includes(spot(output)?.mode ?? output.mode);
+    }
+
+    // Igual con la escala: el CLI solo admite de 0,5 a 4.
+    function scaleRevertible(output: var): bool {
+        const scale = spot(output)?.scale ?? output.exact_scale;
+        return scale >= 0.5 && scale <= 4;
+    }
+
+    // Modo o escala: se aplica y queda a la espera de confirmación.
+    function change(output: var, field: string, value: var, args: var): void {
+        if (unsettled)
+            return;
+        // La foto sustituye a lo confirmado: antes se aparta lo de los monitores que no están.
+        defer();
+        const next = snapshot();
+        const entry = next.find(item => item.name === output.name);
+        if (entry === undefined)
+            return;
+        entry[field] = field === "scale" ? output.exact_scale : output.mode;
+        confirmed = next;
+        const previous = field === "scale" ? Math.round(entry.scale * 100) / 100 : entry.mode;
+        pending = Object.assign(identity(output), {control: field === "scale" ? "displayScale" : "displayMode",
+            field: field, value: value, previous: previous});
+        apply(args.concat(shown(output)));
     }
 
     function changeMode(output: var): void {
         const mode = nextMode(output);
         if (busy || mode === "" || output.mode === "" || mode === output.mode || !revertible(output))
             return;
-        // Volver al modo confirmado reintenta la restauración: no hay nada que confirmar.
-        if (mode !== confirmedModes[output.name]) {
-            if (confirmedModes[output.name] === undefined)
-                confirmedModes[output.name] = output.mode;
-            pendingMode = {name: output.name, mode: mode, previous: confirmedModes[output.name]};
+        change(output, "mode", mode, ["mode", output.name, mode]);
+    }
+
+    function changeScale(output: var): void {
+        const value = nextScale(output.scale);
+        if (busy || !output.active || !scaleRevertible(output))
+            return;
+        change(output, "scale", value, ["scale", output.name, String(value)]);
+    }
+
+    function angle(transform: var): string {
+        const value = String(transform ?? "").replace("flipped-", "");
+        return ["90", "180", "270"].includes(value) ? value : "0";
+    }
+
+    // `action` es "place" o "rotate": el CLI calcula las posiciones de todas las pantallas.
+    function arrange(action: string, output: var, value: string): void {
+        if (busy || unsettled || (action === "rotate" && value === angle(output.transform)))
+            return;
+        defer();
+        confirmed = snapshot();
+        pending = Object.assign(identity(output), {
+            control: (action === "rotate" ? "displayAngle" : "displaySide") + value, layout: true});
+        apply([action, output.name, value, shown(output)]);
+    }
+
+    // Orden que repone lo confirmado en las pantallas que sigan encendidas, o null.
+    function restoreArgs(): var {
+        const entries = [];
+        for (const saved of confirmed ?? []) {
+            const output = outputs.find(item => item.active && panel.sameMonitor(item, saved));
+            if (output === undefined)
+                continue;
+            // La identidad viaja con la orden: el conector puede tener ya otro monitor sin leer.
+            const entry = identity(saved);
+            for (const key of settingKeys) {
+                // Un modo que la pantalla ya no anuncia haría rechazar la orden entera.
+                if (saved[key] !== undefined && (key !== "mode" || (output.modes ?? []).includes(saved.mode)))
+                    entry[key] = saved[key];
+            }
+            if (settingKeys.some(key => entry[key] !== undefined))
+                entries.push(entry);
         }
-        apply(["mode", output.name, mode]);
+        return entries.length > 0 ? ["apply", JSON.stringify(entries)] : null;
     }
 
-    function keepMode(): void {
+    // La pantalla está encendida y su posición o giro no son los confirmados.
+    function moved(output: var): bool {
+        const saved = spot(output);
+        return output.active && saved !== undefined
+            && ((saved.x !== undefined && (output.x !== saved.x || output.y !== saved.y))
+                || (saved.transform !== undefined && output.transform !== saved.transform));
+    }
+
+    // La pantalla no tiene el modo o la escala de `saved`.
+    function otherSize(output: var, saved: var): bool {
+        return (saved.mode !== undefined && output.mode !== saved.mode)
+            || (saved.scale !== undefined && Math.abs(output.exact_scale - saved.scale) > 0.001);
+    }
+
+    // Hay alguna pantalla encendida distinta de lo confirmado.
+    function unreverted(): bool {
+        return outputs.some(output => {
+            const saved = spot(output);
+            return moved(output) || (output.active && saved !== undefined && otherSize(output, saved));
+        });
+    }
+
+    function keep(): void {
+        const asked = pending;
+        if (asked !== null)
+            giveBackFocus(asked);
         revertCountdown.stop();
-        if (pendingMode !== null)
-            delete confirmedModes[pendingMode.name];
-        pendingMode = null;
+        if (asked === null)
+            return;
+        // Lo que se ve queda confirmado: ningún cambio empieza con otro sin deshacer.
+        confirmed = null;
+        // Lo que se debía a la pantalla cambiada queda sustituido por lo que se acaba de conservar,
+        // y la disposición nueva manda sobre los sitios que se debían a las demás.
+        const debts = JSON.parse(JSON.stringify(owed.filter(entry => !sameMonitor(entry, asked))));
+        for (const entry of debts) {
+            delete entry.x;
+            delete entry.y;
+        }
+        owed = debts;
+        // La pregunta se cierra con la deuda ya al día: el aviso no llega a asomar en falso.
+        pending = null;
+        // Una pantalla que volvió durante la cuenta atrás se repone antes de guardar, aunque ya
+        // coincida: su sitio se ha descartado y el CLI tiene que buscarle otro.
+        recall();
+        const args = restoreArgs();
+        if (args === null) {
+            saveNow();
+            return;
+        }
+        saving = true;
+        apply(args);
     }
 
-    function revertMode(): void {
-        const pending = pendingMode;
+    function revert(): void {
+        const asked = pending;
+        if (asked !== null)
+            giveBackFocus(asked);
         revertCountdown.stop();
-        pendingMode = null;
-        if (pending !== null)
-            apply(["mode", pending.name, pending.previous]);
+        pending = null;
+        if (asked === null)
+            return;
+        defer();
+        recall();
+        const args = restoreArgs();
+        // Sin nada que reponer no hay orden que acabe releyendo: se relee aquí, para que un
+        // guardado que esperaba no se quede sin hacer.
+        if (args !== null)
+            apply(args);
+        else
+            refresh();
     }
 
-    function nextScale(current: real): string {
+    // La pregunta del cambio pendiente; sin prometer el guardado si otra pantalla lo retiene.
+    function question(): string {
+        // Al cerrarse, el texto puede recalcularse antes de que la fila deje de preguntar.
+        if (pending === null)
+            return "";
+        const args = {scale: pending.value, mode: pending.value, previous: pending.previous, seconds: revertLeft};
+        if (pending.layout)
+            return withheld ? I18n.t("display.layout_keep_unsaved", args) : I18n.t("display.layout_keep", args);
+        if (pending.field === "scale")
+            return withheld ? I18n.t("display.scale_keep_unsaved", args) : I18n.t("display.scale_keep", args);
+        return withheld ? I18n.t("display.mode_keep_unsaved", args) : I18n.t("display.mode_keep", args);
+    }
+
+    function nextScale(current: real): real {
         const index = scales.findIndex(value => Math.abs(value - current) < 0.01);
-        return String(scales[(index + 1) % scales.length]);
+        return scales[(index + 1) % scales.length];
     }
 
     function nextMode(output: var): string {
@@ -97,13 +526,24 @@ Item {
     }
 
     Component.onCompleted: refresh()
-    // Al cerrar el panel se restaura todo modo sin confirmar (cuenta atrás, restauración en
-    // curso o fallida): el escritor muere con el panel, así que se lanza por separado.
+    // Al cerrar el panel se restaura todo cambio sin confirmar (cuenta atrás, restauración en
+    // curso o fallida) y se termina de guardar lo confirmado: el escritor muere con el panel,
+    // así que se lanza por separado. Si hay que hacer ambas cosas, en un solo proceso, que
+    // guarda solo si la reposición sale bien. Puede que se cierre sin haber releído que falta
+    // una pantalla o que en su conector hay otro monitor: por eso repone con `restore`, que la
+    // omite, y no con `apply`, que rechazaría la orden entera.
     Component.onDestruction: {
-        for (const [name, mode] of Object.entries(confirmedModes)) {
-            reverter.arguments = ["mode", name, mode];
-            reverter.startDetached();
-        }
+        defer();
+        recall();
+        const restore = restoreArgs();
+        const keeping = (saving || unsaved) && held === null;
+        if (restore === null && !keeping)
+            return;
+        if (restore === null)
+            reverter.arguments = ["save"];
+        else
+            reverter.arguments = [keeping ? "apply-save" : "restore", restore[1]];
+        reverter.startDetached();
     }
 
     // Vuelve a leer cuando Sway anuncia un cambio de pantallas o de teclado.
@@ -118,7 +558,7 @@ Item {
         onTriggered: {
             panel.revertLeft -= 1;
             if (panel.revertLeft <= 0)
-                panel.revertMode();
+                panel.revert();
         }
     }
 
@@ -127,6 +567,10 @@ Item {
         script: "modules/display/display_cli.py"
         arguments: ["status"]
         onExited: code => {
+            const waiting = retryButton.activeFocus;
+            // El botón sigue a la vista mientras se repasa lo leído: no se pierde el foco.
+            if (waiting)
+                panel.retrying = true;
             try {
                 const result = JSON.parse(probe.text);
                 if (code !== 0 || result.ok !== true)
@@ -134,6 +578,7 @@ Item {
                 // Sin cambios no se recrean las filas: un evento no debe quitar el foco.
                 if (JSON.stringify(result.outputs) !== JSON.stringify(panel.outputs))
                     panel.outputs = result.outputs;
+                panel.checkAsked();
                 panel.keyboard = result.keyboard;
                 panel.readError = "";
             } catch (failure) {
@@ -142,9 +587,15 @@ Item {
             if (panel.recheck) {
                 panel.recheck = false;
                 Qt.callLater(panel.refresh);
-                return;
+            } else {
+                // Una lectura fallida no sirve: lo que se tiene sigue siendo anterior a la orden.
+                panel.stale = panel.readError !== "";
+                if (!panel.stale)
+                    panel.settleDebts();
+                panel.retrying = false;
             }
-            panel.stale = false;
+            if (waiting && !retryButton.visible)
+                panel.focusRows(Qt.OtherFocusReason);
         }
     }
 
@@ -153,29 +604,69 @@ Item {
         script: "modules/display/display_cli.py"
         onExited: code => {
             let ok = false;
+            // El CLI no ha tenido nada que ordenar: la pantalla ya estaba como se pedía.
+            let unchanged = false;
+            // El CLI falló, pero la pantalla está como antes: no se envió nada o ya lo repuso.
+            let restored = false;
             try {
                 const result = JSON.parse(writer.text);
                 ok = code === 0 && result.ok === true;
+                unchanged = ok && result.unchanged === true;
+                restored = result.ok === false && typeof result.error === "string"
+                    && result.error !== "display.error_restore";
                 if (!ok)
                     panel.writeError = panel.errorKey(result.error ?? "");
+                panel.notices = (result.warnings ?? []).filter(key => String(key).startsWith("display.warn_"));
             } catch (failure) {
                 panel.writeError = panel.errorKey("");
             }
-            // Reversión o reintento logrado: la pantalla ya está en su modo confirmado.
-            const [command, name, value] = writer.arguments;
-            if (ok && command === "mode" && value === panel.confirmedModes[name])
-                delete panel.confirmedModes[name];
-            if (panel.pendingMode !== null && !revertCountdown.running) {
-                if (ok) {
+            // Una reposición previa a guardar: si sale bien, se guarda.
+            const first = panel.saving && writer.arguments[0] === "apply";
+            panel.saving = first && ok;
+            if (first && !ok) {
+                panel.misplaced = !panel.unreverted();
+                panel.unsaved = true;
+                panel.writeError = "display.error_unreverted";
+            }
+            // Reversión o reintento logrado: la pantalla ya está en lo confirmado y puede
+            // hacerse el guardado que esperaba.
+            if (ok && writer.arguments[0] === "apply") {
+                // Lo de un monitor que se ha ido mientras tanto no consta como repuesto.
+                panel.defer();
+                panel.confirmed = null;
+                panel.misplaced = false;
+                if (panel.unsaved) {
+                    panel.unsaved = false;
+                    panel.saving = true;
+                }
+            }
+            if (panel.pending !== null && !revertCountdown.running) {
+                if (ok && !unchanged) {
                     panel.revertLeft = panel.revertSeconds;
                     revertCountdown.start();
                 } else {
-                    // Sway pudo aplicar el modo antes del fallo: su entrada sigue pendiente.
-                    panel.pendingMode = null;
+                    // Sin cambios, o con el fallo ya repuesto, no hay nada que confirmar y solo
+                    // queda pendiente lo que ya lo estaba. Si no se sabe, sigue todo pendiente, y
+                    // también si lo repuesto pudo ser otro monitor que pasaba por el conector.
+                    if (unchanged || (restored && !panel.displaced))
+                        panel.confirmed = null;
+                    panel.pending = null;
                 }
             }
+            if (panel.saving && panel.held !== null) {
+                panel.saving = false;
+                panel.unsaved = true;
+            }
+            // Una pantalla con algo debido que ha vuelto mientras tanto se repone antes de guardar:
+            // el guardado sigue en espera y lo hace la reposición que sale bien.
+            const owedBack = panel.saving ? panel.restoreOwedBack() : null;
             panel.stale = true;
-            panel.refresh();
+            if (owedBack !== null)
+                Qt.callLater(panel.apply, owedBack);
+            else if (panel.saving)
+                Qt.callLater(panel.apply, ["save"]);
+            else
+                panel.refresh();
         }
     }
 
@@ -184,10 +675,22 @@ Item {
         script: "modules/display/display_cli.py"
     }
 
-    Column {
-        id: contents
+    StableFlickable {
+        id: scroll
+        objectName: "displayScroll"
         anchors.fill: parent
         anchors.margins: Theme.spacing
+        contentHeight: contents.implicitHeight
+        boundsBehavior: Flickable.StopAtBounds
+        clip: true
+        ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
+    }
+
+    Column {
+        id: contents
+        // La vista se declara aparte, pero vive dentro del área que se desplaza.
+        parent: scroll.contentItem
+        width: scroll.width - scrollBar.gutterWidth
         spacing: Math.round(Theme.spacing / 2)
 
         Text {
@@ -214,6 +717,70 @@ Item {
             font.pixelSize: Theme.bodyFontSize
             Accessible.role: Accessible.StaticText
             Accessible.name: text
+        }
+
+        Text {
+            objectName: "displayModeLost"
+            width: parent.width
+            visible: panel.warned !== null
+            text: panel.warned === null ? ""
+                : I18n.t("display.mode_lost", {name: panel.warned.name, mode: panel.warned.mode})
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: Theme.critical
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.bodyFontSize
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
+        }
+
+        Repeater {
+            model: panel.notices
+
+            Text {
+                required property string modelData
+                width: contents.width
+                text: I18n.t(modelData)
+                textFormat: Text.PlainText
+                wrapMode: Text.WordWrap
+                color: Theme.text
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.bodyFontSize
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+            }
+        }
+
+        Text {
+            width: parent.width
+            visible: retryButton.visible
+            text: I18n.t(panel.unread ? "display.unread" : "display.unreverted")
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: Theme.critical
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.bodyFontSize
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
+        }
+
+        IconButton {
+            id: retryButton
+            objectName: "displayRetry"
+            width: parent.width
+            visible: panel.unsettled || panel.retrying || panel.unread
+            elideLabel: true
+            ignoreAutoRepeat: true
+            label: I18n.t(panel.unread ? "display.read_retry" : "display.revert_retry")
+            interactive: !writer.running && (panel.unread || !panel.busy)
+            onClicked: {
+                if (!panel.unread) {
+                    panel.retry();
+                    return;
+                }
+                panel.retrying = true;
+                panel.refresh();
+            }
         }
 
         Text {
@@ -291,14 +858,43 @@ Item {
             Accessible.name: text
         }
 
-        Repeater {
+        RefocusRepeater {
+            id: rows
             model: panel.outputs
+            // La pantalla que tenía el foco, o su pregunta, se ha desconectado.
+            onRebuilt: (lost, reason) => {
+                if (lost && !panel.focusInside())
+                    panel.focusRows(reason);
+            }
 
             Column {
                 id: entry
                 required property var modelData
+                readonly property bool asking: panel.confirming && panel.sameMonitor(modelData, panel.pending)
                 width: contents.width
                 spacing: Math.round(Theme.spacing / 4)
+
+                // Las filas se recrean al releer: hay que volver a mostrar la pregunta.
+                onAskingChanged: if (asking) Qt.callLater(panel.revealConfirmation)
+                Component.onCompleted: if (asking) Qt.callLater(panel.revealConfirmation)
+
+                function showQuestion(): void {
+                    // Las columnas se recolocan al pintar: se fuerza para medir ya.
+                    buttons.forceLayout();
+                    entry.forceLayout();
+                    contents.forceLayout();
+                    panel.reveal(prompt, buttons);
+                }
+
+                // Si el teclado sigue en la pregunta, vuelve a `control`; si se fue a otro sitio, no.
+                function giveBackFocus(control: string): void {
+                    for (let item = panel.focusedItem; item; item = item.parent) {
+                        if (item === buttons) {
+                            rows.controls(entry).find(found => found.objectName === control)?.forceActiveFocus();
+                            return;
+                        }
+                    }
+                }
 
                 Text {
                     width: parent.width
@@ -329,35 +925,116 @@ Item {
                 }
 
                 IconButton {
+                    objectName: "displayScale"
                     width: parent.width
                     visible: entry.modelData.active
                     elideLabel: true
+                    ignoreAutoRepeat: true
                     label: I18n.t("display.scale_value", {scale: entry.modelData.scale})
                     description: I18n.t("display.scale_change", {scale: entry.modelData.scale})
-                    interactive: !panel.busy
-                    onClicked: panel.apply(["scale", entry.modelData.name, panel.nextScale(entry.modelData.scale)])
+                    interactive: !panel.busy && !panel.unsettled && panel.scaleRevertible(entry.modelData)
+                    onClicked: panel.changeScale(entry.modelData)
                 }
 
                 IconButton {
+                    objectName: "displayMode"
                     width: parent.width
                     visible: entry.modelData.active
                     elideLabel: true
+                    ignoreAutoRepeat: true
                     label: I18n.t("display.mode_value", {mode: entry.modelData.mode})
                     description: I18n.t("display.mode_change", {mode: entry.modelData.mode})
-                    interactive: !panel.busy && entry.modelData.modes.length > 1 && entry.modelData.mode !== ""
-                        && panel.revertible(entry.modelData)
+                    interactive: !panel.busy && !panel.unsettled && entry.modelData.modes.length > 1
+                        && entry.modelData.mode !== "" && panel.revertible(entry.modelData)
                     onClicked: panel.changeMode(entry.modelData)
                 }
 
                 Text {
-                    readonly property bool shown: panel.confirmingMode && panel.pendingMode.name === entry.modelData.name
                     width: parent.width
-                    visible: shown
-                    text: shown ? I18n.t("display.mode_keep", {
-                        mode: panel.pendingMode.mode,
-                        previous: panel.pendingMode.previous,
-                        seconds: panel.revertLeft
-                    }) : ""
+                    visible: entry.modelData.active
+                    text: I18n.t("display.rotation")
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                Grid {
+                    id: angles
+                    width: parent.width
+                    visible: entry.modelData.active
+                    columns: 4
+                    spacing: Math.round(Theme.spacing / 4)
+
+                    Repeater {
+                        model: ["0", "90", "180", "270"]
+
+                        IconButton {
+                            required property string modelData
+                            objectName: "displayAngle" + modelData
+                            ignoreAutoRepeat: true
+                            width: (angles.width - 3 * angles.spacing) / 4
+                            label: modelData + "°"
+                            description: I18n.t("display.rotate_to", {name: entry.modelData.name, angle: modelData})
+                            highlighted: panel.angle(entry.modelData.transform) === modelData
+                            checkable: true
+                            checked: highlighted
+                            interactive: !panel.busy && !panel.unsettled
+                            onClicked: panel.arrange("rotate", entry.modelData, modelData)
+                        }
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    visible: entry.modelData.active && panel.arrangeable
+                    text: I18n.t("display.position")
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                Grid {
+                    id: sides
+                    width: parent.width
+                    visible: entry.modelData.active && panel.arrangeable
+                    columns: 2
+                    spacing: Math.round(Theme.spacing / 4)
+
+                    Repeater {
+                        model: [
+                            {side: "left", text: I18n.t("display.place_left")},
+                            {side: "right", text: I18n.t("display.place_right")},
+                            {side: "above", text: I18n.t("display.place_above")},
+                            {side: "below", text: I18n.t("display.place_below")}
+                        ]
+
+                        IconButton {
+                            required property var modelData
+                            objectName: "displaySide" + modelData.side
+                            ignoreAutoRepeat: true
+                            width: (sides.width - sides.spacing) / 2
+                            elideLabel: true
+                            label: modelData.text
+                            description: I18n.t("display.place_of", {name: entry.modelData.name, place: modelData.text})
+                            interactive: !panel.busy && !panel.unsettled
+                            onClicked: panel.arrange("place", entry.modelData, modelData.side)
+                        }
+                    }
+                }
+
+                Text {
+                    id: prompt
+                    width: parent.width
+                    visible: entry.asking
+                    text: entry.asking ? panel.question() : ""
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
                     color: Theme.text
@@ -368,11 +1045,15 @@ Item {
                 }
 
                 ConfirmationButtons {
+                    id: buttons
+                    objectName: "displayConfirm"
                     anchors.right: parent.right
-                    active: panel.confirmingMode && panel.pendingMode.name === entry.modelData.name
-                    canConfirm: active
-                    onCanceled: panel.revertMode()
-                    onConfirmed: panel.keepMode()
+                    active: entry.asking
+                    question: prompt.text
+                    // Guardar necesita ver lo aplicado: se espera a la relectura.
+                    canConfirm: active && !panel.stale
+                    onCanceled: panel.revert()
+                    onConfirmed: panel.keep()
                 }
             }
         }

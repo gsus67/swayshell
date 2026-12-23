@@ -14,6 +14,42 @@ from pathlib import Path
 # They end the run without running any `finally`, and a group in its own session does not get them.
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 
+# The leaders of the `popen_in_group` blocks still open, in any thread.
+_open = set()
+# Held while one is started, so a stop cannot miss a child that exists and is not listed yet.
+_starting = threading.RLock()
+
+
+@contextlib.contextmanager
+def ending_groups_on_stop():
+    """For `popen_in_group` blocks in other threads, which cannot set handlers: end their groups on a stop.
+
+    Use it in the main thread, around the whole life of those threads.
+    """
+    previous = {}
+
+    def stop(signum, _frame):
+        # Kept while the signal ends the run: no other child can be started in between.
+        with _starting:
+            try:
+                for process in list(_open):
+                    # One group that survives must not leave the others running.
+                    with contextlib.suppress(AssertionError):
+                        if process.returncode is None or group_running(process.pid):
+                            end_group(process.pid)
+            finally:
+                signal.signal(signum, previous[signum])
+                signal.raise_signal(signum)
+
+    for signum in STOP_SIGNALS:
+        if signal.getsignal(signum) not in (signal.SIG_IGN, None):
+            previous[signum] = signal.signal(signum, stop)
+    try:
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
 
 def group_running(pgid):
     """Whether a process of the group can still run; a zombie cannot write and may never be reaped."""
@@ -140,13 +176,19 @@ def popen_in_group(args, **options):
             if signal.getsignal(signum) not in (signal.SIG_IGN, None):
                 previous[signum] = signal.signal(signum, stop)
     try:
-        with subprocess.Popen(args, start_new_session=True, **options) as process:  # noqa: S603 - the test's fixed argv, no shell
+        with _starting:
+            process = subprocess.Popen(args, start_new_session=True, **options)  # noqa: S603 - the test's fixed argv, no shell
+            _open.add(process)
+        with process:
             try:
                 if pending:
                     stop(pending[0], None)
                 yield process
             finally:
-                end()
+                try:
+                    end()
+                finally:
+                    _open.discard(process)
     finally:
         for signum, handler in previous.items():
             signal.signal(signum, handler)
