@@ -1879,7 +1879,7 @@
   "selinux.warn.kernel_modules": "Careful: this relaxes protection and any confined program will be able to ask the kernel to load modules.",
   "selinux.warn.exec_memory": "Careful: this relaxes the memory protection of your programs and makes their flaws easier to exploit.",
   "selinux.warn.ptrace": "Careful: no program will be able to debug or trace another one, so debuggers and tracing tools such as gdb or strace will stop working.",
-  "selinux.warn.mmap_low": "Careful: programs will be able to use the first page of memory, which relaxes a kernel defence and makes its flaws easier to exploit.",
+  "selinux.warn.mmap_low": "Careful: some confined programs will be able to map memory in the low range the kernel reserves (vm.mmap_min_addr), which relaxes a defence and makes kernel flaws easier to exploit.",
   "selinux.warn.sysadm_login": "Careful: logging in with the SELinux administration role (sysadm) will be allowed over SSH or the graphical login, which relaxes the confinement of those sessions.",
   "selinux.boolean_terminal_done": "The terminal was closed. Its own output shows whether the change was made; the list shows the current state.",
   "selinux.path_invalid": "That path is not allowed. Use an absolute path inside /srv, /mnt, /media, /var/www or /home, below the folder itself, with letters, numbers and . _ @ + - only. The + is valid only when relabelling, not in a context rule.",

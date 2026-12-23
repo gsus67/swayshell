@@ -1322,6 +1322,8 @@ ShellRoot {
     SelinuxService { id: svcD; interpreter: %(python)s; helper: %(helper)s }
     SelinuxService { id: svcE; interpreter: %(python)s; helper: %(helper)s }
     SelinuxService { id: svcF; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxService { id: svcG; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxService { id: svcH; interpreter: %(python)s; helper: %(helper)s }
 
     Window {
         visible: true
@@ -1336,6 +1338,8 @@ ShellRoot {
             SelinuxBooleansView { id: viewD; width: parent.width; selinux: svcD }
             SelinuxBooleansView { id: viewE; width: parent.width; selinux: svcE }
             SelinuxBooleansView { id: viewF; width: parent.width; selinux: svcF }
+            SelinuxBooleansView { id: viewG; width: parent.width; selinux: svcG }
+            SelinuxBooleansView { id: viewH; width: parent.width; selinux: svcH }
         }
     }
 
@@ -1351,7 +1355,7 @@ ShellRoot {
         panel.confirmPending();
     }
     function stopAll() {
-        for (const service of [idle, svc, svcB, svcC, svcD, svcE, svcF]) {
+        for (const service of [idle, svc, svcB, svcC, svcD, svcE, svcF, svcG, svcH]) {
             service.stopApply();
             service.stopBooleans();
             service.clearPreview();
@@ -1488,6 +1492,21 @@ ShellRoot {
         check("warning_missing", svc.previewFailed && !view.canConfirmPending
             && !shown(view, "selinuxBooleansWarning"));
         view.cancelConfirmation();
+        // Saved ("Permanente"), a boolean that only lasts until restart has no command to confirm: the
+        // reason is shown, and choosing "Hasta reiniciar" gives the preview of the session change.
+        view.armChange(delicate, "on", "permanent");
+        svc.previewRestart = false;
+        svc.completePreview(0, 0, JSON.stringify({ok: false, messageKey: "selinux.boolean_session_only"}));
+        check("session_only_refused", svc.previewFailed && !view.canConfirmPending && !svc.previewReady
+            && svc.previewMessageKey === "selinux.boolean_session_only"
+            && shown(view, "selinuxBooleansPreviewMessage")
+            && named(view, "selinuxBooleansPreviewMessage").text === I18n.t("selinux.boolean_session_only")
+            && svc.applyBoolean(delicate, "on", "permanent") === false && !svc.applying);
+        view.setScope("session");
+        preview(svc, delicateCommand, "off", "selinux.warn.insmod");
+        check("session_only_session", view.canConfirmPending && svc.previewMatches(delicate, "on", "session")
+            && !shown(view, "selinuxBooleansPreviewMessage") && shown(view, "selinuxBooleansWarning"));
+        view.cancelConfirmation();
         view.armChange(delicate, "off", "session");
         preview(svc, "/usr/bin/pkexec /usr/sbin/setsebool " + delicate + " off", "on", "selinux.warn.insmod");
         check("warning_on_off", svc.previewFailed && !view.canConfirmPending);
@@ -1556,6 +1575,24 @@ ShellRoot {
         // unchanged value or an unknown answer), and it asks again before anything runs.
         check("no_retry_unchanged", !svcB.canRetryInTerminal && !shown(viewB, "selinuxBooleansRetryTerminal"));
         check("no_retry_other_error", !svcC.canRetryInTerminal && !shown(viewC, "selinuxBooleansRetryTerminal"));
+        // A change the bridge marks with canRevert:false (the way back would be refused or would always
+        // fail) is reported as done, but the page keeps no way back and offers no "Revert" button. Each
+        // answer has a service of its own: a started helper never answers, so one service runs one change.
+        svcG.applyBooleansOutput(0, 0, listOutput(small));
+        change(svcG, viewG, "zzz_other", setOther);
+        check("no_revert_applying", svcG.applying && svcG.lastRequest.name === "zzz_other");
+        svcG.completeApply(0, 0, JSON.stringify({ok: true, messageKey: "selinux.boolean_applied",
+                                                 previousValue: "off", canRevert: false}));
+        check("no_revert_flag", svcG.applyOk && svcG.applied.previousValue === "" && shown(viewG, "selinuxBooleansResult")
+            && !shown(viewG, "selinuxBooleansRevert"));
+        viewG.revertApplied();
+        check("no_revert_armed", !viewG.confirming && svcG.previewName === "");
+        // Without the flag the same answer still offers it.
+        svcH.applyBooleansOutput(0, 0, listOutput(small));
+        change(svcH, viewH, "zzz_other", setOther);
+        check("revert_applying", svcH.applying && svcH.lastRequest.name === "zzz_other");
+        svcH.completeApply(0, 0, appliedOutput("off"));
+        check("revert_without_flag", svcH.applied.previousValue === "off" && shown(viewH, "selinuxBooleansRevert"));
         svcD.applyBooleansOutput(0, 0, listOutput(small));
         const retry = named(viewD, "selinuxBooleansRetryTerminal");
         check("retry_offered", svcD.canRetryInTerminal && retry.visible && retry.interactive

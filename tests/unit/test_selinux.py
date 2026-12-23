@@ -3424,6 +3424,11 @@ class DelicateBooleanTests(unittest.TestCase):
         # The page only offers the way back when the bridge does not say otherwise.
         service = (ROOT / "shell/core/SelinuxService.qml").read_text()
         self.assertIn("parsed.canRevert !== false", service)
+        # The bridge JSON documented for the page names both keys, and not that the way back is always offered.
+        docs = (ROOT / "docs/SELINUX.md").read_text()
+        self.assertIn("`warningKey` (solo en", docs)
+        self.assertIn("`canRevert`", docs)
+        self.assertNotIn("se ofrece siempre", docs)
 
     def test_the_warnings_exist_in_both_catalogs(self):
         for language in ("es", "en"):

@@ -137,10 +137,15 @@ argumentos (cualquier otra cosa da `selinux.action_invalid`; con UID 0, `selinux
   debe ser un código conocido (`es` o `en`); cualquier otro devuelve 2 sin ejecutar nada.
   Aquí no se usa `systemd-run`: el agente necesita la terminal de control.
 
-El resultado es JSON con `ok`, `messageKey`, `command` (la vista previa) y
+El resultado es JSON con `ok`, `messageKey`, `command` (la vista previa),
 `previousValue` (el valor leído **antes** de aplicar, para ofrecer la reversión: el mismo
 `setsebool` con el valor contrario y el mismo `-P`, siempre como acción nueva con su
-propia confirmación; sin `-P` el cambio ya se pierde al reiniciar).
+propia confirmación; sin `-P` el cambio ya se pierde al reiniciar), `warningKey` (solo en
+`preview-boolean` y solo si el booleano es delicado, véase arriba) y `canRevert`. `canRevert`
+aparece únicamente como `false` en `set-boolean` cuando la reversión no se puede ofrecer (la
+vuelta al valor anterior guardada con `-P` sería rechazada por `selinux.boolean_session_only`, o
+`secure_mode_policyload` bloquea los booleanos hasta reiniciar); entonces la página descarta
+`previousValue` y no muestra «Revertir». En los demás cambios «Revertir» se ofrece con `previousValue`.
 
 Tres detalles de ejecución:
 
