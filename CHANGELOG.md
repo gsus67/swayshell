@@ -18,6 +18,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (`1000:2000/tcp`, que llevan `:`) y de las direcciones IPv6; los ids de las reglas normales
   (`22/tcp`, `Anywhere`) no cambian. Pruebas cubren la colisión, los rangos de puertos y los
   caracteres invisibles.
+- **La prueba de la unión con el servicio ocupado ya no falla al azar (#355).** El formulario
+  quita el aviso «ocupado» desde un temporizador de cero milisegundos, una vuelta del bucle después
+  de que `busy` baje, y la sonda podía juzgar en ese hueco. Ahora espera una vuelta más, también
+  si otra lectura vuelve a ocupar el servicio. No cambia el panel.
 - **CI: las pruebas unitarias se reparten en 3 shards en paralelo (#338, #339).** La suite
   tardaba 26-30 minutos en un solo job. Ahora `.github/workflows/unit.yml` ejecuta una matriz
   de 3 shards (`unit-shard`) con la misma imagen de Fedora, los mismos repositorios oficiales,
