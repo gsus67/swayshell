@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
 from swayshell.i18n import t, using_language
@@ -45,10 +46,14 @@ def has_foot_parent():
 
 
 # Set once the closed window has been answered with a Ctrl+C, or once the exit code is settled:
-# from then on a signal of the window must not cut that answer, nor be poked for any longer.
-answered = threading.Event()
+# from then on a signal of the window must not cut that answer, nor be poked for any longer. A plain
+# flag and not a threading.Event: a handler runs between two instructions of the main thread, and
+# one that waited for a lock the main thread already held (inside Event.set, or in a first handler
+# that a second signal interrupted) would never return.
+answered = False
 # Only to interrupt a wait that has missed a signal of the window (see wake_up_on_window_close).
 WAKE = signal.SIGUSR1
+POKE_EVERY = 0.05
 
 
 def wake_up_on_window_close(wake, main_thread):
@@ -57,10 +62,15 @@ def wake_up_on_window_close(wake, main_thread):
     sudo) sets the flag Python reads, but interrupts nothing: it would sleep through it. `wake`
     is the pipe Python writes the number of each signal to, which is what tells this thread."""
     try:
-        while not any(number in WINDOW_CLOSED for number in os.read(wake, 64)):
-            pass
-        while not answered.wait(0.05):
+        while True:
+            written = os.read(wake, 64)
+            if not written:
+                return  # end of the pipe: nothing will ever be written again
+            if any(number in WINDOW_CLOSED for number in written):
+                break
+        while not answered:
             signal.pthread_kill(main_thread, WAKE)
+            time.sleep(POKE_EVERY)
     except OSError:
         pass  # the pipe or the main thread is gone: the program is ending
 
@@ -70,8 +80,9 @@ def interrupt_on_window_close():
     whether anything ran. Only the first signal raises: the next one must not cut that answer."""
 
     def close(_number, _frame):
-        if not answered.is_set():
-            answered.set()
+        global answered
+        if not answered:
+            answered = True
             raise KeyboardInterrupt
 
     wake, notify = os.pipe()
@@ -173,6 +184,7 @@ def confirm(suggestion):
 
 
 def main(arguments):
+    global answered
     try:
         if len(arguments) != 2 or os.geteuid() == 0 or not sys.stdin.isatty() or not has_foot_parent():
             return 2
@@ -198,7 +210,7 @@ def main(arguments):
                 say("startmenu.maintenance_exec_failed")
                 return 1
     finally:
-        answered.set()  # the code is decided: no signal of the window may change it now
+        answered = True  # the code is decided: no signal of the window may change it now
 
 
 if __name__ == "__main__":

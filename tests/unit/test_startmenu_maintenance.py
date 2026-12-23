@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 from types import SimpleNamespace
 import unittest
@@ -2154,6 +2155,69 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             os.close(slave)
             os.close(reader)
 
+    def test_terminal_prompt_handler_of_the_window_never_waits_for_a_lock(self):
+        """A signal can arrive while the main thread holds any lock, and its handler runs on that
+        very thread: one that waited for a lock would never return (a first handler cut by a
+        second hang up, or a signal inside Event.set). Every lock of an Event is held here, which
+        is that moment made certain: the handler must still answer, and the next signals too."""
+        program = textwrap.dedent("""
+            import os, runpy, signal, sys, threading, time
+            lock = threading.Lock()
+            class Locked:
+                def set(self):
+                    with lock:
+                        pass
+                def is_set(self):
+                    with lock:
+                        return False
+                def wait(self, timeout=None):
+                    with lock:
+                        return False
+                def clear(self):
+                    with lock:
+                        pass
+            threading.Event = Locked
+            module = runpy.run_path(sys.argv[1])
+            module["interrupt_on_window_close"]()
+            with lock:
+                try:
+                    os.kill(os.getpid(), signal.SIGHUP)
+                    time.sleep(5)
+                except KeyboardInterrupt:
+                    print("RAISED", flush=True)
+                os.kill(os.getpid(), signal.SIGHUP)
+                os.kill(os.getpid(), signal.SIGTERM)
+                time.sleep(0.3)  # the helper thread has its say too
+                print("SURVIVED", flush=True)
+            os._exit(0)
+        """)
+        try:
+            result = subprocess.run([sys.executable, "-I", "-B", "-c", program,  # noqa: S603 - this interpreter and a local fixture
+                                     str(ROOT / "shell/core/terminal_prompt.py")],
+                                    capture_output=True, text=True, timeout=10, check=False)
+        except subprocess.TimeoutExpired:
+            self.fail("the handler of the closed window waited for a lock held by the program")
+        self.assertEqual(result.stdout.split(), ["RAISED", "SURVIVED"], result.stderr)
+
+    def test_terminal_prompt_helper_thread_ends_when_the_pipe_does(self):
+        """An end of the pipe (no data at all) is no signal of the window: the thread must leave
+        instead of reading it again and again."""
+        module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        reader, writer = os.pipe()
+        try:
+            os.write(writer, bytes([signal.SIGUSR1]))  # a signal that is no hang up of the window
+            os.close(writer)
+            writer = None
+            thread = threading.Thread(target=module["wake_up_on_window_close"],
+                                      args=(reader, threading.main_thread().ident), daemon=True)
+            thread.start()
+            thread.join(5)
+            self.assertFalse(thread.is_alive())
+        finally:
+            if writer is not None:
+                os.close(writer)
+            os.close(reader)
+
     def close_the_window_on_the_prompt(self, cases):
         """The real program on a real pty, closed as a terminal window closes it. No sudo runs: a
         Python process stands for it. The real one is root, so the signals of the user do not reach
@@ -2177,18 +2241,22 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         program = textwrap.dedent("""
             import os, runpy, signal, subprocess, sys, threading
             os.path.samefile = lambda first, second: True
-            popen, helper, sleeping, ending, asleep, suggestion, mode = subprocess.Popen, *sys.argv[1:]
+            popen, helper, sleeping, ending, asleep, suggestion, mode, sent = subprocess.Popen, *sys.argv[1:]
             if mode == "lost":  # the signals of the closed window go to this thread, not the main one
                 threading.Thread(target=threading.Event().wait, daemon=True).start()
             if mode in ("held", "lost"):
                 # held: the signals stay pending and never arrive; lost: they arrive, but elsewhere
                 signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGHUP, signal.SIGTERM})
             if mode == "flood":
-                # Hang ups without pause, from the moment the program leaves with its code.
+                # Hang ups without pause, from the moment the program leaves with its code. The
+                # flooder lives in a session of its own: in the group of the window it would die
+                # with the first hang up of the close, and the flood would never come. The file
+                # `sent` says that a hang up really reached the program.
                 gate, release = os.pipe()
-                popen(["/bin/sh", "-c", 'read go; while kill -HUP "$1" 2>/dev/null; do :; done',
-                       "sh", str(os.getpid())], stdin=gate, stdout=subprocess.DEVNULL,
-                      stderr=subprocess.DEVNULL)
+                popen(["/bin/sh", "-c",
+                       'read go; while kill -HUP "$1" 2>/dev/null; do [ -e "$2" ] || : > "$2"; done',
+                       "sh", str(os.getpid()), sent], stdin=gate, stdout=subprocess.DEVNULL,
+                      stderr=subprocess.DEVNULL, start_new_session=True)
                 leave = sys.exit
                 def exit_flooded(code=None):
                     os.write(release, b"\\n")
@@ -2202,13 +2270,15 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             runpy.run_path(helper, run_name="__main__")
         """)
         helper = str(ROOT / "shell/core/terminal_prompt.py")
-        for where, how, ending, code, mode in cases:
+        scratch = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for number, (where, how, ending, code, mode) in enumerate(cases):
+            sent = scratch / str(number)
             with self.subTest(where=where, how=how, ending=ending, mode=mode):
                 child, master = pty.fork()
                 if child == 0:
                     os.execv(sys.executable,  # noqa: S606 - this interpreter and a local fixture
                              [sys.executable, "-B", "-c", program, helper, where, ending, asleep,
-                              suggestion, mode])
+                              suggestion, mode, str(sent)])
                 status = None
                 try:
                     def read_until(marker):
@@ -2260,6 +2330,8 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                         end_group(child)
                 self.assertIsNotNone(status)
                 self.assertEqual(os.waitstatus_to_exitcode(status), code)
+                if mode == "flood":
+                    self.assertTrue(sent.exists(), "the flood of hang ups was never sent")
 
     def test_terminal_prompt_only_admits_the_fedora_commands(self):
         helper = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
