@@ -22,14 +22,35 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   carpeta que no está vacía o una cuyo contenido no se puede leer, permite corregir una línea
   ya escrita aunque el disco esté montado tras un enlace no admitido y compara los puntos de
   `/etc/fstab` sin tener en cuenta barras repetidas o finales. Un disco ya montado detrás de
-  un enlace no admitido, en una ruta propia del sistema como `/var/mnt/<nombre>`, muestra en
-  el menú el aviso del enlace en vez de «Partición del sistema», sin permitir abrirlo,
-  desmontarlo ni activar su montaje al iniciar. Desde dentro del servicio aislado, los archivos de `root` se ven con
+  un enlace no admitido, en la carpeta real que el enlace nombra (`/var/mnt/<nombre>`), muestra
+  en el menú el aviso del enlace en vez de «Partición del sistema», sin permitir abrirlo,
+  desmontarlo ni activar su montaje al iniciar; un disco sin montar también avisa del enlace en
+  vez de ofrecer el montaje al iniciar. Si el enlace lleva a otra carpeta (`/var`, `/home`…),
+  lo montado en rutas del sistema sigue siendo «Partición del sistema». Desde dentro del servicio aislado, los archivos de `root` se ven con
   el UID de desbordamiento: se admite solo para mostrar el menú (incluida la disponibilidad
   de `btop`) y para abrir y desmontar; lo que escribe como `root` sigue exigiendo que el
   dueño sea `root`. Si falta la carpeta `/var/mnt`, «montar al iniciar» lo dice. Comprobado
   con pruebas unitarias; todavía no en una Fedora con `/mnt` enlazado.
 
+- **El bloqueo de pantalla ya no sondea al arrancar (#247).** El shell ejecutaba al iniciarse
+  una comprobación de `systemd-run` y `unix_chkpwd`; ahora la hace en el primer bloqueo (la
+  única excepción es un arranque que recupera un bloqueo pendiente, porque bloquea
+  enseguida). Ese bloqueo espera la respuesta antes de tomar la sesión: si falta alguna
+  herramienta o no responde en 2 segundos, intenta `swaylock` (que también necesita `pgrep`
+  y `systemd-run`) y, si ese respaldo falla o no termina en 3 segundos, toma el bloqueo
+  nativo, aunque sin `systemd-run` o `unix_chkpwd` esa pantalla no puede verificar la
+  contraseña. La sesión solo queda sin bloquear si Sway rechaza también ese bloqueo nativo
+  y el respaldo vuelve a fallar. Un respaldo detenido no puede lanzar `swaylock` más tarde.
+- **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si
+  faltaba la primera vez, abría por su cuenta una terminal para instalarlo (en Fedora, desde
+  un repositorio de terceros). Ahora solo se ofrece cuando lo pides: desde el instalador
+  interactivo en una sesión de Sway o desde **Instalar → Desarrollo → mise**. El aviso del
+  instalador indica esa entrada del menú. **Primeros pasos**, que se abre al iniciar sesión,
+  tampoco comprueba ya la hibernación ni el mantenimiento hasta que pasas a otra sección,
+  buscas o eliges una fila que lo necesita (**Ver tus archivos** o la de una instalación de
+  Windows a medias); al abrirse sigue leyendo la configuración y las aplicaciones instaladas,
+  y mira `~/.local/state/swayshell/windows-vm.json` para saber si esa instalación quedó a
+  medias. Si existe `~/.local/state/swayshell/mise-offered`, ya no se usa y puedes borrarlo.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

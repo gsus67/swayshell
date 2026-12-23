@@ -337,7 +337,6 @@ ACTIONS = {
     "open-ai": "startmenu.ai",
     "install-default": "startmenu.defaults",
     "install-mise": "startmenu.mise",
-    "offer-mise": "startmenu.mise",
     "update-mise": "startmenu.update_mise",
     "remove-gaming": "startmenu.gaming",
     "remove-localsend": "startmenu.localsend",
@@ -702,23 +701,6 @@ def fetch_web_icons(group, directory=None, bundle=None):
     pending = {key: url for key, url in ICON_GROUPS[group].items() if key not in packaged}
     return {**resolve_icons(pending, curl=CURL, valid_url=wellformed_web_url, directory=directory,
                             page_only=(CORSAIR_URL,)), **packaged}
-
-
-def mise_offer_marker():
-    return xdg_dir("XDG_STATE_HOME", ".local/state") / "mise-offered"
-
-
-def offer_mise():
-    if mise_binary():
-        return 0
-    marker = mise_offer_marker()
-    marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    try:
-        fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    except FileExistsError:
-        return None
-    os.close(fd)
-    return install_mise()
 
 
 def command(action, value, caps):
@@ -3256,8 +3238,6 @@ def dispatch(arguments):
     if len(arguments) == 2 and arguments[0] == "web-icons" and arguments[1] in ICON_GROUPS:
         print(json.dumps(fetch_web_icons(arguments[1])))
         return 0
-    if arguments == ["mise-pending"]:
-        return 0 if not mise_binary() and not os.path.lexists(mise_offer_marker()) else 1
     if arguments == ["gaming"]:
         games = {name: bool(entry) for name, entry in gaming_catalog().items()}
         scopes = steam_scopes()
@@ -3324,13 +3304,11 @@ def dispatch(arguments):
                     if (action == "remove-game" and value not in GAMING_REMOVABLE) or (action != "remove-game" and value):
                         return 2
                     result = execute(action, value)
-                elif action in {"install-mise", "update-mise", "offer-mise", *FLOATING_GAMES,
+                elif action in {"install-mise", "update-mise", *FLOATING_GAMES,
                                 *FLOATING_TOOLS, *EXE_HANDLER_ACTIONS}:
                     if entrypoint != "run-floating" or value or not sys.stdin.isatty() or not has_foot_parent():
                         return 2
-                    if action == "offer-mise":
-                        result = offer_mise()
-                    elif action == "update-mise":
+                    if action == "update-mise":
                         result = execute_tools_update()
                     elif action == "install-mise":
                         result = execute_mise(action)

@@ -1448,6 +1448,15 @@ ShellRoot {
                     "Its own line must stay removable while open and unmount are blocked: " + reasons());
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {disks: [{
                     name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "",
+                    status: "startmenu.disks_mnt_link", enabled: false, actionable: false, system: false,
+                    boot_link: true
+                }]});
+                root.require(reasons() === ",startmenu.disks_not_mounted,startmenu.disks_mnt_link,"
+                    + "startmenu.disks_mnt_link",
+                    "An unmounted disk behind a rejected /mnt link must say why boot and repair do nothing: "
+                    + reasons());
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {disks: [{
+                    name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "",
                     status: "startmenu.disks_in_fstab", enabled: false, actionable: false, system: false
                 }]});
                 root.require(reasons() === ",startmenu.disks_not_mounted,startmenu.disks_in_fstab,"

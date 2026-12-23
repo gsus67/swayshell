@@ -52,7 +52,7 @@ FSTAB = Path("/etc/fstab")
 BACKUP = Path("/etc/fstab.swayshell.bak")
 STAGED = Path("/etc/fstab.swayshell.new")
 MOUNT_ROOT = Path("/mnt")
-ROOT_UID = 0
+ROOT_UIDS = frozenset({0})
 # Únicas carpetas reales admitidas cuando MOUNT_ROOT es un enlace.
 LINKED_ROOTS = frozenset({"/var/mnt"})
 # Códigos de rechazo de «montar al iniciar» con aviso propio.
@@ -192,7 +192,7 @@ def linked_root(mount_root=MOUNT_ROOT, *, display=False):
     Con display (solo para mostrar, Abrir y Desmontar) vale también el UID con el que se ve
     a root dentro del servicio (swayshell.ownership).
     """
-    owners = {ROOT_UID, *(ownership.hidden_root_uids() if display else ())}
+    owners = ROOT_UIDS | (ownership.hidden_root_uids() if display else frozenset())
     try:
         link = os.lstat(mount_root)
         if not stat.S_ISLNK(link.st_mode) or link.st_uid not in owners:
@@ -207,7 +207,7 @@ def linked_root(mount_root=MOUNT_ROOT, *, display=False):
     for depth, folder in enumerate(chain):
         # En una carpeta superior con «sticky», como /tmp, nadie puede renombrar lo ajeno.
         sticky = depth and folder.st_mode & stat.S_ISVTX
-        if (not stat.S_ISDIR(folder.st_mode) or folder.st_uid not in {0, *owners}
+        if (not stat.S_ISDIR(folder.st_mode) or folder.st_uid not in owners
                 or (folder.st_mode & 0o022 and not sticky)):
             return None
     return real
@@ -216,7 +216,7 @@ def linked_root(mount_root=MOUNT_ROOT, *, display=False):
 def missing_target(mount_root):
     """Carpeta admitida a la que apunta el enlace de root mount_root y que no existe; None si no es el caso."""
     try:
-        if os.lstat(mount_root).st_uid != ROOT_UID:
+        if os.lstat(mount_root).st_uid not in ROOT_UIDS:
             return None
         target = os.path.normpath(mount_root.parent / os.readlink(mount_root))
     except OSError:
@@ -225,10 +225,17 @@ def missing_target(mount_root):
 
 
 def rejected_bases(mount_root, real_root):
-    """Carpetas tras mount_root cuando es un enlace que no se admite (sin real_root); None si no."""
+    """Carpetas cuyo contenido llega por mount_root cuando es un enlace que no se admite; None si no.
+
+    Solo cuenta la carpeta real de LINKED_ROOTS a la que lleva (/mnt -> /var/mnt con una ruta que
+    otros pueden modificar): lo montado ahí lo puso el usuario. Con cualquier otro destino
+    (/mnt -> /var, /home...) no se sabe qué hay detrás: se queda vacío y los montajes de esas
+    rutas siguen siendo del sistema.
+    """
     if real_root or not mount_root.is_symlink():
         return None
-    return (os.path.realpath(mount_root), *LINKED_ROOTS)
+    real = os.path.realpath(mount_root)
+    return (real,) if real in LINKED_ROOTS else ()
 
 
 def is_system(row, mount_root=MOUNT_ROOT, *, display=False, bases=None):
@@ -298,12 +305,16 @@ def entries(*, rows=None, fstab=FSTAB, runner=None, mount_root=MOUNT_ROOT):
         uuid = row.get("uuid") or ""
         enabled = valid_uuid(uuid) and uuid in marked
         system = is_system(row, mount_root, display=True, bases=behind)
-        # Solo parece del sistema por estar tras un enlace no admitido: el motivo es el enlace.
+        # Solo parece del sistema por estar tras un enlace no admitido: el motivo es el enlace
+        # (también para Abrir y Desmontar, que no funcionan por ese enlace).
         mnt_link = behind is not None and not system and is_system(row, mount_root, display=True)
-        entry = {**row, "system": system, "mnt_link": mnt_link, "enabled": enabled,
-                 "repair": enabled and uuid in repair,
+        # Con un enlace no admitido «montar al iniciar» no escribe nada para ningún disco, esté
+        # montado o no; solo la línea propia ya escrita se puede seguir quitando o corrigiendo.
+        boot_link = behind is not None and not system and not enabled
+        entry = {**row, "system": system, "mnt_link": mnt_link, "boot_link": boot_link,
+                 "enabled": enabled, "repair": enabled and uuid in repair,
                  "actionable": bool(
-            enabled or (valid_uuid(uuid) and not system and not mnt_link
+            enabled or (valid_uuid(uuid) and not system and not boot_link
                         and valid_fstype(row.get("fstype")) and uuid not in referenced))}
         entry["status"] = status_key(entry)
         icons = icons_state(row.get("mountpoint"), mount_root=mount_root, display=True)
@@ -324,7 +335,7 @@ def status_key(row):
         return "startmenu.disks_no_uuid"
     if not valid_fstype(row.get("fstype")):
         return "startmenu.disks_unsupported"
-    if row.get("mnt_link"):
+    if row.get("mnt_link") or row.get("boot_link"):
         return "startmenu.disks_mnt_link"
     # Nothing else rules it out, so /etc/fstab already has a line that is not ours.
     if not row.get("actionable", True):
@@ -367,14 +378,15 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
     row = next((entry for entry in listing if entry.get("uuid") == uuid), None)
     if row is None or not valid_fstype(row.get("fstype")):
         return 2, None
-    text = read_fstab(fstab)
-    if text is None:
-        return 1, None
     real_root = linked_root(mount_root)
     # Tras un enlace que no se admite, lo montado detrás parece del sistema: el motivo es el enlace.
     behind = rejected_bases(mount_root, real_root)
+    # Antes de leer fstab: una partición del sistema se rechaza igual con fstab ilegible.
     if is_system(row, mount_root, bases=behind):
         return 2, None
+    text = read_fstab(fstab)
+    if text is None:
+        return 1, None
     # La línea propia se puede corregir aunque el enlace no se admita.
     if uuid in marked_uuids(text):
         return build_repair(uuid, text, fstab=fstab, backup=backup, staged=staged)
