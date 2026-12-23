@@ -25,6 +25,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "lib"))
+from tests.unit import profile_env  # noqa: E402,F401 - throwaway profile
 from swayshell import privileged_unit  # noqa: E402
 from swayshell import selinux as se  # noqa: E402
 from tests.unit.test_selinux import (  # noqa: E402
