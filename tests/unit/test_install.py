@@ -375,12 +375,14 @@ class InstallTests(unittest.TestCase):
 
     def test_relative_data_home_falls_back_to_the_default_folder(self):
         self.env["XDG_DATA_HOME"] = "relative-data"
-        working = self.home / "working"
-        working.mkdir()
-        result = self.install("--dry-run", cwd=working)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("fuera de HOME", result.stderr)
-        self.assertEqual(list(working.iterdir()), [])
+        # The working folder is outside HOME: if xdg() kept the relative value, the data folder
+        # would resolve there and be rejected as outside HOME.
+        with tempfile.TemporaryDirectory() as outside:
+            working = Path(outside)
+            result = self.install("--dry-run", cwd=working)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("fuera de HOME", result.stderr)
+            self.assertEqual(list(working.iterdir()), [])
         self.assertFalse((self.home / "relative-data").exists())
 
     def test_data_home_inside_home_stays_supported(self):
