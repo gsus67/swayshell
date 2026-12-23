@@ -91,8 +91,10 @@ Rectangle {
                 height: Theme.menuHeaderHeight
                 label: I18n.t("network.ipv4_auto")
                 interactive: form.saved !== null
-                opacity: interactive ? 1 : Theme.disabledControlOpacity
                 highlighted: form.method === "auto"
+                checkable: true
+                checked: highlighted
+                groupChoice: true
                 onClicked: form.chooseMethod("auto")
             }
             IconButton {
@@ -100,8 +102,10 @@ Rectangle {
                 height: Theme.menuHeaderHeight
                 label: I18n.t("network.ipv4_manual")
                 interactive: form.saved !== null
-                opacity: interactive ? 1 : Theme.disabledControlOpacity
                 highlighted: form.method === "manual"
+                checkable: true
+                checked: highlighted
+                groupChoice: true
                 onClicked: form.chooseMethod("manual")
             }
         }
@@ -164,7 +168,6 @@ Rectangle {
             label: I18n.t("network.ipv4_apply")
             interactive: form.ready && form.network.available && !form.network.busy
             highlighted: interactive
-            opacity: interactive ? 1 : Theme.disabledControlOpacity
             onClicked: form.network.applyIpv4(form.uuid, form.cfg)
         }
     }

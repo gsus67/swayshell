@@ -86,7 +86,11 @@ Scope {
         }
     }
     property bool loading: true
+    // True from an error until a read ends well, also while the list is being read again: whatever it does not
+    // list stays unknown, not missing, until then.
     property bool failed: false
+    // True once a list has been read; until then nothing says what is installed.
+    property bool loaded: false
     property bool refreshPending: false
     Timer {
         id: reloadQueued
@@ -100,14 +104,12 @@ Scope {
             // from now, and that exit starts the new run.
             if (!loading) {
                 loading = true;
-                failed = false;
                 catalogDeadline.restart();
             }
             return;
         }
         refreshPending = false;
         loading = true;
-        failed = false;
         catalogDeadline.restart();
         catalog.running = true;
     }
@@ -166,10 +168,10 @@ Scope {
         onTriggered: {
             apps.failed = true;
             apps.loading = false;
-            apps.refreshPending = false;
             if (catalog.processId > 0)
                 catalog.signal(9);
             catalog.running = false;
+            // A queued refresh is still owed: the killed process restarts it from onExited.
         }
     }
 
@@ -180,15 +182,18 @@ Scope {
             id: output
         }
         onExited: (code, status) => {
-            if (!apps.loading)
-                return;
-            catalogDeadline.stop();
-            try {
-                if (code !== 0 || status !== 0)
-                    throw new Error();
-                apps.entries = JSON.parse(output.text);
-            } catch (error) {
-                apps.failed = true;
+            // Past the deadline the answer is discarded (loading is already false), but not the queued refresh.
+            if (apps.loading) {
+                catalogDeadline.stop();
+                try {
+                    if (code !== 0 || status !== 0)
+                        throw new Error();
+                    apps.entries = JSON.parse(output.text);
+                    apps.failed = false;
+                    apps.loaded = true;
+                } catch (error) {
+                    apps.failed = true;
+                }
             }
             // With another run queued the list is still being read: it may predate what asked for it.
             if (apps.refreshPending)

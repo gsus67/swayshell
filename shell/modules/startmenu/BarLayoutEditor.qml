@@ -179,7 +179,6 @@ FocusScope {
                 objectName: "restoreBarLayout"
                 visible: !editor.showingOptions
                 interactive: editor.canRestore
-                opacity: interactive ? 1 : Theme.workspaceInactiveOpacity
                 icon: Icons.glyph("reboot")
                 label: I18n.t("bar_layout.restore")
                 onClicked: editor.save(editor.initialLayout)
@@ -230,7 +229,6 @@ FocusScope {
                                     icon: Icons.glyph("install")
                                     label: I18n.t("bar_layout.new_group")
                                     interactive: editor.ready && editor.moduleEntries.length > 0
-                                    opacity: interactive ? 1 : Theme.workspaceInactiveOpacity
                                     onClicked: editor.newGroupSection = block.modelData
                                 }
                             }
@@ -318,7 +316,10 @@ FocusScope {
                                                                 : Theme.plainText(editor.moduleName(modelData), 20)
                                                             description: I18n.t("bar_layout.options", {module: editor.moduleName(modelData)})
                                                             color: hovered || activeFocus ? Theme.accentGlass : Theme.panelBackground
-                                                            opacity: editor.modules?.[modelData]?.status === "active" ? 1
+                                                            // Not usable yet: as dim as any unavailable button; a module
+                                                            // that is not active is only less prominent.
+                                                            opacity: !editor.ready ? Theme.disabledControlOpacity
+                                                                : editor.modules?.[modelData]?.status === "active" ? 1
                                                                 : Theme.workspaceInactiveOpacity
                                                             interactive: editor.ready
                                                             onClicked: editor.selectedModule = modelData
@@ -399,7 +400,6 @@ FocusScope {
         IconButton {
             visible: editor.flat && !editor.showingOptions && !!editor.appearance
             interactive: editor.ready
-            opacity: interactive ? 1 : Theme.workspaceInactiveOpacity
             icon: Icons.glyph("bar-style")
             label: I18n.t("bar_layout.show_pills")
             onClicked: editor.appearance.save("style", "gotas")

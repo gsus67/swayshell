@@ -2,6 +2,7 @@ import ast
 import contextlib
 import importlib.util
 import io
+import itertools
 import json
 import os
 from pathlib import Path
@@ -2470,6 +2471,66 @@ class ContextBackendTests(unittest.TestCase):
         self.assertEqual((result["ok"], result["partial"]), (True, False))
         result, _ = self.plan(se.remove_context, "/srv/other(/.*)?", run=run_flood)
         self.assertEqual((result["ok"], result["messageKey"]), (True, "selinux.context_removed_relabeled"))
+
+    def test_the_last_look_at_the_system_comes_right_before_each_privileged_step(self):
+        # Between the check of the paths and `restorecon` only the start of the privileged command
+        # (pkexec) is left: the mode is read first, the walk of the path and the read of the mounts
+        # come after it, and nothing else runs in between (the read of the files of rules of a rule
+        # that is added is instrumented too, and is the only other event). A rule + relabel looks
+        # again before its second step, which has its own walk after its own read of the mode. The
+        # removal of a rule and the fix of an alert that adds one go through the same two steps. The
+        # number of privileged steps is fixed per case (a relabel has one, the others two), so a
+        # step that lost its own look would show up as a different count or as a step without its
+        # read.
+        def alert_fix(*args, **options):
+            return se.apply_alert_fix("false", FCONTEXT_FIX, *args, **options)
+
+        alert_fix.__name__ = "apply_alert_fix"
+        for function, args, recursive, expected in ((se.relabel, (BASE, "recursive"), True, 1),
+                                                    (se.relabel, (BASE, "single"), False, 1),
+                                                    (se.set_context, (PATTERN, HTTPD, BASE), True, 2),
+                                                    (se.remove_context, (self.OTHER,), True, 2),
+                                                    (alert_fix, (), True, 2)):
+            with self.subTest(function=function.__name__, args=args):
+                events, script, base = [], ScriptedRun(), readers()
+
+                def lstat(path, events=events, base=base):
+                    events.append("lstat")
+                    return base["lstat"](path)
+
+                def mounts(events=events):
+                    events.append("mounts")
+                    return MOUNTS_PLAIN
+
+                def run(argv, events=events, script=script, **options):
+                    events.append("privileged" if argv[0] in (PKEXEC, SYSTEMD_RUN) else "mode")
+                    return script(argv, **options)
+
+                def read_text(path, events=events, base=base):
+                    events.append("rules")
+                    return base["read_text"](path)
+
+                result, _ = self.plan(function, *args, run=run,
+                                      readers={**base, "lstat": lstat, "read_mounts": mounts,
+                                               "read_text": read_text})
+                self.assertTrue(result["ok"])
+                steps = [index for index, event in enumerate(events) if event == "privileged"]
+                self.assertEqual(len(steps), expected)
+                self.assertEqual(len(script.privileged()), expected)
+                for number, index in enumerate(steps):
+                    self.assertEqual(events[index - 1], "mounts" if recursive else "lstat")
+                    # Back to the last read of the mode before this step there is only the walk
+                    # of the path and the mounts, in that order, nothing else runs in between. The
+                    # only exception is the first step of a rule that is added: its check also
+                    # reads the files of rules, after the walk of the folder of the pattern and
+                    # before the walk of the path to relabel.
+                    modes = [i for i in range(index) if events[i] == "mode"]
+                    self.assertTrue(modes)
+                    between = [event for event, _ in itertools.groupby(events[modes[-1] + 1:index])]
+                    if function in (se.set_context, alert_fix) and number == 0:
+                        self.assertEqual(between, ["lstat", "rules", "lstat", "mounts"])
+                    else:
+                        self.assertEqual(between, ["lstat", "mounts"] if recursive else ["lstat"])
 
     def test_a_recursive_relabel_with_something_mounted_inside_is_refused(self):
         run = ScriptedRun()

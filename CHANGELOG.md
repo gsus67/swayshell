@@ -19,6 +19,139 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `PATH` no las sustituye, y se retira la excepción de `shutil.which` de las reglas del
   proyecto. El instalador declara además el paquete que provee `ss` (`iproute` en Fedora,
   `iproute2` en Arch), con una prueba que fija ambos nombres.
+- **Docs: referencias de línea actualizadas en `docs/DISENO-SELINUX-FIREWALL.md` (#349).**
+  Los rangos citados de `firewall.py`, `firewalld_dbus.py`, `FirewallView.qml`, `Icons.qml` y
+  `FirewallService.qml` (activación, envoltorio privilegiado, órdenes `argv`, llamadas D-Bus y
+  lecturas de `systemctl`) habían derivado del código; ahora apuntan a las líneas actuales y cada
+  rango empieza y acaba en el límite del bloque que cita, sin líneas en blanco ni cortes a mitad
+  de bloque. La prueba `test_design_line_references_point_at_the_code_they_name` lee todas las
+  citas `archivo:N`, `archivo:N-M` y `archivo:N,M-K` del documento, también la forma abreviada
+  `:N-M` (sin nombre de archivo, que continúa el archivo de la cita anterior, a lo sumo una línea
+  más arriba), y para cada una comprueba que el rango existe en el archivo, que su primera y su
+  última línea son las esperadas y que contiene el texto que nombra. Una cita sin entrada en la
+  prueba, o una entrada que el documento ya no cita, hace fallar la prueba; el analizador de citas
+  tiene su propia prueba (`test_design_line_citations_include_the_short_form`).
+- **Los botones no disponibles se ven apagados y la casilla de riesgo del
+  cortafuegos muestra su estado (#366).** `IconButton` atenúa por sí mismo,
+  con `Theme.disabledControlOpacity`, todo botón con `interactive` en falso,
+  salvo los rótulos que nunca fueron un control (`staticDisplay`). Se quitan
+  las copias de esa misma atenuación en cada uso (cortafuegos, SELinux, red,
+  formulario IPv4…), que así dejan de poder olvidarse. Solo la opción actual de
+  un grupo (marcada `groupChoice`, `checkable` y `checked`) no se atenúa por
+  ser la actual; una casilla o un conmutador (`checkable` a secas, como la
+  casilla de riesgo, «Nueva regla» o «Reglas avanzadas» del cortafuegos) se
+  atenúa igual que cualquier botón cuando no se puede usar. Los paneles de
+  energía, batería (perfiles) y audio (silenciar) ya no fijan su propia
+  opacidad, y los botones de módulo del editor de la barra se ven atenuados
+  mientras el editor no está listo. Una prueba estática impide que un
+  `IconButton` vuelva a fijar una opacidad que repita la atenuación o deje
+  parecer usable un botón que no lo es, y otra que `groupChoice` falte en un
+  grupo o aparezca en una casilla. La casilla «Entiendo el riesgo y quiero
+  continuar» del cortafuegos muestra ahora un icono de casilla vacía o marcada
+  (`checkbox-off` y `checkbox-on`, con su glifo Unicode y el de Nerd Font), no
+  solo el cambio de color.
+- **Cortafuegos: el identificador de una regla de `ufw` ya no colisiona ni lleva caracteres
+  invisibles (#351).** El id unía destino y origen con `:` tal cual, de modo que `2001:db8::1`
+  con origen `2` y `2001:db8::1:2` daban el mismo id, y los caracteres invisibles o secuencias
+  de escape de esos campos entraban en él. Ahora un campo con `:` (una dirección IPv6), con
+  caracteres sin limpiar o que empiece por `~` se sustituye por un resumen (digest) del original,
+  como ya se hacía con el comentario. Esto cambia también el id de los rangos de puertos
+  (`1000:2000/tcp`, que llevan `:`) y de las direcciones IPv6; los ids de las reglas normales
+  (`22/tcp`, `Anywhere`) no cambian. Pruebas cubren la colisión, los rangos de puertos y los
+  caracteres invisibles.
+- **QML: un solo criterio para las firmas con valores por defecto y anotaciones de tipo (#350).**
+  Varias firmas mezclan ambas cosas (`Icons.batteryIcon(percent: real, charging: bool, status = ""): string`,
+  `Theme.controlFill`, `VpnService.run`, `PackageWindow.openCatalog`, `MaintenanceService.launch`,
+  `NetworkService.start`, `BarDrag`, `PowerProfilesService.read`…) y la prueba de `panelhost` solo
+  lo vigilaba en el menú de inicio, y con una regla más estricta de la necesaria. Lo que Qt rechaza
+  («Type annotations on default parameters are not supported») es anotar el propio parámetro que lleva
+  valor (`value: string = ""`); anotar los demás parámetros o el tipo devuelto es válido, y varias
+  pruebas dependen de ello al extraer los métodos con `): tipo {`. El criterio queda así para todo
+  el QML de `shell/` y de `tests/smoke/`: un parámetro con valor por defecto nunca se anota. Es una
+  prueba preventiva: ninguna firma actual lo incumple y no se ha cambiado ninguna firma QML ni el
+  comportamiento. La prueba de `panelhost` recorre todos los `.qml` (también las firmas de `function`
+  y las funciones flecha, en varias líneas, con valores con paréntesis, comas o cadenas, saltando
+  los comentarios, que se cierran en el primer `*/` posterior a la apertura, de modo que `/*/ x */`
+  no termina en su propia barra, y reconociendo los literales de expresión regular, de modo que una
+  comilla, un `/*` o una `/` dentro de `[...]` no abren una cadena ni un comentario) y otra comprueba
+  con ejemplos que distingue una forma de la otra.
+- **La prueba de lectura de sensores `hwmon` ya no falla al azar (#363).** La sonda de
+  `test_hwmon_fileview_filter_reload_and_missing_sensor` escribía el archivo y pedía la recarga
+  en el mismo instante, y muestreaba con un temporizador fijo de 250 ms, así que podía leer el
+  valor viejo. Ahora la recarga se pide al terminar de guardar (`onSaved`) y cada fase espera a que
+  `source.readings` refleje el valor esperado, con un número máximo de comprobaciones por fase que, si
+  se agota, falla de inmediato e informa de lo que se leyó. No cambia el producto.
+- **SELinux: la ventana entre la comprobación previa y `restorecon` queda fijada por una
+  prueba y su riesgo residual, documentado (#292).** Entre la comprobación de la ruta
+  (enlaces y montajes) y el arranque de `restorecon` siempre queda un hueco: el de `pkexec`
+  al autenticar y lanzar la orden. El código ya lo estrechaba (el modo se lee primero y el
+  recorrido de la ruta y la lectura de montajes van lo último, justo antes de lanzar, y otra
+  vez antes del reetiquetado de una regla recién aplicada o quitada); este cambio añade la
+  prueba que fija ese orden (reetiquetado recursivo y simple, alta y baja de una regla y
+  solución de un aviso) y documenta en `docs/SELINUX.md` y `docs/DISENO-SELINUX-FIREWALL.md`
+  lo que queda: en ese hueco, quien pueda escribir en una carpeta superior podría cambiar un
+  componente por un enlace simbólico o montar algo dentro de la carpeta, porque `restorecon`
+  no tiene opción para rechazarlo; aplica la etiqueta que la política da al archivo real,
+  nunca una elegida por el usuario, así que lo peor es que archivos fuera de la carpeta
+  pedida recuperen su etiqueta por defecto. Se descarta `restorecon -x`: en btrfs cada
+  subvolumen anidado tiene su propio `st_dev` y no aparece en `/proc/self/mounts`, así que
+  `-x` se saltaría esos subvolúmenes sin avisar. La orden no cambia.
+- **Instalador: también se valida `XDG_DATA_HOME` (#259).** `check_destinations` comprobaba que
+  configuración, estado y caché resolvieran dentro de `HOME`, pero no `XDG_DATA_HOME`, donde el
+  controlador de programas de Windows escribe el lanzador (`applications/`) y el generador de
+  miniaturas (`thumbnailers/`), y donde borra el script heredado (`swayshell/`). Ahora el
+  instalador rechaza, antes de escribir, un `XDG_DATA_HOME` o cualquiera de esos destinos (y las
+  rutas heredadas bajo `~/.local/share`) que resuelva fuera de `HOME`, y lo mismo para
+  `mimeapps.list`, `sway-mimeapps.list` y `swayshell/exe-handler-opt-out` bajo `XDG_CONFIG_HOME`.
+  Los enlaces que apuntan dentro de `HOME` se siguen admitiendo.
+- **Cortafuegos: la lectura con privilegios da tiempo para escribir la contraseña (#294).**
+  Al pulsar «Cargar reglas», firewalld puede abrir el diálogo de Polkit durante la lectura
+  de detalle, pero la lectura por D-Bus tenía 8 s en total, y `firewall-cmd --list-all-zones`,
+  `--list-all` y la lectura de la configuración permanente 5 s: si la contraseña tardaba
+  más, la orden se cortaba, la lectura pasaba a `firewall-cmd` (otro diálogo para la misma
+  contraseña) y terminaba como un fallo de lectura sin pedir la autorización de nuevo
+  (`needsAuth` en falso). Ahora esas lecturas esperan hasta 45 s, como la lectura con
+  `pkexec`, y solo ellas (el resto de consultas D-Bus conserva sus 3 s). Si el plazo vence
+  con el diálogo abierto, la lectura se trata como una autorización pendiente: `ok` en falso,
+  `needsAuth` en verdadero y el aviso de tiempo agotado, sin pasar a `firewall-cmd`. Si lo
+  que vence es la lectura de la configuración permanente, se conservan las reglas en
+  ejecución. Como el camino más lento del auxiliar suma ahora esas esperas, la interfaz espera
+  356 s (cambio con privilegios y `status-auth`) y 477 s (cambio permanente) en lugar de 239 y
+  320 s, para no matar al auxiliar antes de que pueda pedir la parada de la unidad. Pruebas:
+  `tests/unit/test_firewalld_dbus.py`, `tests/unit/test_firewall_deadlines.py` y
+  `tests/unit/test_firewall.py`.
+- **Si no se puede leer la lista de aplicaciones, Inicio ya no ofrece instalarlas (#313).**
+  Las aplicaciones que se reconocen por su acceso directo y no constan como instaladas aparecen
+  como «Desconocido», sin acción, y el pie avisa del fallo; las que no tienen acceso directo que
+  comprobar (como las herramientas de IA de terminal) conservan su estado, y la máquina Windows
+  cuyo acceso directo la comprobación no encontró en su sitio (porque aún no se creó o porque se
+  retiró) tampoco queda «Desconocida». Inicio vuelve a leer la lista cada vez que se abre: un fallo
+  se mantiene hasta que una lectura termina bien. Mientras ninguna lo haya hecho, cada apertura
+  deja esas filas inactivas y el pie dice «Cargando aplicaciones…» al seleccionarlas, hasta que
+  responde o vence su plazo de 5 s. Tampoco se ofrece instalar esas aplicaciones antes de la primera
+  respuesta (las herramientas de IA de terminal sí ofrecen Instalar). Además, un refresco pedido
+  mientras otro estaba en curso ya no se pierde si vence el plazo, así que el cambio se vuelve a
+  leer.
+- **Las filas de catálogo esperan a la comprobación del sistema (#313).**
+  Las filas de catálogo de las páginas (Instalar, Mensajería, Juegos, IA…) quedan inactivas
+  mientras el sistema comprueba lo instalado, y el pie dice «Comprobando herramientas del
+  sistema…» al seleccionarlas, como ya hacía la búsqueda. Si hay una acción en marcha, el pie dice
+  «Procesando la configuración…» en vez de «Desconocido» o «Cargando aplicaciones…».
+- **El paso de la máquina Windows de Primeros pasos respeta una lista sin leer (#313).**
+  Solo cuando la lista de aplicaciones no se pudo leer, el paso aparece como «Desconocido». Antes de
+  la consulta de Inicio se ofrece sin estado ni aviso; solo al elegirlo, cuando se consulta,
+  queda como «Desconocido» o «Cargando aplicaciones…» (o «Comprobando herramientas del
+  sistema…» si aún se comprueba el sistema), sin ejecutar nada. Si falta /dev/kvm se muestra
+  ese motivo en vez de «Desconocido» y del aviso de lista no leída.
+- **Pruebas: `test_layout_changes_are_saved_only_after_confirming` ya no falla de forma intermitente (#361).**
+  El caso «closed while saving» (y los demás que cierran el panel con un guardado en marcha) fallaba
+  a veces con `got[len(writes):] == []` en lugar de `[['save']]`. La causa no era un defecto del
+  panel: el CLI falso simulaba un guardado colgado con `time.sleep(5)`. Si la máquina estaba tan
+  cargada que la prueba tardaba más de 5 s en cerrar el panel, el guardado ya había acabado, el panel
+  dejaba de deberlo (`saving` pasa a falso al salir el escritor) y, con razón, no lo relanzaba. Ahora
+  la orden «hang» sigue en marcha hasta que el panel o la prueba la matan o desaparece el directorio del
+  caso, sin plazo fijo, y una prueba nueva con reloj simulado comprueba que no acaba sola. El
+  panel no cambia.
 - **La prueba de la unión con el servicio ocupado ya no falla al azar (#355).** El formulario
   quita el aviso «ocupado» desde un temporizador de cero milisegundos, una vuelta del bucle después
   de que `busy` baje, y la sonda podía juzgar en ese hueco. Ahora espera una vuelta más, también
@@ -166,7 +299,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   de acceso activo para mostrar el QR o copiar la contraseña, el aviso lo dice así y no
   habla de perfiles ni de Wi-Fi. Si un punto de acceso no se puede activar y el borrado de
   su perfil agota el tiempo límite o el tamaño, se conserva el aviso del primer fallo.
-
 - **Discos admite que `/mnt` sea un enlace del sistema (#281).** Si `/mnt` es un enlace de
   root a `/var/mnt`, absoluto o relativo (`var/mnt`), los discos montados ahí ofrecen
   **Reparar iconos y miniaturas**, ya no figuran como partición del sistema (se pueden abrir,
@@ -209,7 +341,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   El paso de la guía para Windows abre la máquina instalada o, si se quitó conservando los
   datos, la vuelve a crear, aunque la lista de la barra aún sea la antigua. Ni ese paso ni la
   fila de Windows del menú ofrecen abrirla hasta que responde la comprobación del sistema. Un
-  archivo ajeno con el nombre de su acceso directo sigue siendo una aplicación más.
+  archivo ajeno con el nombre de su acceso directo sigue siendo una aplicación más: para
+  decidir el paso de la guía, elegirlo lee entonces la lista (la guía no la pedía y el paso
+  quedaba para siempre en «Cargando aplicaciones…») y el paso continúa al terminar.
 - **Una salida muy grande de `sealert` ya no hace perder todos los avisos de SELinux (#300).**
   Si `sealert -l '*'` imprimía más de 1 MiB, la lectura se descartaba entera y la pantalla de
   avisos daba error. Ahora se conservan los avisos que llegaron completos, se descarta solo el

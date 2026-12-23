@@ -862,38 +862,38 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   Un fallo retrasa el próximo arranque entre 30 y 300 segundos.
 - `power` ofrece Bloquear, que activa la pantalla de bloqueo nativa de swayshell
   (`LockScreen.qml` mediante `WlSessionLock` / `ext-session-lock`). El shell
-  conserva `NoNewPrivileges=yes`; la contraseña se verifica en un ayudante aparte,
-  `unix_chkpwd` (en `/usr/bin` o `/usr/sbin`), lanzado en una unidad transitoria
-  del gestor de usuario con `systemd-run --user --pipe --quiet --collect --wait`,
-  enviando la clave por `stdin` terminada en NUL (`\0`) y cerrando `stdin`
-  (solo cuentas locales gestionadas por `pam_unix`), con pausa de 2 segundos tras
-  cada intento fallido. La presencia de `systemd-run` y `unix_chkpwd` se comprueba
-  en el primer bloqueo, no al arrancar; la única excepción es que el shell arranque
-  con un bloqueo pendiente de recuperar, que bloquea enseguida y las comprueba
-  entonces. Tampoco se ejecuta `id -un` al arrancar: lo lanza el bloqueo (también el
-  de recuperación) antes de esas comprobaciones, y como prima sobre `$USER` y
-  `$LOGNAME`, mientras esa consulta está pendiente no se verifica la contraseña: se
-  descarta lo escrito, sin guardarlo, y se avisa («Comprobando el usuario; vuelve a
-  escribir la contraseña», `lock.username_pending`). Tiene un plazo de 2 segundos:
-  vencido, se le envía SIGKILL si ya tiene pid (si no, se cancela su arranque), se
-  ignora su salida tardía y la verificación recurre a `$USER`/`$LOGNAME`; no se
-  recurre a `swaylock` por eso. El bloqueo nativo espera la respuesta de las
-  comprobaciones de `systemd-run` y `unix_chkpwd` como máximo 2 segundos. Si falta
-  alguna de las dos o no responde a tiempo, el shell no está disponible o Sway rechaza
-  `WlSessionLock`, recurre a `swaylock -f` en una unidad transitoria de systemd de
-  usuario (necesita `swaylock`, `pgrep`, `systemd-run` y el entorno de sesión) y
-  termina correctamente si `swaylock` ya está activo para ese usuario. Si el motivo
-  era una herramienta ausente o el plazo y ese respaldo falla o no termina en 3
-  segundos, toma el bloqueo nativo (si Sway lo rechaza también y `swaylock` vuelve a
-  fallar, la sesión queda sin bloquear y el shell avisa); sin `systemd-run` o
-  `unix_chkpwd` esa pantalla no puede verificar la contraseña (ver
-  [Diseño](DISENO.md)).
-  Fondos y el instalador gestionan el listener de `swayidle` en el bloque de Sway.
-  El módulo también ofrece Suspender (`/usr/bin/systemctl suspend`),
-  Reiniciar (`/usr/bin/systemctl reboot`) y Apagar
-  (`/usr/bin/systemctl poweroff`). Cerrar sesión usa `I3.dispatch("exit")` de
-  Quickshell. La unidad de usuario pasa a Quickshell el socket de Sway como
-  `I3SOCK`.
+  conserva `NoNewPrivileges=yes`; la contraseña se verifica en un ayudante
+  aparte, `unix_chkpwd` (en `/usr/bin` o `/usr/sbin`), lanzado en una unidad
+  transitoria del gestor de usuario con `systemd-run --user --pipe --quiet
+  --collect --wait`, enviando la clave por `stdin` terminada en NUL (`\0`) y
+  cerrando `stdin` (solo cuentas locales gestionadas por `pam_unix`), con pausa
+  de 2 segundos tras cada intento fallido. La presencia de `systemd-run` y
+  `unix_chkpwd` se comprueba en el primer bloqueo, no al arrancar; la única
+  excepción es que el shell arranque con un bloqueo pendiente de recuperar, que
+  bloquea enseguida y las comprueba entonces. Tampoco se ejecuta `id -un` al
+  arrancar: lo lanza el bloqueo (también el de recuperación) antes de esas
+  comprobaciones, y como prima sobre `$USER` y `$LOGNAME`, mientras esa consulta
+  está pendiente no se verifica la contraseña: se descarta lo escrito, sin
+  guardarlo, y se avisa («Comprobando el usuario; vuelve a escribir la
+  contraseña», `lock.username_pending`). Tiene un plazo de 2 segundos: vencido,
+  se le envía SIGKILL si ya tiene pid (si no, se cancela su arranque), se ignora
+  su salida tardía y la verificación recurre a `$USER`/`$LOGNAME`; no se recurre
+  a `swaylock` por eso. El bloqueo nativo espera la respuesta de las
+  comprobaciones de `systemd-run` y `unix_chkpwd` como máximo 2 segundos. Si
+  falta alguna de las dos o no responde a tiempo, el shell no está disponible o
+  Sway rechaza `WlSessionLock`, recurre a `swaylock -f` en una unidad
+  transitoria de systemd de usuario (necesita `swaylock`, `pgrep`, `systemd-run`
+  y el entorno de sesión) y termina correctamente si `swaylock` ya está activo
+  para ese usuario. Si el motivo era una herramienta ausente o el plazo y ese
+  respaldo falla o no termina en 3 segundos, toma el bloqueo nativo (si Sway lo
+  rechaza también y `swaylock` vuelve a fallar, la sesión queda sin bloquear y
+  el shell avisa); sin `systemd-run` o `unix_chkpwd` esa pantalla no puede
+  verificar la contraseña (ver [Diseño](DISENO.md)). Fondos y el instalador
+  gestionan el listener de `swayidle` en el bloque de Sway. El módulo también
+  ofrece Suspender (`/usr/bin/systemctl suspend`), Reiniciar
+  (`/usr/bin/systemctl reboot`) y Apagar (`/usr/bin/systemctl poweroff`). Cerrar
+  sesión usa `I3.dispatch("exit")` de Quickshell. La unidad de usuario pasa a
+  Quickshell el socket de Sway como `I3SOCK`.
 - Hibernar está disponible si `CanHibernate` de logind devuelve `yes` y existe
   `/usr/bin/busctl`. Si no lo está, el panel de energía (también el del
   [menú del sistema](#menú-del-sistema-solo-crystalshell)) y el desplegable del
@@ -1810,7 +1810,11 @@ señales mediante `qs.core` o `services`.
   `SensorSource.qml` y
   `SysfsService.qml` integran los dispositivos y las lecturas del sistema.
 - `ApplicationService.qml` consulta el catálogo, lanza aplicaciones y guarda las
-  preferencias de Inicio y del Dock de una en una, en el orden en que se piden.
+  preferencias de Inicio y del Dock de una en una, en el orden en que se piden. Un
+  refresco pedido mientras otro lee se hace al terminar ese, también si vence el
+  plazo; tras un error, `failed` se mantiene hasta que una lectura termina bien.
+  `loaded` pasa a verdadero con la primera lectura correcta y ya no vuelve a
+  falso: hasta entonces nada dice qué hay instalado.
 - `ConfigurationService.qml` lee la configuración y comparte el borrador de módulos.
 - `ConfigurationWriterService.qml` ejecuta el guardado en una unidad de usuario.
 - `MaintenanceService.qml` consulta las capacidades y abre el terminal con el adaptador de mantenimiento.

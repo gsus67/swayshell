@@ -19,6 +19,10 @@ Rectangle {
     // while `highlighted` is only how it looks. A plain button is not checkable and says nothing.
     property bool checkable: false
     property bool checked: false
+    // Set only on the options of a group where exactly one is current (a duration, a tab, a
+    // zone): the current one is not unavailable for being the current one. A box or a switch
+    // (checkable alone) never is, so it dims when it cannot be used.
+    property bool groupChoice: false
     property bool urgent: false
     property bool interactive: true
     // For actions that move the keyboard elsewhere: a held key must not fire the next one.
@@ -70,6 +74,12 @@ Rectangle {
     // it while it waits; the description says it is unavailable. staticDisplay marks the
     // labels that never were a control (they are not focusable and read as text).
     activeFocusOnTab: !staticDisplay
+    // A control that cannot be used now looks it; a staticDisplay label was never a control, and
+    // the option already selected in a group (groupChoice, checkable and checked) stays full: it
+    // is not usable only because it is the current one. A checkbox or a switch has no such
+    // exception. An instance that sets its own opacity replaces this one.
+    opacity: staticDisplay || interactive || (groupChoice && checkable && checked)
+        ? 1 : Theme.disabledControlOpacity
     Accessible.role: staticDisplay ? Accessible.StaticText : Accessible.Button
     Accessible.name: Theme.plainText(description || label, accessibleNameLimit)
     Accessible.checkable: checkable && !staticDisplay

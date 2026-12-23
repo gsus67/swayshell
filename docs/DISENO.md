@@ -210,30 +210,31 @@ argumentos, sin construir órdenes de shell con el ajuste de usuario.
 La pantalla de bloqueo nativa vive en `shell/core/LockScreen.qml`,
 `shell/core/LockAuth.js` y `shell/core/LockBox.qml`, encapsulando
 `Quickshell.Wayland` (`WlSessionLock` / `WlSessionLockSurface`) dentro de
-`qs.core`. Crea una superficie opaca por pantalla con el fondo actual (o el color
-base del tema si no hay imagen) desenfocado con `MultiEffect` a resolución
+`qs.core`. Crea una superficie opaca por pantalla con el fondo actual (o el
+color base del tema si no hay imagen) desenfocado con `MultiEffect` a resolución
 reducida y ligeramente oscurecido, y muestra la caja de contraseña con el tema
-(`Theme.panelBackground`, `Theme.surfaceGlass`, borde y tipografía) y foco solo en
-la pantalla activa. El shell conserva `NoNewPrivileges=yes`; la clave se verifica
-en un ayudante aparte de una unidad transitoria del gestor de usuario
-(`systemd-run --user --pipe --quiet --collect --wait -- <unix_chkpwd> <usuario> nonull`,
-buscando `unix_chkpwd` en `/usr/bin` y `/usr/sbin`); este diseño cubre solo cuentas
-locales (`pam_unix`). Al arrancar el shell no se comprueba (con `/usr/bin/test -x`)
-ninguna de las dos herramientas: se hace en el primer bloqueo, que espera la
-respuesta antes de tomar `WlSessionLock`. La única excepción es un arranque con un
-bloqueo pendiente de recuperar (el marcador descrito más abajo): ese bloqueo se pide
-enseguida y comprueba las herramientas entonces. Si ya consta que falta una, no espera
-a la otra (`lockStep` en `LockAuth.js`). Tampoco se ejecuta `id -un` al arrancar: lo
-lanza `lock()` (también el bloqueo de recuperación), antes de esas comprobaciones, y
-se relanza en cada `lock()` mientras no haya dado el nombre. Como prima sobre `$USER`
-y `$LOGNAME`, mientras esa consulta cuenta como pendiente no se verifica ninguna
+(`Theme.panelBackground`, `Theme.surfaceGlass`, borde y tipografía) y foco solo
+en la pantalla activa. El shell conserva `NoNewPrivileges=yes`; la clave se
+verifica en un ayudante aparte de una unidad transitoria del gestor de usuario
+(`systemd-run --user --pipe --quiet --collect --wait -- <unix_chkpwd> <usuario>
+nonull`, buscando `unix_chkpwd` en `/usr/bin` y `/usr/sbin`); este diseño cubre
+solo cuentas locales (`pam_unix`). Al arrancar el shell no se comprueba (con
+`/usr/bin/test -x`) ninguna de las dos herramientas: se hace en el primer
+bloqueo, que espera la respuesta antes de tomar `WlSessionLock`. La única
+excepción es un arranque con un bloqueo pendiente de recuperar (el marcador
+descrito más abajo): ese bloqueo se pide enseguida y comprueba las herramientas
+entonces. Si ya consta que falta una, no espera a la otra (`lockStep` en
+`LockAuth.js`). Tampoco se ejecuta `id -un` al arrancar: lo lanza `lock()`
+(también el bloqueo de recuperación), antes de esas comprobaciones, y se relanza
+en cada `lock()` mientras no haya dado el nombre. Como prima sobre `$USER` y
+`$LOGNAME`, mientras esa consulta cuenta como pendiente no se verifica ninguna
 contraseña: se descarta lo escrito, sin guardarlo, y se avisa con
-`lock.username_pending` («Comprobando el usuario; vuelve a escribir la contraseña»).
-La consulta tiene el mismo plazo de 2 segundos (`TOOLS_TIMEOUT_MS`): vencido, se envía
-SIGKILL a `id -un` si ya tiene pid (si no, se cancela su arranque), su salida tardía
-se ignora (y no se relanza mientras siga vivo) y la verificación recurre a
-`$USER`/`$LOGNAME`, de modo que un `id -un` colgado (NSS/sssd) no impide verificar la
-contraseña.
+`lock.username_pending` («Comprobando el usuario; vuelve a escribir la
+contraseña»). La consulta tiene el mismo plazo de 2 segundos
+(`TOOLS_TIMEOUT_MS`): vencido, se envía SIGKILL a `id -un` si ya tiene pid (si
+no, se cancela su arranque), su salida tardía se ignora (y no se relanza
+mientras siga vivo) y la verificación recurre a `$USER`/`$LOGNAME`, de modo que
+un `id -un` colgado (NSS/sssd) no impide verificar la contraseña.
 
 Si falta `systemd-run` o `unix_chkpwd`, o no responden en 2 segundos
 (`TOOLS_TIMEOUT_MS`), el shell intenta el respaldo con `swaylock`, que necesita
@@ -287,7 +288,9 @@ se activa con Intro o Espacio. Si el rótulo de un botón se repite, su nombre
 accesible dice sobre qué actúa (`description` en `IconButton`, con
 `accessibleNameLimit` mayor si el nombre puede ser largo). Una elección entre
 varias publica `checkable` y `checked`, porque `highlighted` solo cambia el aspecto,
-y su grupo tiene nombre. Un campo no válido explica el motivo real, y los títulos
+y su grupo tiene nombre; además marca `groupChoice` para que la opción actual no se
+atenúe aunque no se pueda pulsar (una casilla o un conmutador no lo lleva y se atenúa
+cuando no se puede usar). Un campo no válido explica el motivo real, y los títulos
 usan `Accessible.Heading` y no se recortan con puntos suspensivos. En Cortafuegos,
 al cerrar una confirmación el foco vuelve a quien la pidió o, si ese control ya no
 está, a **Recargar**.

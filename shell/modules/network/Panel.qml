@@ -291,7 +291,6 @@ Item {
                     description: I18n.t("network.hotspot_qr")
                     highlighted: panel.showingQr
                     interactive: panel.network.hotspotShareable && (panel.qrOpen || !panel.network.busy)
-                    opacity: interactive ? 1 : Theme.disabledControlOpacity
                     onClicked: {
                         body.contentY = 0;
                         if (panel.qrOpen) {
@@ -307,7 +306,6 @@ Item {
                     description: I18n.t("network.measure")
                     highlighted: speedTest.running || panel.speedOverlayOpen
                     interactive: stats.measurable && !speedTest.running
-                    opacity: interactive ? 1 : Theme.disabledControlOpacity
                     onClicked: {
                         panel.openSpeedOverlay();
                         speedTest.start();
@@ -318,7 +316,6 @@ Item {
                     description: I18n.t("network.refresh")
                     interactive: panel.network.available && panel.network.hasWifi
                         && panel.network.wifiEnabled && !panel.network.busy
-                    opacity: interactive ? 1 : Theme.disabledControlOpacity
                     onClicked: {
                         panel.qrOpen = false;
                         panel.chosenTab = 0;
@@ -374,10 +371,10 @@ Item {
                     color: highlighted ? Theme.panelInsetAccent : Theme.panelInsetSurface
                     interactive: panel.network.available && !panel.network.busy
                         && (panel.network.profiles.length > 0 || panel.network.wiredProfiles.length > 0)
-                    opacity: interactive || highlighted ? 1 : Theme.disabledControlOpacity
+                    checkable: true
+                    checked: highlighted
+                    groupChoice: true
                     Accessible.role: Accessible.RadioButton
-                    Accessible.checkable: true
-                    Accessible.checked: highlighted
                     onClicked: {
                         if (modelData.mode === "custom" && panel.draftDnsMode !== "custom")
                             panel.draftDns = panel.savedDns?.dnsMode === "custom" ? panel.savedDns.dns : "";
@@ -410,7 +407,6 @@ Item {
             label: I18n.t("network.global_dns_apply")
             highlighted: interactive
             interactive: panel.dnsValid && panel.network.available && !panel.network.busy
-            opacity: interactive ? 1 : Theme.disabledControlOpacity
             onClicked: panel.network.applyGlobalDns(panel.draftDnsMode, panel.draftDns)
         }
         Divider { width: parent.width }
