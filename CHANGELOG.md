@@ -9,6 +9,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Cortafuegos: el identificador de una regla de `ufw` ya no colisiona ni lleva caracteres
+  invisibles (#351).** El id unía destino y origen con `:` tal cual, de modo que `2001:db8::1`
+  con origen `2` y `2001:db8::1:2` daban el mismo id, y los caracteres invisibles o secuencias
+  de escape de esos campos entraban en él. Ahora un campo con `:` (una dirección IPv6), con
+  caracteres sin limpiar o que empiece por `~` se sustituye por un resumen (digest) del original,
+  como ya se hacía con el comentario. Esto cambia también el id de los rangos de puertos
+  (`1000:2000/tcp`, que llevan `:`) y de las direcciones IPv6; los ids de las reglas normales
+  (`22/tcp`, `Anywhere`) no cambian. Pruebas cubren la colisión, los rangos de puertos y los
+  caracteres invisibles.
 - **QML: un solo criterio para las firmas con valores por defecto y anotaciones de tipo (#350).**
   Varias firmas mezclan ambas cosas (`Icons.batteryIcon(percent: real, charging: bool, status = ""): string`,
   `Theme.controlFill`, `VpnService.run`, `PackageWindow.openCatalog`, `MaintenanceService.launch`,
