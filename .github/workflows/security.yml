@@ -101,6 +101,8 @@ jobs:
             ['./i18n/es.json']="$dns_i18n"
             ['./scripts/install.sh']="${chrome}|=?${g}-noto-color-emoji-fonts(:Noto)?|=${g}-noto-sans-symbols-2-fonts"
             ['./shell/icons/CREDITS']="https://antigravity\.${g}/"
+            # Límite conocido: en la licencia se admite la palabra sola (aviso de copyright), así que
+            # otra frase con ella en ese archivo también pasaría.
             ['./shell/icons/licenses/BSD-3-Clause-chromium.txt']='Goo[g]le'
             ['./shell/core/SpeedModel.js']="$speed_js"
             ['./shell/core/SwayKeys.js']="\"${g}-chrome-stable\""
