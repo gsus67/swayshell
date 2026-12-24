@@ -39,6 +39,32 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   retirada. Un fallo al editar `foot.ini` no impide retirar el controlador (la
   desinstalación termina con error después). Nuevas pruebas con perfil aislado
   cubren el controlador y el instalador, y `docs/INSTALACION.md` lo describe.
+- **Desinstalar desde una copia ya no retira las unidades ni los bloques de otra, y avisa de un `foot.ini` enlazado cuyo `include=` quedaría sin tema (#378).**
+  `scripts/install.sh --uninstall` retiraba `swayshell.service` y `swayshell-polkit.service`
+  si coincidían con las publicadas, aunque el enlace `~/.config/swayshell/app` apuntara a
+  otra copia del repositorio, y quitaba además los bloques de autoarranque de Sway y de
+  login. Ahora, si `app` existe y no es un enlace a esta copia (otra copia, un archivo o
+  directorio normal o un enlace roto), conserva las unidades y los bloques, y con ellos los
+  enlaces `~/.local/bin/swayshellctl` y `~/.local/bin/swayshell-keys` que esos bloques llaman
+  y el tema de Foot (`swayshell-theme.ini`, `foot.ini` y su línea `include=`), que antes se
+  borraban. El aviso (también en `--dry-run`, con textos es/en) dice por qué y cómo terminar:
+  desinstalar desde la copia a la que apunta `app` o, si ya no existe, borrar `app` y repetir
+  `--uninstall`; el aviso de las unidades recupera además el motivo de que tengan cambios
+  tuyos o sean un enlace. Pruebas con un perfil aislado instalan una copia, sustituyen `app`
+  por un enlace a otra copia, un archivo normal, un directorio o un enlace roto, y
+  comprueban en cada caso, con y sin `--dry-run`, que unidades, bloques, enlaces y Foot
+  quedan intactos; otra prueba borra el enlace roto y comprueba que la segunda desinstalación
+  lo retira todo. Un `foot.ini` que sea un enlace simbólico (por ejemplo a tus dotfiles)
+  nunca se borra ni se edita. Si el tema ya no existe y el enlace, legible, conserva su
+  línea `include=`, se avisa por la salida de error (`install.foot_link_include`) para que
+  la quites a mano. No hay aviso si el enlace está roto o no se puede leer, no contiene esa
+  línea o el tema se conserva. El `--dry-run` no muestra ese aviso: anuncia foot con un
+  texto general. Si un `foot.ini` no se puede editar, la desinstalación falla y se
+  conservan él y el tema de foot, para que su `include=` no apunte a un tema borrado.
+  Antes ya se ha retirado lo que corresponde de las unidades, los bloques de Sway y del
+  perfil de inicio y los enlaces `app`, `cli` y `keys`: corrige el problema y repite
+  `--uninstall`. Una prueba hace la desinstalación completa en un perfil aislado, primero
+  con la edición fallando y luego con éxito.
 - **La actualización con Git ignora los atributos y las exclusiones del usuario (#376).** El
   Git de la actualización del menú no fijaba `core.attributesFile` ni `core.excludesFile` y
   conservaba `XDG_CONFIG_HOME`, de modo que un `~/.config/git/attributes` con `eol=crlf`

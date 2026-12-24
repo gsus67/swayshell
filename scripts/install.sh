@@ -978,6 +978,15 @@ foot_include_present() {
     grep -aFxq -- "include=$foot_theme" "$foot_stub"
 }
 
+foot_link_keeps_include() {
+    # A foot.ini that is a link (dotfiles, say) is never edited, so its include=
+    # line survives the removal of the theme it points to. Only a link that is
+    # readable and still holds the line, with the theme gone, is worth a warning.
+    [[ -L $foot_stub ]] || return 1
+    [[ ! -e $foot_theme && ! -L $foot_theme ]] || return 1
+    grep -aFxq -- "include=$foot_theme" "$foot_stub" 2>/dev/null
+}
+
 drop_foot_include() {
     # A foot.ini with the user's own settings is kept whole: only the include
     # line of the generated fragment goes away. grep -a reads the file as text
@@ -1075,10 +1084,16 @@ installed_unit() {
     [[ -f $1 || -L $1 ]]
 }
 
+app_elsewhere() {
+    # The app link exists and is not ours: another checkout is installed there.
+    exists "$app" && ! owns_link "$app" "$root"
+}
+
 removable_unit() {
-    # Uninstalling always takes an unedited shipped unit. An edited or linked one only when the
-    # app link it depends on is ours: otherwise it belongs to another checkout or to the user.
-    { [[ -f $2 ]] && ! edited_unit "$1" "$2"; } || owns_link "$app" "$root"
+    # Uninstalling takes an unedited shipped unit unless another checkout owns the app link it
+    # depends on. An edited or linked one only when that link is ours: otherwise it belongs to
+    # another checkout or to the user.
+    { [[ -f $2 ]] && ! edited_unit "$1" "$2" && ! app_elsewhere; } || owns_link "$app" "$root"
 }
 
 warn_dropins() {
@@ -1182,24 +1197,38 @@ if $uninstall; then
     if [[ ! $legacy_sway_config -ef $sway_config && $legacy_sway_config != "$sway_config" ]]; then
         sway_configs+=("$legacy_sway_config")
     fi
-    for path in "${sway_configs[@]}"; do
-        edit_sway "$path" --uninstall --dry-run
-    done
+    # The autostart and login blocks start the app behind the link, call the swayshellctl and
+    # swayshell-keys links and share the foot theme: with anything there that is not our link
+    # (another checkout, a plain file or directory, even a broken link) they stay with it, and
+    # install.blocks_kept says how to finish.
+    blocks_kept=false
+    if app_elsewhere; then blocks_kept=true; fi
     login_profiles=("$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"
                     "${ZDOTDIR:-$HOME}/.zprofile")
     if [[ -n ${ZDOTDIR:-} && $ZDOTDIR != "$HOME" ]]; then login_profiles+=("$HOME/.zprofile"); fi
-    for path in "${login_profiles[@]}"; do
-        if exists "$path"; then edit_login "$path" --uninstall --dry-run; fi
-    done
-    if $dry_run; then
+    if ! $blocks_kept; then
         for path in "${sway_configs[@]}"; do
-            message install.dry_uninstall_sway "path=$path"
+            edit_sway "$path" --uninstall --dry-run
         done
+        for path in "${login_profiles[@]}"; do
+            if exists "$path"; then edit_login "$path" --uninstall --dry-run; fi
+        done
+    fi
+    if $dry_run; then
+        if $blocks_kept; then
+            message install.dry_blocks_kept "app=$app"
+        else
+            for path in "${sway_configs[@]}"; do
+                message install.dry_uninstall_sway "path=$path"
+            done
+        fi
         preview_unit "$polkit_unit" "$polkit_unit_path"
         preview_unit "$unit" "$unit_path"
-        message install.dry_uninstall_links "app=$app" "cli=$cli"
-        if owns_foot_theme || owns_foot_stub || foot_include_present; then
-            message install.dry_uninstall_foot "path=$config_home/foot"
+        if ! $blocks_kept; then
+            message install.dry_uninstall_links "app=$app" "cli=$cli"
+            if owns_foot_theme || owns_foot_stub || foot_include_present || foot_link_keeps_include; then
+                message install.dry_uninstall_foot "path=$config_home/foot"
+            fi
         fi
         # Status 0: something of ours would be removed. 3: nothing of ours is registered. Any other
         # status is a failure to check, which the real run would meet too: it must not claim a removal.
@@ -1231,41 +1260,60 @@ if $uninstall; then
             message install.unit_kept "unit=$unit_path" "app=$app" >&2
         fi
     fi
-    for path in "${sway_configs[@]}"; do
-        edit_sway "$path" --uninstall
-    done
-    for path in "${login_profiles[@]}"; do
-        if exists "$path"; then edit_login "$path" --uninstall; fi
-    done
-    if $main_retired; then remove_unit "$unit" "$unit_path"; fi
-    if owns_link "$cli" "$root/bin/swayshellctl"; then rm -- "$cli"; fi
-    if owns_link "$keys" "$root/scripts/sway-keys.sh"; then rm -- "$keys"; fi
-    if owns_link "$app" "$root"; then rm -- "$app"; fi
-    foot_removed=false
     foot_failed=false
-    if owns_foot_theme; then
-        rm -- "$foot_theme"
-        foot_removed=true
-    elif exists "$foot_theme"; then
-        message install.foot_theme_kept "path=$foot_theme" >&2
-    fi
-    if owns_foot_stub; then
-        rm -- "$foot_stub"
-        foot_removed=true
+    if $blocks_kept; then
+        message install.blocks_kept "app=$app" >&2
     else
-        foot_status=0
-        drop_foot_include || foot_status=$?
-        if (( foot_status == 0 )); then
-            # The user's own foot.ini keeps everything but the include of the theme.
-            message install.foot_kept "path=$config_home/foot"
-        elif (( foot_status > 1 )); then
-            # Not final yet: the Windows-program step below still has to run.
-            message install.foot_edit_failed "path=$config_home/foot" >&2
-            foot_failed=true
-        fi
+        for path in "${sway_configs[@]}"; do
+            edit_sway "$path" --uninstall
+        done
+        for path in "${login_profiles[@]}"; do
+            if exists "$path"; then edit_login "$path" --uninstall; fi
+        done
     fi
-    if $foot_removed; then
-        message install.foot_removed "path=$config_home/foot"
+    if $main_retired; then remove_unit "$unit" "$unit_path"; fi
+    # The kept blocks call the links and use the foot files: they stay with the blocks.
+    if ! $blocks_kept; then
+        if owns_link "$cli" "$root/bin/swayshellctl"; then rm -- "$cli"; fi
+        if owns_link "$keys" "$root/scripts/sway-keys.sh"; then rm -- "$keys"; fi
+        if owns_link "$app" "$root"; then rm -- "$app"; fi
+        foot_removed=false
+        # The foot.ini is dealt with before the generated theme goes: when it cannot be
+        # edited the uninstall fails here and the theme stays, so the include= line that
+        # remains in the foot.ini never points to a theme that is gone.
+        theme_ours=false
+        if owns_foot_theme; then
+            theme_ours=true
+        elif exists "$foot_theme"; then
+            message install.foot_theme_kept "path=$foot_theme" >&2
+        fi
+        if owns_foot_stub; then
+            rm -- "$foot_stub"
+            foot_removed=true
+        else
+            foot_status=0
+            drop_foot_include || foot_status=$?
+            if (( foot_status == 0 )); then
+                # The user's own foot.ini keeps everything but the include of the theme.
+                message install.foot_kept "path=$config_home/foot"
+            elif (( foot_status > 1 )); then
+                # Not final yet: the Windows-program step below still has to run.
+                message install.foot_edit_failed "path=$config_home/foot" >&2
+                foot_failed=true
+            fi
+        fi
+        # With the foot.ini edit failed the theme stays (the exit comes after the exe step).
+        if $theme_ours && ! $foot_failed; then
+            rm -- "$foot_theme"
+            foot_removed=true
+        fi
+        # A foot.ini that is a link is never edited: once the theme is gone its include= line dangles.
+        if foot_link_keeps_include; then
+            message install.foot_link_include "path=$foot_stub" >&2
+        fi
+        if $foot_removed; then
+            message install.foot_removed "path=$config_home/foot"
+        fi
     fi
     if ! "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" uninstall; then
         message install.exe_handler_remove_failed >&2
