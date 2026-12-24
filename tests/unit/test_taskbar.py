@@ -671,12 +671,13 @@ ShellRoot {
     }
     // The transition starts on the first animation tick after the change, which
     // a loaded machine can delay well past any fixed wait. So each phase polls
-    // until the zoom has reached its target. After 1000 ms of wall-clock time
+    // until the zoom has reached its target. After 1500 ms of wall-clock time
     // (Date.now(), not timer ticks, which a loaded machine also delays) it
     // reads the state anyway, so a zoom that never settles fails the assertions
     // before the 15 s timeout of probe() instead of hanging the run. Steps
-    // without animation settle at once, so only animated phases can use the
-    // full limit and the total stays below that timeout.
+    // without animation settle at once, so only "bottom" and "left" animate
+    // (4 phases): the worst case is 4 x 1500 ms = 6 s, below that timeout; the
+    // margin is for loaded machines.
     property double phaseStart: 0
     // Same target as the zoom binding in shell/modules/tasks/Dock.qml:37.
     function settled() {
@@ -702,7 +703,7 @@ ShellRoot {
                 root.phase = 1;
                 return;
             }
-            if (!root.settled() && Date.now() - root.phaseStart < 1000)
+            if (!root.settled() && Date.now() - root.phaseStart < 1500)
                 return;
             root.phaseStart = Date.now();
             if (root.phase === 1) {
