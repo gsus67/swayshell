@@ -298,11 +298,12 @@ prueba por separado.
   `selinux.boolean_invalid`, `selinux.boolean_unknown`, `selinux.privilege_unavailable`,
   `selinux.apply_failed`, `selinux.boolean_unchanged`, `selinux.boolean_session_only`, las
   de contextos y puertos (`selinux.path_invalid`, `selinux.type_invalid`,
-  `selinux.port_invalid`, `selinux.home_type_refused`, `selinux.context_failed`,
+  `selinux.port_invalid`, `selinux.home_type_refused`, `selinux.home_scan_refused`,
+  `selinux.context_failed`,
   `selinux.relabel_failed`, `selinux.port_failed`, `selinux.path_symlink`), las de las
   alertas y el modo (`selinux.alerts_missing`, `selinux.alerts_unreadable`,
   `selinux.alert_not_applicable`, `selinux.enforcing_unchanged`, `selinux.mode_failed`),
-  las ocho `selinux.preflight.*` y `selinux.interrupted` (las 34 del `ERROR_KEYS` del
+  las ocho `selinux.preflight.*` y `selinux.interrupted` (las 35 del `ERROR_KEYS` del
   backend; una prueba compara ambas listas); cualquier otra (desconocida, de un texto que
   no es un error, o que no es una cadena) se muestra como `selinux.read_failed`. La misma
   lista la aplica el puente (`error_key()` en `lib/swayshell/selinux.py`, usada por
@@ -424,29 +425,59 @@ interfaz muestra antes de ejecutarla (diseño: `docs/DISENO-SELINUX-FIREWALL.md`
   espacios, metacaracteres, un `+` justo detrás de un `.` (`.+` es un comodín que casa
   también con `/`: `/srv/.+` etiquetaría todo `/srv`) ni caracteres no ASCII. Nada se
   normaliza: lo que no encaja se rechaza con `selinux.path_invalid`.
-- **Carpetas personales:** salvo `user_home_t` (la etiqueta normal de una carpeta
-  personal), todos los tipos de la lista dejan entrar a algún servicio. Por eso no se pueden
-  asignar a una carpeta personal entera (`/home/ana`) ni a nada oculto que haya en ella:
-  carpetas ocultas y lo que contienen (`/home/ana/.ssh`, `/home/ana/.config/app`) o
-  archivos ocultos sueltos (`/home/ana/.netrc`). Se rechaza con
-  `selinux.home_type_refused`, también en las soluciones sugeridas por las alertas. Una
-  carpeta concreta y visible (`/home/ana/web`) sí se admite. Una regla así que ya exista se
-  puede quitar, pero no se ofrece reponerla. La confirmación de cada regla dice quién gana
-  acceso. `user_home_t` sí se admite ahí, pero puede sustituir etiquetas más específicas
-  (las de la propia carpeta personal, las claves SSH o las claves GPG), así que la
-  confirmación lo avisa. Las etiquetas de las claves SSH y GPG ya cuentan como contenido
-  personal: con los mismos booleanos los servicios ya podían llegar a ellas, y la etiqueta
-  anterior no las cerraba a los servicios. El servidor web lee el contenido personal con
-  `httpd_read_user_content`, aunque `httpd_enable_homedirs` esté desactivado, y Samba, con
-  `samba_enable_home_dirs`, lo lee, cambia y borra. Esto se sabe de cómo es la política; no
-  se ha comprobado sobre un equipo real.
-  Límites: la comprobación mira solo la ruta, trata `/home/<nombre>` como una carpeta
-  personal y no consulta las cuentas. Con carpetas personales anidadas
-  (`/home/dominio/ana`), `/home/dominio/ana` cuenta como una carpeta visible cualquiera y
-  admite todos los tipos sin ese aviso (`/home/dominio` y `/home/dominio/ana/.ssh` sí se
-  rechazan). Y una regla sobre una carpeta visible con sus subcarpetas
-  (`/home/ana/docs(/.*)?`) abarca también lo oculto que haya dentro
-  (`/home/ana/docs/.git`). Revisa la ruta antes de confirmar.
+- **Carpetas personales:** ni una carpeta personal entera ni nada oculto dentro de ella
+  admite una regla con ningún tipo de la lista, `user_home_t` incluido: ni
+  `/home/ana` ni `/home/ana(/.*)?`, ni carpetas ocultas y lo que contienen
+  (`/home/ana/.ssh`, `/home/ana/.config/app`) ni archivos ocultos sueltos
+  (`/home/ana/.netrc`). Esas rutas tienen etiquetas propias (`ssh_home_t` para las claves
+  SSH, `gpg_secret_t` para las GPG) y una regla sobre ellas, o sobre la carpeta personal que
+  las contiene, las cambiaría en el `restorecon -R` posterior, con lo que se quitaría esa
+  protección y podría romperse el acceso por clave pública. Una carpeta personal ya tiene su
+  etiqueta normal y no necesita regla. Se rechaza con `selinux.home_type_refused`, también
+  en las soluciones sugeridas por las alertas. Una carpeta concreta y visible
+  (`/home/ana/web`) sí se admite. Una regla así que ya exista se puede quitar, pero no se
+  ofrece reponerla. La confirmación de cada regla dice quién gana acceso. Sobre el contenido
+  personal, que incluye las claves SSH y GPG, mandan los booleanos de los servicios: el
+  servidor web lo lee con `httpd_read_user_content`, aunque `httpd_enable_homedirs` esté
+  desactivado, y Samba, con `samba_enable_home_dirs`, lo lee, cambia y borra. Esto se sabe
+  de cómo es la política; no se ha comprobado sobre un equipo real.
+  Dentro de `/home` basta la ruta: `/home/<nombre>` se toma por una carpeta personal y
+  cualquier parte oculta se rechaza. Además, al previsualizar, aplicar o revisar una regla
+  (nunca al arrancar) el ayudante consulta las cuentas del equipo (todas las de la base del
+  sistema, también las de servicio como `ftp` o un usuario `git` con carpeta en `/srv/git`
+  y `root`, sin las reservadas `nobody` y sin asignar; no hay umbral de uid ni se lee
+  ningún archivo salvo esa base, y los árboles web cuyo dueño es `root` o `apache` no se
+  confunden con una carpeta personal porque solo cuenta la carpeta que es la carpeta
+  personal de su dueño) y rechaza, con el mismo `selinux.home_type_refused` y con cualquier
+  tipo, la carpeta personal de cualquiera de ellas aunque esté anidada (`/home/dominio/ana`) o fuera
+  de `/home` (`/srv/ana`), lo oculto que haya dentro de ella y, con `(/.*)?`, una carpeta que
+  la contenga (`/srv/grupo(/.*)?` si `/srv/grupo/ana` es una carpeta personal). Las cuentas
+  que el sistema no enumera (un servicio de directorio) se reconocen también por el nombre
+  que sugiere cada carpeta de la ruta (`ana`, `ana@dominio`, `dominio\ana`) y por quién es el
+  dueño de la carpeta, que se preguntan una a una. La ruta y cada carpeta personal se
+  comparan tal como están escritas y también con sus enlaces resueltos (`realpath`), de modo
+  que `/home` enlazada a `/var/home` no permite saltarse la comprobación. Con `(/.*)?`, si la
+  carpeta de la regla existe, el ayudante recorre además lo que hay debajo (sin seguir
+  enlaces), pregunta a quién pertenece cada carpeta y rechaza la regla si alguna es la carpeta
+  personal de su dueño (así se reconoce `/srv/grupo/ana` aunque el servicio de directorio no
+  enumere a `ana`); el recorrido se detiene en la primera carpeta personal que encuentra,
+  porque basta una para rechazar; falla cerrado: si alguna carpeta no se puede leer o
+  desaparece mientras se recorre (solo la base puede no existir, y entonces no hay nada
+  debajo), si hay más de 20000 carpetas (solo se cuentan carpetas, no archivos) o si el árbol
+  tiene más de 16 niveles, la regla se rechaza con `selinux.home_scan_refused`, que dice que
+  no se pudieron comprobar las carpetas y no que la ruta sea una carpeta personal. Una baja
+  nunca se limita por ese recorrido: la regla antigua se quita y no se ofrece reponerla.
+  Sin `(/.*)?` no se recorre nada. En la lista de alertas esa
+  consulta se hace una sola vez por actualización de la lista. La interfaz no lee las cuentas,
+  así que su filtro solo aplica lo que dice la ruta: si la carpeta es el hogar de una cuenta,
+  el rechazo llega al previsualizar y se muestra con su texto en español e inglés. Límites
+  que quedan: una cuenta que el sistema ni enumera ni reconoce por ese nombre ni por el dueño
+  de su carpeta (por ejemplo, con otro nombre de cuenta y la carpeta aún sin crear) pasa por
+  una carpeta visible cualquiera; una carpeta personal que se crea o se asigna después de
+  escribir la regla no se ve (se mira al actuar el usuario, no después); el recorrido no
+  entra en enlaces ni en carpetas que no existen aún; y una regla
+  sobre una carpeta visible con sus subcarpetas (`/home/ana/docs(/.*)?`) abarca también lo
+  oculto que haya dentro (`/home/ana/docs/.git`). Revisa la ruta antes de confirmar.
 - **`+` y `.` en el patrón de una regla:** `semanage` lee el patrón como expresión
   regular. Un `+` en el patrón (alta y baja de regla) se **rechaza**: `/srv/c++`
   etiquetaría `/srv/cc` y `/srv/my+dir` etiquetaría `/srv/mydir`, no la carpeta elegida.
@@ -718,7 +749,7 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
 - Un `relabelRetry` solo se acepta si su ruta es la base de la regla o está por debajo
   (`retryMatches`): una ruta ajena, un prefijo textual (`/srv/webextra`) o un ascendiente
   se descartan.
-- El resultado usa las claves de `errorKeys` (las mismas 34 que `ERROR_KEYS`) o la de
+- El resultado usa las claves de `errorKeys` (las mismas 35 que `ERROR_KEYS`) o la de
   éxito exacta de la acción; cualquier otra pasa a la clave genérica de la acción. Los
   textos están en `i18n/es.json` y `i18n/en.json` con las mismas claves.
 
@@ -954,8 +985,10 @@ sugerencia se rechace o quede fuera del límite), un `restorecon` sugerido nunca
 `restorecon -R`, derivado del patrón. Un nombre de booleano fuera de `known_names` da
 `reason_boolean_unknown`. Un `setsebool -P` que active un booleano que solo puede durar
 hasta reiniciar (véase «Booleanos delicados») da `reason_session_only`: `advanced` y
-además no copiable. Una regla que abriría a un servicio una carpeta personal entera
-o algo oculto en ella (ver **Carpetas personales**) da `reason_home`.
+además no copiable. Una regla sobre una carpeta personal entera
+o sobre algo oculto en ella, con cualquier tipo (ver **Carpetas personales**), da `reason_home`;
+si no se pudieron comprobar las carpetas que hay debajo (ilegibles, desaparecidas o demasiadas),
+da `reason_home_scan` (`selinux.home_scan_refused`).
 
 Las correcciones del adaptador (prefijo, ruta del programa, comillas, `1`/`0` a
 `on`/`off`, `-v`) se devuelven como claves `selinux.alert.norm_*` en `normalizations`,
@@ -1082,7 +1115,14 @@ cuántos hay.
   Una solución que ya se está aplicando, las de booleanos y la vuelta a Enforcing no se tocan.
 - Mientras se aplica un cambio, la página no cede la selección ni retiene el teclado, para
   que Polkit pueda pedir la autorización.
-- El resumen ofrece «Volver a Enforcing» solo en modo permisivo, con confirmación.
+- El resumen ofrece «Volver a Enforcing» solo en modo permisivo, con confirmación. El
+  cambio dura solo hasta reiniciar (`setenforce` no toca la configuración de arranque):
+  si `configMode` es `permissive`, la confirmación (`selinux.enforcing_confirm_restart`) y
+  el resultado (`selinux.enforcing_applied_until_restart`) avisan de que el equipo volverá
+  a `permissive` al encenderse; si es `disabled`, la confirmación
+  (`selinux.enforcing_confirm_disabled`) y el resultado (`selinux.enforcing_applied_disabled`)
+  avisan de que arrancará con SELinux desactivado. Esa clave la elige la interfaz a partir
+  de `configMode`; el ayudante sigue respondiendo `selinux.enforcing_applied`.
 
 Pruebas: `tests/unit/test_security_window.py` (vista, ventana y teclado) y
 `tests/unit/test_startmenu_maintenance.py` (orden de instalación).
