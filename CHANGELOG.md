@@ -20,7 +20,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (quinto argumento, validado antes de cualquier efecto), pero solo mientras `config.json` declara
   `textScale` (la primera vez que se cambia): sin él no se toca el ajuste de `gsettings` del
   usuario. Las aplicaciones Qt, la ventana de autenticación de Polkit (proceso aparte) y el tema de
-  foot (`pixelsize=14`) conservan su tamaño. «Por defecto» lo restaura. Desinstalar no toca
+  foot que usa la terminal del atajo (`pixelsize=14`) conservan su tamaño. «Por defecto» lo restaura. Desinstalar no toca
   `gsettings`: el factor se queda como estaba (véase `docs/TEMAS.md` para llevarlo a 1.00 o al valor
   del sistema, no al que había antes). Los paneles de Bluetooth, procesador, gráfica, memoria,
   temperatura y pantalla, la vista de tareas y los campos de texto se dimensionan con
