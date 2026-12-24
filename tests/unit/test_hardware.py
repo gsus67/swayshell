@@ -1463,13 +1463,130 @@ ShellRoot {
         self.assertEqual(output.count("CAPABILITY /usr/bin/busctl " + manager + " CanHibernate"), 7)
         self.assertEqual(output.count("HIBERNATE_DENIED true"), 6)
         self.assertIn("HIBERNATE_AVAILABLE true", output)
-        self.assertEqual(commands, ["reboot", "suspend", manager + " Hibernate b false", "exit", "lock"])
+        # Suspending and hibernating lock the session first (#406): the lock comes before each sleep.
+        self.assertEqual(commands, ["reboot", "lock", "suspend", "lock", manager + " Hibernate b false", "exit", "lock"])
         self.assertLess(output.index("FAST"), output.index("EXECUTED"))
         self.assertIn("LOGOUT_STILL_ARMED true", output)
         self.assertIn("POWEROFF_STILL_ARMED true", output)
         self.assertIn("SUSPEND_STILL_ARMED true", output)
         self.assertIn("HIBERNATE_STILL_ARMED true", output)
         self.assertIn("POWEROFF_EXPIRED true", output)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_suspend_and_hibernate_only_run_once_the_lock_is_confirmed(self):
+        # #406: the menu must not rely on a swayidle `before-sleep` listener (optional, maybe the
+        # user's own). It locks first and sleeps only when the lock is confirmed.
+        def prepare(root):
+            mock = root / "mock"
+            mock.mkdir()
+            (mock / "HardwareModel.js").symlink_to(ROOT / "shell/core/HardwareModel.js")
+            service = (ROOT / "shell/core/PowerService.qml").read_text()
+            service = service.replace("import Quickshell.I3\n", "").replace("I3.", "fakeI3.")
+            service = service.replace("Core.WallpaperService", "WallpaperService")
+            self.assertIn("interval: 15000", service)
+            service = service.replace("interval: 15000", "interval: 300")  # the lock timeout, shortened
+            (mock / "PowerService.qml").write_text(service[:service.rindex("}")] + '''
+    QtObject { id: fakeI3; readonly property string socketPath: "fake-sway.sock"; function dispatch(command) {} }
+}
+''')
+            (mock / "WallpaperService.qml").write_text('''import QtQuick
+QtObject {
+    property string lockReason: ""
+    property bool probeLock: true
+    property string reply: ""
+    property bool silent: false
+    readonly property bool running: false
+    signal finished(string action, string message)
+    function run(action, args) {
+        console.log("BACKGROUND_LOCK");
+        if (!silent) finished(action, reply);
+    }
+}
+''')
+            (mock / "LocalRunner.qml").write_text(r'''import QtQuick
+Item {
+    required property string executable
+    property bool exists: true
+    property bool busy: false
+    property bool checked: false
+    signal finished(int code, string data)
+    function check() {}
+    Component.onCompleted: checked = true
+    function run(args) {
+        if (args[5] === "CanHibernate") {
+            finished(0, 's "yes"\n');
+        } else {
+            console.log("EXECUTED " + args.join(" "));
+            finished(0, "");
+        }
+        return true;
+    }
+}
+''')
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock" as Mock
+ShellRoot {
+    Mock.PowerService { id: power }
+    QtObject {
+        id: fake
+        property bool secure: false
+        signal fallbackLocked()
+        signal fallbackFailed(string message)
+        function lock() { console.log("LOCK_CALLED"); }
+    }
+    property int step: 0
+    readonly property var steps: [
+        () => { power.lockScreen = fake; power.refreshHibernate(); power.arm("suspend"); },
+        // the lock is confirmed by the compositor: it suspends
+        () => { power.execute("suspend"); console.log("WAITING", power.busy); fake.secure = true;
+                console.log("SECURE_DONE", !power.busy && power.messageKey === ""); },
+        () => { fake.secure = false; power.arm("hibernate"); },
+        // the swaylock fallback finished: it hibernates
+        () => { power.execute("hibernate"); fake.fallbackLocked(); },
+        () => { power.arm("suspend"); },
+        // the fallback failed: it does not suspend and says why
+        () => { power.execute("suspend"); fake.fallbackFailed("common.operation_failed");
+                console.log("FAILED", !power.busy, power.messageKey); },
+        () => { power.arm("suspend"); },
+        // nobody confirms: while it waits nothing else runs, then the timeout warns and releases
+        () => { power.execute("suspend"); console.log("PENDING", power.busy);
+                power.arm("hibernate"); power.execute("hibernate"); power.execute("suspend"); },
+        () => { console.log("TIMEOUT", !power.busy, power.messageKey); power.arm("suspend"); },
+        // already locked: it sleeps without asking for another lock
+        () => { fake.secure = true; power.execute("suspend"); },
+        () => { fake.secure = false; power.lockScreen = null; power.wallpapers.reply = "common.operation_failed";
+                power.arm("suspend"); },
+        // without a native lock screen: the helper that locks must report success first
+        () => { power.execute("suspend"); console.log("HELPER_FAILED", !power.busy, power.messageKey);
+                power.wallpapers.reply = ""; power.arm("suspend"); },
+        () => { power.execute("suspend"); console.log("HELPER_OK", !power.busy);
+                power.wallpapers.silent = true; power.arm("suspend"); },
+        // without a native lock screen and a helper that never reports: the timeout also applies
+        () => { power.execute("suspend"); console.log("HELPER_HANGS", power.busy); },
+        () => { console.log("HELPER_TIMEOUT", !power.busy, power.messageKey); Qt.quit(); }
+    ]
+    Timer {
+        interval: 450; running: true; repeat: true
+        onTriggered: steps[step++]()
+    }
+}
+''', prepare)
+        commands = [line.split("EXECUTED ", 1)[1] for line in output.splitlines() if "EXECUTED " in line]
+        manager = "--system call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager"
+        self.assertEqual(commands, ["suspend", manager + " Hibernate b false", "suspend", "suspend"])
+        self.assertIn("WAITING true", output)
+        self.assertIn("SECURE_DONE true", output)
+        self.assertIn("FAILED true common.operation_failed", output)
+        self.assertIn("PENDING true", output)
+        self.assertIn("TIMEOUT true power.lock_before_sleep_failed", output)
+        self.assertIn("HELPER_FAILED true common.operation_failed", output)
+        self.assertIn("HELPER_OK true", output)
+        self.assertIn("HELPER_HANGS true", output)
+        self.assertIn("HELPER_TIMEOUT true power.lock_before_sleep_failed", output)
+        self.assertEqual(output.count("LOCK_CALLED"), 4)
+        self.assertEqual(output.count("BACKGROUND_LOCK"), 3)
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_bluetooth_queries_and_allowlisted_actions(self):
