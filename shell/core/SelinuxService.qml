@@ -211,7 +211,10 @@ Scope {
         && !permissivePreviewLoading && !permissivePreviewFailed
     readonly property var permissivePreviewSteps: permissivePreviewReady
         ? [{type: "argv", command: permissivePreviewCommand, copyable: true}] : []
-    readonly property bool permissiveRunning: permissiveProcess.running || permissivePreviewProcess.running
+    // The process of the read is still alive (a stopped one ends a moment later): until it is gone no
+    // read or preview starts, so the end of the old process is never taken for the new read. The
+    // preview process has its own restart.
+    readonly property bool permissiveRunning: permissiveProcess.running
 
     Component.onDestruction: {
         stopProcess();
@@ -771,10 +774,10 @@ Scope {
     }
 
     // Asks the helper for the exact command (it runs nothing with privileges). Nothing starts while a
-    // read is in progress.
-    function requestPermissivePreview(): void {
-        if (permissiveLoading || permissiveStarting)
-            return;
+    // read is in progress or its process has not ended. False when nothing was asked.
+    function requestPermissivePreview(): bool {
+        if (permissiveLoading || permissiveStarting || permissiveRunning)
+            return false;
         clearPermissivePreview();
         permissivePreviewLoading = true;
         permissivePreviewDeadline.restart();
@@ -783,6 +786,7 @@ Scope {
             permissivePreviewRestart = true;
         else
             permissivePreviewStart();
+        return true;
     }
 
     function permissivePreviewStart(): void {
@@ -830,6 +834,9 @@ Scope {
                     if (permissiveCommandMatches(parsed.command)) {
                         permissivePreviewDeadline.stop();
                         permissivePreviewCommand = parsed.command;
+                        // A good answer ends any failure of an earlier one: it is never ready and failed.
+                        permissivePreviewFailed = false;
+                        permissivePreviewMessageKey = "";
                         permissivePreviewLoading = false;
                         return;
                     }
@@ -842,7 +849,7 @@ Scope {
     // Reads the list: only the command that is previewed on screen, after the confirmation. False when
     // nothing was started.
     function loadPermissive(): bool {
-        if (permissiveLoading || permissiveStarting || !permissivePreviewReady)
+        if (permissiveLoading || permissiveStarting || permissiveRunning || !permissivePreviewReady)
             return false;
         permissiveLoading = true;
         permissiveStarting = true;
@@ -862,6 +869,18 @@ Scope {
         killProcess(permissiveProcess);
         permissiveStarting = false;
         permissiveLoading = false;
+    }
+
+    // What the last read said is only true when it was made: closing the window or reloading the page
+    // ends the read, the preview and the answer, so a list of an earlier moment is never shown as the
+    // current one. The next read asks for its authorization again.
+    function forgetPermissive(): void {
+        stopPermissive();
+        clearPermissivePreview();
+        permissiveStatus = "";
+        permissiveDomains = [];
+        permissiveMessageKey = "";
+        permissiveCommand = "";
     }
 
     function failPermissive(key: string): void {

@@ -124,10 +124,9 @@ Scope {
                 selinux.clearPreview();
             if (selinux.actionPreviewLoading)
                 selinux.clearActionPreview();
-            if (selinux.permissiveLoading)
-                selinux.stopPermissive();
-            if (selinux.permissivePreviewLoading)
-                selinux.clearPermissivePreview();
+            // The list of the permissive domains is not kept: it would be shown again, on opening,
+            // without saying from when it is. It also ends its read and its preview, if any.
+            selinux.forgetPermissive();
         }
         if (contexts) {
             if (contexts.reading)

@@ -196,6 +196,20 @@ class PermissiveInterfaceTests(unittest.TestCase):
         self.assertNotIn("Component.onCompleted", view)
         self.assertNotIn("loadPermissive()", service.replace("function loadPermissive()", ""))
 
+    def test_a_stopped_read_blocks_the_next_one_until_its_process_ends(self):
+        service = self.read("shell/core/SelinuxService.qml")
+        self.assertIn("readonly property bool permissiveRunning: permissiveProcess.running\n", service)
+        for function in ("function requestPermissivePreview()", "function loadPermissive()"):
+            start = service.index(function)
+            guard = service[start:service.index("return false;", start)]
+            self.assertIn("permissiveRunning", guard, function)
+        # The window forgets the list when it closes and the page when it is reloaded.
+        window = self.read("shell/core/SecurityWindow.qml")
+        self.assertEqual(window.count("selinux.forgetPermissive()"), 1)
+        view = self.read("shell/core/SelinuxSummaryView.qml")
+        start = view.index("function reload()")
+        self.assertLess(view.index("selinux.forgetPermissive()", start), view.index("selinux.refresh()", start))
+
     def test_a_failed_read_is_never_shown_as_none(self):
         view = self.read("shell/core/SelinuxSummaryView.qml")
         start = view.index("readonly property string permissiveText")

@@ -180,7 +180,21 @@ Inicio -> Sistema -> Seguridad
 ### 2.1 Pantalla: SELinux — Resumen de estado
 
 Consulta bajo demanda al abrir: `sestatus`, `getenforce`, `getsebool -a` y
-recuento de avisos si `sealert` está disponible sin pedir contraseña.
+recuento de avisos si `sealert` está disponible sin pedir contraseña. Es una
+pantalla de solo lectura con dos excepciones, ambas explícitas: el botón
+`[Volver a Enforcing]` y la tarjeta **Dominios permisivos**. Esa tarjeta **no
+lee nada al abrir ni con un temporizador**: muestra «Aún no se han comprobado
+los dominios permisivos.» y un botón `[Comprobar dominios permisivos
+(autorización)]`. El botón enseña primero la orden exacta (`pkexec
+/usr/sbin/semanage permissive -l`, la acción `list-permissive` del puente) y
+solo la lanza tras confirmar; el resultado se valida (lista cerrada de nombres
+de dominio y de tipo `builtin`/`custom`, con tope de tamaño) y cualquier otra
+orden, un plazo vencido (`selinux.timeout`) o un fallo se muestra como error,
+nunca como «Ningún dominio es permisivo.». La tarjeta no añade ni quita
+dominios. El resultado **se olvida** al cerrar la ventana y al pulsar
+`[Actualizar]` (lista, orden y error), así que al reabrir hay que volver a
+comprobar y no se enseña un resultado antiguo sin edad; mientras el proceso de
+una lectura anterior siga vivo no se acepta otra.
 
 ```text
 +----------------------------------------------------------------------------------+
@@ -188,15 +202,20 @@ recuento de avisos si `sealert` está disponible sin pedir contraseña.
 |          SELinux activo (Enforcing) · Politica targeted                          |
 +--------------------+-------------------------------------------------------------+
 | SELINUX            |  +-------------------------------------------------------+  |
-| > [o] Resumen      |  | ESTADO DE SELINUX (SOLO LECTURA)                      |  |
+| > [o] Resumen      |  | ESTADO DE SELINUX                                     |  |
 |   [=] Booleanos    |  |  [(*) Proteccion activa: Enforcing]                   |  |
 |   [#] Contextos    |  |  Politica cargada: targeted   Configuracion: enforcing|  |
 |   [!] Avisos  (3)  |  |  SELinux protege aplicaciones y archivos del sistema. |  |
 |                    |  |  Esta interfaz no permite desactivarlo.               |  |
 | CORTAFUEGOS        |  +-------------------------------------------------------+  |
-|   [*] Cortafuegos  |                                                             |
-|       Activo       |  +-------------------------+ +---------------------------+  |
-|       Zona: public |  | POLITICA Y BOOLEANOS    | | AVISOS RECIENTES          |  |
+|   [*] Cortafuegos  |  +-------------------------------------------------------+  |
+|       Activo       |  | DOMINIOS PERMISIVOS                                   |  |
+|       Zona: public |  |  Aun no se han comprobado los dominios permisivos.    |  |
+|                    |  |  [Comprobar dominios permisivos (autorizacion)]       |  |
+|                    |  +-------------------------------------------------------+  |
+|                    |                                                             |
+|                    |  +-------------------------+ +---------------------------+  |
+|                    |  | POLITICA Y BOOLEANOS    | | AVISOS RECIENTES          |  |
 |                    |  |  Politica: targeted     | |  [!] 3 avisos registrados |  |
 |                    |  |  148 activos de 342     | |  Ultimo: hace 12 min      |  |
 |                    |  |  [Ver booleanos ->]     | |  [Revisar avisos ->]      |  |
@@ -563,7 +582,10 @@ las escrituras: `setsebool`, `semanage fcontext -a`/`-d`, `semanage port
    - **Puertos:** no hay archivo legible, así que las reglas se piden con dos
      acciones **explícitas y privilegiadas**, `list-local-ports`
      (`pkexec semanage port -l -C`) y `list-policy-ports` (`pkexec semanage
-     port -l`), con el mismo transporte `systemd-run --user`, `argv` validado,
+     port -l`) —igual que `list-permissive` (`pkexec semanage permissive -l`,
+     la lista de dominios permisivos de la pantalla Resumen, con su
+     `preview-list-permissive` y un plazo propio de 105 s en la interfaz)—,
+     con el mismo transporte `systemd-run --user`, `argv` validado,
      plazo de 75 s y claves de error propias. Son lecturas: nunca se lanzan
      solas ni al abrir la ventana, y su orden exacto se muestra como en
      cualquier acción privilegiada. La interfaz pasa el resultado (listas de
@@ -1263,7 +1285,8 @@ textual `\uFE0E`.
     `preview-remove-context`/`remove-context` (`semanage fcontext -d` +
     `restorecon -R`), `preview-port`/`set-port`, `preview-remove-port`/
     `remove-port`, `preview-relabel`/`relabel`, `preview-list-local-ports`/
-    `list-local-ports` y `preview-list-policy-ports`/`list-policy-ports`
+    `list-local-ports`, `preview-list-policy-ports`/`list-policy-ports` y
+    `preview-list-permissive`/`list-permissive` (`semanage permissive -l`)
     (lecturas privilegiadas explícitas), `list-file-rules` y `check-label`
     (lecturas como el usuario) y `--terminal`; después vendrán `alerts`,
     `apply-alert-fix` y `set-enforcing` (solo `setenforce 1`).
@@ -1292,7 +1315,10 @@ textual `\uFE0E`.
 - **Nuevos servicios y vistas en `shell/core/`** (registrados en `shell/core/qmldir`):
   - `SelinuxService.qml`: servicio QML análogo a `FirewallService.qml` (procesos bajo demanda, `deadline`, `needsAuth`, `authRetry`, respaldo en terminal `foot`, cero sondeos en `Component.onCompleted`).
   - `SecurityWindow.qml`: ventana unificada en `WlrLayer.Overlay` con barra lateral adaptable (o pestañas en ancho reducido), cabecera compartida y gestión de `initialSection` + enlace cruzado SELinux <-> Cortafuegos.
-  - `SelinuxSummaryView.qml`: pantalla de resumen de estado de solo lectura.
+  - `SelinuxSummaryView.qml`: pantalla de resumen de estado de solo lectura,
+    salvo `[Volver a Enforcing]` y la lectura explícita (con vista previa,
+    confirmación y autorización) de los dominios permisivos, que se olvida al
+    cerrar y al pulsar Actualizar.
   - `SelinuxBooleansView.qml`: buscador, filtros por categoría e interruptores de booleanos.
   - `SelinuxContextsView.qml`: sub-pestañas Archivos y Puertos + comprobador de ruta.
   - `SelinuxAlertsView.qml`: lista de avisos de `setroubleshoot`, detalles desplegables y soluciones sugeridas.

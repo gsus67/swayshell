@@ -221,7 +221,7 @@ ShellRoot {
         const reloadOk = buttons.length === 1 && booleansAsked === 1 && !enforcing.booleansLoading
             && !enforcing.running && enforcing.booleansStatus === "";
 
-        // 10. The 35 keys of the white list are the only ones shown, each with its own text.
+        // 10. The 36 keys of the white list are the only ones shown, each with its own text.
         const keys = failed.errorKeys;
         let keysOk = keys.length === 36;
         for (const key of keys) {
@@ -274,16 +274,14 @@ ShellRoot {
         property bool alertsLoading: false
         property bool previewLoading: false
         property bool actionPreviewLoading: false
-        property bool permissiveLoading: false
-        property bool permissivePreviewLoading: false
         property var stopped: []
+        property int forgot: 0
         function stopProcess() { stopped = stopped.concat(["stopProcess"]); }
         function stopBooleans() { stopped = stopped.concat(["stopBooleans"]); }
         function stopAlerts() { stopped = stopped.concat(["stopAlerts"]); }
         function clearPreview() { stopped = stopped.concat(["clearPreview"]); }
         function clearActionPreview() { stopped = stopped.concat(["clearActionPreview"]); }
-        function stopPermissive() { stopped = stopped.concat(["stopPermissive"]); }
-        function clearPermissivePreview() { stopped = stopped.concat(["clearPermissivePreview"]); }
+        function forgetPermissive() { forgot++; }
     }
     QtObject {
         id: fakeFirewall
@@ -532,24 +530,25 @@ ShellRoot {
         fakeSelinux.alertsLoading = true;
         fakeSelinux.previewLoading = true;
         fakeSelinux.actionPreviewLoading = true;
-        fakeSelinux.permissiveLoading = true;
-        fakeSelinux.permissivePreviewLoading = true;
         fakeContexts.reading = true;
         fakeContexts.previewLoading = true;
+        const forgotBefore = fakeSelinux.forgot;
         win.close();
         results.closeStopsReads = is(fakeSelinux.stopped,
-            ["stopProcess", "stopBooleans", "stopAlerts", "clearPreview", "clearActionPreview",
-             "stopPermissive", "clearPermissivePreview"])
+            ["stopProcess", "stopBooleans", "stopAlerts", "clearPreview", "clearActionPreview"])
             && is(fakeContexts.stopped, ["stopRead", "clearPreview"]);
         fakeSelinux.loading = false;
         fakeSelinux.booleansLoading = false;
         fakeSelinux.alertsLoading = false;
         fakeSelinux.previewLoading = false;
         fakeSelinux.actionPreviewLoading = false;
-        fakeSelinux.permissiveLoading = false;
-        fakeSelinux.permissivePreviewLoading = false;
         fakeContexts.reading = false;
         fakeContexts.previewLoading = false;
+        // Closing also forgets the permissive domains (their read, preview and answer), once and only
+        // when the window was open: a list of an earlier moment is never shown again on opening.
+        results.closeForgetsPermissive = fakeSelinux.forgot === forgotBefore + 1;
+        win.close();
+        results.closedWindowForgetsNothingMore = fakeSelinux.forgot === forgotBefore + 1;
 
         const bad = Object.keys(results).filter(key => !results[key]);
         if (bad.length > 0) {
@@ -3691,6 +3690,7 @@ ShellRoot {
 
 
 READ_COMMAND = "/usr/bin/sealert -l '*'"
+PERMISSIVE_COMMAND = "/usr/bin/pkexec /usr/sbin/semanage permissive -l"
 INSTALL_ALERTS = "sudo dnf install setroubleshoot-server"
 HOSTILE = "<b>hostile</b>"
 
@@ -3742,6 +3742,10 @@ ShellRoot {
     SelinuxService { id: mode; interpreter: %(python)s; helper: %(helper)s }
     SelinuxService { id: permissive; interpreter: %(python)s; helper: %(helper)s }
     SelinuxService { id: enforcing; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxService { id: listing; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxService { id: closing; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxService { id: timing; interpreter: %(python)s; helper: %(helper)s; permissiveTimeoutMs: 250 }
+    SelinuxService { id: reloaded; interpreter: %(python)s; helper: %(helper)s }
     SelinuxContextsService { id: ctx; interpreter: %(python)s; helper: %(helper)s }
     QtObject {
         id: installer
@@ -3767,6 +3771,10 @@ ShellRoot {
             SelinuxSummaryView { id: permissiveView; width: parent.width; selinux: permissive }
             SelinuxSummaryView { id: enforcingView; width: parent.width; selinux: enforcing }
             SelinuxSummaryView { id: bareView; width: parent.width }
+            SelinuxSummaryView { id: listingView; width: parent.width; selinux: listing }
+            SelinuxSummaryView { id: closingView; width: parent.width; selinux: closing }
+            SelinuxSummaryView { id: timingView; width: parent.width; selinux: timing }
+            SelinuxSummaryView { id: reloadedView; width: parent.width; selinux: reloaded }
         }
     }
 
@@ -4207,16 +4215,291 @@ ShellRoot {
             && permissive.lastAction.action === "set-enforcing");
     }
 
+    // ---- The permissive domains of the summary page -----------------------------------------------
+
+    readonly property string listCommand: "%(permissive)s"
+    readonly property var goodDomains: [{name: "smokeping_t", kind: "builtin"}, {name: "my_app_t", kind: "custom"}]
+
+    function okSummary(service) {
+        service.applyOutput(0, 0, JSON.stringify({ok: true, status: "ok", mode: "enforcing", policy: "targeted",
+                                                  configMode: "enforcing", messageKey: ""}));
+    }
+    function listAnswer(domains, command) {
+        return JSON.stringify({ok: true, messageKey: "", command: command, domains: domains});
+    }
+    // A read in progress with the command that was confirmed: only its answer is under test.
+    function answer(service, text, code, exitStatus) {
+        service.permissiveCommand = root.listCommand;
+        service.permissiveLoading = true;
+        service.completePermissive(code === undefined ? 0 : code, exitStatus === undefined ? 0 : exitStatus, text);
+    }
+    // A preview in progress: only its answer is under test.
+    function previewAnswer(service, text, code) {
+        service.permissivePreviewRestart = false;
+        service.permissivePreviewStarting = false;
+        service.permissivePreviewLoading = true;
+        service.completePermissivePreview(code === undefined ? 0 : code, 0, text);
+    }
+    function rows(view) {
+        return findAll(view, i => i.objectName === "selinuxPermissiveDomain" && i.parent !== null, []);
+    }
+    function statusText(view) { return named(view, "selinuxPermissiveStatus").text; }
+    // A read that failed: an error with its own text and no list, and never "none".
+    function failedRead(service, view, key) {
+        return service.permissiveStatus === "error" && service.permissiveDomains.length === 0
+            && service.permissiveMessageKey === key && !service.permissiveLoading
+            && statusText(view) === I18n.t(key) && statusText(view) !== I18n.t("selinux.permissive_none")
+            && rows(view).length === 0;
+    }
+    // Nothing of an earlier read is left: not read, no list, no command, no preview.
+    function forgotten(service, view) {
+        return service.permissiveStatus === "" && service.permissiveDomains.length === 0
+            && service.permissiveMessageKey === "" && service.permissiveCommand === ""
+            && !service.permissiveLoading && !service.permissivePreviewLoading
+            && service.permissivePreviewCommand === ""
+            && statusText(view) === I18n.t("selinux.permissive_not_read") && rows(view).length === 0
+            && !shown(view, "selinuxPermissiveCommand");
+    }
+    // A preview that was refused: no command to confirm and nothing that could be read with it.
+    function failedPreview(service, key) {
+        return service.permissivePreviewFailed && !service.permissivePreviewReady
+            && service.permissivePreviewCommand === "" && service.permissivePreviewMessageKey === key
+            && service.loadPermissive() === false && !service.permissiveLoading && !service.permissiveStarting
+            && !service.permissiveRunning;
+    }
+    // From the button to the start of the read, through the preview and its confirmation.
+    function startRead(service, view) {
+        okSummary(service);
+        named(view, "selinuxPermissiveLoad").clicked();
+        const card = named(view, "selinuxPermissiveConfirmation");
+        const armed = view.readConfirming && service.permissivePreviewLoading && card.visible
+            && !card.canConfirm && !service.permissiveLoading;
+        service.completePermissivePreview(0, 0, JSON.stringify({ok: true, messageKey: "",
+                                                                command: root.listCommand}));
+        const previewed = card.steps.length === 1 && card.steps[0].command === root.listCommand
+            && card.canConfirm && !service.permissiveLoading;
+        card.confirmed();
+        return armed && previewed && !view.readConfirming && service.permissiveLoading
+            && service.permissiveCommand === root.listCommand && !service.permissivePreviewReady
+            && statusText(view) === I18n.t("selinux.permissive_loading");
+    }
+
+    function permissiveDomains() {
+        const cmd = root.listCommand;
+        const good = root.goodDomains;
+        const goodText = listAnswer(good, cmd);
+        okSummary(listing);
+        check("pd_start", forgotten(listing, listingView) && shown(listingView, "selinuxPermissiveLoad")
+            && !listing.permissiveRunning);
+
+        // Nothing is read without the confirmation of the previewed command.
+        listingView.confirmRead();
+        check("pd_no_read", listing.loadPermissive() === false && !listing.permissiveLoading
+            && !listing.permissiveStarting && !listing.permissiveRunning);
+
+        // The list is checked entry by entry: exactly a name and a known section.
+        const many = [];
+        for (let i = 0; i < 1025; i++) many.push({name: "d" + i + "_t", kind: "custom"});
+        const edge = [{name: "a".repeat(128), kind: "builtin"}, {name: "x.y-z_1", kind: "custom"}];
+        const invalid = [null, undefined, "x", 5, {}, [null], ["x"], [[]], [5],
+                         [{name: "a_t"}], [{kind: "builtin"}], [{name: "a_t", kind: "builtin", extra: 1}],
+                         [{name: "a_t", kind: "other"}], [{name: "a_t", kind: null}],
+                         [{name: "1a_t", kind: "builtin"}], [{name: "a t", kind: "custom"}],
+                         [{name: "a_t;rm", kind: "custom"}], [{name: 5, kind: "custom"}],
+                         [{name: "", kind: "custom"}], [{name: "a".repeat(129), kind: "custom"}],
+                         [{name: "<b>x</b>", kind: "builtin"}], [{name: "a_t", kind: "builtin"}, "x"], many];
+        let validOk = same(listing.validPermissiveDomains(good), good)
+            && same(listing.validPermissiveDomains([]), [])
+            && same(listing.validPermissiveDomains(edge), edge)
+            && same(listing.validPermissiveDomains(many.slice(0, 1024)), many.slice(0, 1024));
+        for (const entry of invalid)
+            validOk = validOk && listing.validPermissiveDomains(entry) === null;
+        check("pd_validation", validOk);
+
+        // A good answer: the list, how many, and the command that was run.
+        answer(listing, goodText);
+        const expected = good.map(d => I18n.t("selinux.permissive_domain",
+            {name: d.name, kind: I18n.t("selinux.permissive_kind_" + d.kind)})).sort();
+        check("pd_good", listing.permissiveStatus === "ok" && same(listing.permissiveDomains, good)
+            && listing.permissiveMessageKey === "" && !listing.permissiveLoading
+            && statusText(listingView) === I18n.t("selinux.permissive_warning", {count: 2})
+            && same(rows(listingView).map(r => r.text).sort(), expected)
+            && shown(listingView, "selinuxPermissiveCommand")
+            && named(listingView, "selinuxPermissiveCommand").text === cmd);
+        // Only a good and empty answer says that none is permissive.
+        answer(listing, listAnswer([], cmd));
+        check("pd_none", listing.permissiveStatus === "ok" && listing.permissiveDomains.length === 0
+            && statusText(listingView) === I18n.t("selinux.permissive_none") && rows(listingView).length === 0);
+        // An answer that arrives when no read is waiting for it changes nothing.
+        listing.permissiveLoading = false;
+        listing.completePermissive(0, 0, goodText);
+        check("pd_late", listing.permissiveStatus === "ok" && listing.permissiveDomains.length === 0);
+
+        // Whatever else comes back is an error, and no error is "none": each one follows a good list
+        // that must not stay on screen.
+        const other = "/usr/bin/pkexec /usr/sbin/semanage permissive -a evil_t";
+        const bad = [
+            ["pd_other_command", listAnswer(good, other), 0, 0],
+            ["pd_chained_command", listAnswer(good, cmd + "; reboot"), 0, 0],
+            ["pd_no_command", listAnswer(good, undefined), 0, 0],
+            ["pd_empty_command", listAnswer(good, ""), 0, 0],
+            ["pd_bad_list", listAnswer([{name: "x_t", kind: "other"}], cmd), 0, 0],
+            ["pd_html_name", listAnswer([{name: "<b>x</b>", kind: "builtin"}], cmd), 0, 0],
+            ["pd_list_text", listAnswer("none", cmd), 0, 0],
+            ["pd_no_list", JSON.stringify({ok: true, messageKey: "", command: cmd}), 0, 0],
+            ["pd_key_with_ok", JSON.stringify({ok: true, messageKey: "selinux.timeout", command: cmd,
+                                               domains: good}), 0, 0],
+            ["pd_no_ok", JSON.stringify({messageKey: "", command: cmd, domains: good}), 0, 0],
+            ["pd_ok_text", JSON.stringify({ok: "true", messageKey: "", command: cmd, domains: good}), 0, 0],
+            ["pd_exit_code", goodText, 3, 0],
+            ["pd_exit_status", goodText, 0, 1],
+            ["pd_garbage", "not json", 0, 0],
+            ["pd_empty", "", 0, 0],
+            ["pd_array", "[]", 0, 0],
+            ["pd_null", "null", 0, 0],
+            ["pd_oversized", "x".repeat(262145), 0, 0],
+            ["pd_oversized_good", goodText + " ".repeat(262145), 0, 0],
+            ["pd_unknown_key", JSON.stringify({ok: false, messageKey: "<b>hostile</b>"}), 0, 0],
+            ["pd_failed_no_key", JSON.stringify({ok: false}), 0, 0],
+        ];
+        for (const [name, text, code, exitStatus] of bad) {
+            answer(listing, goodText);
+            const shownBefore = listing.permissiveStatus === "ok" && rows(listingView).length === 2;
+            answer(listing, text, code, exitStatus);
+            check(name, shownBefore && failedRead(listing, listingView, "selinux.permissive_read_failed"));
+        }
+        // The keys of the helper's own failures are shown with their own text.
+        answer(listing, JSON.stringify({ok: false, messageKey: "selinux.timeout"}));
+        check("pd_failed_key", failedRead(listing, listingView, "selinux.timeout"));
+        answer(listing, JSON.stringify({ok: false, messageKey: "selinux.permissive_read_failed"}));
+        check("pd_failed_own_key", failedRead(listing, listingView, "selinux.permissive_read_failed"));
+
+        // What was read is forgotten: no list, no command, no old text.
+        answer(listing, goodText);
+        listing.forgetPermissive();
+        check("pd_forgotten", forgotten(listing, listingView));
+        answer(listing, goodText);
+        answer(listing, "not json");
+        listing.forgetPermissive();
+        check("pd_forgotten_error", forgotten(listing, listingView));
+
+        // The command to confirm is only the one the helper may show: nothing else can be read with it.
+        const previews = [
+            ["pv_other_command", JSON.stringify({ok: true, messageKey: "", command: other}), 0],
+            ["pv_chained", JSON.stringify({ok: true, messageKey: "", command: cmd + "; reboot"}), 0],
+            ["pv_no_pkexec", JSON.stringify({ok: true, messageKey: "", command: "semanage permissive -l"}), 0],
+            ["pv_double_space", JSON.stringify({ok: true, messageKey: "",
+                                                command: "/usr/bin/pkexec /usr/sbin/semanage  permissive -l"}), 0],
+            ["pv_other_directory", JSON.stringify({ok: true, messageKey: "",
+                                                   command: "/tmp/pkexec /usr/sbin/semanage permissive -l"}), 0],
+            ["pv_other_program", JSON.stringify({ok: true, messageKey: "",
+                                                 command: "/usr/bin/pkexec /usr/sbin/setenforce 0"}), 0],
+            ["pv_no_command", JSON.stringify({ok: true, messageKey: ""}), 0],
+            ["pv_number", JSON.stringify({ok: true, messageKey: "", command: 5}), 0],
+            ["pv_not_ok", JSON.stringify({messageKey: "", command: cmd}), 0],
+            ["pv_exit_code", JSON.stringify({ok: true, messageKey: "", command: cmd}), 2],
+            ["pv_garbage", "not json", 0],
+            ["pv_empty", "", 0],
+            ["pv_array", "[]", 0],
+            ["pv_oversized", "x".repeat(65537), 0],
+            ["pv_unknown_key", JSON.stringify({ok: false, messageKey: "<b>hostile</b>"}), 0],
+        ];
+        for (const [name, text, code] of previews) {
+            previewAnswer(listing, text, code);
+            check(name, failedPreview(listing, "selinux.permissive_read_failed"));
+        }
+        previewAnswer(listing, JSON.stringify({ok: false, messageKey: "selinux.timeout"}));
+        check("pv_failed_key", failedPreview(listing, "selinux.timeout"));
+        previewAnswer(listing, JSON.stringify({ok: true, messageKey: "", command: cmd}));
+        check("pv_good", listing.permissivePreviewReady && listing.permissivePreviewCommand === cmd
+            && !listing.permissivePreviewFailed
+            && same(listing.permissivePreviewSteps, [{type: "argv", command: cmd, copyable: true}]));
+        listing.clearPermissivePreview();
+        check("pv_cleared", !listing.permissivePreviewReady && listing.permissivePreviewSteps.length === 0);
+
+        // The button, the previewed command and its confirmation; the read then waits for its answer.
+        check("pc_started", startRead(closing, closingView));
+        check("pt_started", startRead(timing, timingView));
+
+        // Reloading the page forgets the list: it is not shown again as the current one.
+        okSummary(reloaded);
+        answer(reloaded, goodText);
+        check("pr_shown", reloaded.permissiveStatus === "ok" && rows(reloadedView).length === 2);
+        const reload = named(reloadedView, "selinuxReload");
+        check("pr_can_reload", reload.interactive);
+        reload.clicked();
+        check("pr_reload", reloaded.loading && forgotten(reloaded, reloadedView));
+    }
+
+    // What needs the real processes to start, to be stopped and to end (the helper sleeps).
+    property int stage: 1
+    property int ticks: 0
+
+    function advance() {
+        if (stage === 1 && closing.permissiveRunning && !closing.permissiveStarting) {
+            // The window closes while the read runs: its answer, preview and process go.
+            closing.forgetPermissive();
+            check("pc_forgotten", forgotten(closing, closingView));
+            // And opens again at once, before the process of the stopped read has ended: nothing starts,
+            // and the end of the old process is not taken for the new read.
+            check("pc_still_alive", closing.permissiveRunning);
+            check("pc_preview_waits", closing.requestPermissivePreview() === false
+                && !closing.permissivePreviewLoading && !closing.permissivePreviewStarting);
+            closing.permissivePreviewCommand = root.listCommand;
+            check("pc_read_waits", closing.loadPermissive() === false && !closing.permissiveLoading
+                && !closing.permissiveStarting);
+            closing.clearPermissivePreview();
+            named(closingView, "selinuxPermissiveLoad").clicked();
+            check("pc_button_waits", !closingView.readConfirming && !closing.permissivePreviewLoading);
+            stage = 2;
+        } else if (stage === 2 && !closing.permissiveRunning) {
+            check("pc_old_end_ignored", forgotten(closing, closingView));
+            check("pc_again", closing.requestPermissivePreview() === true && closing.permissivePreviewLoading);
+            closing.clearPermissivePreview();
+            stage = 3;
+        } else if (stage === 3 && timing.permissiveStatus === "error") {
+            // The time limit ends the read: an error with its own text, never an empty list.
+            check("pt_timeout", failedRead(timing, timingView, "selinux.timeout") && !timing.permissiveStarting);
+            stage = 4;
+        } else if (stage === 4 && !timing.permissiveRunning) {
+            check("pt_stays_error", failedRead(timing, timingView, "selinux.timeout"));
+            stage = 9;
+        }
+    }
+
+    function tick() {
+        ticks++;
+        try {
+            advance();
+        } catch (error) {
+            check("advance " + stage + " " + error, false);
+            stage = 9;
+        }
+        if (stage !== 9 && ticks > 160)
+            check("permissive_stage_" + stage, false);
+        if (stage === 9 || ticks > 160) {
+            ticker.stop();
+            finish();
+        }
+    }
+
+    Timer { id: ticker; interval: 25; repeat: true; onTriggered: root.tick() }
+
     function run() {
         for (const step of [nothingAtOpen, reading, missingAndError, list, cardFocus, fixing, undoing,
-                            retrying, portsAndMode, returning]) {
+                            retrying, portsAndMode, returning, permissiveDomains]) {
             try {
                 step();
             } catch (error) {
                 check(step.name + " " + error, false);
             }
         }
-        for (const service of [idle, sel, undo, again, ports, mode, permissive, enforcing]) {
+        ticker.start();
+    }
+
+    function finish() {
+        for (const service of [idle, sel, undo, again, ports, mode, permissive, enforcing, listing, closing,
+                               timing, reloaded]) {
             service.stopAlerts();
             service.stopAction();
             service.stopApply();
@@ -4224,6 +4507,7 @@ ShellRoot {
             service.stopProcess();
             service.clearPreview();
             service.clearActionPreview();
+            service.forgetPermissive();
         }
         ctx.clearPreview();
         const bad = Object.keys(results).filter(key => !results[key]);
@@ -5835,8 +6119,8 @@ class SelinuxQmlTests(QuickshellCase):
             script.write_text("import time\ntime.sleep(20)\n", encoding="utf-8")
             return ALERTS_VIEW_QML % {
                 "python": json.dumps(sys.executable), "helper": json.dumps(str(script)),
-                "page": json.dumps(PAGE_ALERTS), "read": READ_COMMAND, "install": INSTALL_ALERTS,
-                "usb": USB_FIX, "command": USB_COMMAND, "enforce": ENFORCE_COMMAND, "hostile": HOSTILE,
+                "page": json.dumps(PAGE_ALERTS), "read": READ_COMMAND, "permissive": PERMISSIVE_COMMAND,
+                "install": INSTALL_ALERTS, "usb": USB_FIX, "command": USB_COMMAND, "enforce": ENFORCE_COMMAND, "hostile": HOSTILE,
             }
 
         # The clipboard of the test keeps what was copied instead of the one of the session.
@@ -7654,7 +7938,8 @@ class SecurityWindowSourceTests(unittest.TestCase):
         # return to Enforcing, which the confirmation card starts, and the last one only arms the read of
         # the permissive domains, which its own confirmation card starts.
         self.assertEqual(view.count("IconButton {"), 4)
-        self.assertIn("onClicked: view.selinux.refresh()", view)
+        self.assertIn("onClicked: view.reload()", view)
+        self.assertEqual(view.count("selinux.refresh()"), 1)
         self.assertIn("onClicked: view.booleansRequested()", view)
         self.assertIn("onClicked: if (interactive) view.armPermissive()", view)
         self.assertIn("onConfirmed: view.confirmEnforcing()", view)
@@ -8060,8 +8345,13 @@ class SecurityWindowSourceTests(unittest.TestCase):
         bridge = design[design.index("- **Nuevo `shell/core/selinux_cli.py`**"):]
         bridge = bridge[:bridge.index("- **Modificación")]
         for action in ("preview-list-local-ports", "list-local-ports", "preview-list-policy-ports",
-                       "list-policy-ports", "list-file-rules", "check-label"):
+                       "list-policy-ports", "preview-list-permissive", "list-permissive",
+                       "list-file-rules", "check-label"):
             self.assertIn(f"`{action}`", bridge)
+        summary = design[design.index("### 2.1 Pantalla: SELinux"):]
+        summary = " ".join(summary[:summary.index("```text")].split())
+        for text in ("list-permissive", "se olvida", "Dominios permisivos"):
+            self.assertIn(text, summary)
 
     def test_design_line_references_point_at_the_code_they_name(self):
         # #349: the cited ranges of the design document drifted from the code they name.

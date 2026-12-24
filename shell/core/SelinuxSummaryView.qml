@@ -90,12 +90,23 @@ Item {
         }
     }
 
-    // Only asks: the command is previewed first and nothing is read until it is confirmed.
+    // Reloads the summary. The permissive domains read before are forgotten: they would no longer be
+    // the current ones, and reading them again asks for the authorization again.
+    function reload(): void {
+        if (!canReload)
+            return;
+        cancelRead();
+        selinux.forgetPermissive();
+        selinux.refresh();
+    }
+
+    // Only asks: the command is previewed first and nothing is read until it is confirmed. Nothing
+    // is shown when the helper cannot be asked yet (the process of a stopped read has not ended).
     function armPermissive(): void {
         if (readConfirming || confirming || busy || permissiveReading || !canRead)
             return;
-        readConfirming = true;
-        selinux.requestPermissivePreview();
+        if (selinux.requestPermissivePreview())
+            readConfirming = true;
     }
 
     function cancelRead(): void {
@@ -206,7 +217,7 @@ Item {
                 label: I18n.t("selinux.reload")
                 interactive: view.canReload
                 color: Theme.surfaceGlass
-                onClicked: view.selinux.refresh()
+                onClicked: view.reload()
             }
         }
 
