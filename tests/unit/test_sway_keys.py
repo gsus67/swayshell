@@ -61,6 +61,18 @@ class SwayKeysTests(unittest.TestCase):
             self.assertIn(f"notify <{file}>\n", log)
         self.assertEqual(files[0].parent.stat().st_mode & 0o777, 0o700)
 
+    def test_notification_doubles_backslashes_in_the_path(self):
+        # notify-send interprets backslash escapes, so each one is doubled.
+        self.home = self.home.parent / "a\\nb\\\\c"
+        self.home.mkdir()
+        self.env["HOME"] = str(self.home)
+        self.env["XDG_CONFIG_HOME"] = str(self.home / ".config")
+        result = self.run_helper("full")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        file = self.captures()[0]
+        self.assertIn(f"grim <{file}>\n", self.log.read_text())
+        self.assertIn("notify <" + str(file).replace("\\", "\\\\") + ">\n", self.log.read_text())
+
     def test_region_passes_geometry_as_one_argument(self):
         result = self.run_helper("region")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -83,10 +95,44 @@ class SwayKeysTests(unittest.TestCase):
         for messages, lang, title in (("es_ES.UTF-8", "en_US.UTF-8", "Captura guardada"),
                                       ("en_US.UTF-8", "es_ES.UTF-8", "Screenshot saved"),
                                       ("", "es_ES.UTF-8", "Captura guardada"),
-                                      ("", "fr_FR.UTF-8", "Screenshot saved"),
-                                      ("", "", "Screenshot saved")):
+                                      ("", "fr_FR.UTF-8", "Captura guardada"),
+                                      ("", "en", "Screenshot saved"),
+                                      ("", "en-GB", "Screenshot saved"),
+                                      ("", "en.UTF-8", "Screenshot saved"),
+                                      ("", "en@euro", "Screenshot saved"),
+                                      ("", "english", "Captura guardada"),
+                                      ("", "", "Captura guardada")):
             with self.subTest(messages=messages, lang=lang):
                 self.env.update(LC_MESSAGES=messages, LANG=lang)
+                self.log.unlink(missing_ok=True)
+                result = self.run_helper("full")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"notify <{title}>\n", self.log.read_text())
+
+    def test_notification_with_damaged_config_follows_the_installer_rule(self):
+        config = self.home / ".config/swayshell/config.json"
+        config.parent.mkdir(parents=True)
+        for content, locale, title in (
+            (b"{broken", "en_US.UTF-8", "Screenshot saved"), (b"\xff\xfe", "fr_FR.UTF-8", "Captura guardada"),
+            (b"[]", "en_US.UTF-8", "Screenshot saved"), (b'{"lang": "fr"}', "en_US.UTF-8", "Screenshot saved"),
+            (b'{"a": 1, "a": 2}', "en_US.UTF-8", "Screenshot saved"),
+            (b'{"x": 1e999}', "es_ES.UTF-8", "Captura guardada"),
+            (b'{"lang": "en", "bar": 5}', "es_ES.UTF-8", "Screenshot saved"),
+        ):
+            with self.subTest(content=content, locale=locale):
+                config.write_bytes(content)
+                self.env.update(LC_MESSAGES=locale, LANG=locale)
+                self.log.unlink(missing_ok=True)
+                result = self.run_helper("full")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"notify <{title}>\n", self.log.read_text())
+
+    def test_notification_without_python_follows_the_installer_rule(self):
+        # The fallback when the interpreter cannot answer is the same rule, written in the shell.
+        for locale, title in (("en_US.UTF-8", "Screenshot saved"), ("fr_FR.UTF-8", "Captura guardada")):
+            with self.subTest(locale=locale):
+                self.stub("python3", "exit 1\n")
+                self.env.update(LC_MESSAGES=locale, LANG=locale)
                 self.log.unlink(missing_ok=True)
                 result = self.run_helper("full")
                 self.assertEqual(result.returncode, 0, result.stderr)

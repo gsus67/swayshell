@@ -25,6 +25,60 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   fijaba `LC_ALL=C` solo cuando existe `systemd-run`; sin él `ufw` respondía en el idioma de la
   sesión y su estado, que solo se lee en inglés, quedaba mal interpretado. Ahora se antepone
   `/usr/bin/env LC_ALL=C LANG=C` a `pkexec`, sin cambiar la acción de polkit.
+- **Las notificaciones del lanzador .exe y de la limpieza del menú ya no muestran entidades HTML
+  (#403).** El servidor de notificaciones muestra texto plano (`bodyMarkupSupported: false`), pero
+  `notify_failure` de `run-exe.sh` y `report` de `cleanup.py` escapaban el cuerpo como HTML: un
+  nombre como `Tom & Jerry` salía como `Tom &amp; Jerry`. Ahora el cuerpo se envía sin entidades
+  HTML. `notify-send` interpreta las secuencias con barra invertida (`\n`, `\\`), así que las
+  barras se duplican para que el usuario las vea una sola vez: `run-exe.sh` ya lo hacía y lo sigue
+  haciendo; `cleanup.py` no lo hacía (un nombre con `\n` salía como salto de línea en el aviso) y
+  ahora las duplica solo al llamar al notificador, no en la salida estándar. Además `run-exe.sh`
+  sustituye por `�` antes de avisar todo lo no imprimible y los caracteres de formato del nombre
+  (U+202E, U+2028, los de control y los C1: la misma regla que `display_name` en la limpieza,
+  sin recortar el texto), y la captura de pantalla de `scripts/sway-keys.sh` duplica las barras
+  de la ruta que muestra. Las pruebas que fijaban el comportamiento erróneo
+  (`test_startmenu_maintenance.py`, `test_startmenu_cleanup.py`) ahora exigen texto sin entidades
+  y con las barras invertidas duplicadas.
+- **Las pruebas ya no dependen del idioma heredado del entorno (#402).** Con la regla de idioma
+  del sistema (#397), `test_swayshellctl_lock_invokes_ipc_and_reports_error_when_unavailable`
+  fallaba si quien las lanzaba tenía `LANG=en_US.UTF-8` (esperaba «No se pudo bloquear» y salía
+  «Could not lock the session.»). Esa prueba fija ahora `LC_ALL=es_ES.UTF-8`, y la ejecución de
+  las pruebas (`isolate_run` en `tests/unit/profile_env.py`) quita `LC_ALL`, `LC_MESSAGES` y
+  `LANGUAGE` heredados y fija `LANG=C.UTF-8`, de modo que ninguna otra prueba que arranque
+  programas sin `config.json` dependa del idioma de quien las ejecuta; los procesos hijos de la
+  ejecución conservan el idioma que cada prueba les da. Cubierto por
+  `test_a_run_does_not_inherit_the_language_of_the_caller`; explicado en `CONTRIBUTING.md`.
+- **Una sola regla de idioma cuando `config.json` falta, no se puede leer o está dañado (#397,
+  #400).** Antes cada pieza decidía por su cuenta: el instalador usaba el idioma del sistema,
+  pero `swayshellctl`, `sway-barctl`, las herramientas de la shell y el modo seguro usaban
+  español, y la notificación de la captura, el lanzador de programas `.exe` (`run-exe.sh`) y el
+  manejador de `.exe` usaban español solo si el idioma del sistema empezaba por `es` e inglés en
+  los demás casos. Ahora todos aplican la regla del instalador: manda el `lang` de `config.json`
+  si fija `es` o `en`; si no (archivo ausente, ilegible, dañado, o `lang` ausente o con otro
+  valor, como `fr`), se usa la primera de `LC_ALL`, `LC_MESSAGES` y `LANG` con valor, inglés solo
+  si es `en`, `en_*`, `en-*`, `en.*` o `en@*`, y español en los demás casos o si no hay ninguna.
+  La regla está escrita una sola vez en Python (`system_language()` en `lib/swayshell/i18n.py`,
+  que usa `configured_language()`), sin sondeos al arrancar; los scripts de shell la repiten
+  solo como respaldo si Python falla, y `scripts/bootstrap.sh` acepta también `en@*`.
+  `scripts/install.sh` ya no pasa el idioma del sistema a Python como respaldo redundante:
+  `configured_language()` lo calcula igual. La shell en ejecución, con `config.json` ausente o
+  válido pero sin `lang`, también usa el idioma del sistema al escribir `resolved.json`
+  (`default_settings()` en `lib/swayshell/config.py`), no el `es` de `config.default.json`. La
+  validación (`validate_config()`) y `resolve()` aplican la misma regla (`language_or_system()` en
+  `lib/swayshell/i18n.py`): un `lang` que no sea `es` ni `en` (ausente o inválido, como `fr`) vale
+  el idioma del sistema, ya no siempre `es`, igual que en `configured_language()`. El modo
+  seguro usa el `lang` que fije un `config.json` que sea JSON válido o, si no, el idioma del
+  sistema, y `resolved.json` vigente sigue mandando en la shell mientras sea válido.
+  «Dañado» incluye un archivo que no es regular, que no es JSON ni UTF-8, que no es un objeto,
+  demasiado profundo, con una clave repetida o con un número fuera de rango (`1e999`): estos dos
+  últimos son JSON válido, pero se descartan enteros, también su `lang`. Un objeto legible con
+  otros campos incorrectos conserva su `lang`, pero `swayshellctl` se niega a modificarlo: las
+  opciones de idioma, tema y módulos de la ventana no se aplican y se arranca en modo seguro.
+  Con ventana, el instalador siembra las aplicaciones predeterminadas en el idioma elegido en
+  ella aunque `swayshellctl set lang` falle; sin ventana, en el configurado o del sistema.
+  `swayshellctl set lang X` escribe todos sus mensajes, errores incluidos, en `X`.
+  `docs/INSTALACION.md` lo describe, y hay pruebas con `config.json` dañado del instalador, la
+  siembra, `swayshellctl`, el modo seguro y las notificaciones.
 
 - **El botón único de Eleven y CrystalShell ya no pierde el Bluetooth ni el volumen (#398).** Con
   esos temas la disposición apaga los módulos sueltos `bluetooth` y `audio`, pero el botón de
