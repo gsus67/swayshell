@@ -17,7 +17,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   prueba de unión comprueba el texto del estado en el instante en que el servicio queda libre tras el
   fallo, antes de que el temporizador del formulario pudiera retirar el aviso.
 
-- **Las pruebas de red (unión a una red Wi-Fi, servicio de red e IPv4) ya no fallan según la carga de la máquina (#421).**
+- **Las pruebas de red (unión a una red Wi-Fi, servicio de red e IPv4) ya no fallan según la
+  carga de la máquina (#421).**
   `test_joining_a_new_network_by_keyboard_sends_the_password_only_on_stdin` juzgaba en el tick
   siguiente que el aviso «ocupado» del formulario había desaparecido, pero el formulario lo retira
   desde un `Timer` de intervalo 0 y solo cuando el servicio queda libre: con carga el tick de la sonda
@@ -31,18 +32,20 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   tarea del servicio, una fila nueva) con un tope total (el de la sonda del panel, medido con el
   reloj: 60 s), y sus procesos de Python se detienen por el último `nmcli` registrado o por un tope
   superior al de la sonda. La de 5 s (servicio sin `nmcli`) cuenta los ticks en que el servicio
-  sigue ocupado, no desde el arranque.
+  sigue ocupado, no desde el arranque, y informa tras más de 125 ticks (5 s como mínimo, el
+  margen de antes), muy por debajo de su plazo de 15 s.
   Mismo origen en otras tres pruebas de red (#421): la sonda del servicio de red y la de IPv4
   (`test_processes_receive_credentials_on_stdin_and_apply_only_edited_ipv4` acababa con «Network
   test timed out at step 9 active», e `test_ipv4_saved_updates_form_immediately_and_errors_recover`
   igual) tenían 5 s en total para unas treinta ejecuciones de `nmcli`, y el subproceso 10 s: ahora el
   plazo (10 s) se cuenta desde el último avance del servicio y el del subproceso (20 s) desde el
-  último `nmcli` registrado, con topes de 1500 ticks (60 s como mínimo) y 120 s. Y las sondas de unión pulsaban Intro con el
-  servicio libre pero con la lectura IPv4 del perfil guardado aún pendiente: el temporizador del
-  formulario IPv4 (250 ms) la lanzaba entre dos teclas, porque cada evento de teclado deja correr el
-  bucle de eventos, y el Intro solo recibía el aviso «ocupado» (`test_the_join_form_keeps_the_notices_that_name_a_temporary_profile`,
-  «Error: joining»). Las teclas se envían ahora cuando esa lectura ha terminado. En este último caso
-  no hay defecto del producto: el servicio avisa de que está ocupado, como debe.
+  último `nmcli` registrado, con topes de 1500 ticks (60 s como mínimo) y 120 s. Y las sondas de
+  unión pulsaban Intro con el servicio libre pero con la lectura IPv4 del perfil guardado aún
+  pendiente: el temporizador del formulario IPv4 (250 ms) la lanzaba entre dos teclas, porque cada
+  evento de teclado deja correr el bucle de eventos, y el Intro solo recibía el aviso «ocupado»
+  (`test_the_join_form_keeps_the_notices_that_name_a_temporary_profile`, «Error: joining»). Las
+  teclas se envían ahora cuando esa lectura ha terminado. En este último caso no hay defecto del
+  producto: el servicio avisa de que está ocupado, como debe.
 
 - **Con Eleven o CrystalShell y el Bluetooth suelto activado se llega a los dispositivos desde
   Ajustes rápidos (#404).** La tira de estado oculta el botón suelto de Bluetooth, pero el panel

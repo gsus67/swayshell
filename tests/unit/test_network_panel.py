@@ -1987,7 +1987,7 @@ ShellRoot {
                 // A service that stays busy is the problem to report, well before its own deadline
                 // (15 s) would hide it as a timeout. It is not a fixed time from the start: a loaded
                 // machine delays the first tick, not the count of ticks the service stays busy.
-                if (++busyTicks > 250) { console.error("Join probe timed out", service.task); Qt.exit(1); }
+                if (++busyTicks > 125) { console.error("Join probe timed out", service.task); Qt.exit(1); }
                 return;
             }
             if (!service.available && service.statusKey === "network.unavailable"
