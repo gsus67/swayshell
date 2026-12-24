@@ -3,7 +3,7 @@ import qs.core
 
 BarModule {
     id: widget
-    readonly property var monitor: services.brightness
+    readonly property var monitor: services?.brightness
     available: monitor !== null && monitor !== undefined && monitor.available
     icon: available ? Icons.brightnessIcon(monitor.percent) : ""
     tooltip: I18n.t("brightness.open", {percent: monitor?.percent ?? 0})
