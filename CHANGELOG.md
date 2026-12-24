@@ -9,6 +9,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Volver a ejecutar `bootstrap.sh` ya no pasa una instalación estable a `main` (#377).**
+  Sobre una copia Git, el bootstrap avanzaba siempre a `origin/main` e ignoraba
+  `updateChannel` (y el canal `stable` por defecto), de modo que una instalación en un
+  release publicado, o la adoptada por `install.sh` desde un clon de versión, acababa en
+  desarrollo. Ahora lee el canal con las mismas reglas que `swayshellctl update`: en `stable`
+  avanza solo hasta el `vX.Y.Z` publicado más alto (comparado como números; se ignoran
+  sufijos y ceros iniciales), deja intacta una copia que ya va por delante y se detiene si la
+  historia local se ha desviado o no hay releases; en `main` conserva el comportamiento
+  anterior, y un canal inválido se rechaza antes de tocar la copia. Nuevas pruebas, con
+  perfil aislado y Git real contra un origen local, cubren ambos canales, el orden
+  numérico, la copia por delante (superficial o completa), la desviación, la ausencia de
+  releases, `XDG_CONFIG_HOME`, el canal inválido y `--dry-run`.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del

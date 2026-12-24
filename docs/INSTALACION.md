@@ -63,7 +63,9 @@ arrancar el instalador. Usa `--dry-run` para mostrar el plan sin descargar ni
 modificar archivos, y `--yes` para aceptar la instalación de paquetes.
 Sin copia Git previa, se exige `--release ETIQUETA`; no se selecciona `main`
 por defecto. Si `swayshell-src` ya contiene `.git`, se conserva y se actualiza
-por avance rápido desde el origen oficial, con la copia limpia. Solo ese flujo
+por avance rápido desde el origen oficial según el canal de
+[actualizaciones](ACTUALIZACIONES.md) (`stable` por defecto: hasta el último
+release publicado; `main` solo si lo eliges), con la copia limpia. Solo ese flujo
 requiere Git y mantiene disponible la actualización desde el menú.
 La actualización de una copia Git existente no verifica el digest SHA-256 ni
 firmas de releases o commits: confía en la copia Git local y en el remoto

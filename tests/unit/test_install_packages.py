@@ -161,6 +161,9 @@ class InstallerPackagesTests(unittest.TestCase):
                   f'    *) printf "%s\\n" {shlex.quote(origin)} ;; esac ;;\n'
                   f'  status) printf "%s" {shlex.quote("?? local-file" if dirty else "")} ;;\n'
                   '  symbolic-ref) printf "refs/heads/main\\n" ;;\n'
+                  # The stable channel (the default) asks for the release tags, then for the commit it fetched.
+                  '  ls-remote) printf "%s\\trefs/tags/v1.2.3\\n" 1111111111111111111111111111111111111111 ;;\n'
+                  '  rev-parse) printf "1111111111111111111111111111111111111111\\n" ;;\n'
                   '  clone) dest=${!#}; mkdir -p -- "$dest/scripts"\n'
                   '    printf \'printf "installer <%%s>\\\\n" "$@" >> "$LOG"\\n\' > "$dest/scripts/install.sh" ;;\n'
                   'esac\n')
@@ -723,6 +726,176 @@ class InstallerPackagesTests(unittest.TestCase):
         result = self.bootstrap("--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ran", self.log.read_text())
+
+    # The channel (docs/ACTUALIZACIONES.md) decides where a rerun moves a Git checkout. These use real Git
+    # against a local upstream that the `git` stub puts in place of the official origin.
+    def real_git(self, *args):
+        env = {"PATH": "/usr/bin", "HOME": str(self.home), "GIT_CONFIG_GLOBAL": "/dev/null",
+               "GIT_CONFIG_NOSYSTEM": "1", "GIT_ALLOW_PROTOCOL": "file",
+               "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+        result = subprocess.run(  # noqa: S603 - fixed Git on fixture repositories
+            ["/usr/bin/git", *args], env=env, capture_output=True, text=True, check=False, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def real_upstream(self, *history, lightweight=("v0.0.1",)):
+        """Commits on main, in order: (name, tags). A commit's installer logs its name and arguments."""
+        self.env.pop("SWAYSHELL_RELEASE", None)
+        self.upstream = self.home / "upstream"
+        self.real_git("init", "-q", "-b", "main", str(self.upstream))
+        commits = []
+        for name, tags in history:
+            script = self.upstream / "scripts/install.sh"
+            script.parent.mkdir(exist_ok=True)
+            script.write_text(f'printf "{name} <%s>\\n" "$@" >> "$LOG"\n', encoding="utf-8")
+            self.real_git("-C", str(self.upstream), "add", "scripts/install.sh")
+            self.real_git("-C", str(self.upstream), "commit", "-q", "-m", name)
+            for tag in tags:
+                self.real_git("-C", str(self.upstream), "tag", *(() if tag in lightweight else ("-a", "-m", tag)), tag)
+            commits.append(self.real_git("-C", str(self.upstream), "rev-parse", "HEAD"))
+        # Only the official origin is replaced, and only for the transport; its URL stays in the checkout.
+        self.stub("git", 'out=()\nwhile (( $# )); do\n'
+                  '  if [[ $1 == -c && ( $2 == protocol.allow=never || $2 == protocol.https.allow=always ) ]]; then\n'
+                  '    shift 2; continue; fi\n'
+                  f'  if [[ $1 == {shlex.quote(ORIGIN)} ]]; then out+=({shlex.quote(str(self.upstream))}); '
+                  'else out+=("$1"); fi\n'
+                  '  shift\ndone\n'
+                  'GIT_ALLOW_PROTOCOL=file exec /usr/bin/git "${out[@]}"\n')
+        return commits
+
+    def real_checkout(self, tag=None, *, depth=True):
+        """A checkout as the installers leave it: a clone (at a release tag, adopted as main) or the quick install."""
+        arguments = ["clone", "-q", *(("--depth", "1") if depth else ()), *(("--branch", tag) if tag else ())]
+        self.real_git(*arguments, f"file://{self.upstream}", str(self.source))
+        if tag:
+            self.real_git("-C", str(self.source), "switch", "-q", "-c", "main")
+            self.real_git("-C", str(self.source), "config", "branch.main.remote", "origin")
+            self.real_git("-C", str(self.source), "config", "branch.main.merge", "refs/heads/main")
+        self.real_git("-C", str(self.source), "remote", "set-url", "origin", ORIGIN)
+
+    def head(self):
+        return self.real_git("-C", str(self.source), "rev-parse", "HEAD")
+
+    def set_channel(self, content):
+        config = self.home / ".config/swayshell/config.json"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(content, encoding="utf-8")
+
+    def test_rerun_keeps_a_stable_install_on_the_latest_release_instead_of_main(self):
+        commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ("v0.0.2",)), ("dev", ()))
+        for content in (None, '{"updateChannel": "stable"}'):
+            with self.subTest(config=content):
+                shutil.rmtree(self.source, ignore_errors=True)
+                self.log.unlink(missing_ok=True)
+                self.real_checkout("v0.0.1")
+                if content is not None:
+                    self.set_channel(content)
+                result = self.bootstrap("--yes")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.head(), commits[1])
+                self.assertNotEqual(self.head(), commits[2])
+                self.assertEqual(self.log.read_text(), "two <--yes>\n")
+                # Running it again changes nothing.
+                self.assertEqual(self.bootstrap("--yes").returncode, 0)
+                self.assertEqual(self.head(), commits[1])
+
+    def test_stable_picks_the_highest_release_by_number_and_ignores_other_tags(self):
+        commits = self.real_upstream(
+            ("c1", ("v0.0.1",)), ("c2", ("v0.0.9",)), ("c3", ("v0.0.10",)),
+            ("c4", ("v0.0.11-rc1", "v01.0.0", "latest")), ("dev", ()))
+        self.real_checkout("v0.0.1")
+        result = self.bootstrap("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.head(), commits[2])
+        self.assertEqual(self.log.read_text(), "c3 <--yes>\n")
+
+    def test_main_channel_still_follows_main(self):
+        commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ("v0.0.2",)), ("dev", ()))
+        self.real_checkout("v0.0.1")
+        self.set_channel('{"updateChannel": "main"}')
+        result = self.bootstrap("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.head(), commits[2])
+        self.assertEqual(self.log.read_text(), "dev <--yes>\n")
+
+    def test_xdg_config_home_selects_the_channel(self):
+        commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ("v0.0.2",)), ("dev", ()))
+        self.real_checkout("v0.0.1")
+        config = self.home / "xdg/swayshell/config.json"
+        config.parent.mkdir(parents=True)
+        config.write_text('{"updateChannel": "main"}', encoding="utf-8")
+        self.set_channel('{"updateChannel": "stable"}')
+        self.env["XDG_CONFIG_HOME"] = str(self.home / "xdg")
+        self.assertEqual(self.bootstrap("--yes").returncode, 0)
+        self.assertEqual(self.head(), commits[2])
+
+    def test_stable_never_leaves_a_checkout_that_is_ahead_of_the_release(self):
+        # The quick install clones main, which is ahead of the last release: shallow hides why.
+        for depth in (True, False):
+            with self.subTest(depth=depth):
+                shutil.rmtree(self.source, ignore_errors=True)
+                shutil.rmtree(self.home / "upstream", ignore_errors=True)
+                self.log.unlink(missing_ok=True)
+                commits = self.real_upstream(("one", ("v0.0.1",)), ("dev", ()))
+                self.real_checkout(depth=depth)
+                result = self.bootstrap("--yes")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.head(), commits[1])
+                self.assertIn("por delante del último release estable", result.stderr)
+                self.assertEqual(self.log.read_text(), "dev <--yes>\n")
+
+    def test_stable_refuses_a_complete_checkout_that_diverged_from_the_release(self):
+        commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ("v0.0.2",)))
+        self.real_checkout("v0.0.1", depth=False)
+        (self.source / "local").write_text("local commit\n", encoding="utf-8")
+        self.real_git("-C", str(self.source), "add", "local")
+        self.real_git("-C", str(self.source), "commit", "-q", "-m", "local")
+        local = self.head()
+        for language, message in (("es", "avance rápido al último release"), ("en", "fast-forwarded to the latest release")):
+            self.env["LANG"] = language
+            result = self.bootstrap("--yes")
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(message, result.stderr)
+            self.assertEqual(self.head(), local)
+            self.assertNotEqual(local, commits[1])
+            self.assertFalse(self.log.exists())
+
+    def test_stable_without_published_releases_never_falls_back_to_main(self):
+        commits = self.real_upstream(("one", ()), ("dev", ()))
+        self.real_checkout(depth=False)
+        self.real_git("-C", str(self.source), "reset", "-q", "--hard", commits[0])
+        for language, message in (("es", "No hay tags estables"), ("en", "No stable vX.Y.Z tags")):
+            self.env["LANG"] = language
+            result = self.bootstrap("--yes")
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(message, result.stderr)
+            self.assertEqual(self.head(), commits[0])
+            self.assertFalse(self.log.exists())
+
+    def test_an_invalid_channel_stops_before_touching_the_checkout(self):
+        commits = self.real_upstream(("one", ("v0.0.1",)), ("dev", ()))
+        self.real_checkout("v0.0.1")
+        for content in ('{"updateChannel": "beta"}', '{"updateChannel": null}', "not json", "[]"):
+            for language, message in (("es", "canal válido"), ("en", "valid channel")):
+                with self.subTest(config=content, language=language):
+                    self.set_channel(content)
+                    self.env["LANG"] = language
+                    result = self.bootstrap("--yes")
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(message, result.stderr)
+                    self.assertEqual(self.head(), commits[0])
+                    self.assertFalse(self.log.exists())
+
+    def test_dry_run_changes_nothing_for_either_channel(self):
+        commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ("v0.0.2",)), ("dev", ()))
+        self.real_checkout("v0.0.1")
+        for content in ('{"updateChannel": "stable"}', '{"updateChannel": "main"}'):
+            self.set_channel(content)
+            result = self.bootstrap("--dry-run")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.head(), commits[0])
+            self.assertFalse(self.log.exists())
 
     def test_optionals_are_declined_without_tty_and_installation_continues(self):
         for name in ("quickshell", "sway", "foot", "git", "brave-browser"):

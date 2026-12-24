@@ -174,8 +174,81 @@ download() {
         --tlsv1.2 --output "$2" "$1"
 }
 
+# Same rules as `swayshellctl update`: only stable or main, and stable when nothing is set.
+update_channel() {
+    type -P python3 >/dev/null || fail 'Falta python3. Instálalo antes de continuar.' \
+        'python3 is missing. Install it before continuing.'
+    python3 -I - "${XDG_CONFIG_HOME:-}" "$HOME" <<'CHANNEL' ||
+import json
+from pathlib import Path
+import sys
+
+base = Path(sys.argv[1])
+if not base.is_absolute():
+    base = Path(sys.argv[2]) / ".config"
+path = base / "swayshell/config.json"
+try:
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    channel = data.get("updateChannel", "stable")
+except (OSError, ValueError, AttributeError):
+    raise SystemExit(1)
+if channel not in ("stable", "main"):
+    raise SystemExit(1)
+print(channel)
+CHANNEL
+        fail 'La configuración de swayshell no tiene un canal válido: usa stable o main.' \
+            'The swayshell configuration does not have a valid channel: use stable or main.'
+}
+
+# Both are X.Y.Z without leading zeros: compare by length, then as text.
+version_greater() {
+    local -a left right
+    local index
+    IFS=. read -r -a left <<< "$1"
+    IFS=. read -r -a right <<< "$2"
+    for index in 0 1 2; do
+        if (( ${#left[index]} != ${#right[index]} )); then
+            (( ${#left[index]} > ${#right[index]} ))
+            return
+        fi
+        if [[ ${left[index]} != "${right[index]}" ]]; then
+            [[ ${left[index]} > ${right[index]} ]]
+            return
+        fi
+    done
+    return 1
+}
+
+# Stable: the highest published vX.Y.Z, like `swayshellctl update`; never past it, never to main.
+update_stable() {
+    local tags ref tag release='' target
+    tags=$(source_git ls-remote --tags --refs "$origin" 'refs/tags/v*') ||
+        fail 'No se pudieron consultar los releases publicados.' 'Could not query the published releases.'
+    while IFS=$'\t' read -r _ ref; do
+        tag=${ref#refs/tags/}
+        [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || continue
+        if [[ -z $release ]] || version_greater "${tag#v}" "${release#v}"; then release=$tag; fi
+    done <<< "$tags"
+    [[ -n $release ]] || fail 'No hay tags estables vX.Y.Z publicados. No se ha actualizado.' \
+        'No stable vX.Y.Z tags are published. Nothing was updated.'
+    source_git fetch --no-tags --no-recurse-submodules "$origin" "refs/tags/$release"
+    target=$(source_git rev-parse --verify --quiet 'FETCH_HEAD^{commit}') ||
+        fail "El tag $release no es un commit." "The $release tag is not a commit."
+    if source_git merge-base --is-ancestor HEAD "$target"; then
+        source_git merge --ff-only --no-overwrite-ignore "$target"
+    elif source_git merge-base --is-ancestor "$target" HEAD ||
+        [[ $(source_git rev-parse --is-shallow-repository) == true ]]; then
+        # A shallow copy hides the history that would show it; only a main copy is ever ahead.
+        say $'Ya estás por delante del último release estable; la copia no cambia. Para seguir el desarrollo, usa updateChannel main.\n' \
+            $'You are already ahead of the latest stable release; the checkout is unchanged. To follow development, use updateChannel main.\n' >&2
+    else
+        fail 'La rama local no se puede actualizar por avance rápido al último release.' \
+            'The local branch cannot be fast-forwarded to the latest release.'
+    fi
+}
+
 main() {
-    local yes=false dry_run=false source git_bin argument updating=false
+    local yes=false dry_run=false source git_bin argument updating=false channel
     local release=${SWAYSHELL_RELEASE:-} base archive digest extra name actual
     local allow_unsigned=false require_signature=false
     # release_only names what was asked for that only the release flow honors.
@@ -216,8 +289,8 @@ main() {
     if $updating; then
         # Updating a checkout cannot go to a release or verify it: refuse rather than ignore the request.
         (( ! ${#release_only[@]} )) || fail \
-            "$source ya contiene una copia Git, que el bootstrap solo actualiza por avance rápido de main, sin verificar releases ni firmas. No se admite aquí: ${release_only[*]}. Vuelve a ejecutarlo sin ello para actualizar la copia; para instalar un release, mueve antes la copia a otra ruta." \
-            "$source already contains a Git checkout, which the bootstrap only updates by fast-forwarding main, without verifying releases or signatures. Not supported here: ${release_only[*]}. Run it again without that to update the checkout; to install a release, move the checkout elsewhere first."
+            "$source ya contiene una copia Git, que el bootstrap solo actualiza por avance rápido según el canal, sin verificar releases ni firmas. No se admite aquí: ${release_only[*]}. Vuelve a ejecutarlo sin ello para actualizar la copia; para instalar un release, mueve antes la copia a otra ruta." \
+            "$source already contains a Git checkout, which the bootstrap only updates by fast-forwarding along the channel, without verifying releases or signatures. Not supported here: ${release_only[*]}. Run it again without that to update the checkout; to install a release, move the checkout elsewhere first."
         if ! git_bin=$(type -P git); then install_git; fi
         if [[ -n $git_bin ]]; then
             [[ $git_bin == /* ]] || git_bin=$PWD/$git_bin
@@ -227,11 +300,17 @@ main() {
             say $'Se actualizaría la copia Git existente.\n' $'The existing Git checkout would be updated.\n'
             return
         fi
-        source_git fetch --no-tags --no-recurse-submodules "$origin" refs/heads/main
-        source_git merge-base --is-ancestor HEAD FETCH_HEAD ||
-            fail 'La rama local no se puede actualizar por avance rápido al origin.' \
-                'The local branch cannot be fast-forwarded to origin.'
-        source_git merge --ff-only --no-overwrite-ignore FETCH_HEAD
+        # Read it before fetching: a bad setting must not fall through to main.
+        channel=$(update_channel)
+        if [[ $channel == stable ]]; then
+            update_stable
+        else
+            source_git fetch --no-tags --no-recurse-submodules "$origin" refs/heads/main
+            source_git merge-base --is-ancestor HEAD FETCH_HEAD ||
+                fail 'La rama local no se puede actualizar por avance rápido al origin.' \
+                    'The local branch cannot be fast-forwarded to origin.'
+            source_git merge --ff-only --no-overwrite-ignore FETCH_HEAD
+        fi
         run_installer
         return
     fi

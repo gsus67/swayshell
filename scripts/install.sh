@@ -1284,7 +1284,8 @@ fi
 # The quick install (`git clone --depth 1`) already lands on main tracking origin and
 # needs nothing here. A clone made earlier at a release tag (`--branch vX.Y.Z`) is
 # detached, which neither the menu update nor scripts/bootstrap.sh accept: in the
-# official source copy, give it a local main that tracks origin. Files are untouched.
+# official source copy, give it a local main that tracks origin. Files are untouched: the
+# branch stays on the release commit, and scripts/bootstrap.sh moves it by updateChannel.
 release_git() {
     env -i PATH="$PATH" HOME="$HOME" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
         GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 "$git_bin" -c core.hooksPath=/dev/null -C "$root" "$@"
