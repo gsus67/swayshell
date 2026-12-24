@@ -598,17 +598,73 @@ class StatusTests(unittest.TestCase):
         self.status()
         self.client.get_zone_settings.assert_not_called()
 
-    def test_a_pending_authorization_while_the_other_zones_are_read_is_not_a_failure(self):
+    def read_with_error_on_the_first_zone_that_is_not_active(self, kind):
+        # Three zones that are not active ("a", "b", "c"), the first one cannot be read: what happens to the
+        # other two shows whether the read goes on, stops or fails.
+        self.client.get_zones.return_value = ["home", "public", "a", "b", "c"]
+
         def settings(zone):
-            if zone == "unused":
-                raise dbus.FirewalldDBusError("timeout")
+            if zone == "a":
+                raise dbus.FirewalldDBusError(kind)
             return self.settings
         self.client.get_zone_settings.side_effect = settings
+        self.client.get_zone_settings.reset_mock()
+        self.runner.reset_mock()
+        return self.status(privileged=True)
+
+    def read_zones(self):
+        return [call.args[0] for call in self.client.get_zone_settings.call_args_list]
+
+    def test_a_zone_that_is_not_active_and_cannot_be_read_does_not_stop_the_read(self):
+        for kind in ("failed", "invalid_zone"):
+            with self.subTest(kind=kind):
+                result = self.read_with_error_on_the_first_zone_that_is_not_active(kind)
+                self.assertEqual(self.read_zones(), ["public", "home", "a", "b", "c"])
+                self.assertTrue(result["rulesLoaded"])
+                self.assertEqual({rule["zone"] for rule in result["rules"]}, {"public", "home"})
+                self.assertEqual(result["zoneTargets"], {"public": "default", "home": "default",
+                                                         "b": "default", "c": "default"})
+                self.runner.assert_called_once_with(PERMANENT_READ, timeout=fw.READ_PRIVILEGED_TIMEOUT_SECONDS)
+
+    def test_a_cancelled_or_denied_authorization_while_the_targets_are_read_keeps_the_rules_read(self):
+        # The authorization of the read of the rules was granted: asking the next zone would open another
+        # dialog, and the user already refused one. The zones left stay unknown, with no firewall-cmd.
+        for kind in ("cancelled", "denied"):
+            with self.subTest(kind=kind):
+                result = self.read_with_error_on_the_first_zone_that_is_not_active(kind)
+                self.assertEqual(self.read_zones(), ["public", "home", "a"])
+                self.assertTrue(result["active"])
+                self.assertTrue(result["rulesLoaded"])
+                self.assertFalse(result.get("needsAuth"))
+                self.assertEqual({rule["zone"] for rule in result["rules"]}, {"public", "home"})
+                self.assertEqual(result["zoneTargets"], {"public": "default", "home": "default"})
+                self.runner.assert_called_once_with(PERMANENT_READ, timeout=fw.READ_PRIVILEGED_TIMEOUT_SECONDS)
+
+    def test_a_pending_authorization_while_the_targets_are_read_keeps_the_rules_read(self):
+        # #294: the timeout of a zone that carries no rule does not throw away the rules already read, and
+        # it neither asks for the other zones nor opens a second dialog through firewall-cmd.
         self.runner.side_effect = AssertionError("No second dialog through firewall-cmd")
-        result = self.status(privileged=True)
-        self.assertTrue(result["needsAuth"])
-        self.assertFalse(result["rulesLoaded"])
-        self.assertEqual(result["messageKey"], "firewall.timeout")
+        result = self.read_with_error_on_the_first_zone_that_is_not_active("timeout")
+        self.assertEqual(self.read_zones(), ["public", "home", "a"])
+        self.assertTrue(result["rulesLoaded"])
+        self.assertFalse(result.get("needsAuth"))
+        self.assertEqual({rule["zone"] for rule in result["rules"]}, {"public", "home"})
+        self.assertEqual(result["zoneTargets"], {"public": "default", "home": "default"})
+        self.runner.assert_not_called()
+
+    def test_a_firewalld_that_stops_while_the_targets_are_read_is_not_shown_as_active(self):
+        result = self.read_with_error_on_the_first_zone_that_is_not_active("inactive")
+        self.assertEqual(self.read_zones(), ["public", "home", "a"])
+        self.assertFalse(result["active"])
+        self.assertTrue(result["rulesLoaded"])
+        self.assertEqual(result["rules"], [])
+
+    def test_a_firewalld_that_stops_answering_while_the_targets_are_read_falls_back(self):
+        self.runner.side_effect = lambda argv, **_: fw.CommandResult(252, "not running")
+        result = self.read_with_error_on_the_first_zone_that_is_not_active("unavailable")
+        self.assertEqual(self.read_zones(), ["public", "home", "a"])
+        self.assertFalse(result["active"])
+        self.assertEqual(result["rules"], [])
 
     def test_a_zone_that_is_not_active_and_cannot_be_read_stays_unknown_without_a_second_dialog(self):
         for kind in ("failed", "invalid_zone"):

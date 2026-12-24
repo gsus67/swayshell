@@ -20,7 +20,7 @@ proyecto (`AGENTS.md`) y los requisitos del issue #150:
 | **Nunca desactivar SELinux** | El modo (`Enforcing`, `Permissive`, `Disabled`) es de **solo lectura**. La interfaz nunca ofrece desactivar SELinux, nunca edita `/etc/selinux/config` para bajar protección ni ofrece pasar a `Permissive`. Si el equipo ya se encuentra en `Permissive`, la única acción disponible sobre el modo es **Volver a Enforcing** (`pkexec /usr/sbin/setenforce 1`, gramática y comprobaciones en 2.4.1), previa confirmación y Polkit. |
 | **Nunca desactivar el cortafuegos (`firewalld` ni `ufw`)** | La interfaz **no ofrece desactivar ni detener** ninguno de los dos motores: ni interruptor, ni botón, ni atajo, ni entrada de menú. Si el motor está activo se muestra como estado protegido de solo lectura; solo si está detenido se ofrece el botón seguro **Activar cortafuegos**. Las acciones de apagado que existían ya están **retiradas del código**: `argv_set_enabled` (`lib/swayshell/firewall.py:415-423`) y `set_enabled` (`lib/swayshell/firewalld_dbus.py:331-336`) solo admiten `True`, y la vista solo ofrece la activación (`shell/core/FirewallView.qml:1241-1248`). No deben volver a introducirse (véase 2.5 y 5.1). |
 | **Nunca desactivar Polkit ni ejecutar como `root`** | Toda escritura se solicita mediante Polkit (`pkexec` dentro de `systemd-run --user` o D-Bus con autorización interactiva), conservando `NoNewPrivileges=yes` en `systemd/swayshell.service`. Los helpers rechazan ejecutarse con `UID 0`. **La interfaz (ventana, tema, lecturas y vistas previas) corre siempre como el usuario de la sesión, sin privilegios.** Abrir la ventana y las lecturas normales no piden contraseña. Una consulta que necesite privilegios (la acción **Autorizar consulta**) y toda escritura (orden con `pkexec` o llamada D-Bus de `firewalld` con autorización interactiva) solicitan Polkit solo para esa orden o llamada, por separado y tras confirmar; es Polkit quien eleva únicamente esa orden o llamada y la interfaz nunca se eleva. |
-| **Solo herramientas oficiales de Fedora** | Únicamente binarios en rutas absolutas de los paquetes oficiales de Fedora: `sestatus`, `getenforce`, `getsebool`, `setsebool`, `semanage`, `restorecon`, `matchpathcon`, `setenforce`, `sealert` (`setroubleshoot-server`), `firewall-cmd`, `ufw`, `pkexec`, `systemd-run`, `env` (paquete `coreutils`, ruta fija `/usr/bin/env`; se antepone a `pkexec` para fijar el idioma de `ufw` cuando falta `systemd-run`: `lib/swayshell/firewall.py:42,565`), `ss`, `journalctl` y `foot` (`ss` y `journalctl` se ejecutan desde las rutas absolutas fijas `/usr/bin/ss`, `/usr/sbin/ss` y `/usr/bin/journalctl`, sin buscarlos nunca en `PATH`: `lib/swayshell/firewall.py:47-48,1408-1423`), más `gdbus` (paquete `glib2`, solo como transporte alternativo de las llamadas D-Bus de `firewalld` cuando `Gio` no está disponible: `lib/swayshell/firewalld_dbus.py:18,290-311`), más `systemctl`, que **se ejecuta para lectura** (`is-active`, `lib/swayshell/firewall.py:1495-1500,1891,2122`, e `is-enabled`, `lib/swayshell/firewall.py:1509-1542`) y, como única escritura, `systemctl --user stop` de la unidad transitoria propia que agotó su plazo o cuya orden se cortó (`lib/swayshell/privileged_unit.py:36-45`, ejecutado en `lib/swayshell/firewall.py:590-606`), más `sudo` y `sudoedit` (paquete `sudo`), que **solo aparecen como texto** en el aviso de arranque (`sudo systemctl enable|unmask`, `sudoedit /etc/ufw/ufw.conf`) y nunca se ejecutan; las órdenes `enable` y `unmask` del aviso se muestran como texto para el usuario. Toda herramienta que la interfaz ejecute o muestre como comando exacto debe estar en esta lista y en `APPROVED_PROGRAM_PATHS`. Sin repositorios externos ni descargas. |
+| **Solo herramientas oficiales de Fedora** | Únicamente binarios en rutas absolutas de los paquetes oficiales de Fedora: `sestatus`, `getenforce`, `getsebool`, `setsebool`, `semanage`, `restorecon`, `matchpathcon`, `setenforce`, `sealert` (`setroubleshoot-server`), `firewall-cmd`, `ufw`, `pkexec`, `systemd-run`, `env` (paquete `coreutils`, ruta fija `/usr/bin/env`; se antepone a `pkexec` para fijar el idioma de `ufw` cuando falta `systemd-run`: `lib/swayshell/firewall.py:42,565`), `ss`, `journalctl` y `foot` (`ss` y `journalctl` se ejecutan desde las rutas absolutas fijas `/usr/bin/ss`, `/usr/sbin/ss` y `/usr/bin/journalctl`, sin buscarlos nunca en `PATH`: `lib/swayshell/firewall.py:47-48,1408-1423`), más `gdbus` (paquete `glib2`, solo como transporte alternativo de las llamadas D-Bus de `firewalld` cuando `Gio` no está disponible: `lib/swayshell/firewalld_dbus.py:18,290-311`), más `systemctl`, que **se ejecuta para lectura** (`is-active`, `lib/swayshell/firewall.py:1495-1500,1903,2136`, e `is-enabled`, `lib/swayshell/firewall.py:1509-1542`) y, como única escritura, `systemctl --user stop` de la unidad transitoria propia que agotó su plazo o cuya orden se cortó (`lib/swayshell/privileged_unit.py:36-45`, ejecutado en `lib/swayshell/firewall.py:590-606`), más `sudo` y `sudoedit` (paquete `sudo`), que **solo aparecen como texto** en el aviso de arranque (`sudo systemctl enable|unmask`, `sudoedit /etc/ufw/ufw.conf`) y nunca se ejecutan; las órdenes `enable` y `unmask` del aviso se muestran como texto para el usuario. Toda herramienta que la interfaz ejecute o muestre como comando exacto debe estar en esta lista y en `APPROVED_PROGRAM_PATHS`. Sin repositorios externos ni descargas. |
 | **Sin sondeos al arrancar** | No se ejecuta ningún comando, lector ni consulta D-Bus de SELinux o cortafuegos al iniciar sesión o arrancar swayshell. Toda lectura se dispara bajo demanda al abrir la ventana, cambiar de sección o pulsar **Actualizar**. |
 | **Sin telemetría ni conexiones externas** | Todo el flujo es estrictamente local. Ningún dato de alertas, políticas o reglas sale del equipo. |
 | **Solo Fedora y Sway** | Sin texto, rutas ni dependencias de otras distribuciones ni de otros escritorios. |
@@ -845,7 +845,7 @@ ni `WRITE_METHODS` (`lib/swayshell/firewalld_dbus.py:24-47`) incluyen métodos d
 parada. La vista solo arma la confirmación `activate`
 (`shell/core/FirewallView.qml:1241-1248`) y el servicio solo envía
 `set-enabled on` (`shell/core/FirewallService.qml:203-207`), el único valor que
-acepta el backend (`lib/swayshell/firewall.py:2338,2406,2465`). Las pruebas
+acepta el backend (`lib/swayshell/firewall.py:2352,2420,2479`). Las pruebas
 de `tests/unit/test_firewall.py` y `tests/unit/test_firewalld_dbus.py` comprueban
 que la API de apagado lanza `FirewallError` y que no reaparecen las cadenas ni
 los métodos retirados.
@@ -952,7 +952,7 @@ la ventana anterior, `FirewallWindow.qml`):
    | Activar cortafuegos | `ufw` | `pkexec /usr/sbin/ufw --force enable` (`firewall.py:415-423`) |
 
    Cuando la acción no indica zona (`zone == ""`), el backend resuelve la zona
-   leyendo `getDefaultZone` antes de escribir (`firewall.py:2154-2158`); la vista
+   leyendo `getDefaultZone` antes de escribir (`firewall.py:2168-2172`); la vista
    previa muestra esa zona ya resuelta, no un valor vacío. La ventana real envía
    siempre la zona (la de la regla o la predeterminada que leyó), así que esa
    resolución solo se usa al invocar el ayudante sin zona.
@@ -982,9 +982,16 @@ la ventana anterior, `FirewallWindow.qml`):
    `--list-all-zones` o clave `target` de `getZoneSettings2`); el de una zona que
    no listó se lee de su archivo. En la lectura autorizada por D-Bus se pide, con
    la autorización ya concedida, el destino de todas las zonas (las que no están
-   activas ni se pidieron solo aportan su destino, no sus reglas; si `firewalld`
-   no da el de una de ellas, esa zona queda desconocida sin romper la lectura ni
-   volver a pedir la contraseña por `firewall-cmd`). En Fedora
+   activas ni se pidieron solo aportan su destino, no sus reglas). Si `firewalld`
+   no da el de una de ellas (`failed` o `invalid_zone`), esa zona queda desconocida
+   y la lectura sigue con la siguiente. Si se cancela o se deniega la autorización,
+   o se agota el plazo, en ese bucle se conservan las reglas ya leídas, se deja el
+   resto de zonas como desconocidas y no se abre otro diálogo ni se usa
+   `firewall-cmd`; si fue el plazo, tampoco se pide la lectura permanente
+   (`permanentLoaded` queda en `false`); si `firewalld` se detiene (`inactive`) o deja de responder
+   (`unavailable`), la lectura falla entera (`lib/swayshell/firewall.py:1846-1863`).
+   Un plazo agotado en la lectura de las reglas sí descarta lo leído y muestra de
+   nuevo la petición de autorización. En Fedora
    `/etc/firewalld` es `0750 root`: sin privilegios no se puede leer, y entonces
    el destino queda desconocido (nunca pasa a ser el del paquete, que el
    administrador pudo cambiar) y la pregunta de confirmación lo avisa, sin casilla
