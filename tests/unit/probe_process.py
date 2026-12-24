@@ -3,6 +3,7 @@
 import contextlib
 import fcntl
 import os
+import re
 import select
 import signal
 import subprocess
@@ -205,6 +206,48 @@ def probe_clock(limit, timeout):
     if limit >= timeout:
         raise ValueError("the limit of a probe must be reached before the timeout of its test")
     return {"PROBE_LAUNCHED_AT": str(int(time.time() * 1000)), "PROBE_LIMIT_MS": str(int(limit * 1000))}
+
+
+# The clock of every QML probe, written once (#441). It goes inside the Timer that drives the probe, where the
+# line `// PROBE_CLOCK` stands; `with_probe_clock` fills in the name of the probe. The probe asks `clockMissing()`
+# at the start of each tick and returns when it is true (`with_probe_clock` only checks that the call exists, not
+# where it stands); the past-the-limit check stays with the probe, since each one reports its own state in it.
+PROBE_CLOCK_QML = """\
+// In time from the launch of qs, not in ticks (#436); the test hands over both (probe_clock).
+readonly property double launchedAt: Number(Quickshell.env("PROBE_LAUNCHED_AT"))
+readonly property double limit: Number(Quickshell.env("PROBE_LIMIT_MS"))
+// Without its clock the probe would have no limit of its own: fail at once, the same way in every probe.
+function clockMissing() {
+    if (isFinite(launchedAt) && limit > 0)
+        return false;
+    running = false;
+    console.error("@NAME@_NOCLOCK", "PROBE_LAUNCHED_AT and PROBE_LIMIT_MS are required");
+    Qt.exit(1);
+    return true;
+}"""
+# The indentation of the line `// PROBE_CLOCK` (group 1) is given to every line of the fragment.
+_CLOCK_MARK = re.compile(r"^([ \t]*)// PROBE_CLOCK[ \t]*$", re.MULTILINE)
+# The real call, `if (clockMissing()) return`, not the name in a comment: comments go first.
+_COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
+_CLOCK_CALL = re.compile(r"\bif\s*\(\s*clockMissing\(\)\s*\)\s*return\b")
+_CLOCK_NAME = re.compile(r"[A-Z][A-Z0-9]*")
+
+
+def with_probe_clock(source, name):
+    """The QML `source` of a probe with its clock (PROBE_CLOCK_QML) in place of the line `// PROBE_CLOCK`.
+
+    `name` (capitals) opens the failure the probe reports when the test did not hand over its clock:
+    <NAME>_NOCLOCK. The line must appear exactly once, and the probe must call `clockMissing()`: a probe with
+    the clock but without the call (a mention in a comment does not count) would go on with `launchedAt` NaN,
+    where no time is ever past the limit. The fragment takes the indentation of the line it replaces."""
+    if not _CLOCK_NAME.fullmatch(name):
+        raise ValueError("the name of a probe is in capitals")
+    if len(_CLOCK_MARK.findall(source)) != 1:
+        raise ValueError("a probe must have exactly one line `// PROBE_CLOCK`")
+    if not _CLOCK_CALL.search(_COMMENT.sub("", source)):
+        raise ValueError("a probe must call clockMissing()")
+    fragment = PROBE_CLOCK_QML.replace("@NAME@", name).split("\n")
+    return _CLOCK_MARK.sub(lambda mark: "\n".join(mark[1] + line for line in fragment), source)
 
 
 def run_in_group(args, timeout, progress=None, ceiling=None, **options):
