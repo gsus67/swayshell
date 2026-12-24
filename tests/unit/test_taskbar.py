@@ -671,9 +671,12 @@ ShellRoot {
     }
     // The transition starts on the first animation tick after the change, which
     // a loaded machine can delay well past any fixed wait. So each phase polls
-    // until the zoom has reached its target. After five seconds it reads the
-    // state anyway, so a zoom that never settles fails the assertions instead.
-    property int waited: 0
+    // until the zoom has reached its target. After 1500 ms of wall-clock time
+    // (Date.now(), not timer ticks, which a loaded machine also delays) it
+    // reads the state anyway, so a zoom that never settles fails the assertions
+    // before the 15 s timeout of probe() instead of hanging the run.
+    property double phaseStart: 0
+    // Same target as the zoom binding in shell/modules/tasks/Dock.qml:37.
     function settled() {
         return dock.zoom === (dock.magnify && dock.pointing ? 1 : 0);
     }
@@ -693,14 +696,13 @@ ShellRoot {
                 // Centre of the third slot.
                 dock.pointerAt = 2.5 * dock.slotSize;
                 dock.pointing = true;
-                root.waited = 0;
+                root.phaseStart = Date.now();
                 root.phase = 1;
                 return;
             }
-            root.waited += interval;
-            if (!root.settled() && root.waited < 5000)
+            if (!root.settled() && Date.now() - root.phaseStart < 1500)
                 return;
-            root.waited = 0;
+            root.phaseStart = Date.now();
             if (root.phase === 1) {
                 root.report[name] = {over: root.state()};
                 dock.pointing = false;
