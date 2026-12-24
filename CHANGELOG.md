@@ -11,9 +11,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 - **`forbidden-words` revisa archivos con bytes NUL y sus excepciones son literales (#437, #438).**
   El control de `security.yml` usaba `grep -I`, que se salta los archivos con bytes NUL: ahora los
-  lee como texto (cada NUL cuenta como un carácter del token) y solo exime las imágenes con la
-  firma de su formato (`png`, `jpg`, `jpeg`, `gif`, `webp`, `ico`), cuyos metadatos nombran a la
-  herramienta que las generó. Las excepciones de `test_startmenu_packages.py`,
+  lee como texto (cada NUL cuenta como un carácter del token). La búsqueda del nombre del otro
+  sistema alcanza a todos los archivos, imágenes incluidas; las imágenes con la firma de su
+  formato (`png`, `jpg`, `jpeg`, `gif`, `webp` con `RIFF` y `WEBP`, `ico`), cuyos metadatos pueden
+  nombrar a la herramienta que las generó, solo quedan fuera de la lista de excepciones. Un
+  archivo ilegible hace fallar el paso. Las excepciones de `test_startmenu_packages.py`,
   `test_docs_match_code.py`, `test_shell_ui.py`, `test_speed_test.py`, `Panel.qml` y la línea de
   i18n pasan de alternativas combinables a un literal por cada coincidencia real (por ejemplo, la
   coma final obligatoria en i18n), y `tests/unit/test_forbidden_words_job.py` cubre cada caso.

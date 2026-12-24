@@ -1,4 +1,5 @@
 """El control forbidden-words exceptúa archivos por coincidencia, no archivos enteros."""
+import os
 import shutil
 import subprocess
 import sys
@@ -220,20 +221,36 @@ class ForbiddenWordsJobTest(unittest.TestCase):
         result = run_check({"docs/NOTAS.md": b"uno\0dos\n", "datos.bin": bytes(range(256))})
         self.assertEqual(0, result.returncode, result.stderr)
 
-    def test_images_with_the_words_in_their_bytes_pass(self):
-        words = f"{WORD_A} {WORD_B} {OTHER_SYSTEM} {WORD_A.capitalize()}".encode()
-        headers = {
-            "shell/icons/web/a.png": b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
-            "assets/wallpapers/b.jpeg": b"\xff\xd8\xff\xe1\0\x10Exif\0\0",
-            "assets/wallpapers/c.JPG": b"\xff\xd8\xff\xe0\0\x10JFIF\0",
-            "assets/d.gif": b"GIF89a\0\0",
-            "assets/e.webp": b"RIFF\0\0\0\0WEBP",
-            "assets/f.ico": b"\0\0\x01\0\x01\0",
-        }
-        for name, header in headers.items():
+    IMAGE_HEADERS = {
+        "shell/icons/web/a.png": b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
+        "assets/wallpapers/b.jpeg": b"\xff\xd8\xff\xe1\0\x10Exif\0\0",
+        "assets/wallpapers/c.JPG": b"\xff\xd8\xff\xe0\0\x10JFIF\0",
+        "assets/d.gif": b"GIF89a\0\0",
+        "assets/e.webp": b"RIFF\x10\0\0\0WEBPVP8 ",
+        "assets/f.ico": b"\0\0\x01\0\x01\0",
+    }
+
+    def test_images_with_watched_words_in_their_bytes_pass_the_exception_check(self):
+        # Los metadatos de un JPEG pueden nombrar a la herramienta: la imagen solo queda fuera de
+        # la lista de excepciones, no de la busqueda del nombre del otro sistema.
+        words = f"{WORD_A} {WORD_B} {WORD_A.capitalize()}".encode()
+        for name, header in self.IMAGE_HEADERS.items():
             with self.subTest(name=name):
                 result = run_check({name: header + b"\0\0" + words + b"\0\n"})
                 self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_other_system_name_in_a_valid_image_fails(self):
+        for name, header in self.IMAGE_HEADERS.items():
+            for word in (OTHER_SYSTEM, OTHER_SYSTEM.upper()):
+                with self.subTest(name=name, word=word):
+                    result = run_check({name: header + b"\0\0" + word.encode() + b"\0\n"})
+                    self.assertEqual(1, result.returncode, result.stderr)
+                    self.assertIn(f"./{name}:", result.stderr)
+
+    def test_png_with_signature_and_the_other_system_name_as_text_fails(self):
+        result = run_check({"assets/a.png": b"\x89PNG\r\n\x1a\n" + OTHER_SYSTEM.encode() + b"\n"})
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn("./assets/a.png:", result.stderr)
 
     def test_image_exemption_needs_the_format_signature(self):
         words = f"{WORD_A}\n".encode()
@@ -243,6 +260,8 @@ class ForbiddenWordsJobTest(unittest.TestCase):
                 ("assets/c.jpg", b"\x89PNG\r\n\x1a\n\0" + words),
                 ("assets/d.png", b""),                                  # vacio
                 ("assets/e.png", b"\x89P"),                             # truncado
+                ("assets/h.webp", b"RIFF\x10\0\0\0WAVEfmt " + words),   # RIFF que no es WEBP
+                ("assets/i.webp", b"RIFF\x10\0\0\0AVI LIST" + words),
                 ("assets/f.txt", b"\x89PNG\r\n\x1a\n\0" + words),       # firma con otra extension
                 ("assets/g.png.txt", b"\x89PNG\r\n\x1a\n\0" + words)):
             with self.subTest(name=name):
@@ -259,6 +278,23 @@ class ForbiddenWordsJobTest(unittest.TestCase):
         self.assertEqual(1, result.returncode, result.stderr)
         self.assertIn(f"./README.md:1: {WORD_B}", result.stderr)
         self.assertNotIn("a.png", result.stderr)
+
+    def test_unreadable_file_fails_the_step(self):
+        if os.geteuid() == 0:
+            self.skipTest("root lee cualquier archivo")
+        for name, content in (("docs/NOTAS.md", b"limpio\n"),
+                              ("assets/a.png", b"\x89PNG\r\n\x1a\n\0")):
+            with self.subTest(name=name), tempfile.TemporaryDirectory(prefix="sws-forbidden-") as tmp:
+                for other, data in ((name, content), ("README.md", b"limpio\n")):
+                    path = Path(tmp) / other
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(data)
+                (Path(tmp) / name).chmod(0)
+                result = subprocess.run(  # noqa: S603 - fixed bash, script read from the repo workflow
+                    ["/usr/bin/bash", "-c", job_script()], cwd=tmp, capture_output=True,
+                    text=True, errors="replace", timeout=60, check=False)
+            self.assertEqual(1, result.returncode, result.stderr)
+            self.assertIn(f"no se puede leer ./{name}", result.stderr)
 
     def test_empty_tree_fails_but_a_tree_of_only_images_passes(self):
         empty = run_check({})
