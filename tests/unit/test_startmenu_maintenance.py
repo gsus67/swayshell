@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import hashlib
 import io
 import json
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 from types import SimpleNamespace
 import unittest
@@ -25,13 +27,42 @@ sys.path.insert(0, str(ROOT))
 from tests.unit.profile_env import isolate_profile
 
 # isort: split
-from tests.unit.probe_process import end_group, group_running, reap
+from tests.unit.probe_process import end_group, group_running, popen_in_group, reap
 
 MODULE = ROOT / "shell/modules/startmenu"
 ARCH_SIGNATURES = (
     "SigLevel = PackageRequired\nSigLevel = PackageTrustedOnly\n"
     "SigLevel = DatabaseRequired\nSigLevel = DatabaseTrustedOnly\n"
 )
+
+
+# The tests that patch subprocess.run still need the real one to run the script that root would run.
+REAL_RUN = subprocess.run
+
+# Stand-ins for dnf5 when running the script that root would run. The first records what it was given
+# (argv[1] the record file): the copy, the environment, the modes and owners of the copy and its directory,
+# and whether Ctrl-C, hangup and termination reached it as "ignored", which dnf5 must not inherit.
+FAKE_DNF5_RECORD = """import json, os, signal, stat, sys
+copy = sys.argv[2]
+folder = os.path.dirname(copy)
+open(sys.argv[1], "w").write(json.dumps([
+    copy, dict(os.environ),
+    [stat.S_IMODE(os.stat(copy).st_mode), stat.S_IMODE(os.stat(folder).st_mode)],
+    [os.stat(copy).st_uid, os.stat(folder).st_uid],
+    [signal.getsignal(number) == signal.SIG_IGN for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)]]))
+"""
+# The second is a slow transaction (argv: started, proceed and finished files): it survives Ctrl-C, hangup
+# and termination like dnf5 does, waits for the test to let it go, then finishes with status 7.
+FAKE_DNF5_TRANSACTION = """import os, signal, sys, time
+for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+    signal.signal(number, lambda number, frame: None)
+open(sys.argv[1], "w").close()
+deadline = time.monotonic() + 30
+while not os.path.exists(sys.argv[2]) and time.monotonic() < deadline:
+    time.sleep(0.02)
+open(sys.argv[3], "w").write("done")
+sys.exit(7)
+"""
 
 
 class FakeRun:
@@ -1666,6 +1697,18 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                         self.assertIn("Name : ChatGPT?", output.getvalue())
                         self.assertIn("digests signatures OK", output.getvalue())
                         self.assertIn(execute.__globals__["t"]("startmenu.ai_package_install"), output.getvalue())
+                        # The command that will run as root is shown before asking, script included.
+                        shown = execute.__globals__["t"]("startmenu.terminal_command", command=shlex.join([
+                            "/usr/bin/sudo", "--", "/usr/bin/python3", "-I", "-c",
+                            execute.__globals__["RPM_INSTALL_SCRIPT"], str(rpm),
+                            hashlib.sha256(b"mock rpm").hexdigest(),
+                            str(execute.__globals__["CHATGPT_RPM_MAX_BYTES"]),
+                            execute.__globals__["t"]("startmenu.ai_rpm_changed"),
+                            execute.__globals__["t"]("startmenu.rpm_copy_failed"),
+                            "/usr/bin/dnf5", *execute.__globals__["DNF_OPTIONS"],
+                            "--repo=fedora,updates", "--exclude=kernel,kernel-*",
+                            "--setopt=localpkg_gpgcheck=True", "install", "--"]))
+                        self.assertIn(shown, output.getvalue())
                         if replace:
                             rpm.unlink()
                             rpm.symlink_to(__file__)
@@ -1698,10 +1741,18 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                             if args[1] == "-qip":
                                 return Mock(returncode=0, stdout="Name : ChatGPT\x1b\n")
                             return Mock(returncode=0, stdout=f"/proc/self/fd/{fd}: digests signatures OK\n", stderr="")
-                        self.assertEqual(args[:-2], ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins",
-                                                     "--repo=fedora,updates", "--exclude=kernel,kernel-*", "install"])
-                        self.assertEqual(args[-2], "--")
-                        self.assertEqual(Path(args[-1]), rpm)
+                        # dnf5 reopens the file by path after sudo: root copies it, checks the SHA-256 of
+                        # the copy and dnf5 still checks the signature itself.
+                        self.assertEqual(args[:5], ["/usr/bin/sudo", "--", "/usr/bin/python3", "-I", "-c"])
+                        self.assertEqual(args[5], execute.__globals__["RPM_INSTALL_SCRIPT"])
+                        self.assertEqual(Path(args[6]), rpm)
+                        self.assertEqual(args[7:11], [hashlib.sha256(b"mock rpm").hexdigest(),
+                                                      str(execute.__globals__["CHATGPT_RPM_MAX_BYTES"]),
+                                                      execute.__globals__["t"]("startmenu.ai_rpm_changed"),
+                                                      execute.__globals__["t"]("startmenu.rpm_copy_failed")])
+                        self.assertEqual(args[11:], ["/usr/bin/dnf5", "--no-plugins",
+                                                     "--repo=fedora,updates", "--exclude=kernel,kernel-*",
+                                                     "--setopt=localpkg_gpgcheck=True", "install", "--"])
                         return Mock(returncode=install_code)
 
                     prompt.side_effect = confirm_rpm
@@ -1811,6 +1862,419 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             self.assertEqual(kwargs["env"]["LC_ALL"], "C")
         confirm.assert_called_once()
 
+    def check_root_rpm_script(self, args, payload, limit, test_limit=None):
+        """Runs the script that sudo would run as root and returns the install command it receives.
+
+        ``args`` is the sudo command, ``payload`` the verified bytes and ``limit`` the size limit the
+        program must pass; ``test_limit`` replaces it when the real one is too large to exceed in a test.
+        """
+        self.assertEqual(args[:5], ["/usr/bin/sudo", "--", "/usr/bin/python3", "-I", "-c"])
+        script, source, expected, passed_limit, changed, failed, *command = args[5:]
+        self.assertEqual(expected, hashlib.sha256(payload).hexdigest())
+        self.assertEqual(int(passed_limit), limit)
+        self.assertEqual(command[-1], "--")
+        # dnf5 gets a copy checked by root, never the path in the user's directory.
+        self.assertNotIn(source, command)
+        directory = Path(source).parent
+        record = directory / "record"
+        fake = [sys.executable, "-c", FAKE_DNF5_RECORD, str(record)]
+        target = directory / "target"
+        limit = test_limit or limit
+
+        def put(content):
+            Path(source).unlink(missing_ok=True)
+            Path(source).write_bytes(content)
+
+        def link():
+            Path(source).unlink(missing_ok=True)
+            target.write_bytes(payload)
+            Path(source).symlink_to(target)
+
+        def pipe():
+            Path(source).unlink(missing_ok=True)
+            os.mkfifo(source)
+
+        def missing():
+            Path(source).unlink(missing_ok=True)
+
+        # Each case is the file in the user's directory after the check and the size limit given to root:
+        # the same bytes, a file of exactly the limit (also on a chunk boundary) and one byte past it,
+        # a replaced package, a link to the right bytes, a FIFO that would block root, a file past the
+        # limit and one that is gone.
+        cases = ((lambda: put(payload), limit, 0), (lambda: put(payload), len(payload), 0),
+                 (lambda: put(payload), len(payload) - 1, 1), (lambda: put(b"replaced package"), limit, 1),
+                 (link, limit, 1), (pipe, limit, 1), (lambda: put(payload + bytes(limit)), limit, 1),
+                 (missing, limit, 1))
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            script = self.root_rpm_script(script, base)
+            for prepare, case_limit, status in cases:
+                prepare()
+                record.unlink(missing_ok=True)
+                # TMPDIR points at the user's directory and FOO and LD_LIBRARY_PATH are injected: root must
+                # use neither, and the locale and the terminal type must reach dnf5. A wide-open umask
+                # must not leave the copy readable by others either.
+                result = REAL_RUN(  # noqa: S603 - this interpreter and the script under test
+                    [sys.executable, "-I", "-c", script, source, expected, str(case_limit), changed, failed, *fake],
+                    capture_output=True, text=True, check=False, timeout=15, preexec_fn=lambda: os.umask(0),
+                    env={**os.environ, "TMPDIR": str(directory), "FOO": "injected",
+                         "LD_LIBRARY_PATH": "/nonexistent", "LANG": "es_ES.UTF-8", "LC_MESSAGES": "es_ES.UTF-8",
+                         "TERM": "xterm-256color"},
+                )
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual(record.exists(), not status)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertEqual(list(base.iterdir()), [])
+                if status:
+                    self.assertEqual(result.stderr.strip(), changed)
+                    continue
+                copy, environment, modes, owners, ignored = json.loads(record.read_text())
+                copy = Path(copy)
+                self.assertNotEqual(copy, Path(source))
+                self.assertNotIn(directory, copy.parents)
+                self.assertEqual(copy.parent.parent, base)
+                self.assertEqual(copy.name, "package.rpm")
+                self.assertTrue(copy.parent.name.startswith("swayshell-rpm-"))
+                # Read-only for its owner and private directory, and both owned by who runs the script.
+                self.assertEqual(modes, [0o400, 0o700])
+                self.assertEqual(owners, [os.geteuid(), os.geteuid()])
+                self.assertFalse(copy.exists())
+                self.assertEqual(environment["PATH"], "/usr/bin:/usr/sbin")
+                for name in ("FOO", "LD_LIBRARY_PATH", "TMPDIR"):
+                    self.assertNotIn(name, environment)
+                for name, value in (("LANG", "es_ES.UTF-8"), ("LC_MESSAGES", "es_ES.UTF-8"),
+                                    ("TERM", "xterm-256color")):
+                    self.assertEqual(environment.get(name), value)
+                # Hangup, Ctrl-C and termination are handled by the script, not inherited as "ignored".
+                self.assertEqual(ignored, [False, False, False])
+        return command
+
+    def root_rpm_script(self, script, base):
+        """The script that root would run, with its one fixed directory pointed at a throwaway base.
+
+        The base is deliberately not an argument of the real script: a directory chosen by whoever builds
+        the command would be one more thing that root-run script has to trust, so the test swaps that
+        single literal instead and the rest runs exactly as shipped.
+        """
+        self.assertEqual(script.count('dir="/var/tmp"'), 1)
+        return script.replace('dir="/var/tmp"', f"dir={str(base)!r}")
+
+    def test_root_rpm_script_waits_for_dnf_when_interrupted_hung_up_or_terminated(self):
+        script = self.helper["install_umu_rpm"].__globals__["RPM_INSTALL_SCRIPT"]
+        payload = b"umu rpm"
+        digest = hashlib.sha256(payload).hexdigest()
+        # Ctrl-C reaches the whole foreground group (script and dnf5); a hangup or a termination that sudo
+        # relays reaches only the script. dnf5 survives all of them (a handler, as dnf5 installs its own).
+        for number, group in ((signal.SIGINT, True), (signal.SIGHUP, False), (signal.SIGTERM, False)):
+            with self.subTest(signal=number.name), tempfile.TemporaryDirectory() as root, \
+                    tempfile.TemporaryDirectory() as user:
+                base, user = Path(root), Path(user)
+                source, started, proceed, finished = (user / name for name in ("package.rpm", "started", "proceed",
+                                                                                "finished"))
+                source.write_bytes(payload)
+                script_here = self.root_rpm_script(script, base)
+                with popen_in_group(  # this interpreter and the script under test
+                        [sys.executable, "-I", "-c", script_here, str(source), digest, "1000", "changed", "failed",
+                         sys.executable, "-c", FAKE_DNF5_TRANSACTION, str(started), str(proceed), str(finished)],
+                        stderr=subprocess.PIPE, text=True) as process:
+                    deadline = time.monotonic() + 15
+                    while not started.exists() and time.monotonic() < deadline:
+                        time.sleep(0.02)
+                    self.assertTrue(started.exists())
+                    # dnf5 is mid-transaction with its copy in the private directory.
+                    self.assertEqual(len(list(base.iterdir())), 1)
+                    if group:
+                        os.killpg(process.pid, number)
+                    else:
+                        os.kill(process.pid, number)
+                    time.sleep(0.5)
+                    self.assertIsNone(process.poll(), "the script left while dnf5 was still installing")
+                    proceed.touch()
+                    _, stderr = process.communicate(timeout=15)
+                # The script returned dnf5's own exit code once it finished, quietly, and cleaned up.
+                self.assertEqual(process.returncode, 7)
+                self.assertEqual(finished.read_text(), "done")
+                self.assertEqual(stderr, "")
+                self.assertEqual(list(base.iterdir()), [])
+
+    def test_root_rpm_script_leaves_quietly_when_a_signal_arrives_while_copying(self):
+        script = self.helper["install_umu_rpm"].__globals__["RPM_INSTALL_SCRIPT"]
+        payload = b"umu rpm"
+        digest = hashlib.sha256(payload).hexdigest()
+        self.assertEqual(script.count("private.write(chunk)"), 1)
+        for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=number.name), tempfile.TemporaryDirectory() as root, \
+                    tempfile.TemporaryDirectory() as user:
+                base, user = Path(root), Path(user)
+                source, record = user / "package.rpm", user / "record"
+                source.write_bytes(payload)
+                # The signal is raised by the script itself right after it wrote the chunk: it always lands
+                # in the middle of the copy, with the private directory and the copy already there.
+                interrupted = self.root_rpm_script(script, base).replace(
+                    "private.write(chunk)", f"private.write(chunk); os.kill(os.getpid(), {int(number)})")
+                result = REAL_RUN(  # noqa: S603 - this interpreter and the script under test
+                    [sys.executable, "-I", "-c", interrupted, str(source), digest, "1000", "changed", "failed",
+                     sys.executable, "-c", FAKE_DNF5_RECORD, str(record)],
+                    capture_output=True, text=True, check=False, timeout=15)
+                self.assertEqual(result.returncode, 128 + number)
+                self.assertEqual(result.stderr, "")
+                self.assertFalse(record.exists(), "dnf5 ran on a copy that was never verified")
+                self.assertEqual(list(base.iterdir()), [])
+
+    def test_root_rpm_script_removes_its_directory_when_a_signal_arrives_during_cleanup(self):
+        script = self.helper["install_umu_rpm"].__globals__["RPM_INSTALL_SCRIPT"]
+        payload = b"umu rpm"
+        self.assertEqual(script.count("def swallow():"), 1)
+        # A file that is not what was verified (wrong digest) and one over the limit leave the copy phase
+        # with an exit; a signal raised by the cleanup itself must not interrupt removing the directory.
+        for name, digest, limit in (("digest", "0" * 64, "1000"), ("size", hashlib.sha256(payload).hexdigest(), "3")):
+            for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+                with self.subTest(case=name, signal=number.name), tempfile.TemporaryDirectory() as root, \
+                        tempfile.TemporaryDirectory() as user:
+                    base, user = Path(root), Path(user)
+                    source, record = user / "package.rpm", user / "record"
+                    source.write_bytes(payload)
+                    patched = self.root_rpm_script(script, base).replace(
+                        "def swallow():",
+                        "original_cleanup = tempfile.TemporaryDirectory.cleanup\n"
+                        "tempfile.TemporaryDirectory.cleanup = lambda self, *a, **k: "
+                        f"(os.kill(os.getpid(), {int(number)}), original_cleanup(self, *a, **k))[1]\n"
+                        "def swallow():")
+                    result = REAL_RUN(  # noqa: S603 - this interpreter and the script under test
+                        [sys.executable, "-I", "-c", patched, str(source), digest, limit, "changed", "failed",
+                         sys.executable, "-c", FAKE_DNF5_RECORD, str(record)],
+                        capture_output=True, text=True, check=False, timeout=15)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stderr, "changed\n")
+                    self.assertFalse(record.exists(), "dnf5 ran on a copy that was never verified")
+                    self.assertEqual(list(base.iterdir()), [])
+
+    def test_root_rpm_script_removes_its_directory_when_signals_arrive_before_swallowing(self):
+        script = self.helper["install_umu_rpm"].__globals__["RPM_INSTALL_SCRIPT"]
+        payload = b"umu rpm"
+        self.assertEqual(script.count("            finally:\n                swallow()\n"), 1)
+        self.assertEqual(script.count("def swallow():"), 1)
+        # A first signal lands just before the copy phase swallows them (so it is not swallowed yet, and the
+        # exit for a file that is not what was verified may be in flight); a second one then lands in the
+        # middle of removing the directory. Neither may leave it behind.
+        for name, digest in (("digest", "0" * 64), ("verified", hashlib.sha256(payload).hexdigest())):
+            for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+                with self.subTest(case=name, signal=number.name), tempfile.TemporaryDirectory() as root, \
+                        tempfile.TemporaryDirectory() as user:
+                    base, user = Path(root), Path(user)
+                    source, record = user / "package.rpm", user / "record"
+                    source.write_bytes(payload)
+                    patched = self.root_rpm_script(script, base).replace(
+                        "def swallow():",
+                        "original_remove = tempfile.TemporaryDirectory._rmtree\n"
+                        "tempfile.TemporaryDirectory._rmtree = classmethod(lambda cls, *a, **k: "
+                        f"(os.kill(os.getpid(), {int(number)}), original_remove(*a, **k))[1])\n"
+                        "def swallow():").replace(
+                        "            finally:\n                swallow()\n",
+                        f"            finally:\n                os.kill(os.getpid(), {int(number)})\n"
+                        "                swallow()\n")
+                    result = REAL_RUN(  # noqa: S603 - this interpreter and the script under test
+                        [sys.executable, "-I", "-c", patched, str(source), digest, "1000", "changed", "failed",
+                         sys.executable, "-c", FAKE_DNF5_RECORD, str(record)],
+                        capture_output=True, text=True, check=False, timeout=15)
+                    self.assertEqual(result.returncode, 128 + number)
+                    self.assertEqual(result.stderr, "")
+                    self.assertFalse(record.exists(), "dnf5 ran after a signal")
+                    self.assertEqual(list(base.iterdir()), [])
+
+    def test_root_rpm_script_removes_its_directory_when_a_signal_arrives_as_it_is_created(self):
+        script = self.helper["install_umu_rpm"].__globals__["RPM_INSTALL_SCRIPT"]
+        payload = b"umu rpm"
+        digest = hashlib.sha256(payload).hexdigest()
+        self.assertEqual(script.count("signal.pthread_sigmask(signal.SIG_BLOCK, signals)"), 1)
+        self.assertEqual(script.count("signal.pthread_sigmask(signal.SIG_SETMASK, before)"), 1)
+        for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=number.name), tempfile.TemporaryDirectory() as root, \
+                    tempfile.TemporaryDirectory() as user:
+                base, user = Path(root), Path(user)
+                source, record = user / "package.rpm", user / "record"
+                source.write_bytes(payload)
+                # The script signals itself right after the directory exists, before the cleanup is armed:
+                # only blocking the signals while it is created keeps it from being left behind.
+                patched = self.root_rpm_script(script, base).replace(
+                    "def swallow():",
+                    "original_mkdtemp = tempfile.mkdtemp\n"
+                    "tempfile.mkdtemp = lambda *a, **k: (lambda path: (os.kill(os.getpid(), "
+                    f"{int(number)}), path)[1])(original_mkdtemp(*a, **k))\n"
+                    "def swallow():")
+                result = REAL_RUN(  # noqa: S603 - this interpreter and the script under test
+                    [sys.executable, "-I", "-c", patched, str(source), digest, "1000", "changed", "failed",
+                     sys.executable, "-c", FAKE_DNF5_RECORD, str(record)],
+                    capture_output=True, text=True, check=False, timeout=15)
+                self.assertEqual(result.returncode, 128 + number)
+                self.assertEqual(result.stderr, "")
+                self.assertFalse(record.exists(), "dnf5 ran after a signal")
+                self.assertEqual(list(base.iterdir()), [])
+
+    def test_root_rpm_script_reports_an_io_failure_without_a_traceback(self):
+        script = self.helper["install_umu_rpm"].__globals__["RPM_INSTALL_SCRIPT"]
+        payload = b"umu rpm"
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "package.rpm"
+            source.write_bytes(payload)
+            # The base directory cannot be written to (as with a full or failing disk): OSError from root.
+            for base in (Path(root) / "missing", source):
+                with self.subTest(base=base.name):
+                    result = REAL_RUN(  # noqa: S603 - this interpreter and the script under test
+                        [sys.executable, "-I", "-c", self.root_rpm_script(script, base), str(source),
+                         hashlib.sha256(payload).hexdigest(), "1000", "changed", "failed", sys.executable, "-c", "pass"],
+                        capture_output=True, text=True, check=False, timeout=15)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stderr, "failed\n")
+
+    def test_chatgpt_rpm_is_copied_and_hashed_by_root_before_dnf_reads_it(self):
+        install = self.helper["install_chatgpt_rpm"]
+        limit = install.__globals__["CHATGPT_RPM_MAX_BYTES"]
+        # More than one chunk, so the streaming copy is exercised, a small file and one of exactly two
+        # chunks, whose exact limit falls on a chunk boundary.
+        for payload in (b"chatgpt rpm", bytes(range(256)) * 12288 + b"tail", bytes(range(256)) * 8192):
+            with self.subTest(size=len(payload)):
+                calls = []
+
+                def run(args, **kwargs):
+                    calls.append(args)
+                    if args == ["download"]:
+                        package = kwargs["stdout"]
+                        package.write(payload)
+                        package.flush()
+                    elif args[0] == install.__globals__["SUDO"]:
+                        command = self.check_root_rpm_script(args, payload, limit, test_limit=len(payload) + 5)
+                        self.assertEqual(command, ["/usr/bin/dnf5", "--no-plugins", "--repo=fedora,updates",
+                                                   "--exclude=kernel,kernel-*",
+                                                   "--setopt=localpkg_gpgcheck=True", "install", "--"])
+                        self.assertEqual(args[9], install.__globals__["t"]("startmenu.ai_rpm_changed"))
+                    elif args[1] == "-K":
+                        fd, = kwargs["pass_fds"]
+                        return Mock(returncode=0, stdout=f"/proc/self/fd/{fd}: digests signatures OK\n", stderr="")
+                    else:
+                        return Mock(returncode=0, stdout="Name : Example\n")
+                    return Mock(returncode=0)
+
+                with patch.dict(install.__globals__, {
+                    "available": lambda _: True, "confirm_ai_install": Mock(return_value=True),
+                    "dnf_install_context": lambda: ("/usr/bin/dnf5", ("fedora", "updates")),
+                }), patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()):
+                    self.assertEqual(install(["download"], "https://example.invalid/test.rpm"), 0)
+                self.assertEqual(sum(args[0] == install.__globals__["SUDO"] for args in calls), 1)
+
+    def test_ctrl_c_during_a_command_waits_for_it_instead_of_killing_it(self):
+        confirm_command = self.helper["confirm_command"]
+        translate = confirm_command.__globals__["t"]
+        before = signal.getsignal(signal.SIGINT)
+        with tempfile.TemporaryDirectory() as root:
+            started, proceed, finished = (Path(root) / name for name in ("started", "proceed", "finished"))
+            command = [sys.executable, "-I", "-c", FAKE_DNF5_TRANSACTION, str(started), str(proceed), str(finished)]
+
+            def interrupt():
+                deadline = time.monotonic() + 15
+                while not started.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                os.kill(os.getpid(), signal.SIGINT)
+                # The command is mid-transaction: subprocess.run would have killed it by now.
+                time.sleep(0.3)
+                proceed.touch()
+
+            def run(args, **kwargs):
+                thread = threading.Thread(target=interrupt)
+                thread.start()
+                try:
+                    return REAL_RUN(args, timeout=15, **kwargs)
+                finally:
+                    thread.join(timeout=15)
+
+            with patch.dict(confirm_command.__globals__, {"confirm": lambda *_args, **_kwargs: True}), \
+                    patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()) as output:
+                result = confirm_command(command, "label", "startmenu.source_installed", lambda: command)
+            # The command was left to finish, and the interruption is reported once it had.
+            self.assertEqual(finished.read_text(), "done")
+            self.assertEqual(result, 1)
+            self.assertIn(translate("startmenu.maintenance_interrupted"), output.getvalue())
+        self.assertIs(signal.getsignal(signal.SIGINT), before)
+
+    def test_ctrl_c_during_the_root_install_of_chatgpt_is_held_until_it_returns(self):
+        install = self.helper["install_chatgpt_rpm"]
+        sudo = install.__globals__["SUDO"]
+        before = signal.getsignal(signal.SIGINT)
+        events = []
+
+        def run(args, **kwargs):
+            if args == ["download"]:
+                kwargs["stdout"].write(b"chatgpt rpm")
+                kwargs["stdout"].flush()
+            elif args[0] == sudo:
+                os.kill(os.getpid(), signal.SIGINT)
+                events.append("installed")  # a default handler would have raised before this line
+            elif args[1] == "-K":
+                fd, = kwargs["pass_fds"]
+                return Mock(returncode=0, stdout=f"/proc/self/fd/{fd}: digests signatures OK\n", stderr="")
+            elif args[1] == "-qip":
+                return Mock(returncode=0, stdout="Name : Example\n")
+            return Mock(returncode=0)
+
+        with patch.dict(install.__globals__, {
+            "available": lambda _: True, "confirm_ai_install": Mock(return_value=True),
+            "dnf_install_context": lambda: ("/usr/bin/dnf5", ("fedora",)),
+        }), patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()):
+            with self.assertRaises(KeyboardInterrupt):
+                install(["download"], "https://example.invalid/test.rpm")
+        self.assertEqual(events, ["installed"])
+        self.assertIs(signal.getsignal(signal.SIGINT), before)
+
+    def test_ctrl_c_in_the_chatgpt_install_ends_quietly(self):
+        execute = self.helper["execute_ai"]
+        translate = execute.__globals__["t"]
+        with patch.dict(execute.__globals__, {
+            "available": lambda _: True, "ai_status": lambda _: "",
+            "install_chatgpt_rpm": Mock(side_effect=KeyboardInterrupt),
+        }), patch("sys.stdout", new=io.StringIO()) as output:
+            self.assertEqual(execute("chatgpt"), 1)
+        self.assertIn(translate("startmenu.maintenance_interrupted"), output.getvalue())
+
+    def test_umu_rpm_is_copied_and_hashed_by_root_before_dnf_reads_it(self):
+        install = self.helper["install_umu_rpm"]
+        version = install.__globals__["UMU_VERSION"]
+        payload = b"umu rpm"
+        digest = hashlib.sha256(payload).hexdigest()
+        real_run = subprocess.run
+        results = []
+
+        @contextmanager
+        def asset(filename, expected):
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / filename
+                path.write_bytes(payload)
+                with path.open("rb") as package:
+                    yield package, os.fstat(package.fileno()), 0
+
+        def run(args, **kwargs):
+            if args[0] == "/usr/bin/rpm":
+                return Mock(returncode=0, stdout=f"umu-launcher\n{version}\n1.fc43\nx86_64\n")
+            return real_run(args, timeout=kwargs.pop("timeout", 15), **kwargs)
+
+        def confirm(args, *_args, **_kwargs):
+            command = self.check_root_rpm_script(args, payload, install.__globals__["UMU_RPM_MAX_BYTES"])
+            self.assertEqual(command[0], "/usr/bin/dnf5")
+            self.assertEqual(args[7], digest)
+            # A failing check says what failed, not "the digest does not match" for everything.
+            self.assertEqual(args[9], install.__globals__["t"]("startmenu.umu_rpm_changed"))
+            self.assertEqual(args[10], install.__globals__["t"]("startmenu.rpm_copy_failed"))
+            results.append(args)
+            return 0
+
+        with patch.dict(install.__globals__, {
+            "os_release": lambda: {"VERSION_ID": "43"}, "available": lambda _: True,
+            "dnf_install_context": lambda: ("/usr/bin/dnf5", ["fedora"]), "verified_umu_asset": asset,
+            "confirm_command": confirm, "UMU_RPM_SHA256": {("43", "x86_64"): digest},
+        }), patch("os.uname", return_value=SimpleNamespace(machine="x86_64")), \
+                patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()):
+            self.assertEqual(install(), 0)
+        self.assertEqual(len(results), 1)
+
     def test_rpm_query_uses_the_open_file_and_rejects_a_replacement_before_install(self):
         install = self.helper["install_chatgpt_rpm"]
         package_path = None
@@ -1875,9 +2339,12 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     self.assertNotIn(install.__globals__["t"]("startmenu.maintenance_unavailable"), out.getvalue())
                 self.assertEqual(len(installs), int(accepted))
                 if accepted:
-                    self.assertEqual(installs[0][:-1], [
-                        "/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", "--repo=fedora,updates",
-                        "--exclude=kernel,kernel-*", "install", "--"])
+                    # Lo que corre como root es el script de copia y comprobación; dnf5 va al final de sus
+                    # argumentos, limitado a los repositorios oficiales, sin kernel y con `--` antes de la ruta.
+                    self.assertEqual(installs[0][:5], ["/usr/bin/sudo", "--", "/usr/bin/python3", "-I", "-c"])
+                    self.assertEqual(installs[0][11:], [
+                        "/usr/bin/dnf5", "--no-plugins", "--repo=fedora,updates", "--exclude=kernel,kernel-*",
+                        "--setopt=localpkg_gpgcheck=True", "install", "--"])
 
         changed = iter([("/usr/bin/dnf5", ("fedora",)), ("/usr/bin/dnf5", ("fedora", "copr"))])
         installs.clear()
