@@ -944,6 +944,35 @@ class ShellUpdateTests(unittest.TestCase):
         self.git(destination, "config", key, value or str(hook))
         return marker
 
+    def prove_hook_runs(self, key, destination, marker, controls):
+        """True when plain Git is shown to run the hook of `key` through its control command in `controls`.
+
+        A marker that stays absent only means something if the same hook leaves it when Git is not
+        isolated, so a key without such a control makes no claim about the marker (the `-c`
+        override itself is checked on every call by the tests of ISOLATING_OPTIONS).
+        """
+        control = controls.get(key)
+        if control is None:
+            return False
+        control(destination)
+        self.assertTrue(marker.exists(), f"the fixture {key} must run when Git is not isolated")
+        marker.unlink()
+        return True
+
+    def installer_controls(self):
+        def switch_and_back(destination):
+            self.git(destination, "switch", "-q", "-c", "control")
+            self.git(destination, "switch", "-q", "--detach", "v0.0.1")
+            self.git(destination, "branch", "-q", "-D", "control")
+        # `git switch -c` is the only command of release_git that can run a hook: post-checkout.
+        # It does not consult fsmonitor, so that key has no control and no claim.
+        return {"core.hooksPath": switch_and_back}
+
+    def bootstrap_controls(self):
+        # `--dry-run` only runs config, symbolic-ref, ls-files and status: none of them runs a hook,
+        # and `status` is the one that consults fsmonitor.
+        return {"core.fsmonitor": lambda destination: self.git(destination, "status", "--porcelain")}
+
     def recording_git(self):
         """A `git` ahead of the real one on PATH: logs the isolation variables and arguments of every call."""
         recorder = self.root / "recorder"
@@ -1056,18 +1085,13 @@ class ShellUpdateTests(unittest.TestCase):
             with self.subTest(key=key):
                 home, destination = self.fresh_release_clone()
                 marker = self.configure_setting(home, destination, key, value)
-                if key == "core.hooksPath":
-                    # Control: plain Git does run this hook on a switch, so the check below means something.
-                    self.git(destination, "switch", "-q", "-c", "control")
-                    self.assertTrue(marker.exists(), "the fixture hook must run when Git is not isolated")
-                    self.git(destination, "switch", "-q", "--detach", "v0.0.1")
-                    self.git(destination, "branch", "-q", "-D", "control")
-                    marker.unlink()
+                proven = self.prove_hook_runs(key, destination, marker, self.installer_controls())
                 result = self.adopt_release(home, destination)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stderr, "")
                 self.assertEqual(self.git(destination, "symbolic-ref", "-q", "HEAD"), "refs/heads/main")
-                self.assertFalse(marker.exists())
+                if proven:
+                    self.assertFalse(marker.exists())
 
     def test_installer_adoption_does_nothing_for_a_copy_already_on_a_branch(self):
         # Nothing to adopt: no warning and not a single Git command, whatever .git/config holds.
@@ -1174,10 +1198,12 @@ class ShellUpdateTests(unittest.TestCase):
                 home, destination = self.fresh_release_clone()
                 self.assertEqual(self.adopt_release(home, destination).returncode, 0)
                 marker = self.configure_setting(home, destination, key, value)
+                proven = self.prove_hook_runs(key, destination, marker, self.bootstrap_controls())
                 result = self.run_bootstrap(destination)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stderr, "")
-                self.assertFalse(marker.exists())
+                if proven:
+                    self.assertFalse(marker.exists())
                 self.assertEqual(self.git(destination, "symbolic-ref", "-q", "HEAD"), "refs/heads/main")
 
     def test_bootstrap_rejects_unsupported_local_git_settings_and_leaves_the_copy_untouched(self):

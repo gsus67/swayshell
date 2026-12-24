@@ -1317,7 +1317,7 @@ release_config_supported() {
 }
 # Reads .git/HEAD raw, before any Git command or the settings check. Returns 0 when nothing
 # needs adopting (HEAD names a branch, or there is no regular HEAD file), 1 when HEAD is
-# detached and 2 when it cannot be read (the caller warns). The reftable backend always
+# detached and 2 when it cannot be read or is empty (the caller warns). The reftable backend always
 # writes a placeholder symbolic HEAD, so it cannot tell and is left to Git (1).
 release_on_branch() {
     local head=$root/.git/HEAD line=

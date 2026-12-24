@@ -639,7 +639,7 @@
   "install.next_login": "swayshell will start when you log in to Sway.",
   "install.release_branch_failed": "Warning: could not create the main branch in {path}. Menu updates need it; run: git -C {path} switch -c main && git -C {path} config branch.main.remote origin && git -C {path} config branch.main.merge refs/heads/main",
   "install.release_config_unsupported": "Warning: the checkout in {path} has local Git settings that menu updates do not support (in .git/config, grafts, attributes or commondir); it was left untouched and updates will refuse it. Clone it again.",
-  "install.release_head_unreadable": "Warning: could not read .git/HEAD in {path}, so it is not known whether the checkout is on a branch; it was left untouched. If menu updates refuse it, clone it again.",
+  "install.release_head_unreadable": "Warning: .git/HEAD in {path} could not be read or is empty, so it is not known whether the checkout is on a branch; it was left untouched. If menu updates refuse it, clone it again.",
   "install.reload_failed": "Warning: swaymsg reload failed. Reload the configuration from Sway or log in again.",
   "install.reload_rejected": "Warning: the Sway configuration has errors and was not reloaded; the files are already installed. Run sway --validate, fix the errors and then swaymsg reload.",
   "install.reload_unchecked": "Warning: the Sway configuration could not be checked and was not reloaded; the files are already installed. Run sway --validate and then swaymsg reload.",

@@ -21,7 +21,11 @@ al origen, así que el menú y `scripts/bootstrap.sh` pueden actualizarla.
    siguen disponibles. Si esa copia se hizo antes con `--branch vX.Y.Z`, queda
    en una etiqueta sin rama: el instalador crea en ella la rama local `main`
    (sin tocar los archivos) para que el menú y `scripts/bootstrap.sh` puedan
-   actualizarla.
+   actualizarla. Antes de hacerlo, el instalador deja la copia sin tocar y
+   avisa si `.git/config` tiene ajustes que la actualización del menú no
+   admite, si existen `.git/info/attributes`, `.git/info/grafts` o
+   `.git/commondir`, o si `.git/HEAD` no se puede leer o está vacío. En esos
+   casos las actualizaciones rechazarán la copia: vuelve a clonarla.
 
 Para fijar una versión publicada, con comprobación de checksum y firmas, usa la
 instalación verificada de abajo. La
