@@ -56,6 +56,15 @@ ShellRoot {
     id: root
     function check(value, message) { if (!value) throw new Error(message); }
     TestCase { id: keys; when: false }
+    // Positioners (the category strip's Grid, the page Columns) only place their children on the
+    // next polish, and a slow first frame can come after the poll. pinnedRows reads the strip's
+    // height and the pages read their contents, so the tree is placed first, inner ones first.
+    function layOut(item) {
+        for (const child of item.children)
+            layOut(child);
+        if (item.forceLayout)
+            item.forceLayout();
+    }
     function find(item, name) {
         if (item.objectName === name)
             return item;
@@ -200,6 +209,7 @@ ShellRoot {
                         recent: ["app25.desktop", "app26.desktop", "app0.desktop"]};
                     const names = () => view.controls().map(c => c.objectName);
                     const control = name => view.controls().find(c => c.objectName === name);
+                    root.layOut(view);
                     root.check(view.columns === 6 && view.pinnedRows === 3 && view.pageCount === 2,
                         "Six columns, three pinned rows per page");
                     root.check(names().includes("crystalPage1"), "Pager is reachable by keyboard");
@@ -268,6 +278,7 @@ ShellRoot {
                 } else if (phase === 2) {
                     const view = root.find(panel, "crystalView").item;
                     const scroll = root.find(view, "crystalScroll");
+                    root.layOut(view);
                     root.check(panel.implicitHeight === 600 && view.pinnedRows === 3
                         && scroll.contentHeight <= scroll.height, "1366x768 fits three rows");
                     panel.screen = {width: 1024, height: 600};
@@ -275,6 +286,7 @@ ShellRoot {
                 } else if (phase === 3) {
                     const view = root.find(panel, "crystalView").item;
                     const scroll = root.find(view, "crystalScroll");
+                    root.layOut(view);
                     root.check(panel.implicitHeight <= 600 && view.pinnedRows === 2
                         && scroll.contentHeight <= scroll.height, "1024x600 fits two rows");
                     const power = view.controls().slice(-1)[0];
