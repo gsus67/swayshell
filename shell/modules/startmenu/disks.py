@@ -569,13 +569,14 @@ def run_step(runner, args, data=None):
 def apply(plan, runner):
     """Ejecuta el plan. Antes de reemplazar fstab no hay nada que restaurar; después, sí.
 
-    El paso de reemplazo (REPLACE_SCRIPT) compara /etc/fstab con el texto con el que se preparó el
-    cambio y lo sustituye en el mismo comando elevado, sin pasos intermedios entre ambas cosas. Si
-    difiere (se editó durante la confirmación o durante los pasos previos) devuelve FSTAB_CHANGED sin
-    reemplazarlo ni restaurar la copia, que pisaría ese cambio (si además no se puede retirar lo
-    temporal devuelve FSTAB_CHANGED_CLEANUP_FAILED, para avisar de ambas cosas). Un fallo antes del reemplazo deja
-    fstab intacto: solo se retiran el archivo preparado y el punto creado (1, o CLEANUP_FAILED si algo
-    queda). Tras el reemplazo, un fallo restaura la copia (1, o 4 si no se confirma).
+    El paso de reemplazo (REPLACE_SCRIPT) compara /etc/fstab con el texto con el que se preparó
+    el cambio y lo sustituye en el mismo comando elevado, sin pasos intermedios entre ambas
+    cosas. Si difiere (se editó durante la confirmación o durante los pasos previos) devuelve
+    FSTAB_CHANGED sin reemplazarlo ni restaurar la copia, que pisaría ese cambio (si además no
+    se puede retirar lo temporal devuelve FSTAB_CHANGED_CLEANUP_FAILED, para avisar de ambas
+    cosas). Un fallo antes del reemplazo deja fstab intacto: solo se retiran el archivo
+    preparado y el punto creado (1, o CLEANUP_FAILED si algo queda). Tras el reemplazo, un
+    fallo restaura la copia (1, o 4 si no se confirma).
     """
     backup_args = backup_step(plan["fstab"], plan["backup"])[0]
     replace_args = plan["commands"][-1][0]

@@ -832,9 +832,11 @@ class StagedVerificationTests(DisksLayout):
         return code, runner, out.getvalue()
 
     def test_fstab_changed_before_the_replacement_is_kept_in_every_action(self):
-        self.assertNotIn(disks.FSTAB_CHANGED, {disks.MNT_LINK, disks.POINT_BUSY, disks.MNT_MISSING,
-                                               disks.POINT_UNREADABLE, disks.CLEANUP_FAILED,
-                                               disks.FSTAB_CHANGED_CLEANUP_FAILED, 0, 1, 2, 3, 4, 5})
+        old_codes = set(range(10))
+        new_codes = [disks.FSTAB_CHANGED, disks.CLEANUP_FAILED, disks.FSTAB_CHANGED_CLEANUP_FAILED]
+        self.assertEqual([10, 11, 12], new_codes)
+        self.assertEqual(3, len(set(new_codes)))
+        self.assertFalse(old_codes & set(new_codes))
         point = self.mount_root / "DATOS"
         for name, action, text, row in self.changed_scenarios():
             steps = ["wait", disks.CP, disks.INSTALL, disks.FINDMNT]
