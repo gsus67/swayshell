@@ -293,18 +293,21 @@ Singleton {
     property int textScale: 100
     readonly property int bodyFontSize: Math.round(13 * textScale / 100)
     readonly property int labelFontSize: Math.round(11 * textScale / 100)
+    // A size in pixels for the base text, grown with it: panels whose size is not derived from the text use this.
+    function scaled(size: real): int { return Math.round(size * textScale / 100); }
     readonly property int glyphMeasureSize: 64
     readonly property int rowHeight: 28
     // With a notification centre the clock panel also holds the history.
-    readonly property int clockPanelWidth: notificationCenter ? 340 : 280
-    readonly property int notificationListMaxHeight: 220
-    readonly property int audioPanelWidth: 360
-    readonly property int audioPanelMaxHeight: 540
-    readonly property int powerPanelWidth: 360
-    readonly property int quickSettingsWidth: 390
-    readonly property int quickSettingsMaxHeight: 440
-    readonly property int networkPanelWidth: 380
-    readonly property int networkPanelMaxHeight: 540
+    // The widths and the maximum heights of the panels grow with the interface text size.
+    readonly property int clockPanelWidth: scaled(notificationCenter ? 340 : 280)
+    readonly property int notificationListMaxHeight: scaled(220)
+    readonly property int audioPanelWidth: scaled(360)
+    readonly property int audioPanelMaxHeight: scaled(540)
+    readonly property int powerPanelWidth: scaled(360)
+    readonly property int quickSettingsWidth: scaled(390)
+    readonly property int quickSettingsMaxHeight: scaled(440)
+    readonly property int networkPanelWidth: scaled(380)
+    readonly property int networkPanelMaxHeight: scaled(540)
     readonly property int audioMarkerSize: 12
     readonly property int sliderHeight: 24
     readonly property int sliderTrackHeight: 3

@@ -799,8 +799,13 @@ def validate_config(data, defaults=None, *, named_accents=None):
     font = data.get("font", defaults.get("font", ""))
     if not isinstance(font, str) or not ICON_FONT_PATTERN.fullmatch(font):
         raise ConfigError(t("config.font"))
-    text_scale = data.get("textScale", defaults.get("textScale", 100))
-    if type(text_scale) is not int or text_scale not in TEXT_SCALE_CHOICES:
+    # Absent from the result while neither config.json nor the defaults declare it (so a validated
+    # configuration validates again): the text scaling factor of GTK in the user's session is then
+    # left alone and the text of swayshell stays at 100 %.
+    declared_text_scale = "textScale" in data
+    text_scale = data["textScale"] if declared_text_scale else defaults.get("textScale")
+    if (declared_text_scale or text_scale is not None) \
+            and (type(text_scale) is not int or text_scale not in TEXT_SCALE_CHOICES):
         raise ConfigError(t("config.text_scale"))
     if "groups" in bar:
         bar["groups"] = bar_groups(bar["groups"])
@@ -854,7 +859,8 @@ def validate_config(data, defaults=None, *, named_accents=None):
         modules[module_id] = dict(entry)
     return {"version": 1, "lang": lang, "theme": theme, "bar": bar, "updateChannel": update_channel,
             "panels": {"background": panel_background, "startMenuPosition": start_menu_position,
-                       "animation": panel_animation}, "font": font, "textScale": text_scale,
+                       "animation": panel_animation}, "font": font,
+            **({} if text_scale is None else {"textScale": text_scale}),
             "layout": layout, "modules": modules, "idle": {"screenOff": screen_off}, "lock": {"backend": backend},
             "dock": dock}
 

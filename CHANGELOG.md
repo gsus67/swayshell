@@ -13,10 +13,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   defecto), 115 %, 130 % y 150 %, también con `swayshellctl appearance textScale <valor>`. Se guarda
   en `textScale` de `config.json` (validado como entero entre esas opciones), se publica en
   `resolved.json` y escala `Theme.bodyFontSize` y `Theme.labelFontSize`, de las que cuelgan los
-  paneles y los menús, en todos los temas y al instante. La altura de la barra no cambia. El mismo
-  valor fija el `text-scaling-factor` de GTK con `scripts/gtk-appearance.py` (quinto argumento,
-  validado antes de cualquier efecto); las aplicaciones Qt conservan su tamaño. «Por defecto» lo
-  restaura. Un `resolved.json` anterior sin `textScale` se regenera. No añade sondeos al arrancar.
+  paneles y los menús, en todos los temas y al instante: los menús de Eleven y Crystal, la paleta de
+  búsqueda y los paneles de la barra crecen con él (hasta el tamaño de la pantalla) y las teselas y
+  filas de esos dos menús se dimensionan desde la altura real de la línea. La altura de la barra no
+  cambia. El mismo valor fija el `text-scaling-factor` de GTK con `scripts/gtk-appearance.py` (quinto
+  argumento, validado antes de cualquier efecto), pero solo mientras `config.json` declara
+  `textScale` (la primera vez que se cambia): sin él no se toca el ajuste de `gsettings` del usuario.
+  Las aplicaciones Qt y la ventana de autenticación de Polkit (proceso aparte) conservan su tamaño.
+  «Por defecto» lo restaura. Desinstalar no toca `gsettings`: el factor se queda como estaba (véase
+  `docs/TEMAS.md` para restaurarlo). Un `resolved.json` anterior sin `textScale` se regenera y uno
+  con un valor no válido usa 100 con un aviso, sin descartar el resto. No añade sondeos al arrancar.
 
 - **El botón único de Eleven y CrystalShell ya no pierde el Bluetooth ni el volumen (#398).** Con
   esos temas la disposición apaga los módulos sueltos `bluetooth` y `audio`, pero el botón de

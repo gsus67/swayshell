@@ -20,6 +20,8 @@ ShellRoot {
     })
     readonly property var overflowEntries: Resolved.overflowEntries(root.runtime)
     property string loadedRevision: ""
+    // Whether config.json declares textScale: only then does swayshell write GTK's text-scaling-factor.
+    property bool textScaleDeclared: false
     property string startMenuPosition: "button"
     property var dock: ({enabled: false, position: "bottom", autohide: false})
     Binding { target: I18n; property: "language"; value: root.runtime.lang }
@@ -191,8 +193,10 @@ ShellRoot {
             accent: "#" + String(Theme.accent).slice(-6),
             accent_text: "#" + String(Theme.accentText).slice(-6)
         }) : ""
-        // GTK's text-scaling-factor follows the interface text size.
-        readonly property string textScale: root.loadedRevision ? (Theme.textScale / 100).toFixed(2) : ""
+        // GTK's text-scaling-factor follows the interface text size, but only once config.json declares it
+        // (or the user changes it): a value the user already had in gsettings is not overwritten.
+        readonly property string textScale: root.loadedRevision && root.textScaleDeclared
+            ? (Theme.textScale / 100).toFixed(2) : ""
         onTextScaleChanged: gtkRefresh.restart()
         onModeChanged: gtkRefresh.restart()
         onWindowOpacityChanged: gtkRefresh.restart()
@@ -223,7 +227,8 @@ ShellRoot {
                 "--expand-environment=no", "-p", "NoNewPrivileges=yes",
                 ...envArgs,
                 "--", "/usr/bin/python3", "-B", Quickshell.shellPath("../scripts/gtk-appearance.py"),
-                "theme", gtkTheme.palette, gtkTheme.mode, gtkTheme.windowOpacity, gtkTheme.textScale];
+                "theme", gtkTheme.palette, gtkTheme.mode, gtkTheme.windowOpacity,
+                ...(gtkTheme.textScale ? [gtkTheme.textScale] : [])];
             gtkTheme.running = true;
         }
     }
@@ -276,7 +281,8 @@ ShellRoot {
                 Theme.iconSet = candidate.bar.iconSet;
                 Theme.configuredIconFont = candidate.bar.iconFont;
                 Theme.configuredFont = candidate.font;
-                Theme.textScale = candidate.textScale;
+                Theme.textScale = candidate.textScale ?? 100;
+                root.textScaleDeclared = candidate.textScale !== null;
                 Theme.barOpacity = candidate.bar.opacity;
                 Theme.panelOpacity = candidate.bar.panelOpacity;
                 Theme.barColor = candidate.bar.color;

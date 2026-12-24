@@ -229,10 +229,26 @@ restaura.
 
 Con el mismo valor se fija el factor de texto de las aplicaciones GTK
 (`text-scaling-factor` de `org.gnome.desktop.interface`, con el mismo mecanismo
-que el tema GTK). No hay un mecanismo equivalente para las aplicaciones Qt: las
-aplicaciones Qt conservan su tamaño. No se añade ninguna comprobación al
-arrancar. Se guarda en `textScale` (entero; una versión anterior rechaza este
-campo: bórralo de `config.json` antes de volver atrás).
+que el tema GTK), pero solo mientras `config.json` declara `textScale`: la
+primera vez que lo cambias (también con «Por defecto», que escribe 100 y deja el
+factor en 1.00) o si ya lo escribiste a mano. Mientras `config.json` no lo
+declara, swayshell no toca ese ajuste y conserva el valor de accesibilidad que
+ya tuvieras en `gsettings`. No hay un mecanismo equivalente para las
+aplicaciones Qt: las aplicaciones Qt conservan su tamaño. No se añade ninguna
+comprobación al arrancar. Se guarda en `textScale` (entero; una versión anterior
+rechaza este campo: bórralo de `config.json` antes de volver atrás). Un valor no
+válido en `resolved.json` se ignora con un aviso y se usa 100, sin descartar el
+resto.
+
+La ventana de autenticación de Polkit (`swayshell-polkit.service`) es un proceso
+aparte, con su propio canal de seguridad que no lee la configuración de la
+interfaz: conserva siempre el tamaño del 100 %.
+
+**Desinstalación**: `scripts/install.sh --uninstall` no toca `gsettings`, así que
+el `text-scaling-factor` que fijó swayshell (por ejemplo 1.50) se queda como
+estaba. Para dejarlo como al principio, elige «Por defecto» antes de desinstalar
+(vuelve a 1.00) o, después, ejecuta
+`gsettings reset org.gnome.desktop.interface text-scaling-factor`.
 
 ## Vista de tareas
 

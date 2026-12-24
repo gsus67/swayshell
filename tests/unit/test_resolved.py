@@ -14,7 +14,8 @@ NODE = shutil.which("node")
 
 @unittest.skipUnless(NODE, "node requerido para ejercitar el validador usado por QML")
 class ResolvedTests(unittest.TestCase):
-    def sanitize(self, value, validator="sanitize"):
+    def sanitize(self, value, validator="sanitize", warnings=None):
+        """The validator's result; the warning keys it raised are appended to `warnings` when given."""
         result = subprocess.run(  # noqa: S603 - resolved node, fixed local validation script
             [NODE, "-e", """
                 const fs = require('fs');
@@ -23,11 +24,16 @@ class ResolvedTests(unittest.TestCase):
                 vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
                 const value = JSON.parse(fs.readFileSync(0, 'utf8'));
                 const accents = JSON.parse(fs.readFileSync(process.argv[3], 'utf8')).namedAccents;
-                console.log(JSON.stringify(context[process.argv[2]](value, () => {}, accents)));
+                const warned = [];
+                const result = context[process.argv[2]](value, key => warned.push(key), accents);
+                console.log(JSON.stringify({result, warned}));
             """, str(ROOT / "shell/core/Resolved.js"), validator, str(ROOT / "themes/retro-terminal.json")],
             input=json.dumps(value), text=True, capture_output=True, check=True, timeout=60,
         )
-        return json.loads(result.stdout)
+        output = json.loads(result.stdout)
+        if warnings is not None:
+            warnings.extend(output["warned"])
+        return output["result"]
 
     def candidate(self):
         return {"version": 1, "revision": "new", "theme": {}, "lang": "es",
@@ -120,15 +126,31 @@ class ResolvedTests(unittest.TestCase):
         self.assertIsNone(self.sanitize({**value, "font": "<b>Bad</b>"}))
         self.assertIsNone(self.sanitize({**value, "panels": {"background": {"mode": "blur"}}}))
 
-    def test_text_scale_defaults_to_one_hundred_and_accepts_only_the_choices(self):
+    def test_text_scale_survives_and_is_null_when_config_json_does_not_declare_it(self):
         value = self.candidate()
-        del value["textScale"]
-        self.assertEqual(self.sanitize(value)["textScale"], 100)
         for scale in (100, 115, 130, 150):
-            self.assertEqual(self.sanitize({**value, "textScale": scale})["textScale"], scale)
-        for bad in (0, 99, 120, 151, "130", 1.15, None, True):
+            warned = []
+            self.assertEqual(self.sanitize({**value, "textScale": scale}, warnings=warned)["textScale"], scale)
+            self.assertEqual(warned, [])
+        for undeclared in ("null", "missing"):
+            with self.subTest(textScale=undeclared):
+                candidate = dict(value)
+                del candidate["textScale"]
+                if undeclared == "null":
+                    candidate["textScale"] = None
+                warned = []
+                result = self.sanitize(candidate, warnings=warned)
+                self.assertEqual(result, {**value, "textScale": None})
+                self.assertEqual(warned, [])
+
+    def test_an_invalid_text_scale_falls_back_with_a_warning_and_keeps_the_rest_of_the_runtime(self):
+        value = self.candidate()
+        for bad in (0, 99, 120, 151, "130", 1.15, 130.5, True, [], {}):
             with self.subTest(scale=bad):
-                self.assertIsNone(self.sanitize({**value, "textScale": bad}))
+                warned = []
+                result = self.sanitize({**value, "textScale": bad}, warnings=warned)
+                self.assertEqual(result, {**value, "textScale": None})
+                self.assertEqual(warned, ["config.text_scale_fallback"])
 
     def test_panel_animation_survives_and_requires_a_boolean(self):
         value = self.candidate()
