@@ -9,6 +9,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El instalador habla español o inglés también sin Python (#375).** Sin Python 3.11 el
+  instalador no puede cargar los catálogos y casi todos sus mensajes (dependencias que faltan,
+  preguntas de instalación, uso, opción desconocida, Python necesario) salían solo en español, y
+  el aviso de ejecución como root no se traducía nunca. Ahora todos esos textos se ofrecen en
+  español e inglés según el idioma del sistema (`LC_ALL`, `LC_MESSAGES` o `LANG`), con una única
+  función `pick` en lugar de repetir la comprobación en cada mensaje. Nuevas pruebas, con perfil
+  aislado y sin Python en el `PATH`, fallan sin el arreglo y comprueban que los textos coinciden
+  con los catálogos.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del

@@ -615,6 +615,84 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Uso: install.sh", result.stdout)
 
+    def without_python(self, language, *, systemctl=True):
+        """A PATH with bash and dirname, but no Python, and the system language."""
+        tools = self.home / f"no-python-{systemctl}"
+        tools.mkdir(exist_ok=True)
+        for name in ("bash", "dirname"):
+            if not (tools / name).exists():
+                (tools / name).symlink_to(shutil.which(name))
+        if systemctl and not (tools / "systemctl").exists():
+            (tools / "systemctl").symlink_to(self.tools / "systemctl")
+        for name in ("LC_ALL", "LC_MESSAGES"):
+            self.env.pop(name, None)
+        self.env["PATH"] = str(tools)
+        self.env["LANG"] = language
+
+    def test_installer_without_python_speaks_the_system_language(self):
+        # Without Python the catalogs cannot be loaded: the texts written in install.sh must follow
+        # the system language, not only Spanish.
+        cases = {
+            "en_US.UTF-8": (("--help", "Usage: install.sh [--yes]"),
+                            ("--bogus", "Unknown option: --bogus"),
+                            ("--uninstall", "Python 3.11 or later is required."),
+                            ("", "Missing required dependencies: systemctl")),
+            "es_ES.UTF-8": (("--help", "Uso: install.sh [--yes]"),
+                            ("--bogus", "Opción desconocida: --bogus"),
+                            ("--uninstall", "Se necesita Python 3.11 o posterior."),
+                            ("", "Faltan dependencias obligatorias: systemctl")),
+        }
+        for language, options in cases.items():
+            for option, text in options:
+                with self.subTest(language=language, option=option):
+                    self.without_python(language, systemctl=bool(option))
+                    result = self.install(*filter(None, (option,)))
+                    self.assertIn(text, result.stdout + result.stderr)
+                    other = "Uso:|Opción|Se necesita|Faltan" if language.startswith("en") \
+                        else "Usage:|Unknown option|is required|Missing required"
+                    self.assertIsNone(re.search(other, result.stdout + result.stderr), result.stderr)
+
+    def test_installer_without_python_matches_the_catalogs(self):
+        script = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        pick = re.search(r"^pick\(\) \{.*?^\}", script, re.MULTILINE | re.DOTALL)
+        message = re.search(r"^message\(\) \{.*?^\}", script, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(pick)
+        self.assertIsNotNone(message)
+        keys = ("install.required_prompt", "install.package_command", "install.package_terminal_title",
+                "install.invalid_home", "install.fedora_key_missing", "install.package_terminal_missing",
+                "install.python_required")
+        for language in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            self.env.pop("LC_ALL", None)
+            self.env.pop("LC_MESSAGES", None)
+            self.env["LANG"] = language
+            for key in keys:
+                with self.subTest(language=language, key=key):
+                    harness = f"translator=\n{pick.group(0)}\n{message.group(0)}\nmessage {key}\n"
+                    result = run_in_group(["bash", "-c", harness], env=self.env, timeout=15)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), catalog[key])
+            with self.subTest(language=language, key="install.ui_dependencies_prompt"):
+                harness = f"translator=\n{pick.group(0)}\n{message.group(0)}\n" \
+                          "message install.ui_dependencies_prompt dependencies=foot\n"
+                result = run_in_group(["bash", "-c", harness], env=self.env, timeout=15)
+                self.assertEqual(result.stdout.strip(),
+                                 catalog["install.ui_dependencies_prompt"].replace("{dependencies}", "foot"))
+
+    def test_installer_refuses_root_in_the_system_language(self):
+        script = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        pick = re.search(r"^pick\(\) \{.*?^\}", script, re.MULTILINE | re.DOTALL)
+        line = re.search(r"^    (pick 'Ejecuta[^\n]*)$", script, re.MULTILINE)
+        self.assertIsNotNone(pick)
+        self.assertIsNotNone(line)
+        for language, text in (("en", "Run the installer as your own user."),
+                               ("es", "Ejecuta el instalador con tu usuario.")):
+            self.env.pop("LC_ALL", None)
+            self.env.pop("LC_MESSAGES", None)
+            self.env["LANG"] = language
+            result = run_in_group(["bash", "-c", f"{pick.group(0)}\n{line.group(1)}"], env=self.env, timeout=15)
+            self.assertEqual(result.stderr.strip(), text)
+
     def test_optional_tools_warn_without_running_or_blocking_installation(self):
         for name in ("bash", "python3", "dirname"):
             (self.tools / name).symlink_to(shutil.which(name))
