@@ -319,6 +319,116 @@ ShellRoot {
         self.assertEqual(lines, ["RUN true", "FINISHED 0", "STATE [true,true,false,false]"], output)
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_check_asked_while_the_killed_probe_is_closing_is_asked_again(self):
+        # Same gap, but with a bare check() (nobody called run()): whoever only waits for `checked`
+        # (GammaProbe.waiting, KeybindingsService.waitingForReader, NightlightService.startPending)
+        # must not be left hanging because the call found the signalled probe still running.
+        def prepare(root):
+            (root / "mock").mkdir()
+            (root / "mock" / "LocalRunner.qml").write_text(self.slow_probe_runner())
+
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock"
+ShellRoot {
+    property int ended: 0
+    LocalRunner {
+        id: runner
+        executable: "/usr/bin/true"
+        onProbeEnded: { ended++; runner.slow = false; runner.check(); console.log("ENDED " + ended); }
+        onCheckedChanged: console.log("CHECKED " + checked)
+    }
+    Timer {
+        interval: 900; running: true
+        onTriggered: {
+            console.log("STATE " + JSON.stringify([runner.checked, runner.exists, runner.missing, runner.busy, runner.recheck]));
+            Qt.quit();
+        }
+    }
+    Component.onCompleted: runner.check()
+}
+''', prepare)
+        lines = [line.split("qml: ", 1)[1] for line in output.splitlines()
+                 if line.split("qml: ", 1)[-1].startswith(("STATE ", "ENDED ", "CHECKED "))]
+        self.assertEqual(lines, ["ENDED 1", "CHECKED true", "STATE [true,true,false,false,false]"], output)
+
+    @staticmethod
+    def slow_service_mock(root, services):
+        # Mock directory with the slow-probe LocalRunner and the given services (qs.core import dropped).
+        mock = root / "mock"
+        mock.mkdir()
+        (mock / "LocalRunner.qml").write_text(HardwareTests.slow_probe_runner())
+        for name in ("HardwareModel.js", "SwayKeys.js"):
+            (mock / name).symlink_to(ROOT / "shell/core" / name)
+        for name in services:
+            source = (ROOT / "shell/core" / f"{name}.qml").read_text(encoding="utf-8")
+            (mock / f"{name}.qml").write_text(source.replace("import qs.core\n", "", 1))
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_keybindings_stops_waiting_for_the_reader_when_its_check_is_too_slow(self):
+        # The keys page shows "unavailable" instead of waiting for ever, and the next refresh asks again.
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock"
+ShellRoot {
+    KeybindingsService { id: keys }
+    Timer {
+        id: report
+        property int phase: 0
+        interval: 700; running: true; repeat: true
+        onTriggered: {
+            console.log("STATE " + JSON.stringify([keys.waitingForReader, keys.messageKey, keys.busy]));
+            if (phase++ === 0) {
+                keys.message("");
+                keys.refresh();
+                console.log("WAIT " + keys.waitingForReader);
+            } else Qt.quit();
+        }
+    }
+    Component.onCompleted: keys.refresh()
+}
+''', lambda root: self.slow_service_mock(root, ["KeybindingsService"]))
+        lines = [line.split("qml: ", 1)[1] for line in output.splitlines()
+                 if line.split("qml: ", 1)[-1].startswith(("STATE ", "WAIT "))]
+        unavailable = 'STATE [false,"about.keys.unavailable",false]'
+        self.assertEqual(lines, [unavailable, "WAIT true", unavailable], output)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_nightlight_drops_the_pending_start_when_its_checks_are_too_slow(self):
+        # The switch is not left dead: the start that waited for the probes is dropped, nothing starts,
+        # and pressing it again asks again.
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock"
+ShellRoot {
+    NightlightService {
+        id: night
+        settings: ({temperature: 4500})
+    }
+    Timer {
+        id: report
+        property int phase: 0
+        interval: 700; running: true; repeat: true
+        onTriggered: {
+            console.log("STATE " + JSON.stringify([night.startPending, night.active, night.checked]));
+            if (phase++ === 0) {
+                night.toggle();
+                console.log("WAIT " + night.startPending);
+            } else Qt.quit();
+        }
+    }
+    Component.onCompleted: { night.toggle(); console.log("WAIT " + night.startPending); }
+}
+''', lambda root: self.slow_service_mock(root, ["NightlightService"]))
+        lines = [line.split("qml: ", 1)[1] for line in output.splitlines()
+                 if line.split("qml: ", 1)[-1].startswith(("STATE ", "WAIT "))]
+        self.assertEqual(lines, ["WAIT true", "STATE [false,false,false]",
+                                 "WAIT true", "STATE [false,false,false]"], output)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_gamma_probe_stops_waiting_when_its_check_is_too_slow(self):
         # QuickSettings disables the Night Light controls while GammaProbe is busy: a check that
         # outlasts its deadline must not leave `waiting` set until the panel is reopened.

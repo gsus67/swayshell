@@ -25,10 +25,12 @@ Item {
     property var pendingArgs: null
     property var input: null // text for the child's stdin; without it stdin stays closed
     property bool lapsing: false // the deadline signalled the probe, which has not exited yet
+    property bool recheck: false // a check() arrived while the signalled probe was closing: ask again once it exits
     signal finished(int code, string data)
     signal probeEnded() // the probe ended without an answer: `checked` stays false
     function check(): void {
-        if (checked || probe.running) return;
+        if (checked) return;
+        if (probe.running) { if (lapsing) recheck = true; return; }
         probeDeadline.restart(); probe.running = true;
     }
     function run(args, stdinText): bool {
@@ -95,12 +97,13 @@ Item {
         onExited: (code, status) => {
             probeDeadline.stop();
             const lapsed = runner.lapsing;
-            runner.lapsing = false;
+            const again = runner.recheck || runner.pendingArgs !== null;
+            runner.lapsing = false; runner.recheck = false;
             // Ended by a signal (the deadline's, or someone else's): it says nothing about the tool.
             if (status !== 0) {
-                // The deadline already reported it; a run that arrived while the killed probe was still
-                // closing gets a new probe instead of ending with nothing checked.
-                if (lapsed) { if (runner.pendingArgs !== null) runner.check(); }
+                // The deadline already reported it; a check() or a run() that arrived while the killed probe
+                // was still closing gets a new probe instead of waiting for a `checked` that never comes.
+                if (lapsed) { if (again) runner.check(); }
                 // Someone else's signal: a pending run ends with finished(-1) at once and the next ask looks again.
                 else runner.undecided();
                 return;
