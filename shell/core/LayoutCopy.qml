@@ -8,8 +8,8 @@ import Quickshell.Io
 // them, and does it on a change of the file, never by running anything.
 //
 // It is more lenient than `swayshellctl`, which only keeps and undoes a copy that passes its whole check
-// (read_arrangement_snapshot, has_undo_copy). Here only the version and the shape of `modules` are checked. The CLI also
-// rejects: a version that is not an integer (`1.0` passes in JS), top-level keys other than version, bar,
+// (read_arrangement_snapshot, has_undo_copy). Here only the version and the shape of `modules` are checked. Among other things,
+// the CLI also rejects: a version that is not an integer (`1.0` passes in JS), top-level keys other than version, bar,
 // layout, modules and dock, entries with keys outside section, order and enabled, copies nested too deeply,
 // and a file that is not a regular one or is a symbolic link (a FileView follows links). Those copies are
 // never written by the CLI, and the state directory is the user's own, so nothing is crossed by reading
