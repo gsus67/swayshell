@@ -26,6 +26,40 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   dispositivo ficticio tampoco se ofrece como salida ni como entrada elegible en ningún panel, y
   ni el clic central ni la rueda del módulo suelto y del botón único actúan sobre él.
 
+- **Desinstalar retira la asociación de los `.exe` y su generador de miniaturas
+  (#374).** `scripts/install.sh --uninstall` nunca llamaba al controlador de
+  programas de Windows, que solo sabía instalarse: el lanzador
+  `swayshell-run-exe.desktop`, el generador `swayshell-exe.thumbnailer` y la
+  entrada de la lista de aplicaciones predeterminadas quedaban para siempre.
+  `exe_handler.py` admite ahora `uninstall` y el instalador lo ejecuta como
+  último paso. Quita el lanzador y el generador que son de swayshell, solo
+  nuestra entrada de los tipos `.exe` y `.msi` en la lista de aplicaciones
+  predeterminadas (de todas las que existan: cada `<escritorio>-mimeapps.list`
+  según `XDG_CURRENT_DESKTOP` y `mimeapps.list`) y las copias antiguas del
+  script y del lanzador que lleven la marca de swayshell. Conserva, avisando por
+  el error estándar con la ruta, un lanzador que no es nuestro (o un enlace o
+  una carpeta en su lugar) y un generador de otra copia o ruta, modificado, o
+  que es un enlace o una carpeta; con el lanzador conservado quedan también las
+  listas y las copias antiguas. Una lista que es un enlace o no es un archivo
+  normal no se edita: el paso falla y lo avisa, pero la desinstalación continúa
+  y termina bien, y las demás se limpian. No toca la marca de «desactivado». Si
+  la carpeta de datos o la ruta de esta copia no es válida, avisa de que no
+  pudo comprobar el generador y no lo quita; si la carpeta de configuración
+  es un enlace, no es una carpeta o no se puede abrir, no toca el lanzador,
+  la lista ni las copias antiguas, pero intenta quitar el generador. Si
+  falla `update-desktop-database` tras borrar el lanzador, quita igualmente
+  las copias antiguas. Cuando no puede completar el paso avisa de que no
+  pudo retirarlo del todo, y la desinstalación continúa sin terminar con
+  error por ello. `--dry-run` solo anuncia el paso si hay algo que quitar
+  (`exe_handler.py uninstall --check`); si no puede comprobarlo, porque la
+  desinstalación real también fallaría, avisa de ello en lugar de prometer una
+  retirada. Un fallo al editar `foot.ini` no impide retirar el controlador
+  (la desinstalación termina con error después). Si `~/.config/swayshell/app`
+  apunta a otra copia (o es un archivo, un directorio o un enlace roto), el paso
+  se omite, también en `--check` y `--dry-run`: el lanzador nombra el script
+  de la copia que lo instaló y sus entradas de las listas son de esa copia,
+  que sigue instalada. Nuevas pruebas con perfil aislado cubren el controlador
+  y el instalador, y `docs/INSTALACION.md` lo describe.
 - **Contraste del editor de la barra y de los botones de la barra (#150).** Un módulo del editor
   de la disposición de la barra bajo el ratón o con el foco se pinta con el acento sólido y su
   tinta propia (antes `muted` o `text` sobre el acento translúcido, de 1:1 a 3:1). Un botón de
@@ -134,7 +168,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   perfil de inicio y los enlaces `app`, `cli` y `keys`: corrige el problema y repite
   `--uninstall`. Una prueba hace la desinstalación completa en un perfil aislado, primero
   con la edición fallando y luego con éxito.
-
 - **La actualización con Git ignora los atributos y las exclusiones del usuario (#376).** El
   Git de la actualización del menú no fijaba `core.attributesFile` ni `core.excludesFile` y
   conservaba `XDG_CONFIG_HOME`, de modo que un `~/.config/git/attributes` con `eol=crlf`
