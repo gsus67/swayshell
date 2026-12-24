@@ -418,11 +418,10 @@ enlazado a `/var/mnt`, en la ruta real `/var/mnt/<nombre>`) puede quedar sin
 iconos de `.exe` ni miniaturas en Thunar. En ese caso aparece además **Reparar
 iconos y miniaturas**, solo si SELinux está en Enforcing o Permissive, existe
 `/usr/sbin/semanage` y la carpeta no tiene ya la etiqueta `user_home_t`. En el
-terminal flotante consulta primero las reglas locales y después muestra y, tras
-confirmar, ejecuta:
+terminal flotante muestra los tres comandos y, tras confirmar, ejecuta:
 
 ```sh
-sudo semanage fcontext -l -C -n   # consulta, antes de confirmar
+sudo semanage fcontext -l -C -n   # consulta, tras confirmar
 sudo semanage fcontext -a -t user_home_t "/mnt/<nombre>(/.*)?"
 sudo restorecon -R /mnt/<nombre>
 ```
@@ -470,21 +469,26 @@ UID se admite como dueño solo para mostrar el menú y para **Abrir** y
 **Desmontar**; **Montar al iniciar** y la reparación se ejecutan en el terminal,
 fuera del servicio, y exigen que el dueño sea `root`.
 
-Se detiene sin cambiar nada si la consulta falla o si alguna regla o
-equivalencia local puede afectar a `/mnt/<nombre>` o a algo dentro: `semanage`
-modificaría en silencio una regla previa o la nueva taparía una más concreta.
-Ante una expresión que no pueda descartar, también se detiene; por ejemplo, con
-cualquier regla que use `|` fuera de paréntesis o de una clase `[…]`. La carpeta
-debe ser un punto de montaje y seguir siendo el mismo disco antes de aplicar y
-al terminar; si no, no se da por reparada. Tampoco puede haber nada montado
-dentro (por ejemplo, `/dev` o `/home` enlazados en un chroot), porque
-`restorecon -R` entraría ahí: se comprueba en `/proc/self/mounts` al empezar,
-tras confirmar y justo antes de `restorecon`. Desmonta esos sistemas y repite.
-Si `restorecon` no llega a ejecutarse, falla o se interrumpe, la fila sigue
-disponible (queda una marca en
-`${XDG_STATE_HOME:-$HOME/.local/state}/swayshell/icons-repair/`) y, como la
-regla ya existe, al repetir solo ejecuta `restorecon`. Si lo que falla es añadir
-la regla, se conserva la marca que hubiera dejado una reparación anterior.
+El terminal muestra los tres comandos (consulta de las reglas locales, alta de la
+regla y `restorecon`) y no ejecuta nada con `sudo` hasta que confirmas; la consulta
+`semanage fcontext -l -C -n` es el primero que se lanza, justo después de confirmar.
+Como la consulta va después de confirmar, el alta de la regla se muestra siempre; si
+la regla ya existe, no se ejecuta y solo se vuelve a aplicar `restorecon` (el
+terminal lo avisa tras la confirmación). Se detiene sin cambiar nada si la consulta
+falla o si alguna regla o equivalencia local puede afectar a `/mnt/<nombre>` o a
+algo dentro: `semanage` modificaría en silencio una regla previa o la nueva taparía
+una más concreta. Ante una expresión que no pueda descartar, también se detiene; por
+ejemplo, con cualquier regla que use `|` fuera de paréntesis o de una clase `[…]`.
+La carpeta debe ser un punto de montaje y seguir siendo el mismo disco antes de
+aplicar y al terminar; si no, no se da por reparada. Tampoco puede haber nada
+montado dentro (por ejemplo, `/dev` o `/home` enlazados en un chroot), porque
+`restorecon -R` entraría ahí: se comprueba en `/proc/self/mounts` al empezar, tras
+confirmar, tras la consulta (que puede haber esperado la contraseña de `sudo`) y
+justo antes de `restorecon`. Desmonta esos sistemas y repite. Si `restorecon` no
+llega a ejecutarse, falla o se interrumpe, la fila sigue disponible (queda una marca
+en `${XDG_STATE_HOME:-$HOME/.local/state}/swayshell/icons-repair/`) y, como la regla
+ya existe, al repetir solo ejecuta `restorecon`. Si lo que falla es añadir la regla,
+se conserva la marca que hubiera dejado una reparación anterior.
 
 La contraseña la pide `sudo` en ese terminal; no se desactiva SELinux ni se
 tocan las reglas de `sudoers`. El cambio afecta a todos los archivos del disco,
