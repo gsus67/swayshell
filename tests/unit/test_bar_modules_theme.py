@@ -83,15 +83,24 @@ class BarModulesThemeTests(unittest.TestCase):
                     self.assertNotEqual(retro["frame"], solid["frame"])
                     self.assertNotEqual(retro["outline"], solid["outline"])
                     self.assertLess(retro["radius"], solid["radius"])
+                    # The asked level (panel, bar) is cut to the contrast limit of the theme.
+                    def cut(asked_percent, limit):
+                        return 1 - min(asked_percent, limit) / 100
+
                     for state, panel_alpha, bar_alpha in (
-                        (solid, 1, 1), (glass, 0.8, 0.6), (transparent, 0.72, 0.3),
+                        (solid, 1, 1),
+                        (glass, cut(20, glass["panelLimit"]), cut(40, glass["barLimit"])),
+                        (transparent, cut(28, transparent["panelLimit"]), cut(70, transparent["barLimit"])),
                     ):
                         self.assertAlmostEqual(state["panelAlpha"], panel_alpha, places=3)
                         self.assertAlmostEqual(state["barAlpha"], bar_alpha, places=3)
-                    self.assertLess(transparent["insetAlpha"], glass["insetAlpha"])
+                    self.assertLessEqual(transparent["insetAlpha"], glass["insetAlpha"])
+                    if glass["panelLimit"] >= 20 and transparent["panelLimit"] >= 28:
+                        self.assertLess(transparent["insetAlpha"], glass["insetAlpha"])
                     # Even the filled controls must let the desktop show through.
-                    self.assertLess(glass["composedAlpha"], 0.90)
-                    self.assertLess(transparent["composedAlpha"], 0.85)
+                    self.assertLess(glass["composedAlpha"], 0.90 if glass["panelLimit"] >= 20 else 1)
+                    self.assertLess(transparent["composedAlpha"],
+                                    0.85 if transparent["panelLimit"] >= 28 else 1)
 
 
 PROBE = """
@@ -168,6 +177,7 @@ ShellRoot {
             frame: background.color.toString(), themeFrame: Theme.panelBackground.toString(),
             outline: outline.border.color.toString(), themeAccent: Theme.accent.toString(),
             radius: background.radius, barAlpha: Theme.barBackground.a,
+            panelLimit: Theme.glassContrastLimit, barLimit: Theme.barContrastLimit,
             panelAlpha: background.color.a, insetAlpha: fill.color.a,
             composedAlpha: 1 - (1 - background.color.a) * (1 - fill.color.a),
             contentThemed: colors.includes(fill.color.toString())

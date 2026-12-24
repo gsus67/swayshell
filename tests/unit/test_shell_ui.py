@@ -732,7 +732,7 @@ ShellRoot {
         const caption = part(inactive, "caption");
         const urgentCaption = part(urgent, "caption");
         return {flat: Theme.flatBar, bar: Theme.barBackground.a, status: status.width,
-            barColor: Theme.barBackground.toString(),
+            barColor: Theme.barBackground.toString(), barLimit: Theme.barContrastLimit,
             barContrast: (Theme.luminance(Theme.barBackground) + 0.05) / (Theme.luminance(Theme.barForeground) + 0.05),
             clock: clock.color.a, font: Theme.barFontFamily,
             mark: [marker.visible, marker.width, marker.height, marker.color.toString()],
@@ -806,9 +806,17 @@ ShellRoot {
             self.assertGreaterEqual(light_sway_look["barContrast"], 4.5)
             self.assertTrue(light_flat["flat"])
             self.assertFalse(light_gotas["flat"])
-            self.assertEqual(light_flat["barColor"], "#4df8fafc")
-            self.assertEqual(light_gotas["barColor"], "#99f8fafc")
-            self.assertEqual((light_black["barColor"], light_black["defaultInk"]), ("#4d000000", "#ffffff"))
+            # The asked level (70 % transparent, 40 % glass) is cut to the contrast limit of the bar. Qt writes a
+            # fully opaque color as #rrggbb and any other as #aarrggbb.
+            def bar_color(state, asked, rgb):
+                opaque = 100 - min(asked, state["barLimit"])
+                alpha = (opaque * 255 * 2 + 100) // 200
+                return f"#{rgb}" if alpha == 255 else f"#{alpha:02x}{rgb}"
+
+            self.assertEqual(light_flat["barColor"], bar_color(light_flat, 70, "f8fafc"))
+            self.assertEqual(light_gotas["barColor"], bar_color(light_gotas, 40, "f8fafc"))
+            self.assertEqual((light_black["barColor"], light_black["defaultInk"]),
+                             (bar_color(light_black, 70, "000000"), "#ffffff"))
 
     def test_unavailable_buttons_look_unavailable_but_labels_do_not(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1639,6 +1647,7 @@ ShellRoot {
             const nerdFont = Icons.findNerdFont("missing", ["Symbols Nerd Font Mono"]);
             const chosen = Icons.findNerdFont("CaskaydiaMono NF", ["CaskaydiaMono NF", "Symbols Nerd Font Mono"]);
             console.log("RESULT " + JSON.stringify({unicode, noFont, nerdFont, chosen, opaque, half,
+                panelLimit: Theme.glassContrastLimit,
                 labels: visibleItems(panel).filter(item => typeof item.label === "string").map(item => item.label),
                 height: panel.implicitHeight, hasWifi: network.hasWifi,
                 metrics: metrics.map(item => ({key: item.labelKey, value: item.value, opacity: item.opacity}))}));
@@ -1671,7 +1680,9 @@ ShellRoot {
             self.assertEqual(actual["nerdFont"], "Symbols Nerd Font Mono")
             self.assertEqual(actual["chosen"], "CaskaydiaMono NF")
             self.assertAlmostEqual(actual["opaque"], 1)
-            self.assertAlmostEqual(actual["half"], 0.75, places=4)
+            # The 50 % asked is cut to the glass cap (25 %) and to the limit the colors keep readable without blur.
+            self.assertTrue(0 <= actual["panelLimit"] <= 32)
+            self.assertAlmostEqual(actual["half"], 1 - min(25, actual["panelLimit"]) / 100, places=4)
             self.assertFalse(actual["hasWifi"])
             messages = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
             dns_labels = [label for key, label in messages.items() if key.startswith("network.dns_")]

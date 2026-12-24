@@ -201,7 +201,7 @@ Item {
         if (!firewall)
             return Theme.muted;
         if (firewall.messageIsError || firewall.backend === "none")
-            return Theme.warning;
+            return Theme.statusWarn;
         if (firewall.busy || firewall.messageKey || firewall.active)
             return Theme.accent;
         return Theme.muted;
@@ -623,7 +623,7 @@ Item {
                         slotSize: Theme.menuDetailHeight * 1.5
                         inkSize: Math.round(slotSize * 0.65)
                         text: Icons.glyph("firewall")
-                        color: view.firewall && view.firewall.active ? Theme.accent : Theme.critical
+                        color: view.firewall && view.firewall.active ? Theme.statusGood : Theme.statusWarn
                     }
                     ListRow {
                         id: statusRow
@@ -632,7 +632,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         icon: ""
                         label: view.firewall && view.firewall.active ? I18n.t("firewall.state_active") : I18n.t("firewall.state_inactive")
-                        labelColor: view.firewall && view.firewall.active ? Theme.accent : Theme.critical
+                        labelColor: view.firewall && view.firewall.active ? Theme.statusGood : Theme.statusWarn
                         detail: view.firewall && view.firewall.active ? I18n.t("firewall.badge_active") : I18n.t("firewall.badge_inactive")
                         accessibleDescription: detail
                     }
@@ -645,7 +645,7 @@ Item {
                     text: view.bootWarning || I18n.t("firewall.boot_enabled")
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
-                    color: view.bootWarning ? Theme.warning : Theme.muted
+                    color: view.bootWarning ? Theme.statusWarn : Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.labelFontSize
                 }
@@ -656,7 +656,7 @@ Item {
                     text: I18n.t("firewall.pkexec_missing")
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
-                    color: Theme.warning
+                    color: Theme.statusWarn
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.labelFontSize
                 }
@@ -667,7 +667,7 @@ Item {
                     text: I18n.t("firewall.polkit_agent_missing")
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
-                    color: Theme.warning
+                    color: Theme.statusWarn
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.labelFontSize
                 }
@@ -1248,7 +1248,7 @@ Item {
                                 text: I18n.t("firewall.port_invalid")
                                 textFormat: Text.PlainText
                                 wrapMode: Text.WordWrap
-                                color: Theme.warning
+                                color: Theme.statusWarn
                                 font.family: Theme.fontFamily
                                 font.pixelSize: Theme.labelFontSize
                             }
@@ -1303,7 +1303,7 @@ Item {
                     text: I18n.t("firewall.rules_incomplete")
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
-                    color: Theme.warning
+                    color: Theme.statusWarn
                     font { family: Theme.fontFamily; pixelSize: Theme.labelFontSize }
                 }
                 Text {
@@ -1372,7 +1372,7 @@ Item {
                         objectName: "firewallService_" + modelData.id
                         icon: Icons.glyph("firewall")
                         label: modelData.label
-                        labelColor: !view.firewall.rulesLoaded ? Theme.muted : modelData.allowed ? Theme.accent : Theme.critical
+                        labelColor: !view.firewall.rulesLoaded ? Theme.muted : modelData.allowed ? Theme.statusGood : Theme.statusWarn
                         contextLabel: modelData.port.toUpperCase()
                         detail: !view.firewall.rulesLoaded ? view.rulesUnavailableText : I18n.t(modelData.allowed ? "firewall.allowed" : "firewall.no_explicit_rule")
                         accessibleDescription: contextLabel + " · " + detail

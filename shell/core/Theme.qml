@@ -142,10 +142,87 @@ Singleton {
         return isPanelInset(item) ? panelInsetAccentText : accentText;
     }
 
+    // The widest level of each mode, cut to what the theme keeps readable (glassContrastLimit and barContrastLimit).
     function transparencyLimit(mode: string, panel: bool): int {
-        if (panel)
-            return mode === "glass" ? 25 : mode === "transparent" ? 32 : 0;
-        return mode === "glass" ? 80 : mode === "transparent" ? 100 : 0;
+        return Math.min(panel ? glassContrastLimit : barContrastLimit,
+                        panel ? (mode === "glass" ? 25 : mode === "transparent" ? 32 : 0)
+                              : (mode === "glass" ? 80 : mode === "transparent" ? 100 : 0));
+    }
+
+    // No blur: the desktop shows through the panel glass, so a theme can only be thinned while every ink keeps
+    // 4.5:1 over the panel, a card and an inset fill on a black and on a white desktop. This is the thinnest
+    // level (percent, at most the widest panel limit) that does, in the current light or dark mode.
+    readonly property var glassAccents: [accent, tone("accent", text),
+        ...accentOptions.slice(1).map(name => namedAccents[name][light ? 1 : 0])]
+    readonly property int glassContrastLimit: glassLimit()
+
+    function glassLimit(): int {
+        let percent = 0;
+        while (percent < 32 && glassFits(percent + 1))
+            percent++;
+        return percent;
+    }
+
+    // Front color at alpha over an opaque back color.
+    function mixOver(front: color, alpha: real, back: color): color {
+        return Qt.rgba(alpha * front.r + (1 - alpha) * back.r, alpha * front.g + (1 - alpha) * back.g,
+                       alpha * front.b + (1 - alpha) * back.b, 1);
+    }
+
+    function glassFits(percent: int): bool {
+        const alpha = 1 - percent / 100;
+        const insetAlpha = Math.pow(alpha, 4);
+        const inks = [text, muted, warning, critical, statusGood, statusWarn, statusBad, ...glassAccents];
+        for (const desktop of [black, white]) {
+            const panel = mixOver(base, alpha, desktop);
+            const backgrounds = [panel, mixOver(surface, alpha, panel), mixOver(surface, insetAlpha, panel)];
+            for (const ink of inks) {
+                for (const background of backgrounds) {
+                    if (contrast(ink, background) < 4.5)
+                        return false;
+                }
+            }
+            // Accent fills (accentGlass and panelInsetAccent) carry their own ink.
+            for (const fill of glassAccents) {
+                if (contrast(contrastingInk(fill), mixOver(fill, alpha, panel)) < 4.5
+                        || contrast(contrastingInk(mixOver(fill, insetAlpha, base)), mixOver(fill, insetAlpha, panel)) < 4.5)
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    // The bar has no blur either. Its limit is the widest level (percent, at most 100) at which its inks (the
+    // foreground, muted, warning, critical and every accent), the foreground over its hover fill and the ink of
+    // an accent fill keep 4.5:1 over the bar on a black and on a white desktop. 0 means these colors allow no glass.
+    readonly property int barContrastLimit: barLimit()
+
+    function barLimit(): int {
+        let percent = 0;
+        while (percent < 100 && barFits(percent + 1))
+            percent++;
+        return percent;
+    }
+
+    function barFits(percent: int): bool {
+        const alpha = 1 - percent / 100;
+        const inks = [barForeground, muted, warning, critical, ...glassAccents];
+        for (const desktop of [black, white]) {
+            const bar = mixOver(barTint, alpha, desktop);
+            for (const ink of inks) {
+                if (contrast(ink, bar) < 4.5)
+                    return false;
+            }
+            // barHover is the foreground at 15% of the bar alpha.
+            if (contrast(barForeground, mixOver(barForeground, 0.15 * alpha, bar)) < 4.5)
+                return false;
+            // barAccentFill carries accentText (the ink the fill gets from contrastingInk).
+            for (const fill of glassAccents) {
+                if (contrast(contrastingInk(fill), mixOver(fill, alpha, desktop)) < 4.5)
+                    return false;
+            }
+        }
+        return true;
     }
 
     function transparencyPercent(mode, value, legacyOpacity = 1, panel = false) {
@@ -169,12 +246,13 @@ Singleton {
     // Each token has two literal inks, one for dark and one for light surfaces. They are never read from a
     // theme or palette. The ink with the better contrast against the real `surface` (what is painted, so a
     // theme whose surface does not follow `light`, such as Eleven in dark mode, still gets a readable one) wins.
+    // The inks are also deep or pale enough to read (4.5:1) over Crystal's thin glass on a black or a white desktop.
     readonly property color statusGoodForDark: "#4ade80"
-    readonly property color statusGoodForLight: "#166534"
+    readonly property color statusGoodForLight: "#14532d"
     readonly property color statusWarnForDark: "#facc15"
-    readonly property color statusWarnForLight: "#854d0e"
-    readonly property color statusBadForDark: "#f87171"
-    readonly property color statusBadForLight: "#b91c1c"
+    readonly property color statusWarnForLight: "#713f12"
+    readonly property color statusBadForDark: "#fca5a5"
+    readonly property color statusBadForLight: "#991b1b"
     readonly property color statusGood: contrast(statusGoodForDark, surface) >= contrast(statusGoodForLight, surface) ? statusGoodForDark : statusGoodForLight
     readonly property color statusWarn: contrast(statusWarnForDark, surface) >= contrast(statusWarnForLight, surface) ? statusWarnForDark : statusWarnForLight
     readonly property color statusBad: contrast(statusBadForDark, surface) >= contrast(statusBadForLight, surface) ? statusBadForDark : statusBadForLight

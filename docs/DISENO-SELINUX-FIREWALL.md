@@ -1022,8 +1022,8 @@ oscuro y claro y con `panels.background.mode` (`solid`, `glass`, `transparent`):
 | Texto secundario | `Theme.muted` | Nombres técnicos (`httpd_can_network_connect`), fechas, subtítulos, etiquetas de sección y reglas de fábrica. |
 | Advertencia / regular (amarillo) | `Theme.statusWarn` (token nuevo, amarillo fijo) | Estado `Permissive`, Cortafuegos inactivo, alertas de `setroubleshoot`, bordes de `CommandConfirmationCard` y paquetes ausentes. |
 | Crítico / desprotegido (rojo) | `Theme.statusBad` (token nuevo, rojo fijo) | Estado `Disabled` de SELinux o error grave de estado. |
-| Borde sutil de tarjetas | `Qt.alpha(Theme.muted, 0.3)` / `Theme.panelOutline` | Separación ligera entre tarjetas sin ruido visual. |
-| Controles deshabilitados | `Theme.disabledControlOpacity` (`0.55`) | Botones e interruptores durante carga, lectura o modo `Disabled`. |
+| Borde de tarjetas | `Theme.muted` (opaco, 1 px) | Separa cada tarjeta del fondo con un contraste de al menos 3:1 frente a `surface` y `base` en todos los temas y modos (también cuando ambos casi coinciden, como en Eleven). |
+| Controles deshabilitados | `Theme.disabledControlOpacity` (`0.55`) | Botones e interruptores durante carga, lectura o modo `Disabled`. Nunca el texto de una tarjeta: durante una relectura solo se atenúa su fondo y una nota dice «Consultando…». |
 
 **Semáforo de estado (colores fijos, no temáticos).** Los estados de
 seguridad usan los colores clásicos de un cortafuegos y no cambian de tono con

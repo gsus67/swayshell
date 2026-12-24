@@ -1207,19 +1207,22 @@ ShellRoot {
     }
 
     function startAll() {
-        // 6. A read over a state that is already shown: the indicator and the dimmed card appear.
+        // 6. A read over a state that is already shown: the indicator appears and the card fill dims, never its text.
         stale.applyOutput(0, 0, JSON.stringify({ok: true, status: "ok", mode: "enforcing", policy: "targeted",
                                                   configMode: "enforcing", messageKey: ""}));
         const card = named(staleView, "selinuxSummaryCard");
         const message = named(staleView, "selinuxMessage");
         const reload = named(staleView, "selinuxReload");
-        check("stale_idle", stale.status === "ok" && !message.visible && card.opacity === 1 && reload.interactive);
+        check("stale_idle", stale.status === "ok" && !message.visible && card.opacity === 1
+            && Qt.colorEqual(card.color, Theme.surfaceGlass) && reload.interactive);
         stale.loading = true;
         check("stale_loading", stale.status === "ok" && message.visible
-            && message.text === I18n.t("selinux.loading") && card.opacity === Theme.disabledControlOpacity
+            && message.text === I18n.t("selinux.loading") && card.opacity === 1
+            && Math.abs(card.color.a - Theme.panelAlpha * Theme.disabledControlOpacity) < 0.001
             && !reload.interactive);
         stale.loading = false;
-        check("stale_done", !message.visible && card.opacity === 1 && reload.interactive);
+        check("stale_done", !message.visible && card.opacity === 1
+            && Qt.colorEqual(card.color, Theme.surfaceGlass) && reload.interactive);
 
         // 5c. A second refresh while the first runs starts nothing (one process, one line in the file).
         const first = twice.refresh();

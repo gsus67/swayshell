@@ -1127,6 +1127,7 @@
   "startmenu.transparency": "Nivel de transparencia",
   "startmenu.transparency_level": "Transparencia: {percent} %",
   "startmenu.transparency_auto": "Usar la transparencia predeterminada",
+  "startmenu.transparency_unavailable": "Con estos colores no se admite transparencia: el texto dejaría de leerse sobre el escritorio.",
   "startmenu.shell_font": "Fuente de la interfaz",
   "startmenu.opt_transparent": "Transparente",
   "startmenu.opt_glass": "Cristal",

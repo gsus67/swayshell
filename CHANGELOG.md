@@ -9,6 +9,36 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Contraste de los temas y de las pantallas de seguridad (#150).** Una revisión midió
+  contrastes por debajo de los umbrales (4,5:1 texto, 3:1 no texto). El tema `cielo` oscuro
+  usaba `#e81123` (crítico), `#0078d4` (acento) y los acentos con nombre naranja `#f7630c` y
+  púrpura `#b146c2`, todos bajo 4,5:1 sobre sus fondos: pasan a `#ff6b6b`, `#3b9eea`,
+  `#f96f1c` y `#d070e0` (el claro no cambia). Las tintas de estado se afinan (`statusGood` y
+  `statusWarn` más oscuras sobre fondo claro, `statusBad` más pálida sobre fondo oscuro y
+  más oscura sobre claro) para leerse a 4,5:1 también sobre el cristal de CrystalShell con un
+  escritorio negro o blanco detrás. El estado del cortafuegos usa `statusGood`/`statusWarn`
+  (antes acento y crítico; «sin regla explícita» ya no se pinta de rojo) y todos los avisos de
+  Cortafuegos y SELinux usan `statusWarn` en lugar de mezclarlo con `Theme.warning`. Las
+  tarjetas de SELinux mientras se consulta ya no bajan la opacidad de todo, texto incluido:
+  solo se atenúa su fondo y una nota («Consultando…») lo indica; Booleanos la muestra
+  también sobre la lista anterior. El borde de las tarjetas de seguridad pasa de un `muted`
+  casi transparente (1,05–2,29:1) a `Theme.muted` opaco (≥3:1 en todos los temas), sin
+  cambiar el estilo. La prueba de contraste cubre ahora todos los `themes/*.json`, claro y
+  oscuro, acento automático y con nombre, el borde de las tarjetas, las tintas de estado y
+  el cristal de CrystalShell en el peor caso (escritorio negro o blanco), con los umbrales
+  4,5 (texto) y 3 (no texto). Además, la transparencia de los paneles (cristal 25 %, transparente
+  32 %) ya no puede bajar el texto de 4,5:1 sobre un escritorio blanco o negro en ningún tema, en
+  claro ni en oscuro: `Theme.transparencyLimit` aplica el tope que cada tema aguanta
+  (`Theme.glassContrastLimit`, que comprueba tintas, acentos y el texto de los rellenos de acento
+  sobre el panel, una tarjeta y un relleno interno), así que el deslizador de Paneles y el
+  porcentaje guardado se recortan a él. La barra tiene su propio tope (`Theme.barContrastLimit`:
+  tintas, acentos, el relleno de acento con su texto y el resalte al pasar el ratón), de modo que
+  también cumple 4,5:1 sin depender del desenfoque; los valores fijos (cristal 25 %/80 %,
+  transparente 32 %/100 %) solo se aplican si el tema aguanta tanto, y el 16 % automático de
+  CrystalShell y el 40 %/70 % de la barra se recortan igual. Si el tope de un tema es 0, el
+  deslizador de Apariencia queda desactivado y la nota nueva `startmenu.transparency_unavailable`
+  (es y en) explica por qué. La prueba recorre todos los temas, claro y oscuro, y comprueba ambos
+  topes contra una comprobación independiente.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del

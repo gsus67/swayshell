@@ -150,9 +150,9 @@ Cada entrada es un par `[colorOscuro, colorClaro]` en formato `#RRGGBB`:
   "surface": "#2d2d2d",
   "text": "#ffffff",
   "muted": "#a1a1a1",
-  "accent": "#0078d4",
+  "accent": "#3b9eea",
   "warning": "#ffb900",
-  "critical": "#e81123",
+  "critical": "#ff6b6b",
   "radius": 8,
   "spacing": 8,
   "font": "JetBrainsMono Nerd Font",
@@ -181,9 +181,9 @@ Cada entrada es un par `[colorOscuro, colorClaro]` en formato `#RRGGBB`:
   "namedAccents": {
     "blue": ["#4cc2ff", "#0067c0"],
     "green": ["#6ccb5f", "#0f7b0f"],
-    "orange": ["#f7630c", "#b44000"],
+    "orange": ["#f96f1c", "#b44000"],
     "pink": ["#f468a2", "#c30052"],
-    "purple": ["#b146c2", "#744da9"]
+    "purple": ["#d070e0", "#744da9"]
   }
 }
 ```
@@ -625,10 +625,13 @@ mosaicos, sin cambiar la distribución interna de los demás paneles.
   valor manda el tuyo: la configuración predeterminada trae `solid` y las
   antiguas pueden tener `transparent`. Para ver el cristal, ejecuta
   `swayshellctl appearance background.mode auto`.
-- La transparencia automática en cristal es del 16 % en la barra y en los
-  paneles (otros temas usan 40 % y 20 %), para que el texto siga legible sobre
-  cualquier fondo. Con `panels.background.mode: "auto"`, los paneles siguen a la
-  barra. Si fijas un porcentaje, manda el tuyo.
+- La transparencia automática en cristal pide el 16 % en la barra y en los
+  paneles (otros temas piden 40 % y 20 %), para que el texto siga legible sobre
+  cualquier fondo. Ese valor es el que se pide: se recorta al tope de contraste
+  de cada tema (ver «Contraste» más abajo), así que en un tema con tintas poco
+  contrastadas el porcentaje real es menor. Con `panels.background.mode: "auto"`,
+  los paneles siguen a la barra. Si fijas un porcentaje, manda el tuyo, también
+  recortado a ese tope.
 - El botón de Inicio usa el color de acento y mide al menos 40 px de ancho.
 - Ajustes rápidos muestra en un solo botón los iconos de red, volumen y batería
   disponibles; si no hay ninguno, conserva su icono general. Los módulos sueltos
@@ -656,9 +659,15 @@ mosaicos, sin cambiar la distribución interna de los demás paneles.
 | `critical` | `#ff9d96` | `#9a1f19` | rojo |
 
 Estos colores y los acentos con nombre alcanzan al menos 4,5:1 sobre `base` y
-`surface` opacos, y sobre `base` con el cristal automático encima de un fondo
-blanco o negro puro. Un color o un porcentaje de transparencia elegidos a mano y
-el modo `transparent` quedan fuera de esa medida.
+`surface` opacos y sobre el cristal de los paneles encima de un fondo blanco o
+negro puro. Para que se cumpla con cualquier porcentaje, la transparencia de los
+paneles y la de la barra (modos `glass` y `transparent`) no pasa del límite que
+cada tema aguanta con esa medida, en claro y en oscuro, sin contar con ningún
+desenfoque: el deslizador de **Apariencia → Paneles** y el de **Barra** muestran
+ese tope en lugar de los máximos fijos (25 % y 32 % en los paneles, 80 % y 100 %
+en la barra), que solo se aplican si el tema aguanta más. Si un tema no admite
+ninguna transparencia (tope 0), el deslizador queda desactivado y una nota
+explica el motivo. Un color de fondo elegido a mano queda fuera de esa medida.
 
 ### Disposición Crystal
 

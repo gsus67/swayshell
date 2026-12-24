@@ -296,10 +296,15 @@ Eleven y la barra de tareas.
     cuando hay una barra anterior que recuperar; el tema no cambia.
 
 En **Barra** y **Paneles**, cada deslizador ajusta su propio nivel de
-transparencia. El cristal admite 0–80 % y el modo transparente admite 0–100 %.
+transparencia. El tope del deslizador depende del tema, de su modo claro u
+oscuro y del modo de fondo: como mucho 80 % (barra) o 25 % (paneles) en cristal
+y 100 % (barra) o 32 % (paneles) en transparente, recortado hasta donde el texto
+conserva un contraste de 4,5:1. Si el tema no admite ninguna transparencia, el
+deslizador queda desactivado y una nota lo explica.
 El botón **Auto** restaura el nivel del modo activo, 40 % para cristal (16 % con
-el tema `crystalshell`) y 70 % para transparente. En modo sólido, el deslizador
-queda oculto. Las letras, los iconos y los bordes conservan su opacidad.
+el tema `crystalshell`) y 70 % para transparente, con el mismo recorte. En modo
+sólido, el deslizador queda oculto. Las letras, los iconos y los bordes
+conservan su opacidad.
 
 Cada cambio se guarda en `config.json` y se aplica al menú, a los paneles y a la
 barra. Al cambiar la paleta, swayshell actualiza el bloque de colores gestionado

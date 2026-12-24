@@ -27,7 +27,7 @@ Item {
     readonly property color tone: mode === "enforcing" ? Theme.statusGood
         : mode === "permissive" ? Theme.statusWarn
         : mode === "disabled" || failed ? Theme.statusBad
-        : Qt.alpha(Theme.muted, 0.3)
+        : Theme.muted
     readonly property string modeText: mode === "" ? "" : I18n.t("selinux.mode_" + mode)
     readonly property string messageText: {
         if (!loaded || reading)
@@ -171,7 +171,7 @@ Item {
                     ? I18n.t(view.selinux.actionPreviewMessageKey) : ""
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
-                color: Theme.warning
+                color: Theme.statusWarn
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.labelFontSize
             }
@@ -209,8 +209,8 @@ Item {
             width: parent.width
             implicitHeight: cardColumn.implicitHeight + 2 * Theme.spacing
             border.color: view.tone
-            // The state on show may be stale while a new read runs: the card dims and says so.
-            opacity: view.reading && view.loaded ? Theme.disabledControlOpacity : 1
+            // The state on show may be stale while a new read runs: only the fill dims (never the text) and the note says so.
+            color: view.reading && view.loaded ? Qt.alpha(Theme.surface, Theme.panelAlpha * Theme.disabledControlOpacity) : Theme.surfaceGlass
 
             Column {
                 id: cardColumn
