@@ -281,7 +281,8 @@ Item {
             missing: I18n.t("display.brightness_missing", {tool: tool}),
             denied: I18n.t("display.brightness_denied"),
             no_bus: I18n.t("display.brightness_no_bus"),
-            unsupported: I18n.t("display.brightness_unsupported")
+            unsupported: I18n.t("display.brightness_unsupported"),
+            error: I18n.t("display.brightness_read_error")
         })[reading.state] ?? "";
     }
 

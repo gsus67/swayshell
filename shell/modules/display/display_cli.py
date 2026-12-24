@@ -1368,13 +1368,22 @@ def bus_openable(bus, dev_dir=None):
     return BUS_PATTERN.fullmatch(bus) is not None and os.access(dev_dir / f"i2c-{bus}", os.R_OK | os.W_OK)
 
 
-def read_vcp(tool, bus):
-    """(actual, máximo) del brillo por DDC/CI en un bus, o None si el monitor no responde."""
-    text = tool([DDCUTIL, "--bus", bus, "getvcp", "10", "--brief"], TIMEOUT_SECONDS)
+def parse_vcp(text):
+    """(actual, máximo) del brillo en la respuesta de `getvcp`, o None si no es una lectura válida."""
     match = BRIGHTNESS_VCP.fullmatch(text.strip()) if text else None
     if match is None or int(match.group(2)) <= 0 or int(match.group(1)) > int(match.group(2)):
         return None
     return int(match.group(1)), int(match.group(2))
+
+
+def vcp_text(tool, bus):
+    """Respuesta de `ddcutil getvcp` del brillo en un bus, o None si el programa falla o agota el plazo."""
+    return tool([DDCUTIL, "--bus", bus, "getvcp", "10", "--brief"], TIMEOUT_SECONDS)
+
+
+def read_vcp(tool, bus):
+    """(actual, máximo) del brillo por DDC/CI en un bus, o None si el monitor no responde."""
+    return parse_vcp(vcp_text(tool, bus))
 
 
 def ddc_unavailable():
@@ -1390,21 +1399,26 @@ def ddc_unavailable():
 def read_backlights(internal, tool):
     """Da a cada panel interno su retroiluminación y la lee.
 
-    Cada uno recibe la que el núcleo cuelga de su conector. Con un solo panel y sin ninguna ligada a un
-    conector, vale la predeterminada de brightnessctl. Con varios paneles, el que no tiene la suya queda
-    sin control: dos paneles no pueden compartir el mismo dispositivo.
+    Cada uno recibe la que el núcleo cuelga de su conector. Con un solo panel y sin ninguna retroiluminación
+    ligada a un conector, vale la predeterminada de brightnessctl. Si alguna está ligada (aunque sea a otro
+    conector) o hay varios paneles, el que no tiene la suya queda sin control: la predeterminada podría ser
+    la de otro panel, y dos paneles no pueden compartir el mismo dispositivo. Si brightnessctl falla o agota
+    el plazo, el panel queda en «error»; si responde algo que no es una lectura, en «unsupported».
     """
     owned = backlight_connectors()
     for entry in internal:
         device = owned.get(entry["name"])
-        if device is None and len(internal) > 1:
+        if device is None and (owned or len(internal) > 1):
             continue
         argv = [BRIGHTNESSCTL, "--machine-readable", "--class=backlight"]
         if device is not None:
             argv += ["--device", device]
-        reading = parse_backlight(tool([*argv, "info"], TIMEOUT_SECONDS))
+        text = tool([*argv, "info"], TIMEOUT_SECONDS)
+        reading = parse_backlight(text)
         if reading is not None:
             entry.update(state="ok", percent=reading["percent"], ref=reading["device"])
+        elif text is None:
+            entry["state"] = "error"
 
 
 def read_brightness(executor, tool):
@@ -1434,14 +1448,21 @@ def read_brightness(executor, tool):
         if reason is not None:
             entry["state"] = reason
             continue
+        # `detect` falla o agota su plazo (un fallo pasajero de DDC/CI): no es que el monitor no tenga control.
+        if detected is None:
+            entry["state"] = "error"
+            continue
         bus = buses.get(entry["name"], unusable.get(entry["name"]))
         # i2c_state solo mira si algún bus de vídeo se abre: el de este monitor puede estar denegado.
         if bus is not None and not bus_openable(bus):
             entry["state"] = "denied"
         elif entry["name"] in buses:
-            reading = read_vcp(tool, bus)
+            text = vcp_text(tool, bus)
+            reading = parse_vcp(text)
             if reading is not None:
                 entry.update(state="ok", percent=round(reading[0] / reading[1] * 100), ref=bus)
+            elif text is None:
+                entry["state"] = "error"
     return {"ok": True, "brightness": entries}
 
 
@@ -1466,6 +1487,10 @@ def set_brightness(kind, ref, value, tool):
     if reason is not None:
         raise DisplayError({"missing": ERROR_BRIGHTNESS_MISSING, "denied": ERROR_BRIGHTNESS_DENIED}
                            .get(reason, ERROR_BRIGHTNESS))
+    # Solo un bus de la tarjeta de vídeo: con acceso a todos los /dev/i2c-* (grupo i2c), ddcutil escribiría
+    # en cualquier bus SMBus.
+    if not video_bus(I2C_SYS_DIR, f"i2c-{ref}"):
+        raise DisplayError(ERROR_BRIGHTNESS)
     if not bus_openable(ref):
         raise DisplayError(ERROR_BRIGHTNESS_DENIED)
     reading = read_vcp(tool, ref)

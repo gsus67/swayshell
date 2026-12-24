@@ -1050,8 +1050,8 @@ deshacer y guardar):
 | `apply JSON` | Aplica una disposición completa. |
 | `restore JSON` | Como `apply`, pero omite las pantallas ausentes o apagadas y aplica el resto. |
 | `apply-save JSON` | Aplica como `restore` y, solo si se cumple, guarda como `save`. Si una pantalla presente ya no anuncia el modo pedido, aplica el resto, no guarda y responde `display.error_unreverted`. |
-| `brightness` | Brillo de cada pantalla encendida: `{"ok": true, "brightness": [{"name", "kind", "state", "percent", "ref"}]}`. `kind` es `backlight` (portátil, `brightnessctl`) o `ddc` (externa, `ddcutil`); `state` es `ok`, `missing` (falta la herramienta), `denied` (el usuario no puede abrir los `/dev/i2c-*` de la tarjeta de vídeo, los únicos para los que `ddcutil` instala permiso —los de cualquier ancestro PCI de clase `0x03*`, como su regla `udev`—, o no puede abrir el bus concreto de ese monitor, comprobado tras `ddcutil detect`), `no_bus` (el equipo no tiene ningún `/dev/i2c-*`) o `unsupported` (hay buses i2c pero ninguno de vídeo, `ddcutil` no encuentra la pantalla, esta no da el brillo por DDC/CI o es un panel interno sin retroiluminación propia); `percent` es `null` salvo en `ok`; `ref` es el dispositivo o el bus que luego recibe `brightness-set`. |
-| `brightness-set backlight\|ddc REF PORCENTAJE` | Fija el brillo (1 a 100) con el `ref` leído por `brightness`, validado antes de lanzar el programa. En `ddc` relee el máximo de la pantalla y escribe la proporción (nunca 0: el mínimo es 1). Responde `{"ok": true, "percent": N}`. |
+| `brightness` | Brillo de cada pantalla encendida: `{"ok": true, "brightness": [{"name", "kind", "state", "percent", "ref"}]}`. `kind` es `backlight` (portátil, `brightnessctl`) o `ddc` (externa, `ddcutil`); `state` es `ok`, `missing` (falta la herramienta), `denied` (el usuario no puede abrir los `/dev/i2c-*` de la tarjeta de vídeo, los únicos para los que `ddcutil` instala permiso —los de cualquier ancestro PCI de clase `0x03*`, como su regla `udev`—, o no puede abrir el bus concreto de ese monitor, comprobado tras `ddcutil detect`), `no_bus` (el equipo no tiene ningún `/dev/i2c-*`) o `unsupported` (hay buses i2c pero ninguno de vídeo, `ddcutil` no encuentra la pantalla, esta no da el brillo por DDC/CI o es un panel interno sin retroiluminación propia) o `error` (la herramienta falló o agotó su plazo: `ddcutil detect`, `ddcutil getvcp` o `brightnessctl`; un fallo pasajero de DDC/CI no es que el monitor carezca de control, y el panel lo dice con `display.brightness_read_error`); `percent` es `null` salvo en `ok`; `ref` es el dispositivo o el bus que luego recibe `brightness-set`. |
+| `brightness-set backlight\|ddc REF PORCENTAJE` | Fija el brillo (1 a 100) con el `ref` leído por `brightness`, validado antes de lanzar el programa. En `ddc` exige además que el bus sea de la tarjeta de vídeo (la misma comprobación de sysfs que `brightness`) y lo rechaza con `display.error_brightness` si no lo es, para que un usuario con acceso a todos los `/dev/i2c-*` (grupo `i2c`) no haga escribir a `ddcutil` en un bus SMBus; relee el máximo de la pantalla y escribe la proporción (nunca 0: el mínimo es 1). Responde `{"ok": true, "percent": N}`. |
 
 `mode`, `scale`, `position`, `move`, `rotate`, `enable`, `disable` y `vrr` admiten un último argumento opcional con el
 monitor que se mostraba, tal como lo da `status`
@@ -1069,10 +1069,11 @@ o falta una herramienta, el control de brillo de esa pantalla se muestra
 desactivado con la razón. Tras instalar `ddcutil` hay que reiniciar el equipo: su
 `modules-load.d` (`i2c-dev`) y su regla `udev` de `uaccess` solo se aplican al
 reiniciar. Cada panel interno (eDP, LVDS, DSI) usa la retroiluminación que el
-núcleo cuelga de su conector (`/sys/class/backlight`); con un solo panel y
-ninguna retroiluminación ligada a un conector vale la predeterminada de
-`brightnessctl`, y con varios paneles el que no tiene la suya queda sin control
-(`unsupported`), nunca comparte la de otro. Las lecturas y las escrituras no se
+núcleo cuelga de su conector (`/sys/class/backlight`); solo con un único panel
+y ninguna retroiluminación ligada a un conector (a ninguno, ni siquiera al de
+una pantalla apagada) vale la predeterminada de `brightnessctl`. Si alguna está
+ligada a otro conector, o hay varios paneles, el que no tiene la suya queda sin
+control (`unsupported`), nunca comparte la de otro. Las lecturas y las escrituras no se
 solapan en el mismo bus: una escritura pedida durante una lectura espera a que
 acabe. Una escritura correcta no repite la lectura (la lectura incluye
 `ddcutil detect`, que puede tardar hasta 20 s, y retrasaría los ajustes
@@ -1084,7 +1085,9 @@ cambia el conjunto de pantallas encendidas o el monitor (fabricante, modelo o
 serie) de un conector. Si la propia lectura falla (código de salida distinto de
 0 o respuesta que no es JSON), el panel dice que no pudo leer el brillo
 (`display.brightness_read_error`) en vez de afirmar que el monitor no tiene
-control. El fallo de una escritura sale solo bajo el monitor afectado, no bajo
+control. Lo mismo ocurre monitor a monitor con el estado `error`: si
+`ddcutil detect` falla o agota sus 20 s, o falla `ddcutil getvcp` (o
+`brightnessctl`), ese monitor no sale como `unsupported`. El fallo de una escritura sale solo bajo el monitor afectado, no bajo
 los demás.
 
 Sway solo admite posiciones `X Y` absolutas, así que `move` y `rotate` las

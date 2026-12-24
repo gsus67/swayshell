@@ -21,10 +21,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   el equipo (su módulo `i2c-dev` y su permiso sobre los buses se aplican al reiniciar), y los
   textos del panel lo dicen. Una lectura no pisa lo recién escrito (escritura y lectura no se
   solapan), el brillo mínimo por DDC/CI nunca es 0, solo cuentan los buses i2c de la tarjeta de
-  vídeo, cada panel interno usa su propia retroiluminación (el que no la tiene queda sin control)
+  vídeo y `brightness-set ddc` rechaza un bus que no lo sea antes de lanzar `ddcutil`, cada panel
+  interno usa su propia retroiluminación (el que no la tiene queda sin control, y la predeterminada
+  solo vale con un único panel y ninguna retroiluminación ligada a un conector)
   y cambiar un monitor por otro en el mismo conector vuelve a leer el brillo. Una escritura
   correcta no repite la lectura (incluye `ddcutil detect`, hasta 20 s): se muestra el porcentaje
-  que devuelve la escritura. Un fallo de lectura se dice como tal en vez de culpar al monitor, el
+  que devuelve la escritura. Un fallo de lectura se dice como tal en vez de culpar al monitor (también si
+  fallan `ddcutil detect`, `getvcp` o `brightnessctl`: estado `error`), el
   fallo de una escritura sale solo bajo su monitor y un bus denegado de un monitor concreto sale
   como acceso denegado; la clase PCI de vídeo sigue la regla `udev` de `ddcutil` (`0x03*` en
   cualquier ancestro).

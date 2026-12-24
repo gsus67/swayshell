@@ -1423,6 +1423,15 @@ class PanelRestoreTests(unittest.TestCase):
         _, output = self.run_panel([], ["idle", "wait:25", "choose:1", "tab:1", "bright", "close"])
         self.assertIn(self.bright(output)[0][1], self.texts("display.brightness_unsupported"))
 
+    def test_a_monitor_whose_reading_failed_says_so_and_is_not_said_to_lack_control(self):
+        failed = {"name": "HDMI-A-1", "kind": "ddc", "state": "error", "percent": None, "ref": ""}
+        _, output = self.run_panel(
+            [], ["idle", "lit", "choose:1", "tab:1", "bright", "close"], extra={"brightness": [self.LAPTOP, failed]})
+        [(slider, note, error)] = self.bright(output)
+        self.assertEqual((slider, error), ("false 1", "-"))
+        self.assertIn(note, self.texts("display.brightness_read_error"))
+        self.assertNotIn(note, self.texts("display.brightness_unsupported"))
+
     def test_a_refused_write_shows_the_error_and_restores_the_reading(self):
         _, output = self.run_panel(
             [], ["idle", "lit", "tab:1", "slide:25", "writes:1", "wait:5", "bright", "close"],
@@ -2931,9 +2940,10 @@ class FakeTools:
 
 
 def run_brightness(argv, tools, sway=None, i2c="ok", present=(CLI.BRIGHTNESSCTL, CLI.DDCUTIL), owned=None,
-                   openable=lambda bus: True):
+                   openable=lambda bus: True, video=lambda sys_dir, name: True):
     with patch.object(CLI, "i2c_state", return_value=i2c), \
             patch.object(CLI, "bus_openable", side_effect=openable), \
+            patch.object(CLI, "video_bus", side_effect=video), \
             patch.object(CLI, "backlight_connectors", return_value=owned or {}), \
             patch.object(CLI, "installed", side_effect=lambda path: path in present):
         out = StringIO()
@@ -3081,10 +3091,59 @@ class BrightnessTests(unittest.TestCase):
         self.assertEqual([entry["state"] for entry in result["brightness"]], ["ok", "ok"])
         self.assertEqual([argv[4] for argv in tools.argvs], ["a_bl", "b_bl"])
 
-    def test_a_single_internal_panel_without_a_connector_bound_backlight_uses_the_default_device(self):
+    def test_a_single_internal_panel_with_no_connector_bound_backlight_uses_the_default_device(self):
         tools = FakeTools()
-        run_brightness(["brightness"], tools, sway=FakeSway(outputs=OUTPUTS[:1]), owned={"eDP-7": "other"})
+        run_brightness(["brightness"], tools, sway=FakeSway(outputs=OUTPUTS[:1]), owned={})
         self.assertEqual(tools.argvs, [[CLI.BRIGHTNESSCTL, "--machine-readable", "--class=backlight", "info"]])
+
+    def test_the_default_backlight_is_not_used_when_another_connector_owns_one(self):
+        # El único panel encendido (DSI-1) no tiene la suya, pero eDP-2 (apagado) sí: la predeterminada
+        # podría ser la de eDP-2 y moverla cambiaría la luz de otro panel.
+        panel = {**OUTPUTS[0], "name": "DSI-1"}
+        tools = FakeTools()
+        _, result = run_brightness(["brightness"], tools, sway=FakeSway(outputs=[panel]),
+                                   owned={"eDP-2": "other_bl"})
+        self.assertEqual(result["brightness"], [
+            {"name": "DSI-1", "kind": "backlight", "state": "unsupported", "percent": None, "ref": ""}])
+        self.assertEqual(tools.argvs, [])
+
+    def test_a_failed_tool_is_an_error_and_not_a_monitor_without_control(self):
+        # detect falla o agota su plazo (None): ningún monitor externo sale como «unsupported».
+        tools = FakeTools(detect=None)
+        _, result = run_brightness(["brightness"], tools)
+        self.assertEqual(result["brightness"][1],
+                         {"name": "HDMI-A-1", "kind": "ddc", "state": "error", "percent": None, "ref": ""})
+        self.assertEqual(result["brightness"][0]["state"], "ok")
+        self.assertEqual(tools.argvs[-1], [CLI.DDCUTIL, "detect"])
+        # getvcp falla (None) con el monitor ya encontrado.
+        tools = FakeTools(vcp=None)
+        _, result = run_brightness(["brightness"], tools)
+        self.assertEqual(result["brightness"][1]["state"], "error")
+        self.assertEqual(result["brightness"][1]["percent"], None)
+        # brightnessctl falla en el portátil.
+        _, result = run_brightness(["brightness"], FakeTools(backlight=None))
+        self.assertEqual([entry["state"] for entry in result["brightness"]], ["error", "ok"])
+        # Una respuesta que sí llega pero no es una lectura sigue siendo «unsupported».
+        _, result = run_brightness(["brightness"], FakeTools(vcp="garbage", backlight="garbage"))
+        self.assertEqual([entry["state"] for entry in result["brightness"]], ["unsupported", "unsupported"])
+
+    def test_the_panel_shows_the_error_state_with_the_read_error_text(self):
+        panel = (MODULE_DIR / "Panel.qml").read_text()
+        self.assertRegex(panel, r'error:\s*I18n\.t\("display\.brightness_read_error"\)')
+
+    def test_writing_to_a_bus_that_is_not_the_video_cards_is_refused_without_running_ddcutil(self):
+        tools = FakeTools()
+        seen = []
+
+        def video(sys_dir, name):
+            seen.append((sys_dir, name))
+            return name == "i2c-5"
+
+        code, result = run_brightness(["brightness-set", "ddc", "0", "50"], tools, video=video)
+        self.assertEqual((code, result), (1, {"ok": False, "error": "display.error_brightness"}))
+        self.assertEqual((tools.argvs, seen), ([], [(CLI.I2C_SYS_DIR, "i2c-0")]))
+        code, result = run_brightness(["brightness-set", "ddc", "5", "50"], tools, video=video)
+        self.assertEqual((code, result), (0, {"ok": True, "percent": 50}))
 
     def test_backlights_are_matched_to_their_connector_by_sysfs(self):
         with tempfile.TemporaryDirectory() as folder:
