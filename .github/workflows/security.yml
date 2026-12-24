@@ -96,10 +96,12 @@ jobs:
               return 2
             fi
           }
-          # Formato de todo lo que se imprime (nombres y tokens): con una expresion como argumento
-          # se queda solo con el primer trozo de 40 caracteres a cada lado de la palabra; sin
-          # ella, acota cada linea a 200 bytes. Los NUL (\001) salen como <NUL> y lo no
-          # imprimible escapado (cat -vT): ni cientos de KB ni bytes de control en el registro.
+          # Formato de todo lo que se imprime (nombres y fragmentos): con una expresion como
+          # argumento se queda solo con el primer trozo de 40 caracteres a cada lado de la
+          # palabra; sin ella, acota cada linea a 200 bytes. Los NUL (\001) salen como <NUL> y lo
+          # no imprimible escapado (cat -vT): ni un fragmento largo ni bytes de control en el
+          # registro. Esto acota cada fragmento; el numero de apariciones por archivo lo acota
+          # max_hits mas abajo.
           # Es deliberado que el registro sea solo ASCII: cat -vT escapa tambien los bytes >= 0x80,
           # asi que el UTF-8 imprimible sale en notacion M- ("ñá" como "M-CM-1M-CM-!") y un byte
           # suelto o una secuencia invalida no puede ensuciar el registro.
@@ -166,14 +168,31 @@ jobs:
           # Bloquear referencias prohibidas en todo el arbol salvo .git. Este workflow tampoco
           # esta exento: escribe la palabra con corchetes y asi no se encuentra a si mismo.
           matches=""
+          # Apariciones que se muestran como maximo por archivo y comprobacion; el resto se
+          # resume en una linea "... y N mas". El fallo del paso no depende de este limite.
+          max_hits=5
           for file in "${files[@]}"; do
-            # Solo un trozo acotado (40 caracteres a cada lado) de cada coincidencia, con el nombre
-            # del archivo y todo lo no imprimible escapado (fmt_log): un binario sin saltos de
-            # linea no vuelca cientos de KB ni bytes de control en el registro del CI.
+            # Como mucho max_hits apariciones por archivo, cada una como "archivo:linea:trozo".
+            # La etiqueta (nombre saneado y acotado por log_name) nunca se recorta: solo se acota
+            # el trozo de la coincidencia (40 caracteres a cada lado, lo no imprimible escapado
+            # por fmt_log). Un binario sin saltos de linea o con miles de apariciones no vuelca
+            # cientos de KB ni bytes de control en el registro del CI.
             label=$(log_name "$file")
-            hits=$(scan_file "$file" grep -naioE -H --label="$label" '.{0,40}o[m]archy.{0,40}' \
-              | fmt_log)
-            matches+="${hits:+$hits$'\n'}"
+            found=$(scan_file "$file" grep -naioE '.{0,40}o[m]archy.{0,40}')
+            shown=0
+            extra=0
+            while IFS= read -r hit; do
+              [[ -n "$hit" ]] || continue
+              if (( shown < max_hits )); then
+                matches+="$label:${hit%%:*}:$(printf '%s' "${hit#*:}" | fmt_log)"$'\n'
+                shown=$((shown + 1))
+              else
+                extra=$((extra + 1))
+              fi
+            done <<< "$found"
+            if (( extra > 0 )); then
+              matches+="$label: ... y $extra mas"$'\n'
+            fi
             # Con NUL, un texto en UTF-16 (o\0m\0a...) parte la palabra: se cuenta tambien sin
             # NUL y si salen mas apariciones, la palabra estaba oculta.
             rc=0
@@ -268,11 +287,25 @@ jobs:
           # huecos.
           pat="[^[:space:]]*(${cf}|${g})[^[:space:]]*"
 
+          # Anade a "unexpected" la aparicion de la linea $1 con el token $2, solo las primeras
+          # max_hits de cada archivo (shown, extra y label los fija el bucle de cada archivo).
+          # Solo el trozo del token se acota (fmt_log); la etiqueta archivo:linea se conserva.
+          report_unexpected() {
+            if (( shown < max_hits )); then
+              unexpected+=("$label:$1: $(printf '%s' "$2" | fmt_log "${cf}|${g}")")
+              shown=$((shown + 1))
+            else
+              extra=$((extra + 1))
+            fi
+          }
+
           # El archivo se conoce por el bucle; cada coincidencia llega como "linea:token" y la
           # linea se separa en el primer ':' sin perder los ':' del token. Los NUL ya son \001.
           unexpected=()
           for file in "${scan[@]}"; do
             label=$(log_name "$file")
+            shown=0
+            extra=0
             rc=0
             nul_hides_word "$file" "${cf}|${g}" || rc=$?
             if (( rc == 2 )); then
@@ -289,16 +322,19 @@ jobs:
               line="${hit%%:*}"
               token="${hit#*:}"
               if [[ -z "${allowed[$file]:-}" || ! "$token" =~ ^(${allowed[$file]})$ ]]; then
-                unexpected+=("$label:$line: $(printf '%s' "$token" | fmt_log "${cf}|${g}")")
+                report_unexpected "$line" "$token"
               elif [[ -n "${allowed_line[$file]:-}" ]]; then
                 # Con los NUL ya cambiados por \001: bash descarta los NUL de $(...) y la linea
                 # dejaria de ser la original.
                 text=$(scan_file "$file" sed -n "${line}p")
                 if [[ ! "$text" =~ ${allowed_line[$file]} ]]; then
-                  unexpected+=("$label:$line: $(printf '%s' "$token" | fmt_log "${cf}|${g}")")
+                  report_unexpected "$line" "$token"
                 fi
               fi
             done <<< "$found"
+            if (( extra > 0 )); then
+              unexpected+=("$label: ... y $extra mas")
+            fi
           done
 
           if (( ${#unexpected[@]} > 0 )); then

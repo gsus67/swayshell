@@ -291,6 +291,48 @@ class ForbiddenWordsJobTest(unittest.TestCase):
                 self.assertIn("<NUL>", result.stderr)
                 self.assertIn("^[", result.stderr)
 
+    def test_many_repetitions_show_five_per_file_and_a_summary_in_both_checks(self):
+        # 20.000 apariciones en un mismo archivo (una por linea, y separadas por NUL): el
+        # registro lleva como mucho 5 por archivo mas una linea "... y N mas".
+        cases = (
+            ("primera", "datos.bin", f"{OTHER_SYSTEM}\n" * 20_000, 19_995),
+            ("primera", "datos.bin", (OTHER_SYSTEM + "\0") * 20_000, None),
+            ("segunda", "datos.bin", f"{WORD_A}\n" * 20_000, 19_995),
+            ("segunda", "i18n/en.json", f"{WORD_A}\n" * 20_000, 19_995),
+            ("segunda", "datos.bin", (WORD_A + "\0 ") * 20_000, None),
+        )
+        for check, name, content, more in cases:
+            with self.subTest(check=check, name=name, more=more):
+                result = run_check({name: content.encode()})
+                self.assert_log_is_clean(result, 2500)
+                shown = [ln for ln in result.stderr.splitlines() if ln.startswith(f"./{name}:")]
+                summary = [ln for ln in shown if " ... y " in ln]
+                self.assertEqual(6, len(shown), result.stderr)
+                self.assertEqual(1, len(summary), result.stderr)
+                if more is not None:
+                    self.assertEqual(f"./{name}: ... y {more} mas", summary[0])
+                else:
+                    self.assertRegex(summary[0], r": \.\.\. y [1-9][0-9]* mas$")
+        # Con cinco apariciones o menos no hay linea de resumen.
+        result = run_check({"datos.bin": f"{OTHER_SYSTEM}\n" * 5})
+        self.assertNotIn("...", result.stderr)
+        self.assertEqual(5, result.stderr.count("./datos.bin:"), result.stderr)
+
+    def test_a_long_path_keeps_its_line_number_and_the_match_in_both_checks(self):
+        # La etiqueta (archivo:linea) nunca se pierde: solo se acota el trozo de la coincidencia,
+        # tambien con rutas de unos 195 caracteres o mas largas que el limite de la etiqueta.
+        for total in (195, 197, 250):
+            directory = "/".join("d" * 60 for _ in range(3))
+            name = f"{directory}/{'f' * (total - len(directory) - 4)}.md"
+            self.assertEqual(total, len(name))
+            label = f"./{name}"[:200]
+            for check, word in (("primera", OTHER_SYSTEM), ("segunda", WORD_A)):
+                with self.subTest(total=total, check=check):
+                    result = run_check({name: f"{word}\n".encode()})
+                    self.assert_log_is_clean(result, 1500)
+                    self.assertIn(f"{label}:1:", result.stderr)
+                    self.assertIn(word, result.stderr.lower())
+
     def test_control_characters_in_a_file_name_are_escaped_in_the_log(self):
         result = run_check({"a\x1b[2Jb.md": f"{OTHER_SYSTEM}\n".encode()})
         self.assertEqual(1, result.returncode, result.stderr)

@@ -24,9 +24,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   i18n pasan de alternativas combinables a un literal por cada coincidencia real (por ejemplo, la
   coma final obligatoria en i18n), y `tests/unit/test_forbidden_words_job.py` cubre cada caso. La
   línea exacta también cuenta los NUL (un NUL al inicio de la línea de i18n ya no la deja pasar), y
-  el registro del CI lleva solo un trozo acotado (40 caracteres a cada lado) de cada coincidencia,
-  tanto del nombre del otro sistema como de las apariciones no permitidas de la lista de
-  excepciones, con los caracteres no imprimibles escapados (`cat -vT`, que escapa también los bytes
+  el registro del CI lleva como máximo 5 apariciones por archivo en cada comprobación (más una
+  línea `... y N mas` con las restantes), cada una con su etiqueta `archivo:línea` íntegra (nombre
+  saneado y acotado a 200 bytes) y solo un trozo acotado (40 caracteres a cada lado) de la
+  coincidencia, tanto del nombre del otro sistema como de las apariciones no permitidas de la
+  lista de excepciones, con los caracteres no imprimibles escapados (`cat -vT`, que escapa también los bytes
   ≥ 0x80: el UTF-8 imprimible sale en notación `M-`, el registro es solo ASCII a propósito).
 
 - **Límites por tiempo en todas las sondas del menú Inicio y notas de documentación (#436, #433,
