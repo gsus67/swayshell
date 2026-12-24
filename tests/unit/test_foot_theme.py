@@ -58,6 +58,13 @@ class FootThemeTests(unittest.TestCase):
             with self.subTest(palette=palette):
                 self.assertIn("font=JetBrainsMono Nerd Font:pixelsize=14\n", theme_ini(palette))
 
+    def test_theme_ini_keeps_the_font_size_whatever_the_text_scale(self):
+        for scale in (100, 115, 130, 150):
+            with self.subTest(textScale=scale):
+                ini = theme_ini(dict(PALETTE, textScale=scale))
+                self.assertIn("font=JetBrainsMono Nerd Font:pixelsize=14\n", ini)
+                self.assertNotIn("pixelsize=21", ini)
+
     def test_theme_ini_maps_the_sixteen_ansi_colors_from_the_palette(self):
         ini = theme_ini(PALETTE)
         regular = ("202020", "e81123", "4c1d95", "ffb900", "4c1d95", "4c1d95", "4c1d95", "ffffff")

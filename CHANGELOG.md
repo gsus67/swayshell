@@ -19,15 +19,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   cambia. El mismo valor fija el `text-scaling-factor` de GTK con `scripts/gtk-appearance.py`
   (quinto argumento, validado antes de cualquier efecto), pero solo mientras `config.json` declara
   `textScale` (la primera vez que se cambia): sin él no se toca el ajuste de `gsettings` del
-  usuario. Las aplicaciones Qt y la ventana de autenticación de Polkit (proceso aparte) conservan su
-  tamaño. «Por defecto» lo restaura. Desinstalar no toca `gsettings`: el factor se queda como estaba
-  (véase `docs/TEMAS.md` para llevarlo a 1.00 o al valor del sistema, no al que había antes). Los
-  paneles de Bluetooth, procesador, gráfica, memoria, temperatura y pantalla, la vista de tareas y
-  los campos de texto se dimensionan con `Theme.scaled()`, y las terminales flotantes temáticas usan
-  `Theme.bodyFontSize` (de 13 a 20 píxeles); el porcentaje de batería de la barra de Eleven y Crystal
-  sigue a la altura de la barra y no crece. Un `resolved.json` anterior sin `textScale` se regenera
-  y uno con un valor no válido usa 100 con un aviso, sin descartar el resto. No añade sondeos al
-  arrancar.
+  usuario. Las aplicaciones Qt, la ventana de autenticación de Polkit (proceso aparte) y el tema de
+  foot (`pixelsize=14`) conservan su tamaño. «Por defecto» lo restaura. Desinstalar no toca
+  `gsettings`: el factor se queda como estaba (véase `docs/TEMAS.md` para llevarlo a 1.00 o al valor
+  del sistema, no al que había antes). Los paneles de Bluetooth, procesador, gráfica, memoria,
+  temperatura y pantalla, la vista de tareas y los campos de texto se dimensionan con
+  `Theme.scaled()`, y las terminales flotantes temáticas usan `Theme.bodyFontSize` (de 13 a 20
+  píxeles); el porcentaje de batería de la barra de Eleven y Crystal sigue a la altura de la barra
+  y no crece. Un `resolved.json` anterior sin `textScale` se regenera y uno con un valor no válido
+  usa 100 con un aviso, sin descartar el resto. No añade sondeos al arrancar.
 - **Avisos residentes, comprobación lenta de ejecutables e iconos con `#` o `?` (#410).** Pulsar
   una acción de un aviso residente (un reproductor con sus controles, por ejemplo) lo cerraba, al
   revés de lo que dice la especificación: ahora el aviso residente se queda hasta que lo cierras tú
