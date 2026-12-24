@@ -831,11 +831,14 @@ def find_places(tracked, executor, before, entries, wanted):
     y se pega a alguna; si ya cumple las dos cosas, no se mueve. Una sin giro puede seguir
     duplicando exactamente a otra, pero no empezar a hacerlo (una que se acaba de encender no
     duplicaba a ninguna, y Sway la pone donde la tuvo por última vez). Si otras entradas piden posición,
-    solo se mueven las que no la piden. Si solo se han encendido pantallas, solo se mueve la que pisa a
+    solo se mueven las que no la piden. Si solo se han encendido pantallas (también las que estaban
+    activas sin imagen), solo se mueve la que pisa a
     otra o queda suelta, y las demás conservan su posición, con sus huecos. Si ninguna la pide, las vecinas lo siguen siendo, como en
     `reflow`, y todas acaban unidas entre sí, sin huecos.
     """
-    shown = geometry(before)
+    # Una activa sin imagen se trata como recién encendida: no se veía en ningún sitio.
+    lit = {output["name"] for output in before if output["power"]}
+    shown = {name: rect for name, rect in geometry(before).items() if name in lit}
     loose = {entry["name"]: "transform" not in entry and entry["name"] in shown for entry in entries
              if "x" not in entry and entry.get("active") is not False}
     if not loose:
@@ -994,7 +997,7 @@ def set_vrr(executor, entry):
     """Cambia la sincronización adaptable; `unsupported` si la salida no la admite.
 
     Sway no anuncia si una salida la admite: se sabe porque, al pedirla, sigue sin activarse
-    mientras todo lo demás (imagen, modo, posición y las otras pantallas) está como se pidió.
+    mientras todo lo demás (imagen, modo y las otras pantallas) está como se pidió.
     Entonces se repone lo anterior y no es un fallo; cualquier otro fallo (otra pantalla u otro
     campo que no cuadra, o una lectura que no sale) sigue siendo un error. Sin el dato `adaptive_sync_status`, que
     solo existe en una salida encendida, no se manda nada.

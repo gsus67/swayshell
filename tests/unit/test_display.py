@@ -3162,6 +3162,17 @@ class WriteTests(unittest.TestCase):
         self.assertFalse(any(CLI.overlapping(rects["DP-9"], rects[other]) for other in ("eDP-1", "HDMI-A-1")))
         self.assertTrue(CLI.touching(rects["DP-9"], rects["eDP-1"]) or CLI.touching(rects["DP-9"], rects["HDMI-A-1"]))
 
+    def test_enabling_an_active_screen_without_image_does_not_move_the_others(self):
+        # Está activa pero sin imagen: cuenta como recién encendida y las demás conservan sus huecos.
+        outputs = [screen("DP-1"), dict(screen("DP-2", 1920, 0), power=False), screen("DP-3", 5000, 0)]
+        sway = FakeSway(outputs=outputs)
+        self.assertEqual(run_main(["enable", "DP-2"], sway), (0, {"ok": True}))
+        state = sway.state()
+        self.assertTrue(state["DP-2"]["power"])
+        self.assertEqual({name: (item["x"], item["y"]) for name, item in state.items()},
+                         {"DP-1": (0, 0), "DP-2": (1920, 0), "DP-3": (5000, 0)})
+        self.assertEqual([call for call in self.words(sway) if "position" in call], [])
+
     def test_enabling_a_screen_with_a_free_remembered_place_does_not_move_anything(self):
         sway = FakeSway(outputs=[screen("DP-1"), screen("DP-2", 1920, 0, active=False)])
         self.assertEqual(run_main(["enable", "DP-2"], sway), (0, {"ok": True}))

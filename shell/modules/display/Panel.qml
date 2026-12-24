@@ -477,7 +477,7 @@ Item {
         return vrrRefused.some(item => sameMonitor(output, item));
     }
 
-    // Olvida los monitores que ya no están conectados. Siempre se reasigna.
+    // Olvida los monitores que ya no están conectados. Solo reasigna si la lista cambia.
     function forgetRefused(): void {
         const kept = vrrRefused.filter(item => outputs.some(output => sameMonitor(output, item)));
         if (kept.length !== vrrRefused.length)
@@ -857,7 +857,8 @@ Item {
                 const result = JSON.parse(writer.text);
                 ok = code === 0 && result.ok === true;
                 // La pantalla no admite la sincronización adaptable: no es un fallo ni hay nada que
-                // confirmar (el CLI la ha dejado como estaba); se anota para no ofrecerla más.
+                // confirmar (el CLI la ha dejado como estaba); se anota para no ofrecerla más mientras
+                // el monitor siga conectado y la shell no se reinicie.
                 const refused = ok && result.unsupported === true;
                 unchanged = ok && (result.unchanged === true || refused);
                 if (refused && panel.pending !== null && panel.pending.field === "vrr")
