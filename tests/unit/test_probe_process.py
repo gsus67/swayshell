@@ -102,6 +102,38 @@ class ProbeProcessTests(unittest.TestCase):
                 run_in_group(self.command(directory, 10), timeout=5)
             self.assert_stopped(int(raised.exception.stdout), directory)
 
+    def test_a_run_that_keeps_moving_outlives_the_timeout_and_one_that_stops_does_not(self):
+        steps = ("import sys, time\n"
+                 "for _ in range(int(sys.argv[2])):\n"
+                 "    print('x', file=open(sys.argv[1], 'a'), flush=True)\n"
+                 "    time.sleep(0.2)\n"
+                 "time.sleep(float(sys.argv[3]))\n")
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "log"
+
+            def size():
+                return log.stat().st_size if log.exists() else 0
+
+            def command(count, rest):
+                return [sys.executable, "-c", steps, str(log), str(count), str(rest)]
+
+            # Three seconds in all, a step every 0.2 s: each step is well inside the 2.5 s timeout.
+            result = run_in_group(command(15, 0), timeout=2.5, progress=size)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(size(), 30)
+            # The same run without the progress is judged by the whole time.
+            log.unlink(missing_ok=True)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                run_in_group(command(15, 0), timeout=2.5)
+            # One step and then nothing: it ends once the timeout passes without a new one.
+            log.unlink(missing_ok=True)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                run_in_group(command(1, 30), timeout=2.5, progress=size)
+            # A run that never stops moving is ended by the ceiling.
+            log.unlink(missing_ok=True)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                run_in_group(command(100, 0), timeout=2.5, progress=size, ceiling=2.5)
+
     def test_popen_stops_the_grandchild_after_the_leader_was_reaped(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             with popen_in_group(self.command(directory, 0), stdout=subprocess.PIPE, text=True) as process:

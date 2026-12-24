@@ -9,6 +9,28 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Las pruebas de unión a una red Wi-Fi ya no fallan según la carga de la máquina (#421).**
+  `test_joining_a_new_network_by_keyboard_sends_the_password_only_on_stdin` juzgaba en el tick
+  siguiente que el aviso «ocupado» del formulario había desaparecido, pero el formulario lo retira
+  desde un `Timer` de intervalo 0 y solo cuando el servicio queda libre: con carga el tick de la sonda
+  (40 ms) llegaba antes. La sonda espera ahora a esa condición. Además, las esperas eran de tiempo
+  fijo (por paso en la sonda y 20 s en total en Python) aunque cada ejecución de `nmcli` tarda más
+  con carga: la sonda reinicia su espera con cada tarea del servicio y `run_in_group` acepta
+  `progress`, de modo que el límite se cuenta desde el último avance (cada `nmcli` registrado) y
+  solo se agota ante una ejecución detenida (tope: seis veces el plazo). En `WifiJoinForm.qml`, el aviso
+  «ocupado» ya no sobrevive al envío que lo contesta y oculta el error del intento.
+  Mismo origen en otras tres pruebas de red (#421): la sonda del servicio de red y la de IPv4
+  (`test_processes_receive_credentials_on_stdin_and_apply_only_edited_ipv4` acababa con «Network
+  test timed out at step 9 active», e `test_ipv4_saved_updates_form_immediately_and_errors_recover`
+  igual) tenían 5 s en total para unas treinta ejecuciones de `nmcli`, y el subproceso 10 s: ahora el
+  plazo (10 s) se cuenta desde el último avance del servicio y el del subproceso (20 s) desde el
+  último `nmcli` registrado, con topes de 60 s y 120 s. Y las sondas de unión pulsaban Intro con el
+  servicio libre pero con la lectura IPv4 del perfil guardado aún pendiente: el temporizador del
+  formulario IPv4 (250 ms) la lanzaba entre dos teclas, porque cada evento de teclado deja correr el
+  bucle de eventos, y el Intro solo recibía el aviso «ocupado» (`test_the_join_form_keeps_the_notices_that_name_a_temporary_profile`,
+  «Error: joining»). Las teclas se envían ahora cuando esa lectura ha terminado. No hay defecto del
+  producto: el servicio avisa de que está ocupado, como debe.
+
 - **Las notificaciones del lanzador .exe y de la limpieza del menú ya no muestran entidades HTML
   (#403).** El servidor de notificaciones muestra texto plano (`bodyMarkupSupported: false`), pero
   `notify_failure` de `run-exe.sh` y `report` de `cleanup.py` escapaban el cuerpo como HTML: un
