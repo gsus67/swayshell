@@ -1,5 +1,6 @@
 """Exercise installer ownership guards with isolated files and a fake manager."""
 import hashlib
+import os
 from pathlib import Path
 import re
 import runpy
@@ -141,6 +142,26 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
                 self.assertNotIn("install.foot_edit_failed", result.stderr)
                 stub.unlink(missing_ok=True)
 
+    def test_uninstall_leaves_foot_stub_symlink_alone(self):
+        script = self.uninstall_script()
+        stub = self.fragment.parent / "foot.ini"
+        target = self.directory / "dotfiles-foot.ini"
+        # Both the generated content and the user's own settings plus the include line.
+        for content in (stub_ini(self.fragment).encode(),
+                        b"[main]\nfont=Custom\n" + f"include={self.fragment}\n".encode()):
+            with self.subTest(content=content):
+                target.write_bytes(content)
+                stub.symlink_to(target)
+                result = self.run_shell(script)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(stub.is_symlink())
+                self.assertEqual(Path(os.readlink(stub)), target)
+                self.assertEqual(target.read_bytes(), content)
+                self.assertNotIn("install.foot_", result.stdout + result.stderr)
+                self.assertEqual([path.name for path in stub.parent.glob(".foot.ini.*")], [])
+                stub.unlink()
+
+    @unittest.skipIf(os.geteuid() == 0, "root ignores directory permissions, so the copy would succeed")
     def test_uninstall_reports_foot_stub_that_cannot_be_edited(self):
         script = self.uninstall_script()
         stub = self.fragment.parent / "foot.ini"
