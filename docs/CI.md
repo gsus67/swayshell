@@ -46,7 +46,9 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   excepción se escribe como el literal que existe hoy, sin alternativas que
   combinen nombres, terminaciones o puntuación que no aparecen juntos (por
   ejemplo, `"network.dns_…": "…",` con su coma final, o cada URL de la prueba
-  de velocidad con la puntuación de su propia línea). Si lo
+  de velocidad con la puntuación de su propia línea). La única salvedad es el SHA
+  fijado en `.github/workflows/osv.yml`: su excepción acepta cualquier SHA de 40
+  cifras hexadecimales, porque cambia con cada actualización. Si lo
   permitido necesita espacios (un par clave/valor de i18n, una frase de la
   licencia), el token solo se acepta además en la línea exacta que declara
   `allowed_line` para ese archivo. Ningún archivo queda exento, tampoco el
