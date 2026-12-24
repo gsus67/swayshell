@@ -32,7 +32,7 @@ FINDMNT = "/usr/bin/findmnt"
 SUDO = "/usr/bin/sudo"
 CP = "/usr/bin/cp"
 INSTALL = "/usr/bin/install"
-MV = "/usr/bin/mv"
+PYTHON = "/usr/bin/python3"
 MKDIR = "/usr/bin/mkdir"
 RMDIR = "/usr/bin/rmdir"
 RM = "/usr/bin/rm"
@@ -62,6 +62,8 @@ MNT_MISSING = 8
 POINT_UNREADABLE = 9
 # /etc/fstab cambió tras leerlo para preparar el cambio: se aborta sin tocarlo.
 FSTAB_CHANGED = 10
+# fstab sin tocar, pero quedó el archivo preparado o el punto creado: hay que retirarlos a mano.
+CLEANUP_FAILED = 11
 MARKER = "# swayshell:"
 # Sin esta opción gvfs oculta el montaje fstab y no aparece en el gestor de archivos.
 GVFS_SHOW = "x-gvfs-show"
@@ -376,7 +378,8 @@ def status_key(row):
 
 def read_fstab(path):
     try:
-        return path.read_text(encoding="utf-8")
+        # Sin traducir saltos de línea: debe coincidir byte a byte con lo que compara REPLACE_SCRIPT.
+        return path.read_bytes().decode("utf-8")
     except (OSError, UnicodeError):
         return None
 
@@ -389,8 +392,24 @@ def stage_step(staged, text):
     return ([SUDO, "--", INSTALL, "-m", "0644", "--", "/dev/stdin", str(staged)], text.encode())
 
 
-def replace_step(staged, fstab):
-    return ([SUDO, "--", MV, "-f", "--", str(staged), str(fstab)], None)
+# Un único comando ya elevado, en Python aislado (-I) y sin shell: compara fstab con el texto que se
+# leyó al preparar el cambio (llega por la entrada estándar, sin archivo que el usuario pueda tocar) y,
+# solo si coincide, lo sustituye con un renombrado atómico (el archivo preparado está en /etc, junto a
+# fstab). Las rutas son argumentos: nada se interpola en el texto del programa. Si difiere sale con
+# FSTAB_CHANGED sin tocar nada; cualquier otro fallo (lectura, renombrado) sale con 1.
+REPLACE_SCRIPT = (
+    "import os, sys\n"
+    "fstab, staged = sys.argv[1:3]\n"
+    "with open(fstab, 'rb') as handle:\n"
+    "    current = handle.read()\n"
+    "if current != sys.stdin.buffer.read():\n"
+    f"    sys.exit({FSTAB_CHANGED})\n"
+    "os.replace(staged, fstab)\n")
+
+
+def replace_step(staged, fstab, original):
+    return ([SUDO, "--", PYTHON, "-I", "-c", REPLACE_SCRIPT, str(fstab), str(staged)],
+            original.encode())
 
 
 def verify_step(fstab):
@@ -461,7 +480,7 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
     create = [([SUDO, "--", MKDIR, "-m", "0755", "--", str(point)], None)] if created else []
     return None, {
         "commands": [backup_step(fstab, backup), stage_step(staged, updated + line + "\n"),
-                     *create, (verify_step(staged), None), replace_step(staged, fstab)],
+                     *create, (verify_step(staged), None), replace_step(staged, fstab, text)],
         "verify": verify_step(fstab),
         "mount": [SUDO, "--", MOUNT, "--", str(point)],
         "restore": [SUDO, "--", CP, "--", str(backup), str(fstab)],
@@ -470,7 +489,6 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
         "created": created,
         "name": str(point),
         "media": row["fstype"] in MEDIA_FSTYPES,
-        "original": text,
         "backup": backup,
         "fstab": fstab,
         "staged": staged,
@@ -487,7 +505,7 @@ def build_repair(uuid, text, *, fstab=FSTAB, backup=BACKUP, staged=STAGED):
     name = fields[1] if len(fields) >= 2 and fields[1].startswith("/") else uuid
     return None, {
         "commands": [backup_step(fstab, backup), stage_step(staged, updated),
-                     (verify_step(staged), None), replace_step(staged, fstab)],
+                     (verify_step(staged), None), replace_step(staged, fstab, text)],
         "verify": verify_step(fstab),
         "mount": None,
         "restore": [SUDO, "--", CP, "--", str(backup), str(fstab)],
@@ -497,7 +515,6 @@ def build_repair(uuid, text, *, fstab=FSTAB, backup=BACKUP, staged=STAGED):
         "name": name,
         "media": True,
         "repair": True,
-        "original": text,
         "backup": backup,
         "fstab": fstab,
         "staged": staged,
@@ -521,7 +538,7 @@ def build_disable(uuid, *, fstab=FSTAB, backup=BACKUP, staged=STAGED):
             name = fields[1]
     return None, {
         "commands": [backup_step(fstab, backup), stage_step(staged, updated),
-                     (verify_step(staged), None), replace_step(staged, fstab)],
+                     (verify_step(staged), None), replace_step(staged, fstab, text)],
         "verify": verify_step(fstab),
         "mount": None,
         "restore": [SUDO, "--", CP, "--", str(backup), str(fstab)],
@@ -530,7 +547,6 @@ def build_disable(uuid, *, fstab=FSTAB, backup=BACKUP, staged=STAGED):
         "created": False,
         "name": name,
         "media": True,
-        "original": text,
         "backup": backup,
         "fstab": fstab,
         "staged": staged,
@@ -549,17 +565,19 @@ def run_step(runner, args, data=None):
 
 
 def apply(plan, runner):
-    """Ejecuta el plan; ante un fallo restaura la copia y quita el punto creado.
+    """Ejecuta el plan. Antes de reemplazar fstab no hay nada que restaurar; después, sí.
 
-    Justo antes de reemplazar fstab se lee de nuevo /etc/fstab y se compara con el texto con el que
-    se preparó el cambio. Si difiere (se editó durante la confirmación o durante los pasos previos)
-    devuelve FSTAB_CHANGED sin reemplazarlo ni restaurar la copia, que pisaría ese cambio: solo
-    retira el archivo preparado y el punto creado. Entre esa lectura y el mv queda una ventana
-    mínima que fstab, sin bloqueo propio, no permite cerrar.
+    El paso de reemplazo (REPLACE_SCRIPT) compara /etc/fstab con el texto con el que se preparó el
+    cambio y lo sustituye en el mismo comando elevado, sin pasos intermedios entre ambas cosas. Si
+    difiere (se editó durante la confirmación o durante los pasos previos) devuelve FSTAB_CHANGED sin
+    reemplazarlo ni restaurar la copia, que pisaría ese cambio. Un fallo antes del reemplazo deja
+    fstab intacto: solo se retiran el archivo preparado y el punto creado (1, o CLEANUP_FAILED si algo
+    queda). Tras el reemplazo, un fallo restaura la copia (1, o 4 si no se confirma).
     """
     backup_args = backup_step(plan["fstab"], plan["backup"])[0]
-    replace_args = replace_step(plan["staged"], plan["fstab"])[0]
+    replace_args = plan["commands"][-1][0]
     backed_up = False
+    replaced = False
     point_created = False
 
     def clean(restore):
@@ -569,18 +587,27 @@ def apply(plan, runner):
             cleaned = succeeded(run_step(runner, plan["unmountpoint"])) and cleaned
         return restored and cleaned
 
+    def abort(restore, done, failed):
+        return done if clean(restore) else failed
+
     for args, data in plan["commands"]:
-        if args == replace_args and read_fstab(plan["fstab"]) != plan["original"]:
-            clean(False)
-            return FSTAB_CHANGED
-        if not succeeded(run_step(runner, args, data)):
-            return (1 if clean(True) else 4) if backed_up else 5
+        result = run_step(runner, args, data)
+        if not succeeded(result):
+            if not backed_up:
+                return 5
+            if args == replace_args:
+                if getattr(result, "returncode", None) == FSTAB_CHANGED:
+                    return abort(False, FSTAB_CHANGED, CLEANUP_FAILED)
+                # Sin respuesta (tiempo agotado...): si el archivo preparado ya no está, el mv se hizo.
+                replaced = not plan["staged"].exists()
+            return abort(True, 1, 4) if replaced else abort(False, 1, CLEANUP_FAILED)
         backed_up = backed_up or args == backup_args
+        replaced = replaced or args == replace_args
         if MKDIR in args and plan.get("created"):
             point_created = True
     for args in (plan["verify"], plan.get("mount")):
         if args and not succeeded(run_step(runner, args)):
-            return 1 if clean(True) else 4
+            return abort(True, 1, 4)
     return 0
 
 
@@ -936,7 +963,8 @@ def run(action, value, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
         return None
     result = apply(plan, runner)
     print(t({4: "startmenu.disks_restore_failed", 5: "startmenu.disks_backup_failed",
-             FSTAB_CHANGED: "startmenu.disks_fstab_changed"}.get(
+             FSTAB_CHANGED: "startmenu.disks_fstab_changed",
+             CLEANUP_FAILED: "startmenu.disks_cleanup_failed"}.get(
         result, "startmenu.disks_rolled_back")) if result else
           t("startmenu.disks_repaired" if plan.get("repair") else "startmenu.disks_enabled"
             if action == MOUNT_AT_BOOT else "startmenu.disks_disabled", name=plan["name"]))

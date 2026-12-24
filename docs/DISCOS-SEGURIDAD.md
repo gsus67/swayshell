@@ -44,15 +44,22 @@ el resultado. El punto de montaje se crea antes de verificar. Los fallos elimina
 el archivo preparado y el directorio creado, conservando directorios previos.
 Si falla la copia inicial, se informa del fallo sin intentar restaurar fstab.
 `/etc/fstab` se lee al preparar la acción, antes de pedir confirmación (el terminal
-muestra los comandos, no su contenido). Justo antes de reemplazarlo se vuelve a leer y
-se compara con esa lectura: si cambió mientras se esperaba o durante los pasos previos
-(copia, archivo preparado, punto de montaje, verificación), se retiran el archivo
-preparado y el punto creado, no se reemplaza ni se restaura la copia (pisaría ese
-cambio) y se avisa con el código 10. Entre esa última lectura y el `mv` queda una
-ventana mínima que `/etc/fstab` no permite cerrar, al no tener bloqueo propio. La
-comparación usa `/etc/fstab`, legible por todos, y no la copia, que `sudo` crea
-con permisos restrictivos.
-Si falla el montaje, restaura la copia. Solo retira entradas marcadas como propias; los sistemas Linux conservan sus permisos originales.
+muestra los comandos, no su contenido). El reemplazo es un único comando ya elevado
+(`sudo /usr/bin/python3 -I -c`, sin shell): recibe el texto leído por la entrada
+estándar, compara `/etc/fstab` con él y, solo si coinciden, lo sustituye con un
+renombrado atómico (`os.replace`) del archivo preparado (está en `/etc`, junto a fstab,
+y es de root). Las rutas son argumentos, sin interpolar nada en el texto del programa, y
+no hay archivo que el usuario pueda cambiar entre la comprobación y el uso. Solo queda
+el instante entre la lectura y el renombrado dentro de ese mismo proceso, que solo
+podría aprovechar otro proceso con permisos de root; no depende de que `sudo` pida
+la contraseña en ese paso. Si fstab
+cambió mientras se esperaba o durante los pasos previos (copia, archivo preparado,
+punto de montaje, verificación), no se reemplaza, se retiran el archivo preparado y el
+punto creado, no se restaura la copia (pisaría ese cambio) y se avisa con el código 10.
+Un fallo antes del reemplazo deja `/etc/fstab` intacto y tampoco restaura la copia; si
+no se pueden retirar el archivo preparado o el punto creado, se avisa con el código 11.
+`/etc/fstab` se lee sin traducir saltos de línea para que coincida byte a byte.
+Si falla el montaje o la verificación posterior al reemplazo, restaura la copia. Solo retira entradas marcadas como propias; los sistemas Linux conservan sus permisos originales.
 Las líneas llevan `x-gvfs-show` para que gvfs muestre el disco en el gestor de
 archivos. Si una línea propia escrita antes no la tiene, «Mostrar en el gestor
 de archivos» se activa en ese disco y solo añade esa opción con la misma copia,

@@ -12,12 +12,19 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Discos: no se sobrescriben los cambios de `/etc/fstab` hechos mientras se espera la
   confirmación (#379).** `/etc/fstab` se leía antes de confirmar y no se volvía a comparar
   antes de instalar la versión preparada, de modo que un cambio hecho durante la espera se
-  perdía. Ahora, justo antes de reemplazarlo, se lee de nuevo `/etc/fstab` y se compara con el
-  texto original (no con la copia, que `sudo` crea ilegible para el usuario) y, si difiere, se
-  aborta sin tocar el archivo, se retiran el archivo preparado y el punto creado y se avisa
-  (`FSTAB_CHANGED`, código 10, `startmenu.disks_fstab_changed`; el 6 sigue siendo `MNT_LINK`).
-  Las pruebas cambian el archivo durante la espera y tras los pasos previos, con las tres
-  acciones (activar, reparar y desactivar), y comprueban que se conserva.
+  perdía. Ahora el reemplazo es un único comando ya elevado (`sudo /usr/bin/python3 -I -c`, sin
+  shell) que recibe por la entrada estándar el texto leído al preparar el cambio (no la copia,
+  que `sudo` crea ilegible para el usuario), compara `/etc/fstab` con él y, solo si coincide,
+  lo sustituye con un renombrado atómico; las rutas van como argumentos, sin archivo que el
+  usuario pueda cambiar entre la comprobación y el uso. Si difiere, se aborta sin tocar el archivo, se
+  retiran el archivo preparado y el punto creado y se avisa (`FSTAB_CHANGED`, código 10,
+  `startmenu.disks_fstab_changed`; el 6 sigue siendo `MNT_LINK`). Un fallo antes del reemplazo
+  ya no restaura la copia (pisaría un cambio hecho entre la copia y ese paso): solo la
+  restaura un fallo posterior; si no se puede retirar el archivo preparado o el punto creado,
+  se avisa (`CLEANUP_FAILED`, código 11, `startmenu.disks_cleanup_failed`). El aviso de «sin
+  tocar» también cubre los cambios durante los pasos previos. Las pruebas cambian el archivo
+  durante la espera y tras los pasos previos, con las tres acciones (activar, reparar y
+  desactivar), y comprueban que se conserva, también con un paso que falla.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del
