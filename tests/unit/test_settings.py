@@ -12,6 +12,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -958,7 +959,7 @@ class SettingsTests(unittest.TestCase):
 
     # Ways a copy can be unusable: unreadable, rejected by the configuration and nested so deep that
     # copying it would exhaust the interpreter's stack.
-    damaged_copies = {
+    damaged_copies: ClassVar[dict[str, str]] = {
         "not JSON": "{",
         "invalid content": json.dumps({"version": 1, "modules": {}, "bar": {"position": "nowhere"}}),
         "nested too deep": '{"version": 1, "modules": {}, "layout": {"left": ' + "[" * 2000 + "]" * 2000 + "}}",
@@ -1729,7 +1730,7 @@ class SettingsTests(unittest.TestCase):
         runtime_path = self.root / "state/swayshell/resolved.json"
         for args, failure in zip(attempts, failures, strict=True):
             with self.subTest(args=args):
-                def refresh(command, **options):
+                def refresh(command, *, args=args, failure=failure, **options):
                     self.assertEqual(command[1:], [str(ROOT / "scripts/sway-autostart.py"), "--colors-only"])
                     self.assertEqual(self.config()["bar"]["accent"], args[-1])
                     self.assertEqual(json.loads(runtime_path.read_text())["bar"]["accent"], args[-1])

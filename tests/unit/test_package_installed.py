@@ -47,7 +47,7 @@ class PackageInstalledTest(unittest.TestCase):
                     patch.object(system_information, "is_arch", return_value=True), \
                     patch.object(system_information.shutil, "which", return_value="/usr/bin/pacman"), \
                     patch.object(system_information.subprocess, "run",
-                                 side_effect=lambda args, **_: subprocess.CompletedProcess(
+                                 side_effect=lambda args, *, present=present, **_: subprocess.CompletedProcess(
                                      args, 0 if set(args[3:]) <= present else 1)) as run:
                 self.assertIs(system_information.package_installed("bluez"), installed)
                 run.assert_called_once()

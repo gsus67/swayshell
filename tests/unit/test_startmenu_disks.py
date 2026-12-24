@@ -14,6 +14,7 @@ import unittest
 import warnings
 from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -336,11 +337,11 @@ class EnableTests(DisksLayout):
         self.fstab.write_text(text)
         self.assertEqual(disks.repair_uuids(text), {"1234-ABCD"})
         runner = FakeRunner()
-        with patch("builtins.input", return_value=""):
-            with patch("sys.stdout", new_callable=io.StringIO) as out:
-                result = disks.run("mount-at-boot", "1234-ABCD", 1000, 1000,
-                                   rows=[self.row(fstype="ext4", mountpoint="/mnt/datos")],
-                                   runner=runner, **self.paths())
+        with (patch("builtins.input", return_value=""),
+              patch("sys.stdout", new_callable=io.StringIO) as out):
+            result = disks.run("mount-at-boot", "1234-ABCD", 1000, 1000,
+                               rows=[self.row(fstype="ext4", mountpoint="/mnt/datos")],
+                               runner=runner, **self.paths())
         self.assertEqual(result, 0)
         self.assertEqual(self.fstab.read_text(), (
             "# propio\nUUID=FFFF-0000 /mnt/otro ext4 defaults 0 0\n"
@@ -546,10 +547,10 @@ class MenuTests(DisksLayout):
 
     def test_run_warns_before_changing_a_linux_permissions_filesystem(self):
         self.fstab.write_text("")
-        with patch("builtins.input", return_value=""):
-            with patch("sys.stdout", new_callable=io.StringIO) as out:
-                result = disks.run("mount-at-boot", "1234-ABCD", 1000, 1000,
-                                   rows=[self.row(fstype="ext4")], runner=FakeRunner(), **self.paths())
+        with (patch("builtins.input", return_value=""),
+              patch("sys.stdout", new_callable=io.StringIO) as out):
+            result = disks.run("mount-at-boot", "1234-ABCD", 1000, 1000,
+                               rows=[self.row(fstype="ext4")], runner=FakeRunner(), **self.paths())
         self.assertEqual(result, 0)
         self.assertIn(disks.t("startmenu.disks_permissions_warning"), out.getvalue())
         self.assertNotIn("uid=1000", self.fstab.read_text())
@@ -602,8 +603,8 @@ class InteractiveDiskTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, {"PATH": os.environ.get("PATH", os.defpath)}, clear=True))
 
-    UNIT_COMMAND = ["/usr/bin/systemd-run", "--user", "--collect", "--expand-environment=no",
-                    "-p", "Type=exec"]
+    UNIT_COMMAND: ClassVar[list] = ["/usr/bin/systemd-run", "--user", "--collect", "--expand-environment=no",
+                                    "-p", "Type=exec"]
 
     def row(self, **changes):
         return DisksLayout.row(**changes)
@@ -739,7 +740,7 @@ for (const data of [{}, {thunar: false}, {thunar: true}]) {
                            ("--help", []), ("sdb1", [self.row()]),
                            ("sda1", [self.row(), self.row()]), ("sda1", [self.row(mountpoint="/")])):
             with self.subTest(name=name, rows=rows):
-                self.assertEqual(disk_actions.act("open", name, runner=runner, listing=lambda: rows),
+                self.assertEqual(disk_actions.act("open", name, runner=runner, listing=lambda *, rows=rows: rows),
                                  "startmenu.disks_rejected")
         runner.assert_not_called()
 
@@ -751,7 +752,7 @@ for (const data of [{}, {thunar: false}, {thunar: true}]) {
             with self.subTest(action=action, point=point):
                 runner = unittest.mock.Mock(return_value=SimpleNamespace(returncode=1))
                 error = disk_actions.act(action, "sda1", runner=runner,
-                                         listing=lambda: [self.row(mountpoint=point)])
+                                         listing=lambda *, point=point: [self.row(mountpoint=point)])
                 self.assertEqual(error, "startmenu.disks_" + expected)
                 self.assertLessEqual(runner.call_count, 1)
                 for language in ("en", "es"):
@@ -764,7 +765,8 @@ for (const data of [{}, {thunar: false}, {thunar: true}]) {
             listing = iter([[self.row()], refreshed])
             runner = unittest.mock.Mock(return_value=SimpleNamespace(returncode=0, stdout="malicious"))
             self.assertEqual(disk_actions.act("open", "sda1", runner=runner,
-                                              listing=lambda: next(listing)), "startmenu.disks_mount_failed")
+                                              listing=lambda *, listing=listing: next(listing)),
+                             "startmenu.disks_mount_failed")
             self.assertEqual(runner.call_count, 1)
 
     def test_process_errors_are_reported(self):
@@ -779,7 +781,7 @@ class StagedVerificationTests(DisksLayout):
         for fail_backup in (True, False):
             runner = FakeRunner(mount_ok=False)
 
-            def run(args, **kwargs):
+            def run(args, *, fail_backup=fail_backup, runner=runner, **kwargs):
                 if "/usr/bin/cp" in args and (fail_backup or args[-2] == str(self.backup)):
                     return SimpleNamespace(returncode=1)
                 return runner(args, **kwargs)
@@ -876,7 +878,7 @@ class StagedVerificationTests(DisksLayout):
                 self.backup.chmod(0o600)
                 runner = FakeRunner()
 
-                def run(args, **kwargs):
+                def run(args, *, runner=runner, **kwargs):
                     result = runner(args, **kwargs)
                     if disks.CP in args:
                         self.backup.chmod(0o000)
@@ -905,7 +907,7 @@ class StagedVerificationTests(DisksLayout):
                     self.staged.unlink(missing_ok=True)
                     runner = FakeRunner()
 
-                    def run(args, **kwargs):
+                    def run(args, *, tool=tool, runner=runner, **kwargs):
                         if tool in args:
                             return SimpleNamespace(returncode=1)
                         result = runner(args, **kwargs)
@@ -933,7 +935,7 @@ class StagedVerificationTests(DisksLayout):
                 self.staged.unlink(missing_ok=True)
                 runner = FakeRunner(verify_ok=changed)
 
-                def run(args, **kwargs):
+                def run(args, *, failing=failing, runner=runner, changed=changed, **kwargs):
                     if failing in args:
                         return SimpleNamespace(returncode=1)
                     result = runner(args, **kwargs)
@@ -971,7 +973,7 @@ class StagedVerificationTests(DisksLayout):
                 self.staged.unlink(missing_ok=True)
                 runner = FakeRunner()
 
-                def run(args, **kwargs):
+                def run(args, *, happened=happened, runner=runner, **kwargs):
                     if disks.PYTHON in args:
                         if happened:
                             runner(args, **kwargs)
@@ -1038,7 +1040,7 @@ class StagedVerificationTests(DisksLayout):
                         self.fstab.write_text(text)
                         runner = FakeRunner()
 
-                        def run(args, **kwargs):
+                        def run(args, *, failing_tool=failing_tool, runner=runner, **kwargs):
                             if failing_tool in args:
                                 if failing_tool == disks.INSTALL:
                                     self.staged.write_text("partial write")
@@ -1238,10 +1240,10 @@ class IconRepairTests(DisksLayout):
                 waiting()
             return answer
 
-        with patch("builtins.input", side_effect=reply):
-            with patch("sys.stdout", new_callable=io.StringIO) as out:
-                code = disks.run(disks.REPAIR_ICONS, str(self.point) if value is None else value, 1000, 1000,
-                                 mount_root=self.mount_root, runner=self.runner, selinux=self.selinux())
+        with (patch("builtins.input", side_effect=reply),
+              patch("sys.stdout", new_callable=io.StringIO) as out):
+            code = disks.run(disks.REPAIR_ICONS, str(self.point) if value is None else value, 1000, 1000,
+                             mount_root=self.mount_root, runner=self.runner, selinux=self.selinux())
         return code, out.getvalue()
 
     def test_state_offers_the_row_only_with_selinux_semanage_and_a_wrong_label(self):
@@ -1634,7 +1636,8 @@ class IconRepairTests(DisksLayout):
             for action in ("open", "unmount"):
                 with self.subTest(action=action):
                     done = SimpleNamespace(returncode=0)
-                    self.assertEqual(disk_actions.act(action, "sda1", runner=lambda *a, **k: done,
+                    self.assertEqual(disk_actions.act(action, "sda1",
+                                                      runner=lambda *a, done=done, **k: done,
                                                       listing=lambda: [row]), "")
 
     def test_nothing_is_written_on_the_word_of_the_overflow_uid(self):
@@ -2151,7 +2154,7 @@ class UserNamespaceTests(unittest.TestCase):
     def test_root_owned_links_are_recognised_inside_a_user_namespace(self):
         result = subprocess.run(  # noqa: S603 - current interpreter running a fixed script on this checkout
             [sys.executable, "-c", USER_NAMESPACE_SCRIPT, str(MODULE)],
-            capture_output=True, text=True, timeout=60)
+            capture_output=True, text=True, timeout=60, check=False)
         if result.returncode == 77:
             self.skipTest("no se permiten espacios de usuarios")
         self.assertEqual(result.returncode, 0, result.stderr)

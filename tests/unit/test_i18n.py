@@ -155,7 +155,7 @@ class I18nTests(unittest.TestCase):
 
     def test_fastfetch_and_proton_flathub_labels_exist_in_both_catalogs(self):
         with patch("swayshell.system_information.t", side_effect=lambda key: key):
-            config = fastfetch_config(dict(accent="#112233", text="#eeeeee", muted="#444444"), "7", "2026-01-01")
+            config = fastfetch_config({"accent": "#112233", "text": "#eeeeee", "muted": "#444444"}, "7", "2026-01-01")
         required = {"startmenu.proton_flathub_missing"}
         for module in config["modules"]:
             if isinstance(module, dict):
@@ -166,7 +166,7 @@ class I18nTests(unittest.TestCase):
                 self.assertFalse(required - messages.keys(), sorted(required - messages.keys()))
 
     def test_fastfetch_report_shows_the_themed_distribution_logo_beside_the_sections(self):
-        config = fastfetch_config(dict(accent="#112233", text="#eeeeee", muted="#444444"), "7", "2026-01-01")
+        config = fastfetch_config({"accent": "#112233", "text": "#eeeeee", "muted": "#444444"}, "7", "2026-01-01")
         self.assertEqual(config["logo"]["type"], "builtin")
         self.assertNotIn("source", config["logo"])
         self.assertEqual(config["logo"]["color"]["1"], "38;2;17;34;51")
@@ -183,7 +183,7 @@ class I18nTests(unittest.TestCase):
                               if isinstance(module, dict) and module["type"] == "disk"), "/")
 
     def test_fastfetch_translated_labels_fit_the_key_column(self):
-        palette = dict(accent="#112233", text="#eeeeee", muted="#444444")
+        palette = {"accent": "#112233", "text": "#eeeeee", "muted": "#444444"}
         for language in LANGUAGES:
             with self.subTest(language=language), using_language(language):
                 config = fastfetch_config(palette, "7", "2026-01-01")
@@ -291,9 +291,8 @@ class I18nTests(unittest.TestCase):
             with self.subTest(invalid=invalid), using_language(invalid):
                 self.assertEqual(t("clock.today"), "Hoy")
         catalogs = {"es": {"greeting": "Hola, {name}"}, "en": {}}
-        with patch("swayshell.i18n.catalog", side_effect=catalogs.__getitem__):
-            with using_language("en"):
-                self.assertEqual(t("greeting", name="Ana"), "Hola, Ana")
+        with patch("swayshell.i18n.catalog", side_effect=catalogs.__getitem__), using_language("en"):
+            self.assertEqual(t("greeting", name="Ana"), "Hola, Ana")
 
     def test_bundled_names_and_reports_follow_resolved_language(self):
         modules, errors = discover(ROOT / "shell/modules", official_roots=(ROOT / "shell/modules",))
@@ -316,7 +315,7 @@ class I18nTests(unittest.TestCase):
 
             def run(*args):
                 result = subprocess.run(  # noqa: S603 - fixed local CLI and test arguments
-                    [*cli, *args], text=True, capture_output=True, timeout=10, env=env,
+                    [*cli, *args], text=True, capture_output=True, check=False, timeout=10, env=env,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 return result.stdout
@@ -340,7 +339,8 @@ class I18nTests(unittest.TestCase):
             for invalid in ("fr", "../en"):
                 with self.subTest(invalid=invalid):
                     rejected = subprocess.run(  # noqa: S603 - fixed local CLI and test arguments
-                        [*cli, "set", "lang", invalid], text=True, capture_output=True, timeout=10, env=env,
+                        [*cli, "set", "lang", invalid], text=True, capture_output=True, check=False,
+                        timeout=10, env=env,
                     )
                     self.assertEqual(rejected.returncode, 2)
                     self.assertIn("invalid choice", rejected.stderr)

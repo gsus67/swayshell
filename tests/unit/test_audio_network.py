@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import ClassVar
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -1739,7 +1740,7 @@ class NetworkRunnerTests(unittest.TestCase):
             "address": ["192.0.2.10/24"], "deadline": False})
 
     # Replies that take a full refresh up to each of its reads.
-    READ_STEPS = {
+    READ_STEPS: ClassVar[dict[str, list[str]]] = {
         "status": [],
         "radio": ["connected\n"],
         "devices": ["connected\n", "enabled\n"],
@@ -1847,7 +1848,7 @@ class NetworkRunnerTests(unittest.TestCase):
         " wifiName = 'wlan0'; activeHotspot = {uuid}; hotspotShareable = true;"
         " var hotspotActive = false; qrProcess.running = false; var copyProcess = {running: false};")
     # The actions that drop the previous warning as they start, and what each one needs.
-    ACTIONS = {
+    ACTIONS: ClassVar[dict[str, str]] = {
         "setWifi": "setWifi(false);",
         "connectProfile": "connectProfile(uuid);",
         "startHotspot": "activeHotspot = null; startHotspot('cafe', 'password123');",
@@ -1984,7 +1985,7 @@ class NetworkRunnerTests(unittest.TestCase):
                     """), {"before": key, "idle": True, "errorKey": "network.ipv4_read_failed",
                            "busy": False})
 
-    FAILED_READS = {
+    FAILED_READS: ClassVar[dict[str, str]] = {
         "exit status": "reply(1, ''); reply(1, '');",
         "deadline": "abort('network.timeout'); reply(-1, '');",
         "output limit": "abort('network.output_limit'); reply(-1, '');",
@@ -1996,7 +1997,7 @@ class NetworkRunnerTests(unittest.TestCase):
         r" const active = uuid + ':wlan0:/org/freedesktop/NetworkManager/ActiveConnection/3\n';")
     APPLY_IPV4 = "applyIpv4(uuid, {addressEdited: true, method: 'auto'}); reply(0, active);"
     # What a failed action leaves on screen once nothing else is running.
-    FAILED_ACTIONS = [
+    FAILED_ACTIONS: ClassVar[list[tuple[str, str, str]]] = [
         ("action", "setWifi(false); reply(1, '');", "network.action_failed"),
         ("action deadline", "setWifi(false); abort('network.timeout'); reply(-1, '');", "network.timeout"),
         ("action output limit", "setWifi(false); abort('network.output_limit'); reply(-1, '');",
@@ -2022,12 +2023,12 @@ class NetworkRunnerTests(unittest.TestCase):
                            "busy": False})
 
     # A global DNS change that fails is followed by a refresh that keeps its warning.
-    FAILED_GLOBAL_DNS = [
+    FAILED_GLOBAL_DNS: ClassVar[list[tuple[str, str, str]]] = [
         ("refused", "applyGlobalDns('dhcp', ''); reply(0, ''); reply(1, '');", "network.action_failed"),
         ("deadline", "applyGlobalDns('dhcp', ''); reply(0, ''); abort('network.timeout'); reply(-1, '');",
          "network.timeout"),
-        ("output limit", "applyGlobalDns('dhcp', ''); reply(0, '');"
-         " abort('network.output_limit'); reply(-1, '');", "network.output_limit"),
+        ("output limit", ("applyGlobalDns('dhcp', ''); reply(0, '');"
+                          " abort('network.output_limit'); reply(-1, '');"), "network.output_limit"),
     ]
 
     def test_a_refresh_that_runs_out_keeps_the_warning_of_a_failed_action(self):
@@ -2355,9 +2356,9 @@ class NetworkRunnerTests(unittest.TestCase):
     JOIN_SETUP = (f"available = true; wifiEnabled = true; const uuid = '{JOIN_UUID}';"
                   f" Model.joinName = () => '{JOIN_NAME}';"
                   f" const added = \"Connection '{JOIN_NAME}' (\" + uuid + \") successfully added.\\n\";")
-    JOIN_FINISH = ["connection", "modify", "uuid", JOIN_UUID, "connection.id", "Cafe",
+    JOIN_FINISH: ClassVar[list[str]] = ["connection", "modify", "uuid", JOIN_UUID, "connection.id", "Cafe",
                    "connection.autoconnect", "yes"]
-    JOIN_DELETE_BY_NAME = ["connection", "delete", "id", JOIN_NAME]
+    JOIN_DELETE_BY_NAME: ClassVar[list[str]] = ["connection", "delete", "id", JOIN_NAME]
 
     def test_join_adds_activates_and_only_then_enables_autoconnect(self):
         for security, password, kind in [("", "", "open"), ("WPA2", "sample input", "wpa-psk"),
@@ -2470,7 +2471,7 @@ class NetworkRunnerTests(unittest.TestCase):
                                           "joinEvents": [["Cafe", ok, key]], "errorKey": key})
 
     # Joins that end with something to say, and what they say.
-    JOIN_WARNINGS = {
+    JOIN_WARNINGS: ClassVar[dict[str, str]] = {
         "network.join_wrong_password": "reply(0, added); reply(4, ''); reply(0, '');",
         "network.join_cleanup_failed": "reply(0, added); reply(4, ''); reply(1, '');",
         "network.join_autoconnect_failed": "reply(0, added); reply(0, ''); reply(1, '');",

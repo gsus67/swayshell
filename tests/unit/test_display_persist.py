@@ -538,9 +538,8 @@ class SaveTests(unittest.TestCase):
 
     def test_save_takes_no_arguments_and_never_runs_as_root(self):
         self.assertEqual(run_main(["save", "x"], self.sway())[1]["error"], "display.error_usage")
-        with patch.object(CLI.os, "geteuid", return_value=0):
-            with self.assertRaises(CLI.DisplayError):
-                CLI.run(["save"], self.sway())
+        with patch.object(CLI.os, "geteuid", return_value=0), self.assertRaises(CLI.DisplayError):
+            CLI.run(["save"], self.sway())
         self.assertFalse(self.path.exists())
 
 

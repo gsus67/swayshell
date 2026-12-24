@@ -149,7 +149,7 @@ class BlueZ:
         def run():
             try:
                 script(self)
-            except BaseException as error:  # `main` would turn a failed assertion into an event.
+            except Exception as error:  # noqa: BLE001 - the thread must collect any failure, assertions included, so the test fails; `main` would turn it into an event.
                 failures.append(error)
 
         def watch(descriptor, _priority, _condition, callback, *extra):

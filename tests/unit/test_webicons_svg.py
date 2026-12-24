@@ -554,8 +554,8 @@ class WebIconsSvgTests(unittest.TestCase):
         self.assert_svg(True, cases(
             [call(name, count) for name, counts in arities.items() for count in counts]
             + [f"{name}{spaces}({spaces}{' '.join('1' * counts[0])}{spaces})" for name, counts in arities.items()]
-            + [spaces, f"{spaces}scale(1){spaces},{spaces}rotate(1){spaces}translate(1),"
-                       f"matrix(1 0 0 1 0 0){spaces}", f"scale(1{spaces},{spaces}1)",
+            + [spaces, (f"{spaces}scale(1){spaces},{spaces}rotate(1){spaces}translate(1),"
+                        f"matrix(1 0 0 1 0 0){spaces}"), f"scale(1{spaces},{spaces}1)",
                f"scale({spaces}1{spaces}1{spaces})"]))
         self.assert_svg(False, cases(
             [call(name, count) for name, counts in arities.items() for count in range(8) if count not in counts]

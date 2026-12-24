@@ -62,9 +62,8 @@ class DefaultAppsTests(unittest.TestCase):
 
         change = self.helper["set_default"]
         app = {"id": "new.desktop", "mime": ["text/plain"]}
-        with patch.dict(change.__globals__, {"xdg": Mock(side_effect=OSError)}):
-            with self.assertRaises(OSError):
-                change("editor", app, self.env)
+        with patch.dict(change.__globals__, {"xdg": Mock(side_effect=OSError)}), self.assertRaises(OSError):
+            change("editor", app, self.env)
         self.assertEqual(destination.read_bytes(), initial)
         with destination.open("rb") as old, patch.dict(change.__globals__, {"xdg": xdg}):
             change("editor", app, self.env)

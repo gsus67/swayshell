@@ -183,9 +183,9 @@ class UnitTests(unittest.TestCase):
         for self.failing in ("daemon-reload", f"try-restart {AGENT}"):
             with self.subTest(failing=self.failing):
                 ran = []
-                with self.assertRaises(ConfigError) as caught, redirect_stderr(io.StringIO()):
-                    with units.refreshed(self.checkout):
-                        ran.append(True)
+                with (self.assertRaises(ConfigError) as caught, redirect_stderr(io.StringIO()),
+                      units.refreshed(self.checkout)):
+                    ran.append(True)
                 # The caller still restarts the main unit; the failure is reported after that.
                 self.assertEqual(ran, [True])
                 self.assertEqual(str(caught.exception), f"systemctl --user {self.failing} failed. no bus")
@@ -210,16 +210,16 @@ class UnitTests(unittest.TestCase):
             with self.subTest(step=step):
                 pending = [step]
 
-                def interrupt(call):
+                def interrupt(call, *, pending=pending):
                     if call in pending:
                         pending.remove(call)
                         raise Interrupted("signal")
 
                 self.on_call = interrupt
                 ran = []
-                with self.assertRaises(Interrupted), redirect_stderr(io.StringIO()):
-                    with units.refreshed(self.checkout):
-                        ran.append(True)
+                with (self.assertRaises(Interrupted), redirect_stderr(io.StringIO()),
+                      units.refreshed(self.checkout)):
+                    ran.append(True)
                 self.assertEqual((ran, self.installed()), ([], OLD))
 
     def test_an_agent_that_was_running_runs_again_after_the_undo(self):
@@ -227,7 +227,7 @@ class UnitTests(unittest.TestCase):
             with self.subTest(before=before):
                 state = [before]
 
-                def systemd(args, **options):
+                def systemd(args, *, state=state, **options):
                     action = args[2]
                     if action == "is-active":
                         return subprocess.CompletedProcess(args, 0 if state[0] == "active" else 3, "", "")
@@ -258,7 +258,7 @@ class UnitTests(unittest.TestCase):
                 previous = {signum: signal.signal(signum, interrupted) for signum in SIGNALS}
                 install, sent = signal.signal, []
 
-                def signalled(signum, handler):
+                def signalled(signum, handler, *, sent=sent, install=install):
                     if handler is signal.SIG_IGN and not sent:
                         sent.append(True)
                         os.kill(os.getpid(), signal.SIGTERM)
@@ -404,10 +404,10 @@ class UnitTests(unittest.TestCase):
 
                 ran = []
                 self.calls.clear()
-                with patch.object(units, "replace", side_effect=fail), redirect_stdout(io.StringIO()), \
-                        self.assertRaisesRegex(ConfigError, "Could not update the user units"):
-                    with units.refreshed(self.checkout):
-                        ran.append(list(self.calls))
+                with (patch.object(units, "replace", side_effect=fail), redirect_stdout(io.StringIO()),
+                      self.assertRaisesRegex(ConfigError, "Could not update the user units"),
+                      units.refreshed(self.checkout)):
+                    ran.append(list(self.calls))
                 # The caller restarts the main unit after the reload and the agent.
                 self.assertEqual(ran, [calls[:calls.index(f"try-restart {AGENT}") + 1]])
                 self.assertEqual(self.calls, calls)

@@ -291,7 +291,7 @@ class LockIntegrationTests(unittest.TestCase):
             with self.subTest(missing=missing), \
                     patch.dict(os.environ, environment, clear=True), \
                     patch("swayshell.wallpapers.configured_lock_backend", return_value="swaylock"), \
-                    patch("swayshell.wallpapers.executable", side_effect=lambda name: (
+                    patch("swayshell.wallpapers.executable", side_effect=lambda name, *, missing=missing: (
                         None if name == missing else f"/usr/bin/{name}")), \
                     patch("swayshell.wallpapers.shell_available", return_value=True), \
                     patch("swayshell.wallpapers.run_command", return_value=True) as run, \
@@ -311,7 +311,7 @@ class LockIntegrationTests(unittest.TestCase):
             with self.subTest(missing=missing), \
                     patch.dict(os.environ, environment, clear=True), \
                     patch("swayshell.wallpapers.configured_lock_backend", return_value="swaylock"), \
-                    patch("swayshell.wallpapers.executable", side_effect=lambda name: (
+                    patch("swayshell.wallpapers.executable", side_effect=lambda name, *, missing=missing: (
                         None if name == missing else f"/usr/bin/{name}")), \
                     patch("swayshell.wallpapers.shell_available", return_value=False), \
                     patch("swayshell.wallpapers.ipc_lock_command", return_value=None):

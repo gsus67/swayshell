@@ -151,7 +151,7 @@ class LayoutTests(unittest.TestCase):
                 self.assertGreater(positions["clock"]["order"],
                                    max(positions[key]["order"] for key in self.modules
                                        if key != "clock" and positions[key]["section"] == target))
-                self.assertNotIn("clock", sum(layout["center"], []))
+                self.assertNotIn("clock", [module for island in layout["center"] for module in island])
 
     def test_relocated_order_never_exceeds_the_schema_maximum(self):
         top = 2147483647
@@ -262,9 +262,9 @@ class LayoutTests(unittest.TestCase):
                     self.assertEqual((config.read_bytes(), state.read_bytes()), previous)
                 before = config.read_bytes(), state.read_bytes()
                 with patch.dict(GLOBALS, revision=lambda *args: "old",
-                                wait_for_revision=lambda *args: (_ for _ in ()).throw(ConfigError("timeout"))):
-                    with self.assertRaises(ConfigError):
-                        command("move", "clock", "center")
+                                wait_for_revision=lambda *args: (_ for _ in ()).throw(ConfigError("timeout"))), \
+                        self.assertRaises(ConfigError):
+                    command("move", "clock", "center")
                 self.assertEqual((config.read_bytes(), state.read_bytes()), before)
                 command("move", "clock", "center-left")
                 command("move", "workspaces", "center-right")
@@ -413,10 +413,10 @@ class LayoutTests(unittest.TestCase):
         layout = self.move(raw, "cpu", "right")[1]["right"]
         self.assertEqual((layout[:2], layout[-1]), ([["audio", "network"], ["battery"]], ["cpu"]))
         # An island loses the moved member without being split.
-        changed, layout = self.move(raw, "network", "left", after="workspaces")
+        layout = self.move(raw, "network", "left", after="workspaces")[1]
         self.assertEqual((layout["left"], layout["right"][:2]),
                          ([["workspaces", "network"], ["systemmenu"], ["tasks"]], [["audio"], ["battery"]]))
-        changed, layout = self.move(raw, "audio", "right", after="battery")
+        layout = self.move(raw, "audio", "right", after="battery")[1]
         self.assertEqual(layout["right"][:2], [["network"], ["battery", "audio"]])
         for placement in ({"index": 1, "new_island": True}, {"after": "clock"}, {"index": 99},
                           {"before": "unknown"}, {"index": 1, "after": "audio"}):

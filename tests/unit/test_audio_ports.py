@@ -755,7 +755,7 @@ class AudioPortsTests(unittest.TestCase):
             with self.subTest(case=case):
                 pactl, pauses, now, loads = behind_surround(FakePactl(), name), [], [0], []
 
-                def run(arguments):
+                def run(arguments, *, pactl=pactl, now=now, loads=loads, changes=changes):
                     if arguments[-2:] == ["list", "cards"]:
                         loads.append(arguments)
                         # The first load, which looks for a device, still answers.
@@ -765,7 +765,7 @@ class AudioPortsTests(unittest.TestCase):
                     return pactl(arguments)
 
                 result = audio_ports.main(["profile", "output", CARD, requested], run=run,
-                                          sleep=pauses.append, clock=lambda: now[0])
+                                          sleep=pauses.append, clock=lambda *, now=now: now[0])
                 self.assertFalse(result["ok"])
                 self.assertEqual(len(pauses), attempts)
                 self.assertEqual(pactl.calls, expected)
@@ -807,7 +807,7 @@ class AudioPortsTests(unittest.TestCase):
             with self.subTest(failure=failure):
                 pactl, pauses, failed = SwitchingPactl(), [], []
 
-                def run(arguments):
+                def run(arguments, *, pactl=pactl, failed=failed, failure=failure):
                     if arguments == ["set-card-profile", CARD, ANALOG] and not failed:
                         failed.append(arguments)
                         return fail(failure)
@@ -879,14 +879,14 @@ class AudioPortsTests(unittest.TestCase):
                     # Only another profile of the card can bring the sink back.
                     pactl.sinks, pactl.cards[0]["active_profile"] = [], HDMI
 
-                def run(asked):
+                def run(asked, *, pactl=pactl, listing=listing, loads=loads, number=number, now=now):
                     if asked[-2:] == ["list", listing]:
                         loads.append(asked)
                         if len(loads) == number:
                             now[0] += audio_ports.WAIT_LIMIT
                     return pactl(asked)
 
-                result = audio_ports.main(arguments, run=run, sleep=lambda _: None, clock=lambda: now[0])
+                result = audio_ports.main(arguments, run=run, sleep=lambda _: None, clock=lambda *, now=now: now[0])
                 self.assertFalse(result["ok"])
                 self.assertEqual(pactl.calls, [])
                 # Nothing but the final listing follows the one that used up the time.
@@ -910,14 +910,14 @@ class AudioPortsTests(unittest.TestCase):
                 pactl, pauses, restored = SwitchingPactl(), [], []
                 sinks = pactl.sinks
 
-                def run(arguments):
+                def run(arguments, *, pactl=pactl, reported=reported, pauses=pauses, restored=restored):
                     output = pactl(arguments)
                     if arguments == ["set-card-profile", CARD, ANALOG]:
                         pactl.sinks, pactl.cards[0]["active_profile"] = [old_hdmi_sink()], reported
                         restored.append(len(pauses))
                     return output
 
-                def sleep(delay):
+                def sleep(delay, *, pactl=pactl, pauses=pauses, restored=restored, sinks=sinks):
                     pauses.append(delay)
                     if restored:
                         pactl.sinks, pactl.cards[0]["active_profile"] = sinks, ANALOG
@@ -935,7 +935,7 @@ class AudioPortsTests(unittest.TestCase):
                 pactl, pauses, restores, errors = FakePactl(), [], [], []
                 pactl.cards[0]["active_profile"] = current
 
-                def run(arguments):
+                def run(arguments, *, pactl=pactl, restores=restores, errors=errors, broken=broken):
                     if arguments == ["set-card-profile", CARD, ANALOG]:
                         restores.append(arguments)
                         return fail("refused")
@@ -951,7 +951,7 @@ class AudioPortsTests(unittest.TestCase):
                 tries = audio_ports.RESTORE_ATTEMPTS if current == ANALOG else 0
                 before = (0 if broken else audio_ports.PROFILE_ATTEMPTS) + max(tries - 1, 0)
 
-                def sleep(delay):
+                def sleep(delay, *, pactl=pactl, pauses=pauses, before=before):
                     pauses.append(delay)
                     if len(pauses) > before:
                         pactl.sinks = [old_hdmi_sink()]
@@ -967,7 +967,7 @@ class AudioPortsTests(unittest.TestCase):
             with self.subTest(unanswered=unanswered):
                 pactl, pauses, restores = SwitchingPactl(), [], []
 
-                def run(arguments):
+                def run(arguments, *, pactl=pactl, restores=restores, unanswered=unanswered):
                     if arguments == ["set-card-profile", CARD, ANALOG]:
                         restores.append(arguments)
                         if len(restores) != unanswered + 1:
@@ -989,7 +989,7 @@ class AudioPortsTests(unittest.TestCase):
                 pactl, pauses, restores = SwitchingPactl(), [], []
                 before = audio_ports.PROFILE_ATTEMPTS + audio_ports.RESTORE_ATTEMPTS - 1
 
-                def run(arguments):
+                def run(arguments, *, pactl=pactl, restores=restores, failure=failure):
                     if arguments == ["set-card-profile", CARD, ANALOG]:
                         restores.append(arguments)
                         # The card still says the previous profile for a moment.
@@ -997,7 +997,7 @@ class AudioPortsTests(unittest.TestCase):
                         return fail(failure)
                     return pactl(arguments)
 
-                def sleep(delay):
+                def sleep(delay, *, pactl=pactl, pauses=pauses, before=before):
                     pauses.append(delay)
                     if len(pauses) > before:
                         pactl.cards[0]["active_profile"], pactl.sinks = HDMI, [old_hdmi_sink()]
@@ -1186,18 +1186,18 @@ class AudioPortsTests(unittest.TestCase):
                     pactl, pauses, now, loads = FakePactl(), [], [0], []
                     failing = flaky(pactl, broken, *range(1, 40))
 
-                    def run(arguments):
+                    def run(arguments, *, broken=broken, loads=loads, slow=slow, now=now, failing=failing):
                         if arguments[-2:] == ["list", broken]:
                             loads.append(arguments)
                             if slow == "listing":
                                 now[0] += audio_ports.WAIT_LIMIT
                         return failing(arguments)
 
-                    def sleep(delay):
+                    def sleep(delay, *, pauses=pauses, now=now):
                         pauses.append(delay)
                         now[0] += audio_ports.WAIT_LIMIT
 
-                    result = audio_ports.main(["list"], run=run, sleep=sleep, clock=lambda: now[0])
+                    result = audio_ports.main(["list"], run=run, sleep=sleep, clock=lambda *, now=now: now[0])
                     self.assertEqual((len(loads), len(pauses)), (1, int(slow == "sleep")))
                     self.assertEqual(result["ok"], broken == "cards")
 
@@ -1232,13 +1232,13 @@ class AudioPortsTests(unittest.TestCase):
                     ports = {"hdmi-output-0": port("HDMI"), "hdmi-output-1": port("HDMI 2")}
                     pactl.sinks = [device(HDMI_SINK, ports, "hdmi-output-1")]
 
-                def run(asked):
+                def run(asked, *, pactl=pactl, seen=seen, slow=slow, now=now):
                     if not seen and (asked[-2:] == slow or asked[:1] == slow):
                         seen.append(asked)
                         now[0] += audio_ports.WAIT_LIMIT
                     return pactl(asked)
 
-                result = audio_ports.main(arguments, run=run, sleep=lambda _: None, clock=lambda: now[0])
+                result = audio_ports.main(arguments, run=run, sleep=lambda _: None, clock=lambda *, now=now: now[0])
                 self.assertFalse(result["ok"])
                 self.assertEqual(pactl.calls, expected)
 
@@ -1249,13 +1249,13 @@ class AudioPortsTests(unittest.TestCase):
             with self.subTest(active=active):
                 pactl, now = SwitchingPactl(sinks=[device(HDMI_SINK, ports, active)]), [0]
 
-                def run(asked):
+                def run(asked, *, pactl=pactl, now=now):
                     if pactl.calls and asked[-2:] == ["list", "sinks"]:
                         now[0] = audio_ports.WAIT_LIMIT
                     return pactl(asked)
 
                 result = audio_ports.main(["profile", "output", CARD, "hdmi-output-0"],
-                                          run=run, sleep=lambda _: None, clock=lambda: now[0])
+                                          run=run, sleep=lambda _: None, clock=lambda *, now=now: now[0])
                 self.assertFalse(result["ok"])
                 self.assertEqual(pactl.calls, [["set-card-profile", CARD, HDMI],
                                                ["set-card-profile", CARD, ANALOG]])
@@ -1307,7 +1307,7 @@ class AudioPortsTests(unittest.TestCase):
             with self.subTest(now=now):
                 asked = []
                 self.assertFalse(audio_ports.set_profile("output", CARD, "hdmi-output-0", run=asked.append,
-                                                         clock=lambda: now, deadline=10))
+                                                         clock=lambda *, now=now: now, deadline=10))
                 self.assertEqual(asked, [])
 
     def test_only_a_listed_previous_profile_is_restored(self):
@@ -1461,7 +1461,7 @@ class AudioPortsTests(unittest.TestCase):
                     pactl.cards[0]["profiles"][HDMI]["available"] = available
                     pactl.sinks = []
                     sink = device(HDMI_SINK, {"hdmi-output-0": port("HDMI")}, "hdmi-output-0")
-                    result = audio_ports.main(arguments, run=pactl, sleep=lambda _: pactl.sinks.append(sink))
+                    result = audio_ports.main(arguments, run=pactl, sleep=lambda _, *, pactl=pactl, sink=sink: pactl.sinks.append(sink))
                     self.assertTrue(result["ok"])
                     self.assertEqual(pactl.calls, [["set-default-sink", HDMI_SINK]])
 

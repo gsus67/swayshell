@@ -39,7 +39,7 @@ class SwayLiveColorTests(unittest.TestCase):
             env["SWAYSOCK"] = socket
         result = subprocess.run(  # noqa: S603 - fixed local test script and arguments
             [sys.executable, str(ROOT / "scripts/sway-autostart.py"), "--colors-only", *args],
-            env=env, capture_output=True, text=True, timeout=60)
+            env=env, capture_output=True, text=True, timeout=60, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result
 

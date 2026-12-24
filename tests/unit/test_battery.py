@@ -251,7 +251,7 @@ class BatteryModuleTests(unittest.TestCase):
         """
         result = subprocess.run(  # noqa: S603 - resolved node, local model verification
             [NODE, "-e", script, str(ROOT / "shell/core/HardwareModel.js")],
-            input=functions, text=True, capture_output=True, timeout=10,
+            input=functions, text=True, capture_output=True, timeout=10, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

@@ -78,7 +78,7 @@ class TaskbarTests(unittest.TestCase):
     def test_javascript_model(self):
         result = subprocess.run(  # noqa: S603 - resolved node, fixed local test script
             [shutil.which("node"), str(ROOT / "tests/unit/taskbar.test.js")],
-            text=True, capture_output=True, timeout=10)
+            text=True, capture_output=True, timeout=10, check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_grouping_configuration(self):

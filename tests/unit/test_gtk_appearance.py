@@ -15,7 +15,8 @@ sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 SCRIPT = ROOT / "scripts/gtk-appearance.py"
-PALETTE = dict(base="#101010", surface="#202020", text="#eeeeee", accent="#abcdef", accent_text="#000000")
+PALETTE = {"base": "#101010", "surface": "#202020", "text": "#eeeeee", "accent": "#abcdef",
+           "accent_text": "#000000"}
 
 
 class GtkAppearanceTests(unittest.TestCase):
@@ -223,9 +224,9 @@ class GtkAppearanceTests(unittest.TestCase):
         broken = self.root / "gtk-3.0/gtk.css"
         broken.parent.mkdir()
         broken.write_bytes(self.gtk["BEGIN"])
-        with patch("os.access", return_value=True), patch("subprocess.run") as run:
-            with self.assertRaisesRegex(ValueError, "GTK block"):
-                self.gtk["configure_gtk"](PALETTE)
+        with patch("os.access", return_value=True), patch("subprocess.run") as run, \
+                self.assertRaisesRegex(ValueError, "GTK block"):
+            self.gtk["configure_gtk"](PALETTE)
         self.assertEqual(broken.read_bytes(), self.gtk["BEGIN"])
         self.assertEqual(run.call_args_list[0].args[0][-2:], ["color-scheme", "prefer-dark"])
         for version in (3, 4):

@@ -178,9 +178,9 @@ class SecurityTests(unittest.TestCase):
                               ("alice", "absent.desktop"), ("alice", "sway.desktop\nRelogin=true")):
             with self.subTest(user=user, session=session), self.assertRaises(ValueError):
                 self.configure(user=user, session=session)
-        with patch.object(pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=0)):
-            with self.assertRaises(ValueError):
-                self.namespace["configure"]("enable", "root", "sway.desktop")
+        with (patch.object(pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=0)),
+              self.assertRaises(ValueError)):
+            self.namespace["configure"]("enable", "root", "sway.desktop")
         self.assertFalse(self.target.exists())
 
     def test_privileged_helper_requires_callers_regular_login_account(self):
@@ -216,9 +216,8 @@ class SecurityTests(unittest.TestCase):
     def test_atomic_write_failure_preserves_original(self):
         self.configure()
         original = self.target.read_text()
-        with patch("os.replace", side_effect=OSError("failed")):
-            with self.assertRaises(OSError):
-                self.configure(user="bob")
+        with patch("os.replace", side_effect=OSError("failed")), self.assertRaises(OSError):
+            self.configure(user="bob")
         self.assertEqual(self.target.read_text(), original)
         self.assertEqual(sorted(path.name for path in self.directory.iterdir()), [self.target.name])
 
@@ -290,9 +289,9 @@ class SecurityTests(unittest.TestCase):
                 security.run_client(["x"], stdin=None, stdout=None, stderr=None, timeout=1)
             process.kill.assert_called_once()
         # Nothing was started: the error is the caller's to see as a plain failure.
-        with patch.object(security.subprocess, "Popen", side_effect=ValueError("embedded null byte")):
-            with self.assertRaises(ValueError):
-                security.run_client(["x"], stdin=None, stdout=None, stderr=None, timeout=1)
+        with (patch.object(security.subprocess, "Popen", side_effect=ValueError("embedded null byte")),
+              self.assertRaises(ValueError)):
+            security.run_client(["x"], stdin=None, stdout=None, stderr=None, timeout=1)
 
     def test_errors_after_the_launch_are_uncertain_not_failed(self):
         state = {"user": "alice", "sessions": ["sway.desktop"], "canEnable": True}

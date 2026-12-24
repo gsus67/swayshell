@@ -164,10 +164,12 @@ class ProbeProcessTests(unittest.TestCase):
 
     def test_popen_stops_the_group_when_the_block_fails(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
-            with self.assertRaisesRegex(RuntimeError, "boom"):
-                with popen_in_group(self.command(directory, 30), stdout=subprocess.PIPE, text=True) as process:
-                    writer = int(read_line(process.stdout, timeout=15))
-                    raise RuntimeError("boom")
+            with (
+                self.assertRaisesRegex(RuntimeError, "boom"),
+                popen_in_group(self.command(directory, 30), stdout=subprocess.PIPE, text=True) as process,
+            ):
+                writer = int(read_line(process.stdout, timeout=15))
+                raise RuntimeError("boom")
             self.assert_stopped(writer, directory)
             self.assertIsNotNone(process.returncode)
 

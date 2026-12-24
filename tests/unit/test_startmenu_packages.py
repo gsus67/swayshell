@@ -318,7 +318,7 @@ class PackageMenuTests(unittest.TestCase):
                   ({"/usr/bin/podman", clients[0]}, False), ({"/usr/bin/xdg-open", clients[0]}, False)]
         for present, expected in cases:
             with self.subTest(present=sorted(present)), \
-                    patch.dict(self.functions, {"available": lambda path: path in present}):
+                    patch.dict(self.functions, {"available": lambda path, *, present=present: path in present}):
                 self.assertIs(self.helper["component_available"]("windows-vm"), expected)
 
     def test_windows_vm_installs_only_official_packages_and_skips_sudo_when_present(self):
@@ -330,7 +330,7 @@ class PackageMenuTests(unittest.TestCase):
         ):
             with self.subTest(backend=context[0]), patch.dict(self.functions, {
                 "available": lambda path: path == "/usr/bin/sudo",
-                "package_context": lambda _installing: context,
+                "package_context": lambda _installing, *, context=context: context,
                 "probe": lambda *_args, **_kwargs: "\n".join(packages),
             }):
                 self.assertEqual(self.helper["component_command"]("windows-vm"), expected)
@@ -430,7 +430,9 @@ class PackageMenuTests(unittest.TestCase):
             ("declined", 0, payload, "x86_64", "no", 0, 0, "Downloaded from the project's official releases"),
             ("replaced", 0, payload, "x86_64", "yes", 1, 0, "This action is unavailable"),
         )
-        for case, download_code, contents, rpm_arch, answer, result, installs, message in cases:
+
+        # One function per case, so that its closures do not capture loop variables.
+        def check_case(case, download_code, contents, rpm_arch, answer, result, installs, message):
             with self.subTest(case=case):
                 rpm = None
                 confirmed = False
@@ -495,6 +497,9 @@ class PackageMenuTests(unittest.TestCase):
                     self.assertEqual(processes, ["/usr/bin/curl"])
                 self.assertFalse(rpm.parent.exists())
 
+        for case_arguments in cases:
+            check_case(*case_arguments)
+
     def test_fedora_umu_zipapp_requires_verified_archive_and_confirmation(self):
         payload = b"test zipapp"
 
@@ -518,7 +523,7 @@ class PackageMenuTests(unittest.TestCase):
         data = zipapp_bundle()
         digest = hashlib.sha256(data).hexdigest()
         symlink = zipapp_bundle(symlink=True)
-        for case, contents, expected_digest, download_code, answer, expected, installs, message in (
+        cases = (
             ("45", data, digest, 0, "yes", 0, 1, "Official umu-launcher zipapp"),
             ("46", data, digest, 0, "yes", 0, 1, "Official umu-launcher zipapp"),
             ("digest", b"wrong digest", digest, 0, "yes", 1, 0, "SHA-256 does not match"),
@@ -530,9 +535,12 @@ class PackageMenuTests(unittest.TestCase):
              "yes", 22, 0, "Could not download"),
             ("declined", data, digest, 0, "no", 0, 0, "Official umu-launcher zipapp"),
             ("symlink", symlink, hashlib.sha256(symlink).hexdigest(), 0, "yes", 1, 0, "archive could not be read"),
-        ):
+        )
+
+        # One function per case, so that its closures do not capture loop variables.
+        def check_case(case, contents, expected_digest, download_code, answer, expected, installs, message):
             with self.subTest(case=case):
-                version = "46" if case == "46" else "45"
+                version ="46" if case == "46" else "45"
                 installed = False
                 archive_path = None
                 target = str(Path(self.enterContext(tempfile.TemporaryDirectory())) / "umu-run")
@@ -591,6 +599,9 @@ class PackageMenuTests(unittest.TestCase):
                 if case == "destination":
                     self.assertEqual(Path(target).read_bytes(), b"existing file")
 
+        for case_arguments in cases:
+            check_case(*case_arguments)
+
     def test_umu_zipapp_install_skips_download_when_destination_already_exists(self):
         zipapp = Path(self.enterContext(tempfile.TemporaryDirectory())) / "umu-run"
         zipapp.write_bytes(b"existing file")
@@ -607,9 +618,9 @@ class PackageMenuTests(unittest.TestCase):
             ("arch", "", "/usr/bin/pacman"),
         ):
             with self.subTest(system=system, version=version), patch.dict(self.functions, {
-                "os_release": lambda: {"ID": system, "VERSION_ID": version},
+                "os_release": lambda *, system=system, version=version: {"ID": system, "VERSION_ID": version},
                 "available": lambda path: not str(path).endswith("/umu-run"),
-                "package_context": lambda _installing: FEDORA if system == "fedora" else ARCH,
+                "package_context": lambda _installing, *, system=system: FEDORA if system == "fedora" else ARCH,
                 "probe": lambda *_args, **_kwargs: "umu-launcher",
             }), patch("os.uname", return_value=SimpleNamespace(machine="x86_64")), \
                     patch("builtins.input", return_value=""), patch("sys.stdout", new=io.StringIO()), \
@@ -656,9 +667,9 @@ class PackageMenuTests(unittest.TestCase):
             (FEDORA, True, ("--repo=fedora,updates", "--color=never", "list", "--available"),
              ("info", "--available", "--"), "Available packages\nfoo.bar.x86_64 1-1.fc45 updates\n"),
             ((FEDORA[0], ()), False, ("--disable-repo=*", "--color=never", "list", "--installed"),
-             ("info", "--installed", "--"), "Installed packages\nfoo.bar.noarch 1-1.fc45 @System\n"
-             "--bad.x86_64 1-1.fc45 @System\nfoo@bar.noarch 2-1.fc45 @System\n"
-             "kernel-core.x86_64 1-1.fc45 @System\n"),
+             ("info", "--installed", "--"), ("Installed packages\nfoo.bar.noarch 1-1.fc45 @System\n"
+                                             "--bad.x86_64 1-1.fc45 @System\nfoo@bar.noarch 2-1.fc45 @System\n"
+                                             "kernel-core.x86_64 1-1.fc45 @System\n")),
             (ARCH, True, ("-Slq", "core", "extra"), ("-Si", "--"), "foo.bar\n--bad\nlinux-lts\n"),
             ((ARCH[0], ()), False, ("-Qq",), ("-Qi", "--"), "foo.bar\n../bad\nfoo@bar\nlinux-cachyos\n"),
         )
@@ -733,7 +744,7 @@ class PackageMenuTests(unittest.TestCase):
             for flatpak in (None, "/usr/bin/flatpak"):
                 with self.subTest(helper=helper, flatpak=flatpak), patch.dict(self.functions, {
                     "distribution": lambda: "arch", "manager": lambda: "arch",
-                    "available": lambda path: path == helper or path == flatpak,
+                    "available": lambda path, *, helper=helper, flatpak=flatpak: path in (helper, flatpak),
                     "probe": lambda _program, operation, *_options, **_kwargs:
                         "flathub https://dl.flathub.org/repo\n" if operation == "remotes" else "",
                 }):
@@ -772,7 +783,7 @@ class PackageMenuTests(unittest.TestCase):
                 ("en", "Could not query Flathub", "No results"),
             ):
                 for times_out in (False, True):
-                    def run(args, **options):
+                    def run(args, *, times_out=times_out, **options):
                         if args[1] == "remotes":
                             return SimpleNamespace(returncode=0, stdout="flathub https://dl.flathub.org/repo\n")
                         self.assertEqual(args[1], "remote-ls")
@@ -887,22 +898,30 @@ class PackageMenuTests(unittest.TestCase):
                 with open_directory(path) as fd:
                     self.assertIsNotNone(fd)
                 shared = SimpleNamespace(pw_name="peer", pw_gid=group, pw_uid=os.getuid() + 1)
-                with patch("pwd.getpwall", return_value=[owner, shared]):
-                    with self.assertRaisesRegex(self.helper["CatalogError"], "startmenu.web_app_directory_invalid"):
-                        with open_directory(path):
-                            self.fail("opened a directory writable by another primary group member")
-                with patch("grp.getgrgid", return_value=SimpleNamespace(gr_mem=["peer"])):
-                    with self.assertRaisesRegex(self.helper["CatalogError"], "startmenu.web_app_directory_invalid"):
-                        with open_directory(path):
-                            self.fail("opened a directory writable by a supplementary group member")
-            with patch("os.getgid", return_value=path.stat().st_gid + 1):
-                with self.assertRaisesRegex(self.helper["CatalogError"], "startmenu.web_app_directory_invalid"):
-                    with open_directory(path):
-                        self.fail("opened a directory writable by a different group")
+                with (
+                    patch("pwd.getpwall", return_value=[owner, shared]),
+                    self.assertRaisesRegex(self.helper["CatalogError"], "startmenu.web_app_directory_invalid"),
+                    open_directory(path),
+                ):
+                    self.fail("opened a directory writable by another primary group member")
+                with (
+                    patch("grp.getgrgid", return_value=SimpleNamespace(gr_mem=["peer"])),
+                    self.assertRaisesRegex(self.helper["CatalogError"], "startmenu.web_app_directory_invalid"),
+                    open_directory(path),
+                ):
+                    self.fail("opened a directory writable by a supplementary group member")
+            with (
+                patch("os.getgid", return_value=path.stat().st_gid + 1),
+                self.assertRaisesRegex(self.helper["CatalogError"], "startmenu.web_app_directory_invalid"),
+                open_directory(path),
+            ):
+                self.fail("opened a directory writable by a different group")
             path.chmod(0o777)
-            with self.assertRaisesRegex(self.helper["CatalogError"], "startmenu.web_app_directory_invalid"):
-                with open_directory(path):
-                    self.fail("opened a world-writable directory")
+            with (
+                self.assertRaisesRegex(self.helper["CatalogError"], "startmenu.web_app_directory_invalid"),
+                open_directory(path),
+            ):
+                self.fail("opened a world-writable directory")
 
     def test_messaging_install_requires_flatpak_or_browser_before_opening_the_picker(self):
         with patch.dict(self.functions, {
@@ -1412,13 +1431,12 @@ class PackageMenuTests(unittest.TestCase):
         with patch.dict(self.functions, {
             "flatpak_catalog": Mock(return_value=flatpaks), "web_browser": lambda: "/usr/bin/chromium",
             "web_app_command": Mock(side_effect=[["web"], None, ["web"]]),
-        }):
-            with self.functions["using_language"]("en"):
-                install = self.helper["messaging_catalog"](True)
-                self.assertEqual(list(install), ["Telegram", "Signal", "Element", "WhatsApp (unofficial web app)"])
-                self.functions["web_app_command"].assert_called_once_with(True, "WhatsApp", "https://web.whatsapp.com")
-                self.assertEqual(list(self.helper["messaging_catalog"](False)), ["Telegram", "Signal", "Element"])
-                self.assertEqual(list(self.helper["messaging_catalog"](False))[-1], "WhatsApp (unofficial web app)")
+        }), self.functions["using_language"]("en"):
+            install = self.helper["messaging_catalog"](True)
+            self.assertEqual(list(install), ["Telegram", "Signal", "Element", "WhatsApp (unofficial web app)"])
+            self.functions["web_app_command"].assert_called_once_with(True, "WhatsApp", "https://web.whatsapp.com")
+            self.assertEqual(list(self.helper["messaging_catalog"](False)), ["Telegram", "Signal", "Element"])
+            self.assertEqual(list(self.helper["messaging_catalog"](False))[-1], "WhatsApp (unofficial web app)")
 
     def test_web_app_entry_declares_the_window_class_chromium_gives_it(self):
         cases = (
@@ -1430,7 +1448,7 @@ class PackageMenuTests(unittest.TestCase):
         )
         for browser, url, window_class in cases:
             with self.subTest(url=url), tempfile.TemporaryDirectory() as directory, patch.dict(self.functions, {
-                "web_app_directory": lambda: Path(directory), "available": lambda path: path == browser,
+                "web_app_directory": lambda: Path(directory), "available": lambda path, *, browser=browser: path == browser,
             }):
                 self.assertEqual(self.helper["web_app_mutation"](["create", "--", "Editor", url, browser]), 0)
                 app_id = self.helper["web_app_id"](url)
@@ -1860,7 +1878,8 @@ class PackageMenuTests(unittest.TestCase):
                 parent = root if modern else root / "swayshell"
                 launches = []
 
-                def monitor(argv, *, env, **options):
+                def monitor(argv, *, env, parent=parent, modern=modern, palette=palette, launches=launches,
+                            **options):
                     profile = Path(env["XDG_CONFIG_HOME"])
                     self.assertEqual(profile.parent, parent)
                     self.assertEqual(env["XDG_STATE_HOME"], str(profile))
@@ -2173,7 +2192,7 @@ class PackageMenuTests(unittest.TestCase):
             ({"--user"}, "--user"), ({"--system"}, "--system"), ({"--user", "--system"}, "--system"),
             ({"--system"}, "--user"),
         ):
-            def probe(_program, operation, scope, *_options):
+            def probe(_program, operation, scope, *_options, remote_scopes=remote_scopes, steam_scope=steam_scope):
                 if operation == "remotes" and scope in remote_scopes:
                     return "flathub https://dl.flathub.org/repo\n"
                 if operation == "info" and scope == steam_scope:
@@ -2316,7 +2335,7 @@ class PackageMenuTests(unittest.TestCase):
         for language, scope, warning in cases:
             with self.subTest(language=language, scope=scope), patch.dict(self.functions, {
                 "available": lambda path: path == "/usr/bin/flatpak",
-                "flathub_scope": lambda: scope,
+                "flathub_scope": lambda *, scope=scope: scope,
                 "has_foot_parent": lambda: True,
             }), patch("os.geteuid", return_value=1000), patch("sys.stdout", new_callable=io.StringIO) as output, \
                     patch("builtins.input", side_effect=["n", "", ""]), \
@@ -2406,7 +2425,7 @@ class PackageMenuTests(unittest.TestCase):
                     "package_context": lambda _installing: ARCH,
                     "package_names": names,
                     "available": lambda executable: executable == "/usr/bin/sudo",
-                    "probe": lambda *_args, **_kwargs: package,
+                    "probe": lambda *_args, package=package, **_kwargs: package,
                     "has_foot_parent": lambda: True,
                 }), patch("builtins.input", side_effect=["n", "", "", "", ""]), \
                         patch("sys.stdout", new=io.StringIO()) as output, \

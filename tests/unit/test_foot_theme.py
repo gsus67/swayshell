@@ -26,9 +26,9 @@ from swayshell.foot_theme import (
 )
 from swayshell.i18n import t
 
-PALETTE = dict(base="#202020", surface="#2d2d2d", text="#ffffff", muted="#a1a1a1",
-               accent="#4c1d95", warning="#ffb900", critical="#e81123",
-               font="JetBrainsMono Nerd Font", spacing=8)
+PALETTE = {"base": "#202020", "surface": "#2d2d2d", "text": "#ffffff", "muted": "#a1a1a1",
+           "accent": "#4c1d95", "warning": "#ffb900", "critical": "#e81123",
+           "font": "JetBrainsMono Nerd Font", "spacing": 8}
 
 
 class FootThemeTests(unittest.TestCase):
@@ -46,7 +46,7 @@ class FootThemeTests(unittest.TestCase):
                "PATH": os.environ.get("PATH", "")}
         return subprocess.run(  # noqa: S603 - fixed local test script and arguments
             [sys.executable, str(ROOT / "scripts/sway-autostart.py"), *args],
-            env=env, capture_output=True, text=True, timeout=60)
+            env=env, capture_output=True, text=True, check=False, timeout=60)
 
     def test_theme_ini_uses_the_theme_font_spacing_and_an_opaque_background(self):
         ini = theme_ini(PALETTE)

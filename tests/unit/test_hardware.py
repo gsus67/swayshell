@@ -78,7 +78,7 @@ class HardwareTests(unittest.TestCase):
     def test_node(self):
         result = subprocess.run(  # noqa: S603 - resolved Node, fixed local test
             [NODE, "--test", str(ROOT / "tests/unit/hardware.test.js")],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True, text=True, check=False, timeout=10,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

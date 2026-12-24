@@ -230,9 +230,8 @@ class SystemCleanupTests(unittest.TestCase):
                 cleanup.execute_system("orphans", plan, "arch")
             run.assert_not_called()
         with patch.object(cleanup, "available", return_value=True), patch.object(
-                cleanup, "query", return_value=["--noconfirm"]):
-            with self.assertRaises(cleanup.CleanupError):
-                cleanup.orphan_plan("arch")
+                cleanup, "query", return_value=["--noconfirm"]), self.assertRaises(cleanup.CleanupError):
+            cleanup.orphan_plan("arch")
 
     def test_fixed_commands_and_fedora_transaction_confirmation(self):
         with (patch.object(cleanup, "available", return_value=True),

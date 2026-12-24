@@ -66,8 +66,8 @@ DEFERRED_TIMERS = {
     "core/SelinuxSummaryView.qml": {"keepFocusLater": ["view.keepFocus()"]},
     "core/SysfsService.qml": {"updateLater": ["service.updateEntries()"]},
     "core/SystemInfoService.qml": {"writeDefaultLater": [
-        "{ if (!info.configReady) fastfetchFile.setText(About.fastfetchConfig({ accent: String(Theme.accent), "
-        "text: String(Theme.text), muted: String(Theme.muted) })); }"]},
+        ("{ if (!info.configReady) fastfetchFile.setText(About.fastfetchConfig({ accent: String(Theme.accent), "
+         "text: String(Theme.text), muted: String(Theme.muted) })); }")]},
     "modules/clock/ElevenNotifications.qml": {"syncLater": ["center.sync()"]},
     "modules/display/Panel.qml": {"recheckLater": ["panel.refresh()"], "revealFocusLater": ["panel.revealFocus()"],
                                   "revealConfirmationLater": ["panel.revealConfirmation()"],
@@ -75,10 +75,10 @@ DEFERRED_TIMERS = {
     "modules/network/Panel.qml": {"unloadLater": ["panel.unloadSpeedOverlay()"]},
     "modules/quicksettings/Backlight.qml": {"writeLater": ["backlight.writePending()"]},
     "modules/quicksettings/Panel.qml": {"settleLater": [
-        "{ const lost = wifiRepeater.focusedSsid !== \"\"; wifiRepeater.focusedSsid = \"\"; "
-        "panel.settleListFocus(wifiRepeater, wifiRows, lost, Qt.OtherFocusReason); }",
-        "{ const lost = bluetoothRepeater.focusedAddress !== \"\"; bluetoothRepeater.focusedAddress = \"\"; "
-        "panel.settleListFocus(bluetoothRepeater, bluetoothRows, lost, Qt.OtherFocusReason); }"]},
+        ("{ const lost = wifiRepeater.focusedSsid !== \"\"; wifiRepeater.focusedSsid = \"\"; "
+         "panel.settleListFocus(wifiRepeater, wifiRows, lost, Qt.OtherFocusReason); }"),
+        ("{ const lost = bluetoothRepeater.focusedAddress !== \"\"; bluetoothRepeater.focusedAddress = \"\"; "
+         "panel.settleListFocus(bluetoothRepeater, bluetoothRows, lost, Qt.OtherFocusReason); }")]},
     "modules/startmenu/Panel.qml": {
         "searchFocusLater": ["search.forceActiveFocus()"],
         "catalogueTimer": ["panel.requestCatalogue()"],

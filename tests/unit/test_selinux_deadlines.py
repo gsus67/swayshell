@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "lib"))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
 # isort: split
 from tests.unit import fake_accounts
 from tests.unit.test_selinux import (
@@ -121,10 +122,9 @@ def worst_case(action, steps, **tape_options):
         tape = Tape(hang_at, **tape_options)
         action(tape)
         worst = max(worst, tape.seconds)
-        if hang_at == steps - 1:
-            # The path that reaches its last step is the one that adds up every command of the request.
-            if tape.privileged != steps:
-                raise AssertionError((tape.privileged, steps))
+        # The path that reaches its last step is the one that adds up every command of the request.
+        if hang_at == steps - 1 and tape.privileged != steps:
+            raise AssertionError((tape.privileged, steps))
     return worst
 
 
@@ -215,7 +215,8 @@ class DeadlineTests(unittest.TestCase):
     def test_the_interface_waits_for_a_boolean_of_its_own_page(self):
         for name, scope, prop in (("until restart", "session", "applySessionTimeoutMs"),
                                   ("permanent", "permanent", "applyPermanentTimeoutMs")):
-            worst = worst_case(lambda run: se.set_boolean("virt_use_usb", "on", scope, run=run, **OPTIONS), 1)
+            worst = worst_case(
+                lambda run, *, scope=scope: se.set_boolean("virt_use_usb", "on", scope, run=run, **OPTIONS), 1)
             self.check("boolean, " + name, worst, self.margin("SelinuxService.qml", prop))
 
 

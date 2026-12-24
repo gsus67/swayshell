@@ -15,9 +15,10 @@ import time
 import types
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT =Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
@@ -32,7 +33,7 @@ from swayshell import selinux_preflight as preflight
 
 BINARIES = {"sestatus": "/usr/sbin/sestatus", "getenforce": "/usr/sbin/getenforce",
             "getsebool": "/usr/sbin/getsebool"}
-USER = dict(euid=lambda: 1000)
+USER = {"euid": lambda: 1000}
 
 SESTATUS_ENFORCING = """SELinux status:                 enabled
 SELinuxfs mount:                /sys/fs/selinux
@@ -436,11 +437,11 @@ class RunArgvTests(unittest.TestCase):
                 def poll(self):
                     return None
 
-                def kill(self):
+                def kill(self, *, events=events, error=error):
                     events.append("kill")
                     raise error
 
-                def wait(self, timeout=None):
+                def wait(self, timeout=None, *, events=events):
                     events.append(("wait", timeout))
                     if timeout is None:
                         raise AssertionError("unbounded wait on a child that may survive")
@@ -708,7 +709,8 @@ class BridgeTests(unittest.TestCase):
         # A reader that reports a failure with a key outside the list is sanitised too.
         for value in ("selinux.nonsense", "selinux.title", None, 7):
             with self.subTest(reported=value), patch.dict(
-                    self.cli.READERS, {"summary": lambda **options: {"ok": False, "messageKey": value}}):
+                    self.cli.READERS,
+                    {"summary": lambda *, value=value, **options: {"ok": False, "messageKey": value}}):
                 self.assertEqual(self.call(["summary"]), {"ok": False, "messageKey": "selinux.read_failed"})
 
     def test_every_file_type_says_who_gains_access_in_both_catalogs(self):
@@ -726,11 +728,11 @@ class BridgeTests(unittest.TestCase):
         # own boolean also changes and deletes them. Whole clauses: the names alone would also be
         # there in a text that asked for both web booleans.
         clauses = {
-            "es": ("el servidor web, que lee con httpd_read_user_content aunque httpd_enable_homedirs "
-                   "esté desactivado",
+            "es": (("el servidor web, que lee con httpd_read_user_content aunque httpd_enable_homedirs "
+                    "esté desactivado"),
                    "Samba, que con samba_enable_home_dirs puede leer, cambiar y borrar"),
-            "en": ("the web server, which reads with httpd_read_user_content even when "
-                   "httpd_enable_homedirs is off",
+            "en": (("the web server, which reads with httpd_read_user_content even when "
+                    "httpd_enable_homedirs is off"),
                    "Samba, which with samba_enable_home_dirs can read, change and delete"),
         }
         for language, needed_clauses in clauses.items():
@@ -1023,7 +1025,7 @@ counted = runner  # records the argv of every call and answers by program path
 
 
 class BooleanBackendTests(unittest.TestCase):
-    OUTPUTS = {BINARIES["getsebool"]: done(GETSEBOOL_NORMAL), PKEXEC: done("")}
+    OUTPUTS: ClassVar[dict] = {BINARIES["getsebool"]: done(GETSEBOOL_NORMAL), PKEXEC: done("")}
 
     def run_action(self, function, name, value, scope, outputs=None, **options):
         run = counted(outputs or self.OUTPUTS)
@@ -1056,7 +1058,7 @@ class BooleanBackendTests(unittest.TestCase):
         for scope, seconds in (("session", 75), ("permanent", 160)):
             calls = []
 
-            def spy(argv, **options):
+            def spy(argv, *, calls=calls, **options):
                 calls.append((list(argv), options))
                 return done(GETSEBOOL_NORMAL if argv[-1] == "-a" else "")
 
@@ -1279,8 +1281,8 @@ class BooleanBackendTests(unittest.TestCase):
                              (done("", returncode=1), "selinux.apply_failed"),
                              (done("", returncode=-2, os_error=True), "selinux.apply_failed"),
                              (done("", returncode=-1, timed_out=True), "selinux.timeout")):
-            result, run = self.run_action(se.set_boolean, "virt_use_usb", "off", "session",
-                                          {BINARIES["getsebool"]: done(GETSEBOOL_NORMAL), PKEXEC: outcome})
+            result, _ = self.run_action(se.set_boolean, "virt_use_usb", "off", "session",
+                                        {BINARIES["getsebool"]: done(GETSEBOOL_NORMAL), PKEXEC: outcome})
             with self.subTest(key=key, returncode=outcome.returncode):
                 self.assertEqual(result, {"ok": False, "messageKey": key, "previousValue": "on",
                                           "command": f"{PKEXEC} {SETSEBOOL} virt_use_usb off"})
@@ -1340,7 +1342,7 @@ class BooleanBridgeTests(unittest.TestCase):
         cls.cli = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.cli)
 
-    OUTPUTS = {BINARIES["getsebool"]: done(GETSEBOOL_NORMAL), PKEXEC: done("")}
+    OUTPUTS: ClassVar[dict] = {BINARIES["getsebool"]: done(GETSEBOOL_NORMAL), PKEXEC: done("")}
 
     def call(self, arguments, outputs=None, run=None, **options):
         options.setdefault("euid", lambda: 1000)
@@ -1415,7 +1417,8 @@ class BooleanBridgeTests(unittest.TestCase):
                          (False, "selinux.apply_failed", "on"))
         for value in ("selinux.nonsense", "selinux.title", None, 7):
             with self.subTest(reported=value), patch.dict(
-                    self.cli.BOOLEAN_ACTIONS, {"set-boolean": lambda *args, **options: {"ok": False, "messageKey": value}}):
+                    self.cli.BOOLEAN_ACTIONS,
+                    {"set-boolean": lambda *args, value=value, **options: {"ok": False, "messageKey": value}}):
                 result, _ = self.call(["set-boolean", "virt_use_usb", "off", "session"], run=no_run)
                 self.assertEqual(result, {"ok": False, "messageKey": "selinux.read_failed"})
         with patch.dict(self.cli.BOOLEAN_ACTIONS, {"set-boolean": lambda *args, **options: 1 / 0}):
@@ -1504,7 +1507,7 @@ class BooleanBridgeTests(unittest.TestCase):
             seen = []
             message = "selinux.boolean_applied" if ok else "selinux.apply_failed"
 
-            def fake_main(arguments, **options):
+            def fake_main(arguments, *, seen=seen, message=message, ok=ok, **options):
                 seen.append((arguments, sorted(options)))
                 # The terminal helper must keep the controlling terminal for pkexec: no systemd-run.
                 self.assertEqual(options["binaries"], {**WRITE_BINARIES, "systemd_run": ""})
@@ -1872,7 +1875,7 @@ class PureContextTests(NoIOTestCase):
                                       (se.build_remove_file_context, (PATTERN,)),
                                       (se.build_set_port, ("tcp", "80", "http_port_t")),
                                       (se.build_remove_port, ("tcp", "80")),
-                                      (lambda *args: se.build_list_local_ports(args[-1]), (None,))):
+                                      (lambda *given: se.build_list_local_ports(given[-1]), (None,))):
                     if binaries and binaries.get("semanage") == SEMANAGE and binaries.get("pkexec") == PKEXEC:
                         continue
                     self.reject("selinux.privilege_unavailable", builder, *args, binaries)
@@ -2469,7 +2472,7 @@ class ContextBackendTests(unittest.TestCase):
         self.assertEqual(preview["revert"], {"action": "remove-context", "pattern": pattern})
         self.assertEqual(preview["revertCommands"], [shlex.join(remove), shlex.join(relabel)])
         self.assertEqual(run.privileged(), [])
-        result, run = self.plan(se.set_context, pattern, HTTPD, base)
+        _result, run = self.plan(se.set_context, pattern, HTTPD, base)
         self.assertEqual(run.privileged(), [add, relabel])
         # The rule the machine has is the escaped one: `remove-context` finds it from the literal
         # pattern, and the reversion it offers puts the literal pattern back.
@@ -2480,7 +2483,7 @@ class ContextBackendTests(unittest.TestCase):
         self.assertEqual(preview["revert"], {"action": "set-context", "pattern": pattern, "type": HTTPD,
                                              "relabelPath": base})
         self.assertEqual(preview["revertCommands"], [shlex.join(add), shlex.join(relabel)])
-        result, run = self.plan(se.remove_context, pattern, readers=readers(files=files))
+        _, run = self.plan(se.remove_context, pattern, readers=readers(files=files))
         self.assertEqual(run.privileged(), [remove, relabel])
         # A rule written with a bare dot (by hand) is another expression: it is not this pattern's.
         bare = {**FILE_RULES, POLICY_FILES + "file_contexts.local":
@@ -2645,8 +2648,8 @@ class ContextBackendTests(unittest.TestCase):
             self.assertEqual(str(raised.exception), "selinux.root_unsupported")
 
     OTHER = "/srv/other(/.*)?"
-    OTHER_REMOVAL = [PKEXEC, SEMANAGE, "fcontext", "-d", OTHER]
-    OTHER_RELABEL = [PKEXEC, RESTORECON, "-R", "/srv/other"]
+    OTHER_REMOVAL: ClassVar[list] = [PKEXEC, SEMANAGE, "fcontext", "-d", OTHER]
+    OTHER_RELABEL: ClassVar[list] = [PKEXEC, RESTORECON, "-R", "/srv/other"]
 
     def test_removing_a_rule_relabels_in_the_same_card_and_offers_to_put_it_back(self):
         # `-d` does not relabel: the restorecon is the second step of the same action, not a follow-up.
@@ -2980,7 +2983,7 @@ class ContextBackendTests(unittest.TestCase):
                              (done("http_port_t tcp\n"), "selinux.preflight.read_failed"),
                              (done("http_port_t tcp 99999\n"), "selinux.preflight.read_failed"),
                              (done("bad type tcp 80\n"), "selinux.preflight.read_failed")):
-            result, run = self.plan(se.list_local_ports, run=ScriptedRun(writes=[outcome]))
+            result, _ = self.plan(se.list_local_ports, run=ScriptedRun(writes=[outcome]))
             with self.subTest(key=key, returncode=outcome.returncode):
                 self.assertEqual(result, {"ok": False, "messageKey": key, "command": command})
                 self.assertIn(key, se.ERROR_KEYS)
@@ -3153,7 +3156,7 @@ class ContextBackendTests(unittest.TestCase):
                                (se.relabel, (BASE, "recursive"))):
             script = ScriptedRun()
 
-            def run(argv, **options):
+            def run(argv, *, script=script, **options):
                 if argv[0] == GETENFORCE:
                     return script(argv, **options)
                 return se.run_argv(argv, **options)
@@ -3676,9 +3679,9 @@ class ContextBridgeTests(unittest.TestCase):
         self.assertEqual(result, {"ok": False, "messageKey": "selinux.action_invalid"})
 
     def test_listing_the_file_rules_reads_the_file_as_the_user_and_runs_nothing(self):
-        files = {**FILE_RULES, LOCAL_FILE: "\n".join((
-            "# local rules", "/srv/other(/.*)?\tsystem_u:object_r:samba_share_t:s0",
-            "/srv/dir(/.*)?\t-d\tsystem_u:object_r:etc_t:s0")) + "\n"}
+        files = {**FILE_RULES, LOCAL_FILE: (
+            "# local rules\n/srv/other(/.*)?\tsystem_u:object_r:samba_share_t:s0\n"
+            "/srv/dir(/.*)?\t-d\tsystem_u:object_r:etc_t:s0\n")}
         result, run = self.call(["list-file-rules"], readers=readers(files=files))
         self.assertEqual(result, {"ok": True, "messageKey": "", "rules": LOCAL_FILE_RULES})
         self.assertEqual(run.calls, [])
@@ -3758,7 +3761,7 @@ class ContextBridgeTests(unittest.TestCase):
                               ["set-port", "tcp", "80", "http_port_t", "[]", bad],
                               ["apply-alert-fix", "false", PORT_FIX, "[]", bad]):
                 with self.subTest(arguments=arguments[:1], bad=bad[:30]):
-                    result, run = self.call(arguments, run=no_run)
+                    result, _ = self.call(arguments, run=no_run)
                     self.assertEqual(result, {"ok": False, "messageKey": "selinux.action_invalid"})
 
     def test_a_refused_request_leaves_with_a_listed_key_and_runs_nothing(self):
@@ -3804,7 +3807,7 @@ class ContextBridgeTests(unittest.TestCase):
         for value in ("selinux.nonsense", "selinux.title", "selinux.context_applied", None, 7):
             with self.subTest(reported=value), patch.dict(
                     self.cli.CONTEXT_ACTIONS,
-                    {"set-port": (lambda *args, **options: {"ok": False, "messageKey": value}, 3, 3)}):
+                    {"set-port": (lambda *args, value=value, **options: {"ok": False, "messageKey": value}, 3, 3)}):
                 result, _ = self.call(["set-port", "tcp", "80", "http_port_t"], run=no_run)
                 self.assertEqual(result, {"ok": False, "messageKey": "selinux.read_failed"})
         with patch.dict(self.cli.CONTEXT_ACTIONS, {"set-port": (lambda *args, **options: 1 / 0, 3, 3)}):
@@ -4277,7 +4280,7 @@ class DelicateBooleanTests(unittest.TestCase):
                                "selinuxuser_execheap", "selinuxuser_execmod", "selinuxuser_execstack",
                                "deny_ptrace", "mmap_low_allowed", "ssh_sysadm_login", "xdm_sysadm_login")
     # The warning each one carries: the closed list is exactly this.
-    WARNINGS = {"secure_mode_policyload": "selinux.warn.policyload", "secure_mode_insmod": "selinux.warn.insmod",
+    WARNINGS: ClassVar[dict] = {"secure_mode_policyload": "selinux.warn.policyload", "secure_mode_insmod": "selinux.warn.insmod",
                 "secure_mode": "selinux.warn.secure_mode", "deny_execmem": "selinux.warn.deny_execmem",
                 "domain_kernel_load_modules": "selinux.warn.kernel_modules",
                 "selinuxuser_execheap": "selinux.warn.exec_heap", "selinuxuser_execmod": "selinux.warn.exec_memory",

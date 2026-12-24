@@ -557,14 +557,14 @@ class ShellUiTests(unittest.TestCase):
             (about / "Panel.qml").symlink_to(ROOT / "shell/modules/about/Panel.qml")
             (root / "swayshell").mkdir()
             (root / "swayshell/keybindings.conf").touch()
-            config = "\n".join((
-                "bindsym --release Super_L exec --no-startup-id ~/.local/bin/swayshellctl startmenu",
-                "bindsym --release Super_R exec --no-startup-id ~/.local/bin/swayshellctl startmenu",
-                "bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshellctl files",
-                "bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager",
-                "set $custom custom-tool",
-                "bindsym F6 exec $custom",
-            ))
+            config = (
+                "bindsym --release Super_L exec --no-startup-id ~/.local/bin/swayshellctl startmenu\n"
+                "bindsym --release Super_R exec --no-startup-id ~/.local/bin/swayshellctl startmenu\n"
+                "bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshellctl files\n"
+                "bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager\n"
+                "set $custom custom-tool\n"
+                "bindsym F6 exec $custom"
+            )
             payload = json.dumps({"managed": True, "config": config})
             (about / "read_sway_config.py").write_text(f"print({payload!r})\n", encoding="utf-8")
             (shell / "shell.qml").write_text('''

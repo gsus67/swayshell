@@ -243,9 +243,9 @@ class PolicyFilesTests(unittest.TestCase):
                 opened.append(size)
                 return b"x" * size
 
-        with patch("builtins.open", lambda path, mode: opened.append((path, mode)) or Handle()):
-            with self.assertRaises(OSError):
-                pf.read_text(LOCAL_PATH)
+        with patch("builtins.open", lambda path, mode: opened.append((path, mode)) or Handle()), \
+                self.assertRaises(OSError):
+            pf.read_text(LOCAL_PATH)
         self.assertEqual(opened, [(LOCAL_PATH, "rb"), pf.FILE_LIMIT + 1])
 
     def test_the_default_reader_decodes_what_it_reads(self):
@@ -879,9 +879,9 @@ class RelabelTests(unittest.TestCase):
                 opened.append(size)
                 return b"x" * size
 
-        with patch("builtins.open", lambda path, mode: opened.append((path, mode)) or Handle()):
-            with self.assertRaises(OSError):
-                pf.read_mounts()
+        with patch("builtins.open", lambda path, mode: opened.append((path, mode)) or Handle()), \
+                self.assertRaises(OSError):
+            pf.read_mounts()
         self.assertEqual(opened, [("/proc/self/mounts", "rb"), pf.MOUNTS_LIMIT + 1])
 
     def test_validation_and_mode_come_first(self):

@@ -49,7 +49,7 @@ class MonitorContractTests(unittest.TestCase):
     def test_node_parsers(self):
         result = subprocess.run(  # noqa: S603 - resolved node and fixed local tests
             [NODE, "--test", str(ROOT / "tests/unit/monitor.test.js")],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True, text=True, timeout=10, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

@@ -149,9 +149,8 @@ class ExeThumbnailTests(unittest.TestCase):
         linked.symlink_to(empty)
         os.link(empty, from_cache / "hardlink.png")
         for path in (original, linked, empty):
-            with self.subTest(path=path):
-                with self.assertRaises((OSError, ValueError)):
-                    exe_thumbnail.write_output(path, b"image", from_cache)
+            with self.subTest(path=path), self.assertRaises((OSError, ValueError)):
+                exe_thumbnail.write_output(path, b"image", from_cache)
         with self.assertRaises(ValueError):
             exe_thumbnail.write_output(Path("/var/thumbnail.png"), b"image", from_cache)
         self.assertEqual(original.read_bytes(), b"existing")

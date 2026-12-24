@@ -235,12 +235,12 @@ class WorstCaseTests(unittest.TestCase):
         phrases = (
             f"Cada escritura tiene un plazo de {fw.WRITE_TIMEOUT_SECONDS} segundos",
             f"hasta {DETECT} s: tres órdenes de 5 s y {KILL} s para recoger cada una",
-            f"tarda {2 * KILL + STOP} s más ({KILL} s para recoger al cliente cortado, hasta {STOP} s para parar"
-            f" la unidad y {KILL} s para recoger esa orden)",
+            (f"tarda {2 * KILL + STOP} s más ({KILL} s para recoger al cliente cortado, hasta {STOP} s para parar"
+             f" la unidad y {KILL} s para recoger esa orden)"),
             f"hasta {BOOT} s con los {KILL} s para recoger la orden",
             f"{max(PRIVILEGED.values())} s para un cambio con privilegios que no es permanente",
-            f"{max(PERMANENT.values())} s para uno permanente, más {MARGIN} s para arrancar el auxiliar:"
-            f" {privileged_ms // 1000} y {permanent // 1000} segundos en la interfaz",
+            (f"{max(PERMANENT.values())} s para uno permanente, más {MARGIN} s para arrancar el auxiliar:"
+             f" {privileged_ms // 1000} y {permanent // 1000} segundos en la interfaz"),
             f"conserva {other // 1000} s",
         )
         for phrase in phrases:

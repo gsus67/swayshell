@@ -415,9 +415,9 @@ class ShellUpdateTests(unittest.TestCase):
             self.assertEqual(status, 1, output)
             self.assertIn("Git checkout", output)
             prompt.assert_not_called()
-        with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 120)):
-            with self.assertRaisesRegex(shell_update.UpdateError, "startmenu.shell_update_git_failed"):
-                shell_update.run_git(shell_update.git_args("status"))
+        with (patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 120)),
+              self.assertRaisesRegex(shell_update.UpdateError, "startmenu.shell_update_git_failed")):
+            shell_update.run_git(shell_update.git_args("status"))
 
     def test_branch_must_be_attached_and_track_official_origin(self):
         for mode in ("detached", "no upstream", "different remote"):
@@ -800,10 +800,10 @@ class ShellUpdateTests(unittest.TestCase):
         directory = self.root / "state/swayshell"
         directory.mkdir(parents=True)
         owner = directory.stat().st_uid
-        with patch.object(shell_update.os, "getuid", return_value=owner + 1):
-            with self.assertRaisesRegex(shell_update.UpdateError, "state_unsafe"):
-                with shell_update.update_lock():
-                    self.fail("foreign directory accepted")
+        with (patch.object(shell_update.os, "getuid", return_value=owner + 1),
+              self.assertRaisesRegex(shell_update.UpdateError, "state_unsafe"),
+              shell_update.update_lock()):
+            self.fail("foreign directory accepted")
         self.assertFalse((directory / "update.lock").exists())
         directory.rmdir()
         directory.symlink_to(self.clone, target_is_directory=True)

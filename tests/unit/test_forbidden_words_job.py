@@ -7,6 +7,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from typing import ClassVar
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -396,7 +397,7 @@ class ForbiddenWordsJobTest(unittest.TestCase):
     )
     JPEG = b"\xff\xd8\xff\xe1\0\x10Exif\0\0"
     # Imagenes con firma valida de su formato, en cualquier otro sitio: no estan exentas.
-    OTHER_IMAGES = {
+    OTHER_IMAGES: ClassVar[dict[str, bytes]] = {
         "shell/icons/web/a.png": b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
         "docs/x.png": b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
         "assets/wallpapers/b.jpeg": JPEG,

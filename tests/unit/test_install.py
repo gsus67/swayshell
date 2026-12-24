@@ -2710,8 +2710,8 @@ class InstallTests(unittest.TestCase):
 
     def test_managed_block_has_no_panel_effects_and_removes_the_old_ones(self):
         legacy = (b"exec_always --no-startup-id swaymsg -q 'layer_effects swayshell-panel-glass blur enable'",
-                  b"exec_always --no-startup-id swaymsg -q 'layer_effects swayshell-panel-glass blur enable'"
-                  b" && swaymsg -q 'blur_radius 8'")
+                  (b"exec_always --no-startup-id swaymsg -q 'layer_effects swayshell-panel-glass blur enable'"
+                   b" && swaymsg -q 'blur_radius 8'"))
         end_marker = b"# END swayshell (scripts/install.sh)"
         for user_config in (b"set $mod Mod4\n", b"blur_radius 4\n"):
             with self.subTest(user_config=user_config):
@@ -3059,10 +3059,10 @@ class InstallTests(unittest.TestCase):
             signal.raise_signal(signal.SIGINT)
             cli["restore"](path, previous)
 
-        with patch.dict(publish.__globals__, revision=lambda *_: "old",
-                        wait_for_revision=interrupt, restore=restore):
-            with self.assertRaisesRegex(cli["ConfigError"], "interrumpida"):
-                publish(self.state_path, {}, config, {"version": 1}, None)
+        with (patch.dict(publish.__globals__, revision=lambda *_: "old",
+                         wait_for_revision=interrupt, restore=restore),
+              self.assertRaisesRegex(cli["ConfigError"], "interrumpida")):
+            publish(self.state_path, {}, config, {"version": 1}, None)
         self.assertEqual(config.read_bytes(), b"{}\n")
         self.assertEqual(self.state_path.read_bytes(), b'{"revision": "old"}\n')
         self.assertIs(signal.getsignal(signal.SIGINT), old_handler)

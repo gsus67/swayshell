@@ -106,9 +106,9 @@ class CoreTests(unittest.TestCase):
     def test_bar_look_and_theme_source_require_strings(self):
         for section, field in (("bar", "look"), ("theme", "source")):
             for invalid in (None, True, 1, [], {}):
-                with self.subTest(section=section, field=field, value=invalid):
-                    with self.assertRaisesRegex(ConfigError, rf"{section}\.{field}"):
-                        validate_config({section: {field: invalid}})
+                with (self.subTest(section=section, field=field, value=invalid),
+                      self.assertRaisesRegex(ConfigError, rf"{section}\.{field}")):
+                    validate_config({section: {field: invalid}})
 
     def test_unknown_bar_look_falls_back_without_discarding_other_settings(self):
         config = validate_config({"bar": {"look": "other", "height": 32, "style": "flat"}},

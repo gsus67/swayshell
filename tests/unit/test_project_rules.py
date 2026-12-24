@@ -997,48 +997,48 @@ APPROVED_HOLDER_READS = {
 # (as AGENTS.md states it, as the docstring of unapproved_programs states it, code that goes unseen).
 # Examples, not exhaustive: a static detector always has one more form it does not see.
 WHITELIST_LIMITS = (
-    ('el argv o el programa escrito como otra expresión (envuelto en una llamada, cortado, repetido, indexado, en '
+    (('el argv o el programa escrito como otra expresión (envuelto en una llamada, cortado, repetido, indexado, en '
      'una comprensión, desempaquetado o a la derecha de una concatenación, de la que solo se lee el lado '
      'izquierdo): `subprocess.run(list(["evil", u]))`, `subprocess.run(["evil", u][:])`, '
      '`subprocess.run(["evil"] * 1)`, `subprocess.run([["evil"][0], u])`, '
      '`subprocess.run([x for x in ("evil", u)])`, `subprocess.run(*[["evil", u]])`, '
-     '`subprocess.run([] + ["evil"])`.',
-     'an argv or program written as another expression (wrapped in a call, sliced, repeated, indexed, in a '
+     '`subprocess.run([] + ["evil"])`.'),
+     ('an argv or program written as another expression (wrapped in a call, sliced, repeated, indexed, in a '
      'comprehension, unpacked or on the right of a concatenation, of which only the left side is read): '
      '`subprocess.run(list(["evil", u]))`, `subprocess.run(["evil", u][:])`, `subprocess.run(["evil"] * 1)`, '
      '`subprocess.run([["evil"][0], u])`, `subprocess.run([x for x in ("evil", u)])`, '
-     '`subprocess.run(*[["evil", u]])`, `subprocess.run([] + ["evil"])`.',
+     '`subprocess.run(*[["evil", u]])`, `subprocess.run([] + ["evil"])`.'),
      ('subprocess.run(list(["evil", u]))', 'subprocess.run(["evil", u][:])', 'subprocess.run(["evil"] * 1)',
       'subprocess.run([["evil"][0], u])', 'subprocess.run([x for x in ("evil", u)])',
       'subprocess.run(*[["evil", u]])', 'subprocess.run([] + ["evil"])')),
-    ('una función o un módulo obtenidos por su nombre escrito, sin asignarlos: `getattr(os, "system")(line)`, '
+    (('una función o un módulo obtenidos por su nombre escrito, sin asignarlos: `getattr(os, "system")(line)`, '
      '`getattr(subprocess, "run")(["evil"])`, `getattr(shutil, "which")("evil")`, '
-     '`__import__("subprocess").run(["evil"])` o `which("evil")` tras `from shutil import *`.',
-     'a function or module obtained by its written name, without assigning it: `getattr(os, "system")(line)`, '
+     '`__import__("subprocess").run(["evil"])` o `which("evil")` tras `from shutil import *`.'),
+     ('a function or module obtained by its written name, without assigning it: `getattr(os, "system")(line)`, '
      '`getattr(subprocess, "run")(["evil"])`, `getattr(shutil, "which")("evil")`, '
-     '`__import__("subprocess").run(["evil"])` or `which("evil")` after `from shutil import *`.',
+     '`__import__("subprocess").run(["evil"])` or `which("evil")` after `from shutil import *`.'),
      ('getattr(os, "system")(line)', 'getattr(subprocess, "run")(["evil"])', 'getattr(shutil, "which")("evil")',
       '__import__("subprocess").run(["evil"])', 'from shutil import *\nwhich("evil")')),
-    ('una tabla nueva de módulo ligada sin `=` ni `:=`, que no se exige en `PROGRAM_HOLDERS`: '
-     '`for T in ({"a": "npm"},):`.',
-     'a new module table bound without `=` or `:=`, which PROGRAM_HOLDERS is not required to list: '
-     '`for T in ({"a": "npm"},):`.',
+    (('una tabla nueva de módulo ligada sin `=` ni `:=`, que no se exige en `PROGRAM_HOLDERS`: '
+     '`for T in ({"a": "npm"},):`.'),
+     ('a new module table bound without `=` or `:=`, which PROGRAM_HOLDERS is not required to list: '
+     '`for T in ({"a": "npm"},):`.'),
      ('for T in ({"a": "npm"},):\n    subprocess.run([T["a"], u])',)),
-    (r'una URL escrita con escapes de cadena: `"https:\/\/evil.example/i.sh"`, `"https://evil.example/i.\x73h"`, '
-     r'`"https://evil.example/i\u002esh"`.',
-     r'a URL written with string escapes: `"https:\/\/evil.example/i.sh"`, `"https://evil.example/i.\x73h"`, '
-     r'`"https://evil.example/i\u002esh"`.',
+    ((r'una URL escrita con escapes de cadena: `"https:\/\/evil.example/i.sh"`, `"https://evil.example/i.\x73h"`, '
+     r'`"https://evil.example/i\u002esh"`.'),
+     (r'a URL written with string escapes: `"https:\/\/evil.example/i.sh"`, `"https://evil.example/i.\x73h"`, '
+     r'`"https://evil.example/i\u002esh"`.'),
      (r'u = "https:\/\/evil.example/i.sh"', r'u = "https://evil.example/i.\x73h"',
       r'u = "https://evil.example/i\u002esh"')),
-    ('una ruta precedida sin separación por una letra, un número, `_`, `.`, `~` o `-`, como la pegada a su '
-     'opción: `"-x/usr/bin/evil"`.',
-     'a path right after a letter, a digit, `_`, `.`, `~` or `-`, such as one stuck to its option: '
-     '`"-x/usr/bin/evil"`.',
+    (('una ruta precedida sin separación por una letra, un número, `_`, `.`, `~` o `-`, como la pegada a su '
+     'opción: `"-x/usr/bin/evil"`.'),
+     ('a path right after a letter, a digit, `_`, `.`, `~` or `-`, such as one stuck to its option: '
+     '`"-x/usr/bin/evil"`.'),
      ('subprocess.run(argv + ["-x/usr/bin/evil"])',)),
-    ('un argv guardado en una variable antes de ejecutarlo, si su programa está fuera de la lista cerrada y no '
-     'lleva ruta o la lleva fuera de los directorios citados: `argv = ["/opt/evil", u]`.',
-     'an argv stored in a variable before it runs, when its program is outside the closed list and has no path '
-     'or one outside the directories of PROGRAM_PATH: `argv = ["/opt/evil", u]`.',
+    (('un argv guardado en una variable antes de ejecutarlo, si su programa está fuera de la lista cerrada y no '
+     'lleva ruta o la lleva fuera de los directorios citados: `argv = ["/opt/evil", u]`.'),
+     ('an argv stored in a variable before it runs, when its program is outside the closed list and has no path '
+     'or one outside the directories of PROGRAM_PATH: `argv = ["/opt/evil", u]`.'),
      ('argv = ["/opt/evil", u]\nsubprocess.run(argv)',)),
 )
 URL_START = re.compile(r"(?:https?|ftps?)://", re.IGNORECASE)
@@ -1873,17 +1873,17 @@ class ProjectRulesTests(unittest.TestCase):
             (2, "def probe(command):\n    subprocess.run(command, timeout=5)\nprobe([QS])"),
             (2, "def probe(*args):\n    subprocess.run([*args], timeout=5)\nprobe(QS, path)"),
             (2, "def probe(command=(QS,)):\n    subprocess.run(command, timeout=5)"),
-            (5, "class T:\n    def setUp(self):\n        self.cmd = [QS]\n    def probe(self):\n"
-                "        subprocess.run(self.cmd, timeout=5)"),
-            (3, "class T:\n    def run_it(self, program):\n        subprocess.run([program], timeout=5)\n"
-                "    def test(self):\n        self.run_it(program=QS)"),
+            (5, ("class T:\n    def setUp(self):\n        self.cmd = [QS]\n    def probe(self):\n"
+                 "        subprocess.run(self.cmd, timeout=5)")),
+            (3, ("class T:\n    def run_it(self, program):\n        subprocess.run([program], timeout=5)\n"
+                 "    def test(self):\n        self.run_it(program=QS)")),
         ):
             with self.subTest(source=source):
                 self.assertEqual([line], ungrouped_probe_findings(source))
         for source in ("run_in_group([QS], timeout=5)\nsubprocess.run([NODE])",
                        "def probe(*args):\n    subprocess.run([CLI, *args], timeout=5)\nprobe('status')",
-                       "def probe(command):\n    subprocess.run(command, timeout=5)\n"
-                       "def other(command):\n    run_in_group(command, 5)\nother([QS])"):
+                       ("def probe(command):\n    subprocess.run(command, timeout=5)\n"
+                        "def other(command):\n    run_in_group(command, 5)\nother([QS])")):
             with self.subTest(source=source):
                 self.assertEqual([], ungrouped_probe_findings(source))
 
@@ -2895,8 +2895,8 @@ class ProjectRulesTests(unittest.TestCase):
                      "git clone https://github.com/someone/tool.git\nsudo sh tool/setup.sh\n"):
             self.assertEqual([(1, "cloned third-party repository executed by a shell")],
                              list(shell_flow_findings(logical_lines(text))), text)
-        for text in ("git clone --depth 1 https://github.com/gsus67/swayshell.git ~/.local/share/swayshell-src"
-                     " && ~/.local/share/swayshell-src/scripts/install.sh\n",
+        for text in (("git clone --depth 1 https://github.com/gsus67/swayshell.git ~/.local/share/swayshell-src"
+                      " && ~/.local/share/swayshell-src/scripts/install.sh\n"),
                      "git clone https://github.com/gsus67/swayshell ~/src\n~/src/scripts/install.sh\n",
                      "git clone https://github.com/someone/tool.git\ncd tool\n", "git pull && ./install.sh\n",
                      "git clone https://github.com/someone/tool.git\necho done\n"):
