@@ -25,6 +25,22 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (con `{"ok": true, "unsupported": true}` si no se admite), el campo `vrr` de `status` y de `apply`, y guarda
   `adaptive_sync` solo si Sway lo informa; `enable`, `disable` y `vrr` aceptan el monitor mostrado. Textos nuevos
   en es y en, iconos de orientación nuevos y pruebas del CLI y del panel.
+- **Discos: no se sobrescriben los cambios de `/etc/fstab` hechos mientras se espera la
+  confirmación (#379).** `/etc/fstab` se leía antes de confirmar y no se volvía a comparar
+  antes de instalar la versión preparada, de modo que un cambio hecho durante la espera se
+  perdía. Ahora el reemplazo es un único comando ya elevado (`sudo /usr/bin/python3 -I -c`, sin
+  shell) que recibe por la entrada estándar el texto leído al preparar el cambio (no la copia,
+  que `sudo` crea ilegible para el usuario), compara `/etc/fstab` con él y, solo si coincide,
+  lo sustituye con un renombrado atómico; las rutas van como argumentos, sin archivo que el
+  usuario pueda cambiar entre la comprobación y el uso. Si difiere, se aborta sin tocar el archivo, se
+  retiran el archivo preparado y el punto creado y se avisa (`FSTAB_CHANGED`, código 10,
+  `startmenu.disks_fstab_changed`; el 6 sigue siendo `MNT_LINK`). Un fallo antes del reemplazo
+  ya no restaura la copia (pisaría un cambio hecho entre la copia y ese paso): solo la
+  restaura un fallo posterior; si no se puede retirar el archivo preparado o el punto creado,
+  se avisa (`CLEANUP_FAILED`, código 11, `startmenu.disks_cleanup_failed`). El aviso de «sin
+  tocar» también cubre los cambios durante los pasos previos. Las pruebas cambian el archivo
+  durante la espera y tras los pasos previos, con las tres acciones (activar, reparar y
+  desactivar), y comprueban que se conserva, también con un paso que falla.
 - **Discos: «Reparar iconos y miniaturas» no ejecuta nada con `sudo` antes de confirmar
   (#383).** La consulta `sudo semanage fcontext -l -C -n` se lanzaba antes de preguntar,
   así que `sudo` pedía la contraseña y ejecutaba un comando con privilegios sin que el
