@@ -1,6 +1,7 @@
 import fcntl
 import itertools
 import os
+import re
 import shutil
 import signal
 import socket
@@ -342,15 +343,18 @@ class ProbeProcessTests(unittest.TestCase):
 
     def test_the_clock_of_the_probes_is_written_only_in_probe_process(self):
         # Neither the check nor its message may be copied back into a probe (#441).
-        for path in sorted((ROOT / "tests/unit").glob("*.py")):
+        for path in sorted([*(ROOT / "tests").rglob("*.py"), *(ROOT / "tests").rglob("*.qml")]):
             if path.name in ("probe_process.py", "test_probe_process.py"):
                 continue
             text = path.read_text(encoding="utf-8")
-            with self.subTest(path=path.name):
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                # The old name of the launch time (#441): launchedAt is the only one left.
+                self.assertNotIn("startedAt", text)
                 # Only the variables of the clock: other PROBE_ ones (PROBE_REOPEN...) are not the clock's.
                 for variable in ("PROBE_LAUNCHED_AT", "PROBE_LIMIT_MS"):
                     self.assertNotIn(f'Quickshell.env("{variable}")', text)
-                self.assertNotIn("_NOCLOCK", text)
+                # What emits the marker (a QML console call), not a test that looks for it in the output.
+                self.assertIsNone(re.search(r"console\.\w+\(\s*[\"']\w*_NOCLOCK", text))
                 self.assertNotIn("isFinite(launchedAt)", text)
 
     @unittest.skipUnless(QS, "Quickshell requerido")

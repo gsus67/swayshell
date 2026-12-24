@@ -210,8 +210,8 @@ def probe_clock(limit, timeout):
 
 # The clock of every QML probe, written once (#441). It goes inside the Timer that drives the probe, where the
 # line `// PROBE_CLOCK` stands; `with_probe_clock` fills in the name of the probe. The probe asks `clockMissing()`
-# at the top of each tick and returns when it is true; the past-the-limit check stays with the probe, since each
-# one reports its own state in it.
+# at the start of each tick and returns when it is true (`with_probe_clock` only checks that the call exists, not
+# where it stands); the past-the-limit check stays with the probe, since each one reports its own state in it.
 PROBE_CLOCK_QML = """\
 // In time from the launch of qs, not in ticks (#436); the test hands over both (probe_clock).
 readonly property double launchedAt: Number(Quickshell.env("PROBE_LAUNCHED_AT"))
@@ -245,7 +245,7 @@ def with_probe_clock(source, name):
     if len(_CLOCK_MARK.findall(source)) != 1:
         raise ValueError("a probe must have exactly one line `// PROBE_CLOCK`")
     if not _CLOCK_CALL.search(_COMMENT.sub("", source)):
-        raise ValueError("a probe must call clockMissing() at the top of each tick")
+        raise ValueError("a probe must call clockMissing()")
     fragment = PROBE_CLOCK_QML.replace("@NAME@", name).split("\n")
     return _CLOCK_MARK.sub(lambda mark: "\n".join(mark[1] + line for line in fragment), source)
 

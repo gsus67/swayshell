@@ -1253,6 +1253,14 @@ class DesktopEntryTests(unittest.TestCase):
 
     @unittest.skipUnless(QS and Path("/usr/bin/gio").is_file(), "Quickshell y GIO requeridos")
     def test_popup_keyboard_launch_and_reopen(self):
+        self.run_keyboard_probe(with_clock=True)
+
+    @unittest.skipUnless(QS and Path("/usr/bin/gio").is_file(), "Quickshell y GIO requeridos")
+    def test_the_keyboard_probe_without_its_clock_fails_at_once_with_its_name(self):
+        # The real probe, whose call to clockMissing() is inside verify(), under the guard and the try/finally (#441).
+        self.run_keyboard_probe(with_clock=False)
+
+    def run_keyboard_probe(self, with_clock):
         data_home = self.root / "xdg with spaces"
         user = data_home / "applications"
         marker = self.root / "injected"
@@ -1483,8 +1491,10 @@ class DesktopEntryTests(unittest.TestCase):
             "XDG_DATA_DIRS": str(self.root / "empty"), "XDG_DATA_HOME": str(data_home),
             "PATH": f"{self.root}{os.pathsep}{os.defpath}",
             # The probe counts its 100 s from here, not from its first tick: qs may take long to start.
-            **probe_clock(self.PROBE_LIMIT, self.PROBE_TIMEOUT),
+            **(probe_clock(self.PROBE_LIMIT, self.PROBE_TIMEOUT) if with_clock else {}),
         }
+        for variable in () if with_clock else ("PROBE_LAUNCHED_AT", "PROBE_LIMIT_MS"):
+            environment.pop(variable, None)
         environment.pop("WAYLAND_DISPLAY", None)
         try:
             result = run_in_group(
@@ -1495,6 +1505,11 @@ class DesktopEntryTests(unittest.TestCase):
         except subprocess.TimeoutExpired as error:
             self.fail(f"Start menu probe timed out\n{error.stdout!r}\n{error.stderr!r}")
         output = result.stdout + result.stderr
+        if not with_clock:
+            self.assertEqual(result.returncode, 1, output)
+            self.assertIn("STARTMENU_NOCLOCK", output)
+            self.assertNotIn("STARTMENU_FAILED", output)
+            return
         self.assertEqual(result.returncode, 0, output)
         self.assertIn("STARTMENU_PASSED lock,suspend,hibernate,logout,reboot,poweroff true", output)
         cleanup = json.loads((self.root / "cleanup.args.json").read_text(encoding="utf-8"))
