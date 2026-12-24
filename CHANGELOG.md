@@ -47,6 +47,26 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   temperatura y VPN, leen sus servicios con `services?.X`, de modo que un servicio ausente (aún
   sin cargar o mientras el widget se destruye) no los rompe. Pruebas en `test_quicksettings.py`,
   `test_replaced_modules.py` (con el widget real en una barra estrecha) y `test_layout_copy.py`.
+- **Avisos residentes, comprobación lenta de ejecutables e iconos con `#` o `?` (#410).** Pulsar
+  una acción de un aviso residente (un reproductor con sus controles, por ejemplo) lo cerraba, al
+  revés de lo que dice la especificación: ahora el aviso residente se queda hasta que lo cierras tú
+  o la aplicación, y los no residentes los sigue cerrando Quickshell al ejecutar la acción. Si
+  `test -x` tardaba más de 1,5 s (el sistema cargado), `LocalRunner` daba el ejecutable por ausente
+  para siempre y el servicio de energía perdía Suspender, Reiniciar, Apagar e Hibernar hasta
+  reiniciar el shell: ahora un plazo vencido termina la orden con error sin decidir nada y la
+  próxima comprobación vuelve a preguntar. Los iconos de aviso con ruta local se codifican por
+  partes (`encodeURIComponent`), así que una ruta con `#` o `?` ya no se lee como fragmento o
+  consulta y el icono carga. Con pruebas que fallan sin el arreglo.
+  Además, una comprobación vencida (o matada con una señal) emite `probeEnded()`: antes, quien solo
+  llamaba a `check()` y esperaba `checked` se quedaba colgado, con el sondeo de gamma bloqueando el
+  interruptor y el control de Luz nocturna hasta reabrir el panel, los atajos sin mostrar «no
+  disponible» y el interruptor de Luz nocturna sin hacer nada. Ahora esas esperas terminan (los
+  atajos avisan y el interruptor vuelve a preguntar al pulsarlo), una orden pedida mientras la
+  comprobación vencida aún se cierra espera una comprobación nueva en vez de terminar sin haber
+  comprobado nada (igual que un `check()` suelto en ese hueco, que antes no hacía nada y dejaba
+  colgado a quien solo esperaba `checked`), y el servicio de perfiles de energía vuelve a
+  comprobar su herramienta al abrir el panel y, si esa comprobación vence con el panel abierto,
+  lo dice («no disponible») en vez de dejar los botones desactivados sin mensaje.
 - **La sesión se bloquea antes de suspender, hibernar o cerrar la tapa (#406).** El listener
   gestionado de `swayidle` solo atendía `lock` (la orden de bloqueo de logind) y la inactividad:
   al suspender, hibernar o cerrar la tapa el equipo dormía con la sesión abierta y al despertar

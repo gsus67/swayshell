@@ -12,7 +12,11 @@ Con Eleven salen abajo a la derecha, sin tapar la barra (con la barra inferior
 quedan sobre el reloj), y proyectan la misma sombra que los paneles flotantes.
 Muestran resumen, cuerpo como texto plano, icono local o del tema y acciones.
 Un clic en la tarjeta o en «Cerrar» descarta el aviso; los botones ejecutan
-la acción indicada por la aplicación y cierran el aviso.
+la acción indicada por la aplicación y, salvo en los avisos residentes, cierran
+el aviso. Un aviso residente (un reproductor con sus controles, por ejemplo)
+sigue visible tras la acción hasta que lo cierras tú o la aplicación. Los
+iconos con ruta local se codifican por partes, de modo que `#` o `?` en la ruta
+no se leen como fragmento o consulta.
 
 Se muestran como máximo cinco avisos visibles, incluidos los críticos; al llegar otro se descarta el no crítico más antiguo, y los críticos nunca se descartan por el límite (si hay más de cinco críticos se muestran todos y las no críticas se descartan).
 Se respeta `expireTimeout` (segundos en la API de Quickshell), con cinco segundos
