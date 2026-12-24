@@ -15,12 +15,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   que enseña el comando exacto, pide confirmación y, solo entonces, lo lee con una autorización de
   Polkit (nunca al arrancar ni de forma periódica). Si hay alguno, avisa de forma clara y los lista
   indicando si vienen de la política o son personalizados; si la salida no se puede leer, el comando
-  falla, se agota el plazo o la respuesta es demasiado grande, dice «No se pudieron leer los dominios permisivos.» en vez de
-  «Ningún dominio es permisivo.».
+  falla, se agota el plazo o la respuesta es demasiado grande, dice
+  «No se pudieron leer los dominios permisivos.» en vez de «Ningún dominio es permisivo.».
   Solo lee: no añade ni quita ningún dominio permisivo. Además, ahora todas las órdenes que piden
   autorización funcionan igual con el sistema en otro idioma.
   La lista se olvida al cerrar la ventana, al actualizar, al volver a Enforcing y cada vez que se vuelve
-  a leer el resumen; leerla otra vez pide de nuevo la autorización. Textos en español e inglés.
+  a leer el resumen; leerla otra vez pide de nuevo la autorización. Mientras se lee, no se puede volver
+  a Enforcing, actualizar, cambiar de página ni aplicar otro cambio (nunca dos avisos de Polkit a la
+  vez), y mientras se aplica un cambio no se puede empezar la lectura. Textos en español e inglés.
 - **`ruff check tests/unit` queda limpio, con `ruff.toml` (#435).** `ruff.toml` activa E402 y E731 junto a `S`
   (la CI sigue ejecutando solo `ruff check --select S .`) para que RUF100 no marque como «no usados» los
   `noqa` que ya lleva el código, no aplica E402 a `tests/` y ordena las importaciones con una sección

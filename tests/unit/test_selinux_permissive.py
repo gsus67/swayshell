@@ -209,6 +209,33 @@ class PermissiveInterfaceTests(unittest.TestCase):
         self.assertNotIn("Component.onCompleted", view)
         self.assertNotIn("loadPermissive()", service.replace("function loadPermissive()", ""))
 
+    def test_the_read_and_the_changes_never_ask_for_authorization_at_once(self):
+        # One prompt of Polkit at a time, whichever starts second: the read refuses while a change runs, and
+        # every change that asks for authorization refuses while the read waits for it.
+        service = self.read("shell/core/SelinuxService.qml")
+        for function in ("function requestPermissivePreview()", "function loadPermissive()"):
+            start = service.index(function)
+            guard = service[start:service.index("return false;", start)]
+            for running in ("applying", "actionApplying", "terminal.running"):
+                self.assertIn(running, guard, function)
+        for function in ("function applyBoolean(", "function applyActionRequest(",
+                         "readonly property bool canRetryInTerminal"):
+            start = service.index(function)
+            self.assertIn("permissiveLoading", service[start:service.index("\n\n", start)], function)
+        view = self.read("shell/core/SelinuxSummaryView.qml")
+        self.assertIn("readonly property bool permissiveBusy: permissiveReading || permissiveRunning", view)
+        for function in ("function armEnforcing()", "function confirmEnforcing()", "function confirmRead()",
+                         "function armPermissive()"):
+            start = view.index(function)
+            self.assertIn("permissiveBusy", view[start:view.index("\n    }", start)], function)
+        self.assertIn("!view.permissiveBusy && !view.confirming", view)
+        self.assertIn("!selinux.permissiveLoading", view[view.index("property bool canReload"):])
+        window = self.read("shell/core/SecurityWindow.qml")
+        self.assertIn("(page === \"selinux\" && summaryWorking)", window)
+        self.assertIn("overlay.page === \"selinux\" && overlay.summaryWorking", window)
+        start = window.index("function refresh()")
+        self.assertIn("page === \"selinux\" && permissiveWorking", window[start:window.index("function selectPage")])
+
     def test_a_stopped_read_blocks_the_next_one_until_its_process_ends(self):
         service = self.read("shell/core/SelinuxService.qml")
         self.assertIn("readonly property bool permissiveRunning: permissiveProcess.running\n", service)

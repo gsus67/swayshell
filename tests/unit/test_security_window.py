@@ -274,6 +274,7 @@ ShellRoot {
         property bool alertsLoading: false
         property bool previewLoading: false
         property bool actionPreviewLoading: false
+        property bool permissiveLoading: false
         property var stopped: []
         property int forgot: 0
         function stopProcess() { stopped = stopped.concat(["stopProcess"]); }
@@ -540,6 +541,23 @@ ShellRoot {
         win.selectPage("selinux");
         results.refreshReadsSummaryOnce = reopened && otherPages && fakeSelinux.refreshes === refreshOpen + 2
             && fakeSelinux.forgot === forgotOpen;
+
+        // 12c. While the permissive domains are read (their authorization prompt is open) the summary page
+        // is locked, keeps the keyboard away from the page and is not read again: neither selecting it nor
+        // `open selinux` on the open window ends the read. When the read ends everything is back.
+        win.openOn(null, "selinux");
+        const refreshBeforeRead = fakeSelinux.refreshes;
+        fakeSelinux.permissiveLoading = true;
+        win.openOn(null, "selinux");
+        win.selectPage("booleans");
+        win.selectPage("firewall");
+        const lockedRead = win.pageLocked && win.page === "selinux" && win.permissiveWorking
+            && win.summaryWorking && fakeSelinux.refreshes === refreshBeforeRead;
+        fakeSelinux.permissiveLoading = false;
+        const unlockedRead = !win.pageLocked && !win.summaryWorking;
+        win.openOn(null, "selinux");
+        results.permissiveReadLocksTheSummary = lockedRead && unlockedRead
+            && fakeSelinux.refreshes === refreshBeforeRead + 1;
 
         // 13. Closing ends the reads still running, and only those.
         results.closeKeptNothing = is([fakeSelinux.stopped, fakeContexts.stopped], [[], []]);
@@ -3764,6 +3782,7 @@ ShellRoot {
     SelinuxService { id: closing; interpreter: %(python)s; helper: %(helper)s }
     SelinuxService { id: timing; interpreter: %(python)s; helper: %(helper)s; permissiveTimeoutMs: 250 }
     SelinuxService { id: reloaded; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxService { id: guarded; interpreter: %(python)s; helper: %(helper)s }
     SelinuxContextsService { id: ctx; interpreter: %(python)s; helper: %(helper)s }
     QtObject {
         id: installer
@@ -3793,6 +3812,7 @@ ShellRoot {
             SelinuxSummaryView { id: closingView; width: parent.width; selinux: closing }
             SelinuxSummaryView { id: timingView; width: parent.width; selinux: timing }
             SelinuxSummaryView { id: reloadedView; width: parent.width; selinux: reloaded }
+            SelinuxSummaryView { id: guardedView; width: parent.width; selinux: guarded }
         }
     }
 
@@ -4501,6 +4521,42 @@ ShellRoot {
         const listedAgain = enforcing.permissiveStatus === "ok" && rows(enforcingView).length === 2;
         const accepted = enforcing.refresh();
         check("pa_refresh_forgets", listedAgain && !accepted && enforcing.loading && forgotten(enforcing, enforcingView));
+
+        // The read asks for its own authorization: while it waits, nothing else that asks for one (the return
+        // to Enforcing) or that ends the read (reading the summary again) starts, and the other way round.
+        guarded.applyOutput(0, 0, JSON.stringify({ok: true, status: "ok", mode: "permissive", policy: "targeted",
+                                                  configMode: "permissive", messageKey: ""}));
+        const returnButton = named(guardedView, "selinuxReturnEnforcing");
+        const guardReload = named(guardedView, "selinuxReload");
+        check("pg_idle", shown(guardedView, "selinuxReturnEnforcing") && returnButton.interactive
+            && guardReload.interactive && !guardedView.permissiveBusy);
+        guarded.permissiveCommand = root.listCommand;
+        guarded.permissiveLoading = true;
+        check("pg_busy", guardedView.permissiveBusy && !returnButton.interactive && !guardReload.interactive);
+        returnButton.clicked();
+        guardedView.armEnforcing();
+        check("pg_no_arm", !guardedView.confirming && !guarded.actionPreviewLoading);
+        guardReload.clicked();
+        guardedView.reload();
+        check("pg_no_reload", !guarded.loading && guarded.permissiveLoading
+            && guarded.permissiveCommand === root.listCommand);
+        // A confirmation that was already open cannot start the change either.
+        guardedView.confirming = true;
+        guardedView.confirmEnforcing();
+        check("pg_no_confirm", guardedView.confirming && !guarded.actionApplying);
+        guardedView.confirming = false;
+        guarded.permissiveLoading = false;
+        check("pg_free", !guardedView.permissiveBusy && returnButton.interactive && guardReload.interactive);
+        // And no read starts, or is even previewed, while the change runs.
+        guarded.actionApplying = true;
+        guardedView.armPermissive();
+        check("pg_no_preview", !guardedView.readConfirming && !guarded.permissivePreviewLoading
+            && guarded.requestPermissivePreview() === false && !guarded.permissivePreviewLoading);
+        guarded.permissivePreviewCommand = root.listCommand;
+        check("pg_no_read", guarded.loadPermissive() === false && !guarded.permissiveLoading
+            && !guarded.permissiveStarting);
+        guarded.clearPermissivePreview();
+        guarded.actionApplying = false;
     }
 
     // What needs the real processes to start, to be stopped and to end (the helper sleeps).

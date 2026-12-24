@@ -126,6 +126,7 @@ Scope {
     // The change failed (authorization denied or the command failed): it can be retried in a terminal.
     readonly property bool canRetryInTerminal: lastRequest !== null && !applyOk
         && applyMessageKey === "selinux.apply_failed" && !applying && !actionApplying && !terminal.running
+        && !permissiveLoading
 
     // The denial alerts (sealert through the helper): "" until asked, then "ok", "missing" (the
     // package of sealert, with its install command) or "error".
@@ -564,8 +565,9 @@ Scope {
     // Runs `set-boolean` for the previewed change (nothing else): the helper validates it again
     // and only the setsebool command goes through pkexec. False when nothing was started.
     function applyBoolean(name: string, value: string, scope: string): bool {
+        // One authorization prompt at a time: not while the permissive domains are being read.
         if (applying || applyProcess.running || actionApplying || actionProcess.running || terminal.running
-                || !previewMatches(name, value, scope))
+                || permissiveLoading || !previewMatches(name, value, scope))
             return false;
         applying = true;
         applyStarting = true;
@@ -783,7 +785,8 @@ Scope {
     // Asks the helper for the exact command (it runs nothing with privileges). Nothing starts while a
     // read is in progress or its process has not ended. False when nothing was asked.
     function requestPermissivePreview(): bool {
-        if (permissiveLoading || permissiveStarting || permissiveRunning)
+        if (permissiveLoading || permissiveStarting || permissiveRunning
+                || applying || applyProcess.running || actionApplying || actionProcess.running || terminal.running)
             return false;
         clearPermissivePreview();
         permissivePreviewLoading = true;
@@ -856,7 +859,9 @@ Scope {
     // Reads the list: only the command that is previewed on screen, after the confirmation. False when
     // nothing was started.
     function loadPermissive(): bool {
-        if (permissiveLoading || permissiveStarting || permissiveRunning || !permissivePreviewReady)
+        // One authorization prompt at a time: not while a change is applied either.
+        if (permissiveLoading || permissiveStarting || permissiveRunning || !permissivePreviewReady
+                || applying || applyProcess.running || actionApplying || actionProcess.running || terminal.running)
             return false;
         permissiveLoading = true;
         permissiveStarting = true;
@@ -1089,7 +1094,7 @@ Scope {
     // Runs only the request whose exact commands are previewed on screen. False when nothing started.
     function applyActionRequest(request: var): bool {
         if (actionApplying || actionProcess.running || applying || applyProcess.running || terminal.running
-                || !actionPreviewReady || !sameAction(request, actionRequest))
+                || permissiveLoading || !actionPreviewReady || !sameAction(request, actionRequest))
             return false;
         if (request.action === "apply-alert-fix") {
             keptFix = null;

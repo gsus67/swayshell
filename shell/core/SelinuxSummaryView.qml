@@ -25,7 +25,10 @@ Item {
     // A read is in progress: the first one, or a later one over the state already shown.
     readonly property bool reading: Boolean(selinux && selinux.loading)
     // The service cannot start another read while its helper still runs (even after a time-out).
-    readonly property bool canReload: Boolean(selinux && !selinux.loading && !selinux.running)
+    // Nor while the permissive domains are read: reading the summary again would end that read, with
+    // its authorization prompt open, without saying why.
+    readonly property bool canReload: Boolean(selinux && !selinux.loading && !selinux.running
+        && !selinux.permissiveLoading)
     readonly property color tone: mode === "enforcing" ? Theme.statusGood
         : mode === "permissive" ? Theme.statusWarn
         : mode === "disabled" || failed ? Theme.statusBad
@@ -56,6 +59,9 @@ Item {
     readonly property bool permissiveReading: Boolean(selinux && selinux.permissiveLoading)
     // The process of a stopped read has not ended yet: the service does not preview another until it has.
     readonly property bool permissiveRunning: Boolean(selinux && selinux.permissiveRunning)
+    // The read of the permissive domains asks for an authorization too: the return to Enforcing must not
+    // ask for a second one (two prompts of Polkit) nor read the summary again (that ends the read).
+    readonly property bool permissiveBusy: permissiveReading || permissiveRunning
     readonly property var permissiveDomains: permissiveStatus === "ok" ? selinux.permissiveDomains : []
     readonly property bool hasPermissive: permissiveDomains.length > 0
     readonly property string permissiveText: {
@@ -115,7 +121,7 @@ Item {
     // Only asks: the command is previewed first and nothing is read until it is confirmed. Nothing
     // is shown when the helper cannot be asked yet (the process of a stopped read has not ended).
     function armPermissive(): void {
-        if (readConfirming || confirming || busy || permissiveReading || !canRead)
+        if (readConfirming || confirming || busy || permissiveBusy || !canRead)
             return;
         if (selinux.requestPermissivePreview())
             readConfirming = true;
@@ -138,12 +144,12 @@ Item {
     }
 
     function confirmRead(): void {
-        if (readConfirming && !busy && selinux.loadPermissive())
+        if (readConfirming && !busy && !permissiveBusy && selinux.loadPermissive())
             closeRead();
     }
 
     function armEnforcing(): void {
-        if (confirming || readConfirming || busy || mode !== "permissive")
+        if (confirming || readConfirming || busy || permissiveBusy || mode !== "permissive")
             return;
         confirming = true;
         selinux.requestEnforcingPreview();
@@ -186,7 +192,7 @@ Item {
     }
 
     function confirmEnforcing(): void {
-        if (confirming && !busy && selinux.applyEnforcing())
+        if (confirming && !busy && !permissiveBusy && selinux.applyEnforcing())
             closeConfirmation(true);
     }
 
@@ -445,7 +451,7 @@ Item {
             objectName: "selinuxReturnEnforcing"
             visible: view.status === "ok" && view.mode === "permissive"
             label: I18n.t("selinux.return_enforcing")
-            interactive: !view.busy && !view.confirming && !view.readConfirming
+            interactive: !view.busy && !view.permissiveBusy && !view.confirming && !view.readConfirming
             color: Theme.surfaceGlass
             onClicked: if (interactive) view.armEnforcing()
             // Owned by the button, so the call is dropped with it.
@@ -586,7 +592,7 @@ Item {
                     objectName: "selinuxPermissiveLoad"
                     label: I18n.t("selinux.permissive_load")
                     interactive: !view.busy && !view.confirming && !view.readConfirming
-                        && !view.permissiveReading && !view.permissiveRunning
+                        && !view.permissiveBusy
                     color: Theme.surfaceGlass
                     onClicked: if (interactive) view.armPermissive()
                 }

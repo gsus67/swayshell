@@ -49,9 +49,13 @@ Scope {
     // The summary only waits for its return to Enforcing; the alerts page waits for any change, as its
     // fixes, undos and retries run on both services.
     readonly property bool modeWorking: Boolean(selinux && selinux.actionApplying)
+    // The summary also waits for the read of the permissive domains, which asks for an authorization:
+    // no other page (and so no other change) is shown and the summary is not read again meanwhile.
+    readonly property bool permissiveWorking: Boolean(selinux && selinux.permissiveLoading)
+    readonly property bool summaryWorking: modeWorking || permissiveWorking
     readonly property bool alertsWorking: selinuxWorking || contextsWorking
     readonly property bool pageLocked: open && ((page === "firewall" && firewallWorking)
-        || (page === "selinux" && modeWorking) || (page === "booleans" && selinuxWorking)
+        || (page === "selinux" && summaryWorking) || (page === "booleans" && selinuxWorking)
         || (page === "contexts" && contextsWorking) || (page === "alerts" && alertsWorking))
     // The surface is hidden while the terminal asks for the sudo password, whatever the page: the
     // full-screen Overlay layer must never cover that terminal (a click outside is ignored then,
@@ -149,6 +153,10 @@ Scope {
                 selinux.loadBooleans();
             return;
         }
+        // Reading the summary ends the read of the permissive domains that waits for its authorization
+        // (the IPC `open selinux` reaches this with the page already on screen).
+        if (page === "selinux" && permissiveWorking)
+            return;
         const service = page === "selinux" ? selinux : firewall;
         if (service)
             service.refresh();
@@ -223,12 +231,13 @@ Scope {
                 WlrLayershell.layer: WlrLayer.Overlay
                 // Sin teclado mientras el cortafuegos trabaja (solo en su página: la de SELinux
                 // nunca depende del estado del cortafuegos) ni mientras se aplica un booleano,
-                // un contexto o puerto, una solución de un aviso o la vuelta a Enforcing (el
-                // agente de polkit necesita el teclado para pedir la autorización).
+                // un contexto o puerto, una solución de un aviso, la vuelta a Enforcing o la lectura
+                // de los dominios permisivos (el agente de polkit necesita el teclado para pedir la
+                // autorización).
                 WlrLayershell.keyboardFocus: visible && !(overlay.page === "firewall" && overlay.firewall
                     && overlay.firewall.busy) && !(overlay.page === "booleans" && overlay.selinuxWorking)
                     && !(overlay.page === "contexts" && overlay.contextsWorking)
-                    && !(overlay.page === "selinux" && overlay.modeWorking)
+                    && !(overlay.page === "selinux" && overlay.summaryWorking)
                     && !(overlay.page === "alerts" && overlay.alertsWorking)
                     ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
                 surfaceFormat.opaque: false
