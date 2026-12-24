@@ -641,8 +641,17 @@ def papirus_folder_theme(data, source, accent):
     return name
 
 
-def configure_gtk(palette, mode=None, opacity=None):
+def normalize_text_scale(value):
+    """GTK text scaling factor from a string such as "1.15" (1.00 to 1.50)."""
+    if not re.fullmatch(r"1\.[0-9]{2}", value) or float(value) > 1.5:
+        raise ValueError("Invalid GTK text scale")
+    return value
+
+
+def configure_gtk(palette, mode=None, opacity=None, text_scale=None):
     validate_palette(palette)
+    if text_scale is not None:
+        text_scale = normalize_text_scale(text_scale)
     level = normalize_opacity(opacity)
     sway_opacity = apply_sway_thunar_opacity(level) if opacity is not None else False
     blocks = {
@@ -653,6 +662,8 @@ def configure_gtk(palette, mode=None, opacity=None):
     data = xdg_dir("XDG_DATA_HOME", ".local/share").parent
     dark = is_dark(palette) if mode is None else mode == "dark"
     set_gsettings("color-scheme", "prefer-dark" if dark else "prefer-light")
+    if text_scale is not None:
+        set_gsettings("text-scaling-factor", text_scale)
     try:
         icon_theme = papirus_icon_theme(data, palette["accent"], dark)
     except (OSError, UnicodeError):
@@ -723,12 +734,13 @@ def main(arguments):
         if directory is not None and not os.path.isabs(directory):
             return 2
         return open_files(directory)
-    if len(arguments) in (2, 3, 4) and arguments[0] == "theme":
+    if len(arguments) in (2, 3, 4, 5) and arguments[0] == "theme":
         mode = arguments[2] if len(arguments) >= 3 else None
         if mode not in (None, "dark", "light"):
             return 2
-        opacity = arguments[3] if len(arguments) == 4 else None
-        configure_gtk(json.loads(arguments[1]), mode, opacity)
+        opacity = arguments[3] if len(arguments) >= 4 else None
+        text_scale = arguments[4] if len(arguments) == 5 else None
+        configure_gtk(json.loads(arguments[1]), mode, opacity, text_scale)
         return 0
     return 2
 
