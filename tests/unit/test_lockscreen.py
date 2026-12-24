@@ -372,6 +372,8 @@ class LockIntegrationTests(unittest.TestCase):
                 "WAYLAND_DISPLAY": "wayland-1",
                 "SWAYSOCK": "/run/user/1000/sway.sock",
                 "PATH": str(tools),
+                # Sin config.json manda el idioma del sistema (#397): el mensaje esperado es el español.
+                "LC_ALL": "es_ES.UTF-8",
             }
             result = subprocess.run(  # noqa: S603 - fixed local CLI and test environment
                 [sys.executable, str(ROOT / "bin/swayshellctl"), "lock"],

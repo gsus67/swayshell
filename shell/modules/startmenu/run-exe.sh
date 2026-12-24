@@ -1,16 +1,19 @@
 #!/usr/bin/bash
 # swayshell run-exe launcher
 
-# Same choice as scripts/sway-keys.sh: the configured language, else the locale.
+# Same choice as scripts/sway-keys.sh: the configured language, else the installer's rule for the system language.
 notification_language() {
-    local language=${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}
     python3 -I -B -c '
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1]).resolve().parents[3] / "lib"))
 from swayshell.config import configured_language
-print(configured_language(fallback="es" if sys.argv[2].startswith("es") else "en"))
-' "$0" "$language" 2>/dev/null || printf '%s\n' "$language"
+print(configured_language())
+' "$0" 2>/dev/null && return
+    case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
+        en|en[_-]*|en.*|en@*) printf 'en\n' ;;
+        *) printf 'es\n' ;;
+    esac
 }
 
 # Usage: notify_failure SPANISH_BODY ENGLISH_BODY
@@ -18,8 +21,8 @@ notify_failure() {
     local body
     command -v notify-send >/dev/null || return 0
     case $(notification_language) in
-        es*) body=$1 ;;
-        *) body=$2 ;;
+        en) body=$2 ;;
+        *) body=$1 ;;
     esac
     body=${body//\\/\\\\}
     body=${body//&/'&amp;'}
