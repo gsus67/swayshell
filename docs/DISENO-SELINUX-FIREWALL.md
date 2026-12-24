@@ -952,10 +952,10 @@ la ventana anterior, `FirewallWindow.qml`):
    | Activar cortafuegos | `ufw` | `pkexec /usr/sbin/ufw --force enable` (`firewall.py:415-423`) |
 
    Cuando la acción no indica zona (`zone == ""`), el backend resuelve la zona
-   leyendo `getDefaultZone` antes de escribir (`firewall.py:2170-2174`); la vista
-   previa muestra esa zona ya resuelta, no un valor vacío. La ventana real envía
-   siempre la zona (la de la regla o la predeterminada que leyó), así que esa
-   resolución solo se usa al invocar el ayudante sin zona.
+   leyendo `getDefaultZone` antes de escribir (`firewall.py:2170-2174`); la
+   vista previa muestra esa zona ya resuelta, no un valor vacío. La ventana real
+   envía siempre la zona (la de la regla o la predeterminada que leyó), así que
+   esa resolución solo se usa al invocar el ayudante sin zona.
 
    Servicios y puertos: `COMMON_SERVICES` (`lib/swayshell/firewall.py`) lista
    todos los puertos reales de cada servicio de `firewalld` (Samba, VNC,
