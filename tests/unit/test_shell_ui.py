@@ -284,10 +284,8 @@ class ShellSourceTests(unittest.TestCase):
 
         # What may keep an opacity of its own, and why.
         allowed = {
-            # An absent workspace is only less prominent: it is always usable (no `interactive`).
-            "shell/modules/workspaces/Widget.qml": 1,
-            # Not usable yet is as dim as any unavailable button; a module that is not active is less prominent.
-            "shell/modules/startmenu/BarLayoutEditor.qml": 1,
+            # An absent workspace or a module that is not active is told apart by its muted ink, never
+            # by a faded label (it would fall under 4.5:1); not usable yet dims through `interactive`.
             # Busy keeps `interactive` true to answer with the notice, so the button cannot dim it.
             "shell/ui/WifiJoinForm.qml": 1,
         }
@@ -310,7 +308,11 @@ class ShellSourceTests(unittest.TestCase):
                                         [part.strip() for part in interactive.split("&&")])
         self.assertEqual(seen, allowed)
         editor = strip_qml_comments((ROOT / "shell/modules/startmenu/BarLayoutEditor.qml").read_text(encoding="utf-8"))
-        self.assertRegex(editor, r'opacity:\s*!editor\.ready\s*\?\s*Theme\.disabledControlOpacity')
+        self.assertRegex(editor, r'interactive:\s*editor\.ready\b')
+        self.assertRegex(editor, r'contentColor:\s*editor\.modules\?\.\[modelData\]\?\.status === "active"'
+                                 r'\s*\?\s*Theme\.text\s*:\s*Theme\.muted')
+        workspaces = strip_qml_comments((ROOT / "shell/modules/workspaces/Widget.qml").read_text(encoding="utf-8"))
+        self.assertRegex(workspaces, r'contentColor:\s*inUse\s*\?\s*Theme\.barForeground\s*:\s*Theme\.muted')
 
     def test_selected_choices_declare_themselves_checked_so_they_stay_full(self):
         # #366: the option chosen is not usable only because it is the current one, and must not dim.
@@ -786,7 +788,8 @@ ShellRoot {
             self.assertEqual((sway_look["bar"], sway_look["status"], sway_look["clock"]), (0, 21, 0))
             self.assertEqual(sway_look["font"], "JetBrainsMono Nerd Font")
             self.assertEqual(sway_look["mark"], [True, 10, 10, "#445566"])
-            self.assertAlmostEqual(sway_look["inactive"], 0.60)
+            # An inactive workspace label is never faded: a faded ink would fall under the 4.5:1 of the bar.
+            self.assertEqual(sway_look["inactive"], 1)
             self.assertEqual(sway_look["defaultInk"], catppuccin["defaultInk"])
             self.assertEqual(sway_look["urgentInk"], "#faaa11")
             self.assertFalse(sway_look["urgentMarker"])

@@ -473,13 +473,17 @@ el modo efectivo de la barra.
 `bar.background.transparency` y `panels.background.transparency` guardan
 porcentajes independientes en `config.json`. Admiten un entero de 0 a 100
 o `"auto"`. En modo cristal, Auto pide el 40 % (16 % con el tema
-`crystalshell`) y el máximo es 80 % en la barra y 25 % en los paneles. En modo
-transparente, Auto pide el 70 % y el máximo es 100 % en la barra y 32 % en los
-paneles. Esos máximos y el nivel pedido se recortan, tanto en la barra como en
-los paneles, según el tema y su modo claro u oscuro, hasta donde el texto y los
-acentos conservan un contraste de 4,5:1 sobre un fondo blanco o negro, sin
-contar con ningún desenfoque; el deslizador refleja ese tope y, si el tema no
-admite ninguna transparencia, queda desactivado con una nota que lo explica. El
+`crystalshell`) y en modo transparente el 70 %. El nivel pedido se recorta,
+tanto en la barra como en los paneles, según el tema y su modo claro u oscuro,
+hasta donde el texto y los acentos conservan un contraste de 4,5:1 sobre un
+fondo blanco o negro, sin contar con ningún desenfoque. En los temas incluidos
+ese tope queda entre el 2 y el 12 % en los paneles y entre el 2 y el 24 % en la
+barra. Los máximos fijos del código (25 % y 32 % en los paneles, 80 % y 100 %
+en la barra, para cristal y transparente) quedan por encima de todos esos
+topes y no se alcanzan, de modo que cristal y transparente permiten el mismo
+máximo: solo cambia el nivel que pide Auto. El deslizador refleja ese tope y,
+si el tema no admite ninguna transparencia, queda desactivado con una nota que
+lo explica. El
 modo sólido conserva los fondos opacos. El ajuste
 afecta a fondos de barra, paneles, tarjetas y botones. El texto, los iconos
 y los bordes conservan su opacidad. En los paneles de brillo, Bluetooth,

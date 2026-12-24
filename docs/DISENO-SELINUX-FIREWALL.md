@@ -978,7 +978,7 @@ compartido (`CommandConfirmationCard.qml`), anclado en la parte superior del
 
 | Categoría | Caso concreto | Comportamiento visual y mensaje en lenguaje llano |
 | --- | --- | --- |
-| **Carga** | Apertura de ventana / cambio de pestaña | Subtítulo en `Theme.accent` («Consultando SELinux…» / «Consultando cortafuegos…»). Controles de escritura deshabilitados (`Theme.disabledControlOpacity`). Sin congelar el cierre (`Esc` y `Cerrar` terminan el subproceso limpio). |
+| **Carga** | Apertura de ventana / cambio de pestaña | Subtítulo en `Theme.accent` («Leyendo el estado de SELinux…» / «Consultando estado del cortafuegos…»). Controles de escritura deshabilitados (`Theme.disabledControlOpacity`). Sin congelar el cierre (`Esc` y `Cerrar` terminan el subproceso limpio). |
 | **Carga** | Operación privilegiada en curso | Subtítulo «Aplicando cambio…» mientras Polkit y el comando terminan. Límites de tiempo (`deadline`): 30 s lectura, 75 s mutación con Polkit en SELinux y 60 s en el cortafuegos (una escritura de `firewalld` o de `ufw`, también la permanente), 160 s operación permanente de SELinux (`setsebool -P`, `semanage`) y 300 s `restorecon`. La interfaz espera además el margen de sus lecturas y la parada de la unidad (plazos exactos en `docs/SELINUX.md` y `docs/FIREWALL.md`). |
 | **Vacío positivo** | Sin avisos de denegación (`sealert`) | Icono `apply` en `Theme.accent`: «No hay denegaciones recientes de SELinux. Todo funciona con normalidad.» |
 | **Vacío neutro** | Sin reglas locales de archivos o puertos (`-C`) | Texto en `Theme.muted`: «No has añadido reglas locales. Se aplican las reglas predeterminadas de Fedora.» + botón `+ Nueva regla`. |
@@ -1023,7 +1023,7 @@ oscuro y claro y con `panels.background.mode` (`solid`, `glass`, `transparent`):
 | Advertencia / regular (amarillo) | `Theme.statusWarn` (token nuevo, amarillo fijo) | Estado `Permissive`, Cortafuegos inactivo, alertas de `setroubleshoot`, bordes de `CommandConfirmationCard` y paquetes ausentes. |
 | Crítico / desprotegido (rojo) | `Theme.statusBad` (token nuevo, rojo fijo) | Estado `Disabled` de SELinux o error grave de estado. |
 | Borde de tarjetas | `Theme.muted` (opaco, 1 px) | Separa cada tarjeta del fondo con un contraste de al menos 3:1 frente a `surface` y `base` en todos los temas y modos (también cuando ambos casi coinciden, como en Eleven). |
-| Controles deshabilitados | `Theme.disabledControlOpacity` (`0.55`) | Botones e interruptores durante carga, lectura o modo `Disabled`. Nunca el texto de una tarjeta: durante una relectura solo se atenúa su fondo y una nota dice «Consultando…». |
+| Controles deshabilitados | `Theme.disabledControlOpacity` (`0.55`) | Botones e interruptores durante carga, lectura o modo `Disabled`. Nunca el texto de una tarjeta: durante una relectura solo se atenúa su fondo y una nota lo indica: «Leyendo el estado de SELinux…» en el resumen y «Leyendo los booleanos de SELinux…» en Booleanos. |
 
 **Semáforo de estado (colores fijos, no temáticos).** Los estados de
 seguridad usan los colores clásicos de un cortafuegos y no cambian de tono con

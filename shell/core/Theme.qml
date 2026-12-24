@@ -116,8 +116,6 @@ Singleton {
     readonly property int barStatusSlot: swayLook ? Math.round(21 * barScale) : controlHeight
     readonly property int workspaceSlot: swayLook ? Math.round(19 * barScale) : controlHeight
     readonly property int workspaceMarkerSize: swayLook ? Math.round(10 * barScale) : 0
-    readonly property real workspaceInactiveOpacity: swayLook ? 0.60 : 1
-    readonly property real workspaceAbsentOpacity: swayLook ? 1 : 0.45
     readonly property string barFontFamily: fontFamily
     // Eleven and Crystal float their menu and panels away from the bar, outlined in a neutral tone.
     readonly property bool floatingPanels: eleven || crystal

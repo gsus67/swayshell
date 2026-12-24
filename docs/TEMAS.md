@@ -665,9 +665,11 @@ paneles y la de la barra (modos `glass` y `transparent`) no pasa del límite que
 cada tema aguanta con esa medida, en claro y en oscuro, sin contar con ningún
 desenfoque: el deslizador de **Apariencia → Paneles** y el de **Barra** muestran
 ese tope en lugar de los máximos fijos (25 % y 32 % en los paneles, 80 % y 100 %
-en la barra), que solo se aplican si el tema aguanta más. Si un tema no admite
-ninguna transparencia (tope 0), el deslizador queda desactivado y una nota
-explica el motivo. Un color de fondo elegido a mano queda fuera de esa medida.
+en la barra). En los temas incluidos el tope queda entre el 2 y el 12 % en los
+paneles y entre el 2 y el 24 % en la barra, muy por debajo de esos máximos, que
+por eso no se alcanzan y dejan cristal y transparente con el mismo tope. Si un
+tema no admitiera ninguna transparencia (tope 0), el deslizador quedaría
+desactivado y una nota explicaría el motivo. Un color de fondo elegido a mano queda fuera de esa medida.
 
 ### Disposición Crystal
 

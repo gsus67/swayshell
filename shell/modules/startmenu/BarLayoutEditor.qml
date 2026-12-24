@@ -316,11 +316,11 @@ FocusScope {
                                                                 : Theme.plainText(editor.moduleName(modelData), 20)
                                                             description: I18n.t("bar_layout.options", {module: editor.moduleName(modelData)})
                                                             color: hovered || activeFocus ? Theme.accentGlass : Theme.panelBackground
-                                                            // Not usable yet: as dim as any unavailable button; a module
-                                                            // that is not active is only less prominent.
-                                                            opacity: !editor.ready ? Theme.disabledControlOpacity
-                                                                : editor.modules?.[modelData]?.status === "active" ? 1
-                                                                : Theme.workspaceInactiveOpacity
+                                                            // Not usable yet: the button dims itself through `interactive`;
+                                                            // a module that is not active is only less prominent, by its
+                                                            // muted ink (a faded label would fall under 4.5:1).
+                                                            contentColor: editor.modules?.[modelData]?.status === "active"
+                                                                ? Theme.text : Theme.muted
                                                             interactive: editor.ready
                                                             onClicked: editor.selectedModule = modelData
                                                         }

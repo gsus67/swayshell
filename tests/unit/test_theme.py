@@ -1633,6 +1633,9 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
         )
         limits = json.loads(result.stdout)
         self.assertEqual(len(limits), len(cases))
+        # docs/MODULOS.md, docs/STARTMENU.md, docs/TEMAS.md and CHANGELOG.md state this range for the bundled
+        # themes; it stays under the fixed maxima (25 % glass, 32 % transparent), so both modes share the limit.
+        self.assertEqual((min(limits), max(limits)), (2, 12))
         for limit, (label, palette, accents, status) in zip(limits, cases):
             with self.subTest(case=label, limit=limit):
                 self.assertTrue(0 <= limit <= 32)
@@ -1703,6 +1706,9 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
         )
         limits = json.loads(result.stdout)
         self.assertEqual(len(limits), len(cases))
+        # The documented range for the bundled themes (see the panel test); it stays under the fixed maxima
+        # (80 % glass, 100 % transparent), so both modes share the limit.
+        self.assertEqual((min(limits), max(limits)), (2, 24))
         for limit, (label, palette, accents) in zip(limits, cases):
             with self.subTest(case=label, limit=limit):
                 self.assertTrue(0 <= limit <= 100)

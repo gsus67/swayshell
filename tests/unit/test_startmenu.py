@@ -202,6 +202,25 @@ class ProportionTests(unittest.TestCase):
         self.assertNotIn('update: "development"', panel_source)
         self.assertEqual(icons_source.count('"tools":'), 2)
 
+    def test_transparency_slider_follows_the_contrast_limit_and_says_when_it_is_off(self):
+        # The slider spans 0 to the limit the theme keeps readable (Theme.transparencyLimit), never a fixed
+        # maximum; at 0 it is disabled and both the note and the accessible description say why.
+        panel_source = (MODULE / "Panel.qml").read_text(encoding="utf-8")
+        slider = panel_source[panel_source.index('objectName: "transparencySlider"'):]
+        slider = slider[:slider.index('objectName: "transparencyUnavailable"')]
+        self.assertIn("to: Theme.transparencyLimit(transparency.mode, !transparency.forBar)", slider)
+        self.assertIn("enabled: to > 0", slider)
+        self.assertIn('Accessible.description: to > 0 ? "" : I18n.t("startmenu.transparency_unavailable")', slider)
+        self.assertNotRegex(slider, r"\bto:\s*\d")
+        note = panel_source[panel_source.index('objectName: "transparencyUnavailable"'):]
+        note = note[:note.index("}")]
+        self.assertIn("visible: transparencySlider.to === 0", note)
+        self.assertIn('text: I18n.t("startmenu.transparency_unavailable")', note)
+        # The note exists in both languages.
+        for language in ("es", "en"):
+            messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            self.assertTrue(messages.get("startmenu.transparency_unavailable"), language)
+
     def test_ssh_server_entry_shows_the_state_and_needs_sudo(self):
         panel_source = (MODULE / "Panel.qml").read_text(encoding="utf-8")
         self.assertIn('item("ssh-server", "startmenu.ssh_server", "locked",', panel_source)
@@ -2884,6 +2903,9 @@ ShellRoot {
                     "Glass panels need their limit (25% at most) and a 20% default cut to it");
                 root.require(transparency.enabled && !root.findButton(panel, "transparencyUnavailable", "objectName").visible,
                     "A panel with a limit shows no unavailable note");
+                // The fixed maxima (25% glass, 32% transparent) lie above every theme limit: both modes share it.
+                root.require(Theme.transparencyLimit("transparent", true) === panelLimit,
+                    "Glass and transparent panels must share the contrast limit");
                 host.press(Qt.Key_Tab);
                 host.press(Qt.Key_Left);
                 root.require(Theme.panelTransparency === panelDefault - 1,
@@ -2946,6 +2968,8 @@ ShellRoot {
                     "A slider that is off must say why");
                 Theme.background = {mode: "transparent", color: "auto", transparency: barLimit};
                 root.require(transparency.enabled && !unavailable.visible, "The note must go with the limit");
+                root.require(Theme.transparencyLimit("glass", false) === barLimit,
+                    "Glass and transparent bars must share the contrast limit");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "style"));
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") === "auto,plano,gotas", "style list missing");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "gotas"));

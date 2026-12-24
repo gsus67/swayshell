@@ -32,7 +32,6 @@ Rectangle {
     // Bar-sized control (height derived from bar.height); panels keep the roomy 28 px size.
     property bool compact: false
     property bool workspaceIndicator: false
-    property bool workspaceOccupied: false
     // The owner paints the background, so the ink stays the normal one.
     property bool externalSurface: false
     // Zero keeps the theme's icon size.
@@ -145,9 +144,7 @@ Rectangle {
                 color: button.accentFilled
                     ? (button.compact ? Theme.accentText : Theme.controlAccentText(button))
                     : button.urgent ? Theme.warning : button.contentColor
-                opacity: button.showWorkspaceMarker ? 0
-                    : button.workspaceIndicator && !button.workspaceOccupied && !button.urgent
-                        ? Theme.workspaceInactiveOpacity : 1
+                opacity: button.showWorkspaceMarker ? 0 : 1
                 font.family: button.compact ? Theme.barFontFamily : Theme.fontFamily
                 font.pixelSize: button.textSize
                 font.bold: button.highlighted && !button.flatControl && !button.externalSurface

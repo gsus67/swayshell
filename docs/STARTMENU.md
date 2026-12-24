@@ -297,9 +297,11 @@ Eleven y la barra de tareas.
 
 En **Barra** y **Paneles**, cada deslizador ajusta su propio nivel de
 transparencia. El tope del deslizador depende del tema, de su modo claro u
-oscuro y del modo de fondo: como mucho 80 % (barra) o 25 % (paneles) en cristal
-y 100 % (barra) o 32 % (paneles) en transparente, recortado hasta donde el texto
-conserva un contraste de 4,5:1. Si el tema no admite ninguna transparencia, el
+oscuro: es hasta donde el texto conserva un contraste de 4,5:1, que en los temas
+incluidos queda entre el 2 y el 12 % en los paneles y entre el 2 y el 24 % en la
+barra. Los máximos fijos del código (80 % y 25 % en cristal, 100 % y 32 % en
+transparente) quedan por encima de todos esos topes, así que cristal y
+transparente tienen el mismo tope. Si el tema no admite ninguna transparencia, el
 deslizador queda desactivado y una nota lo explica.
 El botón **Auto** restaura el nivel del modo activo, 40 % para cristal (16 % con
 el tema `crystalshell`) y 70 % para transparente, con el mismo recorte. En modo

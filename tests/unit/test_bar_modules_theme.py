@@ -94,13 +94,24 @@ class BarModulesThemeTests(unittest.TestCase):
                     ):
                         self.assertAlmostEqual(state["panelAlpha"], panel_alpha, places=3)
                         self.assertAlmostEqual(state["barAlpha"], bar_alpha, places=3)
-                    self.assertLessEqual(transparent["insetAlpha"], glass["insetAlpha"])
-                    if glass["panelLimit"] >= 20 and transparent["panelLimit"] >= 28:
+                    # The limit belongs to the theme, not to the mode.
+                    self.assertEqual(glass["panelLimit"], transparent["panelLimit"])
+                    self.assertEqual(glass["barLimit"], transparent["barLimit"])
+                    limit = glass["panelLimit"]
+                    # The inset fill follows the panel level: the same when the limit cuts both asked levels
+                    # (20 and 28 %) to the same value, thinner in transparent mode when it leaves them apart.
+                    if min(20, limit) == min(28, limit):
+                        self.assertAlmostEqual(transparent["insetAlpha"], glass["insetAlpha"], places=3)
+                        self.assertAlmostEqual(transparent["composedAlpha"], glass["composedAlpha"], places=3)
+                    else:
                         self.assertLess(transparent["insetAlpha"], glass["insetAlpha"])
-                    # Even the filled controls must let the desktop show through.
-                    self.assertLess(glass["composedAlpha"], 0.90 if glass["panelLimit"] >= 20 else 1)
-                    self.assertLess(transparent["composedAlpha"],
-                                    0.85 if transparent["panelLimit"] >= 28 else 1)
+                        self.assertLess(transparent["composedAlpha"], glass["composedAlpha"])
+                    # Even the filled controls must let the desktop show through, unless the theme allows no glass.
+                    for state in (glass, transparent):
+                        if limit > 0:
+                            self.assertLess(state["composedAlpha"], 1)
+                        else:
+                            self.assertAlmostEqual(state["composedAlpha"], 1, places=3)
 
 
 PROBE = """
