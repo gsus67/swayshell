@@ -65,7 +65,7 @@ def legacy_copies(env):
 def remove_legacy_files(env):
     """Remove the run-exe.sh copies left by earlier versions, without ever failing.
 
-    A file that cannot be deleted stays, with no notice.
+    A file that cannot be deleted stays, with no notice. If the old launcher stays, so does its script.
 
     Call it only when the change has finished and can no longer be reverted.
     """
@@ -272,8 +272,10 @@ def unregister(env):
     Other applications keep their entries and order; the opt-out marker is the user's own
     choice and stays. The old run-exe.sh copies (see remove_legacy_files) go too when there
     was no launcher, after a clean unregistering, and when update-desktop-database fails
-    after the launcher was deleted. They stay, with the launcher and its entries, when the
-    launcher is not ours, and when editing the lists or deleting the launcher fails.
+    after the launcher was deleted. They stay when the launcher is not ours, when the
+    configuration folder is a link or cannot be read, when editing the lists fails and when
+    deleting the launcher fails. The entries go first: if the launcher cannot be deleted,
+    only the entries are gone.
     """
     directory = Path(env["XDG_CONFIG_HOME"])
     try:

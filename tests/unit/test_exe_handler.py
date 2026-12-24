@@ -736,14 +736,14 @@ class ExeHandlerTests(unittest.TestCase):
 
         def foreign_launcher():
             exe_handler.desktop_path().write_text("[Desktop Entry]\nName=Mine\n")
-            return 0, ()
+            return 0, (), False
 
         def failing_lists():
             def write(path, *args, **options):
                 if path.name == "mimeapps.list":
                     raise PermissionError(path)
                 return real_write(path, *args, **options)
-            return 1, (patch.object(exe_handler, "write_file", side_effect=write),)
+            return 1, (patch.object(exe_handler, "write_file", side_effect=write),), False
 
         def failing_launcher_delete():
             launcher = exe_handler.desktop_path()
@@ -752,17 +752,19 @@ class ExeHandlerTests(unittest.TestCase):
                 if path == launcher:
                     raise PermissionError(path)
                 return real_unlink(path, *args, **options)
-            return 1, (patch.object(Path, "unlink", autospec=True, side_effect=unlink),)
+            # The entries are already gone when the launcher cannot be deleted.
+            return 1, (patch.object(Path, "unlink", autospec=True, side_effect=unlink),), True
 
         for name, scenario in (("foreign launcher", foreign_launcher), ("lists fail", failing_lists),
                                ("launcher cannot be deleted", failing_launcher_delete)):
             with self.subTest(case=name):
                 for child in list(self.root.iterdir()):
                     shutil.rmtree(child)
-                self.registered_profile()
+                config, _ = self.registered_profile()
                 old, old_launcher = self.legacy_pair()
-                status, patches = scenario()
+                status, patches, entries_removed = scenario()
                 before = {path: path.read_bytes() for path in (old, old_launcher)}
+                lists = config.read_bytes()
                 with ExitStack() as stack:
                     for patcher in patches:
                         stack.enter_context(patcher)
@@ -770,7 +772,33 @@ class ExeHandlerTests(unittest.TestCase):
                 self.assertEqual(result, status, errors)
                 self.assertEqual({path: path.read_bytes() for path in (old, old_launcher)}, before)
                 self.assertTrue(exe_handler.desktop_path().exists())
+                self.assertEqual(config.read_bytes(), exe_handler.update_defaults(lists) if entries_removed else lists)
                 self.assertFalse(exe_thumbnail.registered())
+
+    def test_uninstall_keeps_the_old_copies_when_the_configuration_folder_is_a_link_or_cannot_be_read(self):
+        config = self.root / "config"
+        for name in ("link", "unreadable"):
+            if name == "unreadable" and os.getuid() == 0:
+                continue  # root reads despite the permissions of the folder
+            with self.subTest(configuration=name):
+                for child in list(self.root.iterdir()):
+                    child.chmod(0o700)
+                    if child.is_dir() and not child.is_symlink():
+                        shutil.rmtree(child)
+                    else:
+                        child.unlink()
+                old, old_launcher = self.legacy_pair()
+                if name == "link":
+                    (self.root / "elsewhere").mkdir()
+                    config.symlink_to(self.root / "elsewhere")
+                else:
+                    config.mkdir()
+                    config.chmod(0o300)
+                    self.addCleanup(config.chmod, 0o700)
+                before = {path: path.read_bytes() for path in (old, old_launcher)}
+                result, errors = self.uninstall()
+                self.assertEqual(result, 1, errors)
+                self.assertEqual({path: path.read_bytes() for path in (old, old_launcher)}, before)
 
     def test_uninstall_does_not_report_old_copies_that_cannot_be_deleted(self):
         real_unlink = Path.unlink
@@ -782,7 +810,7 @@ class ExeHandlerTests(unittest.TestCase):
                 old = self.legacy_pair()
                 failing = old[index]
 
-                def unlink(path, *args, **options):
+                def unlink(path, *args, failing=failing, **options):
                     if path == failing:
                         raise PermissionError(path)
                     return real_unlink(path, *args, **options)

@@ -521,9 +521,10 @@ de aplicaciones predeterminadas quita solo la entrada `swayshell-run-exe.desktop
 de los tipos `.exe` y `.msi`: las demás aplicaciones de cada tipo conservan su
 lugar y su orden. Esa lista está en la carpeta de configuración
 (`XDG_CONFIG_HOME` si es una ruta absoluta; si no, `~/.config`). Es el primer
-`<escritorio>-mimeapps.list` que exista, con los nombres de
-`XDG_CURRENT_DESKTOP` (`sway` si no está definida) y, si no hay ninguno,
-`mimeapps.list`.
+`<escritorio>-mimeapps.list` que exista. Los nombres salen de
+`XDG_CURRENT_DESKTOP` (`sway` si no está definida), en minúsculas y en su orden;
+se ignoran los que no son válidos (solo letras, cifras, `_` y `-`, y sin empezar
+por `_` ni `-`). Si no hay ninguno, o la variable está vacía, es `mimeapps.list`.
 
 El lanzador es de swayshell si el archivo empieza por `[Desktop Entry]` seguido
 de la línea `X-Swayshell-RunExe=true`. Si no la lleva (lo sustituiste o lo
@@ -542,11 +543,15 @@ y el lanzador `applications/swayshell-run-exe.desktop` de `~/.local/share`
 (solo si `XDG_DATA_HOME` apunta a otra carpeta). Se quitan si llevan la marca de
 swayshell (el lanzador, además, si nombra ese script, aunque el script ya no
 esté). Si el script no la lleva, o el lanzador nombra el script pero no la
-lleva, se conservan los dos. Se quitan cuando no había lanzador actual, tras
-retirarlo sin errores y si solo falla `update-desktop-database` después de
-borrarlo. Se conservan si el lanzador actual no es de swayshell o si un error
-impide editar la lista de aplicaciones predeterminadas o borrar el lanzador.
-Un fallo al borrar una copia antigua no se avisa: queda donde estaba.
+lleva, se conservan los dos; también si el script o el lanzador antiguos son un
+enlace, una carpeta u otro archivo que no es normal, o no se pueden leer. Se
+quitan cuando no había lanzador actual, tras retirarlo sin errores y si solo
+falla `update-desktop-database` después de borrarlo. Se conservan si el
+lanzador actual no es de swayshell, si la carpeta de configuración es un enlace
+o no se puede leer, o si un error impide editar la lista de aplicaciones
+predeterminadas o borrar el lanzador. Un fallo al borrar una copia antigua no se
+avisa: queda donde estaba. Si no se puede borrar el lanzador antiguo, tampoco se
+borra su script.
 
 Si la carpeta de datos o la ruta de esta copia de swayshell no es válida (debe
 ser absoluta, sin `..` y con caracteres imprimibles), no se puede ni mirar el
