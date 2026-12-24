@@ -272,28 +272,26 @@ abiertas conservan sus colores hasta que las reinicies. Con una ruta explícita
 (`sway-autostart.py --colors-only /ruta/al/config`, para instalaciones o
 pruebas sobre otra configuración) no se toca `~/.config/foot` en absoluto.
 
-**Desinstalación**: `scripts/install.sh --uninstall` retira
-`swayshell-theme.ini` (solo si es el generado; uno personalizado se conserva y se
-avisa) y, solo cuando su contenido es **exactamente** el stub generado, también
-el `foot.ini`. Si añadiste tus propios ajustes al stub, ese
-`foot.ini` se conserva y solo pierde la línea `include=` del tema —el resto
-del archivo, también los bytes que no son UTF-8, se conserva sin cambios,
-salvo que la última línea queda terminada en salto de línea si venía sin él—
-(se avisa con «Se conserva tu …/foot.ini con tus ajustes; solo se ha quitado
-la línea `include=` del tema de foot»); un `foot.ini` tuyo que nunca llevó el
-`include` no se toca. Si no se puede editar el archivo, se informa por la
-salida de error y la desinstalación termina con error, sin tocarlo y sin
-borrar antes el tema generado (así su línea `include=` no queda apuntando a
-un tema que ya no existe); para entonces el resto de la desinstalación ya se ha
-hecho (unidades, bloques de Sway y del perfil de inicio y enlaces `app`, `cli` y
-`keys`): corrige el problema y repite `--uninstall`. Un
-`foot.ini` que es un enlace simbólico (por ejemplo a tus dotfiles) nunca se
-toca, ni se borra ni se edita: si el tema ya no existe y el enlace, legible,
-conserva su línea `include=`, se avisa por la salida de error («Tu
-…/foot.ini es un enlace simbólico y no se ha tocado…») para que la quites a
-mano. No hay aviso si el enlace no contiene esa línea, si se conserva un tema
-personalizado o si el enlace está roto o no se puede leer. El `--dry-run` también
-anuncia ese caso.
+**Desinstalación**: `scripts/install.sh --uninstall` retira `swayshell-theme.ini` solo si es
+el generado; uno personalizado se conserva y se avisa. Retira `foot.ini` solo si su contenido
+es **exactamente** el stub generado. Si tiene tus ajustes, se conserva y solo pierde la línea
+`include=` del tema; se avisa con «Se conserva tu …/foot.ini con tus ajustes; solo se ha
+quitado la línea `include=` del tema de foot». El resto del archivo no cambia, tampoco los
+bytes que no son UTF-8, salvo que la última línea acaba en salto de línea si venía sin él.
+Un `foot.ini` tuyo que nunca llevó el `include` no se toca.
+
+Si no se puede editar `foot.ini`, se informa por la salida de error y la desinstalación
+termina con error. Se conservan `foot.ini` y el tema generado, así el `include=` no apunta a
+un tema borrado. Antes ya se ha retirado lo que corresponde de las unidades, los bloques de
+Sway y del perfil de inicio y los enlaces `app`, `cli` y `keys`. Corrige el problema y repite
+`--uninstall`.
+
+Un `foot.ini` que es un enlace simbólico (por ejemplo a tus dotfiles) nunca se toca. Si el
+tema ya no existe y el enlace, legible, conserva su línea `include=`, se avisa por la salida
+de error («Tu …/foot.ini es un enlace simbólico y no se ha tocado…») para que la quites a
+mano. No hay aviso si el enlace no contiene esa línea, si se conserva un tema personalizado
+o si el enlace está roto o no se puede leer. El `--dry-run` no muestra ese aviso: anuncia
+foot con un texto general.
 
 ## Tema `eleven`
 

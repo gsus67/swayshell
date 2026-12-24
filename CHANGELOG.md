@@ -25,15 +25,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   comprueban en cada caso, con y sin `--dry-run`, que unidades, bloques, enlaces y Foot
   quedan intactos; otra prueba borra el enlace roto y comprueba que la segunda desinstalación
   lo retira todo. Un `foot.ini` que sea un enlace simbólico (por ejemplo a tus dotfiles)
-  nunca se borra ni se edita; si el tema ya no existe y el enlace, legible, conserva su
+  nunca se borra ni se edita. Si el tema ya no existe y el enlace, legible, conserva su
   línea `include=`, se avisa por la salida de error (`install.foot_link_include`) para que
-  la quites a mano, y no hay aviso si el enlace está roto o no se puede leer, no contiene
-  esa línea o el tema se conserva; el `--dry-run` también lo anuncia. Además, `foot.ini` se
-  trata antes de borrar el tema generado: si no se puede editar, la desinstalación falla y el
-  tema se conserva, de modo que su `include=` nunca queda apuntando a un tema ya borrado; para
-  entonces el resto de la desinstalación ya se ha hecho (unidades, bloques de Sway y del
-  perfil de inicio y enlaces `app`, `cli` y `keys`) y basta repetir `--uninstall`. Las
-  pruebas cubren esos casos.
+  la quites a mano. No hay aviso si el enlace está roto o no se puede leer, no contiene esa
+  línea o el tema se conserva. El `--dry-run` no muestra ese aviso: anuncia foot con un
+  texto general. Si un `foot.ini` no se puede editar, la desinstalación falla y se
+  conservan él y el tema generado, para que su `include=` no apunte a un tema borrado.
+  Antes ya se ha retirado lo que corresponde de las unidades, los bloques de Sway y del
+  perfil de inicio y los enlaces `app`, `cli` y `keys`: corrige el problema y repite
+  `--uninstall`. Una prueba hace la desinstalación completa en un perfil aislado, primero
+  con la edición fallando y luego con éxito.
 
 - **Discos: no se sobrescriben los cambios de `/etc/fstab` hechos mientras se espera la
   confirmación (#379).** `/etc/fstab` se leía antes de confirmar y no se volvía a comparar

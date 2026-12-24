@@ -561,7 +561,7 @@
   "install.disable_failed": "Could not disable {unit}.",
   "install.dry_configure_sway": "The installer would remove {legacy_unit} if it exists and configure autostart in {path}.",
   "install.dry_install": "The installer would prepare {config} and its modules, create the {cli} link, and install {unit}.",
-  "install.foot_edit_failed": "Could not remove the foot theme include= line from {path}/foot.ini; the file is left untouched.",
+  "install.foot_edit_failed": "Could not remove the foot theme include= line from {path}/foot.ini; the file is left untouched and the generated theme is not deleted. The rest of the uninstall is already done: fix the problem and run --uninstall again.",
   "install.foot_theme_kept": "Kept customized or unrecognized foot theme: {path}",
   "install.legacy_kept": "Kept unrecognized previous unit: {unit}",
   "install.foot_kept": "Your {path}/foot.ini with your own settings is kept; only the theme include= line was removed.",

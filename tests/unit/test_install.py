@@ -1256,6 +1256,54 @@ class InstallTests(unittest.TestCase):
         # The installer created the profile, so --uninstall deletes it whole.
         self.assertFalse(profile.exists())
 
+    def test_uninstall_with_a_foot_ini_that_cannot_be_edited_finishes_when_repeated(self):
+        # The whole `--uninstall` in the isolated profile: mktemp fails whatever the permissions
+        # (root included) while the flag exists, so the foot.ini is never edited.
+        profile = self.home / ".bash_profile"
+        keys = self.home / ".local/bin/swayshell-keys"
+        app = self.config_dir / "app"
+        units = [self.unit_dir / name for name in ("swayshell-polkit.service", "swayshell.service")]
+        original = b"# keep this\n"
+        self.write_sway_config(original)
+        result = self.install_with_login_answer(b"\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(all(unit.is_file() for unit in units))
+        self.assertNotEqual(self.sway_config.read_bytes(), original)
+        self.assertIn(b"exec sway", profile.read_bytes())
+        stub, fragment = self.make_foot()
+        content = b"[main]\nfont=Hack\n" + f"include={fragment}\n".encode() + b"pad=2x2\n"
+        stub.write_bytes(content)
+        theme = fragment.read_bytes()
+        flag = self.home / "mktemp-fails"
+        self.executable("mktemp", f'[ ! -f "{flag}" ] || exit 1\nexec "$(command -p -v mktemp)" "$@"\n')
+        flag.touch()
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertTrue(self.said("install.foot_edit_failed", result.stderr, path=stub.parent), result.stderr)
+        # The foot.ini and the theme its include= points to stay; everything before them is done.
+        self.assertEqual(stub.read_bytes(), content)
+        self.assertEqual(fragment.read_bytes(), theme)
+        self.assertEqual(list(stub.parent.glob(".foot.ini.*")), [])
+        for unit in units:
+            self.assertFalse(unit.exists(), unit)
+        self.assertEqual(self.sway_config.read_bytes(), original)
+        self.assertFalse(profile.exists())
+        for link in (self.cli_link, keys, app):
+            self.assertFalse(link.is_symlink(), link)
+        # Fixing the cause and repeating finishes the job.
+        flag.unlink()
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("install.foot_edit_failed", result.stderr)
+        self.assertEqual(stub.read_bytes(), content.replace(f"include={fragment}\n".encode(), b""))
+        self.assertFalse(fragment.exists())
+        for unit in units:
+            self.assertFalse(unit.exists(), unit)
+        self.assertEqual(self.sway_config.read_bytes(), original)
+        self.assertFalse(profile.exists())
+        for link in (self.cli_link, keys, app):
+            self.assertFalse(link.is_symlink(), link)
+
     def test_uninstall_retries_do_not_repeat_identical_copies(self):
         self.write_sway_config(b"# Sway config\n")
         fake = (self.tools / "systemctl").read_text(encoding="utf-8").removeprefix("#!/bin/sh\n")

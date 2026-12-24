@@ -561,7 +561,7 @@
   "install.disable_failed": "No se pudo deshabilitar {unit}.",
   "install.dry_configure_sway": "Se retiraría {legacy_unit} si existe y se configuraría el autoarranque en {path}.",
   "install.dry_install": "Se prepararía {config} y sus módulos, se crearía el enlace {cli} y se instalaría {unit}.",
-  "install.foot_edit_failed": "No se pudo quitar la línea include= del tema de foot de {path}/foot.ini; el archivo queda intacto.",
+  "install.foot_edit_failed": "No se pudo quitar la línea include= del tema de foot de {path}/foot.ini; el archivo queda intacto y el tema generado no se borra. El resto de la desinstalación ya se ha hecho: corrige el problema y repite --uninstall.",
   "install.foot_theme_kept": "Se conserva el tema de foot personalizado o no reconocido: {path}",
   "install.legacy_kept": "Se conserva la unidad anterior no reconocida: {unit}",
   "install.foot_kept": "Se conserva tu {path}/foot.ini con tus ajustes; solo se ha quitado la línea include= del tema de foot.",
