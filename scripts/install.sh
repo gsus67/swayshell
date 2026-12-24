@@ -1372,7 +1372,8 @@ fi
 # The quick install (`git clone --depth 1`) already lands on main tracking origin and
 # needs nothing here. A clone made earlier at a release tag (`--branch vX.Y.Z`) is
 # detached, which neither the menu update nor scripts/bootstrap.sh accept: in the
-# official source copy, give it a local main that tracks origin. Files are untouched.
+# official source copy, give it a local main that tracks origin. Files are untouched: the
+# branch stays on the release commit, and scripts/bootstrap.sh moves it by updateChannel.
 # Same isolation as scripts/bootstrap.sh and the menu update (OPTIONS in
 # lib/swayshell/shell_update.py): no user attributes, ignore files, hooks or fsmonitor.
 release_git() {

@@ -43,6 +43,38 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   script de la copia que lo instaló y sus entradas de las listas son de esa
   copia, que sigue instalada. Nuevas pruebas con perfil aislado
   cubren el controlador y el instalador, y `docs/INSTALACION.md` lo describe.
+- **Volver a ejecutar `bootstrap.sh` ya no pasa una instalación estable a `main` (#377).**
+  Sobre una copia Git, el bootstrap avanzaba siempre a `origin/main` e ignoraba
+  `updateChannel` (y el canal `stable` por defecto), de modo que una instalación en un
+  release publicado, o la adoptada por `install.sh` desde un clon de versión, acababa en
+  desarrollo. Ahora lee el canal con las mismas reglas que `swayshellctl update`: en
+  `stable` avanza solo hasta el `vX.Y.Z` publicado más alto (comparado como números; solo
+  cuentan los tags exactos `vX.Y.Z` sin ceros iniciales: `v1.2.3-rc1` o `v01.2.3` se
+  descartan), deja intacta una copia que ya va por delante y se detiene si la historia local
+  se ha desviado o no hay releases; en `main` sigue avanzando por avance rápido a `main`
+  (con la misma distinción de fallos de Git que en `stable`), y un canal inválido se rechaza
+  antes de tocar la copia. Una copia superficial (`--depth 1`) que no avanza por avance
+  rápido ya no se da por «por delante» sin más: el bootstrap trae la historia de `main` y
+  del release (solo en ese caso) y comprueba que el release está en la historia de la copia;
+  si `main` se reescribió y el release se publicó sobre la nueva historia, se detiene como
+  desviada. `--dry-run` lee y valida el canal y nombra canal y destino (y qué pasa con una
+  copia por delante o desviada), sin consultar la red. El release se trae a una referencia
+  privada (`refs/swayshell/release`), forzada: un release reescrito se sustituye y un tag
+  local del mismo nombre no se sobrescribe. Un fallo de Git al comprobar el avance rápido, o
+  al comparar una copia completa con el release, se indica como fallo, no como desviación;
+  en `main` igual: solo el estado 1 de `git merge-base --is-ancestor` es una desviación, y
+  cualquier otro (como el 128 de un error fatal) se indica como fallo de Git al comparar la
+  copia con `main`. Si no se puede traer `main` del origen, se detiene con un mensaje y no
+  se toca la copia. A diferencia de `swayshellctl update`, que descarta los tags que no
+  apuntan a un commit y toma el más alto del resto, el bootstrap toma el más alto y, si no
+  es un commit, se detiene: es lo más seguro, porque nunca se conforma con un release
+  anterior al publicado. Nuevas pruebas, con perfil aislado y Git real contra un origen
+  local, cubren ambos canales, el orden numérico, la copia por delante (superficial o
+  completa), la desviación (también la superficial), la ausencia de releases,
+  `XDG_CONFIG_HOME`, el canal inválido, el release reescrito, el tag que no es un commit, el
+  fallo de la consulta de releases, el fallo al traer `main`, los fallos de Git al comparar
+  (en ambos canales, distinguidos de la desviación), el tag local intacto y `--dry-run` (con
+  y sin canal válido, sin tocar la red).
 - **Desinstalar desde una copia ya no retira las unidades ni los bloques de otra, y avisa de un `foot.ini` enlazado cuyo `include=` quedaría sin tema (#378).**
   `scripts/install.sh --uninstall` retiraba `swayshell.service` y `swayshell-polkit.service`
   si coincidían con las publicadas, aunque el enlace `~/.config/swayshell/app` apuntara a

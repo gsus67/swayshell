@@ -70,7 +70,9 @@ arrancar el instalador. Usa `--dry-run` para mostrar el plan sin descargar ni
 modificar archivos, y `--yes` para aceptar la instalación de paquetes.
 Sin copia Git previa, se exige `--release ETIQUETA`; no se selecciona `main`
 por defecto. Si `swayshell-src` ya contiene `.git`, se conserva y se actualiza
-por avance rápido desde el origen oficial, con la copia limpia. Solo ese flujo
+por avance rápido desde el origen oficial según el canal de
+[actualizaciones](ACTUALIZACIONES.md) (`stable` por defecto: hasta el último
+release publicado; `main` solo si lo eliges), con la copia limpia. Solo ese flujo
 requiere Git y mantiene disponible la actualización desde el menú.
 La actualización de una copia Git existente no verifica el digest SHA-256 ni
 firmas de releases o commits: confía en la copia Git local y en el remoto
@@ -356,7 +358,8 @@ la lista de cambios. Un fallo o una cancelación devuelve un código distinto de
 Para automatizar la instalación, pasa `--yes`. Para previsualizar el bootstrap
 sin actualizar ni descargar la copia, pasa `--dry-run`: sin copia Git,
 `bash scripts/bootstrap.sh --release vX.Y.Z --dry-run`; con una copia Git,
-`bash scripts/bootstrap.sh --dry-run`.
+`bash scripts/bootstrap.sh --dry-run` (lee y valida `updateChannel` e indica el
+canal y el destino, sin consultar la red).
 Desde una copia local, `scripts/install.sh --dry-run` muestra los paquetes
 faltantes y los cambios de configuración previstos.
 
