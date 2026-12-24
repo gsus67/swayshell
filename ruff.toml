@@ -1,6 +1,7 @@
 [lint]
-# La CI ejecuta `ruff check --select S` y exige E402 y E731; se activan aquí para que RUF100 no marque como
-# «no usados» los `noqa` de esas reglas (S603, S108, etc.), que sí son necesarios.
+# La CI solo ejecuta `ruff check --select S .`. E402 y E731 se activan aquí porque el código ya lleva
+# `noqa: E402` y `noqa: E731` (p. ej. `shell/core/sway_reload.py`, `scripts/bundle-icons.py` y
+# `tests/unit/test_cli_reports.py`) y RUF100 los marcaría como «no usados».
 extend-select = ["S", "E402", "E731"]
 
 # Las ayudas de las pruebas (`tests`) no importan código del proyecto y van en su propia sección, justo tras la

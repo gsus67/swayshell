@@ -32,7 +32,7 @@ def default_enabled_modules():
 
 class DefaultModulesTest(unittest.TestCase):
     # Module id -> how the README paragraph "Primeros pasos" names it.
-    README_LABELS: ClassVar[dict] = {
+    README_LABELS: ClassVar[dict[str, str]] = {
         "startmenu": "menú de inicio", "workspaces": "espacios de trabajo", "brightness": "brillo",
         "nightlight": "luz nocturna", "clock": "reloj", "cpu": "CPU", "memory": "memoria",
         "bluetooth": "Bluetooth", "network": "red", "audio": "audio", "battery": "batería"}
@@ -137,7 +137,7 @@ class CiDocTest(unittest.TestCase):
 
 class InstallerGroupsDocTest(unittest.TestCase):
     # Group -> row of docs/INSTALACION.md that must name the packages the installer offers for it.
-    ROWS: ClassVar[dict] = {
+    ROWS: ClassVar[dict[str, str]] = {
         "hotspot": "Punto de acceso", "network": "Red", "wireguard": "VPN", "firewall": "Cortafuegos",
         "drivers": "Controladores y firmware", "firmware": "Controladores y firmware",
         "power": "Energía y brillo", "brightness": "Energía y brillo", "audio": "Audio",
@@ -146,8 +146,8 @@ class InstallerGroupsDocTest(unittest.TestCase):
         "desktop_integration": "Escritorio",
     }
     # Offered groups described in prose instead of the table.
-    PROSE: ClassVar[set] = {"fonts", "chromium", "flatpak", "btop", "bluez", "nightlight", "fastfetch", "fzf",
-                            "fuzzel", "thunar", "mousepad", "imv", "mpv"}
+    PROSE: ClassVar[set[str]] = {"fonts", "chromium", "flatpak", "btop", "bluez", "nightlight", "fastfetch", "fzf",
+                                 "fuzzel", "thunar", "mousepad", "imv", "mpv"}
 
     @staticmethod
     def installer_groups():
@@ -230,8 +230,8 @@ class AccentDocTest(unittest.TestCase):
 
 
 class KeysDocTest(unittest.TestCase):
-    NAMES: ClassVar[dict] = {"mod4": "Super", "mod1": "Alt", "control": "Ctrl", "shift": "Shift", "escape": "Esc",
-                             "tab": "Tab", "e": "E", "p": "P"}
+    NAMES: ClassVar[dict[str, str]] = {"mod4": "Super", "mod1": "Alt", "control": "Ctrl", "shift": "Shift",
+                                       "escape": "Esc", "tab": "Tab", "e": "E", "p": "P"}
 
     def test_every_binding_the_installer_adds_is_in_teclas(self):
         source = read("scripts/sway-autostart.py")

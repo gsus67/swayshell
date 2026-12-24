@@ -540,7 +540,7 @@ class PackageMenuTests(unittest.TestCase):
         # One function per case, so that its closures do not capture loop variables.
         def check_case(case, contents, expected_digest, download_code, answer, expected, installs, message):
             with self.subTest(case=case):
-                version ="46" if case == "46" else "45"
+                version = "46" if case == "46" else "45"
                 installed = False
                 archive_path = None
                 target = str(Path(self.enterContext(tempfile.TemporaryDirectory())) / "umu-run")

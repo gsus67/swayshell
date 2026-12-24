@@ -2357,7 +2357,7 @@ class NetworkRunnerTests(unittest.TestCase):
                   f" Model.joinName = () => '{JOIN_NAME}';"
                   f" const added = \"Connection '{JOIN_NAME}' (\" + uuid + \") successfully added.\\n\";")
     JOIN_FINISH: ClassVar[list[str]] = ["connection", "modify", "uuid", JOIN_UUID, "connection.id", "Cafe",
-                   "connection.autoconnect", "yes"]
+                                        "connection.autoconnect", "yes"]
     JOIN_DELETE_BY_NAME: ClassVar[list[str]] = ["connection", "delete", "id", JOIN_NAME]
 
     def test_join_adds_activates_and_only_then_enables_autoconnect(self):

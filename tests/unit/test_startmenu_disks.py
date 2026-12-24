@@ -603,8 +603,8 @@ class InteractiveDiskTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, {"PATH": os.environ.get("PATH", os.defpath)}, clear=True))
 
-    UNIT_COMMAND: ClassVar[list] = ["/usr/bin/systemd-run", "--user", "--collect", "--expand-environment=no",
-                                    "-p", "Type=exec"]
+    UNIT_COMMAND: ClassVar[list[str]] = ["/usr/bin/systemd-run", "--user", "--collect", "--expand-environment=no",
+                                         "-p", "Type=exec"]
 
     def row(self, **changes):
         return DisksLayout.row(**changes)

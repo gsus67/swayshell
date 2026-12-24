@@ -86,7 +86,7 @@ class FootThemeTests(unittest.TestCase):
             "selection-foreground": "ffffff", "selection-background": "4c1d95",
             **{f"regular{index}": value for index, value in enumerate(regular)},
             "bright0": "a1a1a1",
-               **{f"bright{index}": value for index, value in enumerate(regular) if index},
+            **{f"bright{index}": value for index, value in enumerate(regular) if index},
         }
         for name, value in expected.items():
             with self.subTest(name=name):

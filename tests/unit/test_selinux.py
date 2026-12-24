@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import ClassVar
 from unittest.mock import patch
 
-ROOT =Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
@@ -1025,7 +1025,7 @@ counted = runner  # records the argv of every call and answers by program path
 
 
 class BooleanBackendTests(unittest.TestCase):
-    OUTPUTS: ClassVar[dict] = {BINARIES["getsebool"]: done(GETSEBOOL_NORMAL), PKEXEC: done("")}
+    OUTPUTS: ClassVar[dict[str, object]] = {BINARIES["getsebool"]: done(GETSEBOOL_NORMAL), PKEXEC: done("")}
 
     def run_action(self, function, name, value, scope, outputs=None, **options):
         run = counted(outputs or self.OUTPUTS)
@@ -1342,7 +1342,7 @@ class BooleanBridgeTests(unittest.TestCase):
         cls.cli = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.cli)
 
-    OUTPUTS: ClassVar[dict] = {BINARIES["getsebool"]: done(GETSEBOOL_NORMAL), PKEXEC: done("")}
+    OUTPUTS: ClassVar[dict[str, object]] = {BINARIES["getsebool"]: done(GETSEBOOL_NORMAL), PKEXEC: done("")}
 
     def call(self, arguments, outputs=None, run=None, **options):
         options.setdefault("euid", lambda: 1000)
@@ -2472,7 +2472,7 @@ class ContextBackendTests(unittest.TestCase):
         self.assertEqual(preview["revert"], {"action": "remove-context", "pattern": pattern})
         self.assertEqual(preview["revertCommands"], [shlex.join(remove), shlex.join(relabel)])
         self.assertEqual(run.privileged(), [])
-        _result, run = self.plan(se.set_context, pattern, HTTPD, base)
+        _, run = self.plan(se.set_context, pattern, HTTPD, base)
         self.assertEqual(run.privileged(), [add, relabel])
         # The rule the machine has is the escaped one: `remove-context` finds it from the literal
         # pattern, and the reversion it offers puts the literal pattern back.
@@ -2648,8 +2648,8 @@ class ContextBackendTests(unittest.TestCase):
             self.assertEqual(str(raised.exception), "selinux.root_unsupported")
 
     OTHER = "/srv/other(/.*)?"
-    OTHER_REMOVAL: ClassVar[list] = [PKEXEC, SEMANAGE, "fcontext", "-d", OTHER]
-    OTHER_RELABEL: ClassVar[list] = [PKEXEC, RESTORECON, "-R", "/srv/other"]
+    OTHER_REMOVAL: ClassVar[list[str]] = [PKEXEC, SEMANAGE, "fcontext", "-d", OTHER]
+    OTHER_RELABEL: ClassVar[list[str]] = [PKEXEC, RESTORECON, "-R", "/srv/other"]
 
     def test_removing_a_rule_relabels_in_the_same_card_and_offers_to_put_it_back(self):
         # `-d` does not relabel: the restorecon is the second step of the same action, not a follow-up.
@@ -4280,13 +4280,14 @@ class DelicateBooleanTests(unittest.TestCase):
                                "selinuxuser_execheap", "selinuxuser_execmod", "selinuxuser_execstack",
                                "deny_ptrace", "mmap_low_allowed", "ssh_sysadm_login", "xdm_sysadm_login")
     # The warning each one carries: the closed list is exactly this.
-    WARNINGS: ClassVar[dict] = {"secure_mode_policyload": "selinux.warn.policyload", "secure_mode_insmod": "selinux.warn.insmod",
-                "secure_mode": "selinux.warn.secure_mode", "deny_execmem": "selinux.warn.deny_execmem",
-                "domain_kernel_load_modules": "selinux.warn.kernel_modules",
-                "selinuxuser_execheap": "selinux.warn.exec_heap", "selinuxuser_execmod": "selinux.warn.exec_memory",
-                "selinuxuser_execstack": "selinux.warn.exec_memory", "deny_ptrace": "selinux.warn.ptrace",
-                "mmap_low_allowed": "selinux.warn.mmap_low", "ssh_sysadm_login": "selinux.warn.ssh_sysadm_login",
-                "xdm_sysadm_login": "selinux.warn.xdm_sysadm_login"}
+    WARNINGS: ClassVar[dict[str, str]] = {
+        "secure_mode_policyload": "selinux.warn.policyload", "secure_mode_insmod": "selinux.warn.insmod",
+        "secure_mode": "selinux.warn.secure_mode", "deny_execmem": "selinux.warn.deny_execmem",
+        "domain_kernel_load_modules": "selinux.warn.kernel_modules",
+        "selinuxuser_execheap": "selinux.warn.exec_heap", "selinuxuser_execmod": "selinux.warn.exec_memory",
+        "selinuxuser_execstack": "selinux.warn.exec_memory", "deny_ptrace": "selinux.warn.ptrace",
+        "mmap_low_allowed": "selinux.warn.mmap_low", "ssh_sysadm_login": "selinux.warn.ssh_sysadm_login",
+        "xdm_sysadm_login": "selinux.warn.xdm_sysadm_login"}
 
     def test_the_closed_list_is_exactly_the_documented_one(self):
         self.assertEqual({name: key for name, (key, _) in se.DELICATE_BOOLEANS.items()}, self.WARNINGS)

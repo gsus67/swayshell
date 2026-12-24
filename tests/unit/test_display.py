@@ -1319,7 +1319,7 @@ class PanelRestoreTests(unittest.TestCase):
         self.assertEqual((writes, self.reads), ([], 1))
         self.assertIn("output", self.subscriptions)
 
-    LAPTOP: ClassVar[dict] = {"name": "eDP-1", "kind": "backlight", "state": "ok", "percent": 40, "ref": "intel_backlight"}
+    LAPTOP: ClassVar[dict[str, object]] ={"name": "eDP-1", "kind": "backlight", "state": "ok", "percent": 40, "ref": "intel_backlight"}
 
     def bright(self, output):
         """Lo que mostró cada «bright»: (activado y valor, nota, error)."""
@@ -1341,7 +1341,7 @@ class PanelRestoreTests(unittest.TestCase):
         self.assertEqual(self.brightness_reads, 1)
         self.assertEqual(self.brightness_io, ["read-start", "read-end", "write-start", "write-end"])
 
-    SLOW: ClassVar[dict] = {"brightness": [LAPTOP], "brightness_delay": 0.6}
+    SLOW: ClassVar[dict[str, object]] ={"brightness": [LAPTOP], "brightness_delay": 0.6}
     READ_WRITE_READ: ClassVar[list[str]] = ["read-start", "read-end", "write-start", "write-end", "read-start", "read-end"]
 
     def test_moving_the_slider_during_a_write_queues_only_the_last_value(self):
@@ -1794,7 +1794,7 @@ class PanelRestoreTests(unittest.TestCase):
                 self.SCALE, self.TURN_HDMI_BACK]
 
     # La pantalla vuelve girada, o ya como se confirmó y sin más que hacer que recolocarla.
-    RETURNS: ClassVar[dict] = {"turned": None, "already as confirmed": {"transform": "normal"}}
+    RETURNS: ClassVar[dict[str, object]] ={"turned": None, "already as confirmed": {"transform": "normal"}}
 
     def test_closing_while_restoring_before_a_save_restores_and_saves_in_one_process(self):
         # Separadas, `save` podía adelantarse a la reposición o guardar aunque fallase.
@@ -1974,7 +1974,7 @@ class PanelRestoreTests(unittest.TestCase):
 
     EDP_BACK = applied({"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"})
     HDMI_BACK = applied({"name": "HDMI-A-1", "x": 1920, "y": 0, "transform": "normal", "mode": "b1"})
-    OTHER: ClassVar[dict] = {"serial": "otro"}
+    OTHER: ClassVar[dict[str, str]] ={"serial": "otro"}
 
     def test_the_original_back_before_the_order_ends_is_still_undone(self):
         # Otro monitor pasa por el conector con la orden en marcha: no se pregunta y se deshace.
@@ -2221,7 +2221,7 @@ class PanelRestoreTests(unittest.TestCase):
         self.assertIn("DISPLAY_STATE  []", output)
 
     # Una tercera pantalla, a la derecha de las dos de siempre.
-    THIRD: ClassVar[list] = [("DP-1", ["c1"], 3840)]
+    THIRD: ClassVar[list[tuple[str, list[str], int]]] =[("DP-1", ["c1"], 3840)]
 
     # Estas pruebas usan el panel real, pero no pueden enviar eventos del sistema (el arnés no tiene
     # ventana ni compositor): el guion llama a los manejadores de verdad del lienzo (`key`, y del
@@ -2316,8 +2316,8 @@ class PanelRestoreTests(unittest.TestCase):
     VRR_BACK = back({"vrr": False}, {})
     ASKS_VRR: ClassVar[list[str]] = ["idle", "press:displayVrr/0"]
     # HDMI-A-1 con resoluciones y frecuencias de verdad.
-    RATES: ClassVar[dict] = {"HDMI-A-1": {"mode": "1920x1080@60Hz",
-                                          "modes": ["1920x1080@60Hz", "1920x1080@50Hz", "1280x720@60Hz"]}}
+    RATES: ClassVar[dict[str, dict[str, object]]] = {
+        "HDMI-A-1": {"mode": "1920x1080@60Hz", "modes": ["1920x1080@60Hz", "1920x1080@50Hz", "1280x720@60Hz"]}}
 
     def looks(self, output):
         """Lo que cuenta cada «look»: {control: cuántos se ven}."""
@@ -3596,7 +3596,7 @@ class ArrangeTests(unittest.TestCase):
         self.assertEqual(sway.state()["DP-1"]["transform"], "normal")
         self.assertFalse([call for call in sway.commands if "mode" in call])
 
-    IDENTITY: ClassVar[dict] = {"make": "Dell", "model": "U2720Q", "serial": "AB12"}
+    IDENTITY: ClassVar[dict[str, str]] ={"make": "Dell", "model": "U2720Q", "serial": "AB12"}
 
     def test_restore_leaves_out_a_different_monitor_on_the_same_connector(self):
         for field in ("make", "model", "serial"):
@@ -3795,7 +3795,7 @@ class WriteTests(unittest.TestCase):
         self.assertNotIn(["output", "eDP-1", "disable"], self.words(sway))
         self.assertTrue(sway.state()["eDP-1"]["active"])
 
-    IDENTITY: ClassVar[dict] = {"make": "Dell", "model": "U2720Q", "serial": "AB12"}
+    IDENTITY: ClassVar[dict[str, str]] ={"make": "Dell", "model": "U2720Q", "serial": "AB12"}
 
     def synced(self, state="disabled", **extra):
         """Dos pantallas encendidas; DP-1 informa de su sincronización adaptable."""

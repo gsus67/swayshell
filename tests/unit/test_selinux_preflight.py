@@ -716,11 +716,12 @@ class FileContextRemoveTests(unittest.TestCase):
 
 class PortTests(unittest.TestCase):
     # As `semanage port -l` answers for the whole policy: its generic ranges cover every port.
-    POLICY: ClassVar[list] = [("reserved_port_t", "tcp", "1-511"), ("hi_reserved_port_t", "tcp", "512-1023"),
-              ("unreserved_port_t", "tcp", "1024-32767"), ("ephemeral_port_t", "tcp", "32768-60999"),
-              ("unreserved_port_t", "tcp", "61001-65535"), ("http_port_t", "tcp", "80"),
-              ("http_cache_port_t", "tcp", "8080"), ("vnc_port_t", "tcp", "5985-5999"),
-              ("dns_port_t", "udp", "53")]
+    POLICY: ClassVar[list[tuple[str, str, str]]] = [
+        ("reserved_port_t", "tcp", "1-511"), ("hi_reserved_port_t", "tcp", "512-1023"),
+        ("unreserved_port_t", "tcp", "1024-32767"), ("ephemeral_port_t", "tcp", "32768-60999"),
+        ("unreserved_port_t", "tcp", "61001-65535"), ("http_port_t", "tcp", "80"),
+        ("http_cache_port_t", "tcp", "8080"), ("vnc_port_t", "tcp", "5985-5999"),
+        ("dns_port_t", "udp", "53")]
 
     def add(self, protocol, port, local=LOCAL_PORTS, policy=None):
         policy = self.POLICY if policy is None else policy
