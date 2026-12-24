@@ -15,7 +15,7 @@ from tests.unit.profile_env import isolated_environment
 
 sys.path.insert(0, str(ROOT / "lib"))
 from swayshell import units
-from swayshell.foot_theme import theme_ini
+from swayshell.foot_theme import stub_ini, theme_ini
 
 
 # The unit as published in c7dad4c: it loads the app like the legacy one and nobody edited it.
@@ -50,7 +50,7 @@ UMask=0077
 [Install]
 WantedBy=sway-session.target
 """
-LEGACY_FUNCTIONS = ("fail", "exists","owns_unit", "matches_previous_unit", "known_unit", "edited_unit", "same_copy",
+LEGACY_FUNCTIONS = ("fail", "exists", "owns_unit", "matches_previous_unit", "known_unit", "edited_unit", "same_copy",
                     "existing_copy", "backup_edited_unit")
 
 
@@ -95,9 +95,8 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
             capture_output=True, text=True, check=False, timeout=15,
         )
 
-    def test_uninstall_preserves_customized_theme_even_with_generated_marker(self):
-        palette = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))["sway_palette"](self.config)
-        generated = theme_ini(palette).encode()
+    def uninstall_script(self):
+        """The foot part of the uninstall branch of install.sh, with the functions it calls."""
         stub_literals = "\n".join(re.findall(r"^stub_(?:header|note)=.*$", self.source, re.MULTILINE))
         self.assertEqual(stub_literals.count("\n"), 1)
         functions = stub_literals + "\n" + "\n".join(self.function(name) for name in (
@@ -106,11 +105,64 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
         ))
         # The slice stops before the `fi` that closes the enclosing `if ! $blocks_kept` of install.sh.
         branch = self.source[self.source.index("        foot_removed=false"):self.source.index("    fi\n    message install.uninstalled")]
+        return functions + "\n" + branch
+
+    def test_uninstall_removes_generated_foot_stub_and_keeps_customized_one(self):
+        script = self.uninstall_script()
+        stub = self.fragment.parent / "foot.ini"
+        generated = stub_ini(self.fragment).encode()
+        include = f"include={self.fragment}\n".encode()
+        own = b"[main]\nfont=Custom\n"
+        latin1 = b"# caf\xe9\n"
+        cases = (
+            # (content, content that must remain or None when removed, message expected)
+            (generated, None, "install.foot_removed"),
+            (generated + own, generated.replace(include, b"") + own, "install.foot_kept"),
+            (own + include, own, "install.foot_kept"),
+            (latin1 + own + include, latin1 + own, "install.foot_kept"),
+            (own, own, None),
+            (b"", b"", None),
+        )
+        for content, kept, expected in cases:
+            with self.subTest(content=content):
+                self.fragment.write_bytes(b"[main]\nfont=Theme\n")
+                stub.write_bytes(content)
+                stub.chmod(0o640)
+                result = self.run_shell(script)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                if kept is None:
+                    self.assertFalse(stub.exists())
+                else:
+                    self.assertEqual(stub.read_bytes(), kept)
+                    self.assertEqual(stub.stat().st_mode & 0o777, 0o640)
+                self.assertEqual([path.name for path in stub.parent.glob(".foot.ini.*")], [])
+                for message in ("install.foot_removed", "install.foot_kept"):
+                    self.assertEqual(message in result.stdout, message == expected, result.stdout)
+                self.assertNotIn("install.foot_edit_failed", result.stderr)
+                stub.unlink(missing_ok=True)
+
+    def test_uninstall_reports_foot_stub_that_cannot_be_edited(self):
+        script = self.uninstall_script()
+        stub = self.fragment.parent / "foot.ini"
+        content = b"[main]\nfont=Custom\n" + f"include={self.fragment}\n".encode()
+        stub.write_bytes(content)
+        # A directory nobody can write to: the temporary copy cannot be created.
+        stub.parent.chmod(0o500)
+        self.addCleanup(stub.parent.chmod, 0o700)
+        result = self.run_shell(script)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(stub.read_bytes(), content)
+        self.assertIn("install.foot_edit_failed", result.stderr)
+
+    def test_uninstall_preserves_customized_theme_even_with_generated_marker(self):
+        palette = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))["sway_palette"](self.config)
+        generated = theme_ini(palette).encode()
+        script = self.uninstall_script()
         for content in (generated, b"[main]\nfont=Custom\n", generated + b"# custom\n",
                         generated.replace(b"alpha=1.0", b"alpha=0.7")):
             with self.subTest(content=content[-30:]):
                 self.fragment.write_bytes(content)
-                result = self.run_shell(functions + "\n" + branch)
+                result = self.run_shell(script)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 if content == generated:
                     self.assertFalse(self.fragment.exists())
