@@ -544,8 +544,9 @@ Un control `compact` bajo el puntero o con el foco se pinta sobre el relleno
 atenuado o acento) si esta mantiene 4,5:1 sobre ese relleno, sobre un fondo
 negro y sobre uno blanco (`Theme.barHoverFits`). Si no, usa la tinta normal de
 la barra, que siempre lo cumple, y dibuja bajo el texto una marca cuya forma
-distingue el estado sin depender del color: línea doble para crítico y
-urgente, línea simple para aviso y un punto para el acento de un estado vivo
+distingue el estado sin depender del color: línea simple para aviso y
+urgente (que toma la tinta de aviso), línea doble para crítico y un punto para
+el acento de un estado vivo
 (el túnel activo de `vpn`). La forma no se deduce del color: cada módulo fija
 junto a su tinta el estado que significa (`stateKind`: `warning`, `critical`
 o `accent`; vacío si no hay estado). Ni el estado atenuado ni el acento fijo
@@ -753,8 +754,8 @@ ejecuta `bin/swayshellctl apply`.
   (si el tema no define `critical`, este toma el color del texto del tema).
   Usa los colores del tema. Bajo
   el puntero o el foco conserva ese color si mantiene 4,5:1 sobre el relleno
-  de la barra; si no, usa la tinta normal y dibuja bajo el texto una línea
-  simple (aviso) o doble (crítico).
+  que toma el control; si no, usa la tinta normal y dibuja bajo el texto una
+  línea simple (aviso) o doble (crítico).
 
 Las lecturas proc/sysfs usan `FileView`, sin procesos. El descubrimiento con
 `FolderListModel` sigue los enlaces a directorios de `/sys/class/hwmon`:
@@ -1806,24 +1807,26 @@ Los únicos imports de swayshell permitidos para un módulo son `qs.core` y
 `iconSource` (imagen local que sustituye al glifo cuando ya ha cargado; hasta entonces se ve el glifo) e `iconTone`
 (`dark` o `light`, para teñir una imagen monocroma con el color del indicador).
 `contentColor` fija la tinta del texto y del icono (por defecto, la de la
-barra), salvo con `visualState` `warning` (tinta de aviso, sea cual sea
-`contentColor`) o con `active` en el aspecto `catppuccin` (relleno de acento con
-su propia tinta y texto en negrita). En el aspecto `swayshell`, el
-predeterminado, `active` no cambia nada: sus controles son planos y solo los
-espacios de trabajo marcan el activo, con un cuadrado. Si un módulo
-la usa para señalar un estado (por ejemplo `Theme.warning` o `Theme.critical`),
-debe fijar junto a ella `stateKind`: `warning`, `critical` o `accent` (un estado
-vivo); vacío, el valor por defecto, significa que no hay estado. Bajo el puntero
-o el foco, donde la tinta no se lee sobre el relleno de la barra, el texto, el
-glifo y la imagen con `iconTone` toman la tinta normal de la barra y el estado
-se muestra con una marca bajo ellos: una línea (`stateKind` `warning`), dos
-(`critical`) o un punto (`accent`). Solo un módulo con panel (`hasPanel`) tiene
-puntero y foco. Sin panel no hay marca ni cambio de tinta. `visualState`
-`warning` no necesita `stateKind`: se trata como urgente, con tinta de aviso y
-la marca de dos líneas de `critical`. Por la forma, ese aviso no se distingue de
-`critical`. Para una sola línea, usa `stateKind` `warning` sin `visualState`.
-Sin `stateKind` ni `visualState` `warning` no hay marca: la tinta se sustituye
-por la normal de la barra donde no se lee, sin distinguir el estado.
+barra). Hay dos excepciones. Con `visualState` `warning` la tinta es la de
+aviso, sea cual sea `contentColor`. Con `active` en el aspecto `catppuccin`, el
+relleno es de acento, con su propia tinta y texto en negrita. En el aspecto
+`swayshell`, el predeterminado, `active` no cambia nada: sus controles son
+planos y solo los espacios de trabajo marcan el activo, con un cuadrado.
+Si un módulo usa `contentColor` para señalar un estado (por ejemplo
+`Theme.warning` o `Theme.critical`), debe fijar junto a ella `stateKind`:
+`warning`, `critical` o `accent` (un estado vivo). Vacío, el valor por defecto,
+significa que no hay estado. Bajo el puntero o el foco, donde la tinta no se
+lee sobre el relleno que toma el control, el texto, el glifo y la imagen con
+`iconTone` toman la tinta normal de la barra. El estado se muestra entonces con
+una marca bajo ellos: una línea (`stateKind` `warning`), dos (`critical`) o un
+punto (`accent`). Solo un módulo con panel (`hasPanel`) tiene puntero y foco.
+Sin panel no entra con el tabulador, no responde al puntero y no hay marca ni
+cambio de tinta. `visualState` `warning` no necesita `stateKind`: usa la tinta
+de aviso y la marca de una línea, como `stateKind` `warning`. Con `active` en
+`catppuccin` no fijes `stateKind`: el relleno de acento sustituye la tinta del
+estado y no hay marca, tampoco bajo el puntero o el foco. Sin `stateKind` ni
+`visualState` `warning` no hay marca: la tinta se sustituye por la normal de la
+barra donde no se lee, sin distinguir el estado.
 También ofrece `barPosition` (`top`, `bottom`, `left` o `right`), útil para
 abrir menús alejándose de la barra, y `detailText`, una segunda línea que
 acompaña a `text` en barras horizontales cuando el widget muestra texto.

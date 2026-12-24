@@ -325,11 +325,11 @@ class ShellSourceTests(unittest.TestCase):
                                  r':\s*button\.stateInk')
         self.assertRegex(button, r'stateMarked:\s*onBarHover && !showWorkspaceMarker && stateShape !== ""'
                                  r'\s*&& !Theme\.barHoverFits\(stateInk\)\s*readonly')
-        # The form comes from the kind the owner sets, never from comparing colors: double (critical, urgent),
-        # single (warning), dot (accent) and none otherwise. The offscreen probe in test_bar_modules_theme loads it
+        # The form comes from the kind the owner sets, never from comparing colors: single (warning and urgent, which
+        # takes the warning ink), double (critical), dot (accent) and none otherwise. The offscreen probe in test_bar_modules_theme loads it
         # and checks what is drawn.
         self.assertRegex(button, r'property string stateKind:\s*""')
-        self.assertRegex(button, r'stateShape:\s*urgent \|\| stateKind === "critical" \? "double"\s*'
+        self.assertRegex(button, r'stateShape:\s*urgent \? "single" : stateKind === "critical" \? "double"\s*'
                                  r':\s*stateKind === "warning" \? "single" : stateKind === "accent" \? "dot" : ""')
         self.assertNotIn("colorEqual", button)
         # The fixed accent that only identifies the start menu and the system menu is no state.

@@ -115,15 +115,17 @@ class BarModulesThemeTests(unittest.TestCase):
 
     @unittest.skipUnless(QS, "quickshell requerido para probar la marca de estado")
     def test_bar_button_state_ink_and_mark_under_the_focus_in_the_real_qml(self):
-        # Loads IconButton and the modules that tell the state through stateKind (temperature, battery, vpn,
-        # plus the fixed accent of the start menu and the system menu, which is no state, and the BarModule that
-        # sets visualState: warning over a contentColor of its own, the tray and network modules, and active,
-        # which fills with the accent in catppuccin and changes nothing in swayshell) and gives each the
-        # focus, which puts it on barHover like the pointer does (onBarHover reads `hovered || activeFocus`; an
-        # offscreen window has no pointer to move, so the pointer is tested through the focus). Where the ink
-        # does not read there the caption takes the foreground and a mark of its own form shows, inside the
-        # button and under the text; where it reads the ink stays and nothing is drawn. Every theme, mode, bar
-        # look, bar background and bar height is sampled.
+        # Loads IconButton and the modules that tell the state through stateKind (temperature, battery, vpn).
+        # It loads the fixed accent of the start menu and the system menu too, which is no state. A BarModule
+        # sets visualState: warning over a contentColor of its own. The tray and network modules set
+        # visualState: warning and no contentColor of their own. Active is loaded alone, where it fills with
+        # the accent in catppuccin and changes nothing in swayshell, and with a state of its own, which the
+        # accent fill replaces. A module without a panel is loaded last: it takes no focus and no pointer.
+        # Each button is given the focus, which puts it on barHover like the pointer does (onBarHover reads
+        # `hovered || activeFocus`; an offscreen window has no pointer to move, so the pointer is tested
+        # through the focus). Where the ink does not read there the caption takes the foreground and a mark of
+        # its own form shows, inside the button and under the text; where it reads the ink stays and nothing
+        # is drawn. Every theme, mode, bar look, bar background and bar height is sampled.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shell = root / "shell"
@@ -147,14 +149,17 @@ class BarModulesThemeTests(unittest.TestCase):
                 self.assertNotIn(error, output)
             samples = [sample for line in output.splitlines() if "MARK_PROBE " in line
                        for sample in json.loads(line.split("MARK_PROBE ", 1)[1])]
-        expected_shapes = {"warning": "single", "critical": "double", "urgent": "double", "accent": "dot",
+        # The form follows the ink shown (docs/MODULOS.md, rule 4): a single line for warning, and for urgent,
+        # which takes the warning ink; a double line for critical.
+        expected_shapes = {"warning": "single", "critical": "double", "urgent": "single", "accent": "dot",
                            "muted": "", "foreground": "", "fixed accent": "",
                            "critical kind on the warning ink": "double", "accent kind on the muted ink": "dot",
                            "temperature warning": "single", "temperature critical": "double",
                            "battery critical": "double", "vpn connecting": "single", "vpn active": "dot",
                            "start menu": "", "system menu": "",
-                           "module warning on another ink": "double", "tray attention": "double",
-                           "network error": "double", "module active": ""}
+                           "module warning on another ink": "single", "tray attention": "single",
+                           "network error": "single", "module active": "", "module plain": "",
+                           "module active with state": "single", "module without panel": "single"}
         themes = {"eleven", "cielo", "crystalshell", "retro-terminal"}
         # Every case is sampled once in every theme, mode, look, background and bar height of the probe.
         self.assertEqual(len({(s["name"], s["theme"], s["variant"]) for s in samples}), len(samples))
@@ -174,15 +179,36 @@ class BarModulesThemeTests(unittest.TestCase):
                 self.assertFalse(sample["idle"]["hovered"])
                 self.assertFalse(sample["idle"]["marked"])
                 # An accent fill (visualState active outside swayshell) paints its own ink and drops the state.
-                self.assertEqual(sample["filled"], name == "module active" and sample["variant"].startswith("catppuccin"))
+                active = name in ("module active", "module active with state")
+                self.assertEqual(sample["filled"], active and sample["variant"].startswith("catppuccin"))
                 self.assertEqual(sample["idle"]["bold"], sample["filled"])
                 self.assertEqual(sample["idle"]["caption"], sample["accentText"] if sample["filled"] else sample["ink"])
+                # The background is the accent fill where active fills, and no background anywhere else. The
+                # workspace square belongs to the workspace indicator alone, so no module here draws it.
+                self.assertEqual(sample["idle"]["background"],
+                                 sample["accentFill"] if sample["filled"] else sample["clear"])
+                self.assertFalse(sample["showMarker"])
+                self.assertFalse(sample["idle"]["marker"])
+                self.assertFalse(sample["focused"]["marker"])
                 # visualState warning takes the warning ink whatever contentColor the module sets.
-                if name in ("module warning on another ink", "tray attention", "network error"):
+                if name in ("module warning on another ink", "tray attention", "network error",
+                            "module without panel"):
                     self.assertEqual(sample["ink"], sample["warningInk"])
+                # Only a module with a panel is a control: it enters with the tab key and answers the pointer
+                # (the hover and tap handlers are on). Without a panel it does neither.
+                inert = name == "module without panel"
+                self.assertEqual(sample["tabbable"], not inert)
+                self.assertEqual(sample["interactive"], not inert)
+                self.assertEqual(sample["handlers"], {"count": 2, "enabled": 0 if inert else 2})
                 focused = sample["focused"]
-                self.assertEqual(focused["marked"], sample["shape"] != "" and not sample["fits"])
+                # The probe gives the module without a panel no focus: it is sampled as it stands.
+                self.assertEqual(focused["marked"], sample["shape"] != "" and not sample["fits"]
+                                 and not sample["filled"] and not inert)
                 self.assertEqual(focused["markVisible"], focused["marked"])
+                if inert:
+                    self.assertFalse(focused["hovered"])
+                    self.assertEqual(focused["caption"], sample["ink"])
+                    self.assertEqual(focused["lines"], 0)
                 if focused["marked"]:
                     marked.setdefault(name, set()).add(theme)
                     # The ink gives way to the foreground and the mark has its own form and a visible size.
@@ -203,7 +229,7 @@ class BarModulesThemeTests(unittest.TestCase):
                 else:
                     if sample["filled"]:
                         self.assertEqual(focused["caption"], sample["accentText"])
-                    else:
+                    elif not inert:
                         self.assertEqual(focused["caption"], sample["ink"] if sample["fits"] else sample["foreground"])
                     self.assertEqual(focused["lines"], 0)
         # The cases the review measured: in these themes warning and critical do not read, yet differ in form.
@@ -217,7 +243,7 @@ class BarModulesThemeTests(unittest.TestCase):
             self.assertTrue({"eleven light", "eleven dark"} <= marked.get(name, set()), name)
         # The kind, not the color, decides the form: one ink with two kinds gives two shapes, two inks with
         # one kind give one. The drawn mark is compared too, wherever both samples are marked.
-        drawn = 0
+        drawn = drawn_warning = kept_by_swayshell = lost_by_fill = 0
         by_case = {(s["name"], s["theme"], s["variant"]): s for s in samples}
         for theme, variant in sorted({(s["theme"], s["variant"]) for s in samples}):
             with self.subTest(theme=theme, variant=variant):
@@ -246,7 +272,49 @@ class BarModulesThemeTests(unittest.TestCase):
                             self.assertEqual(forms[0], forms[1])
                         else:
                             self.assertNotEqual(forms[0], forms[1])
+                # The form tells the ink shown: the warning ink, however it is asked for (urgent, visualState
+                # warning over any contentColor, with or without a panel), has the form of a warning, never
+                # that of a critical. The drawn mark is compared wherever both samples are marked.
+                for asked in ("urgent", "module warning on another ink", "tray attention", "network error",
+                              "module without panel"):
+                    other = by_case[(asked, theme, variant)]
+                    self.assertEqual(other["ink"], warning["ink"])
+                    self.assertEqual(other["shape"], warning["shape"])
+                    self.assertNotEqual(other["shape"], critical["shape"])
+                    if other["focused"]["marked"] and warning["focused"]["marked"]:
+                        drawn_warning += 1
+                        self.assertEqual((other["focused"]["lines"], other["focused"]["dot"]),
+                                         (warning["focused"]["lines"], warning["focused"]["dot"]))
+                        self.assertNotEqual(other["focused"]["lines"], critical["focused"]["lines"])
+                plain = by_case[("module plain", theme, variant)]
+                module_active = by_case[("module active", theme, variant)]
+                with_state = by_case[("module active with state", theme, variant)]
+                if variant.startswith("swayshell"):
+                    # Active changes nothing here: the same background (none), ink, weight and focus as a module
+                    # that is not active, and no square.
+                    self.assertEqual(module_active["idle"], plain["idle"])
+                    self.assertEqual(module_active["focused"], plain["focused"])
+                    self.assertEqual(module_active["idle"]["background"], module_active["clear"])
+                    self.assertFalse(module_active["idle"]["marker"])
+                    self.assertFalse(module_active["filled"])
+                    # With a state of its own it is marked like any other module with that state.
+                    self.assertEqual(with_state["focused"]["marked"], warning["focused"]["marked"])
+                    kept_by_swayshell += warning["focused"]["marked"]
+                else:
+                    # The accent fill replaces the ink and the mark: with a state of its own, none is drawn,
+                    # not even under the pointer or the focus, where a module without the fill would draw it.
+                    self.assertNotEqual(module_active["idle"]["background"], plain["idle"]["background"])
+                    self.assertTrue(with_state["filled"])
+                    self.assertFalse(with_state["focused"]["marked"])
+                    self.assertEqual(with_state["focused"]["lines"], 0)
+                    self.assertEqual(with_state["focused"]["caption"], with_state["accentText"])
+                    lost_by_fill += warning["focused"]["marked"]
         self.assertGreater(drawn, 0)
+        self.assertGreater(drawn_warning, 0)
+        self.assertGreater(kept_by_swayshell, 0)
+        self.assertGreater(lost_by_fill, 0)
+        # Without a panel there is no pointer or focus, so no theme draws a mark.
+        self.assertEqual(marked.get("module without panel", set()), set())
 
 
 MARK_PROBE = """
@@ -276,7 +344,10 @@ ShellRoot {
         {name: "vpn active", loader: vpnActive}, {name: "start menu", loader: startMenu},
         {name: "system menu", loader: systemMenu},
         {name: "module warning on another ink", loader: moduleWarning}, {name: "tray attention", loader: trayAttention},
-        {name: "network error", loader: networkError}, {name: "module active", loader: moduleActive}
+        {name: "network error", loader: networkError}, {name: "module active", loader: moduleActive},
+        {name: "module plain", loader: modulePlain}, {name: "module active with state", loader: moduleActiveState},
+        // No panel: no pointer and no tab stop. The probe gives it no focus (inert) and samples it as it stands.
+        {name: "module without panel", loader: moduleNoPanel, inert: true}
     ]
 
     FloatingWindow {
@@ -315,6 +386,12 @@ ShellRoot {
                 Loader { id: networkError; Component.onCompleted: setSource(MODULES_URL + "/network/Widget.qml", root.props({network: {available: true, error: "failed", icon: "N", status: ""}})) }
                 // visualState "active": filled with the accent in catppuccin, no change in swayshell.
                 Loader { id: moduleActive; sourceComponent: BarModule { settings: ({}); screen: null; services: ({}); hasPanel: true; showText: true; text: "X"; visualState: "active" } }
+                // The same module with no visualState: what "active changes nothing" is compared with.
+                Loader { id: modulePlain; sourceComponent: BarModule { settings: ({}); screen: null; services: ({}); hasPanel: true; showText: true; text: "X" } }
+                // Active with a state of its own: in catppuccin the accent fill replaces the ink and the mark.
+                Loader { id: moduleActiveState; sourceComponent: BarModule { settings: ({}); screen: null; services: ({}); hasPanel: true; showText: true; text: "X"; visualState: "active"; contentColor: Theme.warning; stateKind: "warning" } }
+                // No panel: not a control, so no tab stop, no pointer and no mark whatever its state.
+                Loader { id: moduleNoPanel; sourceComponent: BarModule { settings: ({}); screen: null; services: ({}); hasPanel: false; showText: true; text: "X"; visualState: "warning" } }
             }
         }
     }
@@ -341,6 +418,9 @@ ShellRoot {
         const lines = items.filter(it => it.objectName.startsWith("mark") && it.visible);
         return {
             hovered: button.hovered, marked: button.stateMarked, caption: caption.color.toString(),
+            background: button.color.toString(),
+            // The workspace square is the first child of the button, drawn only when showWorkspaceMarker.
+            marker: button.children[0].visible,
             bold: caption.font.bold,
             markVisible: mark.visible && mark.width > 0 && mark.height > 0, markWidth: mark.width,
             markHeight: mark.height, lines: mark.visible ? lines.length : 0,
@@ -365,16 +445,22 @@ ShellRoot {
         const idle = buttons.map(button => look(button));
         const out = [];
         for (let i = 0; i < cases.length; i++) {
-            buttons[i].forceActiveFocus();
-            if (!buttons[i].activeFocus)
-                return false;
+            if (!cases[i].inert) {
+                buttons[i].forceActiveFocus();
+                if (!buttons[i].activeFocus)
+                    return false;
+            }
             const ink = buttons[i].stateInk;
+            const handlers = buttons[i].data.filter(item => item.cursorShape !== undefined || item.tapCount !== undefined);
             out.push({
                 name: cases[i].name, theme: theme.join(" "), idle: idle[i], focused: look(buttons[i]),
                 variant: [variant.look, variant.mode, variant.height].join(" "), shape: buttons[i].stateShape,
                 ink: ink.toString(), foreground: Theme.barForeground.toString(), fits: Theme.barHoverFits(ink),
                 warningInk: Theme.warning.toString(), accentText: Theme.accentText.toString(),
-                filled: buttons[i].accentFilled
+                filled: buttons[i].accentFilled, clear: Theme.clear.toString(),
+                accentFill: Theme.barAccentFill.toString(), showMarker: buttons[i].showWorkspaceMarker,
+                tabbable: buttons[i].activeFocusOnTab, interactive: buttons[i].interactive,
+                handlers: {count: handlers.length, enabled: handlers.filter(item => item.enabled).length}
             });
         }
         console.log("MARK_PROBE " + JSON.stringify(out));

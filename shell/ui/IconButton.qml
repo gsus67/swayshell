@@ -58,10 +58,11 @@ Rectangle {
     // A bar control under the pointer or the focus sits on barHover. Only the bar foreground always keeps 4.5:1
     // there (Theme.barFits); a state ink keeps its color where it reads on that fill (Theme.barHoverFits).
     readonly property bool onBarHover: compact && !accentFilled && !externalSurface && (hovered || activeFocus)
-    // The form of the mark that tells the state without color: a double line (critical, urgent), a single
-    // line (warning) or a dot (accent). No state has none: the muted ink is no state (a line would read as
-    // emphasis) and under the pointer its caption simply takes the foreground.
-    readonly property string stateShape: urgent || stateKind === "critical" ? "double"
+    // The form of the mark that tells the state without color: a single line (warning, and urgent, which
+    // takes the warning ink), a double line (critical) or a dot (accent). The form follows the ink shown, so
+    // urgent over a critical kind is a single line. No state has none: the muted ink is no state (a line
+    // would read as emphasis) and under the pointer its caption simply takes the foreground.
+    readonly property string stateShape: urgent ? "single" : stateKind === "critical" ? "double"
         : stateKind === "warning" ? "single" : stateKind === "accent" ? "dot" : ""
     // Where the state ink does not read on barHover, the caption takes the foreground and the state shows
     // as that mark under it, so it does not depend on color: the pointer and the focus never hide the state
