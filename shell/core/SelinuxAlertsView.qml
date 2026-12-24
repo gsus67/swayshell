@@ -202,7 +202,7 @@ Item {
 
     // The line of a confirmation that says who gains access; nothing when it adds no label rule.
     function accessText(rule: var): string {
-        const key = rule ? Contexts.accessKey(rule.type, rule.pattern) : "";
+        const key = rule ? Contexts.accessKey(rule.type) : "";
         return key === "" ? "" : "\n" + I18n.t(key);
     }
 
