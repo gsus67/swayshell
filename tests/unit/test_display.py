@@ -3173,6 +3173,29 @@ class WriteTests(unittest.TestCase):
                          {"DP-1": (0, 0), "DP-2": (1920, 0), "DP-3": (5000, 0)})
         self.assertEqual([call for call in self.words(sway) if "position" in call], [])
 
+    def test_enabling_an_active_screen_without_image_keeps_it_duplicating_another(self):
+        # Ya estaba en su sitio, encima de DP-1: encenderla no la aparta.
+        outputs = [screen("DP-1"), dict(screen("DP-2"), power=False), screen("DP-3", 1920)]
+        sway = FakeSway(outputs=outputs)
+        self.assertEqual(run_main(["enable", "DP-2"], sway), (0, {"ok": True}))
+        state = sway.state()
+        self.assertTrue(state["DP-2"]["power"])
+        self.assertEqual({name: (item["x"], item["y"]) for name, item in state.items()},
+                         {"DP-1": (0, 0), "DP-2": (0, 0), "DP-3": (1920, 0)})
+        self.assertEqual([call for call in self.words(sway) if "position" in call], [])
+
+    def test_applying_a_mode_to_an_active_screen_without_image_does_not_move_the_others(self):
+        # Sin posición pedida, solo se enciende y se cambia el modo: las demás no se tocan.
+        outputs = [screen("DP-1"), dict(screen("DP-2", 1920, 0), power=False), screen("DP-3", 5000, 0)]
+        sway = FakeSway(outputs=outputs)
+        argv = layout({"name": "DP-2", "active": True, "mode": "1280x720@60Hz"})
+        self.assertEqual(run_main(argv, sway), (0, {"ok": True}))
+        state = sway.state()
+        self.assertTrue(state["DP-2"]["power"])
+        self.assertEqual({name: (item["x"], item["y"]) for name, item in state.items()},
+                         {"DP-1": (0, 0), "DP-2": (1920, 0), "DP-3": (5000, 0)})
+        self.assertEqual([call for call in self.words(sway) if "position" in call], [])
+
     def test_enabling_a_screen_with_a_free_remembered_place_does_not_move_anything(self):
         sway = FakeSway(outputs=[screen("DP-1"), screen("DP-2", 1920, 0, active=False)])
         self.assertEqual(run_main(["enable", "DP-2"], sway), (0, {"ok": True}))

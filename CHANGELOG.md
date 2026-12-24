@@ -19,8 +19,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   desactivado, se explica y no hay error ni cambio falso (cualquier otro fallo, de otra pantalla o de otro
   campo, sí es un error y no la marca). Esa pantalla se vuelve a probar al reconectarla o al reiniciar la
   shell, y el aviso de la cuenta atrás dice a qué estado se vuelve. Encender una pantalla le busca sitio sin
-  pisar a las demás. Todo cambio que pueda dejar una pantalla
-  sin imagen conserva la cuenta atrás de 15 s, la vuelta atrás y el guardado. El CLI añade `vrr NOMBRE on|off`
+  pisar a las demás, y no mueve las otras ni cierra sus huecos (una activa sin imagen cuenta como recién
+  encendida). Todo cambio que pueda dejar una pantalla sin imagen conserva la cuenta atrás de 15 s, la
+  vuelta atrás y el guardado. El CLI añade `vrr NOMBRE on|off`
   (con `{"ok": true, "unsupported": true}` si no se admite), el campo `vrr` de `status` y de `apply`, y guarda
   `adaptive_sync` solo si Sway lo informa; `enable`, `disable` y `vrr` aceptan el monitor mostrado. Textos nuevos
   en es y en, iconos de orientación nuevos y pruebas del CLI y del panel.

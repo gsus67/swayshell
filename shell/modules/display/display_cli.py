@@ -830,16 +830,18 @@ def find_places(tracked, executor, before, entries, wanted):
     Una entrada sin posición es de una pantalla cuyo sitio se desconoce: se aparta de las que pisa
     y se pega a alguna; si ya cumple las dos cosas, no se mueve. Una sin giro puede seguir
     duplicando exactamente a otra, pero no empezar a hacerlo (una que se acaba de encender no
-    duplicaba a ninguna, y Sway la pone donde la tuvo por última vez). Si otras entradas piden posición,
-    solo se mueven las que no la piden. Si solo se han encendido pantallas (también las que estaban
-    activas sin imagen), solo se mueve la que pisa a
-    otra o queda suelta, y las demás conservan su posición, con sus huecos. Si ninguna la pide, las vecinas lo siguen siendo, como en
-    `reflow`, y todas acaban unidas entre sí, sin huecos.
+    duplicaba a ninguna, y Sway la pone donde la tuvo por última vez). Una activa sin imagen sí
+    estaba en su sitio: si duplicaba a otra, lo conserva. Si otras entradas piden posición,
+    solo se mueven las que no la piden. Si solo se han encendido pantallas (también las que
+    estaban activas sin imagen, aunque pidan otro modo o escala), solo se mueve la que pisa a
+    otra o queda suelta, y las demás conservan su posición, con sus huecos. Si ninguna la pide,
+    las vecinas lo siguen siendo, como en `reflow`, y todas acaban unidas entre sí, sin huecos.
     """
-    # Una activa sin imagen se trata como recién encendida: no se veía en ningún sitio.
+    placed_before = geometry(before)
     lit = {output["name"] for output in before if output["power"]}
-    shown = {name: rect for name, rect in geometry(before).items() if name in lit}
-    loose = {entry["name"]: "transform" not in entry and entry["name"] in shown for entry in entries
+    # Una activa sin imagen no se veía en ningún sitio: cuenta como recién encendida.
+    shown = {name for name in placed_before if name in lit}
+    loose = {entry["name"]: "transform" not in entry and entry["name"] in placed_before for entry in entries
              if "x" not in entry and entry.get("active") is not False}
     if not loose:
         return
@@ -847,10 +849,10 @@ def find_places(tracked, executor, before, entries, wanted):
     if len(current) < 2:
         return
     pinned = any("x" in entry for entry in entries)
+    only_lit = not any(name in shown for name in loose)
     rects = {name: list(rect) for name, rect in current.items()}
-    if not pinned:
-        old = geometry(before)
-        previous = {name: list(old.get(name, rect)) for name, rect in current.items()}
+    if not pinned and not only_lit:
+        previous = {name: list(placed_before.get(name, rect)) for name, rect in current.items()}
         resized = [name for name in current if previous[name][2:] != current[name][2:]]
         if resized:
             rects = {name: [*previous[name][:2], *current[name][2:]] for name in current}
@@ -889,7 +891,7 @@ def find_places(tracked, executor, before, entries, wanted):
                 rects[member][:] = best
         placed.append(name)
         pending.remove(name)
-    if not any(name in shown for name in loose):
+    if only_lit:
         # Solo se han encendido pantallas: buscan sitio y las demás conservan el suyo, sin cerrar huecos.
         moved = {name for name, rect in rects.items() if rect[:2] != current[name][:2]}
         if moved:
