@@ -1229,8 +1229,8 @@ textual `\uFE0E`.
     existe ningún `argv` de apagado, que `METHODS` y `WRITE_METHODS` no incluyen
     métodos de parada y que `set-enabled off` se rechaza.
 
+#### Capa QML (`shell/ui/` y `shell/core/`)
 - **Nuevos componentes reutilizables** (los tres están en `shell/core/` y se registran en `shell/core/qmldir`; en `shell/ui/qmldir` solo se añadió `SecurityPage.qml`):
-- **Nuevos componentes reutilizables** (están en `shell/core/` y se registran en `shell/core/qmldir`; de estos, solo `SecurityPage.qml` está en `shell/ui/qmldir`):
   - `SecurityCard.qml`: tarjeta estándar (`Card` + `SectionHeading` extraídos de `FirewallView.qml`).
   - `CommandConfirmationCard.qml`: tarjeta universal de confirmación con resumen llano, caja de vista previa exacta seleccionable (`argv` con `pkexec` y botón **Copiar**, o llamada D-Bus sin **Copiar**, según 3.1), selector de alcance opcional (`Hasta reiniciar` / `Permanente`) y `ConfirmationButtons`.
   - `MissingPackageCard.qml`: tarjeta uniforme para herramientas oficiales ausentes (`policycoreutils-python-utils`, `setroubleshoot-server`, `firewalld`) con comando `sudo dnf install ...` y botón **Abrir terminal**.
