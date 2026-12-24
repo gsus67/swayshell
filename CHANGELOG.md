@@ -17,13 +17,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `exe_handler.py` admite ahora `uninstall` y el instalador lo ejecuta como
   último paso. Quita el lanzador y el generador que son de swayshell, solo
   nuestra entrada de los tipos `.exe` y `.msi` en la lista de aplicaciones
-  predeterminadas (el primer `<escritorio>-mimeapps.list` que exista según
-  `XDG_CURRENT_DESKTOP` y, si no, `mimeapps.list`) y las copias antiguas del
+  predeterminadas (de todas las que existan: cada `<escritorio>-mimeapps.list`
+  según `XDG_CURRENT_DESKTOP` y `mimeapps.list`) y las copias antiguas del
   script y del lanzador que lleven la marca de swayshell. Conserva, avisando por
   el error estándar con la ruta, un lanzador que no es nuestro (o un enlace o
   una carpeta en su lugar) y un generador de otra copia o ruta, modificado, o
-  que es un enlace o una carpeta; con el lanzador conservado quedan también la
-  lista y las copias antiguas. No toca la marca de «desactivado». Si la carpeta
+  que es un enlace o una carpeta; con el lanzador conservado quedan también las
+  listas y las copias antiguas. Una lista que es un enlace o no es un archivo normal
+  no se edita y la desinstalación termina con error, pero las demás se limpian. No toca la marca de «desactivado». Si la carpeta
   de datos o la ruta de esta copia no es válida, avisa de que no pudo comprobar
   el generador y no lo quita; si la carpeta de configuración es un enlace, no es
   una carpeta o no se puede abrir, no toca el lanzador, la lista ni las copias

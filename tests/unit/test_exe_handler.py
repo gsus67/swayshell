@@ -694,8 +694,9 @@ class ExeHandlerTests(unittest.TestCase):
     def test_uninstall_removes_a_stale_entry_without_a_launcher(self):
         config = self.root / "config/mimeapps.list"
         config.parent.mkdir()
-        config.write_text(f"[Default Applications]\n{exe_handler.MIME_TYPES[0]}={exe_handler.DESKTOP_ID};mine.desktop;\n"
-                          "text/plain=editor.desktop;\n")
+        config.write_text(
+            f"[Default Applications]\n{exe_handler.MIME_TYPES[0]}={exe_handler.DESKTOP_ID};mine.desktop;\n"
+            "text/plain=editor.desktop;\n")
         self.assertEqual(exe_handler.main(["uninstall", "--check"]), 0)
         status, errors = self.uninstall()
         self.assertEqual((status, errors), (0, ""))
@@ -714,6 +715,68 @@ class ExeHandlerTests(unittest.TestCase):
             launcher.write_bytes(entry if entry is not None else
                                  exe_handler.DESKTOP_MARKER + f'Type=Application\nExec="{old}" %f\n'.encode())
         return old, launcher
+
+    def write_lists(self, *names):
+        """Write the default-application lists, each with our id and another one; return the cleaned text."""
+        text = (f"[Default Applications]\n{exe_handler.MIME_TYPES[0]}={exe_handler.DESKTOP_ID};mine.desktop;\n"
+                "text/plain=editor.desktop;\n")
+        for name in names:
+            path = self.root / "config" / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text)
+        return text.replace(f"{exe_handler.DESKTOP_ID};", "")
+
+    def test_uninstall_removes_our_entry_from_every_list_not_only_the_one_install_wrote_to(self):
+        # install() wrote to mimeapps.list; sway-mimeapps.list and another desktop's list appeared later.
+        cleaned = self.write_lists("mimeapps.list", "sway-mimeapps.list", "wlroots-mimeapps.list",
+                                   "other-mimeapps.list")
+        exe_handler.write_file(exe_handler.desktop_path(), exe_handler.desktop_entry(), 0o644, replace=False)
+        with patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "sway:wlroots"}):
+            self.assertEqual(exe_handler.main(["uninstall", "--check"]), 0)
+            self.assertEqual(self.uninstall(), (0, ""))
+            self.assertEqual(exe_handler.main(["uninstall", "--check"]), exe_handler.NOTHING_TO_REMOVE)
+        config = self.root / "config"
+        for name in ("mimeapps.list", "sway-mimeapps.list", "wlroots-mimeapps.list"):
+            self.assertEqual((config / name).read_text(), cleaned, name)
+        # A list of a desktop that is not ours (not in XDG_CURRENT_DESKTOP) is nobody's business here.
+        self.assertIn(exe_handler.DESKTOP_ID, (config / "other-mimeapps.list").read_text())
+        self.assertFalse(exe_handler.desktop_path().exists())
+
+    def test_check_sees_our_entry_in_a_list_after_the_first_one(self):
+        self.write_lists("mimeapps.list")
+        (self.root / "config/sway-mimeapps.list").write_text("[Default Applications]\ntext/plain=editor.desktop;\n")
+        self.assertEqual(exe_handler.main(["uninstall", "--check"]), 0)
+
+    def test_uninstall_keeps_lists_that_are_links_or_not_regular_files_and_still_cleans_the_others(self):
+        for kind in ("link", "dangling link", "folder"):
+            with self.subTest(kind=kind):
+                config = self.root / "config"
+                shutil.rmtree(config, ignore_errors=True)
+                cleaned = self.write_lists("mimeapps.list")
+                target = self.root / "target.list"
+                target.write_text(f"[Default Applications]\n{exe_handler.MIME_TYPES[0]}={exe_handler.DESKTOP_ID};\n")
+                other = config / "sway-mimeapps.list"
+                if kind == "link":
+                    other.symlink_to(target)
+                elif kind == "dangling link":
+                    other.symlink_to(self.root / "missing.list")
+                else:
+                    other.mkdir()
+                launcher = exe_handler.desktop_path()
+                launcher.unlink(missing_ok=True)
+                exe_handler.write_file(launcher, exe_handler.desktop_entry(), 0o644, replace=False)
+                with redirect_stderr(io.StringIO()) as errors:
+                    check = exe_handler.main(["uninstall", "--check"])
+                self.assertEqual((check, errors.getvalue()), (0, ""))
+                status, _ = self.uninstall()
+                self.assertEqual(status, 1)
+                # The list that can be edited is clean, the others are left as they were, and the
+                # launcher stays so that a retry finds everything again.
+                self.assertEqual((config / "mimeapps.list").read_text(), cleaned)
+                self.assertTrue(other.is_symlink() if "link" in kind else other.is_dir())
+                self.assertIn(exe_handler.DESKTOP_ID, target.read_text())
+                self.assertTrue(launcher.exists())
+        self.notify.assert_not_called()
 
     def test_uninstall_removes_the_old_copy_even_if_the_refresh_fails_after_the_launcher_is_gone(self):
         self.registered_profile()

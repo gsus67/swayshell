@@ -91,7 +91,7 @@ class ExeThumbnailTests(unittest.TestCase):
         folder.mkdir(parents=True)
         (folder / exe_thumbnail.REGISTRATION).symlink_to(other)
         for enable in (True, False):
-            with self.subTest(enable=enable), self.assertRaises(ValueError):
+            with self.subTest(enable=enable), self.assertRaises(exe_thumbnail.Conflict):
                 exe_thumbnail.setup(enable)
         self.assertFalse(exe_thumbnail.removable())
         self.assertEqual(other.read_text(), "other")
@@ -105,7 +105,7 @@ class ExeThumbnailTests(unittest.TestCase):
                 else:
                     path.symlink_to(self.root / "missing")
                 for enable in (True, False):
-                    with self.assertRaises(ValueError):
+                    with self.assertRaises(exe_thumbnail.Conflict):
                         exe_thumbnail.setup(enable)
                 self.assertFalse(exe_thumbnail.removable())
                 self.assertTrue(path.is_symlink() or path.is_dir())

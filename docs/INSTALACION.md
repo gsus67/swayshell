@@ -521,16 +521,19 @@ de aplicaciones predeterminadas quita solo la entrada
 `swayshell-run-exe.desktop` de los tipos `.exe` y `.msi`: las demás aplicaciones
 de cada tipo conservan su lugar y su orden. Esa lista está en la carpeta de
 configuración (`XDG_CONFIG_HOME` si es una ruta absoluta; si no, `~/.config`).
-Es el primer `<escritorio>-mimeapps.list` que exista. Los nombres salen de
+Se quita de todas las que existan, no solo de la que usó la instalación: cada
+`<escritorio>-mimeapps.list` y `mimeapps.list`. Los nombres salen de
 `XDG_CURRENT_DESKTOP` (`sway` si no está definida), en minúsculas y en su orden;
 se ignoran los que no son válidos (solo letras ASCII (a-z, A-Z), cifras, `_` y
-`-`, y sin empezar por `_` ni `-`). Si no hay ninguno, o la variable está vacía,
-es `mimeapps.list`.
+`-`, y sin empezar por `_` ni `-`). Una lista que es un enlace, una carpeta u otro
+archivo que no es normal no se edita y hace que la desinstalación termine con
+error, pero las demás listas se limpian igualmente; el lanzador y las copias
+antiguas se conservan entonces.
 
 El lanzador es de swayshell si el archivo empieza por `[Desktop Entry]` seguido
 de la línea `X-Swayshell-RunExe=true`. Si no la lleva (lo sustituiste o lo
 modificaste), o es un enlace, una carpeta u otro archivo que no es normal, se
-conserva, y con él la lista de aplicaciones predeterminadas y las copias
+conserva, y con él las listas de aplicaciones predeterminadas y las copias
 antiguas (abajo). El generador de miniaturas solo se quita si es un archivo
 normal con exactamente el contenido de esta copia de swayshell: el de otra copia
 o ruta, uno que modificaste, un enlace o una carpeta se conservan. Si conserva

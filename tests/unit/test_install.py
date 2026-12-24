@@ -1022,8 +1022,9 @@ class InstallTests(unittest.TestCase):
             import exe_thumbnail
             thumbnailer.write_bytes(exe_thumbnail.registration())
         associations = self.config_home / "mimeapps.list"
-        associations.write_text("[Default Applications]\napplication/x-msdownload=swayshell-run-exe.desktop;mine.desktop;\n"
-                               "application/x-msi=swayshell-run-exe.desktop;\ntext/plain=editor.desktop;\n")
+        associations.write_text(
+            "[Default Applications]\napplication/x-msdownload=swayshell-run-exe.desktop;mine.desktop;\n"
+            "application/x-msi=swayshell-run-exe.desktop;\ntext/plain=editor.desktop;\n")
         opt_out = self.config_dir / "exe-handler-opt-out"
         opt_out.parent.mkdir(parents=True, exist_ok=True)
         opt_out.write_bytes(b"")
@@ -1088,7 +1089,7 @@ class InstallTests(unittest.TestCase):
     def test_uninstall_keeps_the_windows_program_files_the_user_changed(self):
         self.write_sway_config(b"# Sway config\n")
         self.assertEqual(self.install().returncode, 0)
-        launcher, thumbnailer, associations, opt_out = self.exe_registration()
+        launcher, thumbnailer, associations, _ = self.exe_registration()
         launcher.write_text("[Desktop Entry]\nName=Mine\n")
         thumbnailer.write_text("[Thumbnailer Entry]\nExec=/usr/bin/mine %i %o\n")
         before = associations.read_bytes()
@@ -1104,7 +1105,7 @@ class InstallTests(unittest.TestCase):
     def test_uninstall_keeps_a_link_or_a_folder_in_place_of_the_windows_program_files_and_does_not_announce(self):
         self.write_sway_config(b"# Sway config\n")
         self.assertEqual(self.install().returncode, 0)
-        launcher, thumbnailer, associations, opt_out = self.exe_registration()
+        launcher, thumbnailer, associations, _ = self.exe_registration()
         thumbnailer.unlink()
         associations.unlink()
         # The launcher is a link to a file and the thumbnailer a folder: neither is ours to remove.
@@ -1131,7 +1132,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.said("install.dry_uninstall_exe", result.stdout), result.stdout)
         # Neither does a launcher or thumbnailer that is not ours, nor lists without our entry.
-        launcher, thumbnailer, associations, opt_out = self.exe_registration()
+        launcher, thumbnailer, associations, _ = self.exe_registration()
         launcher.write_text("[Desktop Entry]\nName=Mine\n")
         thumbnailer.write_text("[Thumbnailer Entry]\nExec=/usr/bin/mine %i %o\n")
         associations.write_text("[Default Applications]\ntext/plain=editor.desktop;\n")
@@ -1142,7 +1143,7 @@ class InstallTests(unittest.TestCase):
     def test_uninstall_keeps_a_thumbnailer_of_another_copy_with_a_notice(self):
         self.write_sway_config(b"# Sway config\n")
         self.assertEqual(self.install().returncode, 0)
-        launcher, thumbnailer, associations, opt_out = self.exe_registration()
+        launcher, thumbnailer, _, _ = self.exe_registration()
         ours = thumbnailer.read_bytes()
         other = ours.replace(str(ROOT).encode(), b"/opt/other copy")
         self.assertNotEqual(other, ours)
@@ -1158,7 +1159,7 @@ class InstallTests(unittest.TestCase):
         self.write_sway_config(b"# Sway config\n")
         stub, fragment = self.make_foot()
         stub.write_bytes(stub_ini(str(fragment)).encode() + b"font=Hack\n")
-        launcher, thumbnailer, associations, opt_out = self.exe_registration()
+        launcher, thumbnailer, _, _ = self.exe_registration()
         stub.chmod(0)  # grep cannot read it: the include cannot be dropped.
         self.addCleanup(stub.chmod, 0o600)
         result = self.install("--uninstall")

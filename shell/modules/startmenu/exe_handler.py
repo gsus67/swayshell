@@ -12,7 +12,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from default_apps import XDG_MIME, config_file, existing_config, xdg, xdg_environment
+from default_apps import XDG_MIME, config_candidates, config_file, existing_config, xdg, xdg_environment
 from exe_thumbnail import run_extractor, user_path
 from swayshell.config import configured_language  # default_apps adds lib/ to the path.
 from swayshell.i18n import t, using_language
@@ -45,7 +45,9 @@ def legacy_copies(env):
 
     Up to v0.1.26 the copy and the desktop file that ran it were always under
     ~/.local/share; later versions copied it under XDG_DATA_HOME without using it.
-    A foreign script keeps its launcher, and a foreign launcher of the same name keeps the script.
+    A foreign script keeps its launcher. A foreign launcher under ~/.local/share, when that is
+    not the data home, keeps the script only if it names swayshell-run-exe.sh; otherwise the
+    script is yielded (and deleted) alone.
     """
     data = user_path("XDG_DATA_HOME", ".local/share")
     for share in dict.fromkeys((data, Path.home() / ".local/share")):
@@ -181,6 +183,14 @@ def update_defaults(previous, staged=None, *, mime_keys=MIME_KEYS):
     return b"".join(lines)
 
 
+def association_lists(directory, env):
+    """The lists that exist and may hold our id: those of the desktop and mimeapps.list.
+
+    A link counts as existing: reading it fails like it always did, and it is never followed.
+    """
+    return [path for path in config_candidates(directory, env, "mimeapps.list") if os.path.lexists(path)]
+
+
 def write_file(path, content, mode, *, replace):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     temporary = None
@@ -270,9 +280,11 @@ def unregister(env):
     """Remove our launcher and only our id from the default-application lists.
 
     Other applications keep their entries and order; the opt-out marker is the user's own
-    choice and stays. The old run-exe.sh copies (see remove_legacy_files) go too when there
-    was no launcher, after a clean unregistering, and when update-desktop-database fails
-    after the launcher was deleted. They stay when the launcher is not ours, when the
+    choice and stays. Our id goes from every list that exists (those of the desktop and
+    mimeapps.list), not only from the one install() wrote to. The old run-exe.sh copies
+    (see remove_legacy_files) go too when there was no launcher, after a clean
+    unregistering, and when update-desktop-database fails after the launcher was
+    deleted. They stay when the launcher is not ours, when the
     configuration folder is a link, is not a folder or cannot be opened, when editing the
     lists fails and when deleting the launcher fails. The entries go first: if the launcher
     cannot be deleted, only the entries are gone.
@@ -291,12 +303,17 @@ def unregister(env):
         except FileExistsError:
             warn("startmenu.exe_launcher_kept", path=desktop)
             return  # Not ours: the user replaced it.
-        if fd is not None:
-            associations = config_file(directory, env, "mimeapps.list", follow_symlinks=False)
-            previous = existing_config(associations)
-            updated = update_defaults(previous)
-            if updated != previous:
-                write_file(associations, updated, 0o600, replace=True)
+        failure = None
+        for associations in (association_lists(directory, env) if fd is not None else ()):
+            try:
+                previous = existing_config(associations)
+                updated = update_defaults(previous)
+                if updated != previous:
+                    write_file(associations, updated, 0o600, replace=True)
+            except OSError as error:
+                failure = failure or error  # The other lists are still cleaned.
+        if failure:
+            raise failure
         if has_desktop:
             desktop.unlink()
             try:
@@ -358,8 +375,7 @@ def removable(env):
         try:
             if managed_file(desktop_path(), DESKTOP_MARKER):
                 return True
-            if fd is not None:
-                associations = config_file(directory, env, "mimeapps.list", follow_symlinks=False)
+            for associations in (association_lists(directory, env) if fd is not None else ()):
                 previous = existing_config(associations)
                 if update_defaults(previous) != previous:
                     return True
