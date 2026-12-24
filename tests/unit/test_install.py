@@ -658,9 +658,15 @@ class InstallTests(unittest.TestCase):
         message = re.search(r"^message\(\) \{.*?^\}", script, re.MULTILINE | re.DOTALL)
         self.assertIsNotNone(pick)
         self.assertIsNotNone(message)
-        keys = ("install.required_prompt", "install.package_command", "install.package_terminal_title",
-                "install.invalid_home", "install.fedora_key_missing", "install.package_terminal_missing",
-                "install.python_required")
+        # Every key the no-Python branch answers is compared with the catalog, with the fields the
+        # callers pass (the catalogs name them {dependencies}, {option} and {script}).
+        block = message.group(0).split("return\n    fi", 1)[0]
+        keys = sorted(set(re.findall(r"install\.[a-z_]+", block)))
+        self.assertGreaterEqual(len(keys), 13, keys)
+        fields = {"install.missing_dependencies": {"dependencies": "foot"},
+                  "install.ui_dependencies_prompt": {"dependencies": "foot"},
+                  "install.unknown_option": {"option": "--bogus"},
+                  "install.usage": {"script": "install.sh"}}
         for language in ("es", "en"):
             catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
             self.env.pop("LC_ALL", None)
@@ -668,29 +674,30 @@ class InstallTests(unittest.TestCase):
             self.env["LANG"] = language
             for key in keys:
                 with self.subTest(language=language, key=key):
-                    harness = f"translator=\n{pick.group(0)}\n{message.group(0)}\nmessage {key}\n"
+                    values = fields.get(key, {})
+                    arguments = " ".join(f"{name}={value}" for name, value in values.items())
+                    harness = f"translator=\n{pick.group(0)}\n{message.group(0)}\nmessage {key} {arguments}\n"
                     result = run_in_group(["bash", "-c", harness], env=self.env, timeout=15)
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(result.stdout.strip(), catalog[key])
-            with self.subTest(language=language, key="install.ui_dependencies_prompt"):
-                harness = f"translator=\n{pick.group(0)}\n{message.group(0)}\n" \
-                          "message install.ui_dependencies_prompt dependencies=foot\n"
-                result = run_in_group(["bash", "-c", harness], env=self.env, timeout=15)
-                self.assertEqual(result.stdout.strip(),
-                                 catalog["install.ui_dependencies_prompt"].replace("{dependencies}", "foot"))
+                    self.assertEqual(result.stdout.strip(), catalog[key].format(**values))
 
     def test_installer_refuses_root_in_the_system_language(self):
         script = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
         pick = re.search(r"^pick\(\) \{.*?^\}", script, re.MULTILINE | re.DOTALL)
-        line = re.search(r"^    (pick 'Ejecuta[^\n]*)$", script, re.MULTILINE)
+        guard = re.search(r"^if \(\( EUID == 0 \)\); then\n(.*?)^fi$", script, re.MULTILINE | re.DOTALL)
         self.assertIsNotNone(pick)
-        self.assertIsNotNone(line)
+        self.assertIsNotNone(guard)
+        # The refusal has to sit inside the root guard, which runs before `set -u`.
+        self.assertIn("Ejecuta el instalador con tu usuario.", guard.group(1))
+        self.assertLess(guard.end(), script.index("set -euo pipefail"))
         for language, text in (("en", "Run the installer as your own user."),
                                ("es", "Ejecuta el instalador con tu usuario.")):
             self.env.pop("LC_ALL", None)
             self.env.pop("LC_MESSAGES", None)
             self.env["LANG"] = language
-            result = run_in_group(["bash", "-c", f"{pick.group(0)}\n{line.group(1)}"], env=self.env, timeout=15)
+            # Runs the body of the guard, as the installer does when EUID is 0.
+            result = run_in_group(["bash", "-c", f"{pick.group(0)}\n{guard.group(1)}"], env=self.env, timeout=15)
+            self.assertEqual(result.returncode, 1, result.stderr)
             self.assertEqual(result.stderr.strip(), text)
 
     def test_optional_tools_warn_without_running_or_blocking_installation(self):

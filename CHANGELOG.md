@@ -13,10 +13,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   instalador no puede cargar los catálogos y casi todos sus mensajes (dependencias que faltan,
   preguntas de instalación, uso, opción desconocida, Python necesario) salían solo en español, y
   el aviso de ejecución como root no se traducía nunca. Ahora todos esos textos se ofrecen en
-  español e inglés según el idioma del sistema (`LC_ALL`, `LC_MESSAGES` o `LANG`), con una única
-  función `pick` en lugar de repetir la comprobación en cada mensaje. Nuevas pruebas, con perfil
-  aislado y sin Python en el `PATH`, fallan sin el arreglo y comprueban que los textos coinciden
-  con los catálogos.
+  español e inglés según el idioma del sistema (`LC_ALL`, `LC_MESSAGES` o `LANG`, en ese orden de
+  prioridad; `LANGUAGE` se ignora), con una única función `pick` en lugar de repetir la
+  comprobación en cada mensaje. Nuevas pruebas, con perfil aislado y sin Python en el `PATH`,
+  comprueban el idioma de los mensajes del instalador y la negativa a ejecutarse como root; otra
+  compara cada texto escrito en `scripts/install.sh` con su clave de `i18n/es.json` e
+  `i18n/en.json`, de modo que un texto que se desvíe del catálogo hace fallar la suite.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del

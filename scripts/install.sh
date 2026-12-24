@@ -5,7 +5,7 @@
 pick() {
     local format=$1
     case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
-        en|en[_-]*|en.*) format=$2 ;;
+        en|en[_-]*|en.*|en@*) format=$2 ;;
     esac
     shift 2
     # shellcheck disable=SC2059 # both formats are literals from this file
@@ -34,7 +34,7 @@ message() {
         # These messages are needed before Python can load the catalogs.
         case $1 in
             install.missing_dependencies)
-                pick 'Faltan dependencias obligatorias: %s\n' 'Missing required dependencies: %s\n' "${2#*=}" ;;
+                pick 'Faltan dependencias obligatorias: %s.\n' 'Missing required dependencies: %s.\n' "${2#*=}" ;;
             install.required_prompt)
                 pick '¿Instalar las dependencias obligatorias? [S/n]\n' 'Install the required dependencies? [Y/n]\n' ;;
             install.ui_dependencies_prompt)
@@ -43,8 +43,8 @@ message() {
             install.package_command) pick 'Comando de instalación:\n' 'Package installation command:\n' ;;
             install.package_terminal_title) pick 'Instalar · swayshell\n' 'Install · swayshell\n' ;;
             install.package_manager_missing)
-                pick 'Instala las dependencias desde los repositorios oficiales del sistema.\n' \
-                    'Install the dependencies from your system'\''s official repositories.\n' ;;
+                pick 'No hay un gestor de paquetes compatible disponible con sudo. Instala las dependencias desde los repositorios oficiales del sistema.\n' \
+                    'No supported package manager is available with sudo. Install the dependencies from your system'\''s official repositories.\n' ;;
             install.invalid_home)
                 pick 'HOME debe ser una ruta absoluta distinta de /.\n' 'HOME must be an absolute path other than /.\n' ;;
             install.fedora_key_missing)
@@ -53,13 +53,16 @@ message() {
             install.package_terminal_missing)
                 pick 'La instalación de paquetes requiere una terminal interactiva o una sesión de Sway con foot.\n' \
                     'Package installation requires an interactive terminal or a Sway session with foot.\n' ;;
-            install.required_unavailable|install.python_required)
+            install.required_unavailable)
+                pick 'Instala las dependencias obligatorias antes de continuar. Consulta docs/INSTALACION.md.\n' \
+                    'Install the required dependencies before continuing. See docs/INSTALACION.md.\n' ;;
+            install.python_required)
                 pick 'Se necesita Python 3.11 o posterior. Consulta docs/INSTALACION.md.\n' \
                     'Python 3.11 or later is required. See docs/INSTALACION.md.\n' ;;
             install.unknown_option) pick 'Opción desconocida: %s\n' 'Unknown option: %s\n' "${2#*=}" ;;
             install.usage)
-                pick 'Uso: %s [--yes] [--dry-run] [--uninstall] [--keep-original-bar] [--no-reload]\n' \
-                    'Usage: %s [--yes] [--dry-run] [--uninstall] [--keep-original-bar] [--no-reload]\n' "${2#*=}" ;;
+                pick 'Uso: %s [--yes] [--uninstall] [--dry-run] [--keep-original-bar] [--no-reload]\n' \
+                    'Usage: %s [--yes] [--uninstall] [--dry-run] [--keep-original-bar] [--no-reload]\n' "${2#*=}" ;;
         esac
         return
     fi
