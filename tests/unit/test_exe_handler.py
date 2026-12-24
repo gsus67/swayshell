@@ -1,12 +1,15 @@
+import io
 import json
 import os
-from pathlib import Path
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack, contextmanager, redirect_stderr
+from pathlib import Path
 from unittest.mock import patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -43,10 +46,10 @@ class ExeHandlerTests(unittest.TestCase):
         target = self.root / 'game $(touch nope) % & "test".EXE'
         target.touch()
         with patch.object(exe_handler.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run, \
-                patch("builtins.input", side_effect=AssertionError("A double click must not prompt")):
-            with patch.dict(os.environ, {"PROTONPATH": "/custom proton", "DISPLAY": ":99", "LANG": "es_ES.UTF-8",
-                                         "LC_MESSAGES": "en_US.UTF-8", "LC_ALL": "es_MX.UTF-8"}):
-                self.assertEqual(exe_handler.main(["open", str(target)]), 0)
+                patch("builtins.input", side_effect=AssertionError("A double click must not prompt")), \
+                patch.dict(os.environ, {"PROTONPATH": "/custom proton", "DISPLAY": ":99", "LANG": "es_ES.UTF-8",
+                                        "LC_MESSAGES": "en_US.UTF-8", "LC_ALL": "es_MX.UTF-8"}):
+            self.assertEqual(exe_handler.main(["open", str(target)]), 0)
         args = run.call_args.args[0]
         self.assertEqual(args[0], "/usr/bin/systemd-run")
         self.assertIn("--user", args)
@@ -468,6 +471,523 @@ class ExeHandlerTests(unittest.TestCase):
             self.assertTrue(exe_handler.registered())
             exe_handler.install()
             self.assertTrue(exe_handler.registered())
+
+    def registered_profile(self):
+        """Our launcher, thumbnailer and entries next to another application's, as install leaves them."""
+        mime = exe_handler.MIME_TYPES
+        config = self.root / "config/mimeapps.list"
+        config.parent.mkdir()
+        config.write_text(f"[Default Applications]\n{mime[0]}={exe_handler.DESKTOP_ID};chosen.desktop;\n"
+                          f"{mime[1]}={exe_handler.DESKTOP_ID};\ntext/plain=editor.desktop;\n")
+        exe_handler.write_file(exe_handler.desktop_path(), exe_handler.desktop_entry(), 0o644, replace=False)
+        exe_thumbnail.setup(True)
+        marker = self.root / "config/swayshell/exe-handler-opt-out"
+        marker.parent.mkdir()
+        marker.write_bytes(b"")
+        return config, marker
+
+    def test_uninstall_removes_the_launcher_thumbnailer_and_only_our_entries(self):
+        config, marker = self.registered_profile()
+        self.assertTrue(exe_handler.registered() and exe_thumbnail.registered())
+        with patch.object(exe_handler, "xdg", return_value="") as xdg:
+            self.assertEqual(exe_handler.main(["uninstall"]), 0)
+        self.assertFalse(exe_handler.registered())
+        self.assertFalse(exe_handler.desktop_path().exists())
+        self.assertFalse((exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION).exists())
+        self.assertEqual(config.read_text(), f"[Default Applications]\n{exe_handler.MIME_TYPES[0]}=chosen.desktop;\n"
+                                             "text/plain=editor.desktop;\n")
+        self.assertTrue(marker.exists())
+        xdg.assert_called_once()
+        self.assertEqual(xdg.call_args.args[0][0], exe_handler.UPDATE_DATABASE)
+        self.notify.assert_not_called()
+        # Running it again, with nothing left, is not an error.
+        with patch.object(exe_handler, "xdg", return_value="") as xdg:
+            self.assertEqual(exe_handler.main(["uninstall"]), 0)
+        xdg.assert_not_called()
+
+    def test_uninstall_with_nothing_installed_creates_nothing(self):
+        with patch.object(exe_handler, "xdg", return_value="") as xdg:
+            self.assertEqual(exe_handler.main(["uninstall"]), 0)
+        xdg.assert_not_called()
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_uninstall_keeps_files_the_user_changed_or_replaced(self):
+        config, marker = self.registered_profile()
+        before = config.read_text()
+        launcher = exe_handler.desktop_path()
+        launcher.write_text("[Desktop Entry]\nName=Mine\n")
+        thumbnailer = exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION
+        thumbnailer.write_text("[Thumbnailer Entry]\nExec=/usr/bin/mine %i %o\n")
+        with patch.object(exe_handler, "xdg", return_value="") as xdg, redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(exe_handler.main(["uninstall"]), 0)
+        xdg.assert_not_called()
+        self.assertTrue(self.said("startmenu.exe_launcher_kept", errors.getvalue(), path=launcher), errors.getvalue())
+        self.assertTrue(self.said("startmenu.exe_thumbnailer_kept", errors.getvalue(), path=thumbnailer),
+                        errors.getvalue())
+        self.assertEqual(launcher.read_text(), "[Desktop Entry]\nName=Mine\n")
+        self.assertEqual(thumbnailer.read_text(), "[Thumbnailer Entry]\nExec=/usr/bin/mine %i %o\n")
+        self.assertEqual(config.read_text(), before)
+        self.assertTrue(marker.exists())
+
+    def test_uninstall_reports_a_failed_refresh_but_still_removes_the_thumbnailer(self):
+        self.registered_profile()
+        with patch.object(exe_handler, "xdg", side_effect=subprocess.CalledProcessError(1, "refresh")):
+            self.assertEqual(exe_handler.main(["uninstall"]), 1)
+        self.assertFalse(exe_thumbnail.registered())
+        self.notify.assert_not_called()
+
+    def uninstall(self):
+        """Run uninstall with the refresh tools mocked: (status, what it told the user)."""
+        with patch.object(exe_handler, "xdg", return_value=""), redirect_stderr(io.StringIO()) as errors:
+            return exe_handler.main(["uninstall"]), errors.getvalue()
+
+    def said(self, key, output, **fields):
+        """Whether the output carries the message, in whichever language the host uses."""
+        catalogs = (json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+                    for language in ("es", "en"))
+        return any(catalog[key].format(**fields) in output.splitlines() for catalog in catalogs)
+
+    def test_uninstall_says_when_it_keeps_a_changed_launcher_or_a_thumbnailer_of_another_copy(self):
+        # Paths with spaces reach the notices whole.
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root / "user data")}):
+            config, _ = self.registered_profile()
+            before = config.read_text()
+            launcher = exe_handler.desktop_path()
+            launcher.write_text("[Desktop Entry]\nName=Mine\n")
+            thumbnailer = exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION
+            ours = thumbnailer.read_bytes()
+            other = ours.replace(b"exe_thumbnail.py", b"other copy/exe_thumbnail.py")
+            self.assertNotEqual(other, ours)
+            thumbnailer.write_bytes(other)
+            status, errors = self.uninstall()
+            self.assertEqual(status, 0, errors)
+            self.assertTrue(self.said("startmenu.exe_launcher_kept", errors, path=launcher), errors)
+            self.assertTrue(self.said("startmenu.exe_thumbnailer_kept", errors, path=thumbnailer), errors)
+            self.assertIn("user data", errors)
+            self.assertEqual(thumbnailer.read_bytes(), other)
+            self.assertEqual(launcher.read_text(), "[Desktop Entry]\nName=Mine\n")
+            self.assertEqual(config.read_text(), before)
+            # The same files in a second run keep telling it; nothing else is said.
+            self.assertEqual(self.uninstall(), (0, errors))
+
+    def test_uninstall_keeps_a_changed_launcher_and_its_lists_but_removes_our_thumbnailer(self):
+        config, _ = self.registered_profile()
+        before = config.read_text()
+        launcher = exe_handler.desktop_path()
+        launcher.write_text("[Desktop Entry]\nName=Mine\n")
+        thumbnailer = exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION
+        status, errors = self.uninstall()
+        self.assertEqual(status, 0, errors)
+        self.assertTrue(self.said("startmenu.exe_launcher_kept", errors, path=launcher), errors)
+        self.assertFalse(self.said("startmenu.exe_thumbnailer_kept", errors, path=thumbnailer), errors)
+        self.assertFalse(thumbnailer.exists())
+        self.assertEqual(launcher.read_text(), "[Desktop Entry]\nName=Mine\n")
+        self.assertEqual(config.read_text(), before)
+
+    def occupy(self, path, kind):
+        """Put something that is not a regular file at path: a link to a file, a dangling link or a folder."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if kind == "folder":
+            path.mkdir()
+            (path / "inside").write_text("mine")
+        elif kind == "link":
+            target = self.root / "somewhere else"
+            target.write_text("mine")
+            path.symlink_to(target)
+        else:
+            path.symlink_to(self.root / "missing")
+
+    def test_uninstall_keeps_links_and_folders_in_place_of_the_launcher_or_thumbnailer_with_a_notice(self):
+        # Each case must agree: --check finds nothing to remove, and the real run keeps it, says so and succeeds.
+        thumbnailer = exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION
+        for which, path, key in (("launcher", exe_handler.desktop_path(), "startmenu.exe_launcher_kept"),
+                                 ("thumbnailer", thumbnailer, "startmenu.exe_thumbnailer_kept")):
+            for kind in ("folder", "link", "dangling link"):
+                with self.subTest(which=which, kind=kind):
+                    for child in self.root.iterdir():
+                        shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
+                    config = self.root / "config/mimeapps.list"
+                    if which == "launcher":  # Its entries stay with it.
+                        config.parent.mkdir()
+                        config.write_text(
+                            f"[Default Applications]\n{exe_handler.MIME_TYPES[0]}={exe_handler.DESKTOP_ID};\n")
+                    self.occupy(path, kind)
+                    mode = os.lstat(path).st_mode
+                    before = config.read_bytes() if config.exists() else None
+                    with redirect_stderr(io.StringIO()) as checked:
+                        self.assertEqual(exe_handler.main(["uninstall", "--check"]), exe_handler.NOTHING_TO_REMOVE)
+                    self.assertEqual(checked.getvalue(), "")
+                    status, errors = self.uninstall()
+                    self.assertEqual(status, 0, errors)
+                    self.assertTrue(self.said(key, errors, path=path), errors)
+                    self.assertEqual(os.lstat(path).st_mode, mode)
+                    self.assertEqual(config.read_bytes() if config.exists() else None, before)
+                    self.notify.assert_not_called()
+
+    def test_check_fails_like_uninstall_when_the_thumbnailer_folder_cannot_be_read(self):
+        # A link in place of the thumbnailers folder makes both fail; neither may claim there is nothing to do.
+        folder = exe_thumbnail.registration_directory()
+        folder.parent.mkdir(parents=True)
+        (self.root / "elsewhere").mkdir()
+        folder.symlink_to(self.root / "elsewhere")
+        with redirect_stderr(io.StringIO()) as errors:
+            check = exe_handler.main(["uninstall", "--check"])
+        self.assertNotIn(check, (0, exe_handler.NOTHING_TO_REMOVE))
+        self.assertEqual(errors.getvalue(), "")
+        with patch.object(exe_handler, "xdg", return_value=""):
+            self.assertEqual(exe_handler.main(["uninstall"]), 1)
+        self.notify.assert_not_called()
+
+    def assert_check_and_uninstall_both_fail(self):
+        with redirect_stderr(io.StringIO()) as errors:
+            check = exe_handler.main(["uninstall", "--check"])
+        self.assertNotIn(check, (0, exe_handler.NOTHING_TO_REMOVE))
+        self.assertEqual(errors.getvalue(), "")
+        with patch.object(exe_handler, "xdg", return_value=""), redirect_stderr(io.StringIO()):
+            self.assertEqual(exe_handler.main(["uninstall"]), 1)
+        self.notify.assert_not_called()
+
+    def test_check_fails_like_uninstall_when_the_configuration_folder_is_a_link(self):
+        (self.root / "elsewhere").mkdir()
+        (self.root / "config").symlink_to(self.root / "elsewhere")
+        self.assert_check_and_uninstall_both_fail()
+        # Even with our thumbnailer to remove, which --check would otherwise announce first.
+        exe_thumbnail.setup(True)
+        self.assert_check_and_uninstall_both_fail()
+
+    @unittest.skipIf(os.getuid() == 0, "root puede leer pese a los permisos de la carpeta")
+    def test_check_fails_like_uninstall_when_the_configuration_folder_cannot_be_read(self):
+        config = self.root / "config"
+        config.mkdir()
+        config.chmod(0o300)
+        self.addCleanup(config.chmod, 0o700)
+        self.assert_check_and_uninstall_both_fail()
+
+    def test_uninstall_does_not_say_it_kept_a_thumbnailer_it_could_not_even_look_for(self):
+        # A data folder with ".." and a path of this copy that is not printable are not a conflict.
+        thumbnailer = exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION
+        exe_thumbnail.setup(True)
+        with patch.object(exe_thumbnail, "registration", side_effect=ValueError("Invalid thumbnailer path")):
+            self.assert_thumbnailer_unusable(thumbnailer)
+        self.assertTrue(thumbnailer.exists())  # Nothing was removed.
+        data = self.root / "data/../other"
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(data)}):
+            self.assert_thumbnailer_unusable(exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION)
+
+    def assert_thumbnailer_unusable(self, thumbnailer):
+        with redirect_stderr(io.StringIO()) as checked:
+            check = exe_handler.main(["uninstall", "--check"])
+        self.assertNotIn(check, (0, exe_handler.NOTHING_TO_REMOVE))
+        self.assertEqual(checked.getvalue(), "")
+        with patch.object(exe_handler, "xdg", return_value=""), redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(exe_handler.main(["uninstall"]), 1)
+        self.assertTrue(self.said("startmenu.exe_thumbnailer_unusable", errors.getvalue()), errors.getvalue())
+        self.assertFalse(self.said("startmenu.exe_thumbnailer_kept", errors.getvalue(), path=thumbnailer),
+                         errors.getvalue())
+        self.notify.assert_not_called()
+
+    def test_uninstall_is_silent_when_everything_it_finds_is_ours(self):
+        self.registered_profile()
+        status, errors = self.uninstall()
+        self.assertEqual((status, errors), (0, ""))
+
+    def test_uninstall_removes_a_stale_entry_without_a_launcher(self):
+        config = self.root / "config/mimeapps.list"
+        config.parent.mkdir()
+        config.write_text(
+            f"[Default Applications]\n{exe_handler.MIME_TYPES[0]}={exe_handler.DESKTOP_ID};mine.desktop;\n"
+            "text/plain=editor.desktop;\n")
+        self.assertEqual(exe_handler.main(["uninstall", "--check"]), 0)
+        status, errors = self.uninstall()
+        self.assertEqual((status, errors), (0, ""))
+        self.assertEqual(config.read_text(), f"[Default Applications]\n{exe_handler.MIME_TYPES[0]}=mine.desktop;\n"
+                                             "text/plain=editor.desktop;\n")
+        self.assertEqual(exe_handler.main(["uninstall", "--check"]), exe_handler.NOTHING_TO_REMOVE)
+
+    def legacy_pair(self, *, script=True, desktop=True, entry=None):
+        old = self.root / ".local/share/swayshell/swayshell-run-exe.sh"
+        launcher = self.root / ".local/share/applications" / exe_handler.DESKTOP_ID
+        for path in (old, launcher):
+            path.parent.mkdir(parents=True, exist_ok=True)
+        if script:
+            old.write_bytes(exe_handler.SCRIPT_MARKER + b"exit 0\n")
+        if desktop:
+            launcher.write_bytes(entry if entry is not None else
+                                 exe_handler.DESKTOP_MARKER + f'Type=Application\nExec="{old}" %f\n'.encode())
+        return old, launcher
+
+    def write_lists(self, *names):
+        """Write the default-application lists, each with our id and another one; return the cleaned text."""
+        text = (f"[Default Applications]\n{exe_handler.MIME_TYPES[0]}={exe_handler.DESKTOP_ID};mine.desktop;\n"
+                "text/plain=editor.desktop;\n")
+        for name in names:
+            path = self.root / "config" / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text)
+        return text.replace(f"{exe_handler.DESKTOP_ID};", "")
+
+    def test_uninstall_removes_our_entry_from_every_list_not_only_the_one_install_wrote_to(self):
+        # install() wrote to mimeapps.list; sway-mimeapps.list and another desktop's list appeared later.
+        cleaned = self.write_lists("mimeapps.list", "sway-mimeapps.list", "wlroots-mimeapps.list",
+                                   "other-mimeapps.list")
+        exe_handler.write_file(exe_handler.desktop_path(), exe_handler.desktop_entry(), 0o644, replace=False)
+        with patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "sway:wlroots"}):
+            self.assertEqual(exe_handler.main(["uninstall", "--check"]), 0)
+            self.assertEqual(self.uninstall(), (0, ""))
+            self.assertEqual(exe_handler.main(["uninstall", "--check"]), exe_handler.NOTHING_TO_REMOVE)
+        config = self.root / "config"
+        for name in ("mimeapps.list", "sway-mimeapps.list", "wlroots-mimeapps.list"):
+            self.assertEqual((config / name).read_text(), cleaned, name)
+        # A list of a desktop that is not ours (not in XDG_CURRENT_DESKTOP) is nobody's business here.
+        self.assertIn(exe_handler.DESKTOP_ID, (config / "other-mimeapps.list").read_text())
+        self.assertFalse(exe_handler.desktop_path().exists())
+
+    def test_check_sees_our_entry_in_a_list_after_the_first_one(self):
+        self.write_lists("mimeapps.list")
+        (self.root / "config/sway-mimeapps.list").write_text("[Default Applications]\ntext/plain=editor.desktop;\n")
+        self.assertEqual(exe_handler.main(["uninstall", "--check"]), 0)
+
+    def test_uninstall_keeps_lists_that_are_links_or_not_regular_files_and_still_cleans_the_others(self):
+        for kind in ("link", "dangling link", "folder"):
+            with self.subTest(kind=kind):
+                config = self.root / "config"
+                shutil.rmtree(config, ignore_errors=True)
+                cleaned = self.write_lists("mimeapps.list")
+                target = self.root / "target.list"
+                target.write_text(f"[Default Applications]\n{exe_handler.MIME_TYPES[0]}={exe_handler.DESKTOP_ID};\n")
+                other = config / "sway-mimeapps.list"
+                if kind == "link":
+                    other.symlink_to(target)
+                elif kind == "dangling link":
+                    other.symlink_to(self.root / "missing.list")
+                else:
+                    other.mkdir()
+                launcher = exe_handler.desktop_path()
+                launcher.unlink(missing_ok=True)
+                exe_handler.write_file(launcher, exe_handler.desktop_entry(), 0o644, replace=False)
+                with redirect_stderr(io.StringIO()) as errors:
+                    check = exe_handler.main(["uninstall", "--check"])
+                self.assertEqual((check, errors.getvalue()), (0, ""))
+                status, _ = self.uninstall()
+                self.assertEqual(status, 1)
+                # The list that can be edited is clean, the others are left as they were, and the
+                # launcher stays so that a retry finds everything again.
+                self.assertEqual((config / "mimeapps.list").read_text(), cleaned)
+                self.assertTrue(other.is_symlink() if "link" in kind else other.is_dir())
+                self.assertIn(exe_handler.DESKTOP_ID, target.read_text())
+                self.assertTrue(launcher.exists())
+        self.notify.assert_not_called()
+
+    def test_uninstall_removes_the_old_copy_even_if_the_refresh_fails_after_the_launcher_is_gone(self):
+        self.registered_profile()
+        old, old_launcher = self.legacy_pair()
+
+        def xdg(args, env, *, required=False):
+            if required:
+                raise subprocess.CalledProcessError(1, args[0])
+            return ""
+
+        with patch.object(exe_handler, "xdg", side_effect=xdg):
+            self.assertEqual(exe_handler.main(["uninstall"]), 1)
+        self.assertFalse(exe_handler.desktop_path().exists())
+        self.assertFalse(os.path.lexists(old))
+        self.assertFalse(os.path.lexists(old_launcher))
+        self.assertFalse(exe_thumbnail.registered())
+
+    def test_uninstall_keeps_the_old_copies_when_the_launcher_is_foreign_or_the_lists_or_launcher_fail(self):
+        real_write, real_unlink = exe_handler.write_file, Path.unlink
+
+        def foreign_launcher():
+            exe_handler.desktop_path().write_text("[Desktop Entry]\nName=Mine\n")
+            return 0, (), False
+
+        def failing_lists():
+            def write(path, *args, **options):
+                if path.name == "mimeapps.list":
+                    raise PermissionError(path)
+                return real_write(path, *args, **options)
+            return 1, (patch.object(exe_handler, "write_file", side_effect=write),), False
+
+        def failing_launcher_delete():
+            launcher = exe_handler.desktop_path()
+
+            def unlink(path, *args, **options):
+                if path == launcher:
+                    raise PermissionError(path)
+                return real_unlink(path, *args, **options)
+            # The entries are already gone when the launcher cannot be deleted.
+            return 1, (patch.object(Path, "unlink", autospec=True, side_effect=unlink),), True
+
+        for name, scenario in (("foreign launcher", foreign_launcher), ("lists fail", failing_lists),
+                               ("launcher cannot be deleted", failing_launcher_delete)):
+            with self.subTest(case=name):
+                for child in list(self.root.iterdir()):
+                    shutil.rmtree(child)
+                config, _ = self.registered_profile()
+                old, old_launcher = self.legacy_pair()
+                status, patches, entries_removed = scenario()
+                before = {path: path.read_bytes() for path in (old, old_launcher)}
+                lists = config.read_bytes()
+                with ExitStack() as stack:
+                    for patcher in patches:
+                        stack.enter_context(patcher)
+                    result, errors = self.uninstall()
+                self.assertEqual(result, status, errors)
+                self.assertEqual({path: path.read_bytes() for path in (old, old_launcher)}, before)
+                self.assertTrue(exe_handler.desktop_path().exists())
+                self.assertEqual(config.read_bytes(), exe_handler.update_defaults(lists) if entries_removed else lists)
+                self.assertFalse(exe_thumbnail.registered())
+
+    def test_uninstall_keeps_the_old_copies_when_the_configuration_folder_is_a_link_not_a_folder_or_unopenable(self):
+        config = self.root / "config"
+        for name in ("link", "not a folder", "unreadable"):
+            with self.subTest(configuration=name):
+                if name == "unreadable" and os.getuid() == 0:
+                    self.skipTest("root can read despite the folder permissions")
+                for child in list(self.root.iterdir()):
+                    child.chmod(0o700)
+                    if child.is_dir() and not child.is_symlink():
+                        shutil.rmtree(child)
+                    else:
+                        child.unlink()
+                old, old_launcher = self.legacy_pair()
+                if name == "link":
+                    (self.root / "elsewhere").mkdir()
+                    config.symlink_to(self.root / "elsewhere")
+                elif name == "not a folder":
+                    config.write_text("not a folder\n")
+                else:
+                    config.mkdir()
+                    config.chmod(0o300)
+                    self.addCleanup(config.chmod, 0o700)
+                before = {path: path.read_bytes() for path in (old, old_launcher)}
+                result, errors = self.uninstall()
+                self.assertEqual(result, 1, errors)
+                self.assertEqual({path: path.read_bytes() for path in (old, old_launcher)}, before)
+
+    @contextmanager
+    def deadline(self, seconds=10):
+        """Fail instead of hanging if the code under test blocks (for instance, opening a FIFO)."""
+        def expired(*_):
+            raise AssertionError(f"blocked for more than {seconds} s")
+
+        previous = signal.signal(signal.SIGALRM, expired)
+        signal.alarm(seconds)
+        try:
+            yield
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
+
+    def test_uninstall_keeps_both_old_copies_when_one_is_not_a_regular_file_or_cannot_be_read(self):
+        # The old pair lives in ~/.local/share, apart from XDG_DATA_HOME: either file in a
+        # bad state keeps both.
+        for target, name in ((0, "script"), (1, "launcher")):
+            for kind in ("link", "folder", "FIFO", "unreadable"):
+                with self.subTest(replaced=name, kind=kind):
+                    if kind == "unreadable" and os.getuid() == 0:
+                        self.skipTest("root can read despite the file permissions")
+                    for child in list(self.root.iterdir()):
+                        shutil.rmtree(child)
+                    self.registered_profile()
+                    old = self.legacy_pair()
+                    if kind == "unreadable":
+                        old[target].chmod(0)
+                    elif kind == "link":
+                        # A link to the real file, which is otherwise valid.
+                        real = old[target].with_name("real-copy")
+                        old[target].rename(real)
+                        old[target].symlink_to(real.name)
+                    else:
+                        old[target].unlink()
+                        if kind == "folder":
+                            old[target].mkdir()
+                        else:
+                            os.mkfifo(old[target])
+                    with self.deadline():
+                        self.assertEqual(self.uninstall(), (0, ""))
+                    self.assertEqual([os.path.lexists(path) for path in old], [True, True])
+                    self.assertFalse(exe_handler.desktop_path().exists())
+
+    def test_uninstall_does_not_report_old_copies_that_cannot_be_deleted(self):
+        real_unlink = Path.unlink
+        for name, index, kept in (("script", 0, (0,)), ("launcher", 1, (0, 1))):
+            with self.subTest(failing=name):
+                for child in list(self.root.iterdir()):
+                    shutil.rmtree(child)
+                self.registered_profile()
+                old = self.legacy_pair()
+                failing = old[index]
+
+                def unlink(path, *args, failing=failing, **options):
+                    if path == failing:
+                        raise PermissionError(path)
+                    return real_unlink(path, *args, **options)
+
+                with patch.object(Path, "unlink", autospec=True, side_effect=unlink):
+                    self.assertEqual(self.uninstall(), (0, ""))
+                # An old launcher that stays keeps its script.
+                self.assertEqual([path.exists() for path in old], [i in kept for i in (0, 1)])
+                self.assertFalse(exe_handler.desktop_path().exists())
+
+    def test_uninstall_removes_an_old_launcher_whose_script_is_gone_and_keeps_other_files(self):
+        foreign = b"[Desktop Entry]\nName=Mine\nExec=swayshell-run-exe.sh %f\n"
+        unrelated = exe_handler.DESKTOP_MARKER + b"Type=Application\nExec=/usr/bin/true\n"
+        for name, entry, kept in (("ours", None, False), ("foreign", foreign, True), ("unrelated", unrelated, True)):
+            with self.subTest(launcher=name):
+                old, launcher = self.legacy_pair(script=False, entry=entry)
+                self.assertEqual(self.uninstall(), (0, ""))
+                self.assertEqual(os.path.lexists(launcher), kept)
+                self.assertFalse(os.path.lexists(old))
+                launcher.unlink(missing_ok=True)
+        # A script that is not ours keeps even our launcher: it would be left without its script.
+        old, launcher = self.legacy_pair()
+        old.write_bytes(b"#!/bin/sh\nexit 0\n")
+        self.assertEqual(self.uninstall(), (0, ""))
+        self.assertTrue(old.exists() and launcher.exists())
+
+    def test_check_tells_whether_uninstall_would_remove_something_and_changes_nothing(self):
+        def reset():
+            for child in self.root.iterdir():
+                shutil.rmtree(child) if child.is_dir() else child.unlink()
+
+        def lists():
+            config = self.root / "config/mimeapps.list"
+            config.parent.mkdir(parents=True, exist_ok=True)
+            config.write_text(f"[Default Applications]\n{exe_handler.MIME_TYPES[0]}={exe_handler.DESKTOP_ID};\n")
+
+        def foreign():
+            launcher = exe_handler.desktop_path()
+            launcher.parent.mkdir(parents=True)
+            launcher.write_text("[Desktop Entry]\nName=Mine\n")
+            thumbnailer = exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION
+            thumbnailer.parent.mkdir(parents=True)
+            thumbnailer.write_text("[Thumbnailer Entry]\nExec=/usr/bin/mine %i %o\n")
+            (self.root / "config").mkdir()
+            (self.root / "config/mimeapps.list").write_text("[Default Applications]\ntext/plain=editor.desktop;\n")
+
+        scenarios = (
+            ("nothing", lambda: None, exe_handler.NOTHING_TO_REMOVE),
+            ("foreign files", foreign, exe_handler.NOTHING_TO_REMOVE),
+            ("launcher", lambda: exe_handler.write_file(
+                exe_handler.desktop_path(), exe_handler.desktop_entry(), 0o644, replace=False), 0),
+            ("thumbnailer", lambda: exe_thumbnail.setup(True), 0),
+            ("entry in the lists", lists, 0),
+            ("old script", lambda: self.legacy_pair(desktop=False), 0),
+            ("old launcher without script", lambda: self.legacy_pair(script=False), 0),
+        )
+        for name, build, expected in scenarios:
+            with self.subTest(case=name):
+                reset()
+                build()
+                before = sorted((str(path), path.read_bytes()) for path in self.root.rglob("*") if path.is_file())
+                with patch.object(exe_handler, "xdg") as xdg, redirect_stderr(io.StringIO()) as errors:
+                    self.assertEqual(exe_handler.main(["uninstall", "--check"]), expected)
+                xdg.assert_not_called()
+                self.assertEqual(errors.getvalue(), "")
+                self.notify.assert_not_called()
+                self.assertEqual(sorted((str(path), path.read_bytes())
+                                        for path in self.root.rglob("*") if path.is_file()), before)
 
     def test_game_shortcut_exposes_embedded_icon_and_window_class_to_existing_catalog(self):
         target = self.root / 'game $test % "quoted".exe'

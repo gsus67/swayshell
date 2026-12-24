@@ -162,11 +162,12 @@ paths = [config, config / "swayshell", config / "swayshell/modules",
          state / "swayshell", cache / "swayshell", home / ".sway/config"]
 paths += [home / name for name in (".bash_profile", ".bash_login", ".profile", ".zprofile")]
 paths.append(config / "xdg-desktop-portal/sway-portals.conf")
-# The Windows-program handler (exe_handler.py install) writes the desktop launcher and the thumbnailer
-# under the data home, and the default-application lists and the opt-out marker under the configuration
-# home. It also deletes the legacy swayshell-run-exe.sh script, under the data home and under
-# ~/.local/share, and the legacy desktop file under ~/.local/share only when that is not the data
-# home (under the data home that file is the launcher it writes). All of them are checked.
+# The Windows-program handler (exe_handler.py install, undone by uninstall) writes the desktop
+# launcher and the thumbnailer under the data home, and the default-application lists and the
+# opt-out marker under the configuration home. It also deletes the legacy swayshell-run-exe.sh
+# script, under the data home and under ~/.local/share, and the legacy desktop file under
+# ~/.local/share only when that is not the data home (under the data home that file is the
+# launcher it writes). All of them are checked.
 legacy = home / ".local/share"
 paths += [data, data / "applications", data / "applications/swayshell-run-exe.desktop",
           data / "thumbnailers", data / "thumbnailers/swayshell-exe.thumbnailer",
@@ -1229,6 +1230,19 @@ if $uninstall; then
                 message install.dry_uninstall_foot "path=$config_home/foot"
             fi
         fi
+        # Status 0: something of ours would be removed. 3: nothing of ours is registered. Any other
+        # status is a failure to check, which the real run would meet too: it must not claim a removal.
+        # With the app of another copy the launcher and the lists name that copy: they stay with it.
+        exe_status=3
+        if ! $blocks_kept; then
+            exe_status=0
+            "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" uninstall --check || exe_status=$?
+        fi
+        if (( exe_status == 0 )); then
+            message install.dry_uninstall_exe
+        elif (( exe_status != 3 )); then
+            message install.dry_uninstall_exe_unchecked
+        fi
         exit 0
     fi
     # Both units depend on the app link removed below: when it is ours, edited or linked ones are
@@ -1250,6 +1264,7 @@ if $uninstall; then
             message install.unit_kept "unit=$unit_path" "app=$app" >&2
         fi
     fi
+    foot_failed=false
     if $blocks_kept; then
         message install.blocks_kept "app=$app" >&2
     else
@@ -1268,8 +1283,9 @@ if $uninstall; then
         if owns_link "$app" "$root"; then rm -- "$app"; fi
         foot_removed=false
         # The foot.ini is dealt with before the generated theme goes: when it cannot be
-        # edited the uninstall fails here and the theme stays, so the include= line that
-        # remains in the foot.ini never points to a theme that is gone.
+        # edited the uninstall fails at the end, after the Windows-program step, and the theme
+        # stays, so the include= line that remains in the foot.ini never points to a theme that
+        # is gone.
         theme_ours=false
         if owns_foot_theme; then
             theme_ours=true
@@ -1286,10 +1302,13 @@ if $uninstall; then
                 # The user's own foot.ini keeps everything but the include of the theme.
                 message install.foot_kept "path=$config_home/foot"
             elif (( foot_status > 1 )); then
-                fail install.foot_edit_failed "path=$config_home/foot"
+                # Not final yet: the Windows-program step below still has to run.
+                message install.foot_edit_failed "path=$config_home/foot" >&2
+                foot_failed=true
             fi
         fi
-        if $theme_ours; then
+        # With the foot.ini edit failed the theme stays (the exit comes after the exe step).
+        if $theme_ours && ! $foot_failed; then
             rm -- "$foot_theme"
             foot_removed=true
         fi
@@ -1301,6 +1320,12 @@ if $uninstall; then
             message install.foot_removed "path=$config_home/foot"
         fi
     fi
+    # The launcher is recognised by its mark and its Exec names the copy that installed it, so
+    # with the app of another copy it and its entries in the lists stay with that copy.
+    if ! $blocks_kept && ! "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" uninstall; then
+        message install.exe_handler_remove_failed >&2
+    fi
+    if $foot_failed; then exit 1; fi
     message install.uninstalled
     exit 0
 fi

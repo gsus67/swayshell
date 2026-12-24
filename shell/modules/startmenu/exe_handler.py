@@ -5,13 +5,14 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from default_apps import XDG_MIME, config_file, existing_config, xdg, xdg_environment
+from default_apps import XDG_MIME, config_candidates, config_file, existing_config, xdg, xdg_environment
 from exe_thumbnail import run_extractor, user_path
 from swayshell.config import configured_language  # default_apps adds lib/ to the path.
 from swayshell.i18n import t, using_language
@@ -31,34 +32,55 @@ SCRIPT_MARKER = b"#!/usr/bin/bash\n# swayshell run-exe launcher\n"
 DESKTOP_MARKER = b"[Desktop Entry]\nX-Swayshell-RunExe=true\n"
 DEFAULT_SECTION = b"[Default Applications]"
 MIME_KEYS = tuple(mime.encode() for mime in MIME_TYPES)
+# Exit status of "uninstall --check" when there is nothing of ours to remove.
+NOTHING_TO_REMOVE = 3
 
 
 def desktop_path():
     return user_path("XDG_DATA_HOME", ".local/share") / "applications" / DESKTOP_ID
 
 
-def remove_legacy_files(env):
-    """Remove the run-exe.sh copies left by earlier versions, without ever failing.
+def legacy_copies(env):
+    """Yield (desktop, script) for the old run-exe.sh copies that are unequivocally ours; either may be None.
 
-    Call it only when the change has finished and can no longer be reverted.
     Up to v0.1.26 the copy and the desktop file that ran it were always under
     ~/.local/share; later versions copied it under XDG_DATA_HOME without using it.
+    A foreign script keeps its launcher. A foreign launcher under ~/.local/share, when that is
+    not the data home, keeps the script only if it names swayshell-run-exe.sh; otherwise the
+    script is yielded (and deleted) alone. If that launcher is a link, not a regular file or
+    cannot be read, the script is kept too, even when the launcher does not name it.
     """
     data = user_path("XDG_DATA_HOME", ".local/share")
     for share in dict.fromkeys((data, Path.home() / ".local/share")):
         script = share / "swayshell/swayshell-run-exe.sh"
         desktop = share / "applications" / DESKTOP_ID
         try:
-            if not managed_file(script, SCRIPT_MARKER):
-                continue
-            # With another data home the old desktop file is left over too; never leave it without its script.
-            if share != data and os.fsencode(script.name) in existing_config(desktop) \
-                    and managed_file(desktop, DESKTOP_MARKER):
+            ours = managed_file(script, SCRIPT_MARKER)
+            # With another data home the old desktop file is left over too, even if its script is gone.
+            old = share != data and os.fsencode(script.name) in existing_config(desktop) \
+                and managed_file(desktop, DESKTOP_MARKER)
+        except OSError:
+            continue  # Keep foreign files, links and files that cannot be read.
+        if ours or old:
+            yield (desktop if old else None), (script if ours else None)
+
+
+def remove_legacy_files(env):
+    """Remove the run-exe.sh copies left by earlier versions, without ever failing.
+
+    A file that cannot be deleted stays, with no notice. If the old launcher stays, so does its script.
+
+    Call it only when the change has finished and can no longer be reverted.
+    """
+    for desktop, script in legacy_copies(env):
+        try:
+            if desktop is not None:
                 desktop.unlink()
                 xdg(commands(desktop)[1], env)  # Not required: a failed refresh does not undo the change.
-            script.unlink(missing_ok=True)
+            if script is not None:
+                script.unlink(missing_ok=True)  # Never leave the launcher without its script.
         except OSError:
-            pass  # Keep foreign files, links and files that cannot be deleted; none of them blocks the change.
+            pass  # Files that cannot be deleted do not block the change.
 
 
 def exec_argument(script):
@@ -90,9 +112,15 @@ def desktop_entry():
 
 
 def managed_file(path, marker):
-    if not os.path.lexists(path):
+    """True if the file is ours, False if there is none; FileExistsError for anything else.
+
+    A link, a directory or any other file that is not a regular one is not ours either.
+    """
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
         return False
-    if existing_config(path, limit=len(marker)) != marker:
+    if not stat.S_ISREG(mode) or existing_config(path, limit=len(marker)) != marker:
         raise FileExistsError(path)
     return True
 
@@ -154,6 +182,14 @@ def update_defaults(previous, staged=None, *, mime_keys=MIME_KEYS):
         lines.append(b"\n" + DEFAULT_SECTION + b"\n")
     append_pending()
     return b"".join(lines)
+
+
+def association_lists(directory, env):
+    """The lists that exist and may hold our id: those of the desktop and mimeapps.list.
+
+    A link counts as existing: reading it fails like it always did, and it is never followed.
+    """
+    return [path for path in config_candidates(directory, env, "mimeapps.list") if os.path.lexists(path)]
 
 
 def write_file(path, content, mode, *, replace):
@@ -241,6 +277,117 @@ def configure(enable, env, *, expected=None, preserve_other=False):
         os.close(fd)
 
 
+def unregister(env):
+    """Remove our launcher and only our id from the default-application lists.
+
+    Other applications keep their entries and order; the opt-out marker is the user's own
+    choice and stays. Our id goes from every list that exists (those of the desktop and
+    mimeapps.list), not only from the one install() wrote to. The old run-exe.sh copies
+    (see remove_legacy_files) go too when there was no launcher, after a clean
+    unregistering, and when update-desktop-database fails after the launcher was
+    deleted. They stay when the launcher is not ours, when the
+    configuration folder is a link, is not a folder or cannot be opened, when editing the
+    lists fails and when deleting the launcher fails. The entries go first: if the launcher
+    cannot be deleted, only the entries are gone.
+    """
+    directory = Path(env["XDG_CONFIG_HOME"])
+    try:
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        fd = None  # No configuration at all: there are no lists to edit.
+    try:
+        if fd is not None:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        desktop = desktop_path()
+        try:
+            has_desktop = managed_file(desktop, DESKTOP_MARKER)
+        except FileExistsError:
+            warn("startmenu.exe_launcher_kept", path=desktop)
+            return  # Not ours: the user replaced it.
+        failure = None
+        for associations in (association_lists(directory, env) if fd is not None else ()):
+            try:
+                previous = existing_config(associations)
+                updated = update_defaults(previous)
+                if updated != previous:
+                    write_file(associations, updated, 0o600, replace=True)
+            except OSError as error:
+                failure = failure or error  # The other lists are still cleaned.
+        if failure:
+            raise failure
+        if has_desktop:
+            desktop.unlink()
+            try:
+                xdg(commands(desktop)[1], env, required=True)
+            except (OSError, subprocess.SubprocessError):
+                remove_legacy_files(env)  # Already unregistered: the menu cannot offer a retry.
+                raise
+    finally:
+        if fd is not None:
+            os.close(fd)
+    # Not reached when the launcher is not ours or an error above was raised.
+    remove_legacy_files(env)
+
+
+def uninstall():
+    """Undo install(); a launcher or thumbnailer that is not ours stays, with a notice.
+
+    Both steps run even if one fails.
+    """
+    from exe_thumbnail import REGISTRATION, Conflict, registration_directory, setup
+
+    failed = False
+    try:
+        unregister(xdg_environment())
+    except (OSError, subprocess.SubprocessError):
+        failed = True
+    try:
+        setup(False)
+    except FileNotFoundError:
+        pass  # Nothing registered.
+    except Conflict:
+        # Changed, of another copy or path, or not a regular file: only its owner can tell.
+        warn("startmenu.exe_thumbnailer_kept", path=registration_directory() / REGISTRATION)
+    except ValueError:
+        # The data folder or the path of this copy cannot be used: nothing was checked or removed.
+        warn("startmenu.exe_thumbnailer_unusable")
+        failed = True
+    except (OSError, subprocess.SubprocessError):
+        failed = True
+    return int(failed)
+
+
+def removable(env):
+    """Whether uninstall() would remove something; it only reads."""
+    from exe_thumbnail import removable as thumbnailer_removable
+
+    # Like uninstall(): what is not ours is kept (nothing to remove), and an error that would
+    # make uninstall() fail is raised too, so that the caller never reports "nothing to do".
+    directory = Path(env["XDG_CONFIG_HOME"])
+    try:
+        # Opened like unregister() does: a link, a path that is not a folder or a folder
+        # that cannot be opened fails there too.
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        fd = None  # No configuration at all: there are no lists to edit.
+    try:
+        if thumbnailer_removable():
+            return True
+        try:
+            if managed_file(desktop_path(), DESKTOP_MARKER):
+                return True
+            for associations in (association_lists(directory, env) if fd is not None else ()):
+                previous = existing_config(associations)
+                if update_defaults(previous) != previous:
+                    return True
+            return any(legacy_copies(env))
+        except FileExistsError:
+            return False  # A launcher that is not ours: unregister() stops there.
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
 def install():
     """Seed unclaimed types only; explicit registration may replace defaults."""
     from exe_thumbnail import setup
@@ -296,10 +443,18 @@ def game_entry(path):
     run_extractor(RUN_EXE.with_name("exe_thumbnail.py"), ["cache", str(path)], 10)
 
 
-def notify_failure():
+def translated(key, **fields):
     locale = os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or ""
     with using_language(configured_language(fallback="es" if locale.startswith("es") else "en")):
-        body = t("startmenu.exe_open_failed")
+        return t(key, **fields)
+
+
+def warn(key, **fields):
+    print(translated(key, **fields), file=sys.stderr)
+
+
+def notify_failure():
+    body = translated("startmenu.exe_open_failed")
     xdg(["/usr/bin/notify-send", "--", "swayshell · Proton", body], os.environ)
 
 
@@ -310,6 +465,10 @@ def main(args):
         if args == ["install"]:
             install()
             return 0
+        if args == ["uninstall"]:
+            return uninstall()
+        if args == ["uninstall", "--check"]:
+            return 0 if removable(xdg_environment()) else NOTHING_TO_REMOVE
         if len(args) != 2 or args[0] not in {"open", "launch"}:
             raise ValueError("Invalid arguments")
         path = executable(args[1])
@@ -339,7 +498,7 @@ def main(args):
             ["/usr/bin/bash", str(RUN_EXE), str(path)], check=False,
         ).returncode
     except (OSError, ValueError, subprocess.SubprocessError):
-        if args != ["install"]:
+        if args not in (["install"], ["uninstall"], ["uninstall", "--check"]):
             notify_failure()
         return 1
 
