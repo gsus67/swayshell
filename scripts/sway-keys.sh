@@ -127,5 +127,16 @@ print(configured_language())
         en) title='Screenshot saved' ;;
         *) title='Captura guardada' ;;
     esac
-    notify-send -- "$title" "$file" || :
+    # notify-send interprets backslash escapes (\n, \\) in the body; double each
+    # backslash so a path that contains one is shown as written.
+    bs=\\
+    body=
+    rest=$file
+    while :; do
+        case $rest in
+            *"$bs"*) body=$body${rest%%"$bs"*}$bs$bs; rest=${rest#*"$bs"} ;;
+            *) body=$body$rest; break ;;
+        esac
+    done
+    notify-send -- "$title" "$body" || :
 fi
