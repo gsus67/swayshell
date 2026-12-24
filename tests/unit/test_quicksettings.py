@@ -382,8 +382,9 @@ ShellRoot {
         readonly property var sink: root.hardware ? device : dummy
         readonly property var source: root.hardware ? mic : dummyInput
         property real streamMaxVolume: 1.5
-        property bool sinkReady: true
-        property bool sourceReady: true
+        // As the real service: the dummy device PipeWire puts in when there is none is no audio.
+        readonly property bool sinkReady: sink.name !== "auto_null"
+        readonly property bool sourceReady: source.name !== "auto_null"
         property int percentage: 42
         property int inputPercentage: 55
         property string icon: ""
@@ -920,10 +921,15 @@ ShellRoot {
     property bool hasNightlight: !minimal
     property bool hasSound: !minimal
     property bool hasBattery: !minimal
+    // The loose Bluetooth module is available with an adapter (a minimal system has one too), the audio one
+    // whenever its service is loaded: with or without an output, so a minimal system shows its icon too.
+    property bool hasBluetooth: true
+    property bool hasAudio: true
     property var calls: []
     property int phase: 0
     property int refreshed: 0
     property int listStep: 0
+    property bool genericStep: false
     property string placed: ""
     property int placedTicks: 0
     property var listBackup: []
@@ -1005,7 +1011,7 @@ ShellRoot {
     }
     QtObject {
         id: bluetooth
-        property bool available: true
+        property bool available: root.hasBluetooth
         property bool powered: false
         property bool busy: false
         property string message: ""
@@ -1093,9 +1099,12 @@ ShellRoot {
         property real streamMaxVolume: 1.5
         readonly property bool sinkReady: root.hasSound
         readonly property bool sourceReady: root.hasSound
+        // The real service is available whenever it is loaded, with or without an output.
+        readonly property bool available: root.hasAudio
         property int percentage: 42
         property int inputPercentage: 55
-        property string icon: "V"
+        // The glyph of a missing output, as the real service gives it.
+        readonly property string icon: root.hasSound ? "V" : "X"
         property string inputIcon: "M"
         function setVolume(node, value) { root.record("volume:" + node.name); }
         function toggleMute(node) { node.audio.muted = !node.audio.muted; root.record("mute:" + node.name); }
@@ -1149,7 +1158,7 @@ ShellRoot {
         strip.forceLayout();
         require(percent.visible && percent.text === "72%", "porcentaje en el botón: " + percent.text);
         require(bar.item.implicitWidth > narrow, "el botón no deja sitio al porcentaje");
-        const last = statusIcons()[2];
+        const last = find(bar.item, "statusBattery");
         require(percent.x > last.x && percent.y === last.y, "porcentaje fuera de la fila");
         bar.item.vertical = true;
         require(!percent.visible, "porcentaje en una barra vertical");
@@ -1685,8 +1694,15 @@ ShellRoot {
         panelScroll().contentY = 0;
     }
     function statusIcons() {
-        return ["statusNetwork", "statusVolume", "statusBattery"].map(name => find(bar.item, name))
+        return ["statusNetwork", "statusBluetooth", "statusVolume", "statusBattery"].map(name => find(bar.item, name))
             .filter(icon => icon && icon.visible);
+    }
+    // Each icon once and in the order of the bar's modules; the button stands in for exactly those.
+    function requireIcons(names, modules, label) {
+        const shown = statusIcons().map(icon => icon.objectName);
+        require(JSON.stringify(shown) === JSON.stringify(names), "iconos " + label + ": " + shown);
+        require(JSON.stringify(bar.item.replaces) === JSON.stringify(modules),
+            "módulos sustituidos " + label + ": " + bar.item.replaces);
     }
     function requireStrip(count, vertical) {
         const widget = bar.item;
@@ -1891,28 +1907,36 @@ ShellRoot {
             require(bluetooth.refreshes >= 1, "el panel no pide los dispositivos al abrir");
             require(JSON.stringify(shownTiles()) === '["bluetooth"]', "mosaicos: " + shownTiles());
             require(tile("bluetooth").x === 0 && tile("bluetooth").y === 0, "hueco de un mosaico ausente");
-            require(!bar.item.showsStatus && statusIcons().length === 0, "tira sin estados");
-            require(Qt.colorEqual(bar.item.contentColor, Theme.barForeground), "falta el icono genérico");
-            require(bar.item.implicitWidth === reference.implicitWidth, "ancho del icono genérico");
-            require(bar.item.tooltip === I18n.t("module.quicksettings.name"), "descripción genérica");
+            // No hardware at all, no output either: the loose Bluetooth and audio modules are still on the
+            // bar (the audio one with the glyph of a missing output), so their icons are on the button.
+            requireStrip(2, false);
+            requireIcons(["statusBluetooth", "statusVolume"], ["bluetooth", "audio"], "sin hardware");
+            require(statusIcons()[0].text === Icons.glyph("bluetooth"), "glifo de Bluetooth");
+            require(statusIcons()[1].text === "X", "glifo sin salida: " + statusIcons()[1].text);
+            require(find(bar.item, "volumeGestures").enabled, "gestos sin salida");
+            require(bar.item.tooltip.includes(I18n.t("module.bluetooth.name"))
+                && bar.item.tooltip.includes(I18n.t("audio.no_device")), "descripción: " + bar.item.tooltip);
+            require(!bar.item.tooltip.includes("42%") && !bar.item.tooltip.includes("0%"),
+                "volumen inventado sin salida: " + bar.item.tooltip);
             hasNetwork = true;
             phase++;
         } else if (phase === 3) {
             require(!tile("wifi").visible, "mosaico Wi-Fi sin adaptador");
-            requireStrip(1, false);
-            require(statusIcons()[0].objectName === "statusNetwork" && statusIcons()[0].text === "N",
-                "icono de red por cable");
+            requireStrip(3, false);
+            requireIcons(["statusNetwork", "statusBluetooth", "statusVolume"],
+                ["network", "bluetooth", "audio"], "con red por cable");
+            require(statusIcons()[0].text === "N", "icono de red por cable");
             // Switch live to the other tiled theme.
             Theme.themeName = crystal ? "eleven" : "crystalshell";
             phase++;
         } else if (phase === 4) {
-            requireStrip(1, false);
+            requireStrip(3, false);
             const grid = find(panel.item, "elevenTiles");
             require(grid.visible && grid.columns === (Theme.crystal ? 2 : 3), "columnas: " + grid.columns);
             bar.item.vertical = true;
             phase++;
         } else if (phase === 5) {
-            requireStrip(1, true);
+            requireStrip(3, true);
             bar.item.vertical = false;
             Theme.themeName = "retro-terminal";
             phase++;
@@ -1993,8 +2017,8 @@ ShellRoot {
             require(!bt.active && bt.status === I18n.t("common.off"), "estado Bluetooth");
             require(sound.active && sound.status === "42%", "estado del sonido");
             require(mic.active && mic.status === I18n.t("common.on"), "estado del micrófono");
-            require(JSON.stringify(bar.item.replaces) === '["network","audio","battery"]',
-                "módulos sustituidos: " + bar.item.replaces);
+            requireIcons(["statusNetwork", "statusBluetooth", "statusVolume", "statusBattery"],
+                ["network", "bluetooth", "audio", "battery"], "completos");
             checkVolumeGestures();
             // The power profiles are only in the battery panel: the row opens it.
             const batteryLink = find(panel.item, "battery");
@@ -2009,10 +2033,12 @@ ShellRoot {
             sound.clicked();
             mic.clicked();
 
-            requireStrip(3, false);
-            for (const part of ["Casa", "42%", I18n.t("quicksettings.battery", {value: "72%"})])
+            requireStrip(4, false);
+            require(statusIcons()[1].text === Icons.glyph("bluetooth"), "glifo de Bluetooth");
+            for (const part of ["Casa", I18n.t("module.bluetooth.name"), "42%",
+                                I18n.t("quicksettings.battery", {value: "72%"})])
                 require(bar.item.tooltip.includes(part), "descripción: " + bar.item.tooltip);
-            require(Qt.colorEqual(statusIcons()[2].color, Theme.barForeground), "batería normal");
+            require(Qt.colorEqual(statusIcons()[3].color, Theme.barForeground), "batería normal");
             checkBatteryPercent();
             checkKeyboard();
             checkScroll();
@@ -2024,7 +2050,7 @@ ShellRoot {
             if (listStep === 0) {
                 checkListHeights();
                 checkListFocusScroll("en un tema con mosaicos");
-                require(Qt.colorEqual(statusIcons()[2].color, Theme.critical), "batería crítica");
+                require(Qt.colorEqual(statusIcons()[3].color, Theme.critical), "batería crítica");
             }
             // The lists are assigned again a few times: each step needs the rows placed in between.
             if (!stepListRefocus())
@@ -2032,19 +2058,30 @@ ShellRoot {
             bar.item.vertical = true;
             phase++;
         } else if (phase === 4) {
-            requireStrip(3, true);
+            requireStrip(4, true);
             hasBattery = false;
             phase++;
         } else if (phase === 5) {
-            requireStrip(2, true);
+            requireStrip(3, true);
+            requireIcons(["statusNetwork", "statusBluetooth", "statusVolume"],
+                ["network", "bluetooth", "audio"], "sin batería");
             bar.item.vertical = false;
             phase++;
         } else if (phase === 6) {
-            requireStrip(2, false);
+            requireStrip(3, false);
             hasSound = false;
             phase++;
         } else if (phase === 7) {
-            requireStrip(1, false);
+            // Without an output the loose audio module is still on the bar, with the glyph of a missing
+            // output and its gestures: so is the volume icon here.
+            requireStrip(3, false);
+            requireIcons(["statusNetwork", "statusBluetooth", "statusVolume"],
+                ["network", "bluetooth", "audio"], "sin salida de audio");
+            require(statusIcons()[2].text === "X", "glifo sin salida: " + statusIcons()[2].text);
+            require(find(bar.item, "volumeGestures").enabled, "gestos sin salida");
+            require(bar.item.tooltip.includes(I18n.t("audio.no_device")), "descripción sin salida: " + bar.item.tooltip);
+            require(!bar.item.tooltip.includes("42%") && !bar.item.tooltip.includes("0%"),
+                "volumen inventado sin salida: " + bar.item.tooltip);
             require(!tile("sound").visible && !tile("microphone").visible, "mosaicos de audio sin audio");
             // The remaining tiles close the gap left by the audio ones.
             require(JSON.stringify(shownTiles()) === '["wifi","bluetooth","nightlight"]', "mosaicos sin audio");
@@ -2052,10 +2089,30 @@ ShellRoot {
                 : tile("nightlight").y === tile("wifi").y && tile("nightlight").x > tile("bluetooth").x,
                 "hueco sin audio");
             bar.item.vertical = true;
+            hasBluetooth = false;
             phase++;
         } else if (phase === 8) {
-            requireStrip(1, true);
-            bar.item.vertical = false;
+            // No adapter: the loose module hides, so does its icon, and the button stops standing in for it.
+            if (!genericStep) {
+                requireStrip(2, true);
+                requireIcons(["statusNetwork", "statusVolume"], ["network", "audio"], "sin adaptador");
+                // Neither a connection nor the audio module (its service is not loaded): the controls
+                // remain (brightness), the button has no status and shows the generic icon again.
+                hasNetwork = false;
+                hasAudio = false;
+                bar.item.vertical = false;
+                genericStep = true;
+                return false;
+            }
+            require(!bar.item.showsStatus && statusIcons().length === 0, "tira sin estados");
+            require(bar.item.replaces.length === 0, "módulos sustituidos sin estados");
+            require(!find(bar.item, "volumeGestures").enabled, "gestos de volumen sin el módulo de audio");
+            require(Qt.colorEqual(bar.item.contentColor, Theme.barForeground), "falta el icono genérico");
+            require(bar.item.implicitWidth === reference.implicitWidth, "ancho del icono genérico");
+            require(bar.item.tooltip === I18n.t("module.quicksettings.name"), "descripción genérica");
+            hasNetwork = true;
+            hasAudio = true;
+            hasBluetooth = true;
             Theme.themeName = "retro-terminal";
             phase++;
         } else if (phase === 9) {

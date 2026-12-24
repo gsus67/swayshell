@@ -9,6 +9,22 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El botón único de Eleven y CrystalShell ya no pierde el Bluetooth ni el volumen (#398).** Con
+  esos temas la disposición apaga los módulos sueltos `bluetooth` y `audio`, pero el botón de
+  Ajustes rápidos solo dibujaba red, volumen y batería: el Bluetooth desaparecía de la barra y el
+  volumen, también cuando no había dispositivo de salida. Ahora el botón dibuja red, Bluetooth,
+  volumen y batería, en ese orden y cada icono una vez, con la condición de su módulo suelto:
+  Bluetooth con el servicio disponible, y volumen con el servicio de audio disponible y su icono
+  (el de salida ausente si no hay salida). El Bluetooth entra en el recuento de iconos, en los
+  módulos que el botón sustituye (`replaces`, que fija el ancho y el desbordamiento de la barra) y
+  en la descripción. El volumen sin salida lo dice («Sin dispositivo») en vez de un 0 %. No añade
+  sondeos: usa los servicios que los controles ya cargaban. El servicio de audio trata como sin
+  salida (y sin micrófono) el dispositivo ficticio `auto_null` que PipeWire pone cuando no hay
+  otro, en el origen: el icono, la descripción y el porcentaje del módulo suelto, del botón único
+  y del panel de audio muestran el icono de salida ausente (la X) en vez de un altavoz normal. Ese
+  dispositivo ficticio tampoco se ofrece como salida ni como entrada elegible en ningún panel, y
+  ni el clic central ni la rueda del módulo suelto y del botón único actúan sobre él.
+
 - **Contraste del editor de la barra y de los botones de la barra (#150).** Un módulo del editor
   de la disposición de la barra bajo el ratón o con el foco se pinta con el acento sólido y su
   tinta propia (antes `muted` o `text` sobre el acento translúcido, de 1:1 a 3:1). Un botón de
