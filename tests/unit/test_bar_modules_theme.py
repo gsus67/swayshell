@@ -116,7 +116,9 @@ class BarModulesThemeTests(unittest.TestCase):
     @unittest.skipUnless(QS, "quickshell requerido para probar la marca de estado")
     def test_bar_button_state_ink_and_mark_under_the_focus_in_the_real_qml(self):
         # Loads IconButton and the modules that tell the state through stateKind (temperature, battery, vpn,
-        # plus the fixed accent of the start menu and the system menu, which is no state) and gives each the
+        # plus the fixed accent of the start menu and the system menu, which is no state, and the BarModule that
+        # sets visualState: warning over a contentColor of its own, the tray and network modules, and active,
+        # which fills with the accent in catppuccin and changes nothing in swayshell) and gives each the
         # focus, which puts it on barHover like the pointer does (onBarHover reads `hovered || activeFocus`; an
         # offscreen window has no pointer to move, so the pointer is tested through the focus). Where the ink
         # does not read there the caption takes the foreground and a mark of its own form shows, inside the
@@ -150,7 +152,9 @@ class BarModulesThemeTests(unittest.TestCase):
                            "critical kind on the warning ink": "double", "accent kind on the muted ink": "dot",
                            "temperature warning": "single", "temperature critical": "double",
                            "battery critical": "double", "vpn connecting": "single", "vpn active": "dot",
-                           "start menu": "", "system menu": ""}
+                           "start menu": "", "system menu": "",
+                           "module warning on another ink": "double", "tray attention": "double",
+                           "network error": "double", "module active": ""}
         themes = {"eleven", "cielo", "crystalshell", "retro-terminal"}
         # Every case is sampled once in every theme, mode, look, background and bar height of the probe.
         self.assertEqual(len({(s["name"], s["theme"], s["variant"]) for s in samples}), len(samples))
@@ -169,7 +173,13 @@ class BarModulesThemeTests(unittest.TestCase):
                 # Without the pointer or the focus nothing is drawn and the caption keeps its ink.
                 self.assertFalse(sample["idle"]["hovered"])
                 self.assertFalse(sample["idle"]["marked"])
-                self.assertEqual(sample["idle"]["caption"], sample["ink"])
+                # An accent fill (visualState active outside swayshell) paints its own ink and drops the state.
+                self.assertEqual(sample["filled"], name == "module active" and sample["variant"].startswith("catppuccin"))
+                self.assertEqual(sample["idle"]["bold"], sample["filled"])
+                self.assertEqual(sample["idle"]["caption"], sample["accentText"] if sample["filled"] else sample["ink"])
+                # visualState warning takes the warning ink whatever contentColor the module sets.
+                if name in ("module warning on another ink", "tray attention", "network error"):
+                    self.assertEqual(sample["ink"], sample["warningInk"])
                 focused = sample["focused"]
                 self.assertEqual(focused["marked"], sample["shape"] != "" and not sample["fits"])
                 self.assertEqual(focused["markVisible"], focused["marked"])
@@ -191,7 +201,10 @@ class BarModulesThemeTests(unittest.TestCase):
                     self.assertLessEqual(focused["markTop"] + focused["markHeight"], focused["height"])
                     self.assertLessEqual(focused["markHeight"], 3)
                 else:
-                    self.assertEqual(focused["caption"], sample["ink"] if sample["fits"] else sample["foreground"])
+                    if sample["filled"]:
+                        self.assertEqual(focused["caption"], sample["accentText"])
+                    else:
+                        self.assertEqual(focused["caption"], sample["ink"] if sample["fits"] else sample["foreground"])
                     self.assertEqual(focused["lines"], 0)
         # The cases the review measured: in these themes warning and critical do not read, yet differ in form.
         for name in ("warning", "critical", "temperature warning", "temperature critical"):
@@ -199,7 +212,12 @@ class BarModulesThemeTests(unittest.TestCase):
         # The fixed accent of the menus and the muted and plain inks are no state: they never have a mark.
         for name in ("muted", "foreground", "fixed accent", "start menu", "system menu"):
             self.assertEqual(marked.get(name, set()), set(), name)
-        # The kind, not the color, decides the form: the same ink gives two shapes and two inks give one.
+        # The modules that use visualState warning are marked too, in the themes where the warning ink does not read.
+        for name in ("module warning on another ink", "tray attention", "network error"):
+            self.assertTrue({"eleven light", "eleven dark"} <= marked.get(name, set()), name)
+        # The kind, not the color, decides the form: one ink with two kinds gives two shapes, two inks with
+        # one kind give one. The drawn mark is compared too, wherever both samples are marked.
+        drawn = 0
         by_case = {(s["name"], s["theme"], s["variant"]): s for s in samples}
         for theme, variant in sorted({(s["theme"], s["variant"]) for s in samples}):
             with self.subTest(theme=theme, variant=variant):
@@ -209,16 +227,26 @@ class BarModulesThemeTests(unittest.TestCase):
                 muted = by_case[("muted", theme, variant)]
                 critical_on_warning = by_case[("critical kind on the warning ink", theme, variant)]
                 accent_on_muted = by_case[("accent kind on the muted ink", theme, variant)]
-                # The same ink gives two forms: the kind decides, not the color.
+                # One ink, two kinds: two shapes.
                 self.assertEqual(critical_on_warning["ink"], warning["ink"])
                 self.assertNotEqual(critical_on_warning["shape"], warning["shape"])
                 self.assertEqual(accent_on_muted["ink"], muted["ink"])
                 self.assertNotEqual(accent_on_muted["shape"], muted["shape"])
-                # Two inks give one form.
+                # Two inks, one kind: one shape.
                 self.assertNotEqual(critical_on_warning["ink"], critical["ink"])
                 self.assertEqual(critical_on_warning["shape"], critical["shape"])
                 self.assertNotEqual(accent_on_muted["ink"], accent["ink"])
                 self.assertEqual(accent_on_muted["shape"], accent["shape"])
+                for one, other, same in ((critical_on_warning, warning, False), (accent_on_muted, muted, False),
+                                         (critical_on_warning, critical, True), (accent_on_muted, accent, True)):
+                    if one["focused"]["marked"] and other["focused"]["marked"]:
+                        drawn += 1
+                        forms = [(s["focused"]["lines"], s["focused"]["dot"]) for s in (one, other)]
+                        if same:
+                            self.assertEqual(forms[0], forms[1])
+                        else:
+                            self.assertNotEqual(forms[0], forms[1])
+        self.assertGreater(drawn, 0)
 
 
 MARK_PROBE = """
@@ -246,7 +274,9 @@ ShellRoot {
         {name: "temperature warning", loader: tempWarning}, {name: "temperature critical", loader: tempCritical},
         {name: "battery critical", loader: battery}, {name: "vpn connecting", loader: vpnConnecting},
         {name: "vpn active", loader: vpnActive}, {name: "start menu", loader: startMenu},
-        {name: "system menu", loader: systemMenu}
+        {name: "system menu", loader: systemMenu},
+        {name: "module warning on another ink", loader: moduleWarning}, {name: "tray attention", loader: trayAttention},
+        {name: "network error", loader: networkError}, {name: "module active", loader: moduleActive}
     ]
 
     FloatingWindow {
@@ -278,6 +308,14 @@ ShellRoot {
                 Loader { id: startMenu; Component.onCompleted: setSource(MODULES_URL + "/startmenu/Widget.qml", root.props({})) }
                 Loader { id: systemMenu; Component.onCompleted: setSource(MODULES_URL + "/systemmenu/Widget.qml", root.props({})) }
             }
+            Row {
+                // BarModule with visualState "warning" and a contentColor of its own: the warning ink wins.
+                Loader { id: moduleWarning; sourceComponent: BarModule { settings: ({}); screen: null; services: ({}); hasPanel: true; showText: true; text: "X"; visualState: "warning"; contentColor: Theme.accent } }
+                Loader { id: trayAttention; Component.onCompleted: setSource(MODULES_URL + "/tray/Widget.qml", root.props({tray: {items: [], attention: true}, overflow: [{}]})) }
+                Loader { id: networkError; Component.onCompleted: setSource(MODULES_URL + "/network/Widget.qml", root.props({network: {available: true, error: "failed", icon: "N", status: ""}})) }
+                // visualState "active": filled with the accent in catppuccin, no change in swayshell.
+                Loader { id: moduleActive; sourceComponent: BarModule { settings: ({}); screen: null; services: ({}); hasPanel: true; showText: true; text: "X"; visualState: "active" } }
+            }
         }
     }
 
@@ -303,6 +341,7 @@ ShellRoot {
         const lines = items.filter(it => it.objectName.startsWith("mark") && it.visible);
         return {
             hovered: button.hovered, marked: button.stateMarked, caption: caption.color.toString(),
+            bold: caption.font.bold,
             markVisible: mark.visible && mark.width > 0 && mark.height > 0, markWidth: mark.width,
             markHeight: mark.height, lines: mark.visible ? lines.length : 0,
             lineColor: lines.length > 0 ? lines[0].color.toString() : "",
@@ -333,7 +372,9 @@ ShellRoot {
             out.push({
                 name: cases[i].name, theme: theme.join(" "), idle: idle[i], focused: look(buttons[i]),
                 variant: [variant.look, variant.mode, variant.height].join(" "), shape: buttons[i].stateShape,
-                ink: ink.toString(), foreground: Theme.barForeground.toString(), fits: Theme.barHoverFits(ink)
+                ink: ink.toString(), foreground: Theme.barForeground.toString(), fits: Theme.barHoverFits(ink),
+                warningInk: Theme.warning.toString(), accentText: Theme.accentText.toString(),
+                filled: buttons[i].accentFilled
             });
         }
         console.log("MARK_PROBE " + JSON.stringify(out));

@@ -1807,16 +1807,23 @@ Los únicos imports de swayshell permitidos para un módulo son `qs.core` y
 (`dark` o `light`, para teñir una imagen monocroma con el color del indicador).
 `contentColor` fija la tinta del texto y del icono (por defecto, la de la
 barra), salvo con `visualState` `warning` (tinta de aviso, sea cual sea
-`contentColor`) o `active` (relleno de acento con su propia tinta). Si un módulo
+`contentColor`) o con `active` en el aspecto `catppuccin` (relleno de acento con
+su propia tinta y texto en negrita). En el aspecto `swayshell`, el
+predeterminado, `active` no cambia nada: sus controles son planos y solo los
+espacios de trabajo marcan el activo, con un cuadrado. Si un módulo
 la usa para señalar un estado (por ejemplo `Theme.warning` o `Theme.critical`),
 debe fijar junto a ella `stateKind`: `warning`, `critical` o `accent` (un estado
 vivo); vacío, el valor por defecto, significa que no hay estado. Bajo el puntero
-o el foco, donde la tinta no se lee sobre ese relleno, el texto y el icono toman
-la tinta normal de la barra y el estado se muestra con una marca bajo ellos:
-una línea (`warning`), dos (`critical`) o un punto (`accent`). `visualState`
-`warning` no necesita `stateKind`: su tinta de aviso lleva la marca de dos
-líneas. Sin `stateKind` ni `visualState` `warning` no hay marca: la tinta se
-sustituye por la normal de la barra donde no se lee, sin distinguir el estado.
+o el foco, donde la tinta no se lee sobre el relleno de la barra, el texto, el
+glifo y la imagen con `iconTone` toman la tinta normal de la barra y el estado
+se muestra con una marca bajo ellos: una línea (`stateKind` `warning`), dos
+(`critical`) o un punto (`accent`). Solo un módulo con panel (`hasPanel`) tiene
+puntero y foco. Sin panel no hay marca ni cambio de tinta. `visualState`
+`warning` no necesita `stateKind`: se trata como urgente, con tinta de aviso y
+la marca de dos líneas de `critical`. Por la forma, ese aviso no se distingue de
+`critical`. Para una sola línea, usa `stateKind` `warning` sin `visualState`.
+Sin `stateKind` ni `visualState` `warning` no hay marca: la tinta se sustituye
+por la normal de la barra donde no se lee, sin distinguir el estado.
 También ofrece `barPosition` (`top`, `bottom`, `left` o `right`), útil para
 abrir menús alejándose de la barra, y `detailText`, una segunda línea que
 acompaña a `text` en barras horizontales cuando el widget muestra texto.
