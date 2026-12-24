@@ -1343,7 +1343,14 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   ofrece quitarla mientras sigue registrada).
 - El doble clic en un `.exe` o `.msi` es la autorización para ejecutarlo: pasa
   directamente la ruta al lanzador, sin selector, pregunta ni terminal. Los
-  errores se notifican. Se exige un archivo real con ruta absoluta y extensión
+  errores se notifican como texto plano (el servidor de notificaciones del
+  proyecto no interpreta marcado: un nombre como `Tom & Jerry` se muestra tal
+  cual, sin entidades HTML; lo mismo vale para el resultado de la limpieza del
+  menú; ambos sustituyen por `�` los caracteres no imprimibles y de formato de los
+  nombres, como la inversión de sentido U+202E). Las
+  barras invertidas se duplican a propósito, porque `notify-send` interpreta
+  las secuencias con barra invertida (`\n`, `\\`): así el usuario las ve una
+  sola vez. Se exige un archivo real con ruta absoluta y extensión
   admitida; se rechazan enlaces simbólicos en el archivo o sus directorios. El
   lanzamiento usa una unidad de usuario mediante `systemd-run`, fuera del
   servicio de la barra, sin alterar su protección `NoNewPrivileges`.
