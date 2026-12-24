@@ -273,8 +273,9 @@ abiertas conservan sus colores hasta que las reinicies. Con una ruta explícita
 pruebas sobre otra configuración) no se toca `~/.config/foot` en absoluto.
 
 **Desinstalación**: `scripts/install.sh --uninstall` retira
-`swayshell-theme.ini` y, solo cuando su contenido es **exactamente** el stub
-generado, también el `foot.ini`. Si añadiste tus propios ajustes al stub, ese
+`swayshell-theme.ini` (solo si es el generado; uno personalizado se conserva y se
+avisa) y, solo cuando su contenido es **exactamente** el stub generado, también
+el `foot.ini`. Si añadiste tus propios ajustes al stub, ese
 `foot.ini` se conserva y solo pierde la línea `include=` del tema —el resto
 del archivo, también los bytes que no son UTF-8, se conserva sin cambios,
 salvo que la última línea queda terminada en salto de línea si venía sin él—
@@ -283,10 +284,11 @@ la línea `include=` del tema de foot»); un `foot.ini` tuyo que nunca llevó el
 `include` no se toca. Si no se puede editar el archivo, se informa por la
 salida de error y la desinstalación termina con error, sin tocarlo. Un
 `foot.ini` que es un enlace simbólico (por ejemplo a tus dotfiles) nunca se
-toca, ni se borra ni se edita: si tras retirar el tema conserva su línea
-`include=`, esa línea queda apuntando a un archivo que ya no existe y se avisa
-por la salida de error («Tu …/foot.ini es un enlace simbólico y no se ha
-tocado…») para que la quites a mano.
+toca, ni se borra ni se edita: si el tema ya no existe y el enlace, legible,
+conserva su línea `include=`, se avisa por la salida de error («Tu
+…/foot.ini es un enlace simbólico y no se ha tocado…») para que la quites a
+mano. No hay aviso si el enlace no contiene esa línea, si se conserva un tema
+personalizado o si el enlace está roto o no se puede leer.
 
 ## Tema `eleven`
 

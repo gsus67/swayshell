@@ -24,7 +24,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   por un enlace a otra copia, un archivo normal, un directorio o un enlace roto, y
   comprueban en cada caso, con y sin `--dry-run`, que unidades, bloques, enlaces y Foot
   quedan intactos; otra prueba borra el enlace roto y comprueba que la segunda desinstalación
-  lo retira todo.
+  lo retira todo. Un `foot.ini` que sea un enlace simbólico (por ejemplo a tus dotfiles)
+  nunca se borra ni se edita; si el tema ya no existe y el enlace, legible, conserva su
+  línea `include=`, se avisa por la salida de error (`install.foot_link_include`) para que
+  la quites a mano, y no hay aviso si el enlace está roto o no se puede leer, no contiene
+  esa línea o el tema se conserva; las pruebas cubren esos casos.
 
 - **Discos: no se sobrescriben los cambios de `/etc/fstab` hechos mientras se espera la
   confirmación (#379).** `/etc/fstab` se leía antes de confirmar y no se volvía a comparar

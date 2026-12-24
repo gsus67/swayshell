@@ -188,6 +188,27 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
                 self.assertEqual(target.read_bytes(), content)
                 self.assertNotIn("install.foot_link_include", result.stdout + result.stderr)
 
+    def test_uninstall_does_not_warn_about_broken_or_unreadable_foot_stub_symlink(self):
+        script = self.uninstall_script()
+        stub = self.fragment.parent / "foot.ini"
+        self.fragment.unlink(missing_ok=True)
+        # A broken link, and a link to a directory (grep cannot read it, root included).
+        directory = self.directory / "dotfiles-dir"
+        directory.mkdir()
+        for name, target in (("broken", self.directory / "missing-foot.ini"), ("unreadable", directory)):
+            with self.subTest(case=name):
+                stub.unlink(missing_ok=True)
+                stub.symlink_to(target)
+                result = self.run_shell(script)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(stub.is_symlink())
+                self.assertEqual(Path(os.readlink(stub)), target)
+                self.assertNotIn("install.foot_link_include", result.stdout + result.stderr)
+                self.assertNotIn("install.foot_edit_failed", result.stdout + result.stderr)
+                self.assertNotIn("install.foot_removed", result.stdout)
+                self.assertNotIn("install.foot_kept", result.stdout)
+                self.assertEqual([path.name for path in stub.parent.glob(".foot.ini.*")], [])
+
     def test_uninstall_reports_foot_stub_that_cannot_be_edited(self):
         # mktemp fails whatever the permissions (root included): the temporary copy is never created.
         script = "mktemp() { return 1; }\n" + self.uninstall_script()
