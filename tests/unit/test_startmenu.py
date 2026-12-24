@@ -2224,7 +2224,8 @@ ShellRoot {
             // The limits are in time, not in ticks (#418): a tick lasts at least 35 ms but as long as the probe
             // work in it, so a count of ticks measured how fast this computer spawns the helpers of each reopening
             // (apps.py, the maintenance probe), not whether a condition ever arrives. A phase that does not move
-            // in 30 s waits for something that never comes (the slowest legitimate wait, apps.py, has a 5 s deadline); the
+            // in 30 s waits for something that never comes (the slowest legitimate wait is the 10 s launch deadline
+            // of shell/core/ApplicationService.qml plus up to 5 s of the fake systemd-run of this test); the
             // whole run gets less than the 120 s of the outer timeout, so that the failure is this one, with its
             // state, and not a bare kill.
             const now = Date.now();
@@ -2235,13 +2236,12 @@ ShellRoot {
                 phaseSince = now;
             }
             if (now - phaseSince > 30000 || now - startedAt > 100000) {
-                const shown = host.panelItem;
                 throw new Error("timed out after " + (now - startedAt) + " ms and " + ticks + " ticks, "
                     + (now - phaseSince) + " ms in this phase; menu " + host.isOpen + ", catalog " + catalog.visible
                     + " (" + catalog.catalog + ", " + catalog.entries.length + " entries, " + catalog.message + "), "
-                    + "maintenance loading " + shown?.testMaintenance.loading
-                    + ", applications loading " + shown?.apps.loading + " loaded " + shown?.apps.loaded
-                    + " failed " + shown?.apps.failed);
+                    + "maintenance loading " + panel?.testMaintenance.loading
+                    + ", applications loading " + panel?.apps.loading + " loaded " + panel?.apps.loaded
+                    + " failed " + panel?.apps.failed);
             }
             // Catalog rows offer nothing until apps.py has answered once.
             if (host.isOpen && panel && panel.apps.loading && !panel.apps.loaded)
