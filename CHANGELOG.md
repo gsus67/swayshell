@@ -14,8 +14,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
     tcsh, nu…): la ventana no pasa `--tty-login` y la terminal avisa con el nombre de la shell
     (`install.tty_login_unsupported`) en vez de omitirlo en silencio.
   - Desinstalar retira `~/.config/xdg-desktop-portal/sway-portals.conf` si es un archivo normal
-    idéntico a `config/sway-portals.conf` (y el enlace `app` es de esta copia o no existe); si no, lo conserva
-    y lo avisa (`install.portal_removed`, `install.portal_kept`, `install.dry_uninstall_portal`).
+    idéntico a `config/sway-portals.conf` (y el enlace `app` es de esta copia o no existe); si no,
+    lo conserva y lo avisa (`install.portal_removed`, `install.portal_kept`,
+    `install.dry_uninstall_portal`); con el enlace `app` de otra copia lo incluye en
+    `install.blocks_kept` / `install.dry_blocks_kept`.
   - `install.log` ya no se trunca: cada ejecución añade una cabecera con la fecha
     (`install.log_header`) y, pasado 1 MiB, el registro anterior pasa a `install.log.1`.
   - `edit_sway`, `edit_login` y la recarga de Sway usan el `python3` validado (≥ 3.11) y no el
