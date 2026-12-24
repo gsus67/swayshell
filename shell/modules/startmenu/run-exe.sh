@@ -16,7 +16,26 @@ print(configured_language())
     esac
 }
 
+# Same rule as display_name in cleanup.py: whatever is not printable, or is of the
+# format category (Cf: U+202E, U+200B...), becomes U+FFFD. That covers the control
+# characters, the C1 ones, U+2028/2029 and undecodable bytes; nothing is cut.
+# The result never holds a newline. Without python3 every byte outside printable
+# ASCII is replaced, which is stricter.
+printable_text() {
+    python3 -I -B -c '
+import sys
+import unicodedata
+sys.stdout.buffer.write("".join(
+    char if char.isprintable() and unicodedata.category(char) != "Cf" else "\ufffd" for char in sys.argv[1]
+).encode("utf-8"))
+' "$1" 2>/dev/null && return
+    local LC_ALL=C text=$1
+    printf '%s' "${text//[^ -~]/�}"
+}
+
 # Usage: notify_failure SPANISH_BODY ENGLISH_BODY
+# The caller passes the text that comes from outside (file name, log path) already
+# through printable_text; the translated text of the program is never altered.
 notify_failure() {
     local body
     command -v notify-send >/dev/null || return 0
@@ -25,11 +44,10 @@ notify_failure() {
         *) body=$1 ;;
     esac
     # The notification server shows plain text (bodyMarkupSupported: false), so
-    # there is no HTML escaping. The file name is untrusted: control characters
-    # (a newline, an escape) become U+FFFD, as display_name does in cleanup.py.
+    # there is no HTML escaping. The file name is untrusted: the callers clean it
+    # with printable_text, the rule of display_name in cleanup.py.
     # notify-send does interpret backslash escapes in the body (\n, \\), so each
     # backslash is doubled: the user sees it once.
-    body=${body//[[:cntrl:]]/�}
     body=${body//\\/\\\\}
     notify-send -- 'swayshell · Proton' "$body" || :
 }
@@ -105,7 +123,8 @@ if ! command -v "$umu" >/dev/null; then
     umu=/usr/local/bin/umu-run
     if [[ ! -f $umu || ! -x $umu ]]; then
         printf '%s\n' 'umu-run is missing.' >&"$log_fd"
-        notify_failure "Falta umu-run. Registro: $log" "umu-run is missing. Log: $log"
+        log_text=$(printable_text "$log")
+        notify_failure "Falta umu-run. Registro: $log_text" "umu-run is missing. Log: $log_text"
         exit 127
     fi
 fi
@@ -113,7 +132,9 @@ fi
 (cd -- "${file%/*}/" && "$umu" "${args[@]}") >&"$log_fd" 2>&1
 result=$?
 if ((result != 0)); then
-    notify_failure "No se pudo abrir $file (código $result). Registro: $log" \
-        "Could not open $file (exit $result). Log: $log"
+    file_text=$(printable_text "$file")
+    log_text=$(printable_text "$log")
+    notify_failure "No se pudo abrir $file_text (código $result). Registro: $log_text" \
+        "Could not open $file_text (exit $result). Log: $log_text"
 fi
 exit "$result"

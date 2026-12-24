@@ -17,9 +17,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   barras se duplican para que el usuario las vea una sola vez: `run-exe.sh` ya lo hacía y lo sigue
   haciendo; `cleanup.py` no lo hacía (un nombre con `\n` salía como salto de línea en el aviso) y
   ahora las duplica solo al llamar al notificador, no en la salida estándar. Además `run-exe.sh`
-  sustituye los caracteres de control del nombre por `�` antes de avisar (como `display_name` en
-  la limpieza), y la captura de pantalla de `scripts/sway-keys.sh` duplica las barras de la ruta
-  que muestra. Las pruebas que fijaban el comportamiento erróneo
+  sustituye por `�` antes de avisar todo lo no imprimible y los caracteres de formato del nombre
+  (U+202E, U+2028, los de control y los C1: la misma regla que `display_name` en la limpieza,
+  sin recortar el texto), y la captura de pantalla de `scripts/sway-keys.sh` duplica las barras
+  de la ruta que muestra. Las pruebas que fijaban el comportamiento erróneo
   (`test_startmenu_maintenance.py`, `test_startmenu_cleanup.py`) ahora exigen texto sin entidades
   y con las barras invertidas duplicadas.
 - **Las pruebas ya no dependen del idioma heredado del entorno (#402).** Con la regla de idioma

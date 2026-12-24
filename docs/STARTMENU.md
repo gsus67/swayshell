@@ -1338,7 +1338,8 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   errores se notifican como texto plano (el servidor de notificaciones del
   proyecto no interpreta marcado: un nombre como `Tom & Jerry` se muestra tal
   cual, sin entidades HTML; lo mismo vale para el resultado de la limpieza del
-  menú, que solo sustituye los caracteres de control de los nombres). Las
+  menú; ambos sustituyen por `�` los caracteres no imprimibles y de formato de los
+  nombres, como la inversión de sentido U+202E). Las
   barras invertidas se duplican a propósito, porque `notify-send` interpreta
   las secuencias con barra invertida (`\n`, `\\`): así el usuario las ve una
   sola vez. Se exige un archivo real con ruta absoluta y extensión
