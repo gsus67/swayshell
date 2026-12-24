@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import qs.core
 import qs.ui
+import "Geometry.js" as Geometry
 
 Item {
     id: panel
@@ -21,23 +22,32 @@ Item {
     // Lectura pedida mientras otra seguía en curso (podría ser anterior a la escritura).
     property bool recheck: false
     // Cambio a la espera de confirmación: {name, make, model, serial, control} del monitor por el
-    // que se pregunta y además `layout: true` en posición y giro, o {field: "mode"|"scale", value,
-    // previous} en modo y escala. `control` es el objectName de quien lo pidió.
+    // que se pregunta y además `layout: true` en posición y giro, o {field: "mode"|"scale"|"vrr"|
+    // "active", value, previous} en modo, escala, sincronización adaptable y encendido. `control` es
+    // el objectName de quien lo pidió.
     property var pending: null
+    // La pestaña a la vista: 0 es el uso diario (disposición e identificar) y 1 los ajustes del
+    // monitor elegido.
+    property int tab: 0
+    // Los monitores que han respondido que no admiten la sincronización adaptable: [{name, make,
+    // model, serial}]. Solo se sabe tras probarla: no se sondea al abrir. Se vacía al reiniciar la
+    // shell y se quita el monitor que deja de estar conectado: al volver a conectarlo se prueba otra vez.
+    property var vrrRefused: []
     // Otro monitor ha pasado por el conector del cambio pendiente con su orden en marcha: aunque
     // vuelva el anterior, no se pregunta y se deshace al acabar la orden.
     property bool displaced: false
     onPendingChanged: if (pending === null) displaced = false
     // Lo último confirmado, mientras pueda no ser lo aplicado: [{name, make, model, serial, x, y,
-    // transform}] de las pantallas encendidas, más `mode` y `scale` en las que se han cambiado, o
-    // null. Se vacía al conservar un cambio o cuando deja de haber algo que reponer. Siempre se
+    // transform}] de las pantallas encendidas, más `mode`, `scale` y `vrr` en las que se han
+    // cambiado, y `active` en la que se ha encendido o apagado (con false, solo eso: se volverá a
+    // apagar), o null. Se vacía al conservar un cambio o cuando deja de haber algo que reponer. Siempre se
     // reasigna.
     property var confirmed: null
     // Entradas de lo confirmado que aún no se pueden reponer: las de monitores ausentes de su
     // conector y el modo que uno presente ya no anuncia. Siempre se reasigna.
     property var owed: []
     // Lo que se puede reponer; el resto de cada entrada dice de qué monitor es.
-    readonly property var settingKeys: ["x", "y", "transform", "mode", "scale"]
+    readonly property var settingKeys: ["active", "x", "y", "transform", "mode", "scale", "vrr"]
     // Deuda de modo de una pantalla presente que no lo anuncia: mientras quede, no se guarda.
     readonly property var held: owed.find(entry => panel.lost(entry)) ?? null
     // La deuda de la que se avisa: durante una confirmación manda la pregunta.
@@ -54,6 +64,24 @@ Item {
     // Avisos del último guardado.
     property var notices: []
     readonly property bool arrangeable: outputs.filter(output => output.active).length > 1
+    // El monitor cuyos ajustes se muestran: el último elegido, o el primero encendido. Mientras se
+    // pregunta por un cambio, el de la pregunta; si ese monitor se desconectó, el panel no se queda
+    // sin ajustes ni sin teclado: vale el elegido hasta que vuelva.
+    property string selectedName: ""
+    readonly property string chosen: pending !== null && outputs.some(output => output.name === pending.name) ? pending.name
+        : outputs.some(output => output.name === selectedName) ? selectedName
+        : (outputs.find(output => output.active) ?? outputs[0])?.name ?? ""
+    // Los monitores encendidos con su sitio y tamaño lógicos, y el número con el que se les
+    // identifica: su posición en la lista.
+    readonly property var placed: outputs.map((output, index) => ({
+        name: output.name, make: output.make, model: output.model, serial: output.serial,
+        number: index + 1, active: output.active, x: output.x, y: output.y,
+        width: output.width, height: output.height
+    })).filter(item => item.active && item.x !== null && item.width > 0 && item.height > 0)
+    // Se están numerando las pantallas.
+    property bool identifying: false
+    // Un monitor desconectado deja de estar elegido: al volver no le quita el sitio al que se usa.
+    onOutputsChanged: if (!outputs.some(output => output.name === selectedName)) selectedName = ""
     readonly property int revertSeconds: 15
     property int revertLeft: 0
     readonly property bool confirming: pending !== null && !displaced && revertCountdown.running
@@ -98,7 +126,12 @@ Item {
         scroll.contentY = Math.max(0, Math.min(scroll.contentY, top), bottom - scroll.height);
     }
 
+    // Tras releer: devuelve el teclado a donde estaba y lo deja a la vista. Se hace en el mismo
+    // disparo sin demora, ya con los controles nuevos creados y los viejos ocultos.
     function revealFocus(): void {
+        const mark = outsideMark;
+        outsideMark = null;
+        returnFocus(mark);
         for (let item = focusedItem; item; item = item.parent) {
             if (item === contents) {
                 reveal(focusedItem, focusedItem);
@@ -124,7 +157,11 @@ Item {
         }
     }
 
+    // El teclado está en un control del panel que se ve: un control oculto conserva el foco de Qt,
+    // pero el teclado ya no está donde nadie lo ve.
     function focusInside(): bool {
+        if (panel.Window.activeFocusItem && !panel.Window.activeFocusItem.visible)
+            return false;
         for (let item = panel.Window.activeFocusItem; item; item = item.parent) {
             if (item === contents)
                 return true;
@@ -138,6 +175,35 @@ Item {
         for (let index = 0; control === undefined && index < rows.count; index++)
             control = rows.controls(rows.itemAt(index))[0];
         (control ?? rows.controls(contents)[0] ?? panel).forceActiveFocus(reason);
+    }
+
+    // Dónde estaba el teclado antes de releer, si fuera de las filas de ajustes; lo consume revealFocus().
+    property var outsideMark: null
+
+    // Los controles con el teclado que no son de las filas de ajustes: el lienzo, el botón de
+    // identificar y los de elegir monitor. Al releer se recrean o se ocultan, y el teclado puede
+    // quedarse en uno que ya no se ve. Devuelve {control, name, reason} o null.
+    function outsideFocus(): var {
+        const outside = ["displayCanvas", "displayIdentify", "displayChoose"];
+        for (let item = panel.Window.activeFocusItem; item && item !== contents; item = item.parent) {
+            if (outside.includes(item.objectName))
+                return {control: item.objectName, name: item.modelData?.name ?? "",
+                        reason: item.focusReason ?? Qt.OtherFocusReason};
+        }
+        return null;
+    }
+
+    // Tras releer, el teclado vuelve al mismo control (el de la misma pantalla, si hay varios); si
+    // ya no existe, a otro del mismo tipo y, si tampoco, a la primera fila.
+    function returnFocus(mark: var): void {
+        if (mark === null || focusInside())
+            return;
+        const found = rows.controls(contents).filter(control => control.objectName === mark.control);
+        const control = found.find(candidate => (candidate.modelData?.name ?? "") === mark.name) ?? found[0];
+        if (control)
+            control.forceActiveFocus(mark.reason);
+        else
+            focusRows(mark.reason);
     }
 
     function errorKey(key: string): string {
@@ -219,9 +285,10 @@ Item {
         });
     }
 
-    // El monitor de `entry` está encendido en su conector.
+    // El monitor de `entry` está en su conector: encendido, o apagado si lo confirmado dice que se
+    // encienda o se apague (`active`).
     function present(entry: var): bool {
-        return outputs.some(output => output.active && sameMonitor(output, entry));
+        return outputs.some(output => (output.active || entry.active !== undefined) && sameMonitor(output, entry));
     }
 
     // La pantalla está, pero ni usa ni anuncia el modo de `saved`: no se puede reponer.
@@ -360,8 +427,9 @@ Item {
         return scale >= 0.5 && scale <= 4;
     }
 
-    // Modo o escala: se aplica y queda a la espera de confirmación.
-    function change(output: var, field: string, value: var, args: var): void {
+    // Modo, escala o sincronización adaptable: se aplica y queda a la espera de confirmación.
+    // `control` es el objectName del botón que lo pide, para devolverle el teclado.
+    function change(output: var, field: string, value: var, args: var, control: string): void {
         if (unsettled)
             return;
         // La foto sustituye a lo confirmado: antes se aparta lo de los monitores que no están.
@@ -370,26 +438,113 @@ Item {
         const entry = next.find(item => item.name === output.name);
         if (entry === undefined)
             return;
-        entry[field] = field === "scale" ? output.exact_scale : output.mode;
+        entry[field] = field === "scale" ? output.exact_scale : field === "vrr" ? output.vrr : output.mode;
         confirmed = next;
-        const previous = field === "scale" ? Math.round(entry.scale * 100) / 100 : entry.mode;
-        pending = Object.assign(identity(output), {control: field === "scale" ? "displayScale" : "displayMode",
-            field: field, value: value, previous: previous});
+        const previous = field === "scale" ? Math.round(entry.scale * 100) / 100 : entry[field];
+        pending = Object.assign(identity(output), {control: control, field: field, value: value, previous: previous});
         apply(args.concat(shown(output)));
     }
 
-    function changeMode(output: var): void {
-        const mode = nextMode(output);
-        if (busy || mode === "" || output.mode === "" || mode === output.mode || !revertible(output))
+    // El modo es uno de los que anuncia la pantalla, distinto del actual, y el actual se puede reponer.
+    function setMode(output: var, mode: string, control: string): void {
+        if (busy || !output.active || mode === "" || output.mode === "" || mode === output.mode
+                || !(output.modes ?? []).includes(mode) || !revertible(output))
             return;
-        change(output, "mode", mode, ["mode", output.name, mode]);
+        change(output, "mode", mode, ["mode", output.name, mode], control);
     }
 
-    function changeScale(output: var): void {
-        const value = nextScale(output.scale);
-        if (busy || !output.active || !scaleRevertible(output))
+    function setScale(output: var, value: real): void {
+        if (busy || !output.active || !scaleRevertible(output) || Math.abs(value - output.exact_scale) < 0.01)
             return;
-        change(output, "scale", value, ["scale", output.name, String(value)]);
+        change(output, "scale", value, ["scale", output.name, String(value)], "displayScale" + value);
+    }
+
+    // Solo si la pantalla dice en qué estado tiene la sincronización adaptable: si no lo dice, no
+    // la admite o no se sabe, y no se ordena nada.
+    function setVrr(output: var, on: bool): void {
+        if (busy || !output.active || (output.vrr ?? null) === null || output.vrr === on || vrrRefuses(output))
+            return;
+        change(output, "vrr", on, ["vrr", output.name, on ? "on" : "off"], "displayVrr");
+    }
+
+    // La sincronización adaptable de la pantalla se puede ordenar.
+    function vrrAvailable(output: var): bool {
+        return output.active && (output.vrr ?? null) !== null && !vrrRefuses(output);
+    }
+
+    // Esta pantalla ya respondió que no admite activarla.
+    function vrrRefuses(output: var): bool {
+        return vrrRefused.some(item => sameMonitor(output, item));
+    }
+
+    // Olvida los monitores que ya no están conectados. Solo reasigna si la lista cambia.
+    function forgetRefused(): void {
+        const kept = vrrRefused.filter(item => outputs.some(output => sameMonitor(output, item)));
+        if (kept.length !== vrrRefused.length)
+            vrrRefused = kept;
+    }
+
+    // Una pantalla encendida solo se apaga si queda otra encendida: el CLI lo comprueba también.
+    function switchable(output: var): bool {
+        return !output.active || outputs.filter(item => item.active).length > 1;
+    }
+
+    // Enciende o apaga el monitor, con cuenta atrás: sin imagen no se podría deshacer a mano. Lo
+    // confirmado de uno apagado es lo que tenía, para encenderlo igual; de uno encendido, que se apague.
+    function switchOutput(output: var): void {
+        if (busy || unsettled || !switchable(output))
+            return;
+        const lighting = !output.active;
+        defer();
+        const next = snapshot();
+        let entry = next.find(item => item.name === output.name);
+        if (lighting) {
+            entry = identity(output);
+            next.push(entry);
+        } else {
+            if (entry === undefined)
+                return;
+            if (output.mode !== "")
+                entry.mode = output.mode;
+            if (output.exact_scale >= 0.5 && output.exact_scale <= 4)
+                entry.scale = output.exact_scale;
+            if ((output.vrr ?? null) !== null)
+                entry.vrr = output.vrr;
+        }
+        entry.active = !lighting;
+        confirmed = next;
+        pending = Object.assign(identity(output), {control: "displayPower", field: "active", value: lighting,
+            previous: !lighting});
+        apply([lighting ? "enable" : "disable", output.name, shown(output)]);
+    }
+
+    // La parte de un modo antes de la «@»: la resolución. Un modo sin frecuencia es solo resolución.
+    function sizeOf(mode: string): string {
+        return String(mode).split("@")[0];
+    }
+
+    // La frecuencia de un modo sin la unidad, o "" si no la tiene.
+    function rateOf(mode: string): string {
+        const at = String(mode).indexOf("@");
+        return at < 0 ? "" : String(mode).slice(at + 1).replace(/Hz$/, "");
+    }
+
+    // Las resoluciones que anuncia la pantalla, sin repetir y en el orden en que las anuncia.
+    function sizes(output: var): var {
+        return (output.modes ?? []).map(mode => sizeOf(mode)).filter((size, index, all) => all.indexOf(size) === index);
+    }
+
+    // Los modos de la resolución del actual, para elegir la frecuencia.
+    function rates(output: var): var {
+        return (output.modes ?? []).filter(mode => sizeOf(mode) === sizeOf(output.mode));
+    }
+
+    // Al cambiar de resolución se busca la misma frecuencia y, si no la hay, la primera anunciada.
+    function setSize(output: var, size: string): void {
+        const wanted = (output.modes ?? []).filter(mode => sizeOf(mode) === size);
+        const mode = wanted.find(item => rateOf(item) === rateOf(output.mode)) ?? wanted[0];
+        if (mode !== undefined)
+            setMode(output, mode, "displayResolution" + size);
     }
 
     function angle(transform: var): string {
@@ -397,22 +552,47 @@ Item {
         return ["90", "180", "270"].includes(value) ? value : "0";
     }
 
-    // `action` es "place" o "rotate": el CLI calcula las posiciones de todas las pantallas.
-    function arrange(action: string, output: var, value: string): void {
-        if (busy || unsettled || (action === "rotate" && value === angle(output.transform)))
+    // El CLI calcula las posiciones de todas las pantallas encendidas tras el giro.
+    function rotate(output: var, value: string): void {
+        if (busy || unsettled || value === angle(output.transform))
             return;
         defer();
         confirmed = snapshot();
-        pending = Object.assign(identity(output), {
-            control: (action === "rotate" ? "displayAngle" : "displaySide") + value, layout: true});
-        apply([action, output.name, value, shown(output)]);
+        pending = Object.assign(identity(output), {control: "displayAngle" + value, layout: true});
+        apply(["rotate", output.name, value, shown(output)]);
+    }
+
+    // Lleva el monitor a (x, y) de la disposición lógica: con el ratón o con las flechas. El CLI
+    // deja además toda la disposición sin huecos y desde 0 0 (sin coordenadas negativas): todo en
+    // una orden y una confirmación, y al deshacerla vuelven todas las pantallas (`confirmed` las
+    // recoge todas).
+    function moveTo(output: var, x: int, y: int): void {
+        if (busy || unsettled || !output.active || (x === output.x && y === output.y))
+            return;
+        defer();
+        confirmed = snapshot();
+        pending = Object.assign(identity(output), {control: "displayCanvas", layout: true});
+        apply(["move", output.name, String(x), String(y), shown(output)]);
+    }
+
+    // Las flechas llevan el monitor elegido al siguiente sitio que encaja con los demás. Una
+    // pantalla apagada no está en el lienzo: no tiene sitio que mover.
+    function nudge(direction: string): void {
+        const output = outputs.find(item => item.name === chosen);
+        if (output === undefined || !placed.some(item => item.name === chosen))
+            return;
+        const spot = Geometry.step(placed, chosen, direction);
+        if (spot !== null)
+            moveTo(output, spot.x, spot.y);
     }
 
     // Orden que repone lo confirmado en las pantallas que sigan encendidas, o null.
     function restoreArgs(): var {
         const entries = [];
         for (const saved of confirmed ?? []) {
-            const output = outputs.find(item => item.active && panel.sameMonitor(item, saved));
+            // Un monitor apagado solo se repone si lo confirmado dice que se encienda o se apague.
+            const output = outputs.find(item => (item.active || saved.active !== undefined)
+                && panel.sameMonitor(item, saved));
             if (output === undefined)
                 continue;
             // La identidad viaja con la orden: el conector puede tener ya otro monitor sin leer.
@@ -436,17 +616,24 @@ Item {
                 || (saved.transform !== undefined && output.transform !== saved.transform));
     }
 
-    // La pantalla no tiene el modo o la escala de `saved`.
+    // La pantalla no tiene el modo, la escala o la sincronización adaptable de `saved`.
     function otherSize(output: var, saved: var): bool {
         return (saved.mode !== undefined && output.mode !== saved.mode)
-            || (saved.scale !== undefined && Math.abs(output.exact_scale - saved.scale) > 0.001);
+            || (saved.scale !== undefined && Math.abs(output.exact_scale - saved.scale) > 0.001)
+            || (saved.vrr !== undefined && (output.vrr ?? null) !== null && output.vrr !== saved.vrr);
     }
 
-    // Hay alguna pantalla encendida distinta de lo confirmado.
+    // El monitor está encendido o apagado al contrario de lo confirmado.
+    function switched(output: var, saved: var): bool {
+        return saved !== undefined && saved.active !== undefined && output.active !== saved.active;
+    }
+
+    // Hay alguna pantalla distinta de lo confirmado.
     function unreverted(): bool {
         return outputs.some(output => {
             const saved = spot(output);
-            return moved(output) || (output.active && saved !== undefined && otherSize(output, saved));
+            return moved(output) || switched(output, saved)
+                || (output.active && saved !== undefined && otherSize(output, saved));
         });
     }
 
@@ -505,24 +692,48 @@ Item {
         // Al cerrarse, el texto puede recalcularse antes de que la fila deje de preguntar.
         if (pending === null)
             return "";
-        const args = {scale: pending.value, mode: pending.value, previous: pending.previous, seconds: revertLeft};
+        const args = {scale: pending.value, mode: pending.value, previous: pending.previous, seconds: revertLeft,
+            name: pending.name, state: I18n.t(pending.value === true ? "display.state_on" : "display.state_off")};
+        // En la sincronización adaptable lo anterior es un booleano: se dice a qué estado se vuelve.
+        if (pending.field === "vrr")
+            args.previous = I18n.t(pending.previous === true ? "display.state_on" : "display.state_off");
         if (pending.layout)
             return withheld ? I18n.t("display.layout_keep_unsaved", args) : I18n.t("display.layout_keep", args);
         if (pending.field === "scale")
             return withheld ? I18n.t("display.scale_keep_unsaved", args) : I18n.t("display.scale_keep", args);
+        if (pending.field === "vrr")
+            return withheld ? I18n.t("display.vrr_keep_unsaved", args) : I18n.t("display.vrr_keep", args);
+        if (pending.field === "active" && pending.value)
+            return withheld ? I18n.t("display.enable_keep_unsaved", args) : I18n.t("display.enable_keep", args);
+        if (pending.field === "active")
+            return withheld ? I18n.t("display.disable_keep_unsaved", args) : I18n.t("display.disable_keep", args);
         return withheld ? I18n.t("display.mode_keep_unsaved", args) : I18n.t("display.mode_keep", args);
     }
 
-    function nextScale(current: real): real {
-        const index = scales.findIndex(value => Math.abs(value - current) < 0.01);
-        return scales[(index + 1) % scales.length];
+    // El título de un grupo de ajustes del monitor.
+    component Caption: Text {
+        width: parent.width
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        color: Theme.muted
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.labelFontSize
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
     }
 
-    function nextMode(output: var): string {
-        const modes = output.modes ?? [];
-        if (modes.length === 0)
-            return "";
-        return modes[(modes.indexOf(output.mode) + 1) % modes.length];
+    component TabButton: IconButton {
+        required property int index
+        width: (tabs.width - tabs.spacing) / 2
+        elideLabel: true
+        ignoreAutoRepeat: true
+        highlighted: panel.tab === index
+        color: highlighted ? Theme.panelInsetAccent : Theme.panelInsetSurface
+        checkable: true
+        checked: highlighted
+        groupChoice: true
+        Accessible.role: Accessible.PageTab
+        onClicked: panel.tab = index
     }
 
     Component.onCompleted: refresh()
@@ -603,8 +814,15 @@ Item {
                 if (code !== 0 || result.ok !== true)
                     throw new Error(result.error ?? "");
                 // Sin cambios no se recrean las filas: un evento no debe quitar el foco.
-                if (JSON.stringify(result.outputs) !== JSON.stringify(panel.outputs))
+                if (JSON.stringify(result.outputs) !== JSON.stringify(panel.outputs)) {
+                    // Al reasignar se recrean o se ocultan controles: se anota dónde estaba el teclado.
+                    panel.outsideMark = panel.outsideFocus();
                     panel.outputs = result.outputs;
+                    // Un monitor que se desconecta se vuelve a probar al volver a conectarlo.
+                    panel.forgetRefused();
+                    if (panel.outsideMark !== null)
+                        revealFocusLater.start();
+                }
                 panel.checkAsked();
                 panel.keyboard = result.keyboard;
                 panel.readError = "";
@@ -638,7 +856,13 @@ Item {
             try {
                 const result = JSON.parse(writer.text);
                 ok = code === 0 && result.ok === true;
-                unchanged = ok && result.unchanged === true;
+                // La pantalla no admite la sincronización adaptable: no es un fallo ni hay nada que
+                // confirmar (el CLI la ha dejado como estaba); se anota para no ofrecerla más mientras
+                // el monitor siga conectado y la shell no se reinicie.
+                const refused = ok && result.unsupported === true;
+                unchanged = ok && (result.unchanged === true || refused);
+                if (refused && panel.pending !== null && panel.pending.field === "vrr")
+                    panel.vrrRefused = panel.vrrRefused.concat([panel.identity(panel.pending)]);
                 restored = result.ok === false && typeof result.error === "string"
                     && result.error !== "display.error_restore";
                 if (!ok)
@@ -702,6 +926,24 @@ Item {
     ScriptProcess {
         id: reverter
         script: "modules/display/display_cli.py"
+    }
+
+    // Las ventanas de los números solo existen mientras se identifica: sin una pantalla Wayland
+    // (pruebas, sesión sin compositor) el panel se carga igual.
+    Loader {
+        id: identify
+        objectName: "displayIdentifyWindows"
+        active: panel.identifying
+        source: Qt.resolvedUrl("../../core/IdentifyWindows.qml")
+        onLoaded: {
+            item.outputs = Qt.binding(() => panel.outputs);
+            item.open = true;
+        }
+    }
+
+    Connections {
+        target: identify.item
+        function onFinished() { panel.identifying = false; }
     }
 
     StableFlickable {
@@ -812,8 +1054,18 @@ Item {
             }
         }
 
+        Row {
+            id: tabs
+            width: parent.width
+            spacing: Math.round(Theme.spacing / 4)
+
+            TabButton { index: 0; objectName: "displayTabDaily"; label: I18n.t("display.tab_daily") }
+            TabButton { index: 1; objectName: "displayTabSettings"; label: I18n.t("display.tab_settings") }
+        }
+
         Text {
             width: parent.width
+            visible: panel.tab === 0
             text: I18n.t("display.keyboard")
             textFormat: Text.PlainText
             elide: Text.ElideRight
@@ -827,7 +1079,7 @@ Item {
 
         Text {
             width: parent.width
-            visible: panel.keyboard === null
+            visible: panel.tab === 0 && panel.keyboard === null
             text: I18n.t("display.no_keyboard")
             textFormat: Text.PlainText
             wrapMode: Text.WordWrap
@@ -840,7 +1092,7 @@ Item {
 
         IconButton {
             width: parent.width
-            visible: panel.keyboard !== null
+            visible: panel.tab === 0 && panel.keyboard !== null
             elideLabel: true
             icon: Icons.glyph("keyboard")
             label: I18n.t("display.next_layout_action")
@@ -850,7 +1102,7 @@ Item {
 
         Text {
             width: parent.width
-            visible: panel.keyboard !== null
+            visible: panel.tab === 0 && panel.keyboard !== null
             text: panel.keyboard?.active ?? ""
             textFormat: Text.PlainText
             wrapMode: Text.WrapAtWordBoundaryOrAnywhere
@@ -887,9 +1139,244 @@ Item {
             Accessible.name: text
         }
 
+        Grid {
+            id: choices
+            width: parent.width
+            visible: panel.outputs.length > 1
+            columns: 2
+            spacing: Math.round(Theme.spacing / 4)
+
+            Repeater {
+                model: panel.outputs
+
+                IconButton {
+                    required property var modelData
+                    required property int index
+                    objectName: "displayChoose"
+                    ignoreAutoRepeat: true
+                    width: (choices.width - choices.spacing) / 2
+                    elideLabel: true
+                    label: I18n.t("display.monitor_label", {number: index + 1, name: modelData.name})
+                    description: I18n.t("display.choose_monitor", {name: modelData.name})
+                    highlighted: modelData.name === panel.chosen
+                    checkable: true
+                    checked: highlighted
+                    groupChoice: true
+                    interactive: panel.pending === null
+                    onClicked: panel.selectedName = modelData.name
+                }
+            }
+        }
+
+        Text {
+            width: parent.width
+            visible: panel.tab === 0 && panel.arrangeable
+            text: I18n.t("display.position")
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            color: Theme.muted
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.labelFontSize
+            Accessible.role: Accessible.Heading
+            Accessible.name: text
+        }
+
+        Item {
+            id: canvas
+            objectName: "displayCanvas"
+            width: parent.width
+            height: Math.round(width / 2)
+            visible: panel.tab === 0 && panel.arrangeable
+            activeFocusOnTab: true
+            readonly property bool interactive: !panel.busy && !panel.unsettled
+            readonly property var view: Geometry.fit(panel.placed, width, height)
+            // Arrastre en curso: {name, free, spot}, con el sitio bajo el puntero y el que encaja.
+            property var dragging: null
+
+            Accessible.role: Accessible.Grouping
+            Accessible.name: I18n.t("display.canvas_name", {name: panel.chosen})
+            Accessible.description: I18n.t("display.canvas_hint")
+            Accessible.focusable: true
+
+            // Una tecla del lienzo; devuelve si la atiende (las flechas sin modificadores).
+            function key(code: int, modifiers: int, repeated: bool): bool {
+                const direction = ["left", "right", "up", "down"][
+                    [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down].indexOf(code)];
+                if (direction === undefined || modifiers !== Qt.NoModifier)
+                    return false;
+                if (!repeated && interactive)
+                    panel.nudge(direction);
+                return true;
+            }
+
+            Keys.onPressed: event => event.accepted = canvas.key(event.key, event.modifiers, event.isAutoRepeat)
+
+            Rectangle {
+                anchors.fill: parent
+                color: Theme.base
+                radius: Theme.radius
+                border.width: Theme.borderWidth
+                border.color: canvas.activeFocus ? Theme.accent : Theme.surface
+            }
+
+            Repeater {
+                model: panel.placed
+
+                Rectangle {
+                    id: tile
+                    required property var modelData
+                    readonly property bool dragged: canvas.dragging !== null && canvas.dragging.name === modelData.name
+                    readonly property bool picked: modelData.name === panel.chosen
+                    x: Math.round(((dragged ? canvas.dragging.free.x : modelData.x) - canvas.view.left) * canvas.view.scale)
+                    y: Math.round(((dragged ? canvas.dragging.free.y : modelData.y) - canvas.view.top) * canvas.view.scale)
+                    width: Math.max(1, Math.round(modelData.width * canvas.view.scale))
+                    height: Math.max(1, Math.round(modelData.height * canvas.view.scale))
+                    z: dragged ? 2 : 0
+                    opacity: dragged ? 0.7 : 1
+                    color: Theme.surface
+                    radius: Math.round(Theme.radius / 2)
+                    border.width: picked ? 2 * Theme.borderWidth : Theme.borderWidth
+                    border.color: picked ? Theme.accent : Theme.muted
+
+                    // Solo el número, el mismo que enseña Identificar; el nombre completo va en Accessible.name.
+                    // El tamaño sigue al rectángulo y se ajusta para que no se corte ni se salga.
+                    clip: true
+
+                    Text {
+                        anchors.fill: parent
+                        anchors.margins: tile.border.width
+                        text: String(tile.modelData.number)
+                        textFormat: Text.PlainText
+                        fontSizeMode: Text.Fit
+                        minimumPixelSize: 1
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        color: Theme.text
+                        font.family: Theme.fontFamily
+                        font.bold: true
+                        font.pixelSize: Math.max(1, Math.round(Math.min(tile.width, tile.height) * 0.6))
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: I18n.t("display.monitor_label", {number: tile.modelData.number, name: tile.modelData.name})
+                    }
+                }
+            }
+
+            // Dónde quedaría el monitor si se soltara ahora.
+            Rectangle {
+                visible: canvas.dragging !== null
+                x: canvas.dragging === null ? 0
+                    : Math.round((canvas.dragging.spot.x - canvas.view.left) * canvas.view.scale)
+                y: canvas.dragging === null ? 0
+                    : Math.round((canvas.dragging.spot.y - canvas.view.top) * canvas.view.scale)
+                width: Math.max(1, Math.round((canvas.dragging?.width ?? 0) * canvas.view.scale))
+                height: Math.max(1, Math.round((canvas.dragging?.height ?? 0) * canvas.view.scale))
+                z: 1
+                color: Theme.clear
+                border.width: 2 * Theme.borderWidth
+                border.color: Theme.accent
+            }
+
+            MouseArea {
+                id: pointer
+                objectName: "displayPointer"
+                anchors.fill: parent
+                enabled: canvas.interactive
+                preventStealing: true
+                // Qué monitor se agarró y a qué distancia de su esquina.
+                property var grab: null
+
+                function logical(mouse: var): var {
+                    return {x: mouse.x / canvas.view.scale + canvas.view.left,
+                            y: mouse.y / canvas.view.scale + canvas.view.top};
+                }
+
+                function release(): void {
+                    grab = null;
+                    canvas.dragging = null;
+                }
+
+                // El agarrado, tal como está ahora en lo leído: undefined si se desconectó o si en
+                // su conector hay ya otro monitor.
+                function grabbed(): var {
+                    return panel.placed.find(item => grab !== null && panel.sameMonitor(item, grab));
+                }
+
+                // El contorno que queda con la pantalla agarrada con su esquina en `free`, sobre la
+                // disposición de ahora; si el monitor ya no está, se suelta el arrastre.
+                function aim(free: var): void {
+                    const item = grabbed();
+                    if (item === undefined) {
+                        release();
+                        return;
+                    }
+                    const near = Math.max(1, Math.round(10 / canvas.view.scale));
+                    canvas.dragging = {name: item.name, width: item.width, height: item.height, free: free,
+                                       spot: Geometry.target(panel.placed, item.name, free.x, free.y, near)};
+                }
+
+                // Los tres tiempos del arrastre, con el punto en píxeles del lienzo.
+                function take(mouse: var): void {
+                    canvas.forceActiveFocus(Qt.MouseFocusReason);
+                    const at = logical(mouse);
+                    const hit = panel.placed.slice().reverse().find(item => at.x >= item.x && at.x < item.x + item.width
+                        && at.y >= item.y && at.y < item.y + item.height);
+                    if (hit === undefined)
+                        return;
+                    panel.selectedName = hit.name;
+                    grab = {name: hit.name, make: hit.make, model: hit.model, serial: hit.serial,
+                            dx: at.x - hit.x, dy: at.y - hit.y};
+                }
+
+                function follow(mouse: var): void {
+                    if (grab === null)
+                        return;
+                    const at = logical(mouse);
+                    aim({x: Math.round(at.x - grab.dx), y: Math.round(at.y - grab.dy)});
+                }
+
+                function finish(): void {
+                    const dropped = canvas.dragging;
+                    const output = grab === null ? undefined
+                        : panel.outputs.find(item => item.active && panel.sameMonitor(item, grab));
+                    release();
+                    if (output !== undefined && dropped !== null)
+                        panel.moveTo(output, dropped.spot.x, dropped.spot.y);
+                }
+
+                onPressed: mouse => take(mouse)
+                onPositionChanged: mouse => follow(mouse)
+                onReleased: finish()
+                onCanceled: release()
+
+                // Una lectura nueva durante el arrastre (otra pantalla se va o llega, o cambia de
+                // tamaño): el contorno se recalcula con ella, y si la agarrada ya no está, se suelta.
+                Connections {
+                    target: panel
+                    function onPlacedChanged() {
+                        if (pointer.grab !== null && pointer.grabbed() === undefined)
+                            pointer.release();
+                        else if (pointer.grab !== null && canvas.dragging !== null)
+                            pointer.aim(canvas.dragging.free);
+                    }
+                }
+            }
+        }
+
+        IconButton {
+            objectName: "displayIdentify"
+            width: parent.width
+            visible: panel.tab === 0 && panel.outputs.length > 1
+            elideLabel: true
+            ignoreAutoRepeat: true
+            label: I18n.t("display.identify")
+            description: I18n.t("display.identify_description")
+            onClicked: panel.identifying = true
+        }
+
         RefocusRepeater {
             id: rows
-            model: panel.outputs
+            // Solo los ajustes del monitor elegido.
+            model: panel.outputs.filter(output => output.name === panel.chosen)
             // La pantalla que tenía el foco, o su pregunta, se ha desconectado.
             onRebuilt: (lost, reason) => {
                 if (lost && !panel.focusInside())
@@ -900,6 +1387,10 @@ Item {
                 id: entry
                 required property var modelData
                 readonly property bool asking: panel.confirming && panel.sameMonitor(modelData, panel.pending)
+                // Los ajustes del monitor solo están en su pestaña; la pregunta, en las dos.
+                readonly property bool listed: panel.tab === 1
+                // Y los que solo tiene un monitor encendido.
+                readonly property bool settings: listed && modelData.active
                 width: contents.width
                 spacing: Math.round(Theme.spacing / 4)
 
@@ -919,7 +1410,11 @@ Item {
                 function giveBackFocus(control: string): void {
                     for (let item = panel.focusedItem; item; item = item.parent) {
                         if (item === buttons) {
-                            rows.controls(entry).find(found => found.objectName === control)?.forceActiveFocus();
+                            // El lienzo no es de la fila: lo movido con él se devuelve a él.
+                            const target = control === "displayCanvas" ? (canvas.visible ? canvas : undefined)
+                                : rows.controls(entry).find(found => found.objectName === control);
+                            // Si su pestaña ya no está a la vista, el teclado va a la pestaña en que se está.
+                            (target ?? rows.controls(tabs).find(found => found.highlighted))?.forceActiveFocus();
                             return;
                         }
                     }
@@ -927,6 +1422,7 @@ Item {
 
                 Text {
                     width: parent.width
+                    visible: entry.listed
                     text: I18n.t("display.output_name", {
                         name: entry.modelData.name,
                         device: [entry.modelData.make, entry.modelData.model].filter(part => part !== "").join(" ")
@@ -942,7 +1438,7 @@ Item {
 
                 Text {
                     width: parent.width
-                    visible: !entry.modelData.active
+                    visible: entry.listed && !entry.modelData.active
                     text: I18n.t("display.output_off")
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
@@ -954,47 +1450,39 @@ Item {
                 }
 
                 IconButton {
-                    objectName: "displayScale"
+                    objectName: "displayPower"
                     width: parent.width
-                    visible: entry.modelData.active
+                    visible: entry.listed
                     elideLabel: true
                     ignoreAutoRepeat: true
-                    label: I18n.t("display.scale_value", {scale: entry.modelData.scale})
-                    description: I18n.t("display.scale_change", {scale: entry.modelData.scale})
-                    interactive: !panel.busy && !panel.unsettled && panel.scaleRevertible(entry.modelData)
-                    onClicked: panel.changeScale(entry.modelData)
-                }
-
-                IconButton {
-                    objectName: "displayMode"
-                    width: parent.width
-                    visible: entry.modelData.active
-                    elideLabel: true
-                    ignoreAutoRepeat: true
-                    label: I18n.t("display.mode_value", {mode: entry.modelData.mode})
-                    description: I18n.t("display.mode_change", {mode: entry.modelData.mode})
-                    interactive: !panel.busy && !panel.unsettled && entry.modelData.modes.length > 1
-                        && entry.modelData.mode !== "" && panel.revertible(entry.modelData)
-                    onClicked: panel.changeMode(entry.modelData)
+                    icon: Icons.glyph("power")
+                    label: I18n.t(entry.modelData.active ? "display.power_off" : "display.power_on")
+                    description: I18n.t(entry.modelData.active ? "display.power_off_description" : "display.power_on_description",
+                        {name: entry.modelData.name})
+                    interactive: !panel.busy && !panel.unsettled && panel.switchable(entry.modelData)
+                    onClicked: panel.switchOutput(entry.modelData)
                 }
 
                 Text {
+                    objectName: "displayLastOutput"
                     width: parent.width
-                    visible: entry.modelData.active
-                    text: I18n.t("display.rotation")
+                    visible: entry.settings && !panel.switchable(entry.modelData)
+                    text: I18n.t("display.last_output")
                     textFormat: Text.PlainText
-                    elide: Text.ElideRight
+                    wrapMode: Text.WordWrap
                     color: Theme.muted
                     font.family: Theme.fontFamily
-                    font.pixelSize: Theme.labelFontSize
+                    font.pixelSize: Theme.bodyFontSize
                     Accessible.role: Accessible.StaticText
                     Accessible.name: text
                 }
 
+                Caption { visible: entry.settings; text: I18n.t("display.rotation") }
+
                 Grid {
                     id: angles
                     width: parent.width
-                    visible: entry.modelData.active
+                    visible: entry.settings
                     columns: 4
                     spacing: Math.round(Theme.spacing / 4)
 
@@ -1006,6 +1494,8 @@ Item {
                             objectName: "displayAngle" + modelData
                             ignoreAutoRepeat: true
                             width: (angles.width - 3 * angles.spacing) / 4
+                            elideLabel: true
+                            icon: Icons.glyph("orientation-" + modelData)
                             label: modelData + "°"
                             description: I18n.t("display.rotate_to", {name: entry.modelData.name, angle: modelData})
                             highlighted: panel.angle(entry.modelData.transform) === modelData
@@ -1013,51 +1503,136 @@ Item {
                             checked: highlighted
                             groupChoice: true
                             interactive: !panel.busy && !panel.unsettled
-                            onClicked: panel.arrange("rotate", entry.modelData, modelData)
+                            onClicked: panel.rotate(entry.modelData, modelData)
                         }
                     }
                 }
 
-                Text {
-                    width: parent.width
-                    visible: entry.modelData.active && panel.arrangeable
-                    text: I18n.t("display.position")
-                    textFormat: Text.PlainText
-                    elide: Text.ElideRight
-                    color: Theme.muted
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.labelFontSize
-                    Accessible.role: Accessible.StaticText
-                    Accessible.name: text
-                }
+                // Solo las resoluciones y frecuencias que la pantalla anuncia.
+                Caption { visible: entry.settings && resolutions.count > 0; text: I18n.t("display.resolution") }
 
                 Grid {
-                    id: sides
+                    id: resolutions
+                    readonly property int count: panel.sizes(entry.modelData).length
                     width: parent.width
-                    visible: entry.modelData.active && panel.arrangeable
-                    columns: 2
+                    visible: entry.settings && count > 0
+                    columns: 3
                     spacing: Math.round(Theme.spacing / 4)
 
                     Repeater {
-                        model: [
-                            {side: "left", text: I18n.t("display.place_left")},
-                            {side: "right", text: I18n.t("display.place_right")},
-                            {side: "above", text: I18n.t("display.place_above")},
-                            {side: "below", text: I18n.t("display.place_below")}
-                        ]
+                        model: panel.sizes(entry.modelData)
 
                         IconButton {
-                            required property var modelData
-                            objectName: "displaySide" + modelData.side
+                            required property string modelData
+                            objectName: "displayResolution" + modelData
                             ignoreAutoRepeat: true
-                            width: (sides.width - sides.spacing) / 2
+                            width: (resolutions.width - 2 * resolutions.spacing) / 3
                             elideLabel: true
-                            label: modelData.text
-                            description: I18n.t("display.place_of", {name: entry.modelData.name, place: modelData.text})
-                            interactive: !panel.busy && !panel.unsettled
-                            onClicked: panel.arrange("place", entry.modelData, modelData.side)
+                            label: modelData
+                            description: I18n.t("display.mode_change", {mode: modelData})
+                            highlighted: panel.sizeOf(entry.modelData.mode) === modelData
+                            checkable: true
+                            checked: highlighted
+                            groupChoice: true
+                            interactive: !panel.busy && !panel.unsettled && entry.modelData.mode !== ""
+                                && panel.revertible(entry.modelData)
+                            onClicked: panel.setSize(entry.modelData, modelData)
                         }
                     }
+                }
+
+                Caption { visible: entry.settings && pace.count > 1; text: I18n.t("display.refresh_rate") }
+
+                Grid {
+                    id: pace
+                    readonly property int count: panel.rates(entry.modelData).length
+                    width: parent.width
+                    visible: entry.settings && count > 1
+                    columns: 3
+                    spacing: Math.round(Theme.spacing / 4)
+
+                    Repeater {
+                        model: panel.rates(entry.modelData)
+
+                        IconButton {
+                            required property string modelData
+                            objectName: "displayMode" + modelData
+                            ignoreAutoRepeat: true
+                            width: (pace.width - 2 * pace.spacing) / 3
+                            elideLabel: true
+                            label: panel.rateOf(modelData) === "" ? modelData
+                                : I18n.t("display.rate_value", {rate: panel.rateOf(modelData)})
+                            description: I18n.t("display.mode_change", {mode: modelData})
+                            highlighted: entry.modelData.mode === modelData
+                            checkable: true
+                            checked: highlighted
+                            groupChoice: true
+                            interactive: !panel.busy && !panel.unsettled && entry.modelData.mode !== ""
+                                && panel.revertible(entry.modelData)
+                            onClicked: panel.setMode(entry.modelData, modelData, objectName)
+                        }
+                    }
+                }
+
+                Caption { visible: entry.settings; text: I18n.t("display.scale") }
+
+                Grid {
+                    id: zoom
+                    width: parent.width
+                    visible: entry.settings
+                    columns: 4
+                    spacing: Math.round(Theme.spacing / 4)
+
+                    Repeater {
+                        model: panel.scales
+
+                        IconButton {
+                            required property real modelData
+                            objectName: "displayScale" + modelData
+                            ignoreAutoRepeat: true
+                            width: (zoom.width - 3 * zoom.spacing) / 4
+                            elideLabel: true
+                            label: I18n.t("display.scale_value", {scale: modelData})
+                            description: I18n.t("display.scale_change", {scale: modelData})
+                            highlighted: Math.abs(entry.modelData.exact_scale - modelData) < 0.01
+                            checkable: true
+                            checked: highlighted
+                            groupChoice: true
+                            interactive: !panel.busy && !panel.unsettled && panel.scaleRevertible(entry.modelData)
+                            onClicked: panel.setScale(entry.modelData, modelData)
+                        }
+                    }
+                }
+
+                Caption { visible: entry.settings; text: I18n.t("display.adaptive_sync") }
+
+                IconButton {
+                    objectName: "displayVrr"
+                    width: parent.width
+                    visible: entry.settings
+                    elideLabel: true
+                    ignoreAutoRepeat: true
+                    icon: Icons.glyph(entry.modelData.vrr === true ? "checkbox-on" : "checkbox-off")
+                    label: I18n.t(entry.modelData.vrr === true ? "display.adaptive_sync_on" : "display.adaptive_sync_off")
+                    description: I18n.t("display.adaptive_sync_toggle", {name: entry.modelData.name})
+                    checkable: true
+                    checked: entry.modelData.vrr === true
+                    interactive: !panel.busy && !panel.unsettled && panel.vrrAvailable(entry.modelData)
+                    onClicked: panel.setVrr(entry.modelData, entry.modelData.vrr !== true)
+                }
+
+                Text {
+                    objectName: "displayVrrNote"
+                    width: parent.width
+                    visible: entry.settings && !panel.vrrAvailable(entry.modelData)
+                    text: I18n.t("display.adaptive_sync_unsupported")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
                 }
 
                 Text {

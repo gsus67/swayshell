@@ -21,7 +21,14 @@ al origen, así que el menú y `scripts/bootstrap.sh` pueden actualizarla.
    siguen disponibles. Si esa copia se hizo antes con `--branch vX.Y.Z`, queda
    en una etiqueta sin rama: el instalador crea en ella la rama local `main`
    (sin tocar los archivos) para que el menú y `scripts/bootstrap.sh` puedan
-   actualizarla.
+   actualizarla. Antes de crear la rama, el instalador comprueba la copia sin
+   aplicar tu configuración de Git y, en estos casos, no la toca y solo avisa:
+   si `.git/HEAD` no se puede leer o está vacío; si `.git/config` falta, es un
+   enlace o tiene ajustes que la actualización del menú no admite; o si
+   existen `.git/info/attributes`, `.git/info/grafts` o `.git/commondir`. Si
+   la actualización del menú o `scripts/bootstrap.sh` la rechazan después,
+   vuelve a clonarla. Si no puede crear la rama, avisa con los comandos para
+   hacerlo a mano.
 
 Para fijar una versión publicada, con comprobación de checksum y firmas, usa la
 instalación verificada de abajo. La
@@ -182,6 +189,22 @@ Si la ventana flotante no está disponible, usan el terminal interactivo actual.
 Sin ninguna de esas opciones, se omite la instalación de paquetes incluso
 con `--yes`.
 swayshell requiere Python 3.11 o posterior y un gestor de usuario de systemd.
+
+Sin Python 3.11 el instalador no puede cargar los catálogos de idioma y muestra
+sus mensajes (dependencias que faltan, preguntas de instalación, uso, opción
+desconocida, Python necesario y negativa a ejecutarse como root) con los textos
+en español e inglés escritos en `scripts/install.sh`. El idioma lo decide la
+primera de estas variables que tenga valor: `LC_ALL`, `LC_MESSAGES` y `LANG`
+(en ese orden). Si su valor es `en`, `en_XX`, `en-XX`, `en.codificación` o
+`en@modificador`, el instalador habla inglés; con cualquier otro valor, o si
+ninguna está definida, habla español. `LANGUAGE` se ignora.
+
+Con Python 3.11 la regla es la misma, de modo que los mensajes no cambian de
+idioma cuando Python pasa a estar disponible: el `lang` de `config.json` del
+usuario manda siempre, y solo si ese archivo no existe o no fija `es` ni `en`
+se usa el idioma del sistema descrito arriba. La ventana del instalador sigue
+esta misma regla para el idioma que marca de entrada, que es el primero que se
+guarda si no se elige otro.
 
 El instalador incluye siempre `bubblewrap` (`bwrap`) e `icoutils` (`icotool` y
 `wrestool`) en la confirmación general de dependencias. Se usan para extraer
