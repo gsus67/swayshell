@@ -551,9 +551,9 @@ junto a su tinta el estado que significa (`stateKind`: `warning`, `critical`
 o `accent`; vacío si no hay estado). Ni el estado atenuado ni el acento fijo
 que solo identifica el botón de inicio y el menú del sistema son un estado:
 no llevan marca, y bajo el puntero o el foco el texto toma la tinta normal de
-la barra si el acento no se lee sobre ese relleno. La marca mide un píxel de
-grosor, queda dentro del botón y bajo el texto y el icono (pegada al borde
-inferior en la barra más baja). En los controles de
+la barra si su tinta no se lee sobre ese relleno. Cada línea de la marca mide
+1 px de grosor y el punto 3×3 px; queda dentro del botón y bajo el texto y el
+icono (pegada al borde inferior en la barra más baja). En los controles de
 panel, un chip con relleno de acento (el editor de la disposición de la barra)
 dibuja el foco con un borde del color de su tinta (`focusRing`), para
 distinguirlo del puntero.
@@ -1805,6 +1805,13 @@ Los únicos imports de swayshell permitidos para un módulo son `qs.core` y
 (descripción accesible) y `visualState` (`active` o `warning`). Opcionalmente
 `iconSource` (imagen local que sustituye al glifo cuando ya ha cargado; hasta entonces se ve el glifo) e `iconTone`
 (`dark` o `light`, para teñir una imagen monocroma con el color del indicador).
+`contentColor` fija la tinta del texto y del icono (por defecto, la de la
+barra). Si un módulo la usa para señalar un estado (por ejemplo `Theme.warning`
+o `Theme.critical`), debe fijar junto a ella `stateKind`: `warning`, `critical`
+o `accent` (un estado vivo); vacío, el valor por defecto, significa que no hay
+estado. Sin `stateKind` no hay marca y, bajo el puntero o el foco, la tinta se
+sustituye por la normal de la barra donde no se lee sobre ese relleno, sin
+distinguir el estado.
 También ofrece `barPosition` (`top`, `bottom`, `left` o `right`), útil para
 abrir menús alejándose de la barra, y `detailText`, una segunda línea que
 acompaña a `text` en barras horizontales cuando el widget muestra texto.

@@ -118,9 +118,10 @@ class BarModulesThemeTests(unittest.TestCase):
         # Loads IconButton and the modules that tell the state through stateKind (temperature, battery, vpn,
         # plus the fixed accent of the start menu and the system menu, which is no state) and gives each the
         # focus, which puts it on barHover like the pointer does (onBarHover reads `hovered || activeFocus`; an
-        # offscreen window has no pointer to move). Where the ink does not read there the caption takes the
-        # foreground and a mark of its own form shows, inside the button and under the text; where it reads the
-        # ink stays and nothing is drawn. Every theme, mode, bar look, bar background and bar height is sampled.
+        # offscreen window has no pointer to move, so the pointer is tested through the focus). Where the ink
+        # does not read there the caption takes the foreground and a mark of its own form shows, inside the
+        # button and under the text; where it reads the ink stays and nothing is drawn. Every theme, mode, bar
+        # look, bar background and bar height is sampled.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shell = root / "shell"
@@ -158,8 +159,8 @@ class BarModulesThemeTests(unittest.TestCase):
         self.assertEqual({s["theme"].split(" ")[1] for s in samples}, {"light", "dark"})
         self.assertEqual({s["variant"].split(" ")[0] for s in samples}, {"swayshell", "catppuccin"})
         self.assertEqual({s["variant"].split(" ")[1] for s in samples}, {"solid", "glass", "transparent"})
-        self.assertEqual(len({s["variant"] for s in samples}), 5)
-        self.assertEqual(len(samples), len(expected_shapes) * len(themes) * 2 * 5)
+        self.assertEqual(len({s["variant"] for s in samples}), 6)
+        self.assertEqual(len(samples), len(expected_shapes) * len(themes) * 2 * 6)
         marked = {}
         for sample in samples:
             name, theme = sample["name"], sample["theme"]
@@ -199,7 +200,13 @@ class BarModulesThemeTests(unittest.TestCase):
         for name in ("muted", "foreground", "fixed accent", "start menu", "system menu"):
             self.assertEqual(marked.get(name, set()), set(), name)
         # The kind, not the color, decides the form: the same ink gives two shapes and two inks give one.
-        self.assertEqual({s["shape"] for s in samples if s["name"].endswith("kind on the warning ink")}, {"double"})
+        by_case = {(s["name"], s["theme"], s["variant"]): s for s in samples}
+        for (name, theme, variant), sample in by_case.items():
+            if name == "critical kind on the warning ink":
+                warning = by_case[("warning", theme, variant)]
+                self.assertEqual(sample["ink"], warning["ink"])
+                self.assertEqual((warning["shape"], sample["shape"]), ("single", "double"))
+                self.assertEqual(sample["shape"], by_case[("critical", theme, variant)]["shape"])
 
 
 MARK_PROBE = """
@@ -216,7 +223,7 @@ ShellRoot {
     readonly property var variants: [
         {look: "swayshell", mode: "solid", height: 26}, {look: "swayshell", mode: "glass", height: 26},
         {look: "swayshell", mode: "transparent", height: 40}, {look: "catppuccin", mode: "solid", height: 24},
-        {look: "catppuccin", mode: "transparent", height: 26}
+        {look: "catppuccin", mode: "glass", height: 40}, {look: "catppuccin", mode: "transparent", height: 26}
     ]
     readonly property var cases: [
         {name: "warning", button: warning}, {name: "critical", button: critical}, {name: "urgent", button: urgent},
