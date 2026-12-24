@@ -244,8 +244,8 @@ class NotificationTests(unittest.TestCase):
                              ("NotificationUrgency.Critical", "2"),
                              ("notification.id", "notification.serial"),
                              ("    id: service\n", ("    id: service\n"
-                                              "    readonly property var testServer: server\n"
-                                              "    readonly property var testPopups: popups\n"))):
+                                                    "    readonly property var testServer: server\n"
+                                                    "    readonly property var testPopups: popups\n"))):
                 self.assertIn(old, source)
                 source = source.replace(old, new)
             (core / "NotificationService.qml").write_text(source)

@@ -135,12 +135,13 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 ni las importaciones que la siguen necesitan `noqa: E402`; la línea solo lleva
 `F401` porque `profile_env` se importa por su efecto.
 
-La sección `[lint.isort]` de `ruff.toml` agrupa `tests` en un bloque propio, justo
-tras la biblioteca estándar, para que `from tests.unit import profile_env` quede
-antes del código del proyecto. Por eso `profile_env` va en su propio bloque de
-importaciones o seguido de un comentario `# isort: split`; si no, ruff lo reordena
-con las importaciones del proyecto y la prueba deja de cargar el perfil desechable
-a tiempo.
+La sección `ayudas-de-pruebas` de `[lint.isort]` en `ruff.toml` agrupa `tests` en
+un bloque propio, justo tras la biblioteca estándar, así que ruff ya coloca
+`tests...` antes de `swayshell` y `maintenance` y `profile_env` se carga antes del
+código del proyecto. El comentario `# isort: split` sirve para conservar el orden
+entre importaciones de la MISMA sección: p. ej. `from tests.unit import profile_env`
+debe ir antes de `from tests import ci_shards`, y sin el `split` ruff las
+reordenaría alfabéticamente.
 
 Antes de esa importación solo puede haber la documentación del módulo,
 importaciones de la biblioteca estándar, `ROOT` y rutas derivadas de él, textos
@@ -181,8 +182,8 @@ ruff check --select S .
 ```
 
 Al tocar pruebas, deja además limpio `ruff check tests/unit`: `ruff.toml` activa
-más reglas que la CI (E402 y E731, para que RUF100 no marque sus `noqa`) y las
-ordena con la sección `[lint.isort]`.
+más reglas que la CI (E402 y E731, para que RUF100 no marque sus `noqa`) y ordena
+las importaciones con la sección `[lint.isort]`.
 
 Amplía ShellCheck a los scripts afectados que estén fuera de esos patrones.
 No publiques valores secretos si una herramienta los detecta. Un análisis de

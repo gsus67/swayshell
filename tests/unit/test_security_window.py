@@ -5884,7 +5884,7 @@ class SelinuxQmlTests(QuickshellCase):
                 ("readonly property string helper:", "property string helper:"),
                 unkillable("function previewStop(): void {\n        if (previewProcess.running", "previewProcess"),
                 ("if (!action || !active", ('if (action && action.kind === "test")\n            return ["test"];\n'
-                                           "        if (!action || !active")),
+                                            "        if (!action || !active")),
                 ("interval: 10000", "interval: 1500"),
             ],
             "SpeedTest.qml": [
