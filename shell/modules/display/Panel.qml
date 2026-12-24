@@ -299,10 +299,11 @@ Item {
         return typeof name.normalize === "function" ? name.normalize("NFC") : name;
     }
 
-    // Con un nombre que ya existe se pregunta antes de sustituirla.
+    // Con un nombre que ya existe se pregunta antes de sustituirla. Mientras se lee la lista no se
+    // sabe si existe: no se guarda (Intro o el botón sustituirían una escena sin preguntar).
     function saveScene(): void {
         const name = sceneKey(sceneName.trim());
-        if (busy || unsettled || name === "")
+        if (busy || unsettled || sceneReader.running || name === "")
             return;
         if ((scenes ?? []).some(scene => scene.name === name))
             sceneAsk = {kind: "replace", name: name};
@@ -1803,7 +1804,7 @@ Item {
                 id: saveButton
                 objectName: "displaySceneSave"
                 label: I18n.t("display.scene_save")
-                interactive: !panel.busy && !panel.unsettled && panel.sceneName.trim() !== ""
+                interactive: !panel.busy && !panel.unsettled && !sceneReader.running && panel.sceneName.trim() !== ""
                     && panel.sceneAsk?.kind !== "replace"
                 onClicked: panel.saveScene()
             }

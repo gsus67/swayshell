@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -76,6 +77,35 @@ class SceneTests(unittest.TestCase):
         self.save()
         self.save()
         self.assertEqual(list(self.stored()), [NAME])
+
+    def test_a_monitor_lit_while_waiting_for_the_lock_is_still_turned_off(self):
+        self.save(NAME, [copy.deepcopy(OUTPUTS[0]), copy.deepcopy(OUTPUTS[1])])
+        sway = FakeSway()
+        real_lock = CLI.output_lock
+
+        @contextmanager
+        def connecting_lock():
+            # Mientras otro cambio tenía el cerrojo se enciende un monitor ajeno a la escena.
+            with real_lock():
+                sway.apply("DP-9", ["enable"])
+                yield
+
+        with patch.object(CLI, "output_lock", connecting_lock):
+            self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True}))
+        self.assertFalse(sway.state()["DP-9"]["active"])
+        self.assertEqual({call[4] for call in sway.commands}, {"DP-9"})
+
+    def test_recall_reads_the_screens_once_before_ordering_anything(self):
+        self.save()
+        sway = FakeSway()
+        sway.apply("eDP-1", ["position", "700", "50"])
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True}))
+        before_first_order = []
+        for call in sway.calls:
+            if "--" in call:
+                break
+            before_first_order.append(call)
+        self.assertEqual([call[3] for call in before_first_order], ["get_outputs"])
 
     def test_recall_orders_saved_layout_through_the_same_path(self):
         self.save()
@@ -255,7 +285,7 @@ class SceneTests(unittest.TestCase):
 
     def test_names_are_validated_and_never_paths(self):
         for name in ("", " ", "../x", "a/b", "a\\b", "-x", ".hidden", "..", "x" * 41, " lead", "trail ", "a\nb",
-                     "a\x00b", "a;b", "$(x)", "é\u202e"):
+                     "a\x00b", "a;b", "$(x)", "é\u202e", "a_b", "_x", "x_"):
             for action in ("scene-save", "scene-apply", "scene-delete"):
                 with self.subTest(name=name, action=action):
                     sway = FakeSway()
@@ -402,6 +432,14 @@ class ScenePanelTests(unittest.TestCase):
         self.assertNotIn("function deleteScene(", self.source)
         body = self.function("saveScene")
         self.assertIn('kind: "replace"', body)
+
+    def test_nothing_is_saved_while_the_list_is_being_read(self):
+        # Sin la lista no se sabe si el nombre existe: Intro y el botón sustituirían sin preguntar.
+        self.assertIn("busy || unsettled || sceneReader.running || name === \"\"", self.function("saveScene"))
+        start = self.source.index('objectName: "displaySceneSave"')
+        button = self.source[start:self.source.index("onClicked: panel.saveScene()", start)]
+        self.assertIn("!sceneReader.running", button)
+        self.assertIn("onAccepted: panel.saveScene()", self.source)
 
     def test_the_scene_controls_are_tab_stops_that_keep_and_give_back_the_focus(self):
         body = self.function("outsideFocus")

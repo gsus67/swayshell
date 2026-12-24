@@ -109,7 +109,7 @@ BRIGHTNESS_VCP = re.compile(r"current value =\s*(\d{1,5}),\s*max value =\s*(\d{1
 UNSUPPORTED_VCP = re.compile(r"Unsupported feature code", re.ASCII)
 NAME_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,40}")
 # El nombre de una escena es texto del usuario: sin barras ni nada que se lea como ruta u opción.
-SCENE_PATTERN = re.compile(r"[^\W_][\w .()+-]{0,39}")
+SCENE_PATTERN = re.compile(r"[^\W_](?:[^\W_]|[ .()+-]){0,39}")
 MODE_PATTERN = re.compile(r"\d{3,5}x\d{3,5}(@\d{1,3}(\.\d{1,3})?Hz)?", re.ASCII)
 SCALE_PATTERN = re.compile(r"(0|[1-9]\d?)(\.\d{1,2})?", re.ASCII)
 COORDINATE_PATTERN = re.compile(r"-?(0|[1-9]\d{0,6})", re.ASCII)
@@ -826,7 +826,7 @@ def arrangement(action, name, value, identity):
     así un monitor llevado a la izquierda o arriba de los demás no deja coordenadas negativas.
     Si `move` no cambia la posición de ninguna pantalla, no devuelve entradas.
     """
-    def entries(outputs):
+    def entries(outputs, _data=None):
         rects = geometry(outputs)
         placed = {other: rect[:2] for other, rect in rects.items()}
         shown = next((output for output in outputs if output["name"] == name), None)
@@ -985,16 +985,18 @@ def apply_layout(executor, entries, resized=None, unplaced=False):
 def change_outputs(executor, entries, resized=None, unplaced=False, probing=False):
     """Aplica entradas ya validadas por validate_entry; verifica y restaura si algo falla.
 
-    `entries` puede ser también una función que las calcula a partir de las pantallas actuales.
+    `entries` puede ser también una función que las calcula a partir de las pantallas actuales y de
+    la respuesta de get_outputs de la que salen: una sola lectura, hecha bajo el cerrojo.
     Las pantallas que no figuran no reciben órdenes y deben conservar el encendido, la imagen
     y el modo; Sway puede recolocar las que no tienen posición fija. Con `resized`, si esa
     pantalla cambia de tamaño se fija además la posición de todas. Con `unplaced`, a las entradas
     sin posición se les busca sitio (`find_places`). Con `probing`, si lo único que no se cumple es
     la sincronización adaptable pedida, el fallo es `VrrNotTaken`. Indica si ha ordenado algo.
     """
-    before, scales, custom = read_outputs(executor)
+    data = query(executor, "get_outputs")
+    before, scales, custom = describe(data)
     if callable(entries):
-        entries = entries(before)
+        entries = entries(before, data)
     configure, disable, wanted, others_on = plan_layout(entries, before)
     if not configure and not disable:
         return False
@@ -1231,7 +1233,7 @@ def still_present(entries, unmet=None):
     la que ya no anuncia su modo, solo el modo. En `unmet` se anotan las pantallas que, por eso,
     se quedan con un modo que no es el pedido.
     """
-    def kept(outputs):
+    def kept(outputs, _data=None):
         known = {output["name"]: output for output in outputs}
         result = []
         for entry in entries:
@@ -1438,15 +1440,19 @@ def apply_scene(executor, name):
     scene = read_scenes(scenes_path()).get(name)
     if scene is None:
         raise DisplayError(ERROR_SCENE_UNKNOWN)
-    outputs, _, _, keys = scene_context(executor)
-    entries, missing = scene_match(scene, outputs, keys)
-    if missing:
-        raise DisplayError(ERROR_SCENE_MISSING)
-    in_scene = {entry["name"] for entry in entries}
-    entries = scene_changes(entries, outputs)
-    entries += [{"name": output["name"], "active": False} for output in outputs
-                if output["active"] and output["name"] not in in_scene]
-    if entries and apply_layout(executor, entries, unplaced=True):
+
+    def entries(outputs, data):
+        # Sobre la misma lectura con la que se planifica, hecha bajo el cerrojo: un monitor
+        # conectado entre dos lecturas no se quedaría sin apagar.
+        found, missing = scene_match(scene, outputs, connector_keys(data, outputs))
+        if missing:
+            raise DisplayError(ERROR_SCENE_MISSING)
+        in_scene = {entry["name"] for entry in found}
+        return scene_changes(found, outputs) + [
+            {"name": output["name"], "active": False} for output in outputs
+            if output["active"] and output["name"] not in in_scene]
+
+    if apply_layout(executor, entries, unplaced=True):
         return {"ok": True}
     return {"ok": True, "unchanged": True}
 
