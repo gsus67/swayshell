@@ -909,9 +909,13 @@ interfaz no añade ni quita nunca un dominio permisivo.
 - El resultado es una lista de `{name, kind}` (`kind`: `builtin` o `custom`, según el
   encabezado de la salida). Hasta 1024 dominios; más es `selinux.output_too_large`.
 - Una lectura que falla, que se interrumpe o cuya salida no se entiende es
-  `selinux.permissive_read_failed` (o `selinux.timeout`, `selinux.output_too_large`) y nunca
-  se muestra como «ninguno»; solo una lista vacía y correcta dice que no hay dominios
-  permisivos.
+  `selinux.permissive_read_failed` y nunca se muestra como «ninguno»; solo una lista vacía y
+  correcta dice que no hay dominios permisivos. El puente puede responder `selinux.timeout` o
+  `selinux.output_too_large`, pero la interfaz (`failPermissive`) los muestra también como
+  `selinux.permissive_read_failed`: es una lectura, no hay ningún cambio en duda, así que no
+  sale el «resultado incierto, pudo aplicarse» de `selinux.timeout`. Lo mismo vale para la
+  vista previa de la orden (`failPermissivePreview`, también cuando vence su plazo de 30 s):
+  las dos usan la misma traducción (`permissiveReadFailureKey`).
 - Plazo de 75 s en el puente y 105 s en la interfaz (`permissiveTimeoutMs`); la vista
   previa tiene 30 s. Cerrar la ventana termina las dos (`stopReads`).
 - La lista leída no se conserva: se olvida (con su lectura, su vista previa y la tarjeta de

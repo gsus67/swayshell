@@ -819,7 +819,7 @@ Scope {
         permissivePreviewLoading = false;
         permissivePreviewCommand = "";
         permissivePreviewFailed = true;
-        permissivePreviewMessageKey = key;
+        permissivePreviewMessageKey = permissiveReadFailureKey(key);
     }
 
     function completePermissivePreview(code: int, exitStatus: int, response: string): void {
@@ -891,10 +891,18 @@ Scope {
         permissiveForgotten();
     }
 
+    // A read changes nothing, so no change is in doubt: a time limit or an output that was too large
+    // is the failure of this read, not "uncertain result, it may have been applied". The list and the
+    // preview of its command both show this key.
+    function permissiveReadFailureKey(key: string): string {
+        return key === "selinux.timeout" || key === "selinux.output_too_large"
+            ? "selinux.permissive_read_failed" : key;
+    }
+
     function failPermissive(key: string): void {
         permissiveStatus = "error";
         permissiveDomains = [];
-        permissiveMessageKey = key;
+        permissiveMessageKey = permissiveReadFailureKey(key);
     }
 
     function completePermissive(code: int, exitStatus: int, response: string): void {

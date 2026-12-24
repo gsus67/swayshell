@@ -189,8 +189,10 @@ los dominios permisivos.» y un botón `[Comprobar dominios permisivos
 /usr/sbin/semanage permissive -l`, la acción `list-permissive` del puente) y
 solo la lanza tras confirmar; el resultado se valida (lista cerrada de nombres
 de dominio y de tipo `builtin`/`custom`, con tope de tamaño) y cualquier otra
-orden, un plazo vencido (`selinux.timeout`) o un fallo se muestra como error,
-nunca como «Ningún dominio es permisivo.». La tarjeta no añade ni quita
+orden, un plazo vencido, una salida demasiado grande o un fallo se muestra como
+error de lectura (`selinux.permissive_read_failed`), nunca como «Ningún dominio es permisivo.»;
+lo mismo vale si la vista previa de la orden agota su plazo o su salida es demasiado grande
+(no sale el «resultado incierto, pudo aplicarse» de una escritura). La tarjeta no añade ni quita
 dominios. El resultado **se olvida** al cerrar la ventana, al pulsar
 `[Actualizar]`, al volver a Enforcing y cada vez que se vuelve a leer el resumen
 (lista, orden y error; lo hace `SelinuxService.refresh()`), así que al reabrir

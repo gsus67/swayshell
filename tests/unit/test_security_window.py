@@ -4387,8 +4387,17 @@ ShellRoot {
             check(name, shownBefore && failedRead(listing, listingView, "selinux.permissive_read_failed"));
         }
         // The keys of the helper's own failures are shown with their own text.
-        answer(listing, JSON.stringify({ok: false, messageKey: "selinux.timeout"}));
-        check("pd_failed_key", failedRead(listing, listingView, "selinux.timeout"));
+        answer(listing, JSON.stringify({ok: false, messageKey: "selinux.apply_failed"}));
+        check("pd_failed_key", failedRead(listing, listingView, "selinux.apply_failed"));
+        // A read changes nothing: a time limit or a too large output is the failure of the read, never
+        // "uncertain result, it may have been applied".
+        for (const key of ["selinux.timeout", "selinux.output_too_large"]) {
+            answer(listing, JSON.stringify({ok: false, messageKey: key}));
+            check("pd_read_key_" + key, failedRead(listing, listingView, "selinux.permissive_read_failed")
+                && statusText(listingView) !== I18n.t(key));
+            listing.failPermissive(key);
+            check("pd_fail_direct_" + key, failedRead(listing, listingView, "selinux.permissive_read_failed"));
+        }
         answer(listing, JSON.stringify({ok: false, messageKey: "selinux.permissive_read_failed"}));
         check("pd_failed_own_key", failedRead(listing, listingView, "selinux.permissive_read_failed"));
 
@@ -4426,8 +4435,16 @@ ShellRoot {
             previewAnswer(listing, text, code);
             check(name, failedPreview(listing, "selinux.permissive_read_failed"));
         }
-        previewAnswer(listing, JSON.stringify({ok: false, messageKey: "selinux.timeout"}));
-        check("pv_failed_key", failedPreview(listing, "selinux.timeout"));
+        previewAnswer(listing, JSON.stringify({ok: false, messageKey: "selinux.apply_failed"}));
+        check("pv_failed_key", failedPreview(listing, "selinux.apply_failed"));
+        // The preview of a read changes nothing either: a time limit or a too large output is the failure
+        // of the read, never "uncertain result, it may have been applied".
+        for (const key of ["selinux.timeout", "selinux.output_too_large"]) {
+            previewAnswer(listing, JSON.stringify({ok: false, messageKey: key}));
+            check("pv_read_key_" + key, failedPreview(listing, "selinux.permissive_read_failed"));
+            listing.failPermissivePreview(key);
+            check("pv_fail_direct_" + key, failedPreview(listing, "selinux.permissive_read_failed"));
+        }
         previewAnswer(listing, JSON.stringify({ok: true, messageKey: "", command: cmd}));
         check("pv_good", listing.permissivePreviewReady && listing.permissivePreviewCommand === cmd
             && !listing.permissivePreviewFailed
@@ -4508,10 +4525,11 @@ ShellRoot {
             stage = 3;
         } else if (stage === 3 && timing.permissiveStatus === "error") {
             // The time limit ends the read: an error with its own text, never an empty list.
-            check("pt_timeout", failedRead(timing, timingView, "selinux.timeout") && !timing.permissiveStarting);
+            check("pt_timeout", failedRead(timing, timingView, "selinux.permissive_read_failed")
+                && !timing.permissiveStarting);
             stage = 4;
         } else if (stage === 4 && !timing.permissiveRunning) {
-            check("pt_stays_error", failedRead(timing, timingView, "selinux.timeout"));
+            check("pt_stays_error", failedRead(timing, timingView, "selinux.permissive_read_failed"));
             stage = 9;
         }
     }
