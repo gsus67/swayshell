@@ -35,6 +35,9 @@ OPTIONS = (
     "-c", "core.symlinks=true",
     "-c", "core.hooksPath=/dev/null",
     "-c", "core.fsmonitor=false",
+    # The user's attributes and ignore files (also under XDG_CONFIG_HOME) must not touch the scripts.
+    "-c", "core.attributesFile=/dev/null",
+    "-c", "core.excludesFile=/dev/null",
     "-c", "http.followRedirects=false",
     "-c", "submodule.recurse=false",
     "-c", "protocol.allow=never",
@@ -162,6 +165,16 @@ def available(path):
 def checkout_state(repo):
     # Read raw repository configuration before running commands that can honor it.
     config_error = "startmenu.shell_update_config"
+    # Git cannot be told to skip $GIT_DIR/info/attributes, and `eol` or `ident` there would rewrite the scripts.
+    # Like scripts/bootstrap.sh, refuse the file even when it is empty: anything there is a local override.
+    try:
+        (repo.common_dir / "info/attributes").lstat()
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        raise UpdateError(config_error) from exc
+    else:
+        raise UpdateError(config_error)
     config_file = str(repo.common_dir / "config")
     config = {}
     result = run_git(git_args("config", "--file", config_file, "--no-includes", "--null", "--list"), error=config_error)

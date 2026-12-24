@@ -61,6 +61,38 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   de seguridad usa `Theme.muted` opaco (antes un `muted` al 30 %), y las etiquetas de los espacios
   de trabajo vacíos y de los módulos inactivos del editor de la barra ya no se desvanecen (0,45 y
   0,60 de opacidad bajaban el texto de 4,5:1): se distinguen por la tinta `Theme.muted`.
+- **La actualización con Git ignora los atributos y las exclusiones del usuario (#376).** El
+  Git de la actualización del menú no fijaba `core.attributesFile` ni `core.excludesFile` y
+  conservaba `XDG_CONFIG_HOME`, de modo que un `~/.config/git/attributes` con `eol=crlf`
+  reescribía los scripts con CRLF al actualizar. Ahora ambos apuntan a `/dev/null`. El
+  instalador (`scripts/install.sh`), al adoptar una copia hecha en una etiqueta de versión,
+  aísla también Git (sin atributos, exclusiones, `fsmonitor` ni objetos de reemplazo) y, como
+  `scripts/bootstrap.sh`, solo acepta en `.git/config` los mismos ajustes que la actualización
+  del menú (`CONFIG_KEYS` y `BRANCH_KEY` de `lib/swayshell/shell_update.py`, p. ej.
+  `user.email`, `branch.<x>.merge` o `extensions.refstorage`, que ya no dan un aviso falso;
+  `core.filemode`, `core.autocrlf`, `core.eol`, `core.ignorecase`, `core.symlinks`,
+  `core.hooksPath` y `core.fsmonitor` se anulan con `-c`), sin `commondir`, `info/grafts` ni
+  `info/attributes`. Lee `.git/HEAD` en bruto y no hace nada, ni avisa, si la copia ya está en
+  una rama (el respaldo `reftable` escribe siempre un `HEAD` simbólico de relleno,
+  `refs/heads/.invalid`, que no indica nada: en ese caso decide Git); si no, lo comprueba antes
+  de ejecutar ningún otro comando de Git y, si no se cumple, avisa (con un mensaje propio, que
+  no manda ejecutar Git a mano) y no toca la copia. Si `.git/HEAD` existe pero no se puede
+  leer o está vacío, avisa con un mensaje traducido en lugar de dejar pasar el error del
+  shell. Nuevas pruebas, con un perfil aislado, comprueban la actualización con atributos
+  CRLF, el aislamiento de Git en el instalador y en `scripts/bootstrap.sh` (todas las
+  anulaciones `-c` en cada llamada), que ambas listas coinciden con la de Python y que cada
+  clave tiene su caso de aceptación (la de `core.hooksPath` en el instalador y la de
+  `core.fsmonitor` en el bootstrap solo afirman que el gancho no se ejecuta después de
+  comprobar que Git sin aislar sí lo ejecuta con esos mismos comandos), el rechazo de
+  ajustes locales como `core.sshCommand` también en el bootstrap, la adopción de una copia
+  con `reftable`, el `HEAD` de relleno y el `HEAD` ilegible o vacío, y que un archivo
+  ignorado solo por el `ignore` del usuario sigue contando como cambio. Git no permite
+  ignorar `.git/info/attributes` de la propia copia, que podría reescribir los scripts
+  (`eol`, `ident`): la actualización del menú, el instalador y `scripts/bootstrap.sh` se
+  niegan si existe, aunque esté vacío (con pruebas de que el bootstrap falla sin tocar la
+  copia). `.git/info/exclude` no hace falta aislarlo: la comprobación del árbol ya cuenta
+  como sucio cualquier archivo ignorado (salvo cachés de Python) y la fusión usa
+  `--no-overwrite-ignore`.
 - **El instalador habla español o inglés también sin Python (#375).** Sin Python 3.11 el
   instalador no puede cargar los catálogos y casi todos sus mensajes (dependencias que faltan,
   preguntas de instalación, uso, opción desconocida, Python necesario) salían solo en español, y

@@ -661,6 +661,8 @@
   "install.tty_login_prompt": "¿Arrancar Sway automáticamente al iniciar sesión en tty1? [S/n]",
   "install.next_login": "swayshell arrancará al iniciar sesión en Sway.",
   "install.release_branch_failed": "Aviso: no se pudo crear la rama main en {path}. Las actualizaciones del menú la necesitan; ejecuta: git -C {path} switch -c main && git -C {path} config branch.main.remote origin && git -C {path} config branch.main.merge refs/heads/main",
+  "install.release_config_unsupported": "Aviso: la copia de {path} tiene ajustes locales de Git que el instalador no admite (en .git/config, grafts, atributos o commondir). No se ha tocado. scripts/bootstrap.sh rechazará la copia, y la actualización del menú puede rechazarla si los ajustes están en .git/config o en atributos. En ese caso, vuelve a clonarla.",
+  "install.release_head_unreadable": "Aviso: no se pudo leer .git/HEAD en {path} o está vacío, así que no se sabe si la copia está en una rama; no se ha tocado. Si las actualizaciones del menú la rechazan, vuelve a clonarla.",
   "install.reload_failed": "Aviso: falló swaymsg reload. Recarga la configuración desde Sway o vuelve a iniciar sesión.",
   "install.reload_rejected": "Aviso: la configuración de Sway tiene errores y no se ha recargado; los archivos ya están instalados. Ejecuta sway --validate, corrige los errores y después swaymsg reload.",
   "install.reload_unchecked": "Aviso: no se pudo comprobar la configuración de Sway y no se ha recargado; los archivos ya están instalados. Ejecuta sway --validate y después swaymsg reload.",
