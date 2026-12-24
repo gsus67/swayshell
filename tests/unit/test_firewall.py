@@ -1112,10 +1112,34 @@ class CommonServicePortsTests(unittest.TestCase):
                 roots = self.service_roots(entry["firewalld"])
                 ports = {port.get("port") + "/" + port.get("protocol") for root in roots for port in root.iter("port")}
                 self.assertEqual(ports, set(entry["ports"]))
-                expected = {address for address in entry.get("destination", ())}
-                actual = {value for root in roots for destination in root.iter("destination")
-                          for value in (destination.get("ipv4"), destination.get("ipv6")) if value}
-                self.assertEqual(actual, expected)
+                self.assertEqual(self.destinations(roots), set(entry.get("destination", ())))
+
+    def destinations(self, roots):
+        """The <destination> of the service itself: firewalld applies one only to its own ports.
+
+        An included service keeps its destination for its own ports, so one that declares it
+        would make the window show the wrong addresses for the whole service: a failure.
+        """
+        for root in roots[1:]:
+            self.assertEqual(list(root.iter("destination")), [],
+                             "an included firewalld service declares a <destination>: it only "
+                             "applies to its own ports, not to the including service")
+        return {value for destination in roots[0].iter("destination")
+                for value in (destination.get("ipv4"), destination.get("ipv6")) if value}
+
+    def test_a_destination_is_read_only_from_the_service_itself(self):
+        main = ('<service><destination ipv4="224.0.0.251"/><port protocol="udp" port="1"/>'
+                '<include service="inc"/></service>')
+        inc = '<service><port protocol="tcp" port="2"/>%s</service>'
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "main.xml").write_text(main)
+            (folder / "inc.xml").write_text(inc % "")
+            with patch.object(self, "SERVICES_DIR", folder):
+                self.assertEqual(self.destinations(self.service_roots("main")), {"224.0.0.251"})
+                (folder / "inc.xml").write_text(inc % '<destination ipv6="ff02::fb"/>')
+                with self.assertRaisesRegex(AssertionError, "included firewalld service declares"):
+                    self.destinations(self.service_roots("main"))
 
     def service_roots(self, name, seen=None):
         """The service file and, as firewalld applies them, those of its <include service="..."/> (no cycles)."""
