@@ -47,6 +47,47 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   temperatura y VPN, leen sus servicios con `services?.X`, de modo que un servicio ausente (aún
   sin cargar o mientras el widget se destruye) no los rompe. Pruebas en `test_quicksettings.py`,
   `test_replaced_modules.py` (con el widget real en una barra estrecha) y `test_layout_copy.py`.
+- **SELinux: ninguna regla cubre una carpeta personal entera ni nada oculto de ella, con
+  ningún tipo, y «Volver a Enforcing» avisa de que dura hasta reiniciar (#407, #408).** La regla
+  de etiqueta de archivo `/home/ana/.ssh(/.*)?` con `user_home_t` se aceptaba (solo se
+  rechazaban los demás tipos) y, tras `restorecon`, cambiaba `ssh_home_t` y `gpg_secret_t` por
+  `user_home_t`: quitaba esa protección a las claves SSH y GPG y podía romper el acceso por
+  clave pública. Lo mismo ocurría con `/home/ana(/.*)?` (o `/home/ana`) y `user_home_t`: el
+  `restorecon -R` posterior recorría `.ssh` y `.gnupg`. Ahora cualquier componente oculto bajo
+  `/home` y cualquier carpeta personal entera se rechazan con cualquier tipo, `user_home_t`
+  incluido (`selinux.home_type_refused`, también en la interfaz, las alertas y el aviso del
+  texto); una carpeta personal ya tiene su etiqueta normal y no necesita regla, y una carpeta
+  visible concreta (`/home/ana/web`) sigue admitida. Lo mismo vale para la carpeta personal
+  de cualquier cuenta del equipo, también las de servicio como un usuario `git` con carpeta
+  en `/srv/git` (según la base de cuentas, sin umbral de uid ni leer `/etc/login.defs`; solo
+  quedan fuera `nobody` y los ids sin asignar, y un árbol web cuyo dueño es `root` o `apache`
+  no se toma por una carpeta personal), anidada (`/home/dominio/ana`) o fuera de `/home` (`/srv/ana`), y para lo oculto que haya
+  dentro: el ayudante consulta las cuentas (la base del sistema, el nombre que sugiere cada
+  carpeta de la ruta y el dueño de la carpeta, para las que un servicio de directorio no
+  enumera) solo al previsualizar, aplicar o revisar una regla, nunca al arrancar; compara la
+  ruta y cada carpeta personal también con sus enlaces resueltos (`/home` enlazada a
+  `/var/home`); con `(/.*)?` recorre además, sin seguir enlaces, las carpetas que ya existen
+  bajo la base y rechaza la regla si alguna es la carpeta personal de su dueño (se detiene en
+  la primera), y también si el árbol no se puede leer, si una carpeta desaparece durante el
+  recorrido, si tiene más de 20000 carpetas (los archivos no se cuentan) o más de 16 niveles
+  (falla cerrado, con `selinux.home_scan_refused`, que dice que no se pudo comprobar y no que
+  la ruta sea una carpeta personal; en las alertas, `selinux.alert.reason_home_scan`);
+  en la lista de alertas las carpetas personales se calculan una sola vez por actualización.
+  El filtro de la interfaz solo aplica lo que dice la ruta y el rechazo del ayudante se
+  muestra con su texto en español e inglés. Límites que quedan: una cuenta que el sistema ni
+  enumera ni reconoce por ese nombre ni por el dueño de su carpeta, y una carpeta personal
+  que se crea después de escribir la regla. Se retira el aviso «sobre una carpeta
+  personal entera» (`selinux.ctx_access_user_home_t_over_home`), que ya no tiene uso. Por otra
+  parte, «Volver a Enforcing» ejecuta `setenforce 1`, que dura solo hasta reiniciar: con
+  `SELINUX=permissive` o `SELINUX=disabled` en la configuración de arranque el equipo vuelve a
+  `permissive` o arranca con SELinux desactivado, y ni la confirmación ni el resultado lo
+  decían. Ahora, con `configMode` en `permissive`, la confirmación
+  (`selinux.enforcing_confirm_restart`) y el resultado (`selinux.enforcing_applied_until_restart`)
+  lo avisan; con `configMode` en `disabled`, lo hacen `selinux.enforcing_confirm_disabled` y
+  `selinux.enforcing_applied_disabled`, en español e inglés. La confirmación, además, ya no
+  falla si la vista se crea sin el servicio (`selinux` nulo): lee el aviso una sola vez con
+  `enforcingNoticeKey`. Documentado en `docs/SELINUX.md`
+  y `docs/DISENO-SELINUX-FIREWALL.md`.
 - **Avisos residentes, comprobación lenta de ejecutables e iconos con `#` o `?` (#410).** Pulsar
   una acción de un aviso residente (un reproductor con sus controles, por ejemplo) lo cerraba, al
   revés de lo que dice la especificación: ahora el aviso residente se queda hasta que lo cierras tú
