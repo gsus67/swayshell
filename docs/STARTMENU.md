@@ -1029,12 +1029,12 @@ npm, el terminal muestra el comando completo y pregunta antes de ejecutarlo.
   lo que muestra el terminal antes de confirmar. Instala con `dnf5
   --no-plugins`, limitado a los repositorios oficiales de Fedora
   (`--repo=…`), con `--exclude=kernel,kernel-*` y `--` antes de la ruta del
-  RPM. Esa comprobación se hace antes de descargar: si no se encuentra ningún
-  repositorio oficial de Fedora, muestra un aviso y no descarga ni instala; si
-  esos repositorios cambian entre la confirmación y la instalación, avisa de
-  ese motivo y tampoco instala. La descarga se elimina al terminar. La opción aparece en
-  sistemas y arquitecturas compatibles. [ChatGPT para
-  Linux](https://learn.chatgpt.com/docs/linux/linux-app)
+  RPM. La lista de repositorios oficiales se comprueba antes de descargar: si no
+  se encuentra ningún repositorio oficial de Fedora, muestra un aviso y no
+  descarga ni instala; si esos repositorios cambian entre la confirmación y la
+  instalación, avisa de ese motivo y tampoco instala. La descarga se elimina al
+  terminar. La opción aparece en sistemas y arquitecturas compatibles. [ChatGPT
+  para Linux](https://learn.chatgpt.com/docs/linux/linux-app)
 - OpenCode usa npm con el prefijo de usuario `~/.local` (`opencode-ai`), incluye
   las dependencias opcionales de cada plataforma y omite los scripts de
   instalación con `--ignore-scripts`. [OpenCode](https://opencode.ai/)
