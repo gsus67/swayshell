@@ -925,14 +925,19 @@ interfaz no añade ni quita nunca un dominio permisivo.
   El texto de `selinux.permissive_read_failed` nombra las causas: autorización no concedida, plazo
   vencido, respuesta demasiado grande o salida no entendida.
 - Plazo de 75 s en el puente y 105 s en la interfaz (`permissiveTimeoutMs`); la vista
-  previa tiene 30 s. Cerrar la ventana termina las dos (`stopReads`).
+  previa tiene 30 s. Cerrar la ventana (`stopReads`) detiene la vista previa, pero no mata la
+  lectura: se descarta su respuesta (`permissiveDiscarded`) y el servicio sigue ocupado hasta
+  que el proceso termina solo (75 s como máximo en el puente; a los 105 s la interfaz lo corta
+  sin avisar). El aviso de Polkit vive en una unidad de `systemd-run --user` que matar el
+  proceso no detiene, y si se soltara antes la ventana reabierta podría abrir un segundo aviso.
 - La lista leída no se conserva: se olvida (con su lectura, su vista previa y la tarjeta de
   confirmación abierta) al cerrar la ventana, al pulsar Actualizar, al volver a Enforcing y
   cada vez que el resumen se vuelve a leer (`open selinux` con la ventana ya abierta o al elegir
   la página); lo hace `SelinuxService.refresh()`, así que ninguna lectura del resumen puede
-  dejarla. Leerla otra vez pide de nuevo la autorización.
+  dejarla. Si la lectura sigue en marcha no se mata: se descarta su resultado y la ventana la
+  sigue contando como ocupada hasta que termina. Leerla otra vez pide de nuevo la autorización.
 - Un solo aviso de Polkit a la vez dentro de la ventana. Mientras se lee (`permissiveLoading`) o
-  el proceso de una lectura detenida no ha terminado (`permissiveRunning`):
+  el proceso de una lectura descartada no ha terminado (`permissiveRunning`):
   - la página «Resumen» queda bloqueada (no se puede elegir otra página, `pageLocked`) y la
     ventana cede el teclado a Polkit, que lo necesita para pedir la autorización;
   - «Volver a Enforcing», «Actualizar» y «Comprobar dominios permisivos» quedan desactivados, y
@@ -940,16 +945,18 @@ interfaz no añade ni quita nunca un dominio permisivo.
     Avisos) los rechaza `SelinuxService`, y los de contextos, puertos, soluciones de puerto de
     Avisos y cortafuegos los desactivan sus vistas (`permissiveBusy`, que fija la ventana);
   - `open selinux` con la ventana abierta en esta página no vuelve a leer el resumen, porque eso
-    terminaría la lectura con su aviso abierto; al terminar la lectura todo vuelve.
-  Al revés, mientras los contextos, los puertos, las soluciones de Avisos o el cortafuegos aplican
-  un cambio (`otherServicesWorking`), la vista del resumen (`windowWorking`) no empieza la lectura
+    descartaría la lectura con su aviso abierto; al terminar la lectura todo vuelve.
+  Al revés, mientras los contextos, los puertos, las soluciones de Avisos o el cortafuegos piden
+  autorización o aplican un cambio (`otherServicesWorking`; del cortafuegos solo cuentan
+  `status-auth`, los cambios y la terminal de la contraseña, `firewallAuthorizing`; las lecturas
+  de estado, conexiones y registros no piden Polkit y no cuentan), la vista del resumen (`windowWorking`) no empieza la lectura
   ni «Volver a Enforcing». Esto se mantiene aunque un clic fuera cierre la ventana mientras esos
   servicios aplican (el clic solo se ignora mientras una terminal pide la contraseña) y
   `open selinux` la vuelva a abrir; en ese caso la ventana, reabierta en el resumen, también cede
   el teclado para no tapar el aviso de Polkit de esos servicios.
   El teclado (`keyboardReleased`) lo cede la ventana en cualquier página mientras trabaje
   cualquiera de sus servicios (cortafuegos, SELinux, contextos o la lectura de dominios
-  permisivos, incluido el proceso de una lectura detenida): así, al reabrirla en Cortafuegos,
+  permisivos, incluido el proceso de una lectura descartada): así, al reabrirla en Cortafuegos,
   Booleanos, Contextos, Avisos o el resumen mientras otro servicio aplica un cambio con Polkit, el
   aviso de ese servicio no queda tapado. Solo cubre los avisos de esta ventana: otros programas del
   sistema pueden abrir avisos propios.

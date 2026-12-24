@@ -2248,7 +2248,7 @@
   "selinux.permissive_not_read": "Aún no se han comprobado los dominios permisivos.",
   "selinux.permissive_loading": "Leyendo los dominios permisivos…",
   "selinux.permissive_none": "Ningún dominio es permisivo.",
-  "selinux.permissive_warning": "Hay dominios permisivos ({count}): SELinux registra lo que hacen mal, pero no lo bloquea, ni siquiera en modo «enforcing».",
+  "selinux.permissive_warning": "Dominios permisivos encontrados: {count}. SELinux registra sus infracciones, pero no las bloquea, ni siquiera en modo «enforcing».",
   "selinux.permissive_kind_builtin": "incluido en la política",
   "selinux.permissive_kind_custom": "personalizado",
   "selinux.permissive_domain": "{name} ({kind})",

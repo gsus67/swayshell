@@ -289,6 +289,9 @@ ShellRoot {
     QtObject {
         id: fakeFirewall
         property bool busy: false
+        // The running request may ask Polkit (a change, the read with authorization): the plain reads
+        // set `busy` only.
+        property bool authorizing: false
         property bool terminalRunning: false
         property int refreshes: 0
         function refresh() { refreshes++; }
@@ -579,11 +582,20 @@ ShellRoot {
         fakeContexts.applying = true;
         const contextsHold = win.otherServicesWorking && !win.permissiveBusy;
         fakeContexts.applying = false;
+        // Reading the state, the connections or the log asks Polkit for nothing: it does not hold the
+        // summary (the firewall page itself stays locked and the keyboard released meanwhile).
         fakeFirewall.busy = true;
-        const firewallHolds = win.otherServicesWorking;
+        const firewallReads = !win.otherServicesWorking && !win.firewallAuthorizing && win.firewallWorking;
+        fakeFirewall.authorizing = true;
+        const firewallHolds = win.otherServicesWorking && win.firewallAuthorizing && !win.permissiveBusy;
+        fakeFirewall.authorizing = false;
         fakeFirewall.busy = false;
+        fakeFirewall.terminalRunning = true;
+        const firewallTerminalHolds = win.otherServicesWorking && win.firewallAuthorizing;
+        fakeFirewall.terminalRunning = false;
         results.oneAuthorizationAtATime = quietBefore && readHolds && stoppedHolds && contextsHold
-            && firewallHolds && !win.permissiveBusy && !win.otherServicesWorking;
+            && firewallReads && firewallHolds && firewallTerminalHolds
+            && !win.permissiveBusy && !win.otherServicesWorking && !win.firewallAuthorizing;
 
         // 12e. Every page gives the keyboard up while ANY service of the window works (the window was
         // closed with a change running and `open ...` shows another page again), so that the prompt of
@@ -676,6 +688,7 @@ ShellRoot {
     }
     function named(item, name) { return findBy(item, i => i.objectName === name); }
     function shown(item, name) { const i = named(item, name); return i !== null && i.visible; }
+    function same(first, second) { return JSON.stringify(first) === JSON.stringify(second); }
     function inside(item, frame) {
         // The item lies inside the frame (nothing is cut off): map its corners to the frame.
         const topLeft = item.mapToItem(frame, 0, 0);
@@ -959,6 +972,26 @@ ShellRoot {
         check("ctx_link_changes_nothing", !body.firewallPage.confirming && body.firewallPage.pendingConfirmation === null
             && fw.runCalls === 0 && !fw.busy && !ctx.applying && ctx.previewRequest === null
             && !body.contextsPage.confirming);
+        // Only the requests that may ask Polkit (the read with authorization and every change) hold the
+        // one authorization prompt of the window; the plain reads (state, connections, log) hold the
+        // firewall page but not the summary.
+        const asked = {};
+        fw.busy = true;
+        for (const args of [["status"], ["connections"], ["logs"], ["status-auth"], ["set-enabled", "on"],
+                            ["set-zone", "home"], ["add-port", "80", "tcp"], ["remove-rule", "x"],
+                            ["set-policy", "incoming", "deny"], ["save-permanent"]]) {
+            fw.pendingRequest = args;
+            asked[args[0]] = [fw.authorizing, win.firewallAuthorizing, win.otherServicesWorking, win.firewallWorking];
+        }
+        const plainReads = ["status", "connections", "logs"].every(name =>
+            same(asked[name], [false, false, false, true]));
+        const askingRequests = ["status-auth", "set-enabled", "set-zone", "add-port", "remove-rule", "set-policy",
+                                "save-permanent"].every(name => same(asked[name], [true, true, true, true]));
+        fw.busy = false;
+        // Nothing runs: whatever the request left behind asks for nothing.
+        const idleAsks = fw.authorizing || win.firewallAuthorizing || win.otherServicesWorking;
+        fw.pendingRequest = [];
+        check("firewall_reads_do_not_hold_the_prompt", plainReads && askingRequests && !idleAsks);
         // Each tab of the firewall says it is one, and which one is selected. The first two read
         // nothing when chosen.
         const fwTabsAnnounced = selected => ["rules", "zones", "connections", "logs"].every((id, index) => {
@@ -3846,8 +3879,12 @@ ShellRoot {
     SelinuxService { id: permissive; interpreter: %(python)s; helper: %(helper)s }
     SelinuxService { id: enforcing; interpreter: %(python)s; helper: %(helper)s }
     SelinuxService { id: listing; interpreter: %(python)s; helper: %(helper)s }
-    SelinuxService { id: closing; interpreter: %(python)s; helper: %(helper)s }
+    // The helper of `closing` ends by itself after 0.8 s with a valid answer: a read that is dropped is
+    // not killed (its prompt of Polkit would stay open) and its late answer says nothing.
+    SelinuxService { id: closing; interpreter: %(python)s; helper: %(brief)s }
     SelinuxService { id: timing; interpreter: %(python)s; helper: %(helper)s; permissiveTimeoutMs: 250 }
+    // A dropped read whose helper hangs is killed at the time limit, silently.
+    SelinuxService { id: dropping; interpreter: %(python)s; helper: %(helper)s; permissiveTimeoutMs: 600 }
     SelinuxService { id: reloaded; interpreter: %(python)s; helper: %(helper)s }
     SelinuxService { id: guarded; interpreter: %(python)s; helper: %(helper)s }
     SelinuxContextsService { id: ctx; interpreter: %(python)s; helper: %(helper)s }
@@ -3877,6 +3914,7 @@ ShellRoot {
             SelinuxSummaryView { id: bareView; width: parent.width }
             SelinuxSummaryView { id: listingView; width: parent.width; selinux: listing }
             SelinuxSummaryView { id: closingView; width: parent.width; selinux: closing }
+            SelinuxSummaryView { id: droppingView; width: parent.width; selinux: dropping }
             SelinuxSummaryView { id: timingView; width: parent.width; selinux: timing }
             SelinuxSummaryView { id: reloadedView; width: parent.width; selinux: reloaded }
             SelinuxSummaryView { id: guardedView; width: parent.width; selinux: guarded }
@@ -4551,8 +4589,10 @@ ShellRoot {
         check("pv_cleared", !listing.permissivePreviewReady && listing.permissivePreviewSteps.length === 0);
 
         // The button, the previewed command and its confirmation; the read then waits for its answer.
+        startedAt = Date.now();
         check("pc_started", startRead(closing, closingView));
         check("pt_started", startRead(timing, timingView));
+        check("pd_started", startRead(dropping, droppingView));
 
         // Reloading the page forgets the list: it is not shown again as the current one.
         okSummary(reloaded);
@@ -4666,13 +4706,21 @@ ShellRoot {
     // What needs the real processes to start, to be stopped and to end (the helper sleeps).
     property int stage: 1
     property int ticks: 0
+    property double startedAt: 0
 
     function advance() {
-        if (stage === 1 && closing.permissiveRunning && !closing.permissiveStarting) {
-            // The window closes while the read runs: its answer, preview and process go.
+        if (stage === 1 && closing.permissiveRunning && !closing.permissiveStarting
+                && dropping.permissiveRunning && !dropping.permissiveStarting) {
+            // The window closes while the read runs: its answer and preview go, and so does the wait for
+            // its answer; the process is not killed (its prompt of Polkit would stay open) and the
+            // service stays busy until the helper has ended by itself.
             closing.forgetPermissive();
+            dropping.forgetPermissive();
             check("pc_forgotten", forgotten(closing, closingView));
-            // And opens again at once, before the process of the stopped read has ended: nothing starts,
+            check("pd_forgotten", forgotten(dropping, droppingView));
+            check("pc_dropped_not_killed", closing.permissiveDiscarded && closing.permissiveRunning
+                && !closing.permissiveLoading && !closing.permissiveStarting);
+            // And opens again at once, before the process of the dropped read has ended: nothing starts,
             // and the end of the old process is not taken for the new read.
             check("pc_still_alive", closing.permissiveRunning);
             check("pc_preview_waits", closing.requestPermissivePreview() === false
@@ -4696,15 +4744,18 @@ ShellRoot {
             closing.applyMessageKey = "";
             closing.lastRequest = null;
             closing.previewResult = null;
-            // The button does not look active while the stopped read's process is still alive.
+            // The button does not look active while the dropped read's process is still alive.
             check("pc_button_inactive", closingView.permissiveRunning
                 && !named(closingView, "selinuxPermissiveLoad").interactive);
             named(closingView, "selinuxPermissiveLoad").clicked();
             check("pc_button_waits", !closingView.readConfirming && !closing.permissivePreviewLoading);
             stage = 2;
         } else if (stage === 2 && !closing.permissiveRunning) {
+            // The helper slept 0.8 s and then answered with a list: it ended by itself (a kill would have
+            // ended it at once), and its answer was not taken.
+            check("pc_ended_by_itself", Date.now() - startedAt >= 700);
             check("pc_button_active", !closingView.permissiveRunning
-                && named(closingView, "selinuxPermissiveLoad").interactive);
+                && named(closingView, "selinuxPermissiveLoad").interactive && !closing.permissiveDiscarded);
             check("pc_old_end_ignored", forgotten(closing, closingView));
             check("pc_again", closing.requestPermissivePreview() === true && closing.permissivePreviewLoading);
             closing.clearPermissivePreview();
@@ -4716,6 +4767,13 @@ ShellRoot {
             stage = 4;
         } else if (stage === 4 && !timing.permissiveRunning) {
             check("pt_stays_error", failedRead(timing, timingView, "selinux.permissive_read_failed"));
+            stage = 5;
+        } else if (stage === 5 && !dropping.permissiveRunning) {
+            // A dropped read whose helper hangs is killed at the time limit (not before), and says nothing:
+            // no error for a read nobody waits for. The service is free again.
+            check("pd_killed_at_the_limit", Date.now() - startedAt >= 500);
+            check("pd_silent", forgotten(dropping, droppingView) && !dropping.permissiveDiscarded
+                && !dropping.permissiveStarting && named(droppingView, "selinuxPermissiveLoad").interactive);
             stage = 9;
         }
     }
@@ -4752,7 +4810,7 @@ ShellRoot {
 
     function finish() {
         for (const service of [idle, sel, undo, again, ports, mode, permissive, enforcing, listing, closing,
-                               timing, reloaded]) {
+                               timing, dropping, reloaded]) {
             service.stopAlerts();
             service.stopAction();
             service.stopApply();
@@ -4761,6 +4819,8 @@ ShellRoot {
             service.clearPreview();
             service.clearActionPreview();
             service.forgetPermissive();
+            // Forgetting leaves a running read alone: the test ends it.
+            service.stopPermissive();
         }
         ctx.clearPreview();
         const bad = Object.keys(results).filter(key => !results[key]);
@@ -6370,9 +6430,15 @@ class SelinuxQmlTests(QuickshellCase):
         def build(base):
             script = base / "sleeping_helper.py"
             script.write_text("import time\ntime.sleep(20)\n", encoding="utf-8")
+            # Ends by itself with a valid list: what a read dropped by the closing window may still say.
+            brief = base / "brief_helper.py"
+            brief.write_text("import json, time\ntime.sleep(0.8)\nprint(json.dumps({\n"
+                             '    "ok": True, "messageKey": "", "command": %r,\n'
+                             '    "domains": [{"name": "late_t", "kind": "builtin"}]}))\n' % PERMISSIVE_COMMAND,
+                             encoding="utf-8")
             return ALERTS_VIEW_QML % {
                 "python": json.dumps(sys.executable), "helper": json.dumps(str(script)),
-                "page": json.dumps(PAGE_ALERTS), "read": READ_COMMAND, "permissive": PERMISSIVE_COMMAND,
+                "brief": json.dumps(str(brief)), "page": json.dumps(PAGE_ALERTS), "read": READ_COMMAND, "permissive": PERMISSIVE_COMMAND,
                 "install": INSTALL_ALERTS, "usb": USB_FIX, "command": USB_COMMAND, "enforce": ENFORCE_COMMAND, "hostile": HOSTILE,
             }
 
@@ -8693,7 +8759,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
             (pu, "29-33"): ("def unit_flags", '"-p", "".join(("TimeoutStopSec="', ()),
             (pu, "36-45"): ("def stop_argv", "return []", ('"stop"',)),
             (view, "1245-1252"): ("IconButton {", "}", ('objectName: "firewallActivate"',)),
-            (service, "203-207"): ("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
+            (service, "208-212"):("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
             ("shell/core/Theme.qml", "71"): ("readonly property color barForeground", None, ("< 4.5",)),
             ("shell/core/Icons.qml", "52"): ('"windows-vm": "', None, ('"terminal": ">_"',)),
             ("shell/core/Icons.qml", "92"): ('"windows-vm": "', None, ('"terminal": "\\uDB80\\uDD8D"',)),

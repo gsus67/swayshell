@@ -20,17 +20,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Solo lee: no añade ni quita ningún dominio permisivo. Además, ahora todas las órdenes que piden
   autorización funcionan igual con el sistema en otro idioma.
   La lista se olvida al cerrar la ventana, al actualizar, al volver a Enforcing y cada vez que se vuelve
-  a leer el resumen; leerla otra vez pide de nuevo la autorización. Mientras se lee, la página queda
+  a leer el resumen; leerla otra vez pide de nuevo la autorización. Cerrar la ventana no mata una
+  lectura en curso (su aviso de Polkit seguiría abierto sin que nadie lo contara): descarta su
+  respuesta y la ventana la sigue contando como ocupada hasta que termina sola (75 s como máximo).
+  Mientras se lee, la página queda
   bloqueada (no se cambia de página), la ventana cede el teclado a Polkit y «Volver a Enforcing»,
   «Actualizar» y los demás cambios de la ventana (contextos, puertos, soluciones de Avisos y
   cortafuegos) quedan desactivados; `open selinux` no vuelve a leer el resumen mientras tanto. Al
-  revés, mientras los contextos, los puertos, las soluciones de Avisos o el cortafuegos aplican un
-  cambio no se puede empezar la lectura ni volver a Enforcing, aunque un clic fuera cierre la
+  revés, mientras los contextos, los puertos, las soluciones de Avisos o el cortafuegos piden
+  autorización o aplican un cambio (no las lecturas de estado, conexiones y registros del
+  cortafuegos, que no piden Polkit) no se puede empezar la lectura ni volver a Enforcing, aunque un clic fuera cierre la
   ventana y se vuelva a abrir; y en ese caso la ventana, reabierta en cualquier página (Cortafuegos,
   Booleanos, Contextos, Avisos o el resumen) mientras otro servicio aplica un cambio con Polkit,
   también cede el teclado para no tapar su aviso: el teclado se cede en todas las páginas mientras
   trabaje cualquiera de los servicios de la ventana. Los cambios de un booleano, las soluciones de Avisos y el
-  reintento en una terminal tampoco empiezan mientras sigue vivo el proceso de una lectura detenida.
+  reintento en una terminal tampoco empiezan mientras sigue vivo el proceso de una lectura descartada.
   Así la ventana no abre dos avisos de Polkit a la vez; otros programas
   del sistema pueden abrir avisos propios. Textos en español e inglés.
 - **`ruff check tests/unit` queda limpio, con `ruff.toml` (#435).** `ruff.toml` activa E402 y E731 junto a `S`

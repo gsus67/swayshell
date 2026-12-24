@@ -53,13 +53,17 @@ Scope {
     // no other page (and so no other change) is shown and the summary is not read again meanwhile.
     readonly property bool permissiveWorking: Boolean(selinux && selinux.permissiveLoading)
     readonly property bool summaryWorking: modeWorking || permissiveWorking
+    // The firewall holds an authorization prompt: a change or the read with authorization is running
+    // (`authorizing`: the plain reads of the state, the connections and the log never ask Polkit) or
+    // the terminal that asks for the password is open.
+    readonly property bool firewallAuthorizing: Boolean(firewall && (firewall.authorizing || firewall.terminalRunning))
     // One authorization prompt at a time across the window's services. The read of the permissive
-    // domains (also the process of a stopped read, which outlives the window that closed) holds one:
-    // the pages that change things with the contexts or firewall services wait for it. The other way
-    // round, the summary waits while those two change something (`windowWorking` of its view), also
-    // when a click outside closed the window meanwhile and `open selinux` shows it again.
+    // domains (also the process of a dropped read, which outlives the window that closed and ends by
+    // itself) holds one: the pages that change things with the contexts or firewall services wait for
+    // it. The other way round, the summary waits while those two hold a prompt (`windowWorking` of its
+    // view), also when a click outside closed the window meanwhile and `open selinux` shows it again.
     readonly property bool permissiveBusy: Boolean(selinux && (selinux.permissiveLoading || selinux.permissiveRunning))
-    readonly property bool otherServicesWorking: contextsWorking || firewallWorking
+    readonly property bool otherServicesWorking: contextsWorking || firewallAuthorizing
     readonly property bool alertsWorking: selinuxWorking || contextsWorking
     readonly property bool pageLocked: open && ((page === "firewall" && firewallWorking)
         || (page === "selinux" && summaryWorking) || (page === "booleans" && selinuxWorking)
@@ -144,7 +148,9 @@ Scope {
             if (selinux.actionPreviewLoading)
                 selinux.clearActionPreview();
             // The list of the permissive domains is not kept: it would be shown again, on opening,
-            // without saying from when it is. It also ends its read and its preview, if any.
+            // without saying from when it is. Its read, if any, is dropped (its answer is not taken)
+            // but not killed: its authorization prompt would stay open, so the service keeps it as
+            // running until the helper ends by itself. The preview goes.
             selinux.forgetPermissive();
         }
         if (contexts) {

@@ -215,10 +215,14 @@ Scope {
         && !permissivePreviewLoading && !permissivePreviewFailed
     readonly property var permissivePreviewSteps: permissivePreviewReady
         ? [{type: "argv", command: permissivePreviewCommand, copyable: true}] : []
-    // The process of the read is still alive (a stopped one ends a moment later): until it is gone no
-    // read or preview starts, so the end of the old process is never taken for the new read. The
-    // preview process has its own restart.
+    // The process of the read is still alive: until it is gone no read or preview starts, so the end
+    // of the old process is never taken for the new read. A read that was dropped (the window closed,
+    // the summary was read again) is not killed: its authorization prompt lives in a transient unit
+    // that only the helper stops, so the process runs until the helper ends it by itself (its own
+    // limit of 75 s) and its answer is thrown away. The preview process has its own restart.
     readonly property bool permissiveRunning: permissiveProcess.running
+    // The read in flight was dropped: it keeps the service busy (permissiveRunning) but says nothing.
+    property bool permissiveDiscarded: false
 
     Component.onDestruction: {
         stopProcess();
@@ -866,6 +870,7 @@ Scope {
             return false;
         permissiveLoading = true;
         permissiveStarting = true;
+        permissiveDiscarded = false;
         // The confirmation closes (and its preview goes) when the read starts: this is what is run.
         permissiveCommand = permissivePreviewCommand;
         permissiveStatus = "";
@@ -877,18 +882,42 @@ Scope {
         return true;
     }
 
+    // Ends the read for good: its process is killed. Only for the time limit (the helper did not end
+    // by itself) and for the destruction of the service; a read that is merely dropped goes through
+    // discardPermissive().
     function stopPermissive(): void {
         permissiveDeadline.stop();
         killProcess(permissiveProcess);
         permissiveStarting = false;
         permissiveLoading = false;
+        permissiveDiscarded = false;
+    }
+
+    // Drops the read in flight without stopping it: the helper cannot be cut off without leaving its
+    // authorization prompt open (killing it leaves pkexec alone in its unit), so the process is left to
+    // end by itself, the service stays busy until it has (permissiveRunning) and the answer is not
+    // taken. The time limit stays armed in case the helper hangs.
+    function discardPermissive(): void {
+        permissiveDiscarded = permissiveRunning || permissiveStarting;
+        permissiveLoading = false;
+        if (!permissiveDiscarded)
+            permissiveDeadline.stop();
+    }
+
+    // The time limit of the read: the helper did not end by itself. A dropped read fails silently.
+    function expirePermissive(): void {
+        const dropped = permissiveDiscarded;
+        stopPermissive();
+        if (!dropped)
+            failPermissive("selinux.timeout");
     }
 
     // What the last read said is only true when it was made: closing the window or reloading the page
-    // ends the read, the preview and the answer, so a list of an earlier moment is never shown as the
-    // current one. The next read asks for its authorization again.
+    // drops the read (its answer is not taken), the preview and the answer, so a list of an earlier
+    // moment is never shown as the current one. The next read asks for its authorization again, once
+    // the old process is gone.
     function forgetPermissive(): void {
-        stopPermissive();
+        discardPermissive();
         clearPermissivePreview();
         permissiveStatus = "";
         permissiveDomains = [];
@@ -916,6 +945,8 @@ Scope {
     function completePermissive(code: int, exitStatus: int, response: string): void {
         permissiveDeadline.stop();
         permissiveStarting = false;
+        // A dropped read ended by itself: the service is free again and its answer is not taken.
+        permissiveDiscarded = false;
         if (!permissiveLoading)
             return;
         permissiveLoading = false;
@@ -1322,10 +1353,7 @@ Scope {
         id: permissiveDeadline
         interval: service.permissiveTimeoutMs
         repeat: false
-        onTriggered: {
-            service.stopPermissive();
-            service.failPermissive("selinux.timeout");
-        }
+        onTriggered: service.expirePermissive()
     }
 
     Process {
@@ -1352,14 +1380,24 @@ Scope {
         stdout: StdioCollector { id: permissiveOutput }
         onStarted: service.permissiveStarting = false
         onRunningChanged: {
-            if (!running && service.permissiveStarting) {
+            if (running)
+                return;
+            // A dropped read that is gone has nothing to say: the service is free again.
+            const dropped = service.permissiveDiscarded;
+            service.permissiveDiscarded = false;
+            if (dropped)
+                permissiveDeadline.stop();
+            if (service.permissiveStarting) {
                 permissiveDeadline.stop();
                 service.permissiveStarting = false;
-                service.permissiveLoading = false;
-                service.failPermissive("selinux.permissive_read_failed");
+                if (!dropped) {
+                    service.permissiveLoading = false;
+                    service.failPermissive("selinux.permissive_read_failed");
+                }
             }
         }
-        // A read that was stopped (time limit, window closed) says nothing when its process ends.
+        // A read that was stopped (time limit) or dropped (window closed) says nothing when its
+        // process ends.
         onExited: (code, exitStatus) => service.completePermissive(code, exitStatus, permissiveOutput.text)
     }
 

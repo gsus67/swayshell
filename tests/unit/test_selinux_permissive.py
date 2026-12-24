@@ -223,7 +223,7 @@ class PermissiveInterfaceTests(unittest.TestCase):
             start = service.index(function)
             guard = service[start:service.index("\n\n", start)]
             self.assertIn("permissiveLoading", guard, function)
-            # The process of a stopped read outlives its flag: its prompt may still be open.
+            # The process of a dropped read outlives its flag: its prompt may still be open.
             self.assertIn("permissiveRunning", guard, function)
         # The privileged processes (the change, the action, the terminal) start from one place each, and
         # those places are the guarded functions above: the other processes only read.
@@ -270,7 +270,13 @@ class PermissiveInterfaceTests(unittest.TestCase):
             start = view.index('objectName: "%s"' % name)
             self.assertIn("view.windowWorking", view[start:view.index(end, start)], name)
         window = self.read("shell/core/SecurityWindow.qml")
-        self.assertIn("readonly property bool otherServicesWorking: contextsWorking || firewallWorking", window)
+        # Only what asks Polkit holds the summary: the firewall reads without authorization do not.
+        self.assertIn("readonly property bool otherServicesWorking: contextsWorking || firewallAuthorizing", window)
+        self.assertIn("firewall.authorizing || firewall.terminalRunning", window)
+        firewall = self.read("shell/core/FirewallService.qml")
+        authorizing = firewall[firewall.index("readonly property bool authorizing:"):]
+        authorizing = authorizing[:authorizing.index("\n\n")]
+        self.assertIn('pendingRequest[0] === "status-auth" || isChange(pendingRequest)', authorizing)
         self.assertIn("selinux.permissiveLoading || selinux.permissiveRunning", window)
         body = self.read("shell/core/SecurityWindowBody.qml")
         self.assertIn("windowWorking: rootItem.controller.otherServicesWorking", body)
@@ -303,6 +309,21 @@ class PermissiveInterfaceTests(unittest.TestCase):
         self.assertNotIn("forgetPermissive", window_refresh)
         self.assertIn("signal permissiveForgotten()", service)
         self.assertIn("permissiveForgotten();", service[service.index("function forgetPermissive()"):])
+        # Forgetting drops the read in flight but never kills it: its Polkit prompt lives in a
+        # systemd-run unit that nobody would stop, so the service stays busy until the helper ends.
+        forget = service[service.index("function forgetPermissive()"):]
+        forget = forget[:forget.index("\n    }\n")]
+        self.assertIn("discardPermissive();", forget)
+        self.assertNotIn("stopPermissive", forget)
+        self.assertNotIn("killProcess", forget)
+        discard = service[service.index("function discardPermissive()"):]
+        discard = discard[:discard.index("\n    }\n")]
+        self.assertNotIn("killProcess", discard)
+        self.assertIn("permissiveDiscarded = permissiveRunning || permissiveStarting;", discard)
+        self.assertIn("service.expirePermissive()", service)
+        self.assertEqual(service.count("stopPermissive();"), 2)  # the deadline helper and the destruction
+        complete = service[service.index("function completePermissive("):]
+        self.assertIn("permissiveDiscarded = false;", complete[:complete.index("\n    }\n")])
         view = self.read("shell/core/SelinuxSummaryView.qml")
         self.assertIn("function onPermissiveForgotten()", view)
         self.assertNotIn("forgetPermissive", view)

@@ -198,16 +198,21 @@ dominios. El resultado **se olvida** al cerrar la ventana, al pulsar
 `[Actualizar]`, al volver a Enforcing y cada vez que se vuelve a leer el resumen
 (lista, orden y error; lo hace `SelinuxService.refresh()`), así que al reabrir
 hay que volver a comprobar y no se enseña un resultado antiguo sin edad;
-mientras el proceso de una lectura anterior siga vivo no se acepta otra.
+mientras el proceso de una lectura anterior siga vivo no se acepta otra. Cerrar la ventana
+no mata la lectura (su aviso de Polkit vive en una unidad de `systemd-run --user` que matar el
+proceso no detiene): descarta su respuesta y el servicio sigue ocupado hasta que el proceso
+termina solo (75 s como máximo; a los 105 s la interfaz lo corta sin avisar).
 
 La lectura pide un aviso de Polkit y la ventana nunca abre dos a la vez. Mientras se lee (o
-el proceso de una lectura detenida no ha terminado): la página «Resumen» queda bloqueada
+el proceso de una lectura descartada no ha terminado): la página «Resumen» queda bloqueada
 (no se puede elegir otra), la ventana cede el teclado a Polkit para que pueda pedir la
 autorización, `[Volver a Enforcing]`, `[Actualizar]` y `[Comprobar dominios permisivos
 (autorización)]` quedan desactivados, los demás cambios de la ventana (booleanos, contextos,
 puertos, soluciones de Avisos y cortafuegos) tampoco empiezan y `open selinux` no vuelve a leer
-el resumen (eso terminaría la lectura con su aviso abierto). Al revés, mientras los contextos,
-los puertos, las soluciones de Avisos o el cortafuegos aplican un cambio, el resumen no empieza
+el resumen (eso descartaría la lectura con su aviso abierto). Al revés, mientras los contextos,
+los puertos, las soluciones de Avisos o el cortafuegos piden autorización o aplican un cambio
+(del cortafuegos solo cuentan `status-auth`, los cambios y la terminal de la contraseña; las
+lecturas de estado, conexiones y registros no piden Polkit y no cuentan), el resumen no empieza
 la lectura ni `[Volver a Enforcing]`, aunque un clic fuera haya cerrado la ventana y se vuelva a
 abrir. La ventana cede el teclado a Polkit en cualquier página mientras trabaje cualquiera de sus
 servicios (cortafuegos, SELinux, contextos o la lectura de dominios permisivos), también al
@@ -884,7 +889,7 @@ llama a `StartUnit` (`lib/swayshell/firewalld_dbus.py:331-336`), y ni `METHODS`
 ni `WRITE_METHODS` (`lib/swayshell/firewalld_dbus.py:24-47`) incluyen métodos de
 parada. La vista solo arma la confirmación `activate`
 (`shell/core/FirewallView.qml:1245-1252`) y el servicio solo envía
-`set-enabled on` (`shell/core/FirewallService.qml:203-207`), el único valor que
+`set-enabled on` (`shell/core/FirewallService.qml:208-212`), el único valor que
 acepta el backend (`lib/swayshell/firewall.py:2354,2422,2481`). Las pruebas
 de `tests/unit/test_firewall.py` y `tests/unit/test_firewalld_dbus.py` comprueban
 que la API de apagado lanza `FirewallError` y que no reaparecen las cadenas ni
