@@ -12,6 +12,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -958,7 +959,7 @@ class SettingsTests(unittest.TestCase):
 
     # Ways a copy can be unusable: unreadable, rejected by the configuration and nested so deep that
     # copying it would exhaust the interpreter's stack.
-    damaged_copies = {
+    damaged_copies: ClassVar[dict[str, str]] = {
         "not JSON": "{",
         "invalid content": json.dumps({"version": 1, "modules": {}, "bar": {"position": "nowhere"}}),
         "nested too deep": '{"version": 1, "modules": {}, "layout": {"left": ' + "[" * 2000 + "]" * 2000 + "}}",
@@ -1619,9 +1620,8 @@ class SettingsTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(validate_config({"textScale": value})["textScale"], value)
         for value in ("130", True, False, 120, 130.0, 1.15, None, 0, 151, [], {}):
-            with self.subTest(value=value):
-                with self.assertRaises(ConfigError):
-                    validate_config({"textScale": value})
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                validate_config({"textScale": value})
 
     def test_a_config_json_with_an_invalid_text_scale_is_rejected_by_apply_and_keeps_the_runtime(self):
         self.assertEqual(self.run_cli("appearance", "textScale", "130")[0], 0, self.err.getvalue())
@@ -1730,7 +1730,7 @@ class SettingsTests(unittest.TestCase):
         runtime_path = self.root / "state/swayshell/resolved.json"
         for args, failure in zip(attempts, failures, strict=True):
             with self.subTest(args=args):
-                def refresh(command, **options):
+                def refresh(command, *, args=args, failure=failure, **options):
                     self.assertEqual(command[1:], [str(ROOT / "scripts/sway-autostart.py"), "--colors-only"])
                     self.assertEqual(self.config()["bar"]["accent"], args[-1])
                     self.assertEqual(json.loads(runtime_path.read_text())["bar"]["accent"], args[-1])

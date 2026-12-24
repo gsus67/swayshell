@@ -5,10 +5,10 @@ Everything is simulated: no live bus, no pkexec, no real network interfaces.
 
 import json
 import os
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,9 +17,10 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 sys.path.insert(0, str(ROOT / "lib"))
 
+from tests.unit.ufw_guard import forbid_host_ufw_reads
+
 from swayshell import firewall as fw
 from swayshell import firewalld_dbus as dbus
-from tests.unit.ufw_guard import forbid_host_ufw_reads
 
 PKEXEC = "/usr/bin/pkexec"
 CMD = "/usr/bin/firewall-cmd"

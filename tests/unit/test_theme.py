@@ -1,6 +1,5 @@
 import json
 import os
-from pathlib import Path
 import re
 import runpy
 import shutil
@@ -8,7 +7,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
-
+from itertools import pairwise
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -16,11 +16,21 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
-from swayshell.config import (
-    ConfigError, DEFAULT_THEME, THEME_MAX_BYTES, discover_themes, find_theme_path,
-    load_json, load_theme, load_theme_strict, valid_theme_name, validate_config, validate_theme,
-)
 from tests.unit.probe_process import run_in_group
+
+from swayshell.config import (
+    DEFAULT_THEME,
+    THEME_MAX_BYTES,
+    ConfigError,
+    discover_themes,
+    find_theme_path,
+    load_json,
+    load_theme,
+    load_theme_strict,
+    valid_theme_name,
+    validate_config,
+    validate_theme,
+)
 
 
 class ThemeTests(unittest.TestCase):
@@ -136,7 +146,7 @@ console.log(JSON.stringify({
 }));
 """
         result = subprocess.run(  # noqa: S603 - resolved Node and fixed local test script
-            [node, "-e", script, str(source)], capture_output=True, text=True, timeout=10,
+            [node, "-e", script, str(source)], capture_output=True, text=True, timeout=10, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         commands = json.loads(result.stdout)
@@ -146,7 +156,7 @@ console.log(JSON.stringify({
         self.assertEqual(program, "/usr/bin/foot")
         self.assertEqual(args[:6], ["-a", "swayshell-system-information", "-T", "System information",
                                     "-f", "DejaVu Sans Mono:pixelsize=14"])
-        overrides = {value for flag, value in zip(args, args[1:]) if flag == "-o"}
+        overrides = {value for flag, value in pairwise(args) if flag == "-o"}
         self.assertTrue({"locked-title=yes", "csd.preferred=client", "csd.size=28", "csd.button-width=28",
                          "csd.hide-when-maximized=no", "csd.color=ff202830", "csd.button-color=fff4f2ed",
                          "csd.button-close-color=ff101820", "pad=7x7",
@@ -155,7 +165,8 @@ console.log(JSON.stringify({
         foot = shutil.which("foot")
         if foot:
             checked = subprocess.run(  # noqa: S603 - resolved foot, validating the generated argv only
-                [foot, "--check-config", "--config=/dev/null", *args], capture_output=True, text=True, timeout=10,
+                [foot, "--check-config", "--config=/dev/null", *args],
+                capture_output=True, text=True, timeout=10, check=False,
             )
             self.assertEqual(checked.returncode, 0, checked.stderr)
 
@@ -1021,7 +1032,7 @@ ShellRoot {
         result = subprocess.run(  # noqa: S603 - resolved node, local Resolved.js validation
             [shutil.which("node"), "-e", script],
             input=str(ROOT / "shell/core/Resolved.js"),
-            text=True, capture_output=True, timeout=10,
+            text=True, capture_output=True, timeout=10, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -1382,7 +1393,7 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
 """
         result = subprocess.run(  # noqa: S603 - resolved Node and fixed local test script
             [shutil.which("node"), "-e", script, str(ROOT / "shell/core/ThemedTerminal.js")],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True, text=True, timeout=10, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout),
@@ -2258,7 +2269,7 @@ ShellRoot {
              str(ROOT / "shell/core/Resolved.js"),
              str(ROOT / "themes/cielo.json"),
              str(ROOT / "themes/retro-terminal.json")],
-            text=True, capture_output=True, timeout=10,
+            text=True, capture_output=True, timeout=10, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -2428,7 +2439,7 @@ ShellRoot {
         pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown
         seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan
         teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen
-    """.split())
+    """.split())  # noqa: SIM905 - keep the multi-line literal, easier to review than one huge list
     NUMBER_LITERAL = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
     QUOTED_NAME = re.compile(r"""(["'])([A-Za-z]+)\1""")
 

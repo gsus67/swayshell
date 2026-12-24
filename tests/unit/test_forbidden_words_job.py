@@ -7,6 +7,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from typing import ClassVar
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -64,7 +65,7 @@ class ForbiddenWordsJobTest(unittest.TestCase):
         self.assertIn(f"./README.md:1: {FONT}", result.stderr)
 
     def test_the_repository_passes_its_own_check(self):
-        listed = subprocess.run(  # noqa: S603 - fixed git, no user input
+        listed = subprocess.run(
             ["/usr/bin/git", "ls-files", "-z"], cwd=ROOT, capture_output=True,
             text=True, timeout=60, check=True).stdout.split("\0")
         with tempfile.TemporaryDirectory(prefix="sws-forbidden-") as tmp:
@@ -396,7 +397,7 @@ class ForbiddenWordsJobTest(unittest.TestCase):
     )
     JPEG = b"\xff\xd8\xff\xe1\0\x10Exif\0\0"
     # Imagenes con firma valida de su formato, en cualquier otro sitio: no estan exentas.
-    OTHER_IMAGES = {
+    OTHER_IMAGES: ClassVar[dict[str, bytes]] = {
         "shell/icons/web/a.png": b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
         "docs/x.png": b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
         "assets/wallpapers/b.jpeg": JPEG,

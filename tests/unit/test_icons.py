@@ -1,10 +1,10 @@
 import json
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -14,7 +14,7 @@ SOURCE = (ROOT / "shell/core/Icons.qml").read_text(encoding="utf-8")
 
 
 def table(name):
-    body = re.search(rf"property var {name}: \(\{{(.*?)\}}\)", SOURCE, re.S)[1]
+    body = re.search(rf"property var {name}: \(\{{(.*?)\}}\)", SOURCE, re.DOTALL)[1]
     return dict(re.findall(r'"([\w-]+)": "([^"]+)"', body))
 
 
@@ -78,7 +78,7 @@ class IconTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node requerido")
     def test_use_nerd_and_icon_font_expressions_in_qml(self):
         use_nerd = re.search(r"readonly property bool useNerd: (.*)", SOURCE)[1]
-        icon_font = re.search(r"readonly property string iconFont: (.*?)\n\n", SOURCE, re.S)[1]
+        icon_font = re.search(r"readonly property string iconFont: (.*?)\n\n", SOURCE, re.DOTALL)[1]
         script = f"""
             const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
             const out = input.map(([iconSet, nerdFont, families]) => {{

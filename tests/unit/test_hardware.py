@@ -1,23 +1,24 @@
 import json
 import os
 import re
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 sys.path.insert(0, str(ROOT / "lib"))
+from tests.unit.probe_process import run_in_group
+from tests.unit.test_panelhost import probe_host
+
 from swayshell.config import validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
-from tests.unit.probe_process import run_in_group
-from tests.unit.test_panelhost import probe_host
 
 NODE = shutil.which("node")
 QS = shutil.which("quickshell") or shutil.which("qs")
@@ -77,7 +78,7 @@ class HardwareTests(unittest.TestCase):
     def test_node(self):
         result = subprocess.run(  # noqa: S603 - resolved Node, fixed local test
             [NODE, "--test", str(ROOT / "tests/unit/hardware.test.js")],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True, text=True, check=False, timeout=10,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -859,7 +860,7 @@ ShellRoot {
 
     def test_loose_bluetooth_is_not_started_by_the_shell_and_panels_ask_for_it(self):
         shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
-        loader = re.search(r"id: bluetoothLoader.*?\n    \}", shell, re.S).group(0)
+        loader = re.search(r"id: bluetoothLoader.*?\n    \}", shell, re.DOTALL).group(0)
         self.assertNotIn("watching", loader)
         service = (ROOT / "shell/core/BluetoothService.qml").read_text(encoding="utf-8")
         self.assertRegex(service, r"property bool watching: false")

@@ -16,9 +16,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
-from tests.unit.probe_process import (STOP_SIGNALS, end_group, group_running, lock_within, popen_in_group,
-                                      probe_clock, read_line, read_until_closed, reap, run_in_group,
-                                      with_probe_clock)
+from tests.unit.probe_process import (
+    STOP_SIGNALS,
+    end_group,
+    group_running,
+    lock_within,
+    popen_in_group,
+    probe_clock,
+    read_line,
+    read_until_closed,
+    reap,
+    run_in_group,
+    with_probe_clock,
+)
 
 QS = shutil.which("quickshell") or shutil.which("qs")
 
@@ -154,10 +164,12 @@ class ProbeProcessTests(unittest.TestCase):
 
     def test_popen_stops_the_group_when_the_block_fails(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
-            with self.assertRaisesRegex(RuntimeError, "boom"):
-                with popen_in_group(self.command(directory, 30), stdout=subprocess.PIPE, text=True) as process:
-                    writer = int(read_line(process.stdout, timeout=15))
-                    raise RuntimeError("boom")
+            with (
+                self.assertRaisesRegex(RuntimeError, "boom"),
+                popen_in_group(self.command(directory, 30), stdout=subprocess.PIPE, text=True) as process,
+            ):
+                writer = int(read_line(process.stdout, timeout=15))
+                raise RuntimeError("boom")
             self.assert_stopped(writer, directory)
             self.assertIsNotNone(process.returncode)
 

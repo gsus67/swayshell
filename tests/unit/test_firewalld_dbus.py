@@ -1,11 +1,11 @@
 """Simulated system-bus replies: no live daemon, authentication or writes."""
 
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -15,7 +15,6 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 sys.path.insert(0, str(ROOT / "lib"))
 from swayshell import firewall as fw
 from swayshell import firewalld_dbus as dbus
-
 
 # getZoneSettings2 always carries these; firewalld leaves the empty lists out of the reply.
 BASE_SETTINGS = {"target": "default", "masquerade": False, "forward": False,
@@ -151,7 +150,7 @@ class OwnershipTests(unittest.TestCase):
     def test_owner_disappears_during_status_read(self):
         for transport in ("gio", "gdbus"):
             owners = iter((True, True, False))
-            client, calls = self.client(transport, lambda: next(owners))
+            client, calls = self.client(transport, lambda *, owners=owners: next(owners))
             runner = Mock(side_effect=AssertionError("No CLI fallback expected"))
             result = fw.read_status(binaries={"firewall_cmd": "/usr/bin/firewall-cmd"},
                                     dbus_client=client, runner=runner)
@@ -246,9 +245,9 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(raised.exception.kind, "timeout")
 
     def test_missing_gdbus(self):
-        with patch.object(dbus.os.path, "isfile", return_value=False):
-            with self.assertRaises(dbus.FirewalldDBusError) as raised:
-                self.client.get_default_zone()
+        with (patch.object(dbus.os.path, "isfile", return_value=False),
+              self.assertRaises(dbus.FirewalldDBusError) as raised):
+            self.client.get_default_zone()
         self.assertEqual(raised.exception.kind, "unavailable")
         self.runner.assert_not_called()
 
@@ -269,9 +268,9 @@ class ClientTests(unittest.TestCase):
 
     def test_expired_read_budget_does_not_start_another_call(self):
         self.client.deadline = 10
-        with patch.object(dbus.time, "monotonic", return_value=10):
-            with self.assertRaises(dbus.FirewalldDBusError) as raised:
-                self.client.get_default_zone()
+        with (patch.object(dbus.time, "monotonic", return_value=10),
+              self.assertRaises(dbus.FirewalldDBusError) as raised):
+            self.client.get_default_zone()
         self.assertEqual(raised.exception.kind, "timeout")
         self.runner.assert_not_called()
 
@@ -493,7 +492,7 @@ class ControlActionTests(unittest.TestCase):
 
     def test_accepted_job_or_zone_without_observed_change_is_uncertain(self):
         for action, args in (("set-zone", ["home"]), ("set-enabled", ["on"])):
-            state = dict(ok=True, rulesLoaded=True, zone="public", active=False)
+            state = {"ok": True, "rulesLoaded": True, "zone": "public", "active": False}
             with patch.object(fw, "read_status", return_value=state):
                 result = fw.perform_action(action, args, binaries={"firewall_cmd": "f"}, dbus_client=Mock())
             self.assertFalse(result["ok"])
@@ -511,7 +510,7 @@ class ControlActionTests(unittest.TestCase):
 
     def test_failed_readback_never_reports_success(self):
         for action, args in (("set-zone", ["home"]), ("set-enabled", ["on"])):
-            state = dict(ok=False, rulesLoaded=False, zone="home", active=True)
+            state = {"ok": False, "rulesLoaded": False, "zone": "home", "active": True}
             with patch.object(fw, "read_status", return_value=state):
                 result = fw.perform_action(action, args, binaries={"firewall_cmd": "f"}, dbus_client=Mock())
             self.assertFalse(result["ok"])
@@ -849,7 +848,7 @@ class StatusTests(unittest.TestCase):
                 self.client.get_zone_settings.return_value = self.settings
                 self.runner = Mock(side_effect=AssertionError("No second dialog through firewall-cmd"))
                 rules = arrange(clock)
-                with patch.object(fw.time, "monotonic", side_effect=lambda: clock[0]), \
+                with patch.object(fw.time, "monotonic", side_effect=lambda *, clock=clock: clock[0]), \
                         patch.object(fw, "_firewalld_zone_rules", rules):
                     result = self.status(privileged=True)
                 self.assertEqual(self.client.get_zone_settings.call_count, reads)
@@ -1252,7 +1251,7 @@ class RuntimeActionTests(unittest.TestCase):
                 self.client.reset_mock()
                 self.settings["home"] = zone_settings(ports=[["8080", "tcp"]], services=["ssh"])
 
-                def write(*unused):
+                def write(*unused, action=action):
                     if action == "add-port":
                         self.settings["home"]["ports"].append(["8000-8010", "udp"])
                     elif action == "remove-port":
@@ -1356,7 +1355,7 @@ class RuntimeActionTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.client.reset_mock()
 
-                def write(zone, service):
+                def write(zone, service, *, kind=kind):
                     self.settings[zone]["services"] = [service]
                     raise dbus.FirewalldDBusError(kind)
 
@@ -1494,7 +1493,7 @@ class PermanentActionTests(unittest.TestCase):
                     self.read_failed = read_failed
                     runner = self.runner
 
-                    def fail_write(argv, **kwargs):
+                    def fail_write(argv, *, runner=runner, failure=failure, **kwargs):
                         if argv == PERMANENT_READ:
                             return runner(argv, **kwargs)
                         if isinstance(failure, Exception):

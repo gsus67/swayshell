@@ -1,12 +1,12 @@
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 NODE = shutil.which("node")
@@ -14,6 +14,7 @@ QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import run_in_group
+
 UUID = "aabbccdd-1111-2222-3333-444444444444"
 
 
@@ -33,24 +34,24 @@ def logged_runs(log):
 
 # "nmcli --terse --escape yes ... device show" prints in multiline mode, where values are
 # never escaped ("--escape" only applies to terse tabular output).
-DEVICE_SHOW = "\n".join([
-    "GENERAL.DEVICE:wlan0",
-    "IP4.ADDRESS[1]:192.168.1.20/24",
-    "IP4.GATEWAY:192.168.1.1",
-    "IP4.ROUTE[1]:dst = 192.168.1.0/24, nh = 0.0.0.0, mt = 600",
-    "IP4.DNS[1]:192.168.1.1",
-    "IP6.ADDRESS[1]:2001:db8::20/64",
-    "IP6.ADDRESS[2]:fe80::a8bb:ccff:fedd:eeff/64",
-    "IP6.GATEWAY:fe80::1",
-    "IP6.ROUTE[1]:dst = fe80::/64, nh = ::, mt = 1024",
-    "IP6.DNS[1]:2001:db8::53",
-    "IP6.DNS[2]:fe80::1",
-    "",
-    "GENERAL.DEVICE:eth0",
-    "IP4.GATEWAY:",
-    "IP6.ADDRESS[1]:fe80::2/64",
-    "IP6.GATEWAY:",
-]) + "\n"
+DEVICE_SHOW = (
+    "GENERAL.DEVICE:wlan0\n"
+    "IP4.ADDRESS[1]:192.168.1.20/24\n"
+    "IP4.GATEWAY:192.168.1.1\n"
+    "IP4.ROUTE[1]:dst = 192.168.1.0/24, nh = 0.0.0.0, mt = 600\n"
+    "IP4.DNS[1]:192.168.1.1\n"
+    "IP6.ADDRESS[1]:2001:db8::20/64\n"
+    "IP6.ADDRESS[2]:fe80::a8bb:ccff:fedd:eeff/64\n"
+    "IP6.GATEWAY:fe80::1\n"
+    "IP6.ROUTE[1]:dst = fe80::/64, nh = ::, mt = 1024\n"
+    "IP6.DNS[1]:2001:db8::53\n"
+    "IP6.DNS[2]:fe80::1\n"
+    "\n"
+    "GENERAL.DEVICE:eth0\n"
+    "IP4.GATEWAY:\n"
+    "IP6.ADDRESS[1]:fe80::2/64\n"
+    "IP6.GATEWAY:\n"
+)
 
 
 @unittest.skipUnless(NODE, "node requerido para probar NetworkModel.js")
@@ -403,7 +404,7 @@ class NetworkPanelModelTests(unittest.TestCase):
     def test_global_dns_plan_excludes_swayshell_hotspot(self):
         hotspot_uuid = "bbbbbbbb-1111-2222-3333-444444444444"
         wired_uuid = "eeeeeeee-1111-2222-3333-444444444444"
-        active = "\n".join([UUID, hotspot_uuid]) + "\n"
+        active = f"{UUID}\n{hotspot_uuid}\n"
         mixed = [
             {"name": "swayshell-hotspot", "uuid": hotspot_uuid},
             {"name": "bad", "uuid": "--ask"},

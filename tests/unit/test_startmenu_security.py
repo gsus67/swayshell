@@ -1,17 +1,17 @@
 """SDDM opt-in tests: temporary files and injected runners only."""
 
-from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
-from pathlib import Path
 import pwd
 import shutil
 import subprocess
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,8 +19,9 @@ sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
-import security
 from tests.unit.probe_process import run_in_group
+
+import security
 
 
 class SecurityTests(unittest.TestCase):
@@ -177,9 +178,9 @@ class SecurityTests(unittest.TestCase):
                               ("alice", "absent.desktop"), ("alice", "sway.desktop\nRelogin=true")):
             with self.subTest(user=user, session=session), self.assertRaises(ValueError):
                 self.configure(user=user, session=session)
-        with patch.object(pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=0)):
-            with self.assertRaises(ValueError):
-                self.namespace["configure"]("enable", "root", "sway.desktop")
+        with (patch.object(pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=0)),
+              self.assertRaises(ValueError)):
+            self.namespace["configure"]("enable", "root", "sway.desktop")
         self.assertFalse(self.target.exists())
 
     def test_privileged_helper_requires_callers_regular_login_account(self):
@@ -215,9 +216,8 @@ class SecurityTests(unittest.TestCase):
     def test_atomic_write_failure_preserves_original(self):
         self.configure()
         original = self.target.read_text()
-        with patch("os.replace", side_effect=OSError("failed")):
-            with self.assertRaises(OSError):
-                self.configure(user="bob")
+        with patch("os.replace", side_effect=OSError("failed")), self.assertRaises(OSError):
+            self.configure(user="bob")
         self.assertEqual(self.target.read_text(), original)
         self.assertEqual(sorted(path.name for path in self.directory.iterdir()), [self.target.name])
 
@@ -289,9 +289,9 @@ class SecurityTests(unittest.TestCase):
                 security.run_client(["x"], stdin=None, stdout=None, stderr=None, timeout=1)
             process.kill.assert_called_once()
         # Nothing was started: the error is the caller's to see as a plain failure.
-        with patch.object(security.subprocess, "Popen", side_effect=ValueError("embedded null byte")):
-            with self.assertRaises(ValueError):
-                security.run_client(["x"], stdin=None, stdout=None, stderr=None, timeout=1)
+        with (patch.object(security.subprocess, "Popen", side_effect=ValueError("embedded null byte")),
+              self.assertRaises(ValueError)):
+            security.run_client(["x"], stdin=None, stdout=None, stderr=None, timeout=1)
 
     def test_errors_after_the_launch_are_uncertain_not_failed(self):
         state = {"user": "alice", "sessions": ["sway.desktop"], "canEnable": True}

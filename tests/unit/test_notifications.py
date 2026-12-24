@@ -1,12 +1,11 @@
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import sys
 import tempfile
 import unittest
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
@@ -48,7 +47,7 @@ class NotificationTests(unittest.TestCase):
         self.assertNotIn("slice(-service.maximumVisible)", self.service)
 
     def test_enforce_limit_never_dismisses_critical_notifications(self):
-        body = re.search(r"function enforceLimit\(\): void \{(.*?)\n    \}", self.service, re.S)
+        body = re.search(r"function enforceLimit\(\): void \{(.*?)\n    \}", self.service, re.DOTALL)
         self.assertIsNotNone(body)
         self.assertIn("const visible = visibleNotifications();", body.group(1))
         self.assertRegex(body.group(1),
@@ -160,7 +159,7 @@ class NotificationTests(unittest.TestCase):
                 self.assertFalse(report["masked"])
 
     def test_untrusted_text_and_icons_cannot_fetch_remote_content(self):
-        texts = re.findall(r'\bText\s*\{(.*?)\n\s*\}', self.popups, re.S)
+        texts = re.findall(r'\bText\s*\{(.*?)\n\s*\}', self.popups, re.DOTALL)
         self.assertEqual(len(texts), 2)
         for text in texts:
             self.assertIn("textFormat: Text.PlainText", text)
@@ -193,7 +192,7 @@ class NotificationTests(unittest.TestCase):
             self.assertNotIn(forbidden, self.service)
 
     def test_do_not_disturb_filters_only_the_popups(self):
-        body = re.search(r"function visibleNotifications\(\): var \{(.*?)\n    \}", self.service, re.S)
+        body = re.search(r"function visibleNotifications\(\): var \{(.*?)\n    \}", self.service, re.DOTALL)
         self.assertIsNotNone(body)
         self.assertNotIn("silenced", body.group(1))
         self.assertIn(".filter(notification => !service.silenced || service.isCritical(notification))",
@@ -214,7 +213,7 @@ class NotificationTests(unittest.TestCase):
 
     def test_history_view_is_plain_text_and_translated(self):
         view = (ROOT / "shell/modules/clock/ElevenNotifications.qml").read_text()
-        texts = re.findall(r'\bText\s*\{(.*?)\n\s*\}', view, re.S)
+        texts = re.findall(r'\bText\s*\{(.*?)\n\s*\}', view, re.DOTALL)
         self.assertEqual(len(texts), 7)
         for text in texts:
             self.assertIn("textFormat: Text.PlainText", text)
@@ -244,9 +243,9 @@ class NotificationTests(unittest.TestCase):
             for old, new in (("import Quickshell.Services.Notifications\n", ""),
                              ("NotificationUrgency.Critical", "2"),
                              ("notification.id", "notification.serial"),
-                             ("    id: service\n", "    id: service\n"
-                              "    readonly property var testServer: server\n"
-                              "    readonly property var testPopups: popups\n")):
+                             ("    id: service\n", ("    id: service\n"
+                                                    "    readonly property var testServer: server\n"
+                                                    "    readonly property var testPopups: popups\n"))):
                 self.assertIn(old, source)
                 source = source.replace(old, new)
             (core / "NotificationService.qml").write_text(source)

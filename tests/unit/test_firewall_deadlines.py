@@ -21,9 +21,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "lib"))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
 from swayshell import firewall as fw
-from swayshell import firewalld_dbus
-from swayshell import privileged_unit
+from swayshell import firewalld_dbus, privileged_unit
 
 FIREWALL_CMD = "/usr/bin/firewall-cmd"
 UFW = "/usr/sbin/ufw"
@@ -235,12 +235,12 @@ class WorstCaseTests(unittest.TestCase):
         phrases = (
             f"Cada escritura tiene un plazo de {fw.WRITE_TIMEOUT_SECONDS} segundos",
             f"hasta {DETECT} s: tres órdenes de 5 s y {KILL} s para recoger cada una",
-            f"tarda {2 * KILL + STOP} s más ({KILL} s para recoger al cliente cortado, hasta {STOP} s para parar"
-            f" la unidad y {KILL} s para recoger esa orden)",
+            (f"tarda {2 * KILL + STOP} s más ({KILL} s para recoger al cliente cortado, hasta {STOP} s para parar"
+             f" la unidad y {KILL} s para recoger esa orden)"),
             f"hasta {BOOT} s con los {KILL} s para recoger la orden",
             f"{max(PRIVILEGED.values())} s para un cambio con privilegios que no es permanente",
-            f"{max(PERMANENT.values())} s para uno permanente, más {MARGIN} s para arrancar el auxiliar:"
-            f" {privileged_ms // 1000} y {permanent // 1000} segundos en la interfaz",
+            (f"{max(PERMANENT.values())} s para uno permanente, más {MARGIN} s para arrancar el auxiliar:"
+             f" {privileged_ms // 1000} y {permanent // 1000} segundos en la interfaz"),
             f"conserva {other // 1000} s",
         )
         for phrase in phrases:

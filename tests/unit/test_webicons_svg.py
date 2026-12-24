@@ -1,16 +1,15 @@
 """The SVG allowlist of the web icons: each element, attribute and limit, at its edge."""
 
-from html import escape
-from itertools import chain, product
 import math
-from pathlib import Path
 import re
 import runpy
 import string
 import sys
 import unittest
+from html import escape
+from itertools import chain, product
+from pathlib import Path
 from unittest.mock import patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -23,7 +22,7 @@ XLINK = 'xmlns:xlink="http://www.w3.org/1999/xlink"'
 
 
 def make_svg(body):
-    return f'<svg xmlns="http://www.w3.org/2000/svg" {XLINK} viewBox="0 0 32 32">{body}</svg>'.encode("utf-8")
+    return f'<svg xmlns="http://www.w3.org/2000/svg" {XLINK} viewBox="0 0 32 32">{body}</svg>'.encode()
 
 
 HEX_DIGITS = frozenset(string.hexdigits)
@@ -555,8 +554,8 @@ class WebIconsSvgTests(unittest.TestCase):
         self.assert_svg(True, cases(
             [call(name, count) for name, counts in arities.items() for count in counts]
             + [f"{name}{spaces}({spaces}{' '.join('1' * counts[0])}{spaces})" for name, counts in arities.items()]
-            + [spaces, f"{spaces}scale(1){spaces},{spaces}rotate(1){spaces}translate(1),"
-                       f"matrix(1 0 0 1 0 0){spaces}", f"scale(1{spaces},{spaces}1)",
+            + [spaces, (f"{spaces}scale(1){spaces},{spaces}rotate(1){spaces}translate(1),"
+                        f"matrix(1 0 0 1 0 0){spaces}"), f"scale(1{spaces},{spaces}1)",
                f"scale({spaces}1{spaces}1{spaces})"]))
         self.assert_svg(False, cases(
             [call(name, count) for name, counts in arities.items() for count in range(8) if count not in counts]

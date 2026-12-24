@@ -1,8 +1,8 @@
 """Desktop text size (#214): how the QML reads textScale, sizes its panels from it and tells GTK."""
-from pathlib import Path
 import re
 import sys
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))

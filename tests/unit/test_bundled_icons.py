@@ -1,5 +1,4 @@
 import io
-from pathlib import Path
 import os
 import runpy
 import shutil
@@ -8,9 +7,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
 import zlib
-
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -198,7 +197,7 @@ class BundledIconsTests(unittest.TestCase):
     def test_bundle_script_does_not_store_an_icon_over_the_size_limit(self):
         script = self.bundle_script()
         main = script["main"]
-        entry_id = sorted(script["maintenance"].ALL_WEB_ICON_URLS)[0]
+        entry_id = min(script["maintenance"].ALL_WEB_ICON_URLS)
         limit = script["webicons"].ICON_MAX_BYTES
         store = Mock()
         with patch.dict(main.__globals__, {
@@ -219,7 +218,7 @@ class BundledIconsTests(unittest.TestCase):
             for failing in range(3):
                 timeouts = []
 
-                def run(command, **options):
+                def run(command, *, timeouts=timeouts, failing=failing, error=error, **options):
                     timeouts.append(options.get("timeout"))
                     if len(timeouts) == failing + 1:
                         # As the real run: without check, a failing tool only reports its status.
@@ -241,7 +240,7 @@ class BundledIconsTests(unittest.TestCase):
             data = SVG if extension == ".svg" else rgba_png(96, 80)
             commands, sources, options = [], [], []
 
-            def run(command, **given):
+            def run(command, *, commands=commands, options=options, sources=sources, **given):
                 commands.append(command)
                 options.append(given)
                 if command[0] == "rsvg-convert":
