@@ -20,14 +20,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (quinto argumento, validado antes de cualquier efecto), pero solo mientras `config.json` declara
   `textScale` (la primera vez que se cambia): sin él no se toca el ajuste de `gsettings` del
   usuario. Las aplicaciones Qt, la ventana de autenticación de Polkit (proceso aparte) y el tema de
-  foot que usa la terminal del atajo (`pixelsize=14`) conservan su tamaño. «Por defecto»
-  lo restaura. Desinstalar no toca `gsettings`: el factor se queda como estaba (véase `docs/TEMAS.md` para
-  llevarlo a 1.00 o al valor del sistema, no al que había antes). Los paneles de Bluetooth,
+  foot que usa la terminal del atajo (`pixelsize=14`) conservan su tamaño. «Por defecto» lo
+  restaura. Desinstalar no toca `gsettings`: el factor se queda como estaba (véase `docs/TEMAS.md`
+  para llevarlo a 1.00 o al valor del sistema, no al que había antes). Los paneles de Bluetooth,
   procesador, gráfica, memoria, temperatura y pantalla, la vista de tareas y los campos de texto se
   dimensionan con `Theme.scaled()`, y las terminales flotantes temáticas usan `Theme.bodyFontSize`
   (de 13 a 20 píxeles); el porcentaje de batería de la barra de Eleven y Crystal sigue a la altura
-  de la barra y no crece. Un `resolved.json` anterior sin `textScale` se regenera y uno con un
-  valor no válido usa 100 con un aviso, sin descartar el resto. No añade sondeos al arrancar.
+  de la barra y no crece. Un `resolved.json` anterior sin `textScale` se regenera y uno con un valor
+  no válido usa 100 con un aviso, sin descartar el resto. No añade sondeos al arrancar.
 - **Con Eleven o CrystalShell y el Bluetooth suelto activado se llega a los dispositivos desde
   Ajustes rápidos (#404).** La tira de estado oculta el botón suelto de Bluetooth, pero el panel
   solo mostraba la lista de dispositivos y el emparejamiento con el módulo suelto apagado
