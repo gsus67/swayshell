@@ -1367,7 +1367,7 @@ clic conecta un perfil guardado, abre el formulario de una red nueva compatible 
 (des)conecta el dispositivo, y la fila enfocada se resalta). Cada lista aparece mientras el módulo suelto (`network` o `bluetooth`)
 está apagado, con cualquier tema incluido el clásico, y no se muestra con ese
 módulo visible en la barra para no duplicarlo. Con Eleven y CrystalShell, la barra
-oculta los botones sueltos de red, audio y batería que este ya muestra. Con
+oculta los botones sueltos de red, Bluetooth, audio y batería que este ya muestra. Con
 esos dos temas (Eleven y CrystalShell), siempre que `network` no tenga botón en
 la barra de esa pantalla y este botón (`quicksettings`) esté en ella, la lista
 Wi-Fi aparece también con `network` activo y el panel enlaza el de `network`; con
@@ -1376,7 +1376,7 @@ esos mismos temas y `battery` en esa situación, enlaza el de `battery`
 los dispositivos Bluetooth cuando esa lista puede mostrarse. Las acciones de sesión
 están en la categoría Sistema del menú de inicio. Con los temas Eleven y
 CrystalShell, el panel usa mosaicos (tres columnas en Eleven y dos en CrystalShell) y el botón muestra el
-estado de red, volumen y batería; ver
+estado de red, Bluetooth, volumen y batería; ver
 [Ajustes rápidos en Eleven](TEMAS.md#ajustes-rápidos) y el
 [tema CrystalShell](TEMAS.md#tema-crystalshell).
 
@@ -1532,7 +1532,11 @@ predeterminado) y **Fuentes** (una fila por flujo de aplicación con su nombre,
 icono de tema con respaldo genérico, silencio y volumen propio hasta 150 %).
 En la barra el widget muestra solo el icono, sin texto; la rueda cambia la
 salida en pasos de 5 puntos, con máximo 100 %, y el clic central alterna el
-silencio.
+silencio. El icono se ve siempre, con cualquier tema: sin salida de audio
+(ninguna, o solo el dispositivo ficticio `auto_null` que PipeWire pone cuando no
+hay otro) muestra el de salida ausente (la X) y «Sin dispositivo»; el
+micrófono ficticio se trata igual. Ese dispositivo no aparece en las listas de
+salidas y entradas de ningún panel, y el clic central y la rueda no actúan sobre él.
 
 El panel de audio y el de ajustes rápidos también permiten elegir el puerto
 físico. Bajo cada dispositivo con varios puertos (por ejemplo, altavoz y

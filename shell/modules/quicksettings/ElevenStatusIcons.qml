@@ -4,7 +4,8 @@ import qs.core
 import qs.ui
 import "../../core/HardwareModel.js" as Hardware
 
-// The single bar button of Eleven and Crystal: network, volume and battery, each only when present.
+// The single bar button of Eleven and Crystal: network, Bluetooth, volume and battery, each under the
+// condition of its loose module (which the layout turns off), so that each icon shows exactly once.
 Grid {
     id: strip
 
@@ -18,13 +19,16 @@ Grid {
     readonly property var entries: battery?.available ? battery.entries ?? [] : []
     readonly property bool plugged: entries.some(entry => Hardware.batteryPlugged(entry))
     readonly property string batteryStatus: entries[0]?.status ?? ""
+    // The service exposes `known` once it has read the adapter and `stale` while a controller change is unread.
+    readonly property bool bluetoothStateKnown: controls.bluetooth?.known === true && controls.bluetooth?.stale !== true
     readonly property bool muted: !!controls.audio?.sink?.audio?.muted
     // Counted from the glyphs: visibility is effective and would depend on this count.
-    readonly property int count: [statusNetwork.text, statusVolume.text, statusBattery.text]
+    readonly property int count: [statusNetwork.text, statusBluetooth.text, statusVolume.text, statusBattery.text]
         .filter(glyph => glyph !== "").length
     // The loose modules whose icon is on this button.
     readonly property var modules: [statusNetwork.text !== "" ? "network" : "",
-        statusVolume.text !== "" ? "audio" : "", statusBattery.text !== "" ? "battery" : ""].filter(id => id !== "")
+        statusBluetooth.text !== "" ? "bluetooth" : "", statusVolume.text !== "" ? "audio" : "",
+        statusBattery.text !== "" ? "battery" : ""].filter(id => id !== "")
     // Crystal uses the sizes of the other compact bar icons.
     readonly property int iconSize: Theme.crystal ? Theme.barIconCanvas
         : Math.max(12, Math.min(24, Theme.controlHeight - 8))
@@ -33,9 +37,14 @@ Grid {
         const parts = [];
         if (statusNetwork.text !== "")
             parts.push(I18n.t("network.tooltip", {status: Theme.plainText(controls.network.status, 64)}));
+        // On or off only once the service has read it (and not while the reading is out of date): never a guess.
+        if (statusBluetooth.text !== "")
+            parts.push(I18n.t("module.bluetooth.name") + (bluetoothStateKnown
+                ? ": " + I18n.t(controls.bluetooth.powered === true ? "common.on" : "common.off") : ""));
+        // Without an output the loose button shows the glyph of a missing one, and so does this.
         if (statusVolume.text !== "")
-            parts.push(I18n.t("quicksettings.volume") + " "
-                + (muted ? I18n.t("quicksettings.muted") : controls.audio.percentage + "%"));
+            parts.push(I18n.t("quicksettings.volume") + " " + (!controls.volumeReady ? I18n.t("audio.no_device")
+                : muted ? I18n.t("quicksettings.muted") : controls.audio.percentage + "%"));
         if (statusBattery.text !== "")
             parts.push(I18n.t("quicksettings.battery", {value: battery.percent + "%"}));
         return parts.join(", ");
@@ -61,9 +70,16 @@ Grid {
         color: strip.controls.network?.error ? Theme.critical : Theme.barForeground
     }
     StatusGlyph {
+        id: statusBluetooth
+        objectName: "statusBluetooth"
+        // The condition of the loose Bluetooth module; the service is the one the controls already load.
+        text: strip.controls.bluetooth?.available ? Icons.glyph("bluetooth") : ""
+    }
+    StatusGlyph {
         id: statusVolume
         objectName: "statusVolume"
-        text: strip.controls.volumeReady ? strip.controls.audio.icon : ""
+        // The condition and the icon of the loose audio module.
+        text: strip.controls.audio?.available ? strip.controls.audio.icon ?? "" : ""
     }
     StatusGlyph {
         id: statusBattery
