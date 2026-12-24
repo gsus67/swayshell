@@ -540,23 +540,23 @@ altura de los controles de la barra) y `externalSurface` (el fondo lo pinta
 quien usa el control y la tinta sigue siendo la normal).
 
 Un control `compact` bajo el puntero o con el foco se pinta sobre el relleno
-`barHover`. Conserva allí su tinta de estado (aviso, crítico, urgente o
-acento) o la atenuada (`muted`, que no es un estado) si esta mantiene 4,5:1 sobre ese relleno, sobre un fondo
-negro y sobre uno blanco (`Theme.barHoverFits`). Si no, usa la tinta normal de
-la barra, que siempre lo cumple, y dibuja bajo el texto una marca cuya forma
-distingue el estado sin depender del color: línea simple para aviso y
-urgente (que toma la tinta de aviso), línea doble para crítico y un punto para
-el acento de un estado vivo
-(el túnel activo de `vpn`). La forma no se deduce del color: cada módulo fija
-junto a su tinta el estado que significa (`stateKind`: `warning`, `critical`
-o `accent`; vacío si no hay estado). Ni el estado atenuado ni el acento fijo
-que solo identifica el botón de inicio y el menú del sistema son un estado:
-no llevan marca, y bajo el puntero o el foco el texto toma la tinta normal de
-la barra si su tinta no se lee sobre ese relleno. Una tinta transparente
-(`Theme.clear`, la del glifo genérico que oculta Ajustes rápidos al mostrar sus
-iconos de estado) no tiene nada que leer: se conserva transparente bajo el
-puntero y el foco. Cada línea de la marca mide 1 px de grosor y el punto 3×3 px;
-queda dentro del botón y bajo el texto y el icono (pegada al borde inferior en la barra más baja). En los controles de
+`barHover`. Conserva allí su tinta de estado (aviso, crítico, urgente o acento)
+o la atenuada (`muted`, que no es un estado) si esta mantiene 4,5:1 sobre ese
+relleno, sobre un fondo negro y sobre uno blanco (`Theme.barHoverFits`). Si no,
+usa la tinta normal de la barra, que siempre lo cumple, y dibuja bajo el texto
+una marca cuya forma distingue el estado sin depender del color: línea simple
+para aviso y urgente (que toma la tinta de aviso), línea doble para crítico y un
+punto para el acento de un estado vivo (el túnel activo de `vpn`). La forma no
+se deduce del color: cada módulo fija junto a su tinta el estado que significa
+(`stateKind`: `warning`, `critical` o `accent`; vacío si no hay estado). Ni la
+tinta atenuada (`muted`) ni el acento fijo que solo identifica el botón de
+inicio y el menú del sistema son un estado: no llevan marca, y bajo el puntero o
+el foco el texto toma la tinta normal de la barra si su tinta no se lee sobre
+ese relleno. Una tinta transparente (`Theme.clear`, la del glifo genérico que
+oculta Ajustes rápidos al mostrar sus iconos de estado) no tiene nada que leer:
+se conserva transparente bajo el puntero y el foco. Cada línea de la marca mide
+1 px de grosor y el punto 3×3 px; queda dentro del botón y bajo el texto y el
+icono (pegada al borde inferior en la barra más baja). En los controles de
 panel, un chip con relleno de acento (el editor de la disposición de la barra)
 dibuja el foco con un borde del color de su tinta (`focusRing`), para
 distinguirlo del puntero.
