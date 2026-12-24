@@ -337,8 +337,9 @@ class ShellSourceTests(unittest.TestCase):
 
     def test_group_choice_marks_the_options_of_a_group_and_never_a_box_or_a_switch(self):
         # #366: the exception that keeps the current option full is only for the options of a group.
-        # The risk box, the new-rule switch and the advanced switch are checkable alone and dim.
-        alone = {"view.riskAcknowledged", "view.editorOpen", "view.advancedOpen"}
+        # The risk box, the new-rule switch, the advanced switch and the adaptive-sync box of a
+        # screen (#214) are checkable alone and dim.
+        alone = {"view.riskAcknowledged", "view.editorOpen", "view.advancedOpen", "entry.modelData.vrr === true"}
         found_alone = set()
         groups = 0
         for path in sorted((ROOT / "shell").rglob("*.qml")):
