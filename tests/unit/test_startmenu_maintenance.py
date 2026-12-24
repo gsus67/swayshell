@@ -3859,7 +3859,9 @@ class ExeLauncherTests(unittest.TestCase):
         self.argv = self.home / "argv"
         self.notification = self.home / "notification"
         self.env = {"HOME": str(self.home), "XDG_CACHE_HOME": str(self.cache.parent),
-                    "PATH": f"{self.bin}:/usr/bin", "EXE_ARGV": str(self.argv), "EXE_NOTIFY": str(self.notification)}
+                    "PATH": f"{self.bin}:/usr/bin", "EXE_ARGV": str(self.argv), "EXE_NOTIFY": str(self.notification),
+                    # Fixed, so that the language does not depend on the machine running the tests.
+                    "LANG": "en_US.UTF-8"}
         self.stub("umu-run", 'printf "%s\\0" "$PWD" "$WINEPREFIX" "$GAMEID" "$PROTONPATH" "$@" > "$EXE_ARGV"\n'
                   'exit "${EXE_STATUS:-0}"\n')
         self.stub("notify-send", 'printf "%s\\0" "$@" > "$EXE_NOTIFY"\n')
@@ -3966,11 +3968,13 @@ class ExeLauncherTests(unittest.TestCase):
         self.assertEqual(len(list(self.cache.glob("launch-*.log"))), 32)
         self.assertIn(b"umu-run is missing.", self.notification.read_bytes())
 
-    def assert_notifications(self, language):
+    def assert_notifications(self, language, *, python_fails=False):
         """Run every failure path and compare the body of each notification."""
         shutil.rmtree(self.cache, ignore_errors=True)
         for tool in self.bin.iterdir():
             tool.unlink()
+        if python_fails:
+            self.stub("python3", "exit 1\n")  # The launcher then picks the language in shell.
         self.stub("umu-run", 'exit 23\n')
         self.stub("notify-send", 'printf "%s\\0" "$@" > "$EXE_NOTIFY"\n')
         self.env.update(PATH=f"{self.bin}:/usr/bin", XDG_CACHE_HOME=str(self.cache.parent))
@@ -4005,7 +4009,8 @@ class ExeLauncherTests(unittest.TestCase):
             library.symlink_to(MODULE.parents[2] / "lib", target_is_directory=True)
         (self.bin / "umu-run").unlink()
         self.isolate_launcher_path()
-        (self.bin / "python3").symlink_to("/usr/bin/python3")
+        if not python_fails:
+            (self.bin / "python3").symlink_to("/usr/bin/python3")
         run(target, 127)
         missing = (self.cache / "latest.log").resolve()
 
@@ -4034,11 +4039,43 @@ class ExeLauncherTests(unittest.TestCase):
     def test_notifications_follow_locale_precedence_without_configured_language(self):
         for override, messages, lang, language in (
             ("", "", "es_ES.UTF-8", "es"), ("", "es_ES.UTF-8", "en_US.UTF-8", "es"),
-            ("en_US.UTF-8", "es_ES.UTF-8", "es_ES.UTF-8", "en"), ("", "", "", "en"),
+            ("en_US.UTF-8", "es_ES.UTF-8", "es_ES.UTF-8", "en"), ("", "", "", "es"),
+            # The installer's rule: English only for en, en_*, en-*, en.* and en@*.
+            ("", "", "fr_FR.UTF-8", "es"), ("C", "", "en_US.UTF-8", "es"), ("", "", "english", "es"),
+            ("en-GB", "", "es_ES.UTF-8", "en"), ("", "en.UTF-8", "es_ES.UTF-8", "en"),
+            ("", "", "en@euro", "en"),
         ):
             with self.subTest(override=override, messages=messages, lang=lang):
                 self.env.update(LC_ALL=override, LC_MESSAGES=messages, LANG=lang)
                 self.assert_notifications(language)
+
+    def test_notifications_with_damaged_config_follow_the_installer_rule(self):
+        config = self.home / ".config/swayshell/config.json"
+        config.parent.mkdir(parents=True)
+        for content, locale, language in (
+            (b"{broken", "en_US.UTF-8", "en"), (b"\xff\xfe", "fr_FR.UTF-8", "es"), (b"[]", "en_US.UTF-8", "en"),
+            (b'{"lang": "fr"}', "en_US.UTF-8", "en"), (b'{"lang": "en", "bar": 5}', "es_ES.UTF-8", "en"),
+            (b'{"a": 1, "a": 2}', "en_US.UTF-8", "en"), (b'{"x": 1e999}', "es_ES.UTF-8", "es"),
+        ):
+            with self.subTest(content=content, locale=locale):
+                config.write_bytes(content)
+                self.env.update(LC_ALL="", LC_MESSAGES="", LANG=locale)
+                self.assert_notifications(language)
+
+    def test_notifications_fall_back_to_the_shell_rule_when_python_fails(self):
+        config = self.home / ".config/swayshell/config.json"
+        config.parent.mkdir(parents=True)
+        # The installer's rule for the locale, with no config.json and with a damaged one.
+        for content, locale, language in (
+            (None, "en_US.UTF-8", "en"), (None, "fr_FR.UTF-8", "es"), (None, "es_ES.UTF-8", "es"),
+            (b"{broken", "en_US.UTF-8", "en"), (b"{broken", "fr_FR.UTF-8", "es"),
+        ):
+            with self.subTest(content=content, locale=locale):
+                config.unlink(missing_ok=True)
+                if content is not None:
+                    config.write_bytes(content)
+                self.env.update(LC_ALL="", LC_MESSAGES="", LANG=locale)
+                self.assert_notifications(language, python_fails=True)
 
     @unittest.skipUnless(shutil.which("shellcheck"), "ShellCheck is unavailable")
     def test_launcher_passes_shellcheck(self):
