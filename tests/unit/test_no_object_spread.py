@@ -9,7 +9,7 @@ sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 SHELL = ROOT / "shell"
-TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|`(?:\\.|[^`\\])*`|\.\.\.|[\[\](){}]', re.S)
+TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|`(?:\\.|[^`\\])*`|\.\.\.|[\[\](){}]', re.DOTALL)
 PAIRS = {"]": "[", ")": "(", "}": "{"}
 
 

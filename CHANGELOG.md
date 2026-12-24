@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **`ruff check tests/unit` queda limpio, con `ruff.toml` (#435).** `ruff.toml` activa E402 y E731 junto a `S`
+  (la CI sigue ejecutando solo `ruff check --select S .`) para que RUF100 no marque como «no usados» los
+  `noqa` que ya lleva el código, no aplica E402 a `tests/` y ordena las importaciones con una sección
+  propia de ayudas de pruebas, de modo que `profile_env` se cargue antes del código del proyecto. Los
+  avisos que quedaban en las pruebas se corrigen (por ejemplo, los valores mutables de clase llevan
+  `ClassVar` con sus tipos) sin cambiar lo que comprueba ninguna prueba.
+
 - **`forbidden-words` revisa archivos con bytes NUL y sus excepciones son literales (#437, #438).**
   El control de `security.yml` usaba `grep -I`, que se salta los archivos con bytes NUL: ahora los
   lee como texto (cada NUL cuenta como un carácter del token) y, para que un texto en UTF-16

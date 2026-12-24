@@ -1,11 +1,11 @@
 """The bar hides the loose modules whose icon the quick settings button already shows (issue #222)."""
 import json
 import os
-from pathlib import Path
 import shutil
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -331,7 +331,7 @@ ShellRoot {
                     r => { root.replace(%s); },
                     r => { r.invalid = root.state().shown; root.replace(["audio"]); },
                     r => { r.valid = root.state().shown; }
-                ''' % value)
+                '''.replace("%s", value))
                 self.assertEqual(results["invalid"], ["audio", "battery", "clock", "network", "quicksettings"])
                 self.assertEqual(results["valid"], ["battery", "clock", "network", "quicksettings"])
 
@@ -379,7 +379,7 @@ ShellRoot {
             found[section] = self.probe('''
                 r => { root.changes = 0; },
                 r => { r.shown = root.state().shown; r.replaced = bar.replacedModules; r.changes = root.changes; }
-            ''', layout=layout, widths='({"wide": %d})' % wide)
+            ''', layout=layout, widths=f'({{"wide": {wide}}})')
         return found
 
     @unittest.skipUnless(QS, "quickshell requerido")

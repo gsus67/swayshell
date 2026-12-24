@@ -22,8 +22,8 @@ RELEASE = {"release.yml": ["release"]}
 
 PULL_REQUEST_TYPES = "types: [opened, synchronize, reopened, labeled, unlabeled]"
 
-JOBS = re.compile(r"^jobs:\n(.*?)(?=^\S|\Z)", re.M | re.S)
-JOB_KEY = re.compile(r"^  ([A-Za-z0-9_-]+):$", re.M)
+JOBS = re.compile(r"^jobs:\n(.*?)(?=^\S|\Z)", re.MULTILINE | re.DOTALL)
+JOB_KEY = re.compile(r"^  ([A-Za-z0-9_-]+):$", re.MULTILINE)
 
 
 def jobs(text: str) -> dict[str, str]:
@@ -207,7 +207,7 @@ class CiPolicyTest(unittest.TestCase):
     def test_push_to_main_runs_everything(self):
         for name in list(FAST) + list(SLOW):
             text = (WORKFLOWS / name).read_text(encoding="utf-8")
-            push = re.search(r"^  push:\n((?:    .*\n)*)", text, re.M)
+            push = re.search(r"^  push:\n((?:    .*\n)*)", text, re.MULTILINE)
             self.assertIsNotNone(push, name)
             self.assertIn("branches: [main]", push.group(1), name)
 

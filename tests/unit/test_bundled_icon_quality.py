@@ -1,6 +1,4 @@
-from hashlib import sha256
 import json
-from pathlib import Path
 import re
 import runpy
 import shutil
@@ -8,9 +6,10 @@ import struct
 import subprocess
 import sys
 import unittest
+from hashlib import sha256
+from pathlib import Path
 from unittest.mock import patch
 from xml.etree import ElementTree
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))

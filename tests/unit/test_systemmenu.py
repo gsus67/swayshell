@@ -1,11 +1,11 @@
 """CrystalShell's compact system menu, next to Start."""
 
 import os
-from pathlib import Path
 import shutil
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell")

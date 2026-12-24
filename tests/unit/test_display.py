@@ -1,14 +1,8 @@
 """Módulo display: manifiesto, parsers puros, validación de argumentos y CLI con ejecutor inyectado."""
 
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
-from functools import partial
-from importlib.util import module_from_spec, spec_from_file_location
-from io import StringIO
 import itertools
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import signal
@@ -20,8 +14,14 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from functools import partial
+from importlib.util import module_from_spec, spec_from_file_location
+from io import StringIO
+from pathlib import Path
+from typing import ClassVar
 from unittest.mock import Mock, patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE_DIR = ROOT / "shell/modules/display"
@@ -29,10 +29,10 @@ QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
-
-from swayshell.manifest import validate_manifest
 from tests.unit.probe_process import ending_groups_on_stop, lock_within, run_in_group
 from tests.unit.qml_source import deferred_handler
+
+from swayshell.manifest import validate_manifest
 
 _SPEC = spec_from_file_location("display_cli", MODULE_DIR / "display_cli.py")
 CLI = module_from_spec(_SPEC)
@@ -51,7 +51,7 @@ OUTPUTS = [
             {"width": 12, "height": 720, "refresh": 60000},
         ],
     },
-    {"name": "HDMI-A-1", "make": "Dell‮\n", "model": "U2720Q", "serial": "AB\n12", "active": True,
+    {"name": "HDMI-A-1", "make": "Dell\u202e\n", "model": "U2720Q", "serial": "AB\n12", "active": True,
      "scale": 1.5, "rect": {"x": -1440, "y": 120, "width": 1440, "height": 2560}, "transform": "90",
      "current_mode": {"width": 3840, "height": 2160, "refresh": 0},
      "modes": [{"width": 3840, "height": 2160, "refresh": 0}]},
@@ -273,7 +273,7 @@ class ManifestTests(unittest.TestCase):
         panel = (MODULE_DIR / "Panel.qml").read_text()
         self.assertNotRegex(panel, r"\b(?:ListView|ScrollView)\b|\{\s*\.\.\.")
         self.assertIn("ScriptProcess", panel)
-        for text in re.findall(r"^\s*Text\s*\{(.*?)^\s*\}\s*$", panel, re.M | re.S):
+        for text in re.findall(r"^\s*Text\s*\{(.*?)^\s*\}\s*$", panel, re.MULTILINE | re.DOTALL):
             self.assertIn("textFormat: Text.PlainText", text)
         self.assertIn('"display"', (ROOT / "shell/core/PanelHost.qml").read_text())
 
@@ -1184,22 +1184,22 @@ class FakeCliStateTests(unittest.TestCase):
 
 @unittest.skipUnless(QS, "quickshell requerido para probar el comportamiento del panel")
 class PanelRestoreTests(unittest.TestCase):
-    A = ["mode", "eDP-1", "a2"]
-    A_AGAIN = ["mode", "eDP-1", "a3"]
+    A: ClassVar[list[str]] = ["mode", "eDP-1", "a2"]
+    A_AGAIN: ClassVar[list[str]] = ["mode", "eDP-1", "a3"]
     BACK_A = back({"mode": "a1"}, {})
-    B = ["mode", "HDMI-A-1", "b2"]
+    B: ClassVar[list[str]] = ["mode", "HDMI-A-1", "b2"]
     BACK_B = back({}, {"mode": "b1"})
-    SCALE = ["scale", "eDP-1", "1.2"]
+    SCALE: ClassVar[list[str]] = ["scale", "eDP-1", "1.2"]
     SCALE_BACK = back({"scale": 1}, {})
-    CHANGE = ["idle", "change:0", "confirm"]
+    CHANGE: ClassVar[list[str]] = ["idle", "change:0", "confirm"]
     FAILED_REVERT = CHANGE + ["revert", "idle"]
-    RETRY = ["retry", "idle"]
-    CHANGE_B = ["change:1", "confirm"]
-    SAVE = ["save"]
-    ROTATE = ["rotate", "eDP-1", "90"]
-    PLACE = ["move", "eDP-1", "3840", "0"]
+    RETRY: ClassVar[list[str]] = ["retry", "idle"]
+    CHANGE_B: ClassVar[list[str]] = ["change:1", "confirm"]
+    SAVE: ClassVar[list[str]] = ["save"]
+    ROTATE: ClassVar[list[str]] = ["rotate", "eDP-1", "90"]
+    PLACE: ClassVar[list[str]] = ["move", "eDP-1", "3840", "0"]
     LAYOUT_BACK = back({}, {})
-    TURN = ["idle", "rotate:0", "confirm"]
+    TURN: ClassVar[list[str]] = ["idle", "rotate:0", "confirm"]
 
     def at_once(self, cases):
         """Ejecuta a la vez los casos {clave: llamada}; llamar a cada resultado relanza su fallo en su subTest."""
@@ -1319,7 +1319,7 @@ class PanelRestoreTests(unittest.TestCase):
         self.assertEqual((writes, self.reads), ([], 1))
         self.assertIn("output", self.subscriptions)
 
-    LAPTOP = {"name": "eDP-1", "kind": "backlight", "state": "ok", "percent": 40, "ref": "intel_backlight"}
+    LAPTOP: ClassVar[dict[str, object]] = {"name": "eDP-1", "kind": "backlight", "state": "ok", "percent": 40, "ref": "intel_backlight"}
 
     def bright(self, output):
         """Lo que mostró cada «bright»: (activado y valor, nota, error)."""
@@ -1341,8 +1341,8 @@ class PanelRestoreTests(unittest.TestCase):
         self.assertEqual(self.brightness_reads, 1)
         self.assertEqual(self.brightness_io, ["read-start", "read-end", "write-start", "write-end"])
 
-    SLOW = {"brightness": [LAPTOP], "brightness_delay": 0.6}
-    READ_WRITE_READ = ["read-start", "read-end", "write-start", "write-end", "read-start", "read-end"]
+    SLOW: ClassVar[dict[str, object]] = {"brightness": [LAPTOP], "brightness_delay": 0.6}
+    READ_WRITE_READ: ClassVar[list[str]] = ["read-start", "read-end", "write-start", "write-end", "read-start", "read-end"]
 
     def test_moving_the_slider_during_a_write_queues_only_the_last_value(self):
         writes, output = self.run_panel(
@@ -1603,7 +1603,7 @@ class PanelRestoreTests(unittest.TestCase):
         return [line.split(label + " ", 1)[1] for line in output.splitlines() if label + " " in line]
 
     # La orden, la lectura que la sigue (y falla) y margen; con la lectura sin hacer no hay «idle».
-    UNREAD = ["idle", "change:1", "writes:1", "wait:25"]
+    UNREAD: ClassVar[list[str]] = ["idle", "change:1", "writes:1", "wait:25"]
 
     def test_a_failed_read_after_a_failed_restore_offers_to_read_again_and_keeps_what_was_confirmed(self):
         # Lo leído es de antes de la orden: ni se ofrece otro cambio ni se olvida lo confirmado.
@@ -1784,8 +1784,9 @@ class PanelRestoreTests(unittest.TestCase):
 
     # HDMI-A-1 vuelve durante la cuenta atrás de otro cambio: al conservarlo hay que reponerlo
     # antes de guardar. Los pasos llegan hasta esa reposición, incluida.
-    RETURNED = ["idle", "rotate:1", "confirm", "ready", "gone:1", "expire", "writes:2", "idle", "scale",
-                "writes:3", "outputs:2", "confirm", "keep", "writes:4"]
+    RETURNED: ClassVar[list[str]] = [
+        "idle", "rotate:1", "confirm", "ready", "gone:1", "expire", "writes:2", "idle", "scale",
+        "writes:3", "outputs:2", "confirm", "keep", "writes:4"]
     TURN_HDMI_BACK = applied({"name": "HDMI-A-1", "transform": "normal"})
 
     def returned_writes(self):
@@ -1793,7 +1794,7 @@ class PanelRestoreTests(unittest.TestCase):
                 self.SCALE, self.TURN_HDMI_BACK]
 
     # La pantalla vuelve girada, o ya como se confirmó y sin más que hacer que recolocarla.
-    RETURNS = {"turned": None, "already as confirmed": {"transform": "normal"}}
+    RETURNS: ClassVar[dict[str, object]] = {"turned": None, "already as confirmed": {"transform": "normal"}}
 
     def test_closing_while_restoring_before_a_save_restores_and_saves_in_one_process(self):
         # Separadas, `save` podía adelantarse a la reposición o guardar aunque fallase.
@@ -1841,8 +1842,9 @@ class PanelRestoreTests(unittest.TestCase):
 
     # HDMI-A-1 pasa a b2, se desconecta hasta que expira y vuelve durante la cuenta atrás de otro
     # cambio. Los pasos llegan hasta conservar ese otro cambio.
-    MODE_CHANGE_UNPLUGGED = ["idle", "change:1", "confirm", "ready", "gone:1", "expire", "writes:2", "idle",
-                             "scale", "writes:3", "outputs:2", "confirm", "keep"]
+    MODE_CHANGE_UNPLUGGED: ClassVar[list[str]] = [
+        "idle", "change:1", "confirm", "ready", "gone:1", "expire", "writes:2", "idle",
+        "scale", "writes:3", "outputs:2", "confirm", "keep"]
 
     def unplugged_mode_writes(self):
         return [self.B, applied({"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"}), self.SCALE]
@@ -1972,7 +1974,7 @@ class PanelRestoreTests(unittest.TestCase):
 
     EDP_BACK = applied({"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"})
     HDMI_BACK = applied({"name": "HDMI-A-1", "x": 1920, "y": 0, "transform": "normal", "mode": "b1"})
-    OTHER = {"serial": "otro"}
+    OTHER: ClassVar[dict[str, str]] = {"serial": "otro"}
 
     def test_the_original_back_before_the_order_ends_is_still_undone(self):
         # Otro monitor pasa por el conector con la orden en marcha: no se pregunta y se deshace.
@@ -2219,7 +2221,7 @@ class PanelRestoreTests(unittest.TestCase):
         self.assertIn("DISPLAY_STATE  []", output)
 
     # Una tercera pantalla, a la derecha de las dos de siempre.
-    THIRD = [("DP-1", ["c1"], 3840)]
+    THIRD: ClassVar[list[tuple[str, list[str], int]]] = [("DP-1", ["c1"], 3840)]
 
     # Estas pruebas usan el panel real, pero no pueden enviar eventos del sistema (el arnés no tiene
     # ventana ni compositor): el guion llama a los manejadores de verdad del lienzo (`key`, y del
@@ -2299,23 +2301,23 @@ class PanelRestoreTests(unittest.TestCase):
     # Los controles que cuenta el paso «look», sin el prefijo «display» ni el asterisco.
     LOOKED = ("Canvas", "Identify", "Choose", "Power", "Angle", "Resolution", "Mode", "Scale", "Vrr", "LastOutput",
               "VrrNote", "Confirm")
-    SWITCH_OFF = ["disable", "HDMI-A-1"]
-    SWITCH_ON = ["enable", "HDMI-A-1"]
+    SWITCH_OFF: ClassVar[list[str]] = ["disable", "HDMI-A-1"]
+    SWITCH_ON: ClassVar[list[str]] = ["enable", "HDMI-A-1"]
     # Lo que repone un apagado: HDMI-A-1 encendido con lo que tenía; y un encendido: apagado otra vez.
     SWITCH_OFF_BACK = applied(
         {"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"},
         {"name": "HDMI-A-1", "active": True, "x": 1920, "y": 0, "transform": "normal", "mode": "b1", "scale": 1})
     SWITCH_ON_BACK = applied(
         {"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"}, {"name": "HDMI-A-1", "active": False})
-    OFF = ["idle", "press:displayPower/1", "confirm"]
+    OFF: ClassVar[list[str]] = ["idle", "press:displayPower/1", "confirm"]
     # Un apagado confirmado y guardado, para probar lo que viene después con HDMI-A-1 apagado.
     OFF_KEPT = OFF + ["keep", "idle"]
-    VRR_ON = ["vrr", "eDP-1", "on"]
+    VRR_ON: ClassVar[list[str]] = ["vrr", "eDP-1", "on"]
     VRR_BACK = back({"vrr": False}, {})
-    ASKS_VRR = ["idle", "press:displayVrr/0"]
+    ASKS_VRR: ClassVar[list[str]] = ["idle", "press:displayVrr/0"]
     # HDMI-A-1 con resoluciones y frecuencias de verdad.
-    RATES = {"HDMI-A-1": {"mode": "1920x1080@60Hz",
-                          "modes": ["1920x1080@60Hz", "1920x1080@50Hz", "1280x720@60Hz"]}}
+    RATES: ClassVar[dict[str, dict[str, object]]] = {
+        "HDMI-A-1": {"mode": "1920x1080@60Hz", "modes": ["1920x1080@60Hz", "1920x1080@50Hz", "1280x720@60Hz"]}}
 
     def looks(self, output):
         """Lo que cuenta cada «look»: {control: cuántos se ven}."""
@@ -2877,9 +2879,9 @@ class CommandTests(unittest.TestCase):
                        subprocess.CompletedProcess([], 0, stdout=b"\xff", stderr=None),
                        subprocess.CompletedProcess([], 0, stdout="ñ".encode() * (CLI.MAX_OUTPUT_BYTES // 2 + 1),
                                                    stderr=None)):
-            with patch.object(CLI.subprocess, "run", return_value=failed):
-                with self.assertRaises(CLI.DisplayError):
-                    CLI.default_executor([CLI.SWAYMSG])
+            with (patch.object(CLI.subprocess, "run", return_value=failed),
+                  self.assertRaises(CLI.DisplayError)):
+                CLI.default_executor([CLI.SWAYMSG])
 
     def test_tests_never_run_the_real_swaymsg(self):
         with patch.object(CLI.subprocess, "run", side_effect=AssertionError("swaymsg real")):
@@ -2921,11 +2923,14 @@ def vcp_text(current, maximum):
             f"current value = {current:5d}, max value = {maximum:5d}\n")
 
 
+DEFAULT_VCP = vcp_text(30, 100)
+
+
 class FakeTools:
     """Sustituye a brightnessctl y ddcutil: registra los argv y responde con lo que se le da."""
 
     def __init__(self, backlight="intel_backlight,backlight,400,40%,1000\n", detect=DETECT,
-                 vcp=vcp_text(30, 100), set_ok=True):
+                 vcp=DEFAULT_VCP, set_ok=True):
         self.calls = []
         self.unsupported_ok = []
         self.backlight, self.detect, self.vcp, self.set_ok = backlight, detect, vcp, set_ok
@@ -3591,7 +3596,7 @@ class ArrangeTests(unittest.TestCase):
         self.assertEqual(sway.state()["DP-1"]["transform"], "normal")
         self.assertFalse([call for call in sway.commands if "mode" in call])
 
-    IDENTITY = {"make": "Dell", "model": "U2720Q", "serial": "AB12"}
+    IDENTITY: ClassVar[dict[str, str]] = {"make": "Dell", "model": "U2720Q", "serial": "AB12"}
 
     def test_restore_leaves_out_a_different_monitor_on_the_same_connector(self):
         for field in ("make", "model", "serial"):
@@ -3790,7 +3795,7 @@ class WriteTests(unittest.TestCase):
         self.assertNotIn(["output", "eDP-1", "disable"], self.words(sway))
         self.assertTrue(sway.state()["eDP-1"]["active"])
 
-    IDENTITY = {"make": "Dell", "model": "U2720Q", "serial": "AB12"}
+    IDENTITY: ClassVar[dict[str, str]] = {"make": "Dell", "model": "U2720Q", "serial": "AB12"}
 
     def synced(self, state="disabled", **extra):
         """Dos pantallas encendidas; DP-1 informa de su sincronización adaptable."""

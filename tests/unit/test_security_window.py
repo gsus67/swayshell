@@ -2,13 +2,13 @@
 
 import json
 import os
-from pathlib import Path
 import re
 import runpy
 import shutil
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -5833,8 +5833,8 @@ class SelinuxQmlTests(QuickshellCase):
         # The clipboard of the test keeps what was copied instead of the one of the session.
         recorded = {"Clipboard.qml": [
             ("    function copy(text: string): void {\n        Quickshell.clipboardText = text;",
-             "    property var copied: []\n    function copy(text: string): void {\n"
-             "        copied = copied.concat([text]);"),
+             ("    property var copied: []\n    function copy(text: string): void {\n"
+              "        copied = copied.concat([text]);")),
         ]}
         self.run_qml(build, "ALERTS_VIEW_QML_OK", patches=recorded)
 
@@ -5845,15 +5845,15 @@ class SelinuxQmlTests(QuickshellCase):
             # Ends as the prompt of the terminal does when the installation is cancelled.
             cancelled = base / "cancelled.sh"
             prompt = runpy.run_path(str(CORE / "terminal_prompt.py"))
-            cancelled.write_text("#!/bin/sh\nexit %d\n" % prompt["CANCELLED"], encoding="utf-8")
+            cancelled.write_text(f"#!/bin/sh\nexit {prompt['CANCELLED']}\n", encoding="utf-8")
             cancelled.chmod(0o700)
             # And as it does when the installation itself is stopped.
             interrupted = base / "interrupted.sh"
-            interrupted.write_text("#!/bin/sh\nexit %d\n" % prompt["INTERRUPTED"], encoding="utf-8")
+            interrupted.write_text(f"#!/bin/sh\nexit {prompt['INTERRUPTED']}\n", encoding="utf-8")
             interrupted.chmod(0o700)
             # And as foot does when it had to kill that program.
             killed = base / "killed.sh"
-            killed.write_text("#!/bin/sh\nexit %d\n" % prompt["KILLED"], encoding="utf-8")
+            killed.write_text(f"#!/bin/sh\nexit {prompt['KILLED']}\n", encoding="utf-8")
             killed.chmod(0o700)
             return ALERTS_FOLLOW_QML % {
                 "python": json.dumps(sys.executable), "helper": json.dumps(str(script)),
@@ -5883,17 +5883,17 @@ class SelinuxQmlTests(QuickshellCase):
             "FirewallService.qml": [
                 ("readonly property string helper:", "property string helper:"),
                 unkillable("function previewStop(): void {\n        if (previewProcess.running", "previewProcess"),
-                ("if (!action || !active", 'if (action && action.kind === "test")\n            return ["test"];\n'
-                 "        if (!action || !active"),
+                ("if (!action || !active", ('if (action && action.kind === "test")\n            return ["test"];\n'
+                                            "        if (!action || !active")),
                 ("interval: 10000", "interval: 1500"),
             ],
             "SpeedTest.qml": [
                 ("    function stopProcess(proc) {\n        if (!proc || !proc.running)",
-                 "    property bool testUnkillable: false\n"
-                 "    function testProcesses() { return [mainProbe]; }\n"
-                 "    function testProbe(command) { mainProbe.command = command; mainProbe.running = true; }\n"
-                 "    function testKill() { stopProcess(mainProbe); }\n"
-                 "    function stopProcess(proc) {\n        if (!proc || !proc.running || testUnkillable)"),
+                 ("    property bool testUnkillable: false\n"
+                  "    function testProcesses() { return [mainProbe]; }\n"
+                  "    function testProbe(command) { mainProbe.command = command; mainProbe.running = true; }\n"
+                  "    function testKill() { stopProcess(mainProbe); }\n"
+                  "    function stopProcess(proc) {\n        if (!proc || !proc.running || testUnkillable)")),
             ],
         }
         self.run_qml(build, "STUCK_QML_OK", patches=patches)
@@ -6065,8 +6065,8 @@ class SelinuxQmlTests(QuickshellCase):
             # Every command of the firewall goes through run(): the counter proves that a link that
             # only prefills a form never reaches it.
             ("    function run(args: var, privileged: bool): bool {\n        if (busy || process.running)",
-             "    property int runCalls: 0\n    function run(args: var, privileged: bool): bool {\n"
-             "        runCalls++;\n        if (busy || process.running)"),
+             ("    property int runCalls: 0\n    function run(args: var, privileged: bool): bool {\n"
+              "        runCalls++;\n        if (busy || process.running)")),
         ]}
         self.run_qml(BODY_QML, "BODY_QML_OK", patches=stub)
 
@@ -7397,7 +7397,7 @@ ShellRoot {
 
     def test_the_service_names_every_uncertain_key_of_the_helper(self):
         service = (CORE / "FirewallService.qml").read_text(encoding="utf-8")
-        declared = re.search(r"readonly property var uncertainKeys: \[(.*?)\]", service, re.S)
+        declared = re.search(r"readonly property var uncertainKeys: \[(.*?)\]", service, re.DOTALL)
         self.assertIsNotNone(declared)
         self.assertEqual(set(re.findall(r'"([^"]+)"', declared.group(1))), set(self.KEYS))
         self.assertIn("uncertainKeys.includes(parsed.messageKey)", service)
@@ -7890,7 +7890,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
                 self.assertIsNone(banned.search(table[key]), (lang, key))
             self.assertEqual(set(re.findall(r"\{(\w+)\}", tables["es"][key])),
                              set(re.findall(r"\{(\w+)\}", tables["en"][key])), key)
-        for name in ("SelinuxSummaryView.qml", "SecurityWindow.qml","SecurityWindowBody.qml", "SelinuxService.qml",
+        for name in ("SelinuxSummaryView.qml", "SecurityWindow.qml", "SecurityWindowBody.qml", "SelinuxService.qml",
                      "SelinuxBooleansView.qml", "SelinuxContextsView.qml", "SelinuxContextsService.qml",
                      "SelinuxAlertsView.qml", "SelinuxPackageTerminal.qml"):
             source = self.read("shell/core/" + name)

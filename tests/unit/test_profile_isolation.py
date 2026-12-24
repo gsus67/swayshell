@@ -39,7 +39,12 @@ from tests.unit.profile_env import (
 # isort: split
 import tests
 from tests.unit import test_exe_handler, test_install, test_installer
-from tests.unit.probe_process import STOP_SIGNALS, popen_in_group, read_line, run_in_group
+from tests.unit.probe_process import (
+    STOP_SIGNALS,
+    popen_in_group,
+    read_line,
+    run_in_group,
+)
 
 # The two ways a module puts the repository on sys.path, needed when its file is run or discovered alone.
 ROOT_ON_PATH = ("sys.path.insert(0, str(ROOT))", "sys.path.insert(0, str(Path(__file__).resolve().parents[2]))")
@@ -142,7 +147,7 @@ class ProfileIsolationTests(unittest.TestCase):
 
     def test_importing_the_test_package_drops_the_inherited_profile(self):
         # A fresh interpreter, as a test run is: tests/unit/__init__.py must move it elsewhere.
-        result = subprocess.run(  # noqa: S603 - this interpreter, fixed code
+        result = subprocess.run(
             [sys.executable, "-c", "import json, os, tests.unit; print(json.dumps(dict(os.environ)))"],
             cwd=ROOT, env=dict(os.environ), capture_output=True, text=True, check=True, timeout=30)
         environment = json.loads(result.stdout)
@@ -279,7 +284,7 @@ class ProfileIsolationTests(unittest.TestCase):
 
     def test_a_run_that_ends_normally_removes_its_profile(self):
         scratch = self.enterContext(tempfile.TemporaryDirectory())
-        result = subprocess.run(  # noqa: S603 - this interpreter, fixed code
+        result = subprocess.run(
             [sys.executable, "-c", "import tests.unit"], cwd=ROOT, env={**os.environ, "TMPDIR": scratch},
             capture_output=True, text=True, check=True, timeout=30)
         self.assertEqual(result.stderr, "")

@@ -1,14 +1,13 @@
 """Exercise installer ownership guards with isolated files and a fake manager."""
 import hashlib
 import os
-from pathlib import Path
 import re
 import runpy
 import subprocess
 import sys
 import tempfile
 import unittest
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -17,7 +16,6 @@ from tests.unit.profile_env import isolated_environment
 sys.path.insert(0, str(ROOT / "lib"))
 from swayshell import units
 from swayshell.foot_theme import stub_ini, theme_ini
-
 
 # The unit as published in c7dad4c: it loads the app like the legacy one and nobody edited it.
 RENAMED_UNIT = b"""[Unit]

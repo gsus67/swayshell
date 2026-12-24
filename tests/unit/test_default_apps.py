@@ -1,14 +1,13 @@
 import io
 import json
 import os
-from pathlib import Path
 import re
 import runpy
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -63,9 +62,8 @@ class DefaultAppsTests(unittest.TestCase):
 
         change = self.helper["set_default"]
         app = {"id": "new.desktop", "mime": ["text/plain"]}
-        with patch.dict(change.__globals__, {"xdg": Mock(side_effect=OSError)}):
-            with self.assertRaises(OSError):
-                change("editor", app, self.env)
+        with patch.dict(change.__globals__, {"xdg": Mock(side_effect=OSError)}), self.assertRaises(OSError):
+            change("editor", app, self.env)
         self.assertEqual(destination.read_bytes(), initial)
         with destination.open("rb") as old, patch.dict(change.__globals__, {"xdg": xdg}):
             change("editor", app, self.env)
@@ -177,7 +175,7 @@ class DefaultAppsTests(unittest.TestCase):
 
     def test_default_roles_in_panel_have_distinct_non_grid_icons(self):
         panel = (MODULE / "Panel.qml").read_text(encoding="utf-8")
-        block = re.search(r"readonly property var defaultRoleIcons: \(\{(.*?)\}\)", panel, re.S)[1]
+        block = re.search(r"readonly property var defaultRoleIcons: \(\{(.*?)\}\)", panel, re.DOTALL)[1]
         roles = re.findall(r'(\w+):\s*\{glyph:\s*"([\w-]+)",\s*theme:\s*\[([^\]]+)\]', block)
         self.assertEqual([role for role, _, _ in roles], ["browser", "files", "terminal", "editor", "images", "video"])
         glyphs = [glyph for _, glyph, _ in roles]
@@ -186,7 +184,7 @@ class DefaultAppsTests(unittest.TestCase):
         self.assertEqual(len(set(glyphs)), len(glyphs))
         self.assertEqual(len(set(themes)), len(themes))
         # Sibling cleanup and system entries also avoid repeating identical icons.
-        cleanup_block = re.search(r"readonly property var cleanupIcons: \(\{(.*?)\}\)", panel, re.S)[1]
+        cleanup_block = re.search(r"readonly property var cleanupIcons: \(\{(.*?)\}\)", panel, re.DOTALL)[1]
         cleanup_glyphs = re.findall(r':\s*"([\w-]+)"', cleanup_block)
         self.assertEqual(len(set(cleanup_glyphs)), len(cleanup_glyphs))
         self.assertIn('item("shortcuts", "startmenu.shortcuts", "keyboard"', panel)

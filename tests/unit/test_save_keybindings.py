@@ -1,16 +1,16 @@
-from hashlib import md5
 import importlib.util
 import json
 import os
-from pathlib import Path
 import runpy
 import signal
 import stat
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import time
 import unittest
+from hashlib import md5
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -20,9 +20,10 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 HELPER = ROOT / "shell/core/save_keybindings.py"
 sys.path.insert(0, str(ROOT / "lib"))
 
+from tests.unit.probe_process import popen_in_group
+
 from swayshell import sway_reload
 from swayshell.sway_config import config_lock
-from tests.unit.probe_process import popen_in_group
 
 # Fails on every file but the empty control one: Sway starts, and that file is wrong.
 REJECTS = '[ "$3" = /dev/null ]'

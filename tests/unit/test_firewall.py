@@ -4,15 +4,15 @@ import io
 import json
 import os
 import re
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import ClassVar
 from unittest.mock import Mock, patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -21,11 +21,12 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
 
-from swayshell import firewall as fw
-from swayshell.i18n import t, using_language
 from tests.unit.firewall_cli_loader import load_firewall_cli
 from tests.unit.probe_process import run_in_group
 from tests.unit.ufw_guard import forbid_host_ufw_reads
+
+from swayshell import firewall as fw
+from swayshell.i18n import t, using_language
 
 
 def setUpModule():
@@ -68,7 +69,7 @@ class UnprivilegedFirewallTests(unittest.TestCase):
                 if cli:
                     replies = {"--state": "running", "--get-default-zone": "public",
                                "--get-zones": "public home", "--get-active-zones": "home\n  interfaces: eth0"}
-                    runner.side_effect = lambda argv, **unused: fw.CommandResult(0, replies[argv[-1]])
+                    runner.side_effect = lambda argv, *, replies=replies, **unused: fw.CommandResult(0, replies[argv[-1]])
                 result = fw.read_status(privileged=False,
                                         binaries={"firewall_cmd": "/usr/bin/firewall-cmd"},
                                         runner=runner, dbus_client=PublicClient(use_gio=False),
@@ -726,11 +727,12 @@ class FirewallActivityTests(unittest.TestCase):
                 with self.subTest(kind=kind, present=present):
                     calls = []
 
-                    def runner(argv, timeout):
+                    def runner(argv, timeout, *, calls=calls, output=output):
                         calls.append((argv, timeout))
                         return fw.CommandResult(0, output, "")
 
-                    result = fw.read_activity(kind, runner=runner, exists=lambda path: path == present)
+                    result = fw.read_activity(kind, runner=runner,
+                                              exists=lambda path, *, present=present: path == present)
                     self.assertEqual(calls, [([present, *arguments], 8)])
                     self.assertTrue(result[kind])
                     self.assertEqual(result[kind + "MessageKey"], "")
@@ -842,50 +844,43 @@ class FirewallValidationTests(unittest.TestCase):
             None, 80,
         )
         for bad in bad_ports:
-            with self.subTest(port=bad):
-                with self.assertRaises(fw.FirewallError):
-                    fw.validate_port_input(bad)
+            with self.subTest(port=bad), self.assertRaises(fw.FirewallError):
+                fw.validate_port_input(bad)
 
     def test_protocol_service_zone_policy_and_rule_validation_rejects_injection(self):
         for bad_proto in ("", "icmp", "tcp;id", "tcp\n", " tcp", "tcp/udp", None):
-            with self.subTest(proto=bad_proto):
-                with self.assertRaises(fw.FirewallError):
-                    fw.validate_protocol(bad_proto)
+            with self.subTest(proto=bad_proto), self.assertRaises(fw.FirewallError):
+                fw.validate_protocol(bad_proto)
 
         for bad_service in ("", "ssh;id", "$(id)", "http\n", "--reload", "unknown-custom", "SSH", None):
-            with self.subTest(service=bad_service):
-                with self.assertRaises(fw.FirewallError):
-                    fw.validate_common_service(bad_service)
+            with self.subTest(service=bad_service), self.assertRaises(fw.FirewallError):
+                fw.validate_common_service(bad_service)
 
         for bad_fwd_svc in ("", "-ssh", "ssh;id", "ssh$(id)", "ssh\n", "SSH", "a" * 65, None):
-            with self.subTest(fwd_service=bad_fwd_svc):
-                with self.assertRaises(fw.FirewallError):
-                    fw.validate_firewalld_service(bad_fwd_svc)
+            with self.subTest(fwd_service=bad_fwd_svc), self.assertRaises(fw.FirewallError):
+                fw.validate_firewalld_service(bad_fwd_svc)
         self.assertEqual(fw.validate_firewalld_service("dhcpv6-client"), "dhcpv6-client")
 
         for bad_zone in ("", "-public", "--reload", "public;id", "public\n", "../etc", "a..b", "pub lic", None):
-            with self.subTest(zone=bad_zone):
-                with self.assertRaises(fw.FirewallError):
-                    fw.validate_zone(bad_zone)
+            with self.subTest(zone=bad_zone), self.assertRaises(fw.FirewallError):
+                fw.validate_zone(bad_zone)
         self.assertEqual(fw.validate_zone("FedoraWorkstation"), "FedoraWorkstation")
         self.assertEqual(fw.validate_zone("nm-shared"), "nm-shared")
 
         for direction, policy in (("routed", "deny"), ("incoming", "drop"), ("incoming;id", "deny"), ("incoming", "allow\n")):
-            with self.subTest(direction=direction, policy=policy):
-                with self.assertRaises(fw.FirewallError):
-                    fw.validate_ufw_policy(direction, policy)
+            with self.subTest(direction=direction, policy=policy), self.assertRaises(fw.FirewallError):
+                fw.validate_ufw_policy(direction, policy)
 
         # UFW port ranges require explicit protocol; injection targets must be rejected.
         for bad_target in ("8000:8010", "8000-8010/tcp", "22/tcp;id", "22/tcp\n", "0/tcp", "80,443/tcp", "OpenSSH"):
-            with self.subTest(ufw_target=bad_target):
-                with self.assertRaises(fw.FirewallError):
-                    fw.validate_ufw_target(bad_target)
+            with self.subTest(ufw_target=bad_target), self.assertRaises(fw.FirewallError):
+                fw.validate_ufw_target(bad_target)
         for ok_target in ("22/tcp", "53", "8000:8010/udp"):
             self.assertEqual(fw.validate_ufw_target(ok_target), ok_target)
 
 
 class FirewallArgvTests(unittest.TestCase):
-    bins = {
+    bins: ClassVar[dict[str, str]] = {
         "firewall_cmd": "/usr/bin/firewall-cmd",
         "ufw": "/usr/bin/ufw",
         "pkexec": "/usr/bin/pkexec",
@@ -954,9 +949,8 @@ class FirewallArgvTests(unittest.TestCase):
         # The firewall is never switched off: no value but True builds an argv.
         for backend in ("ufw", "firewalld", "none"):
             for value in (False, None, 0, 1, "on", "off", ""):
-                with self.subTest(backend=backend, value=value):
-                    with self.assertRaises(fw.FirewallError):
-                        fw.argv_set_enabled(backend, value, binaries=self.bins)
+                with self.subTest(backend=backend, value=value), self.assertRaises(fw.FirewallError):
+                    fw.argv_set_enabled(backend, value, binaries=self.bins)
         # Activation is the only argv that exists, and it carries no stop verb.
         argv = fw.argv_set_enabled("ufw", True, binaries=self.bins)
         self.assertEqual(argv, ["/usr/bin/pkexec", "/usr/bin/ufw", "--force", "enable"])
@@ -978,7 +972,7 @@ class FirewallArgvTests(unittest.TestCase):
                 with self.subTest(backend=backend, args=args):
                     calls = []
 
-                    def runner(argv, timeout=None):
+                    def runner(argv, timeout=None, *, calls=calls):
                         calls.append(list(argv))
                         return fw.CommandResult(1, "")
 
@@ -1053,7 +1047,9 @@ class FirewallArgvTests(unittest.TestCase):
 class CommonServicePortsTests(unittest.TestCase):
     """The ports the window shows are the ones the backend opens (#409)."""
 
-    bins = {"firewall_cmd": "/usr/bin/firewall-cmd", "ufw": "/usr/bin/ufw", "pkexec": "/usr/bin/pkexec"}
+    bins: ClassVar[dict[str, str]] = {
+        "firewall_cmd": "/usr/bin/firewall-cmd", "ufw": "/usr/bin/ufw", "pkexec": "/usr/bin/pkexec",
+    }
     SERVICES_DIR = Path("/usr/lib/firewalld/services")
 
     @staticmethod
@@ -1315,8 +1311,10 @@ class FirewalldZoneTargetTests(unittest.TestCase):
 class FirewalldDefaultZoneWriteTests(unittest.TestCase):
     """Without a zone the change goes to the default zone read when it is applied; a given zone wins (#409)."""
 
-    bins = {"firewall_cmd": "/usr/bin/firewall-cmd", "ufw": "", "pkexec": "/usr/bin/pkexec",
-            "systemctl": "/usr/bin/systemctl", "systemd_run": "/usr/bin/systemd-run", "foot": ""}
+    bins: ClassVar[dict[str, str]] = {
+        "firewall_cmd": "/usr/bin/firewall-cmd", "ufw": "", "pkexec": "/usr/bin/pkexec",
+        "systemctl": "/usr/bin/systemctl", "systemd_run": "/usr/bin/systemd-run", "foot": "",
+    }
 
     @staticmethod
     def read_back(**kwargs):
@@ -1344,7 +1342,7 @@ class FirewalldDefaultZoneWriteTests(unittest.TestCase):
 
 
 class FirewallOptionalZoneTests(unittest.TestCase):
-    bins = {
+    bins: ClassVar[dict[str, str]] = {
         "firewall_cmd": "/usr/bin/firewall-cmd",
         "ufw": "/usr/bin/ufw",
         "pkexec": "/usr/bin/pkexec",
@@ -1474,7 +1472,7 @@ class FirewallOptionalZoneTests(unittest.TestCase):
                 calls = []
                 base_runner = self._runner_with_calls(calls)
 
-                def runner(argv, timeout=15):
+                def runner(argv, timeout=15, *, base_runner=base_runner, action=action):
                     result = base_runner(argv, timeout)
                     if "--list-all-zones" in argv:
                         text = result.stdout
@@ -1654,7 +1652,7 @@ class FirewallParsingTests(unittest.TestCase):
                 result = fw.read_status(
                     binaries={"firewall_cmd": "/usr/bin/firewall-cmd"}, dbus_client=client,
                     firewalld_vendor_dir="/nonexistent", firewalld_permanent=False,
-                    runner=lambda argv, **_: fw.CommandResult(0, replies.get(argv[-1], "")))
+                    runner=lambda argv, *, replies=replies, **_: fw.CommandResult(0, replies.get(argv[-1], "")))
                 self.assertEqual(result["interfaces"],
                                  [{"name": "virbr0", "zone": "libvirt", "assigned": True}])
                 self.assertEqual(result["ruleZones"], ["public", "libvirt"])
@@ -1703,7 +1701,7 @@ class FirewallParsingTests(unittest.TestCase):
                     result = fw.read_status(
                         binaries={"ufw": "/usr/sbin/ufw"}, ufw_conf_path=conf,
                         ufw_default_path=Path(directory) / "missing",
-                        runner=lambda argv, **_: fw.CommandResult(0, output))
+                        runner=lambda argv, *, output=output, **_: fw.CommandResult(0, output))
                     self.assertEqual(result["active"], active)
 
     def test_an_unknown_dbus_setting_with_hidden_characters_is_the_same_as_the_permanent_one(self):
@@ -1726,8 +1724,8 @@ class FirewallParsingTests(unittest.TestCase):
 
     def test_entries_that_differ_past_the_cut_are_still_different(self):
         long = "a" * 3000
-        runtime = "public (default)\n  target: default\n  services: {0}b {0}c\n  new-key: {0}b\n".format(long)
-        permanent = "public\n  target: default\n  services: {0}b {0}d\n  new-key: {0}d\n".format(long)
+        runtime = f"public (default)\n  target: default\n  services: {long}b {long}c\n  new-key: {long}b\n"
+        permanent = f"public\n  target: default\n  services: {long}b {long}d\n  new-key: {long}d\n"
         payload = {"active": True, "rulesLoaded": True, "ruleZones": ["public"], "rules":
                    fw._firewalld_zone_rules("public", runtime.splitlines(), "/nonexistent")}
         fw._read_permanent(payload, {"firewall_cmd": "/usr/bin/firewall-cmd"},
@@ -2192,7 +2190,7 @@ class FirewallBootStateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory) / "conf").write_bytes(conf.encode("utf-8"))
             (Path(directory) / "default").write_bytes(default.encode("utf-8"))
-            done = subprocess.run(  # noqa: S603 - fixed /bin/sh and script; sources a constant case of the test
+            done = subprocess.run(
                 ["/bin/sh", "-c", 'set -e; . ./default; . ./conf; printf %s "$ENABLED"'],
                 capture_output=True, env={}, cwd=directory, timeout=10, check=False)
         return done.returncode == 0 and done.stdout in (b"yes", b"YES")
@@ -2553,7 +2551,7 @@ class FirewallBootStateTests(unittest.TestCase):
                 reads = []
                 real_read = fw._read_text_file
 
-                def counting(path, *args, **kwargs):
+                def counting(path, *args, reads=reads, real_read=real_read, **kwargs):
                     reads.append(Path(path))
                     return real_read(path, *args, **kwargs)
 

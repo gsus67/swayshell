@@ -1,14 +1,14 @@
-from contextlib import redirect_stderr
-from io import StringIO
 import json
 import os
-from pathlib import Path
 import runpy
 import shlex
 import signal
 import sys
-from tempfile import TemporaryDirectory
 import unittest
+from contextlib import redirect_stderr
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,8 +17,15 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 sys.path.insert(0, str(ROOT / "lib"))
 
-from swayshell.sway_config import BEGIN, END, ConfigBusy, config_lock, preserved_wallpaper_lines
 from swayshell import wallpapers as bg
+from swayshell.sway_config import (
+    BEGIN,
+    END,
+    ConfigBusy,
+    config_lock,
+    preserved_wallpaper_lines,
+)
+
 from shell.modules.startmenu import wallpapers as wallpaper_cli
 
 
@@ -122,9 +129,8 @@ class WallpaperTests(unittest.TestCase):
         with self.assertRaisesRegex(bg.WallpaperError, "invalid_image"):
             bg.read_image(str(self.image("fake.png", b"PNG in the name only")), self.home, self.assets)
         for payload in (png(16385, 1), png(1, 0), b"GIF87a\xff\xff\x01\x00\x00\x00\x00"):
-            with self.subTest(payload=payload):
-                with self.assertRaisesRegex(bg.WallpaperError, "image_dimensions"):
-                    bg.image_format(payload)
+            with self.subTest(payload=payload), self.assertRaisesRegex(bg.WallpaperError, "image_dimensions"):
+                bg.image_format(payload)
         for width, height in ((16384, 1), (10000, 10000)):
             self.assertEqual(bg.image_format(png(width, height)), ".png")
         for width, height in ((16384, 16384), (10000, 10001)):
@@ -545,10 +551,10 @@ class WallpaperTests(unittest.TestCase):
             bg.relaunch_listener(new)
         self.assertEqual(events, [("stop", bg.managed_variants("/usr/bin/swayidle", lock, "/usr/bin/swaymsg")),
                                   ("live", ["exec", shlex.join(new)])])
-        with patch("swayshell.wallpapers.stop_managed_listener"), patch("swayshell.wallpapers.apply_live",
-                                                                       return_value=False):
-            with self.assertRaisesRegex(bg.WallpaperError, "listener_failed"):
-                bg.relaunch_listener(new)
+        with (patch("swayshell.wallpapers.stop_managed_listener"),
+              patch("swayshell.wallpapers.apply_live", return_value=False),
+              self.assertRaisesRegex(bg.WallpaperError, "listener_failed")):
+            bg.relaunch_listener(new)
 
     @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
     def test_the_installer_migrates_and_relaunches_the_listener_of_the_previous_version(self, _):
@@ -698,7 +704,8 @@ class WallpaperTests(unittest.TestCase):
         for reason in ("sway.config_invalid", "sway.validate_unavailable", "sway.validate_timeout"):
             with self.subTest(reason=reason):
                 # Rejected from the copy (nothing written) and only once in place (put back).
-                for check in (lambda *_, **__: reason, lambda _, **copy: "" if copy else reason):
+                for check in (lambda *_, reason=reason, **__: reason,
+                              lambda _, *, reason=reason, **copy: "" if copy else reason):
                     self.check_reload.side_effect = check
                     with self.assertRaisesRegex(bg.WallpaperError, reason):
                         self.change("restore")
@@ -950,9 +957,9 @@ class WallpaperTests(unittest.TestCase):
     @patch("swayshell.wallpapers.run_command", return_value=False)
     @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
     def test_turn_screen_off_needs_the_session_tools_and_reports_a_failed_launch(self, _, run):
-        with patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "sway.sock"}):
-            with self.assertRaisesRegex(bg.WallpaperError, "screen_off_failed"):
-                bg.turn_screen_off()
+        with (patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "sway.sock"}),
+              self.assertRaisesRegex(bg.WallpaperError, "screen_off_failed")):
+            bg.turn_screen_off()
         run.assert_called_once()
         # A missing session variable is not a missing tool: each message names what is absent.
         for environment, key in (({"WAYLAND_DISPLAY": "", "SWAYSOCK": "sway.sock"}, "session_no_wayland_display"),
@@ -973,7 +980,7 @@ class WallpaperTests(unittest.TestCase):
             with self.subTest(missing=missing), \
                     patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "sway.sock"}), \
                     patch("swayshell.wallpapers.executable",
-                          side_effect=lambda name: None if name == missing else f"/usr/bin/{name}"), \
+                          side_effect=lambda name, *, missing=missing: None if name == missing else f"/usr/bin/{name}"), \
                     self.assertRaises(bg.WallpaperError) as caught:
                 bg.turn_screen_off()
             self.assertEqual(str(caught.exception), "wallpaper.screen_off_tools_missing")
@@ -1080,9 +1087,9 @@ class WallpaperTests(unittest.TestCase):
                 raise PermissionError("read-only swaylock config")
             return original_write(path, *args, **kwargs)
 
-        with patch("swayshell.wallpapers.write_file", side_effect=fail_lock_write):
-            with self.assertRaises(PermissionError):
-                self.change("apply", "both", "solid", "#AABBCC")
+        with (patch("swayshell.wallpapers.write_file", side_effect=fail_lock_write),
+              self.assertRaises(PermissionError)):
+            self.change("apply", "both", "solid", "#AABBCC")
         live.assert_not_called()
         self.assertEqual(self.sway_config.read_bytes(), self.original_sway)
         self.assertEqual(self.lock_config.read_bytes(), self.original_lock)
@@ -1152,9 +1159,9 @@ class WallpaperTests(unittest.TestCase):
                 self.lock_config.write_bytes(user_config)
             return result
 
-        with patch("swayshell.wallpapers.write_file", side_effect=write_then_edit):
-            with self.assertRaisesRegex(bg.WallpaperError, "config_changed"):
-                self.change("apply", "both", "solid", "#445566")
+        with (patch("swayshell.wallpapers.write_file", side_effect=write_then_edit),
+              self.assertRaisesRegex(bg.WallpaperError, "config_changed")):
+            self.change("apply", "both", "solid", "#445566")
         self.assertEqual(self.lock_config.read_bytes(), user_config)
         self.assertEqual(self.sway_config.read_bytes(), self.original_sway)
         live.assert_not_called()

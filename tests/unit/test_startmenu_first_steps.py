@@ -1,10 +1,7 @@
 """First steps page: saved dismissal, session start and the Start menu rows."""
 
-from contextlib import redirect_stderr, redirect_stdout
-from io import StringIO
 import json
 import os
-from pathlib import Path
 import runpy
 import shlex
 import shutil
@@ -12,6 +9,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -20,8 +20,9 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 sys.path.insert(0, str(ROOT / "lib"))
 
-from swayshell.config import ConfigError, change_first_steps, validate_config
 from tests.unit.probe_process import run_in_group
+
+from swayshell.config import ConfigError, change_first_steps, validate_config
 
 CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
 GLOBALS = CLI["main"].__globals__

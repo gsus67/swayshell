@@ -1,9 +1,7 @@
+import errno
 import hashlib
 import io
-import tarfile
-import errno
 import os
-from pathlib import Path
 import pty
 import select
 import shlex
@@ -12,10 +10,11 @@ import signal
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ORIGIN = "https://github.com/gsus67/swayshell.git"

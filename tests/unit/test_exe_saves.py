@@ -1,13 +1,12 @@
 import errno
 import os
-from pathlib import Path
 import stat
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 import zipfile
-
+from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -143,9 +142,9 @@ class ExeSavesTests(unittest.TestCase):
         name = self.backup()
         _, token = self.preview(name)
         original.write_bytes(b"current")
-        with patch.object(saves, "backup", side_effect=OSError(errno.ENOSPC, "disk full")):
-            with self.assertRaises(OSError):
-                saves.restore(self.user_fd, self.copies_fd, name, token)
+        with (patch.object(saves, "backup", side_effect=OSError(errno.ENOSPC, "disk full")),
+              self.assertRaises(OSError)):
+            saves.restore(self.user_fd, self.copies_fd, name, token)
         self.assertEqual(original.read_bytes(), b"current")
 
     def test_apply_failure_rolls_back_overwrites_new_files_and_directories(self):
@@ -165,9 +164,9 @@ class ExeSavesTests(unittest.TestCase):
                 raise OSError(errno.ENOSPC, "disk full")
             return replace(source, target, **kwargs)
 
-        with patch.object(saves.os, "replace", side_effect=fail_last):
-            with self.assertRaisesRegex(saves.SavesError, "^load_failed$"):
-                saves.restore(self.user_fd, self.copies_fd, name, token)
+        with (patch.object(saves.os, "replace", side_effect=fail_last),
+              self.assertRaisesRegex(saves.SavesError, "^load_failed$")):
+            saves.restore(self.user_fd, self.copies_fd, name, token)
         self.assertEqual(first.read_bytes(), b"current a")
         self.assertEqual(last.read_bytes(), b"current z")
         self.assertFalse(added.parent.exists())
@@ -204,9 +203,9 @@ class ExeSavesTests(unittest.TestCase):
         mountinfo = self.root / "mountinfo"
         mountinfo.write_text("")
         with patch.multiple(saves, FSTAB=fstab, MOUNTINFO=mountinfo):
-            with self.assertRaisesRegex(saves.SavesError, "^disk_missing$"):
-                with saves.copies_directory(str(drive), create=True):
-                    self.fail("Unexpected backup destination")
+            with (self.assertRaisesRegex(saves.SavesError, "^disk_missing$"),
+                  saves.copies_directory(str(drive), create=True)):
+                self.fail("Unexpected backup destination")
             self.assertFalse((drive / saves.COPY_DIRECTORY).exists())
             mountinfo.write_text(f"1 0 0:1 / {target} rw - ext4 LABEL=games rw\n")
             with saves.copies_directory(str(drive), create=True):
@@ -215,15 +214,15 @@ class ExeSavesTests(unittest.TestCase):
     def test_folder_has_to_exist_outside_the_prefix_and_cannot_be_a_link(self):
         outside = self.root / "alias"
         outside.symlink_to(self.base, target_is_directory=True)
-        with self.assertRaises(OSError):
-            with saves.copies_directory(str(outside), create=True):
-                self.fail("Unexpected symbolic destination")
+        with (self.assertRaises(OSError),
+              saves.copies_directory(str(outside), create=True)):
+            self.fail("Unexpected symbolic destination")
         with self.assertRaisesRegex(saves.SavesError, "^folder_prefix$"):
             saves.copies_path(str(self.prefix / "drive_c"))
         missing = self.root / "missing"
-        with self.assertRaisesRegex(saves.SavesError, "^folder_missing$"):
-            with saves.copies_directory(str(missing), create=True):
-                self.fail("Unexpected missing destination")
+        with (self.assertRaisesRegex(saves.SavesError, "^folder_missing$"),
+              saves.copies_directory(str(missing), create=True)):
+            self.fail("Unexpected missing destination")
         self.assertFalse(missing.exists())
 
     def test_startup_is_opt_in_content_based_and_prunes_only_automatic_copies(self):

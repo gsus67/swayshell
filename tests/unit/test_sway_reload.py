@@ -2,15 +2,15 @@ import contextlib
 import io
 import json
 import os
-from pathlib import Path
 import re
 import runpy
 import shutil
 import signal
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]

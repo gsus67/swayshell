@@ -1,14 +1,13 @@
 """The package check behind `requires`: rpm on Fedora, pacman with Arch names on Arch."""
 
-from contextlib import redirect_stdout
-from io import StringIO
-from pathlib import Path
 import runpy
 import subprocess
 import sys
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -48,7 +47,7 @@ class PackageInstalledTest(unittest.TestCase):
                     patch.object(system_information, "is_arch", return_value=True), \
                     patch.object(system_information.shutil, "which", return_value="/usr/bin/pacman"), \
                     patch.object(system_information.subprocess, "run",
-                                 side_effect=lambda args, **_: subprocess.CompletedProcess(
+                                 side_effect=lambda args, *, present=present, **_: subprocess.CompletedProcess(
                                      args, 0 if set(args[3:]) <= present else 1)) as run:
                 self.assertIs(system_information.package_installed("bluez"), installed)
                 run.assert_called_once()

@@ -1,10 +1,8 @@
-from contextlib import contextmanager
 import hashlib
 import importlib.util
 import io
 import json
 import os
-from pathlib import Path
 import pty
 import re
 import runpy
@@ -19,8 +17,10 @@ import tempfile
 import textwrap
 import threading
 import time
-from types import SimpleNamespace
 import unittest
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -111,7 +111,7 @@ class MaintenanceTests(unittest.TestCase):
                          for name in ("ensure_component", "ensure_aur_helper", "package_context")}
             with (
                 self.subTest(system=system, action=action),
-                patch.dict(function.__globals__, {"os_release": lambda: {"ID": system}, **forbidden}),
+                patch.dict(function.__globals__, {"os_release": lambda *, system=system: {"ID": system}, **forbidden}),
                 patch("subprocess.run", side_effect=AssertionError("subprocess.run")) as run,
                 patch("subprocess.Popen", side_effect=AssertionError("subprocess.Popen")) as popen,
                 patch("builtins.input", side_effect=AssertionError("input")) as prompt,
@@ -257,7 +257,7 @@ class MaintenanceTests(unittest.TestCase):
                 ("core\nextra\nthird-party\n", "arch-external"),
                 ("", ""),
             ):
-                def probe(_executable, flag, *args):
+                def probe(_executable, flag, *args, repos=repos):
                     if flag == "--repo-list":
                         return repos
                     if flag == "--verbose":
@@ -301,7 +301,7 @@ class MaintenanceTests(unittest.TestCase):
             (ARCH_SIGNATURES, ARCH_SIGNATURES.replace("DatabaseRequired", "DatabaseNever"), "arch-external"),
             (ARCH_SIGNATURES, ARCH_SIGNATURES.replace("PackageRequired", "PackageOptional"), "arch-external"),
         ):
-            def probe(_executable, flag, *args):
+            def probe(_executable, flag, *args, global_policy=global_policy, repo_policy=repo_policy):
                 if flag == "--repo-list":
                     return "core\nextra\n"
                 if flag == "--verbose":
@@ -473,9 +473,11 @@ class MaintenanceTests(unittest.TestCase):
             ({socket: (1, ""), listening: (1, ""), service: (3, "inactive\n")}, (False, None)),
             ({socket: (1, ""), listening: (4, "inactive\n"), service: (3, "inactive\n")}, (False, False)),
         ):
-            with self.subTest(outputs=outputs):
-                with patch.dict(status.__globals__, {"subprocess": FakeRun(outputs).module()}):
-                    self.assertEqual(status("fedora"), expected)
+            with (
+                self.subTest(outputs=outputs),
+                patch.dict(status.__globals__, {"subprocess": FakeRun(outputs).module()}),
+            ):
+                self.assertEqual(status("fedora"), expected)
 
     def test_probe_reads_the_state_from_the_exit_codes_of_inactive_units(self):
         probe = self.helper["probe"]
@@ -792,7 +794,7 @@ console.log(JSON.stringify(result));
 """
         run = subprocess.run(  # noqa: S603 - resolved node, fixed script, code from this repository
             [node, "-e", script, handler.group(1), press.group(1)],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True, text=True, timeout=10, check=False,
         )
         self.assertEqual(run.returncode, 0, run.stderr)
         expected = {}
@@ -831,7 +833,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             with self.subTest(language=lang):
                 result = subprocess.run(  # noqa: S603 - resolved Node and fixed local test script
                     [node, "-e", script, str(source), json.dumps(actions), str(ROOT / f"i18n/{lang}.json")],
-                    capture_output=True, text=True, timeout=10,
+                    capture_output=True, text=True, timeout=10, check=False,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 for action, argv in zip(actions, json.loads(result.stdout), strict=True):
@@ -900,7 +902,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         ):
             app = {"id": desktop_id, "categories": categories, "mime": declared}
 
-            def register(args, env, *, required):
+            def register(args, env, *, required, desktop_id=desktop_id, expected=expected):
                 self.assertTrue(required)
                 self.assertEqual(args, ["/usr/bin/xdg-mime", "default", desktop_id, *expected])
                 path = Path(env["XDG_CONFIG_HOME"]) / "mimeapps.list"
@@ -937,7 +939,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     "os_release": lambda: {"ID": "arch"},
                     "package_context": lambda _: ("/usr/bin/pacman", ("core", "extra")),
                     "probe": lambda *_args, **_kwargs: "umu-launcher",
-                    "has_foot_parent": lambda: foot,
+                    "has_foot_parent": lambda *, foot=foot: foot,
                 }),
                 patch("os.geteuid", return_value=1000),
                 patch("sys.stdout", new_callable=io.StringIO) as output,
@@ -1593,9 +1595,11 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                         prompt.reset_mock()
                         output.seek(0)
                         output.truncate()
-                        downloaded = None
+                        # Both callbacks share the downloaded path; it is set once the download runs.
+                        seen = SimpleNamespace(downloaded=None)
 
-                        def confirm_script(_):
+                        def confirm_script(_, *, seen=seen, answer=answer, replace=replace):
+                            downloaded = seen.downloaded
                             text = output.getvalue()
                             self.assertIn(str(downloaded), text)
                             self.assertIn(f"SHA-256: {digest}", text)
@@ -1605,12 +1609,11 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                                 downloaded.write_bytes(b"#!/bin/sh\necho tampered\n")
                             return answer
 
-                        def run(args, *, check, **kwargs):
-                            nonlocal downloaded
+                        def run(args, *, check, seen=seen, url=url, run_code=run_code, **kwargs):
                             self.assertFalse(check)
                             if args[0] == "/usr/bin/curl":
                                 stream = kwargs["stdout"]
-                                downloaded = Path(os.readlink(f"/proc/self/fd/{stream.fileno()}"))
+                                downloaded = seen.downloaded = Path(os.readlink(f"/proc/self/fd/{stream.fileno()}"))
                                 self.assertEqual(stat.S_IMODE(downloaded.parent.stat().st_mode), 0o700)
                                 self.assertEqual(stat.S_IMODE(downloaded.stat().st_mode), 0o600)
                                 self.assertEqual(args[args.index("--proto") + 1], "=https")
@@ -1620,7 +1623,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                                 stream.write(payload)
                                 stream.flush()
                                 return Mock(returncode=0)
-                            self.assertEqual(args, ["/usr/bin/bash", str(downloaded)])
+                            self.assertEqual(args, ["/usr/bin/bash", str(seen.downloaded)])
                             return Mock(returncode=run_code)
 
                         prompt.side_effect = confirm_script
@@ -1628,8 +1631,8 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                         expected = None if answer == "n" else (1 if replace else run_code)
                         self.assertEqual(execute(name), expected)
                         self.assertEqual(process.call_count, 1 if (answer == "n" or replace) else 2)
-                        self.assertFalse(downloaded.exists())
-                        self.assertFalse(downloaded.parent.exists())
+                        self.assertFalse(seen.downloaded.exists())
+                        self.assertFalse(seen.downloaded.parent.exists())
             self.assertNotIn("Ejecuta: hermes desktop", output.getvalue())
 
             downloaded = None
@@ -1656,7 +1659,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
     def test_ai_detects_installed_binaries_and_checks_the_rpm_adapter_and_architecture(self):
         status = self.helper["ai_status"]
         for name, binary in (("chatgpt", "chatgpt"), ("antigravity", "agy"), ("hermes", "hermes")):
-            with patch("shutil.which", side_effect=lambda key: f"/usr/bin/{key}" if key == binary else None):
+            with patch("shutil.which", side_effect=lambda key, *, binary=binary: f"/usr/bin/{key}" if key == binary else None):
                 self.assertEqual(status(name), "installed")
         context = Mock(return_value=("/usr/bin/pacman", ()))
         with patch("shutil.which", return_value=None), patch.dict(status.__globals__, {
@@ -1673,7 +1676,10 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
 
     def test_chatgpt_downloads_the_matching_rpm_and_cleans_up_on_success_or_failure(self):
         execute = self.helper["execute_ai"]
-        available = lambda path: str(path).startswith("/usr/bin/")
+
+        def available(path):
+            return str(path).startswith("/usr/bin/")
+
         with (
             patch.dict(execute.__globals__, {"available": available, "package_context": lambda _: ("/usr/bin/dnf5", ("fedora", "updates"))}),
             patch("shutil.which", return_value=None),
@@ -1691,9 +1697,11 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     prompt.reset_mock()
                     output.seek(0)
                     output.truncate()
-                    rpm = None
+                    # Both callbacks share the downloaded package; it is set once the download runs.
+                    seen = SimpleNamespace(rpm=None)
 
-                    def confirm_rpm(_):
+                    def confirm_rpm(_, *, seen=seen, replace=replace):
+                        rpm = seen.rpm
                         self.assertIn(hashlib.sha256(b"mock rpm").hexdigest(), output.getvalue())
                         self.assertIn("Name : ChatGPT?", output.getvalue())
                         self.assertIn("digests signatures OK", output.getvalue())
@@ -1715,12 +1723,12 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                             rpm.symlink_to(__file__)
                         return ""
 
-                    def run(args, *, check, **kwargs):
-                        nonlocal rpm
+                    def run(args, *, check, seen=seen, architecture=architecture,
+                            download_code=download_code, install_code=install_code, **kwargs):
                         self.assertFalse(check)
                         if args[0] == "/usr/bin/curl":
                             package = kwargs["stdout"]
-                            rpm = Path(package.name)
+                            rpm = seen.rpm = Path(package.name)
                             self.assertEqual(rpm.name, f"chatgpt.{architecture}.rpm")
                             self.assertEqual(stat.S_IMODE(rpm.parent.stat().st_mode), 0o700)
                             self.assertEqual(args[1], "-q")
@@ -1732,6 +1740,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                                 package.write(b"mock rpm")
                                 package.flush()
                             return Mock(returncode=download_code)
+                        rpm = seen.rpm
                         self.assertEqual(stat.S_IMODE(rpm.stat().st_mode), 0o400)
                         if args[0] == "/usr/bin/rpm":
                             fd, = kwargs["pass_fds"]
@@ -1761,21 +1770,21 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     self.assertEqual(execute("chatgpt"), download_code or install_code or int(replace))
                     self.assertEqual(process.call_count, 1 if download_code else 3 if replace else 4)
                     self.assertEqual(prompt.call_count, int(not download_code))
-                    self.assertFalse(rpm.parent.exists())
+                    self.assertFalse(seen.rpm.parent.exists())
 
     def test_rpm_verification_failure_never_confirms_or_invokes_privileged_install(self):
         install = self.helper["install_chatgpt_rpm"]
         for verifier, query_code, signature_code in ((False, 0, 0), (True, 1, 0), (True, 0, 1)):
             with self.subTest(verifier=verifier, query=query_code, signature=signature_code):
                 calls = []
-                package_path = None
+                seen = SimpleNamespace(package_path=None)
 
-                def run(args, **kwargs):
-                    nonlocal package_path
+                def run(args, *, calls=calls, seen=seen, query_code=query_code, signature_code=signature_code,
+                        **kwargs):
                     calls.append(args)
                     if args == ["download"]:
                         package = kwargs["stdout"]
-                        package_path = Path(package.name)
+                        seen.package_path = Path(package.name)
                         package.write(b"test rpm")
                         package.flush()
                         return Mock(returncode=0)
@@ -1785,13 +1794,13 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
 
                 confirm = Mock(return_value=True)
                 with patch.dict(install.__globals__, {
-                    "available": lambda _: verifier, "confirm_ai_install": confirm,
+                    "available": lambda _, *, verifier=verifier: verifier, "confirm_ai_install": confirm,
                     "dnf_install_context": lambda: ("/usr/bin/dnf5", ("fedora",)),
                 }), patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()):
                     self.assertNotEqual(install(["download"], "https://example.invalid/test.rpm"), 0)
                 confirm.assert_not_called()
                 self.assertFalse(any(args[0] == install.__globals__["SUDO"] for args in calls))
-                self.assertFalse(package_path.parent.exists())
+                self.assertFalse(seen.package_path.parent.exists())
 
     def test_rpm_without_a_verified_signature_is_rejected_before_confirming_or_installing(self):
         install = self.helper["install_chatgpt_rpm"]
@@ -1805,7 +1814,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             with self.subTest(output=output):
                 calls = []
 
-                def run(args, **kwargs):
+                def run(args, *, calls=calls, output=output, **kwargs):
                     calls.append(args)
                     if args == ["download"]:
                         package = kwargs["stdout"]
@@ -1915,7 +1924,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 # TMPDIR points at the user's directory and FOO and LD_LIBRARY_PATH are injected: root must
                 # use neither, and the locale and the terminal type must reach dnf5. A wide-open umask
                 # must not leave the copy readable by others either.
-                result = REAL_RUN(  # noqa: S603 - this interpreter and the script under test
+                result = REAL_RUN(
                     [sys.executable, "-I", "-c", script, source, expected, str(case_limit), changed, failed, *fake],
                     capture_output=True, text=True, check=False, timeout=15, preexec_fn=lambda: os.umask(0),
                     env={**os.environ, "TMPDIR": str(directory), "FOO": "injected",
@@ -2013,7 +2022,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 # in the middle of the copy, with the private directory and the copy already there.
                 interrupted = self.root_rpm_script(script, base).replace(
                     "private.write(chunk)", f"private.write(chunk); os.kill(os.getpid(), {int(number)})")
-                result = REAL_RUN(  # noqa: S603 - this interpreter and the script under test
+                result = REAL_RUN(
                     [sys.executable, "-I", "-c", interrupted, str(source), digest, "1000", "changed", "failed",
                      sys.executable, "-c", FAKE_DNF5_RECORD, str(record)],
                     capture_output=True, text=True, check=False, timeout=15)
@@ -2041,7 +2050,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                         "tempfile.TemporaryDirectory.cleanup = lambda self, *a, **k: "
                         f"(os.kill(os.getpid(), {int(number)}), original_cleanup(self, *a, **k))[1]\n"
                         "def swallow():")
-                    result = REAL_RUN(  # noqa: S603 - this interpreter and the script under test
+                    result = REAL_RUN(
                         [sys.executable, "-I", "-c", patched, str(source), digest, limit, "changed", "failed",
                          sys.executable, "-c", FAKE_DNF5_RECORD, str(record)],
                         capture_output=True, text=True, check=False, timeout=15)
@@ -2074,7 +2083,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                         "            finally:\n                swallow()\n",
                         f"            finally:\n                os.kill(os.getpid(), {int(number)})\n"
                         "                swallow()\n")
-                    result = REAL_RUN(  # noqa: S603 - this interpreter and the script under test
+                    result = REAL_RUN(
                         [sys.executable, "-I", "-c", patched, str(source), digest, "1000", "changed", "failed",
                          sys.executable, "-c", FAKE_DNF5_RECORD, str(record)],
                         capture_output=True, text=True, check=False, timeout=15)
@@ -2103,7 +2112,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     "tempfile.mkdtemp = lambda *a, **k: (lambda path: (os.kill(os.getpid(), "
                     f"{int(number)}), path)[1])(original_mkdtemp(*a, **k))\n"
                     "def swallow():")
-                result = REAL_RUN(  # noqa: S603 - this interpreter and the script under test
+                result = REAL_RUN(
                     [sys.executable, "-I", "-c", patched, str(source), digest, "1000", "changed", "failed",
                      sys.executable, "-c", FAKE_DNF5_RECORD, str(record)],
                     capture_output=True, text=True, check=False, timeout=15)
@@ -2121,7 +2130,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             # The base directory cannot be written to (as with a full or failing disk): OSError from root.
             for base in (Path(root) / "missing", source):
                 with self.subTest(base=base.name):
-                    result = REAL_RUN(  # noqa: S603 - this interpreter and the script under test
+                    result = REAL_RUN(
                         [sys.executable, "-I", "-c", self.root_rpm_script(script, base), str(source),
                          hashlib.sha256(payload).hexdigest(), "1000", "changed", "failed", sys.executable, "-c", "pass"],
                         capture_output=True, text=True, check=False, timeout=15)
@@ -2137,7 +2146,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             with self.subTest(size=len(payload)):
                 calls = []
 
-                def run(args, **kwargs):
+                def run(args, *, calls=calls, payload=payload, **kwargs):
                     calls.append(args)
                     if args == ["download"]:
                         package = kwargs["stdout"]
@@ -2217,12 +2226,16 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 return Mock(returncode=0, stdout="Name : Example\n")
             return Mock(returncode=0)
 
-        with patch.dict(install.__globals__, {
-            "available": lambda _: True, "confirm_ai_install": Mock(return_value=True),
-            "dnf_install_context": lambda: ("/usr/bin/dnf5", ("fedora",)),
-        }), patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()):
-            with self.assertRaises(KeyboardInterrupt):
-                install(["download"], "https://example.invalid/test.rpm")
+        with (
+            patch.dict(install.__globals__, {
+                "available": lambda _: True, "confirm_ai_install": Mock(return_value=True),
+                "dnf_install_context": lambda: ("/usr/bin/dnf5", ("fedora",)),
+            }),
+            patch("subprocess.run", side_effect=run),
+            patch("sys.stdout", new=io.StringIO()),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            install(["download"], "https://example.invalid/test.rpm")
         self.assertEqual(events, ["installed"])
         self.assertIs(signal.getsignal(signal.SIGINT), before)
 
@@ -2424,7 +2437,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             ):
                 with (
                     self.subTest(action=action, entrypoint=entrypoint, parent=parent, tty=tty, value=value),
-                    patch.dict(main.__globals__, {"has_foot_parent": lambda: parent}),
+                    patch.dict(main.__globals__, {"has_foot_parent": lambda *, parent=parent: parent}),
                     patch("sys.stdin.isatty", return_value=tty),
                     patch("os.geteuid", return_value=1000),
                     patch("subprocess.run") as process,
@@ -2500,7 +2513,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 patch("subprocess.Popen", return_value=Mock(wait=Mock(return_value=0))) as run,
                 patch("sys.stdout", new_callable=io.StringIO),
             ):
-                def read_prompt(_prompt):
+                def read_prompt(_prompt, *, line=line):
                     run.assert_not_called()
                     startup_hook.call_args.args[0]()
                     if line is None:
@@ -2557,7 +2570,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         for closed_at, code in (("-v", module["CANCELLED"]), ("--", module["INTERRUPTED"])):
             processes = []
 
-            def start(argv):
+            def start(argv, *, closed_at=closed_at, processes=processes):
                 if argv[1] == closed_at:
                     signal.raise_signal(signal.SIGHUP)
                 processes.append(self.sudo_process([int(argv[1] == closed_at)]))
@@ -2600,7 +2613,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
                 started = []
 
-                def start(argv):
+                def start(argv, *, late=late, started=started, number=number):
                     if len(started) == late:
                         signal.raise_signal(number)
                     started.append(argv)
@@ -2705,7 +2718,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     patch("sys.stdout", new_callable=io.StringIO) as output,
                 ):
                     result = self.traced(self.signal_at("run_sudo", "return", call, number),
-                                         lambda: module["main"](["en", suggestion]))
+                                         lambda *, suggestion=suggestion: module["main"](["en", suggestion]))
                     self.assertEqual(result, code)
                     self.assertEqual(popen.call_count, started)
                     self.assertEqual("Interrupted." in output.getvalue(), code == interrupted)
@@ -2785,7 +2798,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
     def test_terminal_prompt_signal_while_it_checks_the_call_keeps_the_refusal(self):
         for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
             with self.subTest(number=number):
-                def geteuid():
+                def geteuid(*, number=number):
                     signal.raise_signal(number)
                     return 0  # root: refused
 
@@ -2795,7 +2808,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     patch("os.geteuid", geteuid),
                     patch("sys.stdout", new_callable=io.StringIO),
                 ):
-                    result = self.traced(None, lambda: runpy.run_path(helper, run_name="__main__"))
+                    result = self.traced(None, lambda *, helper=helper: runpy.run_path(helper, run_name="__main__"))
                 self.assertEqual(result, 2)
 
     def test_terminal_prompt_second_ctrl_c_while_it_cancels_is_not_a_crash(self):

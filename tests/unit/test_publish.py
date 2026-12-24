@@ -1,6 +1,5 @@
 import json
 import os
-from pathlib import Path
 import runpy
 import signal
 import sys
@@ -8,6 +7,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,13 +39,14 @@ class PublishTests(unittest.TestCase):
         defaults = CLI["validate_config"](CLI["load_json"](
             GLOBALS["ROOT"] / "config/config.default.json"))
         for action, enabled in [("enable", True), ("disable", False)]:
+            publications = []
             with self.subTest(action=action), patch("sys.argv", ["swayshellctl", action, "audio", "network"]), \
                     patch.dict(GLOBALS, xdg_dir=lambda *args: self.root,
                                read_optional=lambda *args: {},
                                load_json=lambda path: defaults if path.name == "config.default.json" else {}), \
-                    patch.dict(GLOBALS, publish=lambda *args, **kwargs: publications.append(args)), \
+                    patch.dict(GLOBALS, publish=lambda *args, publications=publications, **kwargs:
+                               publications.append(args)), \
                     redirect_stdout(StringIO()):
-                publications = []
                 self.assertEqual(CLI["main"](), 0)
                 self.assertEqual(len(publications), 1)
                 self.assertEqual(publications[0][3]["modules"],
@@ -60,18 +61,18 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(raw, {"version": 1, "modules": {"clock": {"enabled": True}}})
 
     def test_unresponsive_ipc_with_sway_socket_never_publishes(self):
-        with patch.dict(os.environ, {"SWAYSOCK": "/absent/socket"}), \
-                patch.dict(GLOBALS, revision=lambda *args: None):
-            with self.assertRaises(ConfigError):
-                self.apply()
+        with (patch.dict(os.environ, {"SWAYSOCK": "/absent/socket"}),
+              patch.dict(GLOBALS, revision=lambda *args: None),
+              self.assertRaises(ConfigError)):
+            self.apply()
         self.assertEqual(load_json(self.state)["revision"], "old")
         self.assertEqual(load_json(self.config), {"version": 1})
 
     def test_active_service_without_ipc_never_publishes(self):
-        with patch.dict(os.environ, {}, clear=True), \
-                patch.dict(GLOBALS, revision=lambda *args: None, service_active=lambda: True):
-            with self.assertRaises(ConfigError):
-                self.apply()
+        with (patch.dict(os.environ, {}, clear=True),
+              patch.dict(GLOBALS, revision=lambda *args: None, service_active=lambda: True),
+              self.assertRaises(ConfigError)):
+            self.apply()
         self.assertEqual(load_json(self.state)["revision"], "old")
 
     def test_offline_write_failure_preserves_previous_runtime(self):
@@ -84,9 +85,8 @@ class PublishTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True), patch.dict(
             GLOBALS, revision=lambda *args: None, service_active=lambda: False,
             atomic_json=failing_write,
-        ):
-            with self.assertRaises(OSError):
-                self.apply()
+        ), self.assertRaises(OSError):
+            self.apply()
         self.assertEqual(self.state.read_bytes(), before)
         self.assertEqual(load_json(self.config), {"version": 1})
 
@@ -99,10 +99,10 @@ class PublishTests(unittest.TestCase):
         def timeout(*args):
             raise ConfigError("timeout")
 
-        with patch.dict(GLOBALS, revision=lambda *args: "old", restore=failed_restore,
-                        wait_for_revision=timeout):
-            with self.assertRaises(ConfigError):
-                self.apply()
+        with (patch.dict(GLOBALS, revision=lambda *args: "old", restore=failed_restore,
+                         wait_for_revision=timeout),
+              self.assertRaises(ConfigError)):
+            self.apply()
         self.assertEqual(load_json(self.config), {"version": 1})
 
     def test_timeout_restores_exact_bytes_and_confirms_old_revision(self):
@@ -115,9 +115,9 @@ class PublishTests(unittest.TestCase):
             if revision != "old":
                 raise ConfigError("timeout")
 
-        with patch.dict(GLOBALS, revision=lambda *args: "old", wait_for_revision=confirm):
-            with self.assertRaises(ConfigError):
-                self.apply()
+        with (patch.dict(GLOBALS, revision=lambda *args: "old", wait_for_revision=confirm),
+              self.assertRaises(ConfigError)):
+            self.apply()
         self.assertEqual(self.state.read_bytes(), original)
         self.assertEqual(load_json(self.config), {"version": 1})
         self.assertEqual(expected[-1], "old")
@@ -126,7 +126,7 @@ class PublishTests(unittest.TestCase):
         for signum in (signal.SIGTERM, signal.SIGHUP):
             old_handler = signal.getsignal(signum)
 
-            def interrupt(*args):
+            def interrupt(*args, signum=signum):
                 os.kill(os.getpid(), signum)
 
             # A harmless baseline handler lets the old implementation fail safely.
@@ -167,9 +167,8 @@ class PublishTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True), patch.dict(
             GLOBALS, revision=lambda *args: None, service_active=lambda: False,
             atomic_json=write_then_fail,
-        ):
-            with self.assertRaises(OSError):
-                self.apply()
+        ), self.assertRaises(OSError):
+            self.apply()
         self.assertEqual(load_json(self.state)["revision"], "old")
         self.assertEqual(load_json(self.config), {"version": 1})
 
@@ -181,9 +180,9 @@ class PublishTests(unittest.TestCase):
         def timeout(*args):
             raise ConfigError("timeout")
 
-        with patch.dict(GLOBALS, revision=lambda *args: "old", wait_for_revision=timeout):
-            with self.assertRaises(ConfigError):
-                self.apply()
+        with (patch.dict(GLOBALS, revision=lambda *args: "old", wait_for_revision=timeout),
+              self.assertRaises(ConfigError)):
+            self.apply()
         self.assertTrue(self.config.is_symlink())
         self.assertEqual(load_json(target), {"version": 1})
 
@@ -193,9 +192,9 @@ class PublishTests(unittest.TestCase):
         def timeout(*args):
             raise ConfigError("timeout")
 
-        with patch.dict(GLOBALS, revision=lambda *args: "old", wait_for_revision=timeout):
-            with self.assertRaises(ConfigError):
-                self.apply()
+        with (patch.dict(GLOBALS, revision=lambda *args: "old", wait_for_revision=timeout),
+              self.assertRaises(ConfigError)):
+            self.apply()
         self.assertEqual(self.state.read_bytes(), b"invalid previous state\n")
 
     def test_missing_previous_files_are_removed_on_failure(self):
@@ -205,9 +204,9 @@ class PublishTests(unittest.TestCase):
         def timeout(*args):
             raise ConfigError("timeout")
 
-        with patch.dict(GLOBALS, revision=lambda *args: "old", wait_for_revision=timeout):
-            with self.assertRaises(ConfigError):
-                self.apply()
+        with (patch.dict(GLOBALS, revision=lambda *args: "old", wait_for_revision=timeout),
+              self.assertRaises(ConfigError)):
+            self.apply()
         self.assertFalse(self.state.exists())
         self.assertFalse(self.config.exists())
 
@@ -332,9 +331,9 @@ class PublishTests(unittest.TestCase):
         original = {"bar": {"height": 34}}
         atomic_json(old, original)
         migrate_config = CLI["migrate_config"]
-        with patch("swayshell.config.shutil.copyfileobj", side_effect=OSError("copy failed")):
-            with self.assertRaisesRegex(OSError, "copy failed"):
-                migrate_config(new)
+        with (patch("swayshell.config.shutil.copyfileobj", side_effect=OSError("copy failed")),
+              self.assertRaisesRegex(OSError, "copy failed")):
+            migrate_config(new)
         self.assertFalse(new.exists())
         self.assertEqual(list(self.root.glob(".swayshell-*")), [])
         self.assertTrue(migrate_config(new))
@@ -343,7 +342,7 @@ class PublishTests(unittest.TestCase):
 
     def test_prepare_cannot_bypass_active_service_health_check(self):
         self.state.unlink()
-        with patch.dict(GLOBALS, service_active=lambda: True):
-            with self.assertRaises(ConfigError):
-                publish(self.state, {}, self.config, None, None, prepare=True)
+        with (patch.dict(GLOBALS, service_active=lambda: True),
+              self.assertRaises(ConfigError)):
+            publish(self.state, {}, self.config, None, None, prepare=True)
         self.assertFalse(self.state.exists())

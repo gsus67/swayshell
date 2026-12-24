@@ -1,12 +1,12 @@
 import json
 import os
 import runpy
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -14,10 +14,11 @@ sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 sys.path.insert(0, str(ROOT / "lib"))
+from tests.unit.probe_process import run_in_group
+
 from swayshell.config import ConfigError, change_appearance, validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
-from tests.unit.probe_process import run_in_group
 
 QS = shutil.which("quickshell") or shutil.which("qs")
 
@@ -77,7 +78,7 @@ class TaskbarTests(unittest.TestCase):
     def test_javascript_model(self):
         result = subprocess.run(  # noqa: S603 - resolved node, fixed local test script
             [shutil.which("node"), str(ROOT / "tests/unit/taskbar.test.js")],
-            text=True, capture_output=True, timeout=10)
+            text=True, capture_output=True, timeout=10, check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_grouping_configuration(self):

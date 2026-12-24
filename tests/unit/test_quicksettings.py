@@ -2,13 +2,13 @@ import contextlib
 import io
 import json
 import os
-from pathlib import Path
 import re
+import runpy
 import shutil
 import sys
 import tempfile
 import unittest
-import runpy
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -19,11 +19,12 @@ sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 sys.path.insert(0, str(ROOT / "lib"))
+from tests.unit.probe_process import run_in_group
+from tests.unit.qml_source import bare, block_end
+
 from swayshell.config import validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
-from tests.unit.probe_process import run_in_group
-from tests.unit.qml_source import bare, block_end
 
 
 def without_deferred_calls(source):

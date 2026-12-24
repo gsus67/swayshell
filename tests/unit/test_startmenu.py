@@ -1,14 +1,13 @@
 import json
 import os
-from pathlib import Path
 import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -18,12 +17,13 @@ MODULE = ROOT / "shell/modules/startmenu"
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(MODULE))
+from tests.unit.probe_process import probe_clock, run_in_group, with_probe_clock
+from tests.unit.test_panelhost import probe_host
+
 import windows_vm
 from swayshell.config import validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
-from tests.unit.probe_process import probe_clock, run_in_group, with_probe_clock
-from tests.unit.test_panelhost import probe_host
 
 
 class ManifestTests(unittest.TestCase):

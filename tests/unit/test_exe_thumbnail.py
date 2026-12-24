@@ -1,8 +1,5 @@
-from contextlib import redirect_stdout
 import hashlib
-from io import StringIO
 import os
-from pathlib import Path
 import runpy
 import stat
 import struct
@@ -10,9 +7,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 import zlib
-
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -150,9 +149,8 @@ class ExeThumbnailTests(unittest.TestCase):
         linked.symlink_to(empty)
         os.link(empty, from_cache / "hardlink.png")
         for path in (original, linked, empty):
-            with self.subTest(path=path):
-                with self.assertRaises((OSError, ValueError)):
-                    exe_thumbnail.write_output(path, b"image", from_cache)
+            with self.subTest(path=path), self.assertRaises((OSError, ValueError)):
+                exe_thumbnail.write_output(path, b"image", from_cache)
         with self.assertRaises(ValueError):
             exe_thumbnail.write_output(Path("/var/thumbnail.png"), b"image", from_cache)
         self.assertEqual(original.read_bytes(), b"existing")
