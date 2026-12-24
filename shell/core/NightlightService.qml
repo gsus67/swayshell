@@ -72,8 +72,18 @@ Item {
     Component.onDestruction: {
         if (child.running && Number(child.processId) > 0) child.signal(15);
     }
-    LocalRunner { id: wlsunset; executable: "/usr/bin/wlsunset"; onCheckedChanged: service.probed(); onProbeEnded: service.probeLapsed() }
-    LocalRunner { id: gammastep; executable: "/usr/bin/gammastep"; onCheckedChanged: service.probed(); onProbeEnded: service.probeLapsed() }
+    LocalRunner {
+        id: wlsunset
+        executable: "/usr/bin/wlsunset"
+        onCheckedChanged: service.probed()
+        onProbeEnded: service.probeLapsed()
+    }
+    LocalRunner {
+        id: gammastep
+        executable: "/usr/bin/gammastep"
+        onCheckedChanged: service.probed()
+        onProbeEnded: service.probeLapsed()
+    }
     // A check that decided nothing (too slow, or ended by a signal) drops the start that waited for it,
     // so the switch is not left dead: pressing it again asks again.
     function probeLapsed(): void {

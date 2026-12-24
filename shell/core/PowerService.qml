@@ -40,8 +40,9 @@ Item {
     // Called when a panel or menu that lists the actions opens: nothing is checked or read before.
     // Each call asks CanHibernate again: until the new answer arrives hibernation counts as
     // unchecked, so a "no" from an earlier check does not hide it while the menu is open (the
-    // answer then settles it). Suspend is not asked again: it depends on systemctl, which is probed once unless that probe
-    // outlasts its deadline (a loaded machine): then it decided nothing and the next call asks again.
+    // answer then settles it). Suspend is not asked again: it depends on systemctl, which is
+    // probed once unless that probe outlasts its deadline (a loaded machine): then it decided
+    // nothing and the next call asks again.
     function refreshHibernate(): void {
         systemctl.check(); busctl.check();
         const answered = hibernateProbe.done;
