@@ -28,6 +28,85 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (de 13 a 20 píxeles); el porcentaje de batería de la barra de Eleven y Crystal sigue a la altura
   de la barra y no crece. Un `resolved.json` anterior sin `textScale` se regenera y uno con un
   valor no válido usa 100 con un aviso, sin descartar el resto. No añade sondeos al arrancar.
+- **Con Eleven o CrystalShell y el Bluetooth suelto activado se llega a los dispositivos desde
+  Ajustes rápidos (#404).** La tira de estado oculta el botón suelto de Bluetooth, pero el panel
+  solo mostraba la lista de dispositivos y el emparejamiento con el módulo suelto apagado
+  (`looseBluetoothOff` no miraba `stoodIn`), así que no había forma de llegar a ellos. Ahora
+  también los muestra, y vuelve a leer los dispositivos, cuando la barra asigna el Bluetooth a este
+  botón, como ya hacía con la red. `docs/TEMAS.md` deja de decir que `enable <módulo>` devuelve el
+  botón a la barra mientras el botón de Ajustes rápidos lo sustituye, y recoge la lista de
+  Bluetooth entre lo que el panel ofrece. Pruebas en `test_quicksettings.py`.
+- **La tira de iconos de Ajustes rápidos aparece también con otros temas cuando el botón sustituye
+  a módulos (#405).** Con la disposición Eleven o Crystal aplicada desde la terminal sobre otro
+  tema (`cielo`, `retro-terminal`…), los módulos sueltos `network`, `bluetooth` y `audio` quedan
+  apagados y no están ni en la barra ni en la bandeja: el botón de Ajustes rápidos mostraba el
+  icono genérico y se perdía el estado de la red y del volumen. Fuera de Eleven y CrystalShell la
+  tira solo existía con esos temas. Ahora el botón la activa cuando declara algún
+  módulo como suyo y dibuja solo los iconos de esos módulos, para que ninguno se repita; con la
+  lista vacía vuelve el icono genérico. Con otro tema declara como sustituidos los módulos que
+  la bandeja conserva (el caso de un módulo guardado en la flecha) y los módulos sueltos que la
+  disposición apagó (`network` sin `moduleEnabled`, `bluetooth`, `audio` o `battery` sin
+  servicio) que tienen algún estado que mostrar; uno suelto que sigue en la barra no se repite.
+  Lo declarado sale solo del estado del propio botón, nunca de lo que la barra le asigna
+  (`stoodIn`): antes el ancho del botón dependía de esa respuesta y, en una barra estrecha, la
+  barra quitaba y devolvía módulos sin parar. Para distinguir lo que apagó la disposición de lo
+  que apagó el usuario, el shell lee la copia que la disposición guarda para deshacerse
+  (`eleven-layout.json` o `crystal-layout.json`) con el nuevo adaptador `core/LayoutCopy.qml`
+  y la expone como `services.layoutOff`: un módulo suelto que el usuario apagó antes de aplicar la
+  disposición (por ejemplo la batería) ya no reaparece como icono; la copia solo guarda su estado
+  entonces, así que uno reactivado después y vuelto a apagar sí se muestra. Solo se acepta una copia
+  de versión 1 con `modules` como objeto; el adaptador es más permisivo que `swayshellctl`, que
+  además rechaza otras claves, versiones no enteras y copias demasiado anidadas o que no son un
+  archivo regular. La copia se vigila a sí misma (un `FileView` con `watchChanges`, que también ve
+  el archivo creado o borrado tras arrancar porque vigila el directorio), de modo que una copia
+  creada o deshecha después se nota sin reiniciar; si el directorio de estado no existe al arrancar,
+  no se nota hasta reiniciar el shell. El audio se sigue mostrando aunque no haya dispositivo
+  cuando lo apagó la disposición o lo lleva el botón. Los widgets de Ajustes
+  rápidos, brillo, luz nocturna, energía y reloj, y también los de CPU, memoria, GPU,
+  temperatura y VPN, leen sus servicios con `services?.X`, de modo que un servicio ausente (aún
+  sin cargar o mientras el widget se destruye) no los rompe. Pruebas en `test_quicksettings.py`,
+  `test_replaced_modules.py` (con el widget real en una barra estrecha) y `test_layout_copy.py`.
+- **SELinux: ninguna regla cubre una carpeta personal entera ni nada oculto de ella, con
+  ningún tipo, y «Volver a Enforcing» avisa de que dura hasta reiniciar (#407, #408).** La regla
+  de etiqueta de archivo `/home/ana/.ssh(/.*)?` con `user_home_t` se aceptaba (solo se
+  rechazaban los demás tipos) y, tras `restorecon`, cambiaba `ssh_home_t` y `gpg_secret_t` por
+  `user_home_t`: quitaba esa protección a las claves SSH y GPG y podía romper el acceso por
+  clave pública. Lo mismo ocurría con `/home/ana(/.*)?` (o `/home/ana`) y `user_home_t`: el
+  `restorecon -R` posterior recorría `.ssh` y `.gnupg`. Ahora cualquier componente oculto bajo
+  `/home` y cualquier carpeta personal entera se rechazan con cualquier tipo, `user_home_t`
+  incluido (`selinux.home_type_refused`, también en la interfaz, las alertas y el aviso del
+  texto); una carpeta personal ya tiene su etiqueta normal y no necesita regla, y una carpeta
+  visible concreta (`/home/ana/web`) sigue admitida. Lo mismo vale para la carpeta personal
+  de cualquier cuenta del equipo, también las de servicio como un usuario `git` con carpeta
+  en `/srv/git` (según la base de cuentas, sin umbral de uid ni leer `/etc/login.defs`; solo
+  quedan fuera `nobody` y los ids sin asignar, y un árbol web cuyo dueño es `root` o `apache`
+  no se toma por una carpeta personal), anidada (`/home/dominio/ana`) o fuera de `/home` (`/srv/ana`), y para lo oculto que haya
+  dentro: el ayudante consulta las cuentas (la base del sistema, el nombre que sugiere cada
+  carpeta de la ruta y el dueño de la carpeta, para las que un servicio de directorio no
+  enumera) solo al previsualizar, aplicar o revisar una regla, nunca al arrancar; compara la
+  ruta y cada carpeta personal también con sus enlaces resueltos (`/home` enlazada a
+  `/var/home`); con `(/.*)?` recorre además, sin seguir enlaces, las carpetas que ya existen
+  bajo la base y rechaza la regla si alguna es la carpeta personal de su dueño (se detiene en
+  la primera), y también si el árbol no se puede leer, si una carpeta desaparece durante el
+  recorrido, si tiene más de 20000 carpetas (los archivos no se cuentan) o más de 16 niveles
+  (falla cerrado, con `selinux.home_scan_refused`, que dice que no se pudo comprobar y no que
+  la ruta sea una carpeta personal; en las alertas, `selinux.alert.reason_home_scan`);
+  en la lista de alertas las carpetas personales se calculan una sola vez por actualización.
+  El filtro de la interfaz solo aplica lo que dice la ruta y el rechazo del ayudante se
+  muestra con su texto en español e inglés. Límites que quedan: una cuenta que el sistema ni
+  enumera ni reconoce por ese nombre ni por el dueño de su carpeta, y una carpeta personal
+  que se crea después de escribir la regla. Se retira el aviso «sobre una carpeta
+  personal entera» (`selinux.ctx_access_user_home_t_over_home`), que ya no tiene uso. Por otra
+  parte, «Volver a Enforcing» ejecuta `setenforce 1`, que dura solo hasta reiniciar: con
+  `SELINUX=permissive` o `SELINUX=disabled` en la configuración de arranque el equipo vuelve a
+  `permissive` o arranca con SELinux desactivado, y ni la confirmación ni el resultado lo
+  decían. Ahora, con `configMode` en `permissive`, la confirmación
+  (`selinux.enforcing_confirm_restart`) y el resultado (`selinux.enforcing_applied_until_restart`)
+  lo avisan; con `configMode` en `disabled`, lo hacen `selinux.enforcing_confirm_disabled` y
+  `selinux.enforcing_applied_disabled`, en español e inglés. La confirmación, además, ya no
+  falla si la vista se crea sin el servicio (`selinux` nulo): lee el aviso una sola vez con
+  `enforcingNoticeKey`. Documentado en `docs/SELINUX.md`
+  y `docs/DISENO-SELINUX-FIREWALL.md`.
 - **Avisos residentes, comprobación lenta de ejecutables e iconos con `#` o `?` (#410).** Pulsar
   una acción de un aviso residente (un reproductor con sus controles, por ejemplo) lo cerraba, al
   revés de lo que dice la especificación: ahora el aviso residente se queda hasta que lo cierras tú

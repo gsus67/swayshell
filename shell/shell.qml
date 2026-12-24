@@ -43,6 +43,7 @@ ShellRoot {
                                       openTaskManager: () => root.openTaskManager(),
                                       startMenuEnabled: root.runtime.modules.startmenu !== undefined,
                                       overflow: root.overflowEntries,
+                                      layoutOff: elevenCopy.turnedOff.concat(crystalCopy.turnedOff),
                                       openStartPage: (page, output) => root.openStartPage(page, output)})
     signal panelRequested(string moduleId, string output)
 
@@ -176,6 +177,11 @@ ShellRoot {
             lockScreen: sessionLockScreen
         }
     }
+
+    // Which loose modules an applied arrangement turned off: its undo copy is the only record of it.
+    LayoutCopy { id: elevenCopy; name: "eleven-layout" }
+
+    LayoutCopy { id: crystalCopy; name: "crystal-layout" }
 
     ConfigurationWriterService { id: appearanceWriter }
 
