@@ -196,22 +196,36 @@ def popen_in_group(args, **options):
             signal.raise_signal(pending[0])
 
 
-def run_in_group(args, timeout, **options):
-    """Capture a command's text in its own session; nothing left in its process group outlives the call."""
+def run_in_group(args, timeout, progress=None, ceiling=None, **options):
+    """Capture a command's text in its own session; nothing left in its process group outlives the call.
+
+    `timeout` is the whole run. With `progress` (a callable returning any comparable value) it is how
+    long the run may go without that value changing: a loaded machine slows every step of a run that
+    is still moving, so only one that stops ends it. `ceiling` then bounds the whole run, by default
+    to six times `timeout`.
+    """
     # Files, not pipes: communicate() would reap the leader before the group is ended.
     # A killed process may stop halfway through a character: decoding must not hide the timeout.
     text = {"encoding": "utf-8", "errors": "backslashreplace"}
     with tempfile.TemporaryFile("w+", **text) as stdout, tempfile.TemporaryFile("w+", **text) as stderr:
         with popen_in_group(args, stdout=stdout, stderr=stderr, **options) as process:
-            deadline = time.monotonic() + timeout
+            started = time.monotonic()
+            deadline = limit = started + timeout
+            if progress:
+                last = progress()
+                limit = started + (ceiling if ceiling is not None else 6 * timeout)
             # WNOWAIT leaves the leader unreaped until the group has been ended.
             while not (exited := os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)):
-                if time.monotonic() > deadline:
+                now = time.monotonic()
+                if progress and (seen := progress()) != last:
+                    last, deadline = seen, now + timeout
+                if now > min(deadline, limit):
                     break
                 time.sleep(0.01)
         stdout.seek(0)
         stderr.seek(0)
         output, errors = stdout.read(), stderr.read()
     if not exited:
-        raise subprocess.TimeoutExpired(args, timeout, output, errors)
+        # The time really spent, not the allowance: with `progress` the run may have lasted up to the ceiling.
+        raise subprocess.TimeoutExpired(args, time.monotonic() - started, output, errors)
     return subprocess.CompletedProcess(args, process.returncode, output, errors)
