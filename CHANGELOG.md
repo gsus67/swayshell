@@ -9,6 +9,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Excepciones de `forbidden-words` por coincidencia (#428).** El control de `security.yml` ya no
+  exceptúa archivos enteros: cada archivo de la lista declara la expresión de las únicas
+  coincidencias legítimas (por ejemplo, nombres de paquetes, la acción de análisis fijada por SHA,
+  direcciones de sitios e instaladores oficiales, servidores de DNS y de la prueba de velocidad, o
+  el aviso de una licencia) y cualquier otra palabra vigilada falla, también en esos archivos.
+  `tests/unit/test_forbidden_words_job.py` ejecuta el script del CI sobre árboles temporales y
+  comprueba que una palabra nueva en un archivo exceptuado falla.
+  El propio `security.yml` ya no está exento: escribe las palabras con corchetes para no
+  encontrarse a sí mismo.
+
 - **Prueba del menú Inicio limitada por tiempo (#418).** `tests/unit/test_startmenu.py` limitaba la
   espera por número de vueltas del temporizador, y ese límite podía agotarse cuando los procesos
   auxiliares tardaban. Ahora limita por tiempo (30 s sin cambiar de fase y 100 s en total). La
