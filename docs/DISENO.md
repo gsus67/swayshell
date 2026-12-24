@@ -152,9 +152,13 @@ mantener legible el texto del tema. `Theme.surfaceGlass` usa el alfa del panel
 y `Theme.accentGlass` lo ajusta para destacar los controles seleccionados.
 Puedes cambiar los modos por separado con `swayshellctl appearance background.mode auto`
 y `swayshellctl appearance panels.background.mode glass`.
-`bar.accent` admite `auto` (el acento de la paleta), `blue`, `green`, `orange`,
-`pink`, `purple` o un color `#RRGGBB`. Los nombres tienen un tono por modo.
-Un valor inválido genera un aviso y usa el predeterminado.
+`bar.accent` admite `auto` (el acento de la paleta), el nombre de un acento del
+tema activo o un color `#RRGGBB`. Los nombres dependen del tema: `retro-terminal`
+y `cielo` definen `blue`, `green`, `orange`, `pink` y `purple`, y `crystalshell`
+y `eleven` definen `blue`, `brown`, `cyan`, `green`, `magenta`, `orange`, `red` y
+`yellow` (véase [`namedAccents`](TEMAS.md#bloque-namedaccents-opcional)). Los
+nombres tienen un tono por modo. Un nombre que el tema no define genera un aviso
+y usa el predeterminado.
 Tras editar `config.json`, ejecuta `swayshellctl apply`. También puedes
 guardar el modo y el acento desde Apariencia o con
 `swayshellctl appearance panelMode light` y `swayshellctl appearance accent blue`.

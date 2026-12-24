@@ -14,12 +14,15 @@ La configuración base de Sway incluye estos atajos:
 | Super | Abre o cierra Inicio |
 | Alt+Tab / Alt+Shift+Tab | Recorre las ventanas del layout actual, hacia delante o hacia atrás |
 | Super+Tab | Abre o cierra la vista de tareas (solo `eleven` y `crystalshell`) |
+| Super+E | Abre la pantalla de inicio de Archivos (`swayshellctl files`) |
+| Ctrl+Shift+Esc | Abre el administrador de tareas flotante (`swayshellctl task-manager`) |
+| Super+P | Abre o cierra la paleta de búsqueda (`swayshellctl search`; solo con el tema `crystalshell`, con otros no hace nada) |
 
 Alt+Tab recorre solo el layout actual (la división, las pestañas o la pila donde
 está el foco), no todas las ventanas del espacio de trabajo. El instalador añade
-cada uno de estos dos atajos a su bloque de Sway solo si la combinación está
-libre; si ya la usas para otra cosa, se conserva la tuya. Super+Tab sigue la
-misma regla.
+cada uno de estos atajos (Alt+Tab, Alt+Shift+Tab, Super+Tab, Super+E,
+Ctrl+Shift+Esc y Super+P) a su bloque de Sway solo si la combinación está
+libre; si ya la usas para otra cosa, se conserva la tuya.
 
 Volumen, brillo y multimedia funcionan también con la sesión bloqueada.
 Volumen y brillo repiten al mantener la tecla: Sway activa la repetición por

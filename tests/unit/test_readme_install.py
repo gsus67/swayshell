@@ -95,7 +95,9 @@ class ReadmeTest(unittest.TestCase):
         for link in ("docs/INSTALACION.md", "docs/FUNCIONES.md", "docs/STARTMENU.md", "docs/MODULOS.md",
                      "docs/TEMAS.md", "docs/DISENO.md", "SECURITY.md", "CONTRIBUTING.md", "CHANGELOG.md"):
             self.assertIn(f"]({link})", text, link)
-        self.assertIn("swayshellctl enable startmenu quicksettings", text)
+        # The start menu is already on in a new install: only quicksettings is left to enable.
+        self.assertIn("swayshellctl enable quicksettings", text)
+        self.assertNotIn("swayshellctl enable startmenu", text)
 
     def test_every_local_link_in_the_readme_exists(self):
         text = (ROOT / "README.md").read_text(encoding="utf-8")

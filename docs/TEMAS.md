@@ -131,7 +131,7 @@ Cada entrada es un par `[colorOscuro, colorClaro]` en formato `#RRGGBB`:
 
 | Clave | Tipo / rango | Efecto |
 | --- | --- | --- |
-| `font` | Cadena `[A-Za-z0-9 -]{0,64}` | Familia de texto. `JetBrainsMono Nerd Font` es el valor predeterminado y `font` en `config.json` tiene prioridad |
+| `font` | Cadena `[A-Za-z0-9 -]{0,64}` | Familia de texto. `JetBrainsMono Nerd Font` es el valor predeterminado (no está en los repositorios oficiales de Fedora: sin ella se usa otra fuente del sistema, véase [Iconos y fuentes en Fedora](MODULOS.md#iconos-y-fuentes-en-fedora)) y `font` en `config.json` tiene prioridad |
 | `iconFont` | Cadena `[A-Za-z0-9 -]{0,64}` | Familia Nerd para iconos (`""` = detección automática; `bar.iconFont` tiene prioridad) |
 | `radius` | Entero `0`–`48` px | Radio general por defecto |
 | `spacing` | Entero `2`–`24` px | Espaciado base de paneles y controles |

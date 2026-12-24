@@ -29,11 +29,13 @@ Para otras opciones (`--dry-run`, desinstalar, recuperar) consulta la
 
 ## Primeros pasos
 
-La configuración predeterminada activa solo los espacios de trabajo, el reloj y
-Ajustes. Añade el menú de inicio y los ajustes rápidos, y revisa el resto:
+La barra predeterminada incluye el menú de inicio y los espacios de trabajo a la
+izquierda, el brillo, la luz nocturna y el reloj en el centro, y CPU, memoria,
+Bluetooth, red, audio y batería a la derecha. Añade los ajustes rápidos y revisa
+el resto:
 
 ```sh
-swayshellctl enable startmenu quicksettings
+swayshellctl enable quicksettings
 swayshellctl list                 # módulos, estado y dependencias
 swayshellctl appearance theme     # lista y cambia el tema
 swayshellctl set lang en          # idioma de la interfaz (es por defecto)
