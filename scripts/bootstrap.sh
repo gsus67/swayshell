@@ -221,7 +221,7 @@ version_greater() {
 
 # Stable: the highest published vX.Y.Z, like `swayshellctl update`; never past it, never to main.
 update_stable() {
-    local tags ref tag release='' target
+    local tags ref tag release='' target status release_ref=refs/swayshell/release
     tags=$(source_git ls-remote --tags --refs "$origin" 'refs/tags/v*') ||
         fail 'No se pudieron consultar los releases publicados.' 'Could not query the published releases.'
     while IFS=$'\t' read -r _ ref; do
@@ -231,9 +231,11 @@ update_stable() {
     done <<< "$tags"
     [[ -n $release ]] || fail 'No hay tags estables vX.Y.Z publicados. No se ha actualizado.' \
         'No stable vX.Y.Z tags are published. Nothing was updated.'
-    # Named and forced: a rewritten release is replaced, and the next fetch knows what is already here.
-    source_git fetch --no-tags --no-recurse-submodules "$origin" "+refs/tags/$release:refs/tags/$release"
-    target=$(source_git rev-parse --verify --quiet "refs/tags/$release^{commit}") ||
+    # A private ref, forced: a release rewritten upstream is replaced, the next fetch knows what is
+    # already here, and a tag of the same name in the checkout is never overwritten.
+    source_git fetch --no-tags --no-recurse-submodules "$origin" "+refs/tags/$release:$release_ref" ||
+        fail "No se pudo traer el release $release." "Could not fetch the $release release."
+    target=$(source_git rev-parse --verify --quiet "$release_ref^{commit}") ||
         fail "El tag $release no es un commit." "The $release tag is not a commit."
     if source_git merge-base --is-ancestor HEAD "$target"; then
         source_git merge --ff-only --no-overwrite-ignore "$target"
@@ -246,13 +248,21 @@ update_stable() {
         # No cheaper check exists: the server cannot see what the copy hides, so a shallow copy that is
         # not a plain fast-forward needs this history (the release ref above avoids sending it twice).
         source_git fetch --unshallow --no-tags --no-recurse-submodules "$origin" \
-            refs/heads/main "+refs/tags/$release:refs/tags/$release" ||
+            refs/heads/main "+refs/tags/$release:$release_ref" ||
             fail 'No se pudo traer la historia publicada para comparar la copia.' \
                 'Could not fetch the published history to compare the checkout.'
     fi
-    if source_git merge-base --is-ancestor "$target" HEAD; then
+    # 0: ahead; 1: not an ancestor; 128: Git's status for any fatal error. In a complete copy that is a
+    # real failure (such as a damaged object), not a divergence; only a copy that is still shallow
+    # (main was rewritten) lacks the history for the walk.
+    status=0
+    source_git merge-base --is-ancestor "$target" HEAD || status=$?
+    if (( status == 0 )); then
         say $'Ya estás por delante del último release estable; la copia no cambia. Para seguir el desarrollo, usa updateChannel main.\n' \
             $'You are already ahead of the latest stable release; the checkout is unchanged. To follow development, use updateChannel main.\n' >&2
+    elif (( status == 128 )) && [[ $(source_git rev-parse --is-shallow-repository) != true ]]; then
+        fail 'Git falló al comparar la copia con el último release.' \
+            'Git failed while comparing the checkout with the latest release.'
     else
         fail 'La rama local no se puede actualizar por avance rápido al último release.' \
             'The local branch cannot be fast-forwarded to the latest release.'
@@ -313,8 +323,8 @@ main() {
         channel=$(update_channel)
         if $dry_run; then
             if [[ $channel == stable ]]; then
-                say "Se actualizaría la copia Git existente en $source por avance rápido hasta el release estable publicado más alto (canal stable), sin pasar a main."$'\n' \
-                    "The existing Git checkout at $source would be fast-forwarded to the highest published stable release (stable channel), never to main."$'\n'
+                say "Se actualizaría la copia Git existente en $source por avance rápido hasta el release estable publicado más alto (canal stable), sin pasar a main. Una copia que ya va por delante de ese release no cambia, y una desviada se detiene sin actualizarse."$'\n' \
+                    "The existing Git checkout at $source would be fast-forwarded to the highest published stable release (stable channel), never to main. A checkout already ahead of that release is left unchanged, and a diverged one stops without being updated."$'\n'
             else
                 say "Se actualizaría la copia Git existente en $source por avance rápido hasta main de $origin (canal main)."$'\n' \
                     "The existing Git checkout at $source would be fast-forwarded to main of $origin (main channel)."$'\n'

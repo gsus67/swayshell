@@ -14,18 +14,22 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `updateChannel` (y el canal `stable` por defecto), de modo que una instalación en un
   release publicado, o la adoptada por `install.sh` desde un clon de versión, acababa en
   desarrollo. Ahora lee el canal con las mismas reglas que `swayshellctl update`: en `stable`
-  avanza solo hasta el `vX.Y.Z` publicado más alto (comparado como números; se ignoran
-  sufijos y ceros iniciales), deja intacta una copia que ya va por delante y se detiene si la
+  avanza solo hasta el `vX.Y.Z` publicado más alto (comparado como números; solo
+  cuentan los tags exactos `vX.Y.Z` sin ceros iniciales: `v1.2.3-rc1` o `v01.2.3` se descartan), deja intacta una copia que ya va por delante y se detiene si la
   historia local se ha desviado o no hay releases; en `main` conserva el comportamiento
   anterior, y un canal inválido se rechaza antes de tocar la copia. Una copia superficial
   (`--depth 1`) que no avanza por avance rápido ya no se da por «por delante» sin más: el
   bootstrap trae la historia de `main` y del release (solo en ese caso) y comprueba que el
   release está en la historia de la copia; si `main` se reescribió y el release se publicó
   sobre la nueva historia, se detiene como desviada. `--dry-run` lee y valida el canal y
-  nombra canal y destino, sin consultar la red. Nuevas pruebas, con perfil aislado y Git
+  nombra canal y destino (y qué pasa con una copia por delante o desviada), sin consultar la
+  red. El release se trae a una referencia privada (`refs/swayshell/release`), forzada: un
+  release reescrito se sustituye y un tag local del mismo nombre no se sobrescribe. Un fallo
+  de Git al comparar una copia completa se indica como fallo, no como desviación. Nuevas pruebas, con perfil aislado y Git
   real contra un origen local, cubren ambos canales, el orden numérico, la copia por delante
   (superficial o completa), la desviación (también la superficial), la ausencia de
-  releases, `XDG_CONFIG_HOME`, el canal inválido y `--dry-run` (con y sin canal válido).
+  releases, `XDG_CONFIG_HOME`, el canal inválido, el release reescrito, el tag que no es un commit, el fallo de la consulta
+  de releases, el tag local intacto y `--dry-run` (con y sin canal válido, sin tocar la red).
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del
