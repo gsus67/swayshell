@@ -963,8 +963,8 @@ la ventana anterior, `FirewallWindow.qml`):
    exactamente eso. En `ufw` los servicios de un solo puerto se ofrecen tal
    cual y, de los que tienen varios, solo DNS y VNC (`5900:5903/tcp`), que una
    sola regla abre entera; los demás (Samba, Syncthing, mDNS) no tienen entrada
-   para `ufw` y `argv_add_service` los rechaza. Todos los `argv` privilegiados salen
-   con `LC_ALL=C`, `LANG=C` y `LANGUAGE=` vacío (`ufw` es Python y `gettext`
+   para `ufw` y `argv_add_service` los rechaza. Todos los `argv` privilegiados
+   salen con `LC_ALL=C`, `LANG=C` y `LANGUAGE=` vacío (`ufw` es Python y `gettext`
    mira `LANGUAGE` antes que `LC_ALL`; `pkexec` lo conserva): dentro de la
    unidad transitoria de `systemd-run` (`--setenv=`), o antepuestos con
    `/usr/bin/env` cuando no existe, siempre antes de `pkexec`
