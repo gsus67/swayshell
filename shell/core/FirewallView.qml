@@ -252,8 +252,8 @@ Item {
             cancelConfirmation();
     }
 
-    // "trusted", "open" (target ACCEPT), "closed" (drop, block, or target DROP/REJECT), "unknown" (the target of
-    // the zone could not be read: the user cannot read /etc/firewalld and firewalld was not asked) or "" for a zone.
+    // "trusted", "open" (target ACCEPT), "closed" (drop, block, or target DROP/REJECT), "unknown" (the target
+    // could not be checked: no permission, D-Bus failure, denial, timeout or invalid XML) or "" for a zone.
     // zoneTargets is the target in execution: with "Permanent" the saved target can be another one if the
     // configuration was not reloaded, and the risk is decided with the one in execution (a known limit).
     function zoneRisk(zone: string): string {
