@@ -413,6 +413,9 @@ class PackageMenuTests(unittest.TestCase):
         # the SHA-256 of the copy and only then runs dnf5 on it (see RPM_INSTALL_SCRIPT).
         install = ["/usr/bin/sudo", "--", "/usr/bin/python3", "-I", "-c", self.functions["RPM_INSTALL_SCRIPT"]]
 
+        # CHANGELOG.md promises a 10 MiB limit for the umu RPM; pin the literal so the constant cannot drift.
+        self.assertEqual(self.functions["UMU_RPM_MAX_BYTES"], 10 * 1024 * 1024)
+
         def install_tail():
             # Resolved while the menu runs, so the messages use the language it selected.
             return [str(self.functions["UMU_RPM_MAX_BYTES"]), self.functions["t"]("startmenu.umu_rpm_changed"),
