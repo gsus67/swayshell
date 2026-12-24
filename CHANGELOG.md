@@ -15,9 +15,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   el aviso de ejecución como root no se traducía nunca. Ahora todos esos textos se ofrecen en
   español e inglés según el idioma del sistema (`LC_ALL`, `LC_MESSAGES` o `LANG`, en ese orden de
   prioridad; `LANGUAGE` se ignora), con una única función `pick` en lugar de repetir la
-  comprobación en cada mensaje. Con Python 3.11 y sin `config.json`, los mensajes del instalador
-  siguen ahora el mismo idioma del sistema (el `lang` de `config.json` del usuario sigue
-  mandando), de modo que no cambian de idioma cuando Python pasa a estar disponible. Nuevas
+  comprobación en cada mensaje. Con Python 3.11, los mensajes del instalador y el primer idioma
+  que ofrece la ventana del instalador (y con él el primer idioma guardado) siguen ahora el mismo
+  idioma del sistema, con la misma prioridad `LC_ALL`, `LC_MESSAGES`, `LANG`, de modo que no
+  cambian de idioma cuando Python pasa a estar disponible. Esto aplica si `config.json` no existe
+  o no fija `es` ni `en`; el `lang` de `config.json` del usuario sigue mandando. Nuevas
   pruebas, con perfil aislado, comprueban el idioma de los mensajes del instalador sin Python en
   el `PATH`, ese mismo idioma con Python y sin `config.json`, y la negativa a ejecutarse como root
   (esta última ejecuta solo el bloque de `scripts/install.sh` que la contiene, sin tocar el

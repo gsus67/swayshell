@@ -767,6 +767,26 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Uso: install.sh", result.stdout)
 
+    def test_saved_language_beats_the_system_language_and_only_es_or_en_count(self):
+        # The language saved in config.json comes before LC_ALL > LC_MESSAGES > LANG; a value that is
+        # neither es nor en (or no value) leaves the decision to the first of those that is set.
+        self.config_dir.mkdir(parents=True)
+        config = self.config_dir / "config.json"
+        for name in ("LC_ALL", "LC_MESSAGES"):
+            self.env.pop(name, None)
+        cases = (('{"lang":"es"}', {"LC_ALL": "en", "LANG": "en_US.UTF-8"}, "Uso: install.sh"),
+                 ('{"lang":"en"}', {"LC_ALL": "es_ES.UTF-8", "LANG": "es_ES.UTF-8"}, "Usage: install.sh"),
+                 ('{"lang":"fr"}', {"LC_ALL": "en", "LANG": "es_ES.UTF-8"}, "Usage: install.sh"),
+                 ('{"lang":"fr"}', {"LC_ALL": "es", "LANG": "en_US.UTF-8"}, "Uso: install.sh"),
+                 ('{"theme":"x"}', {"LC_MESSAGES": "en", "LANG": "es_ES.UTF-8"}, "Usage: install.sh"))
+        for text, variables, usage in cases:
+            with self.subTest(config=text, variables=variables):
+                config.write_text(text, encoding="utf-8")
+                result = run_in_group([str(ROOT / "scripts/install.sh"), "--help"],
+                                      env={**self.env, **variables}, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(usage, result.stdout)
+
     def test_installer_and_autostart_use_configured_language(self):
         self.config_dir.mkdir(parents=True)
         config = self.config_dir / "config.json"
