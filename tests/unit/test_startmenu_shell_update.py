@@ -971,7 +971,7 @@ class ShellUpdateTests(unittest.TestCase):
     def bootstrap_controls(self):
         # `--dry-run` (scripts/bootstrap.sh) only runs config, symbolic-ref, ls-files and status.
         # None of them runs a hook (core.hooksPath has no control here). core.fsmonitor is the
-        # only setting that runs a command, consulted by `status` and `ls-files -v`.
+        # only one of the accepted settings that runs a command, consulted by `status` and `ls-files -v`.
         return {"core.fsmonitor": lambda destination: self.git(destination, "status", "--porcelain")}
 
     def recording_git(self):
