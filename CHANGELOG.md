@@ -14,8 +14,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   lee como texto (cada NUL cuenta como un carácter del token) y, para que un texto en UTF-16
   (`o\0m\0a…`) no esconda una palabra partida, falla si al quitar los NUL salen más apariciones de
   las palabras vigiladas (las dos comprobaciones) que con ellos. Los nombres de archivo salen
-  siempre por una única función de saneado (ASCII, `cat -vT`) en todos los mensajes. La búsqueda del nombre del otro
-  sistema alcanza a todos los archivos, imágenes incluidas; solo los tres fondos
+  siempre por una única función de saneado (ASCII, `cat -vT`) en todos los mensajes. La búsqueda
+  del nombre del otro sistema alcanza a todos los archivos, imágenes incluidas; solo los tres fondos
   `assets/wallpapers/swayshell-{aurora-acantilado,aurora-fiordo,cristal-fluido}.jpeg`, y solo con
   la firma JPEG (`ffd8ff`), cuyos metadatos pueden nombrar a la herramienta que los generó, quedan
   fuera de la lista de excepciones: cualquier otra imagen, esté donde esté, se revisa como texto. Un
@@ -28,8 +28,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   línea `... y N mas` con las restantes), cada una con su etiqueta `archivo:línea` íntegra (nombre
   saneado y acotado a 200 bytes) y solo un trozo acotado (40 caracteres a cada lado) de la
   coincidencia, tanto del nombre del otro sistema como de las apariciones no permitidas de la
-  lista de excepciones, con los caracteres no imprimibles escapados (`cat -vT`, que escapa también los bytes
-  ≥ 0x80: el UTF-8 imprimible sale en notación `M-`, el registro es solo ASCII a propósito).
+  lista de excepciones, con los caracteres no imprimibles escapados (`cat -vT`, que escapa también
+  los bytes ≥ 0x80: el UTF-8 imprimible sale en notación `M-`, el registro es solo ASCII a
+  propósito).
 
 - **Límites por tiempo en todas las sondas del menú Inicio y notas de documentación (#436, #433,
   #434).** Las cinco sondas de `tests/unit/test_startmenu.py` que limitaban la espera por vueltas

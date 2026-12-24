@@ -360,7 +360,7 @@ class ForbiddenWordsJobTest(unittest.TestCase):
             fake.chmod(0o755)
             env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"}
             result = run_check({"docs/NOTAS.md": "limpio\n"}, env=env)
-        self.assertNotEqual(0, result.returncode, result.stderr)
+        self.assertEqual(1, result.returncode, result.stderr)
         self.assertIn("no se pudo leer o revisar", result.stderr)
 
     def test_nul_in_a_file_without_watched_words_passes(self):

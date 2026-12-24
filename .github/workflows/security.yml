@@ -173,12 +173,12 @@ jobs:
           max_hits=5
           for file in "${files[@]}"; do
             # Como mucho max_hits apariciones por archivo, cada una como "archivo:linea:trozo".
-            # La etiqueta (nombre saneado y acotado por log_name) nunca se recorta: solo se acota
-            # el trozo de la coincidencia (40 caracteres a cada lado, lo no imprimible escapado
+            # log_name sanea el nombre y lo corta a 200 bytes; la etiqueta archivo:linea nunca se
+            # recorta al acotar: solo se acota el trozo de la coincidencia (40 caracteres a cada lado, lo no imprimible escapado
             # por fmt_log). Un binario sin saltos de linea o con miles de apariciones no vuelca
             # cientos de KB ni bytes de control en el registro del CI.
             label=$(log_name "$file")
-            found=$(scan_file "$file" grep -naioE '.{0,40}o[m]archy.{0,40}')
+            found=$(scan_file "$file" grep -naioE '.{0,40}o[m]archy.{0,40}') || exit 1
             shown=0
             extra=0
             while IFS= read -r hit; do
@@ -314,7 +314,7 @@ jobs:
             elif (( rc == 0 )); then
               unexpected+=("$label: palabra vigilada oculta por bytes NUL")
             fi
-            found=$(scan_file "$file" grep -naioE "$pat")
+            found=$(scan_file "$file" grep -naioE "$pat") || exit 1
             if [[ -z "$found" ]]; then
               continue
             fi
@@ -326,7 +326,7 @@ jobs:
               elif [[ -n "${allowed_line[$file]:-}" ]]; then
                 # Con los NUL ya cambiados por \001: bash descarta los NUL de $(...) y la linea
                 # dejaria de ser la original.
-                text=$(scan_file "$file" sed -n "${line}p")
+                text=$(scan_file "$file" sed -n "${line}p") || exit 1
                 if [[ ! "$text" =~ ${allowed_line[$file]} ]]; then
                   report_unexpected "$line" "$token"
                 fi

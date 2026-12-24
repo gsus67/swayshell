@@ -60,9 +60,9 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   registro muestra como máximo 5 apariciones por archivo y comprobación, más
   una línea `... y N mas` con las restantes (el paso falla igual, aunque no se
   muestren todas). Cada aparición lleva su etiqueta `archivo:línea`, con el
-  nombre saneado en ambas comprobaciones por una única función y acotado a 200
-  bytes, que nunca se recorta, y solo un trozo acotado de la coincidencia (40
-  caracteres a cada lado), con lo no imprimible escapado (`cat -vT`: los bytes de
+  nombre saneado en ambas comprobaciones por una única función y cortado a 200
+  bytes (lo que nunca se recorta es la etiqueta `archivo:línea` al acotar el
+  trozo), y solo un trozo acotado de la coincidencia (40 caracteres a cada lado), con lo no imprimible escapado (`cat -vT`: los bytes de
   control salen como `^X` y también los bytes ≥ 0x80, así que el UTF-8
   imprimible sale en notación `M-`, por ejemplo `ñá` como `M-CM-1M-CM-!`; el
   registro es solo ASCII a propósito). La búsqueda
