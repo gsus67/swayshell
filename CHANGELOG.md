@@ -28,6 +28,36 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Crystal sigue a la altura de la barra y no crece. Un `resolved.json` anterior sin
   `textScale` se regenera y uno con un valor no válido usa 100 con un aviso, sin
   descartar el resto. No añade sondeos al arrancar.
+- **La sesión se bloquea antes de suspender, hibernar o cerrar la tapa (#406).** El listener
+  gestionado de `swayidle` solo atendía `lock` (la orden de bloqueo de logind) y la inactividad:
+  al suspender, hibernar o cerrar la tapa el equipo dormía con la sesión abierta y al despertar
+  quedaba al descubierto. Ahora lleva `before-sleep` con el mismo comando de bloqueo; con `-w`,
+  `swayidle` mantiene el inhibidor de retraso de logind hasta que `swayshellctl lock` retorna,
+  que solo ocurre con la sesión ya bloqueada. Límite: logind no espera más de
+  `InhibitDelayMaxSec` (5 s por defecto; no se toca la configuración del sistema), y el bloqueo
+  puede tardar más (hasta 12 s por IPC, 3 s de confirmación y luego swaylock); pasado ese plazo
+  logind duerme sin esperar. Las líneas anteriores, sin `before-sleep`, se reconocen como propias
+  y se reescriben al instalar o actualizar, al aplicar un fondo y al refrescar el listener
+  (`swayshellctl set screen-off`); en los tres casos se detiene el `swayidle` en marcha y se
+  lanza el nuevo en la sesión. Un listener de `swayidle` del usuario se respeta y debe añadir
+  `before-sleep` por su cuenta (documentado en `docs/DISENO.md` y `docs/STARTMENU.md`).
+  Suspender e Hibernar del menú de energía ya no dependen de ese listener (`swayidle` es
+  opcional): bloquean primero, esperan a que la sesión conste bloqueada y, si no se confirma en
+  15 s, no duermen el equipo y lo avisan. No añade sondeos.
+- **Las notificaciones del lanzador .exe y de la limpieza del menú ya no muestran entidades HTML
+  (#403).** El servidor de notificaciones muestra texto plano (`bodyMarkupSupported: false`), pero
+  `notify_failure` de `run-exe.sh` y `report` de `cleanup.py` escapaban el cuerpo como HTML: un
+  nombre como `Tom & Jerry` salía como `Tom &amp; Jerry`. Ahora el cuerpo se envía sin entidades
+  HTML. `notify-send` interpreta las secuencias con barra invertida (`\n`, `\\`), así que las
+  barras se duplican para que el usuario las vea una sola vez: `run-exe.sh` ya lo hacía y lo sigue
+  haciendo; `cleanup.py` no lo hacía (un nombre con `\n` salía como salto de línea en el aviso) y
+  ahora las duplica solo al llamar al notificador, no en la salida estándar. Además `run-exe.sh`
+  sustituye por `�` antes de avisar todo lo no imprimible y los caracteres de formato del nombre
+  (U+202E, U+2028, los de control y los C1: la misma regla que `display_name` en la limpieza,
+  sin recortar el texto), y la captura de pantalla de `scripts/sway-keys.sh` duplica las barras
+  de la ruta que muestra. Las pruebas que fijaban el comportamiento erróneo
+  (`test_startmenu_maintenance.py`, `test_startmenu_cleanup.py`) ahora exigen texto sin entidades
+  y con las barras invertidas duplicadas.
 - **Las pruebas ya no dependen del idioma heredado del entorno (#402).** Con la regla de idioma
   del sistema (#397), `test_swayshellctl_lock_invokes_ipc_and_reports_error_when_unavailable`
   fallaba si quien las lanzaba tenía `LANG=en_US.UTF-8` (esperaba «No se pudo bloquear» y salía

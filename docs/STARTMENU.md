@@ -604,7 +604,15 @@ ejecutar `swayshellctl lock` desde una TTY con `WAYLAND_DISPLAY` y `SWAYSOCK`).
 Si falta tanto el shell como la alternativa, selecciona la fila atenuada para
 ver el motivo. Fondos y el instalador gestionan el listener de `swayidle` que
 arranca con Sway e invoca `swayshellctl lock` ante las solicitudes de bloqueo de
-logind. Las demás acciones muestran Confirmar y Cancelar dentro del menú.
+logind y antes de suspender, hibernar o cerrar la tapa (`before-sleep`): logind
+espera a que la sesión esté bloqueada antes de dormir el equipo, con el límite de
+`InhibitDelayMaxSec` (5 s por defecto): si el bloqueo tarda más, logind duerme sin
+esperar. Si usas tu propio listener de `swayidle`, añádele `before-sleep` con tu
+comando de bloqueo. Suspender e Hibernar de este menú no dependen del listener
+(es opcional, y puede faltar `swayidle`): bloquean la sesión primero y solo duermen
+el equipo cuando consta bloqueada; si en 15 s no se confirma, no lo duermen y lo
+avisan.
+Las demás acciones muestran Confirmar y Cancelar dentro del menú.
 Cancelar recibe el foco inicial. Con Tab o las flechas puedes seleccionar
 Confirmar y pulsar Intro. También puedes hacer clic en Confirmar. La
 confirmación se acepta desde los 400 ms hasta antes de los 5 s. Esc cancela y
@@ -1335,7 +1343,14 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   ofrece quitarla mientras sigue registrada).
 - El doble clic en un `.exe` o `.msi` es la autorización para ejecutarlo: pasa
   directamente la ruta al lanzador, sin selector, pregunta ni terminal. Los
-  errores se notifican. Se exige un archivo real con ruta absoluta y extensión
+  errores se notifican como texto plano (el servidor de notificaciones del
+  proyecto no interpreta marcado: un nombre como `Tom & Jerry` se muestra tal
+  cual, sin entidades HTML; lo mismo vale para el resultado de la limpieza del
+  menú; ambos sustituyen por `�` los caracteres no imprimibles y de formato de los
+  nombres, como la inversión de sentido U+202E). Las
+  barras invertidas se duplican a propósito, porque `notify-send` interpreta
+  las secuencias con barra invertida (`\n`, `\\`): así el usuario las ve una
+  sola vez. Se exige un archivo real con ruta absoluta y extensión
   admitida; se rechazan enlaces simbólicos en el archivo o sus directorios. El
   lanzamiento usa una unidad de usuario mediante `systemd-run`, fuera del
   servicio de la barra, sin alterar su protección `NoNewPrivileges`.

@@ -876,6 +876,7 @@
   "power.confirm": "Confirmar: {action}",
   "power.hibernate": "Hibernar",
   "power.lock": "Bloquear",
+  "power.lock_before_sleep_failed": "No se pudo bloquear la sesión, así que el equipo no se suspendió ni se hibernó.",
   "power.logout": "Cerrar sesión",
   "power.open": "Energía · clic para abrir",
   "power.poweroff": "Apagar",
