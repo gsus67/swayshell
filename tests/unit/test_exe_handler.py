@@ -11,7 +11,6 @@ from contextlib import ExitStack, contextmanager, redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
-
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
@@ -781,7 +780,7 @@ class ExeHandlerTests(unittest.TestCase):
         for name in ("link", "not a folder", "unreadable"):
             with self.subTest(configuration=name):
                 if name == "unreadable" and os.getuid() == 0:
-                    self.skipTest("root puede leer pese a los permisos de la carpeta")
+                    self.skipTest("root can read despite the folder permissions")
                 for child in list(self.root.iterdir()):
                     child.chmod(0o700)
                     if child.is_dir() and not child.is_symlink():
@@ -818,18 +817,24 @@ class ExeHandlerTests(unittest.TestCase):
             signal.signal(signal.SIGALRM, previous)
 
     def test_uninstall_keeps_both_old_copies_when_one_is_not_a_regular_file_or_cannot_be_read(self):
-        # The old pair lives in ~/.local/share, apart from XDG_DATA_HOME: either file in a bad state keeps both.
+        # The old pair lives in ~/.local/share, apart from XDG_DATA_HOME: either file in a
+        # bad state keeps both.
         for target, name in ((0, "script"), (1, "launcher")):
-            for kind in ("folder", "FIFO", "unreadable"):
+            for kind in ("link", "folder", "FIFO", "unreadable"):
                 with self.subTest(replaced=name, kind=kind):
                     if kind == "unreadable" and os.getuid() == 0:
-                        self.skipTest("root puede leer pese a los permisos del archivo")
+                        self.skipTest("root can read despite the file permissions")
                     for child in list(self.root.iterdir()):
                         shutil.rmtree(child)
                     self.registered_profile()
                     old = self.legacy_pair()
                     if kind == "unreadable":
                         old[target].chmod(0)
+                    elif kind == "link":
+                        # A link to the real file, which is otherwise valid.
+                        real = old[target].with_name("real-copy")
+                        old[target].rename(real)
+                        old[target].symlink_to(real.name)
                     else:
                         old[target].unlink()
                         if kind == "folder":

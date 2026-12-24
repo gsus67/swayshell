@@ -9,32 +9,34 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Desinstalar retira la asociación de los `.exe` y su generador de miniaturas (#374).**
-  `scripts/install.sh --uninstall` nunca llamaba al controlador de programas de Windows,
-  que solo sabía instalarse: el lanzador `swayshell-run-exe.desktop`, el generador
-  `swayshell-exe.thumbnailer` y la entrada de la lista de aplicaciones predeterminadas
-  quedaban para siempre. `exe_handler.py` admite ahora `uninstall` y el instalador lo
-  ejecuta como último paso. Quita el lanzador y el generador que son de swayshell,
-  solo nuestra entrada de los tipos `.exe` y `.msi` en la lista de aplicaciones
+- **Desinstalar retira la asociación de los `.exe` y su generador de miniaturas
+  (#374).** `scripts/install.sh --uninstall` nunca llamaba al controlador de
+  programas de Windows, que solo sabía instalarse: el lanzador
+  `swayshell-run-exe.desktop`, el generador `swayshell-exe.thumbnailer` y la
+  entrada de la lista de aplicaciones predeterminadas quedaban para siempre.
+  `exe_handler.py` admite ahora `uninstall` y el instalador lo ejecuta como
+  último paso. Quita el lanzador y el generador que son de swayshell, solo
+  nuestra entrada de los tipos `.exe` y `.msi` en la lista de aplicaciones
   predeterminadas (el primer `<escritorio>-mimeapps.list` que exista según
-  `XDG_CURRENT_DESKTOP` y, si no, `mimeapps.list`) y las copias antiguas del script y
-  del lanzador que lleven la marca de swayshell. Conserva, avisando por el error
-  estándar con la ruta, un lanzador que no es nuestro (o un enlace o una carpeta en su
-  lugar) y un generador de otra copia o ruta, modificado, o que es un enlace o una
-  carpeta; con el lanzador conservado quedan también la lista y las copias antiguas. No
-  toca la marca de «desactivado». Si la carpeta de datos o la ruta de esta copia no es
-  válida, avisa de que no pudo comprobar el generador y no lo quita; si la carpeta de
-  configuración es un enlace, no es una carpeta o no se puede abrir, no toca el
-  lanzador, la lista ni las
-  copias antiguas, pero intenta quitar el generador. Si falla `update-desktop-database`
-  tras borrar el lanzador, quita igualmente las copias antiguas. Cuando no puede
-  completar el paso avisa de que no pudo retirarlo del todo, y la desinstalación
-  continúa sin terminar con error por ello. `--dry-run` solo anuncia el paso si hay
-  algo que quitar (`exe_handler.py uninstall --check`); si no puede comprobarlo, porque
-  la desinstalación real también fallaría, avisa de ello en lugar de prometer una
+  `XDG_CURRENT_DESKTOP` y, si no, `mimeapps.list`) y las copias antiguas del
+  script y del lanzador que lleven la marca de swayshell. Conserva, avisando por
+  el error estándar con la ruta, un lanzador que no es nuestro (o un enlace o
+  una carpeta en su lugar) y un generador de otra copia o ruta, modificado, o
+  que es un enlace o una carpeta; con el lanzador conservado quedan también la
+  lista y las copias antiguas. No toca la marca de «desactivado». Si la carpeta
+  de datos o la ruta de esta copia no es válida, avisa de que no pudo comprobar
+  el generador y no lo quita; si la carpeta de configuración es un enlace, no es
+  una carpeta o no se puede abrir, no toca el lanzador, la lista ni las copias
+  antiguas, pero intenta quitar el generador. Si falla
+  `update-desktop-database` tras borrar el lanzador, quita igualmente las copias
+  antiguas. Cuando no puede completar el paso avisa de que no pudo retirarlo del
+  todo, y la desinstalación continúa sin terminar con error por ello.
+  `--dry-run` solo anuncia el paso si hay algo que quitar
+  (`exe_handler.py uninstall --check`); si no puede comprobarlo, porque la
+  desinstalación real también fallaría, avisa de ello en lugar de prometer una
   retirada. Un fallo al editar `foot.ini` no impide retirar el controlador (la
-  desinstalación termina con error después). Nuevas pruebas con perfil aislado cubren
-  el controlador y el instalador, y `docs/INSTALACION.md` lo describe.
+  desinstalación termina con error después). Nuevas pruebas con perfil aislado
+  cubren el controlador y el instalador, y `docs/INSTALACION.md` lo describe.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del

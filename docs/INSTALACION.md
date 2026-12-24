@@ -517,14 +517,15 @@ retira y la desinstalación termina después con error.
 En la carpeta de datos (`XDG_DATA_HOME` si es una ruta absoluta; si no,
 `~/.local/share`) quita el lanzador `applications/swayshell-run-exe.desktop` y
 el generador de miniaturas `thumbnailers/swayshell-exe.thumbnailer`. De la lista
-de aplicaciones predeterminadas quita solo la entrada `swayshell-run-exe.desktop`
-de los tipos `.exe` y `.msi`: las demás aplicaciones de cada tipo conservan su
-lugar y su orden. Esa lista está en la carpeta de configuración
-(`XDG_CONFIG_HOME` si es una ruta absoluta; si no, `~/.config`). Es el primer
-`<escritorio>-mimeapps.list` que exista. Los nombres salen de
+de aplicaciones predeterminadas quita solo la entrada
+`swayshell-run-exe.desktop` de los tipos `.exe` y `.msi`: las demás aplicaciones
+de cada tipo conservan su lugar y su orden. Esa lista está en la carpeta de
+configuración (`XDG_CONFIG_HOME` si es una ruta absoluta; si no, `~/.config`).
+Es el primer `<escritorio>-mimeapps.list` que exista. Los nombres salen de
 `XDG_CURRENT_DESKTOP` (`sway` si no está definida), en minúsculas y en su orden;
-se ignoran los que no son válidos (solo letras sin tilde (a-z, A-Z), cifras, `_`
-y `-`, y sin empezar por `_` ni `-`). Si no hay ninguno, o la variable está vacía, es `mimeapps.list`.
+se ignoran los que no son válidos (solo letras ASCII (a-z, A-Z), cifras, `_` y
+`-`, y sin empezar por `_` ni `-`). Si no hay ninguno, o la variable está vacía,
+es `mimeapps.list`.
 
 El lanzador es de swayshell si el archivo empieza por `[Desktop Entry]` seguido
 de la línea `X-Swayshell-RunExe=true`. Si no la lleva (lo sustituiste o lo
@@ -548,22 +549,21 @@ enlace, una carpeta u otro archivo que no es normal, o no se pueden leer. Se
 quitan cuando no había lanzador actual, tras retirarlo sin errores y si solo
 falla `update-desktop-database` después de borrarlo. Se conservan si el
 lanzador actual no es de swayshell, si la carpeta de configuración es un enlace,
-no es una carpeta o no se puede abrir, o si un error impide editar la lista de aplicaciones
-predeterminadas o borrar el lanzador. Un fallo al borrar una copia antigua no se
-avisa: queda donde estaba. Si no se puede borrar el lanzador antiguo, tampoco se
-borra su script.
+no es una carpeta o no se puede abrir, o si un error impide editar la lista de
+aplicaciones predeterminadas o borrar el lanzador. Un fallo al borrar una copia
+antigua no se avisa: queda donde estaba. Si no se puede borrar el lanzador
+antiguo, tampoco se borra su script.
 
 Si la carpeta de datos o la ruta de esta copia de swayshell no es válida (debe
 ser absoluta, sin `..` y con caracteres imprimibles), no se puede ni mirar el
 generador: lo avisa como tal, sin decir que lo conserva, y no lo quita. Si la
 carpeta de configuración es un enlace, no es una carpeta o no se puede abrir, no
-se toca el
-lanzador, la lista ni las copias antiguas, pero se intenta quitar igualmente el
-generador. Si falla `update-desktop-database` tras borrar el lanzador, la base
-de datos de aplicaciones queda sin actualizar. En estos tres casos, y ante
-cualquier otro fallo de este paso, avisa por el error estándar de que no pudo
-retirarlo del todo y la desinstalación continúa: este paso no la hace terminar
-con error.
+se toca el lanzador, la lista ni las copias antiguas, pero se intenta quitar
+igualmente el generador. Si falla `update-desktop-database` tras borrar el
+lanzador, la base de datos de aplicaciones queda sin actualizar. En estos tres
+casos, y ante cualquier otro fallo de este paso, avisa por el error estándar de
+que no pudo retirarlo del todo y la desinstalación continúa: este paso no la
+hace terminar con error.
 
 Si habías desactivado el controlador desde el menú, la marca
 `swayshell/exe-handler-opt-out`, en la carpeta de configuración, se mantiene

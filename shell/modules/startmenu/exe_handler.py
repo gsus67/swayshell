@@ -274,8 +274,8 @@ def unregister(env):
     was no launcher, after a clean unregistering, and when update-desktop-database fails
     after the launcher was deleted. They stay when the launcher is not ours, when the
     configuration folder is a link, is not a folder or cannot be opened, when editing the
-    lists fails and when deleting the launcher fails. The entries go first: if the launcher cannot be deleted,
-    only the entries are gone.
+    lists fails and when deleting the launcher fails. The entries go first: if the launcher
+    cannot be deleted, only the entries are gone.
     """
     directory = Path(env["XDG_CONFIG_HOME"])
     try:
@@ -307,11 +307,15 @@ def unregister(env):
     finally:
         if fd is not None:
             os.close(fd)
-    remove_legacy_files(env)  # Not reached when the launcher is not ours or an error above was raised.
+    # Not reached when the launcher is not ours or an error above was raised.
+    remove_legacy_files(env)
 
 
 def uninstall():
-    """Undo install(); a launcher or thumbnailer that is not ours stays, with a notice. Both steps run even if one fails."""
+    """Undo install(); a launcher or thumbnailer that is not ours stays, with a notice.
+
+    Both steps run even if one fails.
+    """
     from exe_thumbnail import REGISTRATION, Conflict, registration_directory, setup
 
     failed = False
@@ -343,7 +347,8 @@ def removable(env):
     # make uninstall() fail is raised too, so that the caller never reports "nothing to do".
     directory = Path(env["XDG_CONFIG_HOME"])
     try:
-        # Opened like unregister() does: a link, a path that is not a folder or a folder that cannot be opened fails there too.
+        # Opened like unregister() does: a link, a path that is not a folder or a folder
+        # that cannot be opened fails there too.
         fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except FileNotFoundError:
         fd = None  # No configuration at all: there are no lists to edit.
