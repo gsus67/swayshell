@@ -280,7 +280,8 @@ update_stable() {
 # The main channel: fast-forward to main of the origin.
 update_main() {
     local status
-    source_git fetch --no-tags --no-recurse-submodules "$origin" refs/heads/main
+    source_git fetch --no-tags --no-recurse-submodules "$origin" refs/heads/main ||
+        fail 'No se pudo traer main del origen.' 'Could not fetch main from the origin.'
     # 0: fast-forward; 1: not an ancestor (diverged); anything else (128 is Git's status for any fatal
     # error, such as a damaged object) is a Git failure, not a divergence.
     status=0

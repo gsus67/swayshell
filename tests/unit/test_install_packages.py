@@ -1119,6 +1119,26 @@ class InstallerPackagesTests(unittest.TestCase):
                     self.assertEqual(self.head(), local)
                     self.assertFalse(self.log.exists())
 
+    def test_main_stops_with_a_message_when_main_cannot_be_fetched(self):
+        self.real_upstream(("one", ("v0.0.1",)), ("dev", ()))
+        self.set_channel('{"updateChannel": "main"}')
+        self.real_checkout("v0.0.1")
+        before = self.head()
+        self.guard_git('for argument in "$@"; do case $argument in\n'
+                       '  fetch) echo "fatal: injected" >&2; exit 128 ;;\n'
+                       'esac; done\n')
+        for language, message in (("es", "No se pudo traer main del origen."),
+                                  ("en", "Could not fetch main from the origin.")):
+            with self.subTest(language=language):
+                self.env["LANG"] = language
+                result = self.bootstrap("--yes")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertNotIn("Git falló", result.stderr)
+                self.assertNotIn("Git failed", result.stderr)
+                self.assertEqual(self.head(), before)
+                self.assertFalse(self.log.exists())
+
     def test_dry_run_rejects_an_invalid_channel_like_a_real_run(self):
         commits = self.real_upstream(("one", ("v0.0.1",)), ("dev", ()))
         self.real_checkout("v0.0.1")

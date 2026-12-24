@@ -19,27 +19,28 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   descartan), deja intacta una copia que ya va por delante y se detiene si la
   historia local se ha desviado o no hay releases; en `main` sigue avanzando por avance
   rápido a `main` (con la misma distinción de fallos de Git que en `stable`), y un canal
-  inválido se rechaza antes de tocar la copia. Una copia superficial
-  (`--depth 1`) que no avanza por avance rápido ya no se da por «por delante» sin más: el
-  bootstrap trae la historia de `main` y del release (solo en ese caso) y comprueba que el
-  release está en la historia de la copia; si `main` se reescribió y el release se publicó
-  sobre la nueva historia, se detiene como desviada. `--dry-run` lee y valida el canal y
-  nombra canal y destino (y qué pasa con una copia por delante o desviada), sin consultar la
-  red. El release se trae a una referencia privada (`refs/swayshell/release`), forzada: un
-  release reescrito se sustituye y un tag local del mismo nombre no se sobrescribe. Un fallo
-  de Git al comprobar el avance rápido, o al comparar una copia completa con el release, se
-  indica como fallo, no como desviación; en `main` igual: solo el estado 1 de
+  inválido se rechaza antes de tocar la copia. Una copia superficial (`--depth 1`) que no
+  avanza por avance rápido ya no se da por «por delante» sin más: el bootstrap trae la
+  historia de `main` y del release (solo en ese caso) y comprueba que el release está en la
+  historia de la copia; si `main` se reescribió y el release se publicó sobre la nueva
+  historia, se detiene como desviada. `--dry-run` lee y valida el canal y nombra canal y
+  destino (y qué pasa con una copia por delante o desviada), sin consultar la red. El
+  release se trae a una referencia privada (`refs/swayshell/release`), forzada: un release
+  reescrito se sustituye y un tag local del mismo nombre no se sobrescribe. Un fallo de Git
+  al comprobar el avance rápido, o al comparar una copia completa con el release, se indica
+  como fallo, no como desviación; en `main` igual: solo el estado 1 de
   `git merge-base --is-ancestor` es una desviación, y cualquier otro (como el 128 de un
-  error fatal) se indica como fallo de Git al comparar la copia con `main`. A diferencia de `swayshellctl update`, que descarta
-  los tags que no apuntan a un commit y toma el más alto del resto, el bootstrap toma el
-  más alto y, si no es un commit, se detiene: es lo más seguro, porque nunca se conforma con
-  un release anterior al publicado. Nuevas pruebas, con perfil aislado y Git real contra un
-  origen local, cubren ambos canales, el orden numérico, la copia por delante (superficial o
-  completa), la desviación (también la superficial), la ausencia de releases,
-  `XDG_CONFIG_HOME`, el canal inválido, el release reescrito, el tag que no es un commit,
-  el fallo de la consulta de releases, los fallos de Git al comparar (en ambos canales,
-  distinguidos de la desviación), el tag local intacto
-  y `--dry-run` (con y sin canal válido, sin tocar la red).
+  error fatal) se indica como fallo de Git al comparar la copia con `main`. Si no se puede
+  traer `main` del origen, se detiene con un mensaje y no se toca la copia. A diferencia de
+  `swayshellctl update`, que descarta los tags que no apuntan a un commit y toma el más alto
+  del resto, el bootstrap toma el más alto y, si no es un commit, se detiene: es lo más
+  seguro, porque nunca se conforma con un release anterior al publicado. Nuevas pruebas, con
+  perfil aislado y Git real contra un origen local, cubren ambos canales, el orden numérico,
+  la copia por delante (superficial o completa), la desviación (también la superficial), la
+  ausencia de releases, `XDG_CONFIG_HOME`, el canal inválido, el release reescrito, el tag
+  que no es un commit, el fallo de la consulta de releases, el fallo al traer `main`, los
+  fallos de Git al comparar (en ambos canales, distinguidos de la desviación), el tag local
+  intacto y `--dry-run` (con y sin canal válido, sin tocar la red).
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del
