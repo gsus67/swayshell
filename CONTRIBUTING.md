@@ -111,11 +111,12 @@ archivos, entre ellas `DBUS_SESSION_BUS_ADDRESS`, `SWAYSOCK`, `WINEPREFIX`,
 Solo `MISE_DATA_DIR` y `MISE_CONFIG_DIR` siguen apuntando a tus carpetas, para
 que los ejecutables gestionados con mise encuentren sus herramientas.
 
-Tampoco heredan tu idioma (#397): sin `lang` en `config.json` los programas usan el del
-sistema (la primera de `LC_ALL`, `LC_MESSAGES` y `LANG` con valor), así que un `en_US` heredado
-cambiaría al inglés los mensajes en español que esperan las pruebas. La ejecución quita `LC_ALL`,
-`LC_MESSAGES` y `LANGUAGE` y fija `LANG=C.UTF-8` (español). Una prueba que compruebe otro idioma
-lo fija ella misma, y un proceso hijo de la ejecución conserva el que ella le dio.
+Tampoco heredan tu idioma (#397): sin `lang` en `config.json` los programas
+usan el del sistema (la primera de `LC_ALL`, `LC_MESSAGES` y `LANG` con valor),
+así que un `en_US` heredado cambiaría al inglés los mensajes en español que
+esperan las pruebas. La ejecución quita `LC_ALL`, `LC_MESSAGES` y `LANGUAGE` y
+fija `LANG=C.UTF-8` (español). Una prueba que compruebe otro idioma lo fija
+ella misma, y un proceso hijo de la ejecución conserva el que ella le dio.
 
 Las pruebas no usan tu sesión gráfica, aunque la tengas abierta: se eliminan
 `DISPLAY` y `WAYLAND_DISPLAY` y Qt dibuja fuera de pantalla
