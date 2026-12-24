@@ -1209,7 +1209,7 @@ if $uninstall; then
         preview_unit "$unit" "$unit_path"
         if ! $blocks_kept; then
             message install.dry_uninstall_links "app=$app" "cli=$cli"
-            if owns_foot_theme || owns_foot_stub || foot_include_present; then
+            if owns_foot_theme || owns_foot_stub || foot_include_present || foot_link_keeps_include; then
                 message install.dry_uninstall_foot "path=$config_home/foot"
             fi
         fi
@@ -1251,9 +1251,12 @@ if $uninstall; then
         if owns_link "$keys" "$root/scripts/sway-keys.sh"; then rm -- "$keys"; fi
         if owns_link "$app" "$root"; then rm -- "$app"; fi
         foot_removed=false
+        # The foot.ini is dealt with before the generated theme goes: when it cannot be
+        # edited the uninstall fails here and the theme stays, so the include= line that
+        # remains in the foot.ini never points to a theme that is gone.
+        theme_ours=false
         if owns_foot_theme; then
-            rm -- "$foot_theme"
-            foot_removed=true
+            theme_ours=true
         elif exists "$foot_theme"; then
             message install.foot_theme_kept "path=$foot_theme" >&2
         fi
@@ -1269,9 +1272,14 @@ if $uninstall; then
             elif (( foot_status > 1 )); then
                 fail install.foot_edit_failed "path=$config_home/foot"
             fi
-            if foot_link_keeps_include; then
-                message install.foot_link_include "path=$foot_stub" >&2
-            fi
+        fi
+        if $theme_ours; then
+            rm -- "$foot_theme"
+            foot_removed=true
+        fi
+        # A foot.ini that is a link is never edited: once the theme is gone its include= line dangles.
+        if foot_link_keeps_include; then
+            message install.foot_link_include "path=$foot_stub" >&2
         fi
         if $foot_removed; then
             message install.foot_removed "path=$config_home/foot"

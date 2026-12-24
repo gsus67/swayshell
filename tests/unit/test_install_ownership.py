@@ -209,17 +209,52 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
                 self.assertNotIn("install.foot_kept", result.stdout)
                 self.assertEqual([path.name for path in stub.parent.glob(".foot.ini.*")], [])
 
+    def generated_theme(self):
+        palette = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))["sway_palette"](self.config)
+        return theme_ini(palette).encode()
+
+    def test_uninstall_removes_generated_theme_and_warns_about_linked_foot_stub_in_one_run(self):
+        script = self.uninstall_script()
+        stub = self.fragment.parent / "foot.ini"
+        target = self.directory / "dotfiles-foot.ini"
+        content = b"[main]\nfont=Custom\n" + f"include={self.fragment}\n".encode()
+        target.write_bytes(content)
+        stub.symlink_to(target)
+        self.fragment.write_bytes(self.generated_theme())
+        result = self.run_shell(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # The generated theme goes and the warning (checked once it has gone) follows in the same run.
+        self.assertFalse(self.fragment.exists())
+        self.assertIn("install.foot_removed", result.stdout)
+        self.assertIn("install.foot_link_include", result.stderr)
+        self.assertNotIn("install.foot_link_include", result.stdout)
+        self.assertNotIn("install.foot_edit_failed", result.stderr)
+        self.assertTrue(stub.is_symlink())
+        self.assertEqual(target.read_bytes(), content)
+
     def test_uninstall_reports_foot_stub_that_cannot_be_edited(self):
         # mktemp fails whatever the permissions (root included): the temporary copy is never created.
         script = "mktemp() { return 1; }\n" + self.uninstall_script()
         stub = self.fragment.parent / "foot.ini"
         content = b"[main]\nfont=Custom\n" + f"include={self.fragment}\n".encode()
         stub.write_bytes(content)
-        result = self.run_shell(script)
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(stub.read_bytes(), content)
-        self.assertIn("install.foot_edit_failed", result.stderr)
-        self.assertEqual([path.name for path in stub.parent.glob(".foot.ini.*")], [])
+        # Both with the theme gone and with the generated theme present: it is not deleted when
+        # the foot.ini could not be edited, so the include= line left in it never dangles.
+        theme = self.generated_theme()
+        for present in (False, True):
+            with self.subTest(theme=present):
+                self.fragment.unlink(missing_ok=True)
+                if present:
+                    self.fragment.write_bytes(theme)
+                result = self.run_shell(script)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(stub.read_bytes(), content)
+                self.assertEqual(self.fragment.exists(), present)
+                if present:
+                    self.assertEqual(self.fragment.read_bytes(), theme)
+                self.assertIn("install.foot_edit_failed", result.stderr)
+                self.assertNotIn("install.foot_removed", result.stdout)
+                self.assertEqual([path.name for path in stub.parent.glob(".foot.ini.*")], [])
 
     def test_uninstall_preserves_customized_theme_even_with_generated_marker(self):
         palette = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))["sway_palette"](self.config)

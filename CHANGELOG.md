@@ -9,7 +9,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Desinstalar desde una copia ya no retira las unidades ni los bloques de otra (#378).**
+- **Desinstalar desde una copia ya no retira las unidades ni los bloques de otra, y avisa de un `foot.ini` enlazado cuyo `include=` quedaría sin tema (#378).**
   `scripts/install.sh --uninstall` retiraba `swayshell.service` y `swayshell-polkit.service`
   si coincidían con las publicadas, aunque el enlace `~/.config/swayshell/app` apuntara a
   otra copia del repositorio, y quitaba además los bloques de autoarranque de Sway y de
@@ -28,7 +28,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   nunca se borra ni se edita; si el tema ya no existe y el enlace, legible, conserva su
   línea `include=`, se avisa por la salida de error (`install.foot_link_include`) para que
   la quites a mano, y no hay aviso si el enlace está roto o no se puede leer, no contiene
-  esa línea o el tema se conserva; las pruebas cubren esos casos.
+  esa línea o el tema se conserva; el `--dry-run` también lo anuncia. Además, `foot.ini` se
+  trata antes de borrar el tema generado: si no se puede editar, la desinstalación falla y el
+  tema se conserva, de modo que su `include=` nunca queda apuntando a un tema ya borrado. Las
+  pruebas cubren esos casos.
 
 - **Discos: no se sobrescriben los cambios de `/etc/fstab` hechos mientras se espera la
   confirmación (#379).** `/etc/fstab` se leía antes de confirmar y no se volvía a comparar

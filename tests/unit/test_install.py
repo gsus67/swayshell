@@ -1657,6 +1657,23 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(stub.read_bytes(), original)
         self.assertEqual(fragment.read_bytes(), fragment_bytes)
 
+    def test_uninstall_dry_run_announces_a_linked_foot_ini_that_keeps_the_include(self):
+        stub, fragment = self.make_foot()
+        fragment.unlink()
+        target = self.home / "elsewhere.ini"
+        stub.symlink_to(target)
+        # With the theme gone, only a readable link that still holds the include= line is announced.
+        for content, announced in ((b"[main]\nfont=Hack\n" + f"include={fragment}\n".encode(), True),
+                                   (b"[main]\nfont=Hack\n", False)):
+            with self.subTest(announced=announced):
+                target.write_bytes(content)
+                result = self.install("--uninstall", "--dry-run")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.said("install.dry_uninstall_foot", result.stdout, path=stub.parent), announced,
+                                 result.stdout)
+                self.assertTrue(stub.is_symlink())
+                self.assertEqual(target.read_bytes(), content)
+
     def test_uninstall_dry_run_preserves_foreign_foot_theme(self):
         stub, fragment = self.make_foot()
         foreign = b"[colors]\nbackground=123456\n"
