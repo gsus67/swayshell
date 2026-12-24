@@ -815,6 +815,27 @@ class ClassifyTests(unittest.TestCase):
         with patch.object(se, "_ACCOUNTS", FakeAccounts()):
             self.assertEqual(self.classify(line)[0]["kind"], "safe")
 
+    def test_the_homes_are_worked_out_once_for_all_the_suggestions_that_share_a_snapshot(self):
+        accounts = FakeAccounts(listed=["/srv/grupo/bea"])
+        snapshot = se.AccountsSnapshot(accounts)
+        lines = [f"semanage fcontext -a -t httpd_sys_content_t '/srv/web{number}(/.*)?'" for number in range(3)]
+        alert = alert_with(*lines)
+        for _ in range(2):
+            results = sa.classify_alert_suggestions(alert, {"known_names": KNOWN, "accounts": snapshot})
+            self.assertEqual([result["kind"] for result in results], ["safe"] * 3)
+        self.assertEqual(accounts.asked.count("homes"), 1)
+        for number in range(3):
+            self.assertEqual(accounts.asked.count(("below", f"/srv/web{number}")), 1)
+        # Anything that is not a snapshot is ignored: the accounts of the machine are asked instead.
+        other = FakeAccounts()
+        with patch.object(se, "_ACCOUNTS", other):
+            sa.classify_alert_suggestions(alert, {"known_names": KNOWN, "accounts": other})
+        self.assertEqual(other.asked.count("homes"), 3)
+        # A tree that cannot be walked leaves the suggestion read-only.
+        broken = se.AccountsSnapshot(FakeAccounts(below={"/srv/web0": se.HomeScanRefused()}))
+        results = sa.classify_alert_suggestions(alert, {"known_names": KNOWN, "accounts": broken})
+        self.assertEqual([result["kind"] for result in results], ["advanced", "safe", "safe"])
+
     def test_a_label_rule_that_would_open_a_home_says_why_it_is_only_shown(self):
         for pattern in ("/home/ana", "/home/ana(/.*)?", "/home/ana/.ssh", "/home/ana/docs/.git(/.*)?"):
             line = f"semanage fcontext -a -t httpd_sys_content_t '{pattern}'"

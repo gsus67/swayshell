@@ -601,10 +601,43 @@ def validate_file_type(file_type):
     return file_type
 
 
-# An account is a real one (a person's) from this uid up, leaving out the reserved ids at the top of
-# the range (nobody, the unset ones): the services of the system have their own, lower, ids.
+# An account is a real one (a person's) from the first uid the machine gives to people, leaving out
+# the reserved ids at the top of the range (nobody, the unset ones): the services of the system have
+# their own, lower, ids. The first uid is `UID_MIN` of `/etc/login.defs`, read when a rule is judged
+# (never at startup); `FIRST_REAL_UID` is the fallback when the file or the key is not there.
 FIRST_REAL_UID = 1000
 NOT_REAL_UIDS = frozenset({65534, 4294967294, 4294967295})
+LOGIN_DEFS = "/etc/login.defs"
+LOGIN_DEFS_LIMIT = 65536
+# The tree below a rule with `(/.*)?` is walked, as the user acts, to find the home of an account
+# the database does not list: more entries than this, or a tree deeper than this, refuses the rule.
+MAX_SCAN_ENTRIES = 20000
+MAX_SCAN_DEPTH = 16
+
+
+class HomeScanRefused(Exception):
+    """The folders below a rule could not all be checked (unreadable, too many, too deep)."""
+
+
+def _first_real_uid():
+    """The first uid of a real account: `UID_MIN` of `/etc/login.defs`, else `FIRST_REAL_UID`.
+
+    Read each time it is needed, only when a rule is judged. The last valid `UID_MIN` line wins; a
+    value that is not a decimal number below the reserved ids is ignored, as a missing file is.
+    """
+    try:
+        with open(LOGIN_DEFS, encoding="utf-8", errors="replace") as handle:
+            lines = handle.read(LOGIN_DEFS_LIMIT).splitlines()
+    except (OSError, ValueError):
+        return FIRST_REAL_UID
+    first = FIRST_REAL_UID
+    for line in lines:
+        fields = line.split("#", 1)[0].split()
+        if len(fields) >= 2 and fields[0] == "UID_MIN" and fields[1] and DIGITS.issuperset(fields[1]):
+            value = int(fields[1])
+            if 0 < value < min(NOT_REAL_UIDS):
+                first = value
+    return first
 
 
 def _home_components(text):
@@ -625,13 +658,15 @@ class SystemAccounts:
     Reading them is part of an action of the user: the validator that needs them is the one of a
     rule being created, previewed or reviewed. `homes` lists the accounts the database enumerates;
     `named` and `owner` ask for one account (by the name its folder suggests, or by who owns the
-    folder), which works for accounts a directory service does not list. An answer is the home of
-    a real account as components, or None.
+    folder), which works for accounts a directory service does not list; `homes_below` walks the
+    folders that exist below a base and finds the ones that are the home of their owner; `resolve`
+    gives a path with its links resolved. An answer is the home of a real account as components,
+    or None.
     """
 
     @staticmethod
-    def _home(entry):
-        if entry.pw_uid < FIRST_REAL_UID or entry.pw_uid in NOT_REAL_UIDS:
+    def _home(entry, first_uid):
+        if entry.pw_uid < first_uid or entry.pw_uid in NOT_REAL_UIDS:
             return None
         return _home_components(entry.pw_dir)
 
@@ -641,44 +676,150 @@ class SystemAccounts:
             entries = pwd.getpwall()
         except (KeyError, OSError, ValueError):
             return []
-        return [home for home in map(self._home, entries) if home]
+        first_uid = _first_real_uid()
+        return [home for home in (self._home(entry, first_uid) for entry in entries) if home]
 
     def named(self, name):
         """The home of the real account called `name`, if there is one."""
         try:
-            return self._home(pwd.getpwnam(name))
+            return self._home(pwd.getpwnam(name), _first_real_uid())
         except (KeyError, OverflowError, ValueError, OSError):
             return None
 
     def owner(self, path):
         """The home of the real account that owns the folder `path`, if there is one."""
         try:
-            return self._home(pwd.getpwuid(os.lstat(path).st_uid))
+            return self._home(pwd.getpwuid(os.lstat(path).st_uid), _first_real_uid())
         except (KeyError, OverflowError, ValueError, OSError):
             return None
+
+    def resolve(self, path):
+        """The components of `path` with every link on the way resolved (it need not exist), or None."""
+        try:
+            return _home_components(os.path.realpath(path))
+        except (OSError, ValueError):
+            return None
+
+    def _owner_home(self, uid, first_uid, by_uid):
+        """The home of the real account with this `uid` (asked once per uid of a walk), or None."""
+        if uid not in by_uid:
+            try:
+                by_uid[uid] = self._home(pwd.getpwuid(uid), first_uid)
+            except (KeyError, OverflowError, ValueError, OSError):
+                by_uid[uid] = None
+        return by_uid[uid]
+
+    def homes_below(self, path):
+        """The folders below `path` that are the home of the real account that owns them.
+
+        `path` is resolved first; below it nothing is followed (no link is entered, as `restorecon -R`
+        does not enter one either). A base that does not exist, or is not a folder, has nothing
+        below it. Fails closed: `HomeScanRefused` if any folder cannot be read, if more than
+        `MAX_SCAN_ENTRIES` entries are seen or if the tree is deeper than `MAX_SCAN_DEPTH`.
+        """
+        try:
+            root = os.path.realpath(path)
+        except (OSError, ValueError):
+            raise HomeScanRefused from None
+        first_uid, by_uid, real_homes = _first_real_uid(), {}, {}
+        found, seen, pending = [], 0, [(root, 0)]
+        while pending:
+            folder, depth = pending.pop()
+            try:
+                with os.scandir(folder) as entries:
+                    for entry in entries:
+                        seen += 1
+                        if seen > MAX_SCAN_ENTRIES:
+                            raise HomeScanRefused
+                        if not entry.is_dir(follow_symlinks=False):
+                            continue
+                        if depth + 1 > MAX_SCAN_DEPTH:
+                            raise HomeScanRefused
+                        here = _home_components(entry.path)
+                        home = self._owner_home(entry.stat(follow_symlinks=False).st_uid, first_uid, by_uid)
+                        if here is None:
+                            raise HomeScanRefused
+                        if home is not None:
+                            if home not in real_homes:
+                                real_homes[home] = self.resolve(_path_text(home))
+                            if here in (home, real_homes[home]):
+                                found.append(here)
+                        pending.append((entry.path, depth + 1))
+            except (FileNotFoundError, NotADirectoryError):
+                if depth == 0:
+                    return []
+                raise HomeScanRefused from None
+            except OSError:
+                raise HomeScanRefused from None
+        return found
 
 
 _ACCOUNTS = SystemAccounts()
 
 
-def _account_homes(components, accounts):
-    """The homes (as components) of the real accounts that matter for a pattern of `components`.
+class AccountsSnapshot:
+    """What the accounts answered during one action, so that each question is asked only once.
 
-    The listed accounts plus, for each folder on the way down the path, the account that folder
-    could be the home of: the one called like it (`ana`, `ana@domain`, `domain\\ana`) and the one
-    that owns it. Together they find the home of an account the database does not enumerate.
+    The list of alerts judges many suggestions in one call: every answer (a refusal of the walk
+    too) is kept for that call and dropped with the object. Nothing is asked until a rule needs it.
+    """
+
+    def __init__(self, accounts=None):
+        self._accounts = accounts or _ACCOUNTS
+        self._answers = {}
+
+    def _ask(self, key, call):
+        if key not in self._answers:
+            try:
+                self._answers[key] = (True, call())
+            except HomeScanRefused:
+                self._answers[key] = (False, None)
+        done, answer = self._answers[key]
+        if not done:
+            raise HomeScanRefused
+        return answer
+
+    def homes(self):
+        return self._ask(("homes",), self._accounts.homes)
+
+    def named(self, name):
+        return self._ask(("named", name), lambda: self._accounts.named(name))
+
+    def owner(self, path):
+        return self._ask(("owner", path), lambda: self._accounts.owner(path))
+
+    def resolve(self, path):
+        return self._ask(("resolve", path), lambda: self._accounts.resolve(path))
+
+    def homes_below(self, path):
+        return self._ask(("below", path), lambda: self._accounts.homes_below(path))
+
+
+def _path_text(components):
+    """The absolute path of some plain components."""
+    return "/" + "/".join(components)
+
+
+def _account_homes(forms, accounts):
+    """The homes (as components) of the real accounts that matter for the `forms` of a path.
+
+    The listed accounts plus, for each folder on the way down each form of the path (as written and
+    with its links resolved), the account that folder could be the home of: the one called like it
+    (`ana`, `ana@domain`, `domain\\ana`) and the one that owns it. Together they find the home of an
+    account the database does not enumerate.
     """
     homes = {tuple(home) for home in accounts.homes()}
-    for depth in range(2, len(components) + 1):
-        prefix = components[:depth]
-        name, parent = prefix[-1], prefix[-2]
-        for candidate in (name, f"{name}@{parent}", f"{parent}\\{name}"):
-            home = accounts.named(candidate)
+    for components in forms:
+        for depth in range(2, len(components) + 1):
+            prefix = components[:depth]
+            name, parent = prefix[-1], prefix[-2]
+            for candidate in (name, f"{name}@{parent}", f"{parent}\\{name}"):
+                home = accounts.named(candidate)
+                if home:
+                    homes.add(tuple(home))
+            home = accounts.owner(_path_text(prefix))
             if home:
                 homes.add(tuple(home))
-        home = accounts.owner("/" + "/".join(prefix))
-        if home:
-            homes.add(tuple(home))
     return homes
 
 
@@ -692,25 +833,51 @@ def _exposes_home_path(pattern):
     visible folder of a home (`/home/ana/web`); the ordinary label of a home needs no rule. Inside
     `/home` the path says it: `/home/<name>` is a home and a hidden part is hidden.
     """
-    root, *below = _checked_components(_pattern_base(pattern))
+    return _home_shaped(_checked_components(_pattern_base(pattern)))
+
+
+def _home_shaped(components):
+    """Whether these components are `/home/<name>` or something hidden below it."""
+    root, *below = components
     return root == "home" and (len(below) == 1 or any(name.startswith(".") for name in below))
+
+
+def _meets_home(place, home, covers):
+    """Whether a rule over `place` (with the suffix when `covers`) reaches the `home` of an account:
+    it is that home, a hidden part of it or, with the suffix, a folder that holds it."""
+    if place[:len(home)] == home:
+        inside = place[len(home):]
+        return not inside or any(name.startswith(".") for name in inside)
+    return covers and home[:len(place)] == place
 
 
 def _exposes_account_home(pattern, accounts):
     """Whether the rule is over the home of a real account, anything hidden in one, or a folder
     (with the suffix) that holds one, wherever that home is: nested (`/home/domain/ana`) or not.
 
-    `accounts` is asked now, at the action of the user. What cannot be recognised is the home of an
-    account that the database neither lists nor knows by the name or by the owner of its folder.
+    `accounts` is asked now, at the action of the user. The path is compared as written and with its
+    links resolved (`/home` may be a link to `/var/home`), and so is each home. With the suffix the
+    folders that exist below the base are walked (`homes_below`), which finds the home of an account
+    the database does not list by who owns the folder; the walk fails closed: a tree that cannot be
+    read whole, or is over the limits, refuses the rule. What cannot be recognised is the home of an
+    account that the database neither lists nor knows by the name or by the owner of its folder, and
+    a folder that becomes a home after the rule is written.
     """
     components = _checked_components(_pattern_base(pattern))
     covers = _split_pattern(pattern)[1]
-    for home in _account_homes(components, accounts):
-        if components[:len(home)] == home:
-            inside = components[len(home):]
-            if not inside or any(name.startswith(".") for name in inside):
+    resolved = accounts.resolve(_path_text(components))
+    forms = [components] + ([resolved] if resolved and resolved != components else [])
+    if len(forms) > 1 and _home_shaped(resolved):
+        return True
+    for home in _account_homes(forms, accounts):
+        real_home = accounts.resolve(_path_text(home))
+        for candidate in {home, real_home} - {None}:
+            if any(_meets_home(form, candidate, covers) for form in forms):
                 return True
-        elif covers and home[:len(components)] == components:
+    if covers:
+        try:
+            return bool(accounts.homes_below(_path_text(components)))
+        except HomeScanRefused:
             return True
     return False
 
@@ -1534,8 +1701,10 @@ def list_alerts(*, binaries=None, run=None, euid=None):
     if parsed["alerts"]:
         current = read_booleans(binaries=binaries, run=run, euid=euid)
         known = [entry["name"] for entry in current["booleans"]]
+    # The accounts are asked when a suggestion needs them (never otherwise) and once for the whole list.
+    validators = {"known_names": known, "accounts": AccountsSnapshot()}
     for alert in parsed["alerts"]:
-        alert["suggestions"] = alerts_module.classify_alert_suggestions(alert, {"known_names": known})
+        alert["suggestions"] = alerts_module.classify_alert_suggestions(alert, validators)
     return {"ok": True, "status": "ok", "messageKey": parsed["messageKey"], "alerts": parsed["alerts"],
             "total": parsed["total"], "truncated": parsed["truncated"]}
 

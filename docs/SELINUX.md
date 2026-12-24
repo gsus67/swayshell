@@ -443,21 +443,33 @@ interfaz muestra antes de ejecutarla (diseño: `docs/DISENO-SELINUX-FIREWALL.md`
   Dentro de `/home` basta la ruta: `/home/<nombre>` se toma por una carpeta personal y
   cualquier parte oculta se rechaza. Además, al previsualizar, aplicar o revisar una regla
   (nunca al arrancar) el ayudante consulta las cuentas reales del equipo (las que tienen un
-  uid de 1000 en adelante, sin las reservadas `nobody` y sin asignar; las de servicio, como
+  uid igual o mayor que el `UID_MIN` de `/etc/login.defs`, que se lee en esa acción y es 1000
+  si falta o no es válido, sin las reservadas `nobody` y sin asignar; las de servicio, como
   `ftp`, no cuentan) y rechaza, con el mismo `selinux.home_type_refused` y con cualquier tipo,
   la carpeta personal de cualquiera de ellas aunque esté anidada (`/home/dominio/ana`) o fuera
   de `/home` (`/srv/ana`), lo oculto que haya dentro de ella y, con `(/.*)?`, una carpeta que
   la contenga (`/srv/grupo(/.*)?` si `/srv/grupo/ana` es una carpeta personal). Las cuentas
   que el sistema no enumera (un servicio de directorio) se reconocen también por el nombre
   que sugiere cada carpeta de la ruta (`ana`, `ana@dominio`, `dominio\ana`) y por quién es el
-  dueño de la carpeta, que se preguntan una a una. La interfaz no lee las cuentas, así que su
-  filtro solo aplica lo que dice la ruta: si la carpeta es el hogar de una cuenta, el rechazo
-  llega al previsualizar y se muestra con su texto en español e inglés. Límites que quedan:
-  una cuenta que el sistema ni enumera ni reconoce por ese nombre ni por el dueño de su
-  carpeta (por ejemplo, con otro nombre de cuenta y la carpeta aún sin crear) pasa por una
-  carpeta visible cualquiera, y una regla sobre una carpeta visible con sus subcarpetas
-  (`/home/ana/docs(/.*)?`) abarca también lo oculto que haya dentro (`/home/ana/docs/.git`).
-  Revisa la ruta antes de confirmar.
+  dueño de la carpeta, que se preguntan una a una. La ruta y cada carpeta personal se
+  comparan tal como están escritas y también con sus enlaces resueltos (`realpath`), de modo
+  que `/home` enlazada a `/var/home` no permite saltarse la comprobación. Con `(/.*)?`, si la
+  carpeta de la regla existe, el ayudante recorre además lo que hay debajo (sin seguir
+  enlaces), pregunta a quién pertenece cada carpeta y rechaza la regla si alguna es la carpeta
+  personal de su dueño (así se reconoce `/srv/grupo/ana` aunque el servicio de directorio no
+  enumere a `ana`); falla cerrado: si alguna carpeta no se puede leer, si hay más de 20000
+  entradas o si el árbol tiene más de 16 niveles, la regla se rechaza con el mismo
+  `selinux.home_type_refused`. Sin `(/.*)?` no se recorre nada. En la lista de alertas esa
+  consulta se hace una sola vez por actualización de la lista. La interfaz no lee las cuentas,
+  así que su filtro solo aplica lo que dice la ruta: si la carpeta es el hogar de una cuenta,
+  el rechazo llega al previsualizar y se muestra con su texto en español e inglés. Límites
+  que quedan: una cuenta que el sistema ni enumera ni reconoce por ese nombre ni por el dueño
+  de su carpeta (por ejemplo, con otro nombre de cuenta y la carpeta aún sin crear) pasa por
+  una carpeta visible cualquiera; una carpeta personal que se crea o se asigna después de
+  escribir la regla no se ve (se mira al actuar el usuario, no después); el recorrido no
+  entra en enlaces ni en carpetas que no existen aún; y una regla
+  sobre una carpeta visible con sus subcarpetas (`/home/ana/docs(/.*)?`) abarca también lo
+  oculto que haya dentro (`/home/ana/docs/.git`). Revisa la ruta antes de confirmar.
 - **`+` y `.` en el patrón de una regla:** `semanage` lee el patrón como expresión
   regular. Un `+` en el patrón (alta y baja de regla) se **rechaza**: `/srv/c++`
   etiquetaría `/srv/cc` y `/srv/my+dir` etiquetaría `/srv/mydir`, no la carpeta elegida.

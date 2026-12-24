@@ -385,10 +385,17 @@ def _known_names(validators):
     return known if isinstance(known, (list, tuple, set, frozenset)) else ()
 
 
-def _validated(result, known_names):
+def _accounts(validators):
+    """The accounts the caller shares between the suggestions of one call, or None (the real ones)."""
+    accounts = validators.get("accounts") if isinstance(validators, dict) else None
+    return accounts if isinstance(accounts, se.AccountsSnapshot) else None
+
+
+def _validated(result, known_names, accounts=None):
     """`result` (a `safe` one) when the validators of `selinux.py` accept its fields, else the
     read-only version of the same suggestion. Saving a boolean value that may only last until the
-    next boot is not even copyable."""
+    next boot is not even copyable. `accounts` is the snapshot of the accounts of the whole call, so
+    that the homes are worked out once and not once per suggestion."""
     fields = result["fields"]
     try:
         operation = fields["operation"]
@@ -400,7 +407,7 @@ def _validated(result, known_names):
             se.validate_relabel(fields["path"], fields["recursive"])
         elif operation == "fcontext":
             se.validate_file_context(fields["pattern"], fields["type"])
-            se.refuse_account_homes(fields["pattern"])
+            se.refuse_account_homes(fields["pattern"], accounts)
         else:
             se.validate_port(fields["protocol"], fields["port"], fields["type"])
     except se.SelinuxError as error:
@@ -414,7 +421,9 @@ def classify_alert_suggestions(alert, validators=None):
 
     Each goes through `adapt_suggestion` and then through the pure validator of `selinux.py` that
     corresponds to its operation. `validators` is a dict whose `known_names` is the list of
-    booleans of `getsebool -a` of the same query (without it no boolean is accepted). What the
+    booleans of `getsebool -a` of the same query (without it no boolean is accepted) and whose
+    `accounts` (optional, a `selinux.AccountsSnapshot`) is shared by the calls of one listing, so
+    the homes of the machine are worked out once; without it the real ones are asked. What the
     adapter accepts and the validator rejects stays `advanced` (read-only). A `restorecon` of an
     alert that mentions `fcontext` (`labelRule` of the parser, or any of its suggestions, however
     badly written or beyond the limit) is never `safe` (rule 6): it is `advanced` with the reason
@@ -425,7 +434,7 @@ def classify_alert_suggestions(alert, validators=None):
     suggestions = alert.get("suggestions") if isinstance(alert, dict) else None
     if not isinstance(suggestions, (list, tuple)):
         return []
-    known_names = _known_names(validators)
+    known_names, accounts = _known_names(validators), _accounts(validators)
     label_rule = alert.get("labelRule") is True or any(
         type(line) is str and _mentions("fcontext", line) for line in suggestions)
     classified = []
@@ -435,7 +444,7 @@ def classify_alert_suggestions(alert, validators=None):
             if label_rule and result["fields"]["operation"] == "restorecon":
                 result = _advanced(REASON_COMPANION, result["original"], result["copyable"])
             else:
-                result = _validated(result, known_names)
+                result = _validated(result, known_names, accounts)
         classified.append(result)
     return classified
 

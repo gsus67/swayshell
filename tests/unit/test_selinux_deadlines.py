@@ -46,7 +46,7 @@ def tearDownModule():
     _accounts_patch.stop()
 
 
-BINARIES ={**ALERT_BINARIES, "systemd_run": SYSTEMD_RUN}
+BINARIES = {**ALERT_BINARIES, "systemd_run": SYSTEMD_RUN}
 BUS = {"XDG_RUNTIME_DIR": "/run/user/1000", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus"}
 OPTIONS = dict(binaries=BINARIES, env=BUS, **USER)
 KILL = se.KILL_WAIT_SECONDS
