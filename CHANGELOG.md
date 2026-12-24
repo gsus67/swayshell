@@ -27,13 +27,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   absoluta) o la ruta de esta copia no es válida, no se puede ni mirar el generador y
   lo avisa como tal, sin decir que lo conserva ni quitarlo; si la carpeta de
   configuración es un enlace o no se puede leer, no toca el lanzador ni la lista de
-  aplicaciones predeterminadas, pero sigue quitando el generador. En ambos casos avisa
-  de que no pudo retirarlo del todo y la desinstalación continúa (este paso del
-  controlador de `.exe` no la hace terminar con error; otros pasos sí pueden hacerlo,
-  como el de `foot.ini`). Si el lanzador ya está retirado y falla la actualización de
-  la base de datos, igualmente quita el script heredado, y también el lanzador
-  heredado de `~/.local/share` cuando es nuestro aunque su script ya no
-  exista. `--dry-run` solo anuncia el paso si hay algo que quitar
+  aplicaciones predeterminadas, pero intenta quitar igualmente el generador. En esos dos
+  casos avisa de que no pudo retirarlo del todo y la desinstalación continúa (este paso
+  del controlador de `.exe` no la hace terminar con error; otros pasos sí pueden
+  hacerlo, como el de `foot.ini`). Si el lanzador ya está retirado y falla la
+  actualización de la base de datos, igualmente quita el script heredado, y también el
+  lanzador heredado de `~/.local/share` cuando es nuestro aunque su script ya no
+  exista; en cambio, si conserva el lanzador actual o un error impide retirarlo o
+  editar la lista de aplicaciones predeterminadas, deja también esos archivos
+  heredados. `--dry-run` solo anuncia el paso si hay algo que quitar
   (`exe_handler.py uninstall --check`); si la comprobación falla, porque la carpeta de
   configuración es un enlace o no se puede leer, porque su ruta no es válida o por
   cualquier otro error con el que la desinstalación real también fallaría, no promete

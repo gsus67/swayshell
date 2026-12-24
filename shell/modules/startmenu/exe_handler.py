@@ -267,8 +267,10 @@ def configure(enable, env, *, expected=None, preserve_other=False):
 def unregister(env):
     """Remove our launcher and only our id from the default-application lists.
 
-    Nothing else is touched: other applications keep their entries and order, and a
-    launcher file of the same name that is not ours stays together with its entries.
+    Nothing else is touched apart from the old run-exe.sh copies (see remove_legacy_files),
+    which go only after a clean unregistering or once the launcher is already gone: other
+    applications keep their entries and order, and a launcher file of the same name that is
+    not ours stays together with its entries and with those old copies.
     The opt-out marker is the user's own choice and stays too.
     """
     directory = Path(env["XDG_CONFIG_HOME"])
