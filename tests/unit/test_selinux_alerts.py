@@ -17,6 +17,20 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell import selinux as se
 from swayshell import selinux_alerts as sa
+from tests.unit import fake_accounts
+from tests.unit.fake_accounts import FakeAccounts
+
+_accounts_patch = None
+
+
+def setUpModule():
+    # The rules are judged over a made-up machine without accounts, never over the real one.
+    global _accounts_patch
+    _accounts_patch = fake_accounts.use()
+
+
+def tearDownModule():
+    _accounts_patch.stop()
 
 STARS = "*" * 18
 KNOWN = ["httpd_can_network_connect", "virt_use_usb", "abrt_anon_write"]
@@ -790,6 +804,50 @@ class ClassifyTests(unittest.TestCase):
         names = ["b"]
         self.classify("setsebool b 1", known=names)
         self.assertEqual(names, ["b"])
+
+    def test_a_label_rule_over_the_home_of_an_account_says_why_it_is_only_shown(self):
+        # The home of a real account that only the accounts of the machine reveal (here, nested).
+        line = "semanage fcontext -a -t httpd_sys_content_t '/home/dominio/ana(/.*)?'"
+        with patch.object(se, "_ACCOUNTS", FakeAccounts(listed=["/home/dominio/ana"])):
+            result = self.classify(line)[0]
+        self.assertEqual((result["kind"], result["reason"], result["fields"], result["original"]),
+                         ("advanced", sa.REASON_HOME, None, line))
+        with patch.object(se, "_ACCOUNTS", FakeAccounts()):
+            self.assertEqual(self.classify(line)[0]["kind"], "safe")
+
+    def test_a_label_rule_whose_folders_cannot_all_be_checked_says_so_and_not_that_it_is_a_home(self):
+        # The walk of the folders below the base fails closed, but the reason is its own: the
+        # folder is not a home, it could not be checked (unreadable, vanished, too many, too deep).
+        line = "semanage fcontext -a -t httpd_sys_content_t '/srv/roto(/.*)?'"
+        with patch.object(se, "_ACCOUNTS", FakeAccounts(below={"/srv/roto": se.HomeScanRefused()})):
+            result = self.classify(line)[0]
+        self.assertEqual((result["kind"], result["reason"], result["fields"], result["original"]),
+                         ("advanced", sa.REASON_HOME_SCAN, None, line))
+        self.assertNotEqual(sa.REASON_HOME_SCAN, sa.REASON_HOME)
+        # Without the suffix nothing is walked, so the rule stays safe.
+        with patch.object(se, "_ACCOUNTS", FakeAccounts(below={"/srv/roto": se.HomeScanRefused()})):
+            self.assertEqual(self.classify(line.replace("(/.*)?", ""))[0]["kind"], "safe")
+
+    def test_the_homes_are_worked_out_once_for_all_the_suggestions_that_share_a_snapshot(self):
+        accounts = FakeAccounts(listed=["/srv/grupo/bea"])
+        snapshot = se.AccountsSnapshot(accounts)
+        lines = [f"semanage fcontext -a -t httpd_sys_content_t '/srv/web{number}(/.*)?'" for number in range(3)]
+        alert = alert_with(*lines)
+        for _ in range(2):
+            results = sa.classify_alert_suggestions(alert, {"known_names": KNOWN, "accounts": snapshot})
+            self.assertEqual([result["kind"] for result in results], ["safe"] * 3)
+        self.assertEqual(accounts.asked.count("homes"), 1)
+        for number in range(3):
+            self.assertEqual(accounts.asked.count(("below", f"/srv/web{number}")), 1)
+        # Anything that is not a snapshot is ignored: the accounts of the machine are asked instead.
+        other = FakeAccounts()
+        with patch.object(se, "_ACCOUNTS", other):
+            sa.classify_alert_suggestions(alert, {"known_names": KNOWN, "accounts": other})
+        self.assertEqual(other.asked.count("homes"), 3)
+        # A tree that cannot be walked leaves the suggestion read-only.
+        broken = se.AccountsSnapshot(FakeAccounts(below={"/srv/web0": se.HomeScanRefused()}))
+        results = sa.classify_alert_suggestions(alert, {"known_names": KNOWN, "accounts": broken})
+        self.assertEqual([result["kind"] for result in results], ["advanced", "safe", "safe"])
 
     def test_a_label_rule_that_would_open_a_home_says_why_it_is_only_shown(self):
         for pattern in ("/home/ana", "/home/ana(/.*)?", "/home/ana/.ssh", "/home/ana/docs/.git(/.*)?"):
@@ -2078,6 +2136,9 @@ class PurityAndCatalogTests(unittest.TestCase):
                                                {"known_names": ["secure_mode_insmod"]})[0]["reason"])
         seen.add(sa.classify_alert_suggestions(
             alert_with("semanage fcontext -a -t httpd_sys_content_t '/home/ana'"))[0]["reason"])
+        with patch.object(se, "_ACCOUNTS", FakeAccounts(below={"/srv/roto": se.HomeScanRefused()})):
+            seen.add(sa.classify_alert_suggestions(
+                alert_with("semanage fcontext -a -t httpd_sys_content_t '/srv/roto(/.*)?'"))[0]["reason"])
         self.assertEqual(seen, sa.REASON_KEYS)
 
     def test_every_normalization_is_reachable(self):

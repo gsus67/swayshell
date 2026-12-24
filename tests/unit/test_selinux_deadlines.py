@@ -31,6 +31,20 @@ from swayshell import selinux as se
 from tests.unit.test_selinux import (
     ALERT_BINARIES, BASE, FILE_RULES, GETENFORCE, GETSEBOOL, HTTPD, PATTERN, POLICY_FILES, SYSTEMD_RUN, USER,
     done, readers)
+from tests.unit import fake_accounts
+
+_accounts_patch = None
+
+
+def setUpModule():
+    # The rules are judged over a made-up machine without accounts, never over the real one.
+    global _accounts_patch
+    _accounts_patch = fake_accounts.use()
+
+
+def tearDownModule():
+    _accounts_patch.stop()
+
 
 BINARIES = {**ALERT_BINARIES, "systemd_run": SYSTEMD_RUN}
 BUS = {"XDG_RUNTIME_DIR": "/run/user/1000", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus"}

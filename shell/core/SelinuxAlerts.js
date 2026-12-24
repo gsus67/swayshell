@@ -54,7 +54,7 @@ function fieldsOf(fields) {
             ? {operation: "restorecon", path: fields.path, recursive: fields.recursive} : null;
     case "fcontext":
         return Contexts.validPattern(fields.pattern) && Contexts.validFileType(fields.type)
-                && !Contexts.exposesHome(fields.pattern, fields.type)
+                && !Contexts.exposesHome(fields.pattern)
             ? {operation: "fcontext", pattern: fields.pattern, type: fields.type} : null;
     case "port":
         return Contexts.validProtocol(fields.protocol) && Contexts.validPort(fields.port)
@@ -64,10 +64,10 @@ function fieldsOf(fields) {
     return null;
 }
 
-// Why fields that did not pass are only shown: a type that would open a home has its own reason.
+// Why fields that did not pass are only shown: a rule over a home has its own reason.
 function rejectionOf(fields) {
     return isObject(fields) && fields.operation === "fcontext" && Contexts.validPattern(fields.pattern)
-            && Contexts.validFileType(fields.type) && Contexts.exposesHome(fields.pattern, fields.type)
+            && Contexts.validFileType(fields.type) && Contexts.exposesHome(fields.pattern)
         ? homeReason : rejectedReason;
 }
 
