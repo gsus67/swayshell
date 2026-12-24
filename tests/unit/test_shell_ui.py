@@ -921,7 +921,15 @@ ShellRoot {
             service = (ROOT / "shell/core/PowerService.qml").read_text(encoding="utf-8")
             service = service.replace('"HardwareModel.js"', '"core/HardwareModel.js"')
             service = service.replace("LocalRunner {", "ProbeRunner {")
+            # Hibernating locks first (#406): the session is already locked here, so it goes straight on.
+            self.assertIn("property var lockScreen: null", service)
+            service = service.replace("property var lockScreen: null", "property var lockScreen: lockedScreen")
             (root / "ProbePower.qml").write_text(service[:service.rindex("}")] + '''
+    QtObject {
+        id: lockedScreen
+        readonly property bool secure: true
+        function lock() { throw new Error("the session was already locked"); }
+    }
     property var executions: []
     property string hibernateReply: 's "na"'
     component ProbeRunner: Item {
