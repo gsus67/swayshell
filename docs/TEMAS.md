@@ -543,19 +543,27 @@ cómo quedaría la barra con esos módulos ya ocultos: si el botón no cabría e
 (por ejemplo, en una sección central porque otra ganaría sitio) o está guardado en
 la flecha de la bandeja, no se oculta nada.
 
-- Con otro tema, el botón dibuja la tira de iconos solo mientras sustituye a algún módulo
-  que no tiene botón propio en la barra de esa pantalla, y solo con los iconos de esos
-  módulos: los demás siguen en la barra y no se repiten. Sin ninguno, vuelve el icono
-  genérico. Son dos casos: un módulo guardado en la flecha de la bandeja y un módulo
-  suelto (`network`, `bluetooth`, `audio` o `battery`) apagado. El segundo es el de la
-  disposición Eleven o Crystal aplicada desde la terminal con otro tema (por ejemplo
-  `swayshellctl eleven-layout apply` o `crystal-layout apply` con `cielo` o
-  `retro-terminal` en uso): apaga `network`, `bluetooth` y `audio`,
-  que no están en la barra ni en la bandeja, y el botón conserva su estado (red,
-  Bluetooth y volumen) en lugar de quedarse con el icono genérico. Un módulo suelto
-  que sigue encendido conserva su botón y no se repite aquí. Con el módulo apagado
-  pero sin nada que mostrar (sin red, sin adaptador, sin salida de audio), tampoco se
-  declara y vuelve el icono genérico.
+- Con otro tema, el botón dibuja la tira de iconos solo mientras declara algún módulo
+  como suyo, y solo con los iconos de esos módulos: los demás siguen en la barra y no
+  se repiten. Sin ninguno, vuelve el icono genérico. Lo declarado sale solo del estado
+  del propio botón (la bandeja y la disposición), nunca de lo que la barra le asigna:
+  así su ancho no depende de la respuesta de la barra y no puede entrar en un bucle de
+  quitar y devolver módulos. Son dos casos: un módulo guardado en la flecha de la
+  bandeja y un módulo suelto (`network`, `bluetooth`, `audio` o `battery`) que apagó
+  la disposición. El segundo es el de la disposición Eleven o Crystal aplicada desde
+  la terminal con otro tema (por ejemplo `swayshellctl eleven-layout apply` o
+  `crystal-layout apply` con `cielo` o `retro-terminal` en uso): apaga `network`,
+  `bluetooth` y `audio`, que no están en la barra ni en la bandeja, y el botón
+  conserva su estado (red, Bluetooth y volumen) en lugar de quedarse con el icono
+  genérico. Para saber qué apagó la disposición, el shell lee la copia que esta guarda
+  para deshacerla (`eleven-layout.json` o `crystal-layout.json` en
+  `~/.local/state/swayshell/`): un módulo suelto que apagaste tú a propósito (por
+  ejemplo la batería) no reaparece como icono, ni siquiera con otro tema. Un módulo
+  suelto que sigue encendido conserva su botón y no se repite aquí. Con el módulo
+  apagado por la disposición pero sin nada que mostrar (sin servicio de red, sin
+  adaptador Bluetooth, sin servicio de audio), tampoco se declara y vuelve el icono
+  genérico; el audio, en cambio, se muestra aunque no haya dispositivo de salida
+  (con el icono de salida ausente) cuando lo apagó la disposición o lo lleva el botón.
 - Los paneles de los módulos sin botón propio en la barra (ocultos por este o
   recortados por falta de sitio) siguen abriéndose con sus atajos y órdenes,
   anclados a este botón; los de los módulos guardados en la bandeja, a la flecha.

@@ -1777,25 +1777,31 @@ ShellRoot {
         require(bar.item.tooltip === I18n.t("module.quicksettings.name"), "descripción clásica");
     }
 
-    // Outside Eleven and Crystal the strip appears only for the modules the bar says this button stands in
-    // for, and only with their icons (the others are still on the bar); the tray's ones are what it declares.
-    function checkStripFollowsWhatItStandsInFor() {
+    // Outside Eleven and Crystal the strip appears only for the modules this button declares it stands in
+    // for (the tray's ones, or those the layout turned off), and only with their icons (the others are still
+    // on the bar). What the bar answers never changes it: that depends on the width of this button, which
+    // depends on this, and a button that grew to a width where it does not fit would shrink again, over and over.
+    function checkStripFollowsWhatItDeclares() {
         const widget = bar.item;
         require(!widget.showsStatus && statusIcons().length === 0 && widget.replaces.length === 0,
-            "tira sin sustituir nada");
-        root.stoodIn = ["bluetooth", "audio"];
-        require(widget.showsStatus && Qt.colorEqual(widget.contentColor, Theme.clear), "tira con módulos sustituidos");
-        let shown = statusIcons().map(icon => icon.objectName);
-        require(JSON.stringify(shown) === JSON.stringify(["statusBluetooth", "statusVolume"]),
-            "iconos de lo que sustituye: " + shown);
-        root.stoodIn = ["network"];
-        shown = statusIcons().map(icon => icon.objectName);
-        require(JSON.stringify(shown) === JSON.stringify(["statusNetwork"]), "solo el icono de la red: " + shown);
-        root.stoodIn = [];
-        require(!widget.showsStatus && statusIcons().length === 0, "tira con la lista vacía");
+            "tira sin declarar nada");
+        for (const answer of [["bluetooth", "audio"], ["network"], []]) {
+            root.stoodIn = answer;
+            require(!widget.showsStatus && statusIcons().length === 0
+                && widget.implicitWidth === reference.implicitWidth, "la respuesta de la barra cambia el botón: " + answer);
+        }
         root.stoodIn = null;
         widget.services = Object.assign({}, root.services, {overflow: [{id: "audio"}, {id: "tray"}]});
         require(JSON.stringify(widget.replaces) === '["audio"]', "módulos de la bandeja: " + widget.replaces);
+        require(widget.showsStatus && Qt.colorEqual(widget.contentColor, Theme.clear), "tira con módulos en la bandeja");
+        const wide = widget.implicitWidth;
+        for (const answer of [["network"], []]) {
+            root.stoodIn = answer;
+            const shown = statusIcons().map(icon => icon.objectName);
+            require(JSON.stringify(shown) === '["statusVolume"]', "iconos de lo que declara: " + shown);
+            require(widget.showsStatus && widget.implicitWidth === wide, "ancho según la barra: " + answer);
+        }
+        root.stoodIn = null;
         widget.services = root.services;
         require(widget.replaces.length === 0 && !widget.showsStatus, "tira tras vaciar la bandeja");
     }
@@ -1805,7 +1811,9 @@ ShellRoot {
     // for them, so that their status does not disappear; the loose battery, still on, is not repeated.
     function checkStripStandsInForTheModulesTheLayoutTurnedOff() {
         const widget = bar.item;
-        const off = Object.assign({}, root.services, {network: {moduleEnabled: false}, bluetooth: null, audio: null});
+        // `layoutOff` is what the undo copy of the layout says it turned off (core/LayoutCopy.qml).
+        const off = Object.assign({}, root.services, {network: {moduleEnabled: false}, bluetooth: null, audio: null,
+            layoutOff: ["network", "bluetooth", "audio"]});
         // LIMIT OF THIS HARNESS: in the shell the controls read their own services for what is off; here they
         // keep the mocks, so that the strip has data (and no real service starts): the widget's map changes
         // without handing it to the controls. What is checked is what the button declares from its own map.
@@ -1823,6 +1831,34 @@ ShellRoot {
         require(widget.tooltip !== "" && widget.tooltip !== I18n.t("module.quicksettings.name"),
             "descripción genérica con los módulos sueltos apagados: " + widget.tooltip);
         require(find(widget, "volumeGestures").enabled, "sin gestos de volumen con el audio suelto apagado");
+        // A module the user turned off on purpose is not one the layout turned off: it is not brought back
+        // as an icon, whatever else is off. The loose battery is the example the user would turn off.
+        const own = (layoutOff, extra) => Object.assign({}, off, {layoutOff: layoutOff}, extra ?? {});
+        const apply = map => {
+            widget.registered = false;
+            widget.services = map;
+            widget.registered = true;
+        };
+        apply(own(["network"]));
+        require(JSON.stringify(widget.looseOff) === '["network"]' && JSON.stringify(widget.replaces) === '["network"]',
+            "declara lo que apagó el usuario: " + widget.replaces);
+        require(JSON.stringify(statusIcons().map(icon => icon.objectName)) === '["statusNetwork"]',
+            "iconos de lo que apagó el usuario");
+        require(!find(widget, "volumeGestures").enabled, "gestos de volumen con el audio apagado por el usuario");
+        apply(own([]));
+        require(widget.looseOff.length === 0 && widget.replaces.length === 0 && !widget.showsStatus
+            && statusIcons().length === 0, "tira con todo apagado por el usuario");
+        // The battery has something to show only while the harness has one (it was taken away in an earlier phase).
+        const hadBattery = hasBattery;
+        hasBattery = true;
+        apply(own(["network", "bluetooth", "audio"], {battery: null}));
+        require(JSON.stringify(widget.replaces) === '["network","bluetooth","audio"]',
+            "la batería apagada por el usuario reaparece: " + widget.replaces);
+        apply(own(["network", "bluetooth", "audio", "battery"], {battery: null}));
+        require(JSON.stringify(widget.replaces) === '["network","bluetooth","audio","battery"]',
+            "la batería apagada por la disposición no se declara: " + widget.replaces);
+        hasBattery = hadBattery;
+        apply(off);
         // Without anything to show from them, nothing is declared and the generic icon stays.
         hasNetwork = false;
         hasBluetooth = false;
@@ -2216,7 +2252,7 @@ ShellRoot {
         } else if (phase === 9) {
             requireClassic();
             if (!declaredChecked) {
-                checkStripFollowsWhatItStandsInFor();
+                checkStripFollowsWhatItDeclares();
                 // This check turns the Wi-Fi and Bluetooth services off and on again, which empties and
                 // rebuilds the rows of both lists: their layout is only done on the next turn, so the
                 // list checks below wait for it instead of reading rows that have not been placed yet.

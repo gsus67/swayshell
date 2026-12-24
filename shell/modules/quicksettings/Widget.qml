@@ -6,9 +6,6 @@ BarModule {
 
     property bool registered: false
     readonly property var quickSettings: QuickSettings
-    // The loose modules with no button on the bar of this screen that this button stands in for. The bar
-    // decides it, so it is only read here: it lags a step behind what this declares in `replaces`.
-    readonly property var stoodIn: services?.standsInFor?.("quicksettings", screen?.name ?? "") ?? []
     // Eleven and Crystal turn the loose modules off and always draw the status icons; any other theme
     // draws only those of the modules it stands in for.
     readonly property bool tiles: Theme.eleven || Theme.crystal
@@ -16,24 +13,29 @@ BarModule {
     // in for, which is what lets the bar start giving it any.
     readonly property var kept: ["network", "bluetooth", "audio", "battery"]
         .filter(id => (services?.overflow ?? []).some(entry => entry.id === id))
-    // The loose modules that are off, so that no button of theirs is on the bar whatever the theme: the
-    // Eleven and Crystal layout turns them off, and it can be applied over any other theme. The same
-    // conditions as the panel's lists (Panel.qml: looseNetworkOff, looseBluetoothOff).
-    readonly property var looseOff: ["network", "bluetooth", "audio", "battery"].filter(id => id === "network"
-        ? !services?.network?.moduleEnabled : !services?.[id])
-    // Under any other theme this button stands in for what the tray keeps and for the status of those off
-    // modules that have something to show; it never stands in for a loose module that is on the bar.
+    // The loose modules that an applied Eleven or Crystal layout turned off, so that no button of theirs is
+    // on the bar whatever the theme: the layout can be applied over any other theme. Its undo copy says
+    // which ones it turned off (`services.layoutOff`), so a module the user turned off on purpose is not
+    // brought back as an icon. The same conditions as the panel's lists (Panel.qml: looseNetworkOff,
+    // looseBluetoothOff).
+    readonly property var looseOff: ["network", "bluetooth", "audio", "battery"]
+        .filter(id => (services?.layoutOff ?? []).includes(id)
+            && (id === "network" ? !services?.network?.moduleEnabled : !services?.[id]))
+    // Under any other theme this button stands in for what the tray keeps and for the status of those modules
+    // the layout turned off that have something to show; it never stands in for a loose module that is on the
+    // bar. It is worked out here and never from what the bar answers: that depends on the width of this
+    // button, which depends on this, and a button that grew to a width where it no longer fits would loop.
     readonly property var declared: ["network", "bluetooth", "audio", "battery"].filter(id => kept.includes(id)
         || (looseOff.includes(id) && strip.present.includes(id)))
     // Eleven and Crystal replace the generic glyph with the status icons, when there is any to show.
-    readonly property bool showsStatus: (tiles || stoodIn.length > 0) && strip.count > 0
+    readonly property bool showsStatus: (tiles || declared.length > 0) && strip.count > 0
     // The percentage of the battery button this one hides. It follows that module's setting, never the
     // bar's decision: the width of this button is one of the things the decision is measured on.
     readonly property bool showsPercent: !!services?.battery
         && services.battery.settings?.["show-percent"] !== false
         && !(services.overflow ?? []).some(entry => entry.id === "battery")
     available: quickSettings.hasControls
-    // Never reads what the bar answers (`stoodIn`): the bar derives that from this, so a read would loop.
+    // Never reads what the bar answers: the bar derives that from this, so a read would loop.
     replaces: tiles ? strip.present : declared
     icon: Icons.glyph("active")
     contentColor: showsStatus ? Theme.clear : Theme.barForeground
@@ -47,7 +49,7 @@ BarModule {
         anchors.centerIn: parent
         visible: widget.showsStatus
         controls: widget.quickSettings
-        only: widget.tiles ? null : widget.stoodIn
+        only: widget.tiles ? null : widget.declared
         vertical: widget.vertical
         showPercent: widget.showsPercent
     }

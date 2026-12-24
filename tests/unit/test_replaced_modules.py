@@ -27,6 +27,49 @@ BarModule {
 }
 '''
 
+# The services of the status button, as the shell hands them to it: every loose module is on, so that no real
+# service starts. What the tray keeps (`overflow`) is what the button stands in for.
+STATUS_MOCKS = '''
+    QtObject {
+        id: mockNetwork
+        property bool moduleEnabled: true
+        property bool available: true
+        property bool hasWifi: true
+        property string icon: "N"
+        property string status: "Home"
+        property string error: ""
+    }
+    QtObject {
+        id: mockBluetooth
+        property bool available: true
+        property bool known: true
+        property bool stale: false
+        property bool powered: true
+    }
+    QtObject {
+        id: mockNightlight
+        property bool available: false
+        property bool active: false
+        function check() {}
+    }
+    QtObject {
+        id: mockAudio
+        property bool available: true
+        property bool sinkReady: true
+        property string icon: "A"
+        property int percentage: 40
+    }
+    QtObject {
+        id: mockBattery
+        property bool available: true
+        property int percent: 50
+        property var entries: []
+        property var settings: ({})
+    }
+'''
+STATUS_SERVICES = ("({network: mockNetwork, bluetooth: mockBluetooth, nightlight: mockNightlight, audio: mockAudio, "
+                   "battery: mockBattery, overflow: root.overflow.map(id => ({id: id}))})")
+
 PLAIN = '''
 import QtQuick
 import qs.core
@@ -46,13 +89,16 @@ CENTRED = {
 # Counts the changes of the decision from the second step on: a layout loop never stops changing it.
 WATCH = '''
         onReplacedModulesChanged: root.changes++
+        onStandInsChanged: root.standChanges++
 '''
 
 
 class ReplacedModulesTests(unittest.TestCase):
     """Runs the real Section and ModuleHost of the bar, in an offscreen window."""
 
-    def probe(self, steps: str, width: int = 1000, layout: str = "", widths: str = "({})") -> dict:
+    def probe(self, steps: str, width: int = 1000, layout: str = "", widths: str = "({})",
+              real: bool = False, overflow: str = "[]") -> dict:
+        """`real` puts the quick settings button of the shell where the stand-in is, with mock services."""
         source = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
         visibility = source[source.index("            readonly property int wantedCount:"):
                             source.index("            anchors {\n                top: bar.vertical")]
@@ -75,10 +121,13 @@ import "core/DragModel.js" as DragModel
 ShellRoot {
     id: root
     property var runtime: ({layout: Resolved.emptyLayout(), modules: {}})
-    property var services: ({replaced: ["network", "audio", "battery"]})
+    property var services: %SERVICES%
     property var widths: ({})
-    property var overflow: []
+    property var overflow: %OVERFLOW%
     property int changes: 0
+    property int standChanges: 0
+    // The length of the bar: a step can change it to see what the bar answers on a narrower one.
+    property int barWidth: %WIDTH%
     property list<string> typed: ["audio"]
     signal panelRequested(string moduleId, string output)
 
@@ -103,7 +152,7 @@ ShellRoot {
                 for (const id of island)
                     modules[id] = {id: id, name: id, panel: id === "clock" ? "" : "panel",
                         settings: root.widths[id] ? {width: root.widths[id]} : {},
-                        widget: Qt.resolvedUrl(id === "quicksettings" ? "Button.qml" : "Plain.qml")};
+                        widget: Qt.resolvedUrl(id === "quicksettings" ? "%BUTTON%" : "Plain.qml")};
         root.runtime = {layout: full, modules: modules, bar: {overflow: root.overflow}};
     }
     function hosts() {
@@ -128,10 +177,34 @@ ShellRoot {
             root.request(id);
         return panelHost.opened.slice();
     }
+    // The narrowest bar a module still fits in, with the widths its buttons have now (as the bar measures it).
+    function narrowestFit(id) {
+        const named = {left: leftSection, "center-left": centerLeftSection, center: centerSection,
+                       "center-right": centerRightSection, right: rightSection};
+        const widths = {};
+        const groups = {};
+        for (const name of DragModel.sections())
+            groups[name] = named[name].islandItems.map(island => island.hosts(false).map(host => {
+                widths[host.entry.id] = host.implicitWidth;
+                return host.entry.id;
+            }));
+        for (let width = 1000; width > 0; width--) {
+            const fitted = DragModel.fittedBar(groups, widths, {width: width, spacing: Theme.spacing,
+                padding: Theme.barPadding, controlSpacing: Theme.barControlSpacing,
+                islandSpacing: Theme.flatBar ? 0 : Theme.barPadding});
+            if (!Object.values(fitted).some(section => section.ids.includes(id)))
+                return width + 1;
+        }
+        return 0;
+    }
+    function buttonWidth() {
+        return root.hosts().find(host => host.entry.id === "quicksettings").implicitWidth;
+    }
     function covered() {
         return root.standsInFor("quicksettings", "TEST").sort();
     }
 %STANDS_IN%
+%MOCKS%
     QtObject {
         id: barWindows
         property var instances: [bar]
@@ -144,7 +217,7 @@ ShellRoot {
         property string position: "top"
         readonly property int outerMargin: 0
         readonly property real length: vertical ? height : width
-        width: vertical ? 26 : %WIDTH%
+        width: vertical ? 26 : root.barWidth
         height: vertical ? %WIDTH% : 26
 ''' + visibility + WATCH + sections + '''
     }
@@ -175,7 +248,9 @@ ShellRoot {
 ''' + section
         fixture = (fixture.replace("%WIDTH%", str(width)).replace("%LAYOUT%", layout)
                    .replace("%WIDTHS%", widths).replace("%STEPS%", steps)
-                   .replace("%STANDS_IN%", stands_in))
+                   .replace("%STANDS_IN%", stands_in).replace("%OVERFLOW%", overflow)
+                   .replace("%MOCKS%", STATUS_MOCKS if real else "")
+                   .replace("%SERVICES%", STATUS_SERVICES if real else '({replaced: ["network", "audio", "battery"]})'))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "shell"
             root.mkdir()
@@ -183,6 +258,24 @@ ShellRoot {
             (root.parent / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
             for name in ("core", "ui"):
                 (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            if real:
+                # The module is loaded as test_quicksettings does: a private copy of its directory (not a
+                # link to the one of the tree) next to the linked core and ui, so that its own qmldir and
+                # its relative imports resolve from the fixture. Its brightness tool is one that is not
+                # there, so that nothing of this machine is run.
+                module = root / "modules/quicksettings"
+                shutil.copytree(ROOT / "shell/modules/quicksettings", module)
+                backlight = module / "Backlight.qml"
+                backlight.write_text(backlight.read_text(encoding="utf-8").replace(
+                    '"/usr/bin/brightnessctl"', json.dumps(str(root / "brightnessctl-absent"))), encoding="utf-8")
+                # The shell loads each widget by a file:// URL (the manifest gives path.as_uri()), and Qt then
+                # sees the sibling types of the directory. A relative path would be served by Quickshell's
+                # virtual qs:@ system, which only sees the types of the qmldir ("ElevenStatusIcons is not a
+                # type"): the button is loaded here as the shell does.
+                button = (module / "Widget.qml").as_uri()
+            else:
+                button = "Button.qml"
+            fixture = fixture.replace("%BUTTON%", button)
             (root / "Button.qml").write_text(BUTTON, encoding="utf-8")
             (root / "Plain.qml").write_text(PLAIN, encoding="utf-8")
             (root / "shell.qml").write_text(fixture, encoding="utf-8")
@@ -193,8 +286,14 @@ ShellRoot {
             result = run_in_group([QS, "-p", str(root / "shell.qml"), "--no-color"], env=env, timeout=20)
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
-        for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign"):
-            self.assertNotIn(error, output)
+        # The last three are what Qt and the bar say when a module does not load: the width then measured is
+        # the one of the warning, not of the module, and it would look like a fault of the module's layout.
+        # All the steps run before the RESULT line; the warnings Qt prints after it come from the engine being
+        # torn down by Qt.quit(), so only what precedes it is checked (the whole output if there is no line).
+        checked = output.split("RESULT ", 1)[0]
+        for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign",
+                      "is not a type", "Error loading", "Error al cargar"):
+            self.assertNotIn(error, checked)
         payload = next((line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line), None)
         self.assertIsNotNone(payload, output)
         return json.loads(payload)
@@ -365,6 +464,34 @@ ShellRoot {
         self.assertEqual(results["hidden"], ["audio", "battery", "network"])
         # Shown again, the module opens its own panel: once, not once more from the button.
         self.assertEqual(results["shown"], ["audio"])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_the_status_button_keeps_its_width_whatever_the_bar_answers_on_a_narrow_bar(self):
+        # The real button of a classic theme, standing in for what the tray keeps. Its width is the one of
+        # its icons from the start: were it narrow until the bar gives it modules, it would fit a bar that
+        # the wide one does not, and the bar would take them back and shrink it again, over and over.
+        results = self.probe('''
+            r => {},
+            r => { r.fit =root.narrowestFit("quicksettings"); r.wide = root.buttonWidth();
+                   root.barWidth = r.fit; },
+            r => { r.atFit = {covered: root.covered(), shown: root.state().shown, width: root.buttonWidth()};
+                   root.barWidth = r.fit - 1; },
+            r => { root.standChanges = 0; },
+            r => { r.narrow = {covered: root.covered(), shown: root.state().shown, width: root.buttonWidth(),
+                               changes: root.standChanges}; }
+        ''', layout='{"left": [["network"], ["bluetooth"], ["audio"]], "right": [["tray"], ["quicksettings"]]}',
+                              real=True, overflow='["network", "bluetooth", "audio"]')
+        # The button has the width of its icons from the start (never less than the 44 of a bare one).
+        self.assertGreaterEqual(results["wide"], 44)
+        self.assertGreater(results["fit"], 0)
+        self.assertEqual(results["atFit"]["covered"], ["audio", "bluetooth", "network"])
+        self.assertIn("quicksettings", results["atFit"]["shown"])
+        # One pixel less and the button does not fit: the bar settles on that, with the same width for it.
+        self.assertNotIn("quicksettings", results["narrow"]["shown"])
+        self.assertEqual(results["narrow"]["covered"], [])
+        self.assertEqual(results["narrow"]["changes"], 0)
+        self.assertEqual(results["atFit"]["width"], results["wide"])
+        self.assertEqual(results["narrow"]["width"], results["wide"])
 
 
 if __name__ == "__main__":

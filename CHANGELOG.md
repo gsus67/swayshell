@@ -23,17 +23,24 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   tema (`cielo`, `retro-terminal`…), los módulos sueltos `network`, `bluetooth` y `audio` quedan
   apagados y no están ni en la barra ni en la bandeja: el botón de Ajustes rápidos mostraba el
   icono genérico y se perdía el estado de la red y del volumen. Fuera de Eleven y CrystalShell la
-  tira solo existía con esos temas. Ahora el botón la activa cuando la barra le asigna algún
-  módulo sin botón propio en esa pantalla (`stoodIn` no vacío) y dibuja solo los iconos de esos
-  módulos, para que ninguno se repita; con la lista vacía vuelve el icono genérico. Con otro tema
-  declara como sustituidos los módulos que la bandeja conserva (el caso de un módulo guardado en
-  la flecha) y, con el mismo criterio que las listas del panel, los módulos sueltos apagados
-  (`network` sin `moduleEnabled`, `bluetooth`, `audio` o `battery` sin servicio) que tienen algún
-  estado que mostrar; uno suelto que sigue en la barra no se repite. Los widgets de Ajustes
-  rápidos, brillo, luz nocturna, energía y reloj leen sus servicios con `services?.X`, de modo que
-  un servicio ausente (aún sin cargar o mientras el widget se destruye) no los rompe. La opción
-  de instalar o quitar desde AUR de Inicio ya está protegida por la detección de distribución
-  (`aur_supported` es verdadera solo en Arch): sin cambios. Pruebas en `test_quicksettings.py`.
+  tira solo existía con esos temas. Ahora el botón la activa cuando declara algún
+  módulo como suyo y dibuja solo los iconos de esos módulos, para que ninguno se repita; con la
+  lista vacía vuelve el icono genérico. Con otro tema declara como sustituidos los módulos que
+  la bandeja conserva (el caso de un módulo guardado en la flecha) y los módulos sueltos que la
+  disposición apagó (`network` sin `moduleEnabled`, `bluetooth`, `audio` o `battery` sin
+  servicio) que tienen algún estado que mostrar; uno suelto que sigue en la barra no se repite.
+  Lo declarado sale solo del estado del propio botón, nunca de lo que la barra le asigna
+  (`stoodIn`): antes el ancho del botón dependía de esa respuesta y, en una barra estrecha, la
+  barra quitaba y devolvía módulos sin parar. Para distinguir lo que apagó la disposición de lo
+  que apagó el usuario, el shell lee la copia que la disposición guarda para deshacerse
+  (`eleven-layout.json` o `crystal-layout.json`) con el nuevo adaptador `core/LayoutCopy.qml`
+  y la expone como `services.layoutOff`: un módulo suelto que el usuario apagó a propósito (por
+  ejemplo la batería) ya no reaparece como icono. El audio se sigue mostrando aunque no haya
+  dispositivo cuando lo apagó la disposición o lo lleva el botón. Los widgets de Ajustes
+  rápidos, brillo, luz nocturna, energía y reloj, y también los de CPU, memoria, GPU,
+  temperatura y VPN, leen sus servicios con `services?.X`, de modo que un servicio ausente (aún
+  sin cargar o mientras el widget se destruye) no los rompe. Pruebas en `test_quicksettings.py`,
+  `test_replaced_modules.py` (con el widget real en una barra estrecha) y `test_layout_copy.py`.
 
 - **El botón único de Eleven y CrystalShell ya no pierde el Bluetooth ni el volumen (#398).** Con
   esos temas la disposición apaga los módulos sueltos `bluetooth` y `audio`, pero el botón de
