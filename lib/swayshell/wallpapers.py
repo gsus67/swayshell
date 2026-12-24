@@ -594,11 +594,16 @@ def power_shell_command(swaymsg, state):
     return f'{shlex.quote(swaymsg)} "{power_message(state)}"'
 
 
-def listener_arguments(idle, lock_command, *, screen_off=0, swaymsg=None):
+def listener_arguments(idle, lock_command, *, screen_off=0, swaymsg=None, before_sleep=True):
     """Argv of the managed swayidle listener for a screen-off delay in minutes."""
     safe_config_path(idle)
     minutes = screen_off_minutes(screen_off)
     arguments = [idle, "-w", "lock", lock_command]
+    # `before-sleep` fires on logind's PrepareForSleep (suspend, hibernate, lid close) and, with
+    # -w, swayidle holds logind's delay inhibitor until the lock command returns, which only
+    # happens once the session is locked: the machine never sleeps with the session open.
+    if before_sleep:
+        arguments += ["before-sleep", lock_command]
     if swaymsg:
         safe_config_path(swaymsg)
         wake = power_shell_command(swaymsg, "on")
@@ -666,12 +671,14 @@ def listener_lines(content, *, screen_off=None):
 
 def managed_variants(idle, command, swaymsg):
     """Argvs of every managed listener line swayshell may have launched."""
-    variants = [listener_arguments(idle, command, screen_off=choice, swaymsg=swaymsg)
-                for choice in SCREEN_OFF_CHOICES]
-    # A previous version launched `exec <idle> -w lock <command>` with no swaymsg
-    # clauses and no unlock; it is migrated like the current lines. The lock
-    # handler of the user keeps a different command line and stays foreign.
-    variants.append(listener_arguments(idle, command))
+    variants = [listener_arguments(idle, command, screen_off=choice, swaymsg=swaymsg, before_sleep=before_sleep)
+                for choice in SCREEN_OFF_CHOICES for before_sleep in (True, False)]
+    # Earlier versions launched the line without `before-sleep`, and the first ones as
+    # `exec <idle> -w lock <command>` with no swaymsg clauses and no unlock; all are migrated
+    # like the current lines. The lock handler of the user keeps a different command line and
+    # stays foreign.
+    variants.extend(listener_arguments(idle, command, before_sleep=before_sleep)
+                    for before_sleep in (True, False))
     return variants
 
 

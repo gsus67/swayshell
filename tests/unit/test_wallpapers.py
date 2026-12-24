@@ -58,11 +58,13 @@ class WallpaperTests(unittest.TestCase):
         self.addCleanup(validation.stop)
 
     @staticmethod
-    def expected_listener(screen_off):
+    def expected_listener(screen_off, *, before_sleep=True):
         """Managed swayidle directive for a screen-off delay in minutes."""
         lock = shlex.quote(bg.lock_listener_command())
         power_on = shlex.quote('/usr/bin/swaymsg "output * power on"')
         line = f"exec /usr/bin/swayidle -w lock {lock}"
+        if before_sleep:
+            line += f" before-sleep {lock}"
         if screen_off:
             power_off = shlex.quote('/usr/bin/swaymsg "output * power off"')
             line += f" timeout {screen_off * 60} {power_off} resume {power_on}"
@@ -414,6 +416,37 @@ class WallpaperTests(unittest.TestCase):
         self.write_screen_off(0)
         self.assertEqual(self.change("apply", "lock", "solid", "#112233"), "wallpaper.saved")
         self.assertEqual(preserved_wallpaper_lines(self.sway_config.read_bytes()), [bg.IDLE_MARKER, line])
+
+    def test_listener_locks_the_session_before_suspend_hibernate_and_lid_close(self):
+        # Issue #406: logind's PrepareForSleep reaches swayidle as `before-sleep`; with -w the
+        # delay inhibitor is held until the lock command returns, so the machine sleeps locked.
+        lock = bg.lock_listener_command()
+        for minutes in (0, 10):
+            with self.subTest(minutes=minutes):
+                arguments = bg.listener_arguments(
+                    "/usr/bin/swayidle", lock, screen_off=minutes, swaymsg="/usr/bin/swaymsg")
+                self.assertEqual(arguments[1:6], ["-w", "lock", lock, "before-sleep", lock])
+        self.assertEqual(bg.listener_arguments("/usr/bin/swayidle", lock),
+                         ["/usr/bin/swayidle", "-w", "lock", lock, "before-sleep", lock])
+        self.assertEqual(bg.listener_arguments("/usr/bin/swayidle", lock, before_sleep=False),
+                         ["/usr/bin/swayidle", "-w", "lock", lock])
+
+    @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
+    def test_refresh_listener_migrates_a_listener_without_before_sleep(self, _):
+        # A line written by an earlier version has no `before-sleep`: it is not foreign, it is
+        # rewritten and its running process is among those stopped.
+        old_line = self.expected_listener(10, before_sleep=False)
+        self.sway_config.write_bytes(self.original_sway.replace(END, old_line + b"\n" + END))
+        result, stop, live, variants = self.refresh("10")
+        self.assertTrue(result)
+        updated = self.sway_config.read_bytes()
+        self.assertIn(self.expected_listener(10) + b"\n", updated)
+        self.assertNotIn(old_line + b"\n", updated)
+        lock = bg.lock_listener_command()
+        self.assertIn(bg.listener_arguments("/usr/bin/swayidle", lock, screen_off=10,
+                                            swaymsg="/usr/bin/swaymsg", before_sleep=False), variants)
+        self.assertIn(bg.listener_arguments("/usr/bin/swayidle", lock, before_sleep=False), variants)
+        stop.assert_called_once_with(variants)
 
     @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
     def test_listener_line_timeout_resume_and_unlock_follow_each_delay(self, _):

@@ -204,6 +204,13 @@ requisitos (`swaylock`, `pgrep`, `systemd-run` o el entorno de sesión), se
 intenta el bloqueo nativo. Un fallo al ejecutar swaylock se comunica como error.
 La inactividad y el apagado de pantallas siguen delegados en `swayidle`, cuyo
 listener invoca el mismo comando y respeta la selección en cada bloqueo.
+El listener gestionado lleva además `before-sleep` con ese comando: logind avisa
+(`PrepareForSleep`) antes de suspender, hibernar o cerrar la tapa y, con `-w`,
+`swayidle` mantiene el inhibidor de retraso hasta que el comando termina, es decir,
+hasta que la sesión está bloqueada (`swayshellctl lock` solo retorna entonces). Las
+líneas escritas por versiones anteriores, sin `before-sleep`, se reconocen como
+propias y se migran al refrescar el listener; un listener de `swayidle` del
+usuario se respeta tal cual y es él quien debe añadir `before-sleep`.
 Los ejecutables se resuelven a rutas absolutas y se ejecutan con listas de
 argumentos, sin construir órdenes de shell con el ajuste de usuario.
 

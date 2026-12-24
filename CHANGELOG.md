@@ -9,6 +9,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La sesión se bloquea antes de suspender, hibernar o cerrar la tapa (#406).** El listener
+  gestionado de `swayidle` solo atendía `lock` (la orden de bloqueo de logind) y la inactividad:
+  al suspender, hibernar o cerrar la tapa el equipo dormía con la sesión abierta y al despertar
+  quedaba al descubierto. Ahora lleva `before-sleep` con el mismo comando de bloqueo; con `-w`,
+  `swayidle` mantiene el inhibidor de retraso de logind hasta que `swayshellctl lock` retorna,
+  que solo ocurre con la sesión ya bloqueada. Las líneas anteriores, sin `before-sleep`, se
+  reconocen como propias, se reescriben y su proceso en marcha se detiene al refrescar el
+  listener. Un listener de `swayidle` del usuario se respeta y debe añadir `before-sleep` por su
+  cuenta (documentado en `docs/DISENO.md` y `docs/STARTMENU.md`). No añade sondeos.
+
 - **El botón único de Eleven y CrystalShell ya no pierde el Bluetooth ni el volumen (#398).** Con
   esos temas la disposición apaga los módulos sueltos `bluetooth` y `audio`, pero el botón de
   Ajustes rápidos solo dibujaba red, volumen y batería: el Bluetooth desaparecía de la barra y el
