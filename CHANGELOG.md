@@ -9,6 +9,23 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Siete fallos del instalador (#411).**
+  - El acceso por consola en `tty1` ya no se ofrece cuando `login_profile()` está vacío (fish,
+    tcsh, nu…): la ventana no pasa `--tty-login` y la terminal avisa con el nombre de la shell
+    (`install.tty_login_unsupported`) en vez de omitirlo en silencio.
+  - Desinstalar retira `~/.config/xdg-desktop-portal/sway-portals.conf` si es un archivo normal
+    idéntico a `config/sway-portals.conf` (y el enlace `app` es de esta copia); si no, lo conserva
+    y lo avisa (`install.portal_removed`, `install.portal_kept`, `install.dry_uninstall_portal`).
+  - `install.log` ya no se trunca: cada ejecución añade una cabecera con la fecha
+    (`install.log_header`) y, pasado 1 MiB, el registro anterior pasa a `install.log.1`.
+  - `edit_sway`, `edit_login` y la recarga de Sway usan el `python3` validado (≥ 3.11) y no el
+    primero del `PATH`.
+  - Las unidades `sway-bar.service` de las versiones antiguas (rutas `%E/sway-bar/app`) se
+    reconocen como propias (`LEGACY_UNIT` en `lib/swayshell/units.py`, con sus SHA-256) y se
+    retiran sin dejar dos barras; las editadas conservan su copia `.swayshell.bak`. Las pruebas
+    usan ya el contenido real de esas unidades.
+  - `bootstrap.sh` rechaza ejecutarse como root en el idioma del sistema (antes solo en español);
+    se añade una prueba para `en@*` en ambos scripts (la regla ya lo cubría).
 - **Las pruebas ya no dependen del idioma heredado del entorno (#402).** Con la regla de idioma
   del sistema (#397), `test_swayshellctl_lock_invokes_ipc_and_reports_error_when_unavailable`
   fallaba si quien las lanzaba tenía `LANG=en_US.UTF-8` (esperaba «No se pudo bloquear» y salía
