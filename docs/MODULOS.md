@@ -966,9 +966,19 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
 
 Las lecturas sysfs usan `FileView` sin procesos; fuentes inválidas se reintentan
 cada 30 segundos sin avisos repetidos. Los ejecutables se comprueban una sola
-vez por vida del servicio. Las operaciones cortas cierran stdin, descartan
-stderr, limitan la salida total a 64 KiB conservadores y tienen un tiempo límite de
-15 segundos mediante `Timer`; no se solapan. El proceso persistente de luz
+vez por vida del servicio, salvo que la comprobación tarde más de 1,5 segundos
+(el sistema muy cargado) o la maten con una señal: eso no decide nada, la orden
+en curso termina con error, quien solo espera la comprobación recibe la señal
+`probeEnded()` (y deja de esperar: Luz nocturna descarta el arranque pendiente,
+la lectura de atajos avisa de que no está disponible y el sondeo de gamma libera
+los controles) y se vuelve a comprobar la próxima vez, en vez de dar el
+ejecutable por ausente hasta reiniciar el shell. Una orden pedida mientras la
+comprobación vencida aún se cierra espera una comprobación nueva. El servicio de
+perfiles de energía también oye `probeEnded()` (`failPoll()`): el panel muestra
+«no disponible» en vez de dejar los botones desactivados sin mensaje. Las
+operaciones cortas cierran stdin, descartan stderr, limitan la salida total a
+64 KiB conservadores y tienen un tiempo límite de 15 segundos mediante `Timer`;
+no se solapan. El proceso persistente de luz
 nocturna limita su salida a 16 KiB y termina si supera ese presupuesto.
 Los argumentos son listas, sin intérprete shell. Los parsers y las listas
 permitidas residen en `HardwareModel.js`; sus fixtures Node, pruebas de
