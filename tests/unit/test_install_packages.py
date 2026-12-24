@@ -161,6 +161,9 @@ class InstallerPackagesTests(unittest.TestCase):
                   f'    *) printf "%s\\n" {shlex.quote(origin)} ;; esac ;;\n'
                   f'  status) printf "%s" {shlex.quote("?? local-file" if dirty else "")} ;;\n'
                   '  symbolic-ref) printf "refs/heads/main\\n" ;;\n'
+                  # The stable channel (the default) asks for the release tags, then for the commit it fetched.
+                  '  ls-remote) printf "%s\\trefs/tags/v1.2.3\\n" 1111111111111111111111111111111111111111 ;;\n'
+                  '  rev-parse) printf "1111111111111111111111111111111111111111\\n" ;;\n'
                   '  clone) dest=${!#}; mkdir -p -- "$dest/scripts"\n'
                   '    printf \'printf "installer <%%s>\\\\n" "$@" >> "$LOG"\\n\' > "$dest/scripts/install.sh" ;;\n'
                   'esac\n')
@@ -723,6 +726,433 @@ class InstallerPackagesTests(unittest.TestCase):
         result = self.bootstrap("--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ran", self.log.read_text())
+
+    # The channel (docs/ACTUALIZACIONES.md) decides where a rerun moves a Git checkout. These use real Git
+    # against a local upstream that the `git` stub puts in place of the official origin.
+    def real_git(self, *args):
+        env = {"PATH": "/usr/bin", "HOME": str(self.home), "GIT_CONFIG_GLOBAL": "/dev/null",
+               "GIT_CONFIG_NOSYSTEM": "1", "GIT_ALLOW_PROTOCOL": "file",
+               "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+        result = subprocess.run(  # noqa: S603 - fixed Git on fixture repositories
+            ["/usr/bin/git", *args], env=env, capture_output=True, text=True, check=False, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def real_upstream(self, *history, lightweight=("v0.0.1",)):
+        """Commits on main, in order: (name, tags). A commit's installer logs its name and arguments."""
+        self.env.pop("SWAYSHELL_RELEASE", None)
+        self.upstream = self.home / "upstream"
+        self.real_git("init", "-q", "-b", "main", str(self.upstream))
+        commits = []
+        for name, tags in history:
+            script = self.upstream / "scripts/install.sh"
+            script.parent.mkdir(exist_ok=True)
+            script.write_text(f'printf "{name} <%s>\\n" "$@" >> "$LOG"\n', encoding="utf-8")
+            self.real_git("-C", str(self.upstream), "add", "scripts/install.sh")
+            self.real_git("-C", str(self.upstream), "commit", "-q", "-m", name)
+            for tag in tags:
+                self.real_git("-C", str(self.upstream), "tag", *(() if tag in lightweight else ("-a", "-m", tag)), tag)
+            commits.append(self.real_git("-C", str(self.upstream), "rev-parse", "HEAD"))
+        # Only the official origin is replaced, and only for the transport; its URL stays in the checkout.
+        self.stub("git", 'out=()\nwhile (( $# )); do\n'
+                  '  if [[ $1 == -c && ( $2 == protocol.allow=never || $2 == protocol.https.allow=always ) ]]; then\n'
+                  '    shift 2; continue; fi\n'
+                  f'  if [[ $1 == {shlex.quote(ORIGIN)} ]]; then out+=({shlex.quote(str(self.upstream))}); '
+                  'else out+=("$1"); fi\n'
+                  '  shift\ndone\n'
+                  'GIT_ALLOW_PROTOCOL=file exec /usr/bin/git "${out[@]}"\n')
+        return commits
+
+    def real_checkout(self, tag=None, *, depth=True):
+        """A checkout as the installers leave it: a clone (at a release tag, adopted as main) or the quick install."""
+        arguments = ["clone", "-q", *(("--depth", "1") if depth else ()), *(("--branch", tag) if tag else ())]
+        self.real_git(*arguments, f"file://{self.upstream}", str(self.source))
+        if tag:
+            self.real_git("-C", str(self.source), "switch", "-q", "-c", "main")
+            self.real_git("-C", str(self.source), "config", "branch.main.remote", "origin")
+            self.real_git("-C", str(self.source), "config", "branch.main.merge", "refs/heads/main")
+        self.real_git("-C", str(self.source), "remote", "set-url", "origin", ORIGIN)
+
+    def head(self):
+        return self.real_git("-C", str(self.source), "rev-parse", "HEAD")
+
+    def set_channel(self, content):
+        config = self.home / ".config/swayshell/config.json"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(content, encoding="utf-8")
+
+    def test_rerun_keeps_a_stable_install_on_the_latest_release_instead_of_main(self):
+        commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ("v0.0.2",)), ("dev", ()))
+        for content in (None, '{"updateChannel": "stable"}'):
+            with self.subTest(config=content):
+                shutil.rmtree(self.source, ignore_errors=True)
+                self.log.unlink(missing_ok=True)
+                self.real_checkout("v0.0.1")
+                if content is not None:
+                    self.set_channel(content)
+                result = self.bootstrap("--yes")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.head(), commits[1])
+                self.assertNotEqual(self.head(), commits[2])
+                self.assertEqual(self.log.read_text(), "two <--yes>\n")
+                # Running it again changes nothing.
+                self.assertEqual(self.bootstrap("--yes").returncode, 0)
+                self.assertEqual(self.head(), commits[1])
+
+    def test_stable_picks_the_highest_release_by_number_and_ignores_other_tags(self):
+        commits = self.real_upstream(
+            ("c1", ("v0.0.1",)), ("c2", ("v0.0.9",)), ("c3", ("v0.0.10",)),
+            ("c4", ("v0.0.11-rc1", "v01.0.0", "latest")), ("dev", ()))
+        self.real_checkout("v0.0.1")
+        result = self.bootstrap("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.head(), commits[2])
+        self.assertEqual(self.log.read_text(), "c3 <--yes>\n")
+
+    def test_main_channel_still_follows_main(self):
+        commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ("v0.0.2",)), ("dev", ()))
+        self.real_checkout("v0.0.1")
+        self.set_channel('{"updateChannel": "main"}')
+        result = self.bootstrap("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.head(), commits[2])
+        self.assertEqual(self.log.read_text(), "dev <--yes>\n")
+
+    def test_xdg_config_home_selects_the_channel(self):
+        commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ("v0.0.2",)), ("dev", ()))
+        self.real_checkout("v0.0.1")
+        config = self.home / "xdg/swayshell/config.json"
+        config.parent.mkdir(parents=True)
+        config.write_text('{"updateChannel": "main"}', encoding="utf-8")
+        self.set_channel('{"updateChannel": "stable"}')
+        self.env["XDG_CONFIG_HOME"] = str(self.home / "xdg")
+        self.assertEqual(self.bootstrap("--yes").returncode, 0)
+        self.assertEqual(self.head(), commits[2])
+
+    def test_stable_never_leaves_a_checkout_that_is_ahead_of_the_release(self):
+        # The quick install clones main, which is ahead of the last release: shallow hides why.
+        for depth in (True, False):
+            with self.subTest(depth=depth):
+                shutil.rmtree(self.source, ignore_errors=True)
+                shutil.rmtree(self.home / "upstream", ignore_errors=True)
+                self.log.unlink(missing_ok=True)
+                commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ()), ("dev", ()))
+                self.real_checkout(depth=depth)
+                result = self.bootstrap("--yes")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.head(), commits[2])
+                self.assertIn("por delante del último release estable", result.stderr)
+                self.assertEqual(self.log.read_text(), "dev <--yes>\n")
+
+    def test_stable_refuses_a_shallow_checkout_that_diverged_from_the_release(self):
+        # A depth-1 copy of main whose origin then rewrote main and published v0.0.2 on the new history:
+        # the copy hides why it cannot fast-forward, but it is not ahead of anything.
+        self.real_upstream(("one", ("v0.0.1",)), ("dev", ()))
+        self.real_checkout()
+        old = self.head()
+        shutil.rmtree(self.home / "upstream")
+        commits = self.real_upstream(("fresh", ("v0.0.2",)), ("fresh-dev", ()))
+        self.assertNotIn(old, commits)
+        for language, message, ahead in (("es", "avance rápido al último release", "por delante"),
+                                         ("en", "fast-forwarded to the latest release", "already ahead")):
+            with self.subTest(language=language):
+                self.env["LANG"] = language
+                result = self.bootstrap("--yes")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertNotIn(ahead, result.stderr)
+                self.assertEqual(self.head(), old)
+                self.assertFalse(self.log.exists())
+
+    def test_stable_refuses_a_complete_checkout_that_diverged_from_the_release(self):
+        commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ("v0.0.2",)))
+        self.real_checkout("v0.0.1", depth=False)
+        (self.source / "local").write_text("local commit\n", encoding="utf-8")
+        self.real_git("-C", str(self.source), "add", "local")
+        self.real_git("-C", str(self.source), "commit", "-q", "-m", "local")
+        local = self.head()
+        for language, message in (("es", "avance rápido al último release"), ("en", "fast-forwarded to the latest release")):
+            self.env["LANG"] = language
+            result = self.bootstrap("--yes")
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(message, result.stderr)
+            self.assertEqual(self.head(), local)
+            self.assertNotEqual(local, commits[1])
+            self.assertFalse(self.log.exists())
+
+    def test_stable_without_published_releases_never_falls_back_to_main(self):
+        commits = self.real_upstream(("one", ()), ("dev", ()))
+        self.real_checkout(depth=False)
+        self.real_git("-C", str(self.source), "reset", "-q", "--hard", commits[0])
+        for language, message in (("es", "No hay tags estables"), ("en", "No stable vX.Y.Z tags")):
+            self.env["LANG"] = language
+            result = self.bootstrap("--yes")
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(message, result.stderr)
+            self.assertEqual(self.head(), commits[0])
+            self.assertFalse(self.log.exists())
+
+    def test_an_invalid_channel_stops_before_touching_the_checkout(self):
+        commits = self.real_upstream(("one", ("v0.0.1",)), ("dev", ()))
+        self.real_checkout("v0.0.1")
+        for content in ('{"updateChannel": "beta"}', '{"updateChannel": null}', "not json", "[]"):
+            for language, message in (("es", "canal válido"), ("en", "valid channel")):
+                with self.subTest(config=content, language=language):
+                    self.set_channel(content)
+                    self.env["LANG"] = language
+                    result = self.bootstrap("--yes")
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(message, result.stderr)
+                    self.assertEqual(self.head(), commits[0])
+                    self.assertFalse(self.log.exists())
+
+    def test_dry_run_changes_nothing_for_either_channel(self):
+        commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ("v0.0.2",)), ("dev", ()))
+        self.real_checkout("v0.0.1")
+        cases = (
+            (None, "es", "canal stable", "sin pasar a main"),
+            ('{"updateChannel": "stable"}', "en", "stable channel", "never to main"),
+            ('{"updateChannel": "main"}', "es", "canal main", "hasta main"),
+            ('{"updateChannel": "main"}', "en", "main channel", "to main of"),
+        )
+        for content, language, channel, destination in cases:
+            with self.subTest(config=content, language=language):
+                if content is not None:
+                    self.set_channel(content)
+                self.env["LANG"] = language
+                result = self.bootstrap("--dry-run")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(str(self.source), result.stdout)
+                self.assertIn(channel, result.stdout)
+                self.assertIn(destination, result.stdout)
+                self.assertEqual(self.head(), commits[0])
+                self.assertFalse(self.log.exists())
+
+    def guard_git(self, guard):
+        """Run `guard` (Bash, with "$@" the Git arguments) before the Git that follows the fixture origin."""
+        real = self.bin / "git-real"
+        if not real.exists():
+            (self.bin / "git").rename(real)
+        # The bootstrap runs Git under `env -i`: STUB_BIN is gone there, so the path is fixed in the stub.
+        self.stub("git", guard + f'exec {shlex.quote(str(real))} "$@"\n')
+
+    def test_dry_run_never_touches_the_network_for_either_channel(self):
+        commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ("v0.0.2",)), ("dev", ()))
+        self.real_checkout("v0.0.1")
+        self.guard_git('for argument in "$@"; do case $argument in\n'
+                       '  ls-remote|fetch|clone|pull|push) : > "$HOME/network"; exit 99 ;;\n'
+                       'esac; done\n')
+        shutil.rmtree(self.upstream)
+        for content in (None, '{"updateChannel": "main"}'):
+            for language in ("es", "en"):
+                with self.subTest(config=content, language=language):
+                    if content is not None:
+                        self.set_channel(content)
+                    self.env["LANG"] = language
+                    result = self.bootstrap("--dry-run")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertFalse((self.home / "network").exists())
+                    self.assertEqual(self.head(), commits[0])
+                    self.assertFalse(self.log.exists())
+
+    def test_dry_run_mentions_the_checkout_that_is_ahead_or_diverged_on_stable(self):
+        self.real_upstream(("one", ("v0.0.1",)), ("dev", ()))
+        self.real_checkout("v0.0.1")
+        for language, ahead, diverged in (("es", "ya va por delante", "desviada"),
+                                          ("en", "already ahead", "diverged")):
+            with self.subTest(language=language):
+                self.env["LANG"] = language
+                result = self.bootstrap("--dry-run")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(ahead, result.stdout)
+                self.assertIn(diverged, result.stdout)
+
+    def test_stable_follows_a_release_that_was_rewritten_upstream(self):
+        commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ("v0.0.2",)))
+        self.real_checkout("v0.0.1")
+        self.assertEqual(self.bootstrap("--yes").returncode, 0)
+        self.assertEqual(self.head(), commits[1])
+        # The origin publishes v0.0.2 again on a sibling of the commit the copy already fetched.
+        upstream = str(self.upstream)
+        self.real_git("-C", upstream, "switch", "-q", "-c", "rewrite", commits[0])
+        (self.upstream / "scripts/install.sh").write_text('printf "rewritten <%s>\n" "$@" >> "$LOG"\n', encoding="utf-8")
+        self.real_git("-C", upstream, "commit", "-q", "-a", "-m", "rewritten")
+        rewritten = self.real_git("-C", upstream, "rev-parse", "HEAD")
+        self.real_git("-C", upstream, "tag", "-f", "v0.0.2", rewritten)
+        self.real_git("-C", str(self.source), "reset", "-q", "--hard", commits[0])
+        self.log.unlink()
+        result = self.bootstrap("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.head(), rewritten)
+        self.assertEqual(self.log.read_text(), "rewritten <--yes>\n")
+
+    def test_stable_leaves_a_local_tag_of_the_same_name_alone(self):
+        commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ("v0.0.2",)))
+        self.real_checkout("v0.0.1")
+        self.real_git("-C", str(self.source), "tag", "v0.0.2", commits[0])
+        result = self.bootstrap("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.head(), commits[1])
+        self.assertEqual(self.real_git("-C", str(self.source), "rev-parse", "refs/tags/v0.0.2"), commits[0])
+
+    def test_stable_refuses_a_release_tag_that_is_not_a_commit(self):
+        commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ()))
+        tree = self.real_git("-C", str(self.upstream), "rev-parse", "HEAD^{tree}")
+        self.real_git("-C", str(self.upstream), "tag", "v0.0.2", tree)
+        self.real_checkout("v0.0.1")
+        for language, message in (("es", "no es un commit"), ("en", "is not a commit")):
+            with self.subTest(language=language):
+                self.env["LANG"] = language
+                result = self.bootstrap("--yes")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(self.head(), commits[0])
+                self.assertFalse(self.log.exists())
+
+    def test_stable_stops_when_the_releases_cannot_be_queried_or_fetched(self):
+        commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ("v0.0.2",)))
+        self.real_checkout("v0.0.1")
+        self.guard_git('for argument in "$@"; do case $argument in\n'
+                       '  fetch) echo "fatal: injected" >&2; exit 128 ;;\n'
+                       'esac; done\n')
+        for language, message in (("es", "No se pudo traer el release v0.0.2"), ("en", "Could not fetch the v0.0.2 release")):
+            with self.subTest(step="fetch", language=language):
+                self.env["LANG"] = language
+                result = self.bootstrap("--yes")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(self.head(), commits[0])
+                self.assertFalse(self.log.exists())
+        shutil.rmtree(self.upstream)
+        for language, message in (("es", "No se pudieron consultar los releases"), ("en", "Could not query the published releases")):
+            with self.subTest(step="ls-remote", language=language):
+                self.guard_git("")
+                self.env["LANG"] = language
+                result = self.bootstrap("--yes")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(self.head(), commits[0])
+                self.assertFalse(self.log.exists())
+
+    def test_stable_reports_a_git_failure_comparing_a_complete_copy_as_a_failure(self):
+        self.real_upstream(("one", ("v0.0.1",)), ("two", ("v0.0.2",)))
+        self.real_checkout("v0.0.1", depth=False)
+        (self.source / "local").write_text("local commit\n", encoding="utf-8")
+        self.real_git("-C", str(self.source), "add", "local")
+        self.real_git("-C", str(self.source), "commit", "-q", "-m", "local")
+        local = self.head()
+        # Only the walk from the release (the one that tells ahead from diverged) fails fatally.
+        self.guard_git('args=("$@")\nfor index in "${!args[@]}"; do\n'
+                       '  if [[ ${args[index]} == --is-ancestor && ${args[index + 1]} != HEAD ]]; then\n'
+                       '    echo "fatal: injected" >&2; exit 128; fi\n'
+                       'done\n')
+        for language, message in (("es", "Git falló al comparar"), ("en", "Git failed while comparing")):
+            with self.subTest(language=language):
+                self.env["LANG"] = language
+                result = self.bootstrap("--yes")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertNotIn("avance rápido", result.stderr)
+                self.assertNotIn("fast-forwarded", result.stderr)
+                self.assertEqual(self.head(), local)
+                self.assertFalse(self.log.exists())
+
+    def test_stable_reports_a_git_failure_checking_for_a_fast_forward_as_a_failure(self):
+        commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ("v0.0.2",)))
+        # Only the first check (is HEAD part of the release?) fails fatally, in a shallow and a complete copy.
+        for depth in (True, False):
+            shutil.rmtree(self.source, ignore_errors=True)
+            self.real_checkout("v0.0.1", depth=depth)
+            self.guard_git('args=("$@")\nfor index in "${!args[@]}"; do\n'
+                           '  if [[ ${args[index]} == --is-ancestor && ${args[index + 1]} == HEAD ]]; then\n'
+                           '    echo "fatal: injected" >&2; exit 128; fi\n'
+                           'done\n')
+            for language, message in (("es", "Git falló al comparar"), ("en", "Git failed while comparing")):
+                with self.subTest(shallow=depth, language=language):
+                    self.env["LANG"] = language
+                    result = self.bootstrap("--yes")
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(message, result.stderr)
+                    self.assertNotIn("avance rápido", result.stderr)
+                    self.assertNotIn("fast-forwarded", result.stderr)
+                    self.assertEqual(self.head(), commits[0])
+                    self.assertFalse(self.log.exists())
+
+    def test_main_distinguishes_a_diverged_copy_from_a_git_failure(self):
+        self.real_upstream(("one", ("v0.0.1",)), ("dev", ()))
+        self.set_channel('{"updateChannel": "main"}')
+        for depth in (True, False):
+            shutil.rmtree(self.source, ignore_errors=True)
+            self.real_checkout("v0.0.1", depth=depth)
+            (self.source / "local").write_text("local commit\n", encoding="utf-8")
+            self.real_git("-C", str(self.source), "add", "local")
+            self.real_git("-C", str(self.source), "commit", "-q", "-m", "local")
+            local = self.head()
+            # A real divergence (status 1) keeps its own message...
+            self.guard_git("")
+            for language, message in (("es", "no se puede actualizar por avance rápido"),
+                                      ("en", "cannot be fast-forwarded")):
+                with self.subTest(case="diverged", shallow=depth, language=language):
+                    self.env["LANG"] = language
+                    result = self.bootstrap("--yes")
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(message, result.stderr)
+                    self.assertNotIn("Git falló", result.stderr)
+                    self.assertNotIn("Git failed", result.stderr)
+                    self.assertEqual(self.head(), local)
+                    self.assertFalse(self.log.exists())
+            # ...and a fatal Git error (status 128) is reported as a Git failure, not as a divergence.
+            self.guard_git('args=("$@")\nfor index in "${!args[@]}"; do\n'
+                           '  if [[ ${args[index]} == --is-ancestor ]]; then\n'
+                           '    echo "fatal: injected" >&2; exit 128; fi\n'
+                           'done\n')
+            for language, message in (("es", "Git falló al comparar la copia con main"),
+                                      ("en", "Git failed while comparing the checkout with main")):
+                with self.subTest(case="failure", shallow=depth, language=language):
+                    self.env["LANG"] = language
+                    result = self.bootstrap("--yes")
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(message, result.stderr)
+                    self.assertNotIn("avance rápido", result.stderr)
+                    self.assertNotIn("fast-forwarded", result.stderr)
+                    self.assertEqual(self.head(), local)
+                    self.assertFalse(self.log.exists())
+
+    def test_main_stops_with_a_message_when_main_cannot_be_fetched(self):
+        self.real_upstream(("one", ("v0.0.1",)), ("dev", ()))
+        self.set_channel('{"updateChannel": "main"}')
+        self.real_checkout("v0.0.1")
+        before = self.head()
+        self.guard_git('for argument in "$@"; do case $argument in\n'
+                       '  fetch) echo "fatal: injected" >&2; exit 128 ;;\n'
+                       'esac; done\n')
+        for language, message in (("es", "No se pudo traer main del origen."),
+                                  ("en", "Could not fetch main from the origin.")):
+            with self.subTest(language=language):
+                self.env["LANG"] = language
+                result = self.bootstrap("--yes")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertNotIn("Git falló", result.stderr)
+                self.assertNotIn("Git failed", result.stderr)
+                self.assertEqual(self.head(), before)
+                self.assertFalse(self.log.exists())
+
+    def test_dry_run_rejects_an_invalid_channel_like_a_real_run(self):
+        commits = self.real_upstream(("one", ("v0.0.1",)), ("dev", ()))
+        self.real_checkout("v0.0.1")
+        for content in ('{"updateChannel": "beta"}', "not json"):
+            for language, message in (("es", "canal válido"), ("en", "valid channel")):
+                with self.subTest(config=content, language=language):
+                    self.set_channel(content)
+                    self.env["LANG"] = language
+                    result = self.bootstrap("--dry-run")
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(message, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(self.head(), commits[0])
+                    self.assertFalse(self.log.exists())
 
     def test_optionals_are_declined_without_tty_and_installation_continues(self):
         for name in ("quickshell", "sway", "foot", "git", "brave-browser"):
