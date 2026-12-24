@@ -531,8 +531,9 @@ esta copia no es válida, no se puede ni mirar el generador: lo avisa como tal, 
 decir que lo conserva, y no lo quita. Si la carpeta de configuración es un enlace o no
 se puede leer, no se toca el lanzador ni la lista de aplicaciones predeterminadas,
 pero el generador de miniaturas se sigue quitando. En ambos casos avisa por el error
-estándar de que no pudo retirarlo del todo y la desinstalación continúa y termina con
-éxito (el único fallo que la hace terminar con error es el de `foot.ini`, abajo). Si lo habías desactivado desde el menú, la marca
+estándar de que no pudo retirarlo del todo y la desinstalación continúa (este paso del
+controlador de `.exe` no la hace terminar con error; otros pasos sí pueden hacerlo,
+como el de `foot.ini`, abajo). Si lo habías desactivado desde el menú, la marca
 `~/.config/swayshell/exe-handler-opt-out` se mantiene como elección tuya. Los
 accesos directos de juegos (`swayshell-exe-*.desktop`) que crea el controlador al
 abrir un `.exe` no se borran. La previsualización con `--dry-run` solo lo anuncia si
