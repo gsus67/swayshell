@@ -73,6 +73,23 @@ class ShellSourceTests(unittest.TestCase):
             if "onCheckedChanged" in source:
                 self.assertRegex(source, r"\bcheck\(\)", str(path.relative_to(ROOT)))
 
+    def test_consumers_that_wait_for_checked_also_hear_that_the_check_decided_nothing(self):
+        # A check that outlasts its deadline (or is ended by a signal) leaves `checked` false for good:
+        # whoever keeps a wait flag until `checked` changes must drop it on probeEnded.
+        runner = strip_qml_comments((ROOT / "shell/core/LocalRunner.qml").read_text(encoding="utf-8"))
+        self.assertRegex(runner, r"signal probeEnded\(\)")
+        self.assertEqual(len(re.findall(r"\bprobeEnded\(\)", runner)), 2)  # the signal and its one emission
+        for path, flag in (("shell/modules/quicksettings/GammaProbe.qml", r"probe\.waiting\s*=\s*false"),
+                           ("shell/core/KeybindingsService.qml", r"service\.waitingForReader\s*=\s*false"),
+                           ("shell/core/NightlightService.qml", r"startPending\s*=\s*false"),
+                           ("shell/core/PowerProfilesService.qml", r"onProbeEnded\s*:\s*service\.failPoll\(\)")):
+            source = strip_qml_comments((ROOT / path).read_text(encoding="utf-8"))
+            self.assertRegex(source, r"onProbeEnded\s*:", path)
+            self.assertRegex(source, flag, path)
+        keys = strip_qml_comments((ROOT / "shell/core/KeybindingsService.qml").read_text(encoding="utf-8"))
+        handler = re.search(r"onProbeEnded\s*:.*?\n        \}", keys, re.S).group(0)
+        self.assertIn('service.message("about.keys.unavailable")', handler)
+
     def test_services_look_for_nothing_and_start_nothing_at_startup(self):
         # Regla 2: ni `test -x`, ni bluetoothctl, ni brightnessctl, ni sondeo periódico al arrancar.
         def source_of(path):
@@ -921,7 +938,15 @@ ShellRoot {
             service = (ROOT / "shell/core/PowerService.qml").read_text(encoding="utf-8")
             service = service.replace('"HardwareModel.js"', '"core/HardwareModel.js"')
             service = service.replace("LocalRunner {", "ProbeRunner {")
+            # Hibernating locks first (#406): the session is already locked here, so it goes straight on.
+            self.assertIn("property var lockScreen: null", service)
+            service = service.replace("property var lockScreen: null", "property var lockScreen: lockedScreen")
             (root / "ProbePower.qml").write_text(service[:service.rindex("}")] + '''
+    QtObject {
+        id: lockedScreen
+        readonly property bool secure: true
+        function lock() { throw new Error("the session was already locked"); }
+    }
     property var executions: []
     property string hibernateReply: 's "na"'
     component ProbeRunner: Item {
