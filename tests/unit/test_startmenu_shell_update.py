@@ -143,11 +143,28 @@ class ShellUpdateTests(unittest.TestCase):
         for option in ("core.attributesFile=/dev/null", "core.excludesFile=/dev/null"):
             self.assertIn(option, shell_update.OPTIONS)
 
+    def test_file_ignored_only_by_the_user_ignore_file_still_counts_as_a_change(self):
+        # The user's ignore file is not applied (core.excludesFile=/dev/null), so it cannot hide a local file.
+        home = self.root / "home"
+        for base in (self.root / "config", home / ".config"):
+            (base / "git").mkdir(parents=True)
+            (base / "git/ignore").write_text("local-only\n")
+        self.enterContext(patch.dict(os.environ, {"HOME": str(home)}))
+        (self.clone / "local-only").write_text("x\n")
+        self.assertEqual(self.git(self.clone, "status", "--porcelain", "--untracked-files=all"), "?? local-only")
+        self.newer_version()
+        status, output, prompt = self.run_update("y")
+        self.assertEqual(status, 1, output)
+        self.assertIn("local changes", output)
+        prompt.assert_not_called()
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+
     def test_clone_attributes_file_is_rejected_before_it_can_rewrite_the_scripts(self):
         (self.clone / ".git/info").mkdir(exist_ok=True)
         attributes = self.clone / ".git/info/attributes"
         latest = self.newer_version()
-        for content in ("* text eol=crlf\n", "# comment\n"):
+        # Like scripts/bootstrap.sh, the file is refused whatever it holds, even when empty.
+        for content in ("* text eol=crlf\n", "# comment\n", ""):
             with self.subTest(content=content):
                 attributes.write_text(content)
                 status, output, prompt = self.run_update("y")
@@ -156,7 +173,7 @@ class ShellUpdateTests(unittest.TestCase):
                 prompt.assert_not_called()
                 self.assertFalse(any("fetch" in args for args in self.calls))
                 self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
-        attributes.write_text("")
+        attributes.unlink()
         status, output, _ = self.run_update("y")
         self.assertEqual(status, 0, output)
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), latest)
@@ -872,23 +889,92 @@ class ShellUpdateTests(unittest.TestCase):
                            "core.excludesFile=/dev/null", "core.fsmonitor=false", "protocol.allow=never"):
                 self.assertIn(f"-c {option}", call)
 
+    def fresh_release_clone(self):
+        """A detached release clone whose directory is removed when the test ends, even if it fails."""
+        shutil.rmtree(self.root / "home", ignore_errors=True)  # left by a failed earlier subtest
+        home, destination = self.detached_release_clone()
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        return home, destination
+
+    def refused_adoption(self, home, destination):
+        """Runs the adoption with a recording Git: it must warn, run no Git command and not create main."""
+        recorder = self.root / "recorder"
+        recorder.mkdir(exist_ok=True)
+        log = self.root / "git-calls"
+        log.unlink(missing_ok=True)
+        fake = recorder / "git"
+        fake.write_text(f"#!/bin/bash\nprintf '%s\\n' \"$*\" >> {shlex.quote(str(log))}\nexec /usr/bin/git \"$@\"\n")
+        fake.chmod(0o700)
+        result = self.adopt_release(home, destination, path=f"{recorder}:{os.environ['PATH']}")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("install.release_config_unsupported", result.stderr)
+        self.assertNotIn("install.release_branch_failed", result.stderr)
+        # Only the raw read of .git/config (which honors none of it) may run before the copy is refused.
+        calls = log.read_text().splitlines() if log.exists() else []
+        for call in calls:
+            self.assertIn(" config --file ", call)
+            self.assertIn(" --no-includes ", call)
+        self.assertEqual(subprocess.run(  # noqa: S603 - absolute Git on the fixture clone
+            ["/usr/bin/git", "-C", str(destination), "show-ref", "--verify", "--quiet", "refs/heads/main"],
+            capture_output=True, check=False, timeout=60).returncode, 1)
+
     def test_installer_adoption_rejects_unsupported_local_git_settings(self):
         for key, value in (("core.fsmonitor", None), ("core.attributesFile", "/nonexistent/attributes"), ("include.path", "extra")):
             with self.subTest(key=key):
-                home, destination = self.detached_release_clone()
-                marker = self.root / "ran"
-                hook = self.root / "monitor"
+                home, destination = self.fresh_release_clone()
+                marker = home / "ran"
+                hook = home / "monitor"
                 hook.write_text(f"#!/bin/sh\ntouch {shlex.quote(str(marker))}\n")
                 hook.chmod(0o700)
                 self.git(destination, "config", key, value or str(hook))
-                result = self.adopt_release(home, destination)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("install.release_branch_failed", result.stderr)
+                self.refused_adoption(home, destination)
                 self.assertFalse(marker.exists())
-                self.assertEqual(subprocess.run(  # noqa: S603 - absolute Git on the fixture clone
-                    ["/usr/bin/git", "-C", str(destination), "show-ref", "--verify", "--quiet", "refs/heads/main"],
-                    capture_output=True, check=False, timeout=60).returncode, 1)
-                shutil.rmtree(home)
+
+    def test_installer_adoption_rejects_attributes_grafts_and_commondir(self):
+        for name, content in (("info/attributes", "* text eol=crlf\n"), ("info/attributes", ""),
+                              ("info/grafts", ""), ("commondir", ".\n")):
+            with self.subTest(name=name, content=content):
+                home, destination = self.fresh_release_clone()
+                path = destination / ".git" / name
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(content)
+                self.refused_adoption(home, destination)
+        with self.subTest(name="dangling symlink"):
+            home, destination = self.fresh_release_clone()
+            link = destination / ".git/info/attributes"
+            link.parent.mkdir(exist_ok=True)
+            link.symlink_to(home / "missing")
+            self.refused_adoption(home, destination)
+
+    def test_bootstrap_refuses_a_checkout_with_attributes_grafts_or_commondir_and_leaves_it_untouched(self):
+        # scripts/bootstrap.sh: --dry-run on an existing copy runs check_source and then stops.
+        clone = self.release_clone()
+        home = clone.parents[2]
+        env = {"PATH": os.environ["PATH"], "HOME": str(home), "LC_ALL": "en"}
+
+        def bootstrap():
+            return subprocess.run(  # noqa: S603 - fixed bash running the repository script on the fixture
+                ["bash", str(ROOT / "scripts/bootstrap.sh"), "--dry-run"], capture_output=True, text=True,  # noqa: S607 - fixed bash
+                check=False, env=env, timeout=60)
+
+        accepted = bootstrap()
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        head = self.git(clone, "rev-parse", "HEAD")
+        for name, content in (("info/attributes", "* text eol=crlf\n"), ("info/attributes", ""),
+                              ("info/grafts", ""), ("commondir", ".\n")):
+            with self.subTest(name=name, content=content):
+                path = clone / ".git" / name
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(content)
+                self.addCleanup(path.unlink, missing_ok=True)
+                result = bootstrap()
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("not a supported Git checkout", result.stderr)
+                self.assertEqual(path.read_text(), content)
+                path.unlink()
+                self.assertEqual(self.git(clone, "symbolic-ref", "-q", "HEAD"), "refs/heads/main")
+                self.assertEqual(self.git(clone, "rev-parse", "HEAD"), head)
+                self.assertEqual(self.git(clone, "status", "--porcelain", "--untracked-files=all"), "")
 
     def test_shallow_release_clone_adopted_by_the_installer_updates_to_the_new_release(self):
         # Installer: clone --depth 1 --branch vX.Y.Z -> local main tracking origin; then both the

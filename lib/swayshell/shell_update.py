@@ -166,15 +166,15 @@ def checkout_state(repo):
     # Read raw repository configuration before running commands that can honor it.
     config_error = "startmenu.shell_update_config"
     # Git cannot be told to skip $GIT_DIR/info/attributes, and `eol` or `ident` there would rewrite the scripts.
+    # Like scripts/bootstrap.sh, refuse the file even when it is empty: anything there is a local override.
     try:
-        attributes = (repo.common_dir / "info/attributes").lstat()
+        (repo.common_dir / "info/attributes").lstat()
     except FileNotFoundError:
         pass
     except OSError as exc:
         raise UpdateError(config_error) from exc
     else:
-        if not stat.S_ISREG(attributes.st_mode) or attributes.st_size:
-            raise UpdateError(config_error)
+        raise UpdateError(config_error)
     config_file = str(repo.common_dir / "config")
     config = {}
     result = run_git(git_args("config", "--file", config_file, "--no-includes", "--null", "--list"), error=config_error)

@@ -15,12 +15,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   reescribía los scripts con CRLF al actualizar. Ahora ambos apuntan a `/dev/null`. El
   instalador (`scripts/install.sh`), al adoptar una copia hecha en una etiqueta de versión,
   aísla también Git (sin atributos, exclusiones, `fsmonitor` ni objetos de reemplazo) y, como
-  `scripts/bootstrap.sh`, solo acepta en `.git/config` los ajustes de una copia normal; con
-  otros avisa y no toca la copia. Nuevas pruebas, con un perfil aislado, comprueban la
-  actualización con atributos CRLF, el aislamiento del instalador y el rechazo de ajustes
-  locales como `core.fsmonitor`. Git no permite ignorar `.git/info/attributes` de la propia
-  copia, que podría reescribir los scripts (`eol`, `ident`): la actualización del menú se
-  niega si tiene contenido y `scripts/bootstrap.sh` si existe. `.git/info/exclude` no hace
+  `scripts/bootstrap.sh`, solo acepta en `.git/config` los ajustes de una copia normal, sin
+  `commondir`, `info/grafts` ni `info/attributes`; lo comprueba antes de ejecutar ningún
+  otro comando de Git y, si no se cumple, avisa (con un mensaje propio, que no manda ejecutar
+  Git a mano) y no toca la copia. Nuevas pruebas, con un perfil aislado, comprueban la
+  actualización con atributos CRLF, el aislamiento del instalador, el rechazo de ajustes
+  locales como `core.fsmonitor` y que un archivo ignorado solo por el `ignore` del usuario
+  sigue contando como cambio. Git no permite ignorar `.git/info/attributes` de la propia
+  copia, que podría reescribir los scripts (`eol`, `ident`): la actualización del menú, el
+  instalador y `scripts/bootstrap.sh` se niegan si existe, aunque esté vacío (con pruebas
+  de que el bootstrap falla sin tocar la copia). `.git/info/exclude` no hace
   falta aislarlo: la comprobación del árbol ya cuenta como sucio cualquier archivo ignorado
   (salvo cachés de Python) y la fusión usa `--no-overwrite-ignore`.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las

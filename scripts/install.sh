@@ -1293,10 +1293,13 @@ release_git() {
         -c core.excludesFile=/dev/null -c core.fsmonitor=false -c protocol.allow=never \
         -C "$root" "$@"
 }
-# Only the settings of a normal clone (as in scripts/bootstrap.sh) may be in .git/config.
+# Only the settings of a normal clone (as in scripts/bootstrap.sh) may be in .git/config, and
+# neither commondir, info/grafts nor info/attributes (Git cannot be told to skip it) may exist.
 release_config_supported() {
     local config=$root/.git/config key keys
-    [[ -f $config && ! -L $config && ! -e $root/.git/commondir && ! -L $root/.git/commondir ]] || return 1
+    [[ -f $config && ! -L $config && ! -e $root/.git/commondir && ! -L $root/.git/commondir &&
+        ! -e $root/.git/info/grafts && ! -L $root/.git/info/grafts &&
+        ! -e $root/.git/info/attributes && ! -L $root/.git/info/attributes ]] || return 1
     keys=$(release_git config --file "$config" --no-includes --name-only --list 2>/dev/null) || return 1
     while IFS= read -r key; do
         case $key in
@@ -1311,13 +1314,14 @@ adopt_release_clone() {
     home_real=$(cd -- "$HOME" && pwd -P) || return 0
     [[ $root == "$home_real/.local/share/swayshell-src" && -d $root/.git && ! -L $root/.git ]] || return 0
     git_bin=$(type -P git) || return 0
+    # Before any Git command: the local settings are only read raw, never acted on.
+    if ! release_config_supported; then
+        message install.release_config_unsupported "path=$root" >&2
+        return 0
+    fi
     release_git symbolic-ref -q HEAD >/dev/null 2>&1 && return 0
     release_git show-ref --verify --quiet refs/heads/main && return 0
     release_git describe --tags --exact-match --match 'v*' HEAD >/dev/null 2>&1 || return 0
-    if ! release_config_supported; then
-        message install.release_branch_failed "path=$root" >&2
-        return 0
-    fi
     if ! { release_git switch -q -c main &&
         release_git config branch.main.remote origin &&
         release_git config branch.main.merge refs/heads/main; }; then
