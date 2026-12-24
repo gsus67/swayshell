@@ -41,6 +41,22 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   archivo válido, otro sustituido, un enlace, una FIFO y uno demasiado grande, y que `dnf5`
   recibe el entorno limpio y no una variable inyectada. Una señal que llega durante la limpieza
   del directorio, tras salir de la copia por un archivo distinto, ya no lo deja en `/var/tmp`.
+- **Pantallas: pestañas «Uso diario» y «Ajustes» en el panel (#214).** El panel de Pantallas y teclado se
+  divide en dos pestañas, manejables con el teclado: «Uso diario» (distribución de teclado, lienzo e
+  «Identificar») y «Ajustes», con lo del monitor elegido: encender o apagar (nunca el último encendido, lo
+  rechaza también el CLI), orientación con un icono por ángulo, resolución y frecuencia (solo los modos que
+  anuncia Sway; la frecuencia, si la resolución en uso tiene varias), escala y sincronización adaptable (VRR).
+  El botón de la sincronización adaptable está siempre visible, pero solo se puede pulsar si Sway informa de
+  su estado; si no, o si al probarla la pantalla sigue sin activarla con todo lo demás como se pidió, queda
+  desactivado, se explica y no hay error ni cambio falso (cualquier otro fallo, de otra pantalla o de otro
+  campo, sí es un error y no la marca). Esa pantalla se vuelve a probar al reconectarla o al reiniciar la
+  shell, y el aviso de la cuenta atrás dice a qué estado se vuelve. Encender una pantalla le busca sitio sin
+  pisar a las demás, y no mueve las otras ni cierra sus huecos (una activa sin imagen cuenta como recién
+  encendida). Todo cambio que pueda dejar una pantalla sin imagen conserva la cuenta atrás de 15 s, la
+  vuelta atrás y el guardado. El CLI añade `vrr NOMBRE on|off`
+  (con `{"ok": true, "unsupported": true}` si no se admite), el campo `vrr` de `status` y de `apply`, y guarda
+  `adaptive_sync` solo si Sway lo informa; `enable`, `disable` y `vrr` aceptan el monitor mostrado. Textos nuevos
+  en es y en, iconos de orientación nuevos y pruebas del CLI y del panel.
 - **Discos: no se sobrescriben los cambios de `/etc/fstab` hechos mientras se espera la
   confirmación (#379).** `/etc/fstab` se leía antes de confirmar y no se volvía a comparar
   antes de instalar la versión preparada, de modo que un cambio hecho durante la espera se
