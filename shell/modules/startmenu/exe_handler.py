@@ -273,8 +273,8 @@ def unregister(env):
     choice and stays. The old run-exe.sh copies (see remove_legacy_files) go too when there
     was no launcher, after a clean unregistering, and when update-desktop-database fails
     after the launcher was deleted. They stay when the launcher is not ours, when the
-    configuration folder is a link or cannot be read, when editing the lists fails and when
-    deleting the launcher fails. The entries go first: if the launcher cannot be deleted,
+    configuration folder is a link, is not a folder or cannot be opened, when editing the
+    lists fails and when deleting the launcher fails. The entries go first: if the launcher cannot be deleted,
     only the entries are gone.
     """
     directory = Path(env["XDG_CONFIG_HOME"])
@@ -343,7 +343,7 @@ def removable(env):
     # make uninstall() fail is raised too, so that the caller never reports "nothing to do".
     directory = Path(env["XDG_CONFIG_HOME"])
     try:
-        # Opened like unregister() does: a link, or a folder that cannot be read, fails there too.
+        # Opened like unregister() does: a link, a path that is not a folder or a folder that cannot be opened fails there too.
         fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except FileNotFoundError:
         fd = None  # No configuration at all: there are no lists to edit.

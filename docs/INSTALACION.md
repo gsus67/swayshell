@@ -523,8 +523,8 @@ lugar y su orden. Esa lista está en la carpeta de configuración
 (`XDG_CONFIG_HOME` si es una ruta absoluta; si no, `~/.config`). Es el primer
 `<escritorio>-mimeapps.list` que exista. Los nombres salen de
 `XDG_CURRENT_DESKTOP` (`sway` si no está definida), en minúsculas y en su orden;
-se ignoran los que no son válidos (solo letras, cifras, `_` y `-`, y sin empezar
-por `_` ni `-`). Si no hay ninguno, o la variable está vacía, es `mimeapps.list`.
+se ignoran los que no son válidos (solo letras sin tilde (a-z, A-Z), cifras, `_`
+y `-`, y sin empezar por `_` ni `-`). Si no hay ninguno, o la variable está vacía, es `mimeapps.list`.
 
 El lanzador es de swayshell si el archivo empieza por `[Desktop Entry]` seguido
 de la línea `X-Swayshell-RunExe=true`. Si no la lleva (lo sustituiste o lo
@@ -547,8 +547,8 @@ lleva, se conservan los dos; también si el script o el lanzador antiguos son un
 enlace, una carpeta u otro archivo que no es normal, o no se pueden leer. Se
 quitan cuando no había lanzador actual, tras retirarlo sin errores y si solo
 falla `update-desktop-database` después de borrarlo. Se conservan si el
-lanzador actual no es de swayshell, si la carpeta de configuración es un enlace
-o no se puede leer, o si un error impide editar la lista de aplicaciones
+lanzador actual no es de swayshell, si la carpeta de configuración es un enlace,
+no es una carpeta o no se puede abrir, o si un error impide editar la lista de aplicaciones
 predeterminadas o borrar el lanzador. Un fallo al borrar una copia antigua no se
 avisa: queda donde estaba. Si no se puede borrar el lanzador antiguo, tampoco se
 borra su script.
@@ -556,7 +556,8 @@ borra su script.
 Si la carpeta de datos o la ruta de esta copia de swayshell no es válida (debe
 ser absoluta, sin `..` y con caracteres imprimibles), no se puede ni mirar el
 generador: lo avisa como tal, sin decir que lo conserva, y no lo quita. Si la
-carpeta de configuración es un enlace o no se puede leer, no se toca el
+carpeta de configuración es un enlace, no es una carpeta o no se puede abrir, no
+se toca el
 lanzador, la lista ni las copias antiguas, pero se intenta quitar igualmente el
 generador. Si falla `update-desktop-database` tras borrar el lanzador, la base
 de datos de aplicaciones queda sin actualizar. En estos tres casos, y ante

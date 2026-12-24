@@ -1,13 +1,14 @@
-from contextlib import ExitStack, redirect_stderr
 import io
 import json
 import os
-from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack, contextmanager, redirect_stderr
+from pathlib import Path
 from unittest.mock import patch
 
 
@@ -46,10 +47,10 @@ class ExeHandlerTests(unittest.TestCase):
         target = self.root / 'game $(touch nope) % & "test".EXE'
         target.touch()
         with patch.object(exe_handler.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run, \
-                patch("builtins.input", side_effect=AssertionError("A double click must not prompt")):
-            with patch.dict(os.environ, {"PROTONPATH": "/custom proton", "DISPLAY": ":99", "LANG": "es_ES.UTF-8",
-                                         "LC_MESSAGES": "en_US.UTF-8", "LC_ALL": "es_MX.UTF-8"}):
-                self.assertEqual(exe_handler.main(["open", str(target)]), 0)
+                patch("builtins.input", side_effect=AssertionError("A double click must not prompt")), \
+                patch.dict(os.environ, {"PROTONPATH": "/custom proton", "DISPLAY": ":99", "LANG": "es_ES.UTF-8",
+                                        "LC_MESSAGES": "en_US.UTF-8", "LC_ALL": "es_MX.UTF-8"}):
+            self.assertEqual(exe_handler.main(["open", str(target)]), 0)
         args = run.call_args.args[0]
         self.assertEqual(args[0], "/usr/bin/systemd-run")
         self.assertIn("--user", args)
@@ -550,7 +551,7 @@ class ExeHandlerTests(unittest.TestCase):
     def test_uninstall_says_when_it_keeps_a_changed_launcher_or_a_thumbnailer_of_another_copy(self):
         # Paths with spaces reach the notices whole.
         with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root / "user data")}):
-            config, marker = self.registered_profile()
+            config, _ = self.registered_profile()
             before = config.read_text()
             launcher = exe_handler.desktop_path()
             launcher.write_text("[Desktop Entry]\nName=Mine\n")
@@ -571,7 +572,7 @@ class ExeHandlerTests(unittest.TestCase):
             self.assertEqual(self.uninstall(), (0, errors))
 
     def test_uninstall_keeps_a_changed_launcher_and_its_lists_but_removes_our_thumbnailer(self):
-        config, marker = self.registered_profile()
+        config, _ = self.registered_profile()
         before = config.read_text()
         launcher = exe_handler.desktop_path()
         launcher.write_text("[Desktop Entry]\nName=Mine\n")
@@ -775,12 +776,12 @@ class ExeHandlerTests(unittest.TestCase):
                 self.assertEqual(config.read_bytes(), exe_handler.update_defaults(lists) if entries_removed else lists)
                 self.assertFalse(exe_thumbnail.registered())
 
-    def test_uninstall_keeps_the_old_copies_when_the_configuration_folder_is_a_link_or_cannot_be_read(self):
+    def test_uninstall_keeps_the_old_copies_when_the_configuration_folder_is_a_link_not_a_folder_or_unopenable(self):
         config = self.root / "config"
-        for name in ("link", "unreadable"):
-            if name == "unreadable" and os.getuid() == 0:
-                continue  # root reads despite the permissions of the folder
+        for name in ("link", "not a folder", "unreadable"):
             with self.subTest(configuration=name):
+                if name == "unreadable" and os.getuid() == 0:
+                    self.skipTest("root puede leer pese a los permisos de la carpeta")
                 for child in list(self.root.iterdir()):
                     child.chmod(0o700)
                     if child.is_dir() and not child.is_symlink():
@@ -791,6 +792,8 @@ class ExeHandlerTests(unittest.TestCase):
                 if name == "link":
                     (self.root / "elsewhere").mkdir()
                     config.symlink_to(self.root / "elsewhere")
+                elif name == "not a folder":
+                    config.write_text("not a folder\n")
                 else:
                     config.mkdir()
                     config.chmod(0o300)
@@ -799,6 +802,44 @@ class ExeHandlerTests(unittest.TestCase):
                 result, errors = self.uninstall()
                 self.assertEqual(result, 1, errors)
                 self.assertEqual({path: path.read_bytes() for path in (old, old_launcher)}, before)
+
+    @contextmanager
+    def deadline(self, seconds=10):
+        """Fail instead of hanging if the code under test blocks (for instance, opening a FIFO)."""
+        def expired(*_):
+            raise AssertionError(f"blocked for more than {seconds} s")
+
+        previous = signal.signal(signal.SIGALRM, expired)
+        signal.alarm(seconds)
+        try:
+            yield
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
+
+    def test_uninstall_keeps_both_old_copies_when_one_is_not_a_regular_file_or_cannot_be_read(self):
+        # The old pair lives in ~/.local/share, apart from XDG_DATA_HOME: either file in a bad state keeps both.
+        for target, name in ((0, "script"), (1, "launcher")):
+            for kind in ("folder", "FIFO", "unreadable"):
+                with self.subTest(replaced=name, kind=kind):
+                    if kind == "unreadable" and os.getuid() == 0:
+                        self.skipTest("root puede leer pese a los permisos del archivo")
+                    for child in list(self.root.iterdir()):
+                        shutil.rmtree(child)
+                    self.registered_profile()
+                    old = self.legacy_pair()
+                    if kind == "unreadable":
+                        old[target].chmod(0)
+                    else:
+                        old[target].unlink()
+                        if kind == "folder":
+                            old[target].mkdir()
+                        else:
+                            os.mkfifo(old[target])
+                    with self.deadline():
+                        self.assertEqual(self.uninstall(), (0, ""))
+                    self.assertEqual([os.path.lexists(path) for path in old], [True, True])
+                    self.assertFalse(exe_handler.desktop_path().exists())
 
     def test_uninstall_does_not_report_old_copies_that_cannot_be_deleted(self):
         real_unlink = Path.unlink

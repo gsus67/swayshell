@@ -24,7 +24,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   carpeta; con el lanzador conservado quedan también la lista y las copias antiguas. No
   toca la marca de «desactivado». Si la carpeta de datos o la ruta de esta copia no es
   válida, avisa de que no pudo comprobar el generador y no lo quita; si la carpeta de
-  configuración es un enlace o no se puede leer, no toca el lanzador, la lista ni las
+  configuración es un enlace, no es una carpeta o no se puede abrir, no toca el
+  lanzador, la lista ni las
   copias antiguas, pero intenta quitar el generador. Si falla `update-desktop-database`
   tras borrar el lanzador, quita igualmente las copias antiguas. Cuando no puede
   completar el paso avisa de que no pudo retirarlo del todo, y la desinstalación
