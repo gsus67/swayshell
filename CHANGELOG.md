@@ -34,6 +34,31 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   - `bootstrap.sh` rechaza ejecutarse como root en el idioma del sistema (antes solo en español);
     se añade una prueba para `en@*` en ambos scripts (la regla ya lo cubría).
 
+- **El panel de pantallas ajusta el brillo de cada monitor (#214).** Cada monitor activo tiene un
+  control de brillo en sus ajustes. El portátil usa `brightnessctl` y los monitores externos usan
+  DDC/CI con `ddcutil` (repositorios de Fedora), sin root ni cambios de grupos: si el usuario no
+  puede abrir `/dev/i2c-*`, falta una herramienta, el monitor no admite DDC/CI o no se encuentra su
+  bus, el control queda desactivado y dice la razón, sin intentar elevar permisos. El brillo se
+  consulta al abrir el panel y cuando cambia el conjunto de monitores activos, nunca al arrancar.
+  Los subcomandos `brightness` y `brightness-set` de `display_cli.py` lanzan los programas sin
+  shell, con tiempo máximo y con el dispositivo, el bus y el porcentaje validados. `ddcutil` se
+  ofrece como paquete opcional en el instalador (Fedora y Arch); tras instalarlo hay que reiniciar
+  el equipo (su módulo `i2c-dev` y su permiso sobre los buses se aplican al reiniciar), y los
+  textos del panel lo dicen. Una lectura no pisa lo recién escrito (escritura y lectura no se
+  solapan), el brillo mínimo por DDC/CI nunca es 0, solo cuentan los buses i2c de la tarjeta de
+  vídeo y `brightness-set ddc` rechaza un bus que no lo sea antes de lanzar `ddcutil`, cada panel
+  interno usa su propia retroiluminación (el que no la tiene queda sin control, y la predeterminada
+  solo vale con un único panel y ninguna retroiluminación ligada a un conector)
+  y cambiar un monitor por otro en el mismo conector vuelve a leer el brillo. Una escritura
+  correcta no repite la lectura (incluye `ddcutil detect`, hasta 20 s): se muestra el porcentaje
+  que devuelve la escritura. Un fallo de lectura se dice como tal en vez de culpar al monitor
+  (también si fallan `ddcutil detect`, `getvcp` o `brightnessctl`: estado `error`), salvo que
+  `getvcp 10` responda `Unsupported feature code` (cualquier otra respuesta es `error`, y una
+  escritura `setvcp` que sale con error siempre falla) o que no haya ninguna retroiluminación
+  en `/sys/class/backlight` (`unsupported`); el fallo de una escritura sale solo
+  bajo su monitor y un bus denegado de un monitor concreto sale como acceso denegado; la clase
+  PCI de vídeo sigue la regla `udev` de `ddcutil` (`0x03*` en cualquier ancestro).
+
 - **Tamaño del texto de la interfaz ajustable (#214).** Ajustes → Pantalla ofrece 100 % (por
   defecto), 115 %, 130 % y 150 %, también con `swayshellctl appearance textScale <valor>`. Se guarda
   en `textScale` de `config.json` (validado como entero entre esas opciones), se publica en
