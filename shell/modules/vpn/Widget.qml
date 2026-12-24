@@ -15,5 +15,6 @@ BarModule {
     iconTone: wireguard ? Icons.wireguardTone : ""
     contentColor: stateName === "active" ? Theme.barAccent
         : stateName === "connecting" ? Theme.warning : Theme.barForeground
+    stateKind: stateName === "active" ? "accent" : stateName === "connecting" ? "warning" : ""
     tooltip: I18n.t("vpn.state_" + stateName) + (wireguard ? " · WireGuard" : "")
 }

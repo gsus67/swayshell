@@ -1838,17 +1838,23 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
         # and its form (double, single, dot; none for muted) tells the state without color.
         self.assertRegex(source, r'objectName: "stateMark"[\s\S]*?visible: button\.stateMarked[\s\S]*?'
                                  r'color: Theme\.barForeground')
-        # Each module hands its state ink to the button through contentColor (BarModule passes it on to
-        # IconButton, whose stateInk the caption and the mark follow); the offscreen probe in
-        # test_bar_modules_theme loads temperature, battery and vpn and checks what is drawn under the focus.
+        # Each module hands its state ink and its kind to the button (BarModule passes them on to IconButton,
+        # whose stateInk the caption follows and whose stateKind gives the form of the mark); the offscreen probe
+        # in test_bar_modules_theme loads temperature, battery, vpn and both menus and checks what is drawn.
         module = re.sub(r"//[^\n]*", "", (ROOT / "shell/core/BarModule.qml").read_text(encoding="utf-8"))
         self.assertRegex(module, r"contentColor:\s*module\.contentColor")
-        for path, state in (("temperature", "Theme.warning"), ("temperature", "Theme.critical"),
-                            ("battery", "Theme.critical"), ("vpn", "Theme.warning"), ("vpn", "Theme.barAccent"),
-                            ("workspaces", "Theme.muted")):
+        self.assertRegex(module, r"stateKind:\s*module\.stateKind")
+        for path, state, kind in (("temperature", "Theme.warning", "warning"), ("temperature", "Theme.critical", "critical"),
+                                  ("battery", "Theme.critical", "critical"), ("vpn", "Theme.warning", "warning"),
+                                  ("vpn", "Theme.barAccent", "accent")):
             with self.subTest(module=path, state=state):
                 widget = re.sub(r"//[^\n]*", "", (ROOT / "shell/modules" / path / "Widget.qml").read_text(encoding="utf-8"))
                 self.assertRegex(widget, r"contentColor:[^;{}]*?" + re.escape(state))
+                self.assertRegex(widget, r"stateKind:[^;{}]*?\"" + kind + "\"")
+        # The muted ink of the workspaces is no state.
+        workspaces = (ROOT / "shell/modules/workspaces/Widget.qml").read_text(encoding="utf-8")
+        self.assertRegex(workspaces, r"contentColor:[^;{}]*?Theme\.muted")
+        self.assertNotIn("stateKind", workspaces)
 
     def test_eleven_taskbar_marks_over_the_hover_fill_keep_3_to_1(self):
         # tasks/Widget.qml paints the indicator of a window (muted, the accent when active, warning when urgent)

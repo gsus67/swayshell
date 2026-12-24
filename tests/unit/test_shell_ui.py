@@ -325,12 +325,17 @@ class ShellSourceTests(unittest.TestCase):
                                  r':\s*button\.stateInk')
         self.assertRegex(button, r'stateMarked:\s*onBarHover && !showWorkspaceMarker && stateShape !== ""'
                                  r'\s*&& !Theme\.barHoverFits\(stateInk\)\s*readonly')
-        # The form tells the state without color: double (critical, urgent), single (warning), dot (the rest),
-        # and none for muted or for the plain foreground. The offscreen probe in test_bar_modules_theme loads it and checks what is drawn.
-        self.assertRegex(button, r'stateShape:\s*urgent \|\| Qt\.colorEqual\(stateInk, Theme\.critical\) \? "double"\s*'
-                                 r':\s*Qt\.colorEqual\(stateInk, Theme\.warning\) \? "single"\s*'
-                                 r':\s*Qt\.colorEqual\(stateInk, Theme\.muted\) \|\| Qt\.colorEqual\(stateInk, Theme\.barForeground\)'
-                                 r'\s*\|\| stateInk\.a === 0 \? "" : "dot"')
+        # The form comes from the kind the owner sets, never from comparing colors: double (critical, urgent),
+        # single (warning), dot (accent) and none otherwise. The offscreen probe in test_bar_modules_theme loads it
+        # and checks what is drawn.
+        self.assertRegex(button, r'property string stateKind:\s*""')
+        self.assertRegex(button, r'stateShape:\s*urgent \|\| stateKind === "critical" \? "double"\s*'
+                                 r':\s*stateKind === "warning" \? "single" : stateKind === "accent" \? "dot" : ""')
+        self.assertNotIn("colorEqual", button)
+        # The fixed accent that only identifies the start menu and the system menu is no state.
+        for module in ("startmenu", "systemmenu"):
+            widget = strip_qml_comments((ROOT / f"shell/modules/{module}/Widget.qml").read_text(encoding="utf-8"))
+            self.assertNotIn("stateKind", widget)
         self.assertRegex(button, r'objectName: "stateMark"[^\n]*(?:\n[^\n]*)*?visible: button\.stateMarked')
         self.assertEqual(button.count("color: Theme.barForeground\n            visible: button.stateShape"), 2)
         self.assertRegex(button, r'border\.color:\s*focusRing')

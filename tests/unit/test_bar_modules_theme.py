@@ -115,10 +115,12 @@ class BarModulesThemeTests(unittest.TestCase):
 
     @unittest.skipUnless(QS, "quickshell requerido para probar la marca de estado")
     def test_bar_button_state_ink_and_mark_under_the_focus_in_the_real_qml(self):
-        # Loads IconButton and the modules that pass a state ink through contentColor (temperature, battery,
-        # vpn) and gives each the focus, which puts it on barHover like the pointer does. Where the ink does
-        # not read there, the caption takes the foreground and a mark of its own form shows; where it reads,
-        # the ink stays and nothing is drawn; the muted state never has a mark.
+        # Loads IconButton and the modules that tell the state through stateKind (temperature, battery, vpn,
+        # plus the fixed accent of the start menu and the system menu, which is no state) and gives each the
+        # focus, which puts it on barHover like the pointer does (onBarHover reads `hovered || activeFocus`; an
+        # offscreen window has no pointer to move). Where the ink does not read there the caption takes the
+        # foreground and a mark of its own form shows, inside the button and under the text; where it reads the
+        # ink stays and nothing is drawn. Every theme, mode, bar look, bar background and bar height is sampled.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shell = root / "shell"
@@ -135,30 +137,40 @@ class BarModulesThemeTests(unittest.TestCase):
                    "XDG_CONFIG_HOME": directory}
             for key in ("WAYLAND_DISPLAY", "SWAYSOCK", "I3SOCK"):
                 env.pop(key, None)
-            result = run_in_group([QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env, timeout=30)
+            result = run_in_group([QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env, timeout=60)
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
             for error in ("ERROR:", "ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
                 self.assertNotIn(error, output)
-            samples = [json.loads(line.split("MARK_PROBE ", 1)[1])
-                       for line in output.splitlines() if "MARK_PROBE " in line]
+            samples = [sample for line in output.splitlines() if "MARK_PROBE " in line
+                       for sample in json.loads(line.split("MARK_PROBE ", 1)[1])]
         expected_shapes = {"warning": "single", "critical": "double", "urgent": "double", "accent": "dot",
-                           "muted": "", "foreground": "", "temperature warning": "single",
-                           "temperature critical": "double", "battery critical": "double",
-                           "vpn connecting": "single", "vpn active": "dot"}
-        self.assertEqual({sample["name"] for sample in samples}, set(expected_shapes))
+                           "muted": "", "foreground": "", "fixed accent": "",
+                           "critical kind on the warning ink": "double", "accent kind on the muted ink": "dot",
+                           "temperature warning": "single", "temperature critical": "double",
+                           "battery critical": "double", "vpn connecting": "single", "vpn active": "dot",
+                           "start menu": "", "system menu": ""}
+        themes = {"eleven", "cielo", "crystalshell", "retro-terminal"}
+        # Every case is sampled once in every theme, mode, look, background and bar height of the probe.
+        self.assertEqual(len({(s["name"], s["theme"], s["variant"]) for s in samples}), len(samples))
+        self.assertEqual({s["name"] for s in samples}, set(expected_shapes))
+        self.assertEqual({s["theme"].split(" ")[0] for s in samples}, themes)
+        self.assertEqual({s["theme"].split(" ")[1] for s in samples}, {"light", "dark"})
+        self.assertEqual({s["variant"].split(" ")[0] for s in samples}, {"swayshell", "catppuccin"})
+        self.assertEqual({s["variant"].split(" ")[1] for s in samples}, {"solid", "glass", "transparent"})
+        self.assertEqual(len({s["variant"] for s in samples}), 5)
+        self.assertEqual(len(samples), len(expected_shapes) * len(themes) * 2 * 5)
         marked = {}
         for sample in samples:
             name, theme = sample["name"], sample["theme"]
-            with self.subTest(button=name, theme=theme):
+            with self.subTest(button=name, theme=theme, variant=sample["variant"]):
                 self.assertEqual(sample["shape"], expected_shapes[name])
                 # Without the pointer or the focus nothing is drawn and the caption keeps its ink.
                 self.assertFalse(sample["idle"]["hovered"])
                 self.assertFalse(sample["idle"]["marked"])
                 self.assertEqual(sample["idle"]["caption"], sample["ink"])
                 focused = sample["focused"]
-                self.assertEqual(focused["marked"], sample["shape"] != "" and not sample["fits"]
-                                 and sample["ink"] != sample["foreground"])
+                self.assertEqual(focused["marked"], sample["shape"] != "" and not sample["fits"])
                 self.assertEqual(focused["markVisible"], focused["marked"])
                 if focused["marked"]:
                     marked.setdefault(name, set()).add(theme)
@@ -169,14 +181,25 @@ class BarModulesThemeTests(unittest.TestCase):
                     self.assertEqual(focused["lines"], {"single": 1, "double": 2, "dot": 1}[sample["shape"]])
                     self.assertEqual(focused["lineColor"], sample["foreground"])
                     self.assertEqual(focused["dot"], sample["shape"] == "dot")
+                    # The mark sits inside the button, under the body of the text (its baseline) and under
+                    # the painted icon. Only the descenders of a label may reach it, in the shortest bar.
+                    self.assertGreaterEqual(focused["markLeft"], 0)
+                    self.assertLessEqual(focused["markLeft"] + focused["markWidth"], focused["width"])
+                    self.assertGreaterEqual(focused["markTop"], focused["baseline"])
+                    self.assertGreaterEqual(focused["markTop"], focused["iconBottom"])
+                    self.assertLessEqual(focused["markTop"] + focused["markHeight"], focused["height"])
+                    self.assertLessEqual(focused["markHeight"], 3)
                 else:
                     self.assertEqual(focused["caption"], sample["ink"] if sample["fits"] else sample["foreground"])
                     self.assertEqual(focused["lines"], 0)
         # The cases the review measured: in these themes warning and critical do not read, yet differ in form.
         for name in ("warning", "critical", "temperature warning", "temperature critical"):
             self.assertTrue({"eleven light", "eleven dark"} <= marked.get(name, set()), name)
-        self.assertEqual(marked.get("muted", set()), set())
-        self.assertEqual(marked.get("foreground", set()), set())
+        # The fixed accent of the menus and the muted and plain inks are no state: they never have a mark.
+        for name in ("muted", "foreground", "fixed accent", "start menu", "system menu"):
+            self.assertEqual(marked.get(name, set()), set(), name)
+        # The kind, not the color, decides the form: the same ink gives two shapes and two inks give one.
+        self.assertEqual({s["shape"] for s in samples if s["name"].endswith("kind on the warning ink")}, {"double"})
 
 
 MARK_PROBE = """
@@ -187,30 +210,45 @@ import qs.ui
 
 ShellRoot {
     id: root
-    readonly property var themes: [["eleven", "light"], ["eleven", "dark"], ["cielo", "light"], ["cielo", "dark"]]
+    readonly property var themes: [["eleven", "light"], ["eleven", "dark"], ["cielo", "light"], ["cielo", "dark"],
+        ["crystalshell", "light"], ["crystalshell", "dark"], ["retro-terminal", "light"], ["retro-terminal", "dark"]]
+    // The two bar looks, the three bar backgrounds and the bar heights (24 gives the shortest control).
+    readonly property var variants: [
+        {look: "swayshell", mode: "solid", height: 26}, {look: "swayshell", mode: "glass", height: 26},
+        {look: "swayshell", mode: "transparent", height: 40}, {look: "catppuccin", mode: "solid", height: 24},
+        {look: "catppuccin", mode: "transparent", height: 26}
+    ]
     readonly property var cases: [
         {name: "warning", button: warning}, {name: "critical", button: critical}, {name: "urgent", button: urgent},
         {name: "accent", button: accent}, {name: "muted", button: muted}, {name: "foreground", button: plain},
+        {name: "fixed accent", button: fixed},
+        {name: "critical kind on the warning ink", button: criticalOnWarning},
+        {name: "accent kind on the muted ink", button: accentOnMuted},
         {name: "temperature warning", loader: tempWarning}, {name: "temperature critical", loader: tempCritical},
         {name: "battery critical", loader: battery}, {name: "vpn connecting", loader: vpnConnecting},
-        {name: "vpn active", loader: vpnActive}
+        {name: "vpn active", loader: vpnActive}, {name: "start menu", loader: startMenu},
+        {name: "system menu", loader: systemMenu}
     ]
 
     FloatingWindow {
-        implicitWidth: 700
+        implicitWidth: 900
         implicitHeight: 300
+        Item { id: sink }
         // Offscreen the pointer rests at the corner of the window: no button may sit there, or it would
         // be under the pointer in the sample taken "without the pointer".
         Column {
             x: 100
             y: 100
             Row {
-                IconButton { id: warning; compact: true; label: "A"; contentColor: Theme.warning }
-                IconButton { id: critical; compact: true; label: "B"; contentColor: Theme.critical }
+                IconButton { id: warning; compact: true; label: "A"; contentColor: Theme.warning; stateKind: "warning" }
+                IconButton { id: critical; compact: true; label: "B"; contentColor: Theme.critical; stateKind: "critical" }
                 IconButton { id: urgent; compact: true; label: "C"; urgent: true }
-                IconButton { id: accent; compact: true; label: "D"; contentColor: Theme.accent }
+                IconButton { id: accent; compact: true; label: "D"; contentColor: Theme.accent; stateKind: "accent" }
                 IconButton { id: muted; compact: true; label: "E"; contentColor: Theme.muted }
                 IconButton { id: plain; compact: true; label: "F" }
+                IconButton { id: fixed; compact: true; label: "G"; contentColor: Theme.accent }
+                IconButton { id: criticalOnWarning; compact: true; label: "H"; contentColor: Theme.warning; stateKind: "critical" }
+                IconButton { id: accentOnMuted; compact: true; label: "I"; contentColor: Theme.muted; stateKind: "accent" }
             }
             Row {
                 Loader { id: tempWarning; Component.onCompleted: setSource(MODULES_URL + "/temperature/Widget.qml", root.props({temperature: {available: true, severity: "warning"}})) }
@@ -218,6 +256,8 @@ ShellRoot {
                 Loader { id: battery; Component.onCompleted: setSource(MODULES_URL + "/battery/Widget.qml", root.props({battery: {available: true, percent: 5, entries: [{status: "Discharging"}]}})) }
                 Loader { id: vpnConnecting; Component.onCompleted: setSource(MODULES_URL + "/vpn/Widget.qml", root.props({vpn: {iconState: "connecting"}})) }
                 Loader { id: vpnActive; Component.onCompleted: setSource(MODULES_URL + "/vpn/Widget.qml", root.props({vpn: {iconState: "active"}})) }
+                Loader { id: startMenu; Component.onCompleted: setSource(MODULES_URL + "/startmenu/Widget.qml", root.props({})) }
+                Loader { id: systemMenu; Component.onCompleted: setSource(MODULES_URL + "/systemmenu/Widget.qml", root.props({})) }
             }
         }
     }
@@ -239,59 +279,76 @@ ShellRoot {
     function look(button) {
         const items = descendants(button);
         const mark = items.find(it => it.objectName === "stateMark");
+        const caption = items.find(it => it.objectName === "caption");
+        const glyph = items.find(it => it.objectName === "glyph");
         const lines = items.filter(it => it.objectName.startsWith("mark") && it.visible);
         return {
-            hovered: button.hovered, marked: button.stateMarked, caption: items.find(it => it.objectName === "caption").color.toString(),
+            hovered: button.hovered, marked: button.stateMarked, caption: caption.color.toString(),
             markVisible: mark.visible && mark.width > 0 && mark.height > 0, markWidth: mark.width,
             markHeight: mark.height, lines: mark.visible ? lines.length : 0,
             lineColor: lines.length > 0 ? lines[0].color.toString() : "",
-            dot: mark.visible && lines.length === 1 && lines[0].width === lines[0].height
+            dot: mark.visible && lines.length === 1 && lines[0].width === lines[0].height,
+            width: button.width, height: button.height, markLeft: mark.x, markTop: mark.y,
+            // Where the body of the text ends (its baseline) and where the painted icon ends, on the button.
+            baseline: caption.mapToItem(button, 0, 0).y + caption.baselineOffset,
+            iconBottom: glyph && glyph.visible ? glyph.mapToItem(button, 0, 0).y + (glyph.height + glyph.inkSize) / 2 : 0
         };
     }
 
+    // Samples every case under one theme, mode, bar look, background and height: first with nothing focused,
+    // then with each one focused in turn. Returns false while the window has not yet given the focus.
+    function sampleAll(combo) {
+        const theme = themes[Math.floor(combo / variants.length)];
+        const variant = variants[combo % variants.length];
+        const buttons = cases.map(entry => buttonOf(entry));
+        if (buttons.some(button => !button))
+            return false;
+        sink.forceActiveFocus();
+        const idle = buttons.map(button => look(button));
+        const out = [];
+        for (let i = 0; i < cases.length; i++) {
+            buttons[i].forceActiveFocus();
+            if (!buttons[i].activeFocus)
+                return false;
+            const ink = buttons[i].stateInk;
+            out.push({
+                name: cases[i].name, theme: theme.join(" "), idle: idle[i], focused: look(buttons[i]),
+                variant: [variant.look, variant.mode, variant.height].join(" "), shape: buttons[i].stateShape,
+                ink: ink.toString(), foreground: Theme.barForeground.toString(), fits: Theme.barHoverFits(ink)
+            });
+        }
+        console.log("MARK_PROBE " + JSON.stringify(out));
+        return true;
+    }
+
     Timer {
-        interval: 60
+        interval: 40
         repeat: true
         running: true
-        property int theme: 0
-        property int entry: 0
+        property int combo: 0
+        // 0 applies the theme, 1 lets the layout settle, 2 takes the samples.
         property int phase: 0
         property int ticks: 0
         onTriggered: {
             try {
-                if (++ticks > 400)
+                if (++ticks > 600)
                     throw new Error("Tiempo agotado");
-                const item = root.cases[entry];
-                const button = root.buttonOf(item);
-                if (!button)
-                    return;
                 if (phase === 0) {
-                    Theme.themeName = root.themes[theme][0];
-                    Theme.panelMode = root.themes[theme][1];
-                    Theme.background = {mode: "solid", color: "auto"};
+                    const theme = root.themes[Math.floor(combo / root.variants.length)];
+                    const variant = root.variants[combo % root.variants.length];
+                    Theme.themeName = theme[0];
+                    Theme.panelMode = theme[1];
+                    Theme.barLook = variant.look;
+                    Theme.barHeight = variant.height;
+                    Theme.background = {mode: variant.mode, color: "auto"};
                     phase = 1;
                 } else if (phase === 1) {
-                    button.focus = false;
-                    sample = {idle: root.look(button)};
-                    button.forceActiveFocus();
                     phase = 2;
-                } else if (button.activeFocus) {
-                    sample.focused = root.look(button);
-                    const ink = button.stateInk;
-                    Object.assign(sample, {
-                        name: item.name, theme: root.themes[theme].join(" "), shape: button.stateShape,
-                        ink: ink.toString(), foreground: Theme.barForeground.toString(),
-                        fits: Theme.barHoverFits(ink)
-                    });
-                    console.log("MARK_PROBE " + JSON.stringify(sample));
-                    phase = 1;
-                    if (++entry === root.cases.length) {
-                        entry = 0;
-                        phase = 0;
-                        if (++theme === root.themes.length) {
-                            stop();
-                            Qt.quit();
-                        }
+                } else if (root.sampleAll(combo)) {
+                    phase = 0;
+                    if (++combo === root.themes.length * root.variants.length) {
+                        stop();
+                        Qt.quit();
                     }
                 }
             } catch (error) {
@@ -300,7 +357,6 @@ ShellRoot {
                 Qt.exit(1);
             }
         }
-        property var sample: ({})
     }
 }
 """

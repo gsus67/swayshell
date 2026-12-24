@@ -545,9 +545,15 @@ atenuado o acento) si esta mantiene 4,5:1 sobre ese relleno, sobre un fondo
 negro y sobre uno blanco (`Theme.barHoverFits`). Si no, usa la tinta normal de
 la barra, que siempre lo cumple, y dibuja bajo el texto una marca cuya forma
 distingue el estado sin depender del color: línea doble para crítico y
-urgente, línea simple para aviso y un punto para el acento. El estado
-atenuado no lleva marca (una línea se leería como énfasis): bajo el puntero
-o el foco el texto toma la tinta normal de la barra. En los controles de
+urgente, línea simple para aviso y un punto para el acento de un estado vivo
+(el túnel activo de `vpn`). La forma no se deduce del color: cada módulo fija
+junto a su tinta el estado que significa (`stateKind`: `warning`, `critical`
+o `accent`; vacío si no hay estado). Ni el estado atenuado ni el acento fijo
+que solo identifica el botón de inicio y el menú del sistema son un estado:
+no llevan marca, y bajo el puntero o el foco el texto toma la tinta normal de
+la barra si el acento no se lee sobre ese relleno. La marca mide un píxel de
+grosor, queda dentro del botón y bajo el texto y el icono (pegada al borde
+inferior en la barra más baja). En los controles de
 panel, un chip con relleno de acento (el editor de la disposición de la barra)
 dibuja el foco con un borde del color de su tinta (`focusRing`), para
 distinguirlo del puntero.
@@ -744,7 +750,8 @@ ejecuta `bin/swayshellctl apply`.
   `zenpower` en `/sys/class/hwmon/*/temp*_input`. Descarta lecturas no
   numéricas, cero, negativas o mayores de 150 °C. El panel muestra cada
   sensor. A partir de 75 °C usa `Theme.warning` y de 90 °C `Theme.critical`
-  (`warning` si el tema no define `critical`). Usa los colores del tema. Bajo
+  (si el tema no define `critical`, este toma el color del texto del tema).
+  Usa los colores del tema. Bajo
   el puntero o el foco conserva ese color si mantiene 4,5:1 sobre el relleno
   de la barra; si no, usa la tinta normal y dibuja bajo el texto una línea
   simple (aviso) o doble (crítico).

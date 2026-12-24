@@ -49,21 +49,23 @@ Rectangle {
     // Border of the keyboard focus on a panel control. A control whose fill is already the accent
     // (a chip under the pointer) sets a ring that stands out from that fill, so focus is told from the pointer.
     property color focusRing: Theme.accent
-    // The ink of the control's state when nothing is under it: urgent (warning) or the one its owner sets
-    // (muted, warning, critical, accent).
+    // The state the owner means with its ink, set next to it: "warning", "critical" or "accent" (a live state
+    // such as an active tunnel). Empty is no state: the plain foreground, the muted ink and a fixed accent that
+    // only identifies the control (start menu, system menu). It is never deduced from the color.
+    property string stateKind: ""
+    // The ink of the control's state when nothing is under it: urgent (warning) or the one its owner sets.
     readonly property color stateInk: urgent ? Theme.warning : contentColor
     // A bar control under the pointer or the focus sits on barHover. Only the bar foreground always keeps 4.5:1
     // there (Theme.barFits); a state ink keeps its color where it reads on that fill (Theme.barHoverFits).
     readonly property bool onBarHover: compact && !accentFilled && !externalSurface && (hovered || activeFocus)
     // The form of the mark that tells the state without color: a double line (critical, urgent), a single
-    // line (warning) or a dot (the accent and any other ink). The muted state and the plain foreground (no
-    // state) have none: a line would read as emphasis, and under the pointer the caption simply takes the foreground.
-    readonly property string stateShape: urgent || Qt.colorEqual(stateInk, Theme.critical) ? "double"
-        : Qt.colorEqual(stateInk, Theme.warning) ? "single"
-        : Qt.colorEqual(stateInk, Theme.muted) || Qt.colorEqual(stateInk, Theme.barForeground)
-            || stateInk.a === 0 ? "" : "dot"
+    // line (warning) or a dot (accent). No state has none: the muted ink is no state (a line would read as
+    // emphasis) and under the pointer its caption simply takes the foreground.
+    readonly property string stateShape: urgent || stateKind === "critical" ? "double"
+        : stateKind === "warning" ? "single" : stateKind === "accent" ? "dot" : ""
     // Where the state ink does not read on barHover, the caption takes the foreground and the state shows
-    // as that mark under it, so it does not depend on color: the state is never lost under the pointer or the focus.
+    // as that mark under it, so it does not depend on color: the pointer and the focus never hide the state
+    // (a control that is unavailable is dimmed on purpose, see opacity).
     readonly property bool stateMarked: onBarHover && !showWorkspaceMarker && stateShape !== ""
         && !Theme.barHoverFits(stateInk)
     readonly property bool flatControl: compact && Theme.swayLook
@@ -116,6 +118,7 @@ Rectangle {
 
     Row {
         id: captionRow
+        objectName: "captionRow"
         anchors.centerIn: parent
         scale: button.iconScale
         spacing: button.hasIcon && button.label ? (button.compact ? Theme.barPadding / 2 : Theme.spacing / 2) : 0
@@ -195,10 +198,15 @@ Rectangle {
     Item {
         id: stateMark
         objectName: "stateMark"
-        readonly property int line: Math.max(1, Theme.borderWidth)
+        // One pixel whatever the theme's border: the mark is 3 px tall at most and fits under the content of the
+        // shortest bar (a user theme may ask for borders up to 3 px).
+        readonly property int line: 1
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: Math.max(1, Math.floor((button.height - captionRow.height) / 4))
+        // Centered in the room under the content, and flush with the bottom where there is none (the shortest
+        // bar): the text and the icon keep what they paint, the mark never leaves the button.
+        anchors.bottomMargin: Math.max(0, Math.floor(((button.height - captionRow.height * button.iconScale) / 2
+            - height) / 2))
         width: button.stateShape === "dot" ? 2 * line + 1 : captionRow.width * button.iconScale
         height: 2 * line + 1
         visible: button.stateMarked
