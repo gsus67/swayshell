@@ -226,5 +226,6 @@ def run_in_group(args, timeout, progress=None, ceiling=None, **options):
         stderr.seek(0)
         output, errors = stdout.read(), stderr.read()
     if not exited:
-        raise subprocess.TimeoutExpired(args, timeout, output, errors)
+        # The time really spent, not the allowance: with `progress` the run may have lasted up to the ceiling.
+        raise subprocess.TimeoutExpired(args, time.monotonic() - started, output, errors)
     return subprocess.CompletedProcess(args, process.returncode, output, errors)

@@ -9,7 +9,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Las pruebas de unión a una red Wi-Fi ya no fallan según la carga de la máquina (#421).**
+- **El aviso «ocupado» del formulario de unión a una red Wi-Fi ya no oculta el error del intento
+  que lo contesta (#421).** Si pulsabas Intro con el servicio de red ocupado, el formulario decía
+  que estaba ocupado; si volvías a enviar justo cuando quedaba libre y la unión fallaba (contraseña
+  errónea, por ejemplo), `WifiJoinForm.qml` seguía mostrando el aviso antiguo en lugar del error
+  hasta que el servicio quedaba libre otra vez. El aviso se retira ahora al aceptarse el envío. La
+  prueba de unión comprueba el texto del estado en el instante en que el servicio queda libre tras el
+  fallo, antes de que el temporizador del formulario pudiera retirar el aviso.
+
+- **Las pruebas de red (unión a una red Wi-Fi, servicio de red e IPv4) ya no fallan según la carga de la máquina (#421).**
   `test_joining_a_new_network_by_keyboard_sends_the_password_only_on_stdin` juzgaba en el tick
   siguiente que el aviso «ocupado» del formulario había desaparecido, pero el formulario lo retira
   desde un `Timer` de intervalo 0 y solo cuando el servicio queda libre: con carga el tick de la sonda
@@ -17,8 +25,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   fijo (por paso en la sonda y 20 s en total en Python) aunque cada ejecución de `nmcli` tarda más
   con carga: la sonda reinicia su espera con cada tarea del servicio y `run_in_group` acepta
   `progress`, de modo que el límite se cuenta desde el último avance (cada `nmcli` registrado) y
-  solo se agota ante una ejecución detenida (tope: seis veces el plazo). En `WifiJoinForm.qml`, el aviso
-  «ocupado» ya no sobrevive al envío que lo contesta y oculta el error del intento.
+  solo se agota ante una ejecución detenida (tope: seis veces el plazo); si se agota, el error
+  indica el tiempo transcurrido de verdad y no el plazo. Los temporizadores fijos de las sondas de
+  panel y de unión (9 s o 5 s desde el arranque) cuentan ahora ticks desde el último avance (un
+  cambio de tarea del servicio, una fila nueva) con un tope total, y sus procesos de Python se
+  detienen por el último `nmcli` registrado o por un tope superior al de la sonda.
   Mismo origen en otras tres pruebas de red (#421): la sonda del servicio de red y la de IPv4
   (`test_processes_receive_credentials_on_stdin_and_apply_only_edited_ipv4` acababa con «Network
   test timed out at step 9 active», e `test_ipv4_saved_updates_form_immediately_and_errors_recover`
@@ -28,8 +39,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   servicio libre pero con la lectura IPv4 del perfil guardado aún pendiente: el temporizador del
   formulario IPv4 (250 ms) la lanzaba entre dos teclas, porque cada evento de teclado deja correr el
   bucle de eventos, y el Intro solo recibía el aviso «ocupado» (`test_the_join_form_keeps_the_notices_that_name_a_temporary_profile`,
-  «Error: joining»). Las teclas se envían ahora cuando esa lectura ha terminado. No hay defecto del
-  producto: el servicio avisa de que está ocupado, como debe.
+  «Error: joining»). Las teclas se envían ahora cuando esa lectura ha terminado. En este último caso
+  no hay defecto del producto: el servicio avisa de que está ocupado, como debe.
 
 - **Avisos residentes, comprobación lenta de ejecutables e iconos con `#` o `?` (#410).** Pulsar
   una acción de un aviso residente (un reproductor con sus controles, por ejemplo) lo cerraba, al
