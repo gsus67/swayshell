@@ -102,6 +102,44 @@ class ProbeProcessTests(unittest.TestCase):
                 run_in_group(self.command(directory, 10), timeout=5)
             self.assert_stopped(int(raised.exception.stdout), directory)
 
+    def test_a_run_that_keeps_moving_outlives_the_timeout_and_one_that_stops_does_not(self):
+        steps = ("import sys, time\n"
+                 "for _ in range(int(sys.argv[2])):\n"
+                 "    print('x', file=open(sys.argv[1], 'a'), flush=True)\n"
+                 "    time.sleep(0.2)\n"
+                 "time.sleep(float(sys.argv[3]))\n")
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "log"
+
+            def size():
+                return log.stat().st_size if log.exists() else 0
+
+            def command(count, rest):
+                return [sys.executable, "-c", steps, str(log), str(count), str(rest)]
+
+            # Five seconds in all, a step every 0.2 s: each step is well inside the 4 s timeout (a loaded
+            # machine may delay the first one) and the run lasts longer than it.
+            result = run_in_group(command(25, 0), timeout=4, progress=size)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(size(), 50)
+            # The same run without the progress is judged by the whole time.
+            log.unlink(missing_ok=True)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                run_in_group(command(25, 0), timeout=4)
+            # One step and then nothing: it ends once the timeout passes without a new one. The error
+            # reports the time really spent (more than the timeout, far below the ceiling of 24 s).
+            log.unlink(missing_ok=True)
+            with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                run_in_group(command(1, 30), timeout=4, progress=size)
+            self.assertGreater(raised.exception.timeout, 4)
+            self.assertLess(raised.exception.timeout, 20)
+            # A run that never stops moving is ended by the ceiling, and it too reports the time spent.
+            log.unlink(missing_ok=True)
+            with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                run_in_group(command(100, 0), timeout=4, progress=size, ceiling=4)
+            self.assertGreater(raised.exception.timeout, 4)
+            self.assertLess(raised.exception.timeout, 20)
+
     def test_popen_stops_the_grandchild_after_the_leader_was_reaped(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             with popen_in_group(self.command(directory, 0), stdout=subprocess.PIPE, text=True) as process:
