@@ -9,6 +9,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Avisos residentes, comprobación lenta de ejecutables e iconos con `#` o `?` (#410).** Pulsar
+  una acción de un aviso residente (un reproductor con sus controles, por ejemplo) lo cerraba, al
+  revés de lo que dice la especificación: ahora el aviso residente se queda hasta que lo cierras tú
+  o la aplicación, y los no residentes los sigue cerrando Quickshell al ejecutar la acción. Si
+  `test -x` tardaba más de 1,5 s (el sistema cargado), `LocalRunner` daba el ejecutable por ausente
+  para siempre y el servicio de energía perdía Suspender, Reiniciar, Apagar e Hibernar hasta
+  reiniciar el shell: ahora un plazo vencido termina la orden con error sin decidir nada y la
+  próxima comprobación vuelve a preguntar. Los iconos de aviso con ruta local se codifican por
+  partes (`encodeURIComponent`), así que una ruta con `#` o `?` ya no se lee como fragmento o
+  consulta y el icono carga. Con pruebas que fallan sin el arreglo.
+
 - **El botón único de Eleven y CrystalShell ya no pierde el Bluetooth ni el volumen (#398).** Con
   esos temas la disposición apaga los módulos sueltos `bluetooth` y `audio`, pero el botón de
   Ajustes rápidos solo dibujaba red, volumen y batería: el Bluetooth desaparecía de la barra y el

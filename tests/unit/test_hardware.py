@@ -106,6 +106,98 @@ class HardwareTests(unittest.TestCase):
             return output
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_probe_that_outlasts_its_deadline_is_asked_again_not_taken_for_missing(self):
+        # With the machine under load `test -x` can take longer than the deadline. That decides nothing:
+        # the run ends with finished(-1), `checked` stays false (so `missing` too) and the next ask looks again.
+        def prepare(root):
+            mock = root / "mock"
+            mock.mkdir()
+            source = (ROOT / "shell/core/LocalRunner.qml").read_text(encoding="utf-8")
+            for old, new in (("interval: 1500", "interval: 100"),
+                             ('command: ["/usr/bin/test", "-x", runner.executable]',
+                              'command: runner.slow ? ["/usr/bin/sleep", "3"] : ["/usr/bin/test", "-x", runner.executable]'),
+                             ("    property bool declared: false\n", "    property bool declared: false\n    property bool slow: true\n")):
+                self.assertIn(old, source)
+                source = source.replace(old, new, 1)
+            (mock / "LocalRunner.qml").write_text(source)
+
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock"
+ShellRoot {
+    property int phase: 0
+    function state(name) {
+        console.log("STATE " + name + " " + JSON.stringify([runner.checked, runner.exists, runner.missing, runner.busy]));
+    }
+    LocalRunner {
+        id: runner
+        executable: "/usr/bin/true"
+        onFinished: (code, data) => console.log("FINISHED " + code)
+    }
+    Timer {
+        interval: 600; running: true
+        onTriggered: {
+            if (phase === 0) {
+                state("slow");
+                runner.slow = false;
+                runner.run([]);
+                phase = 1;
+                restart();
+            } else {
+                state("fast");
+                Qt.quit();
+            }
+        }
+    }
+    Component.onCompleted: runner.run([])
+}
+''', prepare)
+        lines = [line.split("qml: ", 1)[1] for line in output.splitlines()
+                 if line.split("qml: ", 1)[-1].startswith(("STATE ", "FINISHED "))]
+        # The slow probe: the run ended with -1 and nothing was decided.
+        self.assertEqual(lines[:2], ["FINISHED -1", "STATE slow [false,false,false,false]"], output)
+        # The next run asks again, finds the tool and runs it.
+        self.assertEqual(lines[2:], ["FINISHED 0", "STATE fast [true,true,false,false]"], output)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_probe_ended_by_a_signal_ends_the_run_at_once_and_decides_nothing(self):
+        # The probe killed from outside (not by the deadline, which stays at 1500 ms here) must not leave the
+        # run waiting for its own 15 s deadline, nor mark the tool as missing.
+        def prepare(root):
+            mock = root / "mock"
+            mock.mkdir()
+            source = (ROOT / "shell/core/LocalRunner.qml").read_text(encoding="utf-8")
+            old = 'command: ["/usr/bin/test", "-x", runner.executable]'
+            self.assertIn(old, source)
+            (mock / "LocalRunner.qml").write_text(
+                source.replace(old, 'command: ["/usr/bin/sh", "-c", "kill -9 $$"]', 1))
+
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock"
+ShellRoot {
+    LocalRunner {
+        id: runner
+        executable: "/usr/bin/true"
+        onFinished: (code, data) => console.log("FINISHED " + code)
+    }
+    Timer {
+        interval: 700; running: true
+        onTriggered: {
+            console.log("STATE " + JSON.stringify([runner.checked, runner.exists, runner.missing, runner.busy]));
+            Qt.quit();
+        }
+    }
+    Component.onCompleted: runner.run([])
+}
+''', prepare)
+        lines = [line.split("qml: ", 1)[1] for line in output.splitlines()
+                 if line.split("qml: ", 1)[-1].startswith(("STATE ", "FINISHED "))]
+        self.assertEqual(lines, ["FINISHED -1", "STATE [false,false,false,false]"], output)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_the_sway_reload_outlives_the_page_that_asked_for_it(self):
         def prepare(root):
             mock = root / "mock"

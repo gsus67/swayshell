@@ -3,7 +3,8 @@ import Quickshell.Io
 
 // Single bounded child, with a one-time existence probe. Callers supply allowlisted arguments.
 // Nothing runs at creation: the probe starts when a caller asks with check(), or just before the
-// first run() when no check has been made. `missing` is true only once the probe found no executable.
+// first run() when no check has been made. `missing` is true only once the probe found no executable;
+// a probe that outlasts its deadline ends the pending run with finished(-1) and leaves `checked` false.
 // A `declared` runner is for a tool that the system always has (swaymsg ships with Sway): it never
 // probes, and run() starts it at once.
 Item {
@@ -71,8 +72,11 @@ Item {
     Timer {
         id: probeDeadline; interval: 1500
         onTriggered: {
+            // A slow answer is no answer: the probe is stopped and nothing is recorded, so the next
+            // check() or run() asks again instead of treating the tool as missing for good.
             if (probe.running && Number(probe.processId) > 0) probe.signal(9);
-            runner.checked = true; runner.probed();
+            else probe.running = false;
+            runner.probed();
         }
     }
     Process {
@@ -80,7 +84,11 @@ Item {
         command: ["/usr/bin/test", "-x", runner.executable]
         stdinEnabled: false
         onExited: (code, status) => {
-            probeDeadline.stop(); runner.exists = status === 0 && code === 0; runner.checked = true;
+            probeDeadline.stop();
+            // Ended by a signal (the deadline's, or someone else's): it says nothing about the tool.
+            // A pending run ends with finished(-1) at once and the next ask looks again.
+            if (status !== 0) { runner.probed(); return; }
+            runner.exists = code === 0; runner.checked = true;
             runner.probed();
         }
     }

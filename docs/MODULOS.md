@@ -965,7 +965,10 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
 
 Las lecturas sysfs usan `FileView` sin procesos; fuentes inválidas se reintentan
 cada 30 segundos sin avisos repetidos. Los ejecutables se comprueban una sola
-vez por vida del servicio. Las operaciones cortas cierran stdin, descartan
+vez por vida del servicio, salvo que la comprobación tarde más de 1,5 segundos
+(el sistema muy cargado): eso no decide nada, la orden en curso termina con
+error y se vuelve a comprobar la próxima vez, en vez de dar el ejecutable por
+ausente hasta reiniciar el shell. Las operaciones cortas cierran stdin, descartan
 stderr, limitan la salida total a 64 KiB conservadores y tienen un tiempo límite de
 15 segundos mediante `Timer`; no se solapan. El proceso persistente de luz
 nocturna limita su salida a 16 KiB y termina si supera ese presupuesto.
