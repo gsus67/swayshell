@@ -815,6 +815,19 @@ class ClassifyTests(unittest.TestCase):
         with patch.object(se, "_ACCOUNTS", FakeAccounts()):
             self.assertEqual(self.classify(line)[0]["kind"], "safe")
 
+    def test_a_label_rule_whose_folders_cannot_all_be_checked_says_so_and_not_that_it_is_a_home(self):
+        # The walk of the folders below the base fails closed, but the reason is its own: the
+        # folder is not a home, it could not be checked (unreadable, vanished, too many, too deep).
+        line = "semanage fcontext -a -t httpd_sys_content_t '/srv/roto(/.*)?'"
+        with patch.object(se, "_ACCOUNTS", FakeAccounts(below={"/srv/roto": se.HomeScanRefused()})):
+            result = self.classify(line)[0]
+        self.assertEqual((result["kind"], result["reason"], result["fields"], result["original"]),
+                         ("advanced", sa.REASON_HOME_SCAN, None, line))
+        self.assertNotEqual(sa.REASON_HOME_SCAN, sa.REASON_HOME)
+        # Without the suffix nothing is walked, so the rule stays safe.
+        with patch.object(se, "_ACCOUNTS", FakeAccounts(below={"/srv/roto": se.HomeScanRefused()})):
+            self.assertEqual(self.classify(line.replace("(/.*)?", ""))[0]["kind"], "safe")
+
     def test_the_homes_are_worked_out_once_for_all_the_suggestions_that_share_a_snapshot(self):
         accounts = FakeAccounts(listed=["/srv/grupo/bea"])
         snapshot = se.AccountsSnapshot(accounts)
@@ -2123,6 +2136,9 @@ class PurityAndCatalogTests(unittest.TestCase):
                                                {"known_names": ["secure_mode_insmod"]})[0]["reason"])
         seen.add(sa.classify_alert_suggestions(
             alert_with("semanage fcontext -a -t httpd_sys_content_t '/home/ana'"))[0]["reason"])
+        with patch.object(se, "_ACCOUNTS", FakeAccounts(below={"/srv/roto": se.HomeScanRefused()})):
+            seen.add(sa.classify_alert_suggestions(
+                alert_with("semanage fcontext -a -t httpd_sys_content_t '/srv/roto(/.*)?'"))[0]["reason"])
         self.assertEqual(seen, sa.REASON_KEYS)
 
     def test_every_normalization_is_reachable(self):

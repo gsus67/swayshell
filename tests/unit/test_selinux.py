@@ -672,8 +672,8 @@ class BridgeTests(unittest.TestCase):
                 "selinux.output_too_large", "selinux.action_invalid", "selinux.boolean_invalid",
                 "selinux.boolean_unknown", "selinux.privilege_unavailable", "selinux.apply_failed",
                 "selinux.boolean_unchanged", "selinux.boolean_session_only", "selinux.path_invalid", "selinux.type_invalid",
-                "selinux.port_invalid", "selinux.home_type_refused", "selinux.context_failed",
-                "selinux.relabel_failed",
+                "selinux.port_invalid", "selinux.home_type_refused", "selinux.home_scan_refused",
+                "selinux.context_failed", "selinux.relabel_failed",
                 "selinux.port_failed", "selinux.path_symlink", "selinux.preflight.symlink",
                 "selinux.preflight.path_missing",
                 "selinux.preflight.conflict", "selinux.preflight.nested_mount",
@@ -1934,11 +1934,11 @@ class AccountHomeTests(unittest.TestCase):
         se.validate_file_context(pattern, file_type)
         se.refuse_account_homes(pattern, accounts)
 
-    def refused(self, accounts, pattern):
+    def refused(self, accounts, pattern, key="selinux.home_type_refused"):
         for file_type in se.FILE_CONTEXT_TYPES:
             with self.subTest(pattern=pattern, file_type=file_type), self.assertRaises(se.SelinuxError) as raised:
                 self.judge(accounts, pattern, file_type)
-            self.assertEqual(str(raised.exception), "selinux.home_type_refused")
+            self.assertEqual(str(raised.exception), key)
 
     def accepted(self, accounts, pattern):
         for file_type in se.FILE_CONTEXT_TYPES:
@@ -2039,9 +2039,19 @@ class AccountHomeTests(unittest.TestCase):
 
     def test_a_walk_that_cannot_finish_refuses_the_rule(self):
         accounts = FakeAccounts(below={"/srv/web": se.HomeScanRefused()})
-        self.refused(accounts, "/srv/web(/.*)?")
+        # The refusal says that the folders could not be checked, not that the path is a home.
+        self.refused(accounts, "/srv/web(/.*)?", "selinux.home_scan_refused")
         # Without the suffix the walk is not needed, so its failure does not matter.
         self.accepted(accounts, "/srv/web")
+        # A home found by the path or by the accounts keeps its own reason, walk or no walk.
+        broken = FakeAccounts(listed=["/srv/git"], below={"/srv/git": se.HomeScanRefused()})
+        self.refused(broken, "/srv/git(/.*)?")
+
+    def test_the_pattern_of_a_removal_is_never_judged_by_the_walk(self):
+        accounts = FakeAccounts(below={"/srv/web": se.HomeScanRefused()})
+        with patch.object(se, "_ACCOUNTS", accounts):
+            self.assertEqual(se.validate_remove_file_context("/srv/web(/.*)?"), "/srv/web(/.*)?")
+        self.assertEqual(accounts.asked, [])
 
     def test_the_links_of_the_path_and_of_the_homes_are_resolved_when_the_rule_is_judged(self):
         # /home is a link to /var/home: the database says /var/home/dominio/ana, the rule says /home/...
@@ -2096,47 +2106,65 @@ class AccountHomeTests(unittest.TestCase):
             snapshot.homes()
         self.assertEqual(accounts.asked, ["homes"])
 
-    def test_the_first_real_uid_is_read_from_login_defs_when_acting_and_defaults_to_1000(self):
-        with tempfile.TemporaryDirectory() as directory:
-            defs = os.path.join(directory, "login.defs")
-            cases = (("UID_MIN 500\n", 500), ("# UID_MIN 500\nUID_MIN\t2000  # x\n", 2000),
-                     ("UID_MIN 1000\nUID_MIN 3000\n", 3000), ("UID_MIN abc\n", 1000), ("UID_MIN 0\n", 1000),
-                     ("UID_MIN 65534\n", 1000), ("UID_MIN -5\n", 1000), ("UID_MIN\n", 1000),
-                     ("UID_MAX 60000\n", 1000), ("UID_MIN 2000\nUID_MIN x\n", 2000), ("", 1000),
-                     ("XUID_MIN 500\n", 1000), ("UID_MIN \u0663\u0660\u0660\n", 1000))
-            for text, expected in cases:
-                with self.subTest(text=text):
-                    with open(defs, "w", encoding="utf-8") as handle:
-                        handle.write(text)
-                    with patch.object(se, "LOGIN_DEFS", defs):
-                        self.assertEqual(se._first_real_uid(), expected)
-            with patch.object(se, "LOGIN_DEFS", os.path.join(directory, "missing")):
-                self.assertEqual(se._first_real_uid(), 1000)
-            with patch.object(se, "LOGIN_DEFS", directory):
-                self.assertEqual(se._first_real_uid(), 1000)
-
-    def test_the_system_accounts_use_the_uid_min_of_the_machine_for_every_question(self):
+    def test_the_home_of_a_service_account_is_protected_like_a_persons_whatever_its_id(self):
+        # An account below the first uid of the people (a service such as git, with /srv/git and its
+        # own .ssh) counts as much as any other: only the reserved ids at the top have no home.
         def entry(uid, home):
             return types.SimpleNamespace(pw_uid=uid, pw_dir=home)
 
-        entries = {"ana": entry(500, "/home/ana"), "svc": entry(499, "/srv/svc")}
+        entries = {"root": entry(0, "/root"), "git": entry(499, "/srv/git"), "ftp": entry(14, "/var/ftp"),
+                   "ana": entry(1000, "/home/ana"), "nobody": entry(65534, "/srv/nadie")}
+        by_uid = {item.pw_uid: item for item in entries.values()}
         fake = types.SimpleNamespace(getpwall=lambda: list(entries.values()), getpwnam=lambda name: entries[name],
-                                     getpwuid=lambda uid: {500: entries["ana"], 499: entries["svc"]}[uid])
+                                     getpwuid=lambda uid: by_uid[uid])
         accounts = se.SystemAccounts()
+        with patch.object(se, "pwd", fake):
+            self.assertEqual(accounts.homes(), [("root",), ("srv", "git"), ("var", "ftp"), ("home", "ana")])
+            self.assertEqual(accounts.named("git"), ("srv", "git"))
+            self.assertIsNone(accounts.named("nobody"))
+            with patch.object(se.os, "lstat", return_value=types.SimpleNamespace(st_uid=499)):
+                self.assertEqual(accounts.owner("/srv/git"), ("srv", "git"))
+        # Through the rule: the whole home of the service and what it hides are refused with any type,
+        # also when it is outside /home (the path alone cannot say it), and a visible folder is not.
+        listed = FakeAccounts(listed=["/srv/git"])
+        self.refused(listed, "/srv/git")
+        self.refused(listed, "/srv/git(/.*)?")
+        self.refused(listed, "/srv/git/.ssh(/.*)?")
+        # A root itself is never a valid base (the path is refused before any account is asked), so a
+        # folder below it that holds the home of a service is what the suffix reaches.
+        self.refused(listed, "/srv(/.*)?", "selinux.path_invalid")
+        self.refused(FakeAccounts(listed=["/srv/datos/git"]), "/srv/datos(/.*)?")
+        self.accepted(listed, "/srv/git/repos(/.*)?")
+        self.accepted(listed, "/srv/otro(/.*)?")
+        # The same through the accounts the database does not list: by the name and by the owner.
+        self.refused(FakeAccounts(names={"git": "/srv/git"}), "/srv/git/.ssh")
+        self.refused(FakeAccounts(owners={"/srv/git": "/srv/git"}), "/srv/git/.ssh")
+
+    def test_the_accounts_are_not_judged_by_any_file_but_their_database(self):
+        # Nothing is read to know what an account is (no login.defs, no threshold): a read of any file
+        # during the questions fails the test, and the answers cannot change halfway through.
+        def entry(uid, home):
+            return types.SimpleNamespace(pw_uid=uid, pw_dir=home)
+
+        entries = [entry(499, "/srv/git"), entry(1000, "/home/ana")]
+        by_uid = {item.pw_uid: item for item in entries}
+        fake = types.SimpleNamespace(getpwall=lambda: entries, getpwnam=lambda name: entries[0],
+                                     getpwuid=lambda uid: by_uid[uid])
+        accounts = se.SystemAccounts()
+        self.assertFalse(hasattr(se, "_first_real_uid") or hasattr(se, "LOGIN_DEFS"))
+
+        def forbidden(*args, **kwargs):
+            raise AssertionError(f"a file was read: {args}")
+
         with tempfile.TemporaryDirectory() as directory:
-            defs = os.path.join(directory, "login.defs")
-            with open(defs, "w", encoding="utf-8") as handle:
-                handle.write("UID_MIN 500\n")
-            with patch.object(se, "LOGIN_DEFS", defs), patch.object(se, "pwd", fake):
-                self.assertEqual(accounts.homes(), [("home", "ana")])
-                self.assertEqual(accounts.named("ana"), ("home", "ana"))
-                self.assertIsNone(accounts.named("svc"))
-                with patch.object(se.os, "lstat", return_value=types.SimpleNamespace(st_uid=500)):
+            base = os.path.realpath(directory)
+            os.makedirs(os.path.join(base, "grupo", "ana"))
+            with patch.object(se, "pwd", fake), patch("builtins.open", forbidden), patch("io.open", forbidden):
+                self.assertEqual(len(accounts.homes()), 2)
+                self.assertEqual(accounts.named("git"), ("srv", "git"))
+                with patch.object(se.os, "lstat", return_value=types.SimpleNamespace(st_uid=1000)):
                     self.assertEqual(accounts.owner("/home/ana"), ("home", "ana"))
-            # With the default 1000, the same account is not a real one.
-            with patch.object(se, "LOGIN_DEFS", os.path.join(directory, "missing")), patch.object(se, "pwd", fake):
-                self.assertEqual(accounts.homes(), [])
-                self.assertIsNone(accounts.named("ana"))
+                accounts.homes_below(base)
 
     def test_the_system_accounts_resolve_links_and_walk_the_folders_below_a_base(self):
         class Entry:
@@ -2152,17 +2180,16 @@ class AccountHomeTests(unittest.TestCase):
             homes = {"ana": os.path.join(base, "grupo", "ana"), "luis": os.path.join(base, "grupo", "otro", "dominio", "luis"),
                      "nadie": "/home/nadie"}
             accounts = se.SystemAccounts()
-            defs = os.path.join(base, "sin-defs")
             # Every folder is owned by the user that runs the test: that uid is the account chosen.
             for owner, home in homes.items():
-                fake = types.SimpleNamespace(getpwuid=lambda value, home=home: Entry(max(value, 1000), home))
-                with self.subTest(owner=owner), patch.object(se, "pwd", fake), patch.object(se, "LOGIN_DEFS", defs):
+                fake = types.SimpleNamespace(getpwuid=lambda value, home=home: Entry(value, home))
+                with self.subTest(owner=owner), patch.object(se, "pwd", fake):
                     found = accounts.homes_below(os.path.join(base, "grupo"))
                     wanted = [] if owner == "nadie" else [tuple(home.strip("/").split("/"))]
                     self.assertEqual(found, wanted)
             # A base that does not exist, or is a file, has nothing below it.
-            fake = types.SimpleNamespace(getpwuid=lambda value: Entry(max(value, 1000), homes["ana"]))
-            with patch.object(se, "pwd", fake), patch.object(se, "LOGIN_DEFS", defs):
+            fake = types.SimpleNamespace(getpwuid=lambda value: Entry(value, homes["ana"]))
+            with patch.object(se, "pwd", fake):
                 self.assertEqual(accounts.homes_below(os.path.join(base, "no-existe")), [])
                 self.assertEqual(accounts.homes_below(os.path.join(base, "grupo", "fichero")), [])
                 # A link to the base is resolved first; below, a link is not entered.
@@ -2182,9 +2209,8 @@ class AccountHomeTests(unittest.TestCase):
             for name in ("a/b/c", "a/d"):
                 os.makedirs(os.path.join(base, name))
             accounts = se.SystemAccounts()
-            defs = os.path.join(base, "sin-defs")
             fake = types.SimpleNamespace(getpwuid=lambda value: (_ for _ in ()).throw(KeyError(value)))
-            with patch.object(se, "pwd", fake), patch.object(se, "LOGIN_DEFS", defs):
+            with patch.object(se, "pwd", fake):
                 self.assertEqual(accounts.homes_below(base), [])
                 with patch.object(se, "MAX_SCAN_ENTRIES", 3), self.assertRaises(se.HomeScanRefused):
                     accounts.homes_below(base)
@@ -2212,7 +2238,143 @@ class AccountHomeTests(unittest.TestCase):
                 with patch.object(se.os, "scandir", vanishes), self.assertRaises(se.HomeScanRefused):
                     accounts.homes_below(base)
 
-    def test_the_system_accounts_keep_only_the_real_ones_with_a_plain_absolute_home(self):
+    def test_only_the_base_of_the_walk_may_be_missing_what_vanishes_after_it_began_refuses_the_rule(self):
+        # A folder of the first level that disappears between being listed and being looked at (its
+        # owner is read after the listing) is not "no homes below": the walk could not finish.
+        class Listing:
+            def __init__(self, entries):
+                self.entries = entries
+
+            def __enter__(self):
+                return iter(self.entries)
+
+            def __exit__(self, *arguments):
+                return False
+
+        class Gone:
+            name = "gone"
+
+            def __init__(self, base, vanishes):
+                self.path, self.vanishes = os.path.join(base, "gone"), vanishes
+
+            def is_dir(self, follow_symlinks=True):
+                if self.vanishes == "is_dir":
+                    raise FileNotFoundError(2, "gone")
+                return True
+
+            def stat(self, follow_symlinks=True):
+                raise FileNotFoundError(2, "gone")
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = os.path.realpath(directory)
+            os.makedirs(os.path.join(base, "a", "b"))
+            accounts = se.SystemAccounts()
+            fake = types.SimpleNamespace(getpwuid=lambda value: (_ for _ in ()).throw(KeyError(value)))
+            real_scandir = os.scandir
+            with patch.object(se, "pwd", fake):
+                for vanishes in ("stat", "is_dir"):
+                    def listed(path, vanishes=vanishes):
+                        return Listing([Gone(base, vanishes)]) if str(path) == base else real_scandir(path)
+
+                    with self.subTest(vanishes=vanishes), patch.object(se.os, "scandir", listed), \
+                            self.assertRaises(se.HomeScanRefused):
+                        accounts.homes_below(base)
+                # The base itself missing, or not a folder, still has nothing below it.
+                self.assertEqual(accounts.homes_below(os.path.join(base, "no-existe")), [])
+                # What disappears on the first level is refused through the rule too: never accepted.
+                database = types.SimpleNamespace(
+                    getpwall=lambda: [], getpwnam=lambda name: (_ for _ in ()).throw(KeyError(name)),
+                    getpwuid=lambda value: (_ for _ in ()).throw(KeyError(value)))
+                snapshot = se.AccountsSnapshot(accounts)
+                # The rule must be a valid one (a base strictly below an allowed root) to reach the
+                # walk, so the folder that holds the temporary one is allowed for this check only.
+                parent = tuple(os.path.dirname(base).strip("/").split("/"))
+                with patch.object(se, "pwd", database), \
+                        patch.object(se, "ALLOWED_ROOTS", se.ALLOWED_ROOTS + (parent,)), \
+                        patch.object(se, "CRITICAL_FIRST_COMPONENTS", ()), \
+                        patch.object(se.os, "scandir", lambda path: Listing([Gone(base, "stat")])
+                                     if str(path) == base else real_scandir(path)), \
+                        self.assertRaises(se.SelinuxError) as raised:
+                    se.refuse_account_homes(base + "(/.*)?", snapshot)
+                self.assertEqual(str(raised.exception), "selinux.home_scan_refused")
+
+    def test_the_walk_counts_only_folders_so_a_tree_of_web_files_is_not_refused_for_its_size(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = os.path.realpath(directory)
+            os.makedirs(os.path.join(base, "html", "modulos", "uno"))
+            for number in range(30):
+                open(os.path.join(base, "html", f"pagina{number}.html"), "w").close()
+                open(os.path.join(base, "html", "modulos", f"codigo{number}.js"), "w").close()
+            accounts = se.SystemAccounts()
+            fake = types.SimpleNamespace(getpwuid=lambda value: (_ for _ in ()).throw(KeyError(value)))
+            with patch.object(se, "pwd", fake):
+                # Three folders (html, modulos, uno) and 60 files: only the folders count.
+                with patch.object(se, "MAX_SCAN_ENTRIES", 3):
+                    self.assertEqual(accounts.homes_below(base), [])
+                with patch.object(se, "MAX_SCAN_ENTRIES", 2), self.assertRaises(se.HomeScanRefused):
+                    accounts.homes_below(base)
+        self.assertEqual(se.MAX_SCAN_ENTRIES, 20000)
+        self.assertEqual(se.MAX_SCAN_DEPTH, 16)
+
+    def test_the_trees_owned_by_root_or_a_web_server_are_not_homes_even_with_service_accounts_counted(self):
+        # root (/root) and apache (/usr/share/httpd) are accounts with a home like any other, and a
+        # web tree that they own is not refused: no folder of it is the home of its owner.
+        class Entry:
+            def __init__(self, uid, home):
+                self.pw_uid, self.pw_dir = uid, home
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = os.path.realpath(directory)
+            for name in ("www/html/sitio/.git", "www/html/sitio/uploads", "www/html/node_modules/x/y"):
+                os.makedirs(os.path.join(base, name))
+            accounts = se.SystemAccounts()
+            for owner, home in (("root", "/root"), ("apache", "/usr/share/httpd")):
+                fake = types.SimpleNamespace(getpwuid=lambda value, home=home: Entry(value, home))
+                with self.subTest(owner=owner), patch.object(se, "pwd", fake):
+                    self.assertEqual(accounts.homes_below(os.path.join(base, "www")), [])
+            # While a folder that is the home of a service, owned by it, is found.
+            fake = types.SimpleNamespace(
+                getpwuid=lambda value: Entry(value, os.path.join(base, "www", "html", "sitio")))
+            with patch.object(se, "pwd", fake):
+                self.assertEqual(accounts.homes_below(os.path.join(base, "www")),
+                                 [tuple(os.path.join(base, "www", "html", "sitio").strip("/").split("/"))])
+
+    def test_the_walk_stops_at_the_first_home_it_finds(self):
+        class Entry:
+            def __init__(self, uid, home):
+                self.pw_uid, self.pw_dir = uid, home
+
+        class Sorted:
+            """The listing of a folder in alphabetical order, to know which folder comes first."""
+            def __init__(self, path):
+                self.entries = sorted(real_scandir(path), key=lambda entry: entry.name)
+
+            def __enter__(self):
+                return iter(self.entries)
+
+            def __exit__(self, *arguments):
+                return False
+
+        real_scandir = os.scandir
+        with tempfile.TemporaryDirectory() as directory:
+            base = os.path.realpath(directory)
+            for name in ("a-home", "b/c/d", "e/f"):
+                os.makedirs(os.path.join(base, name))
+            home = os.path.join(base, "a-home")
+            fake = types.SimpleNamespace(getpwuid=lambda value: Entry(value, home))
+            opened = []
+
+            def listing(path):
+                opened.append(str(path))
+                return Sorted(path)
+
+            with patch.object(se, "pwd", fake), patch.object(se.os, "scandir", listing):
+                found = se.SystemAccounts().homes_below(base)
+            self.assertEqual(found, [tuple(home.strip("/").split("/"))])
+            # Only the base was listed: nothing below it was entered once the home was found.
+            self.assertEqual(opened, [base])
+
+    def test_the_system_accounts_keep_only_the_ones_with_a_plain_absolute_home_and_a_real_id(self):
         def entry(uid, home):
             return types.SimpleNamespace(pw_uid=uid, pw_dir=home)
 
@@ -2225,17 +2387,18 @@ class AccountHomeTests(unittest.TestCase):
             getpwnam=lambda name: {"ana": entries[2], "ftp": entries[1], "ghost": entry(1007, "/home/x")}[name],
             getpwuid=lambda uid: {1000: entries[2], 999: entries[1]}[uid])
         accounts = se.SystemAccounts()
-        # Without `login.defs` the first real uid is 1000, whatever the machine that runs the test says.
-        with tempfile.TemporaryDirectory() as directory, \
-                patch.object(se, "LOGIN_DEFS", os.path.join(directory, "missing")), patch.object(se, "pwd", fake):
-            self.assertEqual(accounts.homes(), [("home", "ana"), ("home", "dominio", "luis"), ("home", "homed")])
+        # Every account counts, a service's and root's too; only the reserved ids (nobody, unassigned)
+        # and a home that is not a plain absolute path are left out.
+        with patch.object(se, "pwd", fake):
+            self.assertEqual(accounts.homes(), [("root",), ("srv", "ftp"), ("home", "ana"),
+                                                ("home", "dominio", "luis"), ("home", "homed")])
             self.assertEqual(accounts.named("ana"), ("home", "ana"))
-            self.assertIsNone(accounts.named("ftp"))
+            self.assertEqual(accounts.named("ftp"), ("srv", "ftp"))
             self.assertIsNone(accounts.named("nobody-here"))
             with patch.object(se.os, "lstat", return_value=types.SimpleNamespace(st_uid=1000)):
                 self.assertEqual(accounts.owner("/home/ana"), ("home", "ana"))
             with patch.object(se.os, "lstat", return_value=types.SimpleNamespace(st_uid=999)):
-                self.assertIsNone(accounts.owner("/srv/ftp"))
+                self.assertEqual(accounts.owner("/srv/ftp"), ("srv", "ftp"))
             with patch.object(se.os, "lstat", return_value=types.SimpleNamespace(st_uid=4242)):
                 self.assertIsNone(accounts.owner("/srv/x"))
             with patch.object(se.os, "lstat", side_effect=FileNotFoundError):
@@ -2546,6 +2709,19 @@ class ContextBackendTests(unittest.TestCase):
         # Where no account has that home the same removal still offers the rule back.
         result, run = self.plan(se.remove_context, pattern, readers=readers(files=files))
         self.assertEqual(result["revert"]["action"], "set-context")
+
+    def test_an_old_rule_whose_folders_cannot_be_walked_is_removed_and_not_offered_back(self):
+        # The walk that fails closed refuses a new rule; it never stops the removal of an old one.
+        pattern = "/srv/web(/.*)?"
+        local = POLICY_FILES + "file_contexts.local"
+        files = {**FILE_RULES, local: FILE_RULES[local] + f"{pattern}\tsystem_u:object_r:{HTTPD}:s0\n"}
+        with patch.object(se, "_ACCOUNTS", FakeAccounts(below={"/srv/web": se.HomeScanRefused()})):
+            result, run = self.plan(se.remove_context, pattern, readers=readers(files=files))
+            with self.assertRaises(se.SelinuxError) as raised:
+                self.plan(se.preview_context, pattern, HTTPD, run=no_run)
+        self.assertEqual((result["ok"], result["revert"]), (True, None))
+        self.assertEqual(run.privileged()[0], [PKEXEC, SEMANAGE, "fcontext", "-d", pattern])
+        self.assertEqual(str(raised.exception), "selinux.home_scan_refused")
 
     def test_an_old_rule_over_a_hidden_home_folder_is_removed_and_not_offered_back(self):
         pattern = "/home/ana/.ssh(/.*)?"

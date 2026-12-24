@@ -298,11 +298,12 @@ prueba por separado.
   `selinux.boolean_invalid`, `selinux.boolean_unknown`, `selinux.privilege_unavailable`,
   `selinux.apply_failed`, `selinux.boolean_unchanged`, `selinux.boolean_session_only`, las
   de contextos y puertos (`selinux.path_invalid`, `selinux.type_invalid`,
-  `selinux.port_invalid`, `selinux.home_type_refused`, `selinux.context_failed`,
+  `selinux.port_invalid`, `selinux.home_type_refused`, `selinux.home_scan_refused`,
+  `selinux.context_failed`,
   `selinux.relabel_failed`, `selinux.port_failed`, `selinux.path_symlink`), las de las
   alertas y el modo (`selinux.alerts_missing`, `selinux.alerts_unreadable`,
   `selinux.alert_not_applicable`, `selinux.enforcing_unchanged`, `selinux.mode_failed`),
-  las ocho `selinux.preflight.*` y `selinux.interrupted` (las 34 del `ERROR_KEYS` del
+  las ocho `selinux.preflight.*` y `selinux.interrupted` (las 35 del `ERROR_KEYS` del
   backend; una prueba compara ambas listas); cualquier otra (desconocida, de un texto que
   no es un error, o que no es una cadena) se muestra como `selinux.read_failed`. La misma
   lista la aplica el puente (`error_key()` en `lib/swayshell/selinux.py`, usada por
@@ -442,11 +443,13 @@ interfaz muestra antes de ejecutarla (diseño: `docs/DISENO-SELINUX-FIREWALL.md`
   de cómo es la política; no se ha comprobado sobre un equipo real.
   Dentro de `/home` basta la ruta: `/home/<nombre>` se toma por una carpeta personal y
   cualquier parte oculta se rechaza. Además, al previsualizar, aplicar o revisar una regla
-  (nunca al arrancar) el ayudante consulta las cuentas reales del equipo (las que tienen un
-  uid igual o mayor que el `UID_MIN` de `/etc/login.defs`, que se lee en esa acción y es 1000
-  si falta o no es válido, sin las reservadas `nobody` y sin asignar; las de servicio, como
-  `ftp`, no cuentan) y rechaza, con el mismo `selinux.home_type_refused` y con cualquier tipo,
-  la carpeta personal de cualquiera de ellas aunque esté anidada (`/home/dominio/ana`) o fuera
+  (nunca al arrancar) el ayudante consulta las cuentas del equipo (todas las de la base del
+  sistema, también las de servicio como `ftp` o un usuario `git` con carpeta en `/srv/git`
+  y `root`, sin las reservadas `nobody` y sin asignar; no hay umbral de uid ni se lee
+  ningún archivo salvo esa base, y los árboles web cuyo dueño es `root` o `apache` no se
+  confunden con una carpeta personal porque solo cuenta la carpeta que es la carpeta
+  personal de su dueño) y rechaza, con el mismo `selinux.home_type_refused` y con cualquier
+  tipo, la carpeta personal de cualquiera de ellas aunque esté anidada (`/home/dominio/ana`) o fuera
   de `/home` (`/srv/ana`), lo oculto que haya dentro de ella y, con `(/.*)?`, una carpeta que
   la contenga (`/srv/grupo(/.*)?` si `/srv/grupo/ana` es una carpeta personal). Las cuentas
   que el sistema no enumera (un servicio de directorio) se reconocen también por el nombre
@@ -457,9 +460,14 @@ interfaz muestra antes de ejecutarla (diseño: `docs/DISENO-SELINUX-FIREWALL.md`
   carpeta de la regla existe, el ayudante recorre además lo que hay debajo (sin seguir
   enlaces), pregunta a quién pertenece cada carpeta y rechaza la regla si alguna es la carpeta
   personal de su dueño (así se reconoce `/srv/grupo/ana` aunque el servicio de directorio no
-  enumere a `ana`); falla cerrado: si alguna carpeta no se puede leer, si hay más de 20000
-  entradas o si el árbol tiene más de 16 niveles, la regla se rechaza con el mismo
-  `selinux.home_type_refused`. Sin `(/.*)?` no se recorre nada. En la lista de alertas esa
+  enumere a `ana`); el recorrido se detiene en la primera carpeta personal que encuentra,
+  porque basta una para rechazar; falla cerrado: si alguna carpeta no se puede leer o
+  desaparece mientras se recorre (solo la base puede no existir, y entonces no hay nada
+  debajo), si hay más de 20000 carpetas (solo se cuentan carpetas, no archivos) o si el árbol
+  tiene más de 16 niveles, la regla se rechaza con `selinux.home_scan_refused`, que dice que
+  no se pudieron comprobar las carpetas y no que la ruta sea una carpeta personal. Una baja
+  nunca se limita por ese recorrido: la regla antigua se quita y no se ofrece reponerla.
+  Sin `(/.*)?` no se recorre nada. En la lista de alertas esa
   consulta se hace una sola vez por actualización de la lista. La interfaz no lee las cuentas,
   así que su filtro solo aplica lo que dice la ruta: si la carpeta es el hogar de una cuenta,
   el rechazo llega al previsualizar y se muestra con su texto en español e inglés. Límites
@@ -741,7 +749,7 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
 - Un `relabelRetry` solo se acepta si su ruta es la base de la regla o está por debajo
   (`retryMatches`): una ruta ajena, un prefijo textual (`/srv/webextra`) o un ascendiente
   se descartan.
-- El resultado usa las claves de `errorKeys` (las mismas 34 que `ERROR_KEYS`) o la de
+- El resultado usa las claves de `errorKeys` (las mismas 35 que `ERROR_KEYS`) o la de
   éxito exacta de la acción; cualquier otra pasa a la clave genérica de la acción. Los
   textos están en `i18n/es.json` y `i18n/en.json` con las mismas claves.
 
@@ -978,7 +986,9 @@ sugerencia se rechace o quede fuera del límite), un `restorecon` sugerido nunca
 `reason_boolean_unknown`. Un `setsebool -P` que active un booleano que solo puede durar
 hasta reiniciar (véase «Booleanos delicados») da `reason_session_only`: `advanced` y
 además no copiable. Una regla sobre una carpeta personal entera
-o sobre algo oculto en ella, con cualquier tipo (ver **Carpetas personales**), da `reason_home`.
+o sobre algo oculto en ella, con cualquier tipo (ver **Carpetas personales**), da `reason_home`;
+si no se pudieron comprobar las carpetas que hay debajo (ilegibles, desaparecidas o demasiadas),
+da `reason_home_scan` (`selinux.home_scan_refused`).
 
 Las correcciones del adaptador (prefijo, ruta del programa, comillas, `1`/`0` a
 `on`/`off`, `-v`) se devuelven como claves `selinux.alert.norm_*` en `normalizations`,

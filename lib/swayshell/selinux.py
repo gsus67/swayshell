@@ -178,7 +178,7 @@ ERROR_KEYS = frozenset({
     "selinux.boolean_invalid", "selinux.boolean_unknown", "selinux.privilege_unavailable",
     "selinux.apply_failed", "selinux.boolean_unchanged", "selinux.boolean_session_only",
     "selinux.path_invalid", "selinux.type_invalid", "selinux.port_invalid", "selinux.home_type_refused",
-    "selinux.context_failed",
+    "selinux.home_scan_refused", "selinux.context_failed",
     "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
     # The checks that observe the system (selinux_preflight.PREFLIGHT_KEYS is exactly these eight).
     "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
@@ -601,43 +601,23 @@ def validate_file_type(file_type):
     return file_type
 
 
-# An account is a real one (a person's) from the first uid the machine gives to people, leaving out
-# the reserved ids at the top of the range (nobody, the unset ones): the services of the system have
-# their own, lower, ids. The first uid is `UID_MIN` of `/etc/login.defs`, read when a rule is judged
-# (never at startup); `FIRST_REAL_UID` is the fallback when the file or the key is not there.
-FIRST_REAL_UID = 1000
-NOT_REAL_UIDS = frozenset({65534, 4294967294, 4294967295})
-LOGIN_DEFS = "/etc/login.defs"
-LOGIN_DEFS_LIMIT = 65536
+# The home of an account is protected whatever the id of the account: a person's and also a
+# service's (`git` with `/srv/git`, `ftp`, `postgres`, `root`), because the home of a service holds
+# its own `.ssh` and keys too. Only the reserved ids at the top of the range (nobody, the unset ones)
+# have no home to protect. There is no threshold such as `UID_MIN`, so no file but the account
+# database itself is read to decide it (and nothing can change halfway through an action).
+RESERVED_UIDS = frozenset({65534, 4294967294, 4294967295})
 # The tree below a rule with `(/.*)?` is walked, as the user acts, to find the home of an account
-# the database does not list: more entries than this, or a tree deeper than this, refuses the rule.
+# the database does not list. Only FOLDERS are counted (a tree of web files, `node_modules` included,
+# is not refused for its number of files): a folder that cannot be read, more folders than this or a
+# tree deeper than this refuses the rule with `selinux.home_scan_refused`, which says why (it is not
+# a home folder).
 MAX_SCAN_ENTRIES = 20000
 MAX_SCAN_DEPTH = 16
 
 
 class HomeScanRefused(Exception):
     """The folders below a rule could not all be checked (unreadable, too many, too deep)."""
-
-
-def _first_real_uid():
-    """The first uid of a real account: `UID_MIN` of `/etc/login.defs`, else `FIRST_REAL_UID`.
-
-    Read each time it is needed, only when a rule is judged. The last valid `UID_MIN` line wins; a
-    value that is not a decimal number below the reserved ids is ignored, as a missing file is.
-    """
-    try:
-        with open(LOGIN_DEFS, encoding="utf-8", errors="replace") as handle:
-            lines = handle.read(LOGIN_DEFS_LIMIT).splitlines()
-    except (OSError, ValueError):
-        return FIRST_REAL_UID
-    first = FIRST_REAL_UID
-    for line in lines:
-        fields = line.split("#", 1)[0].split()
-        if len(fields) >= 2 and fields[0] == "UID_MIN" and fields[1] and DIGITS.issuperset(fields[1]):
-            value = int(fields[1])
-            if 0 < value < min(NOT_REAL_UIDS):
-                first = value
-    return first
 
 
 def _home_components(text):
@@ -653,43 +633,43 @@ def _home_components(text):
 
 
 class SystemAccounts:
-    """The real accounts of the machine, asked only when a rule is judged (never at startup).
+    """The accounts of the machine, asked only when a rule is judged (never at startup).
 
     Reading them is part of an action of the user: the validator that needs them is the one of a
-    rule being created, previewed or reviewed. `homes` lists the accounts the database enumerates;
-    `named` and `owner` ask for one account (by the name its folder suggests, or by who owns the
-    folder), which works for accounts a directory service does not list; `homes_below` walks the
-    folders that exist below a base and finds the ones that are the home of their owner; `resolve`
-    gives a path with its links resolved. An answer is the home of a real account as components,
-    or None.
+    rule being created, previewed or reviewed. Every account counts, a service's too (`RESERVED_UIDS`
+    aside), so no other file than the database is read. `homes` lists the accounts the database
+    enumerates; `named` and `owner` ask for one account (by the name its folder suggests, or by who
+    owns the folder), which works for accounts a directory service does not list; `homes_below`
+    walks the folders that exist below a base and finds a folder that is the home of its owner;
+    `resolve` gives a path with its links resolved. An answer is the home of an account as
+    components, or None.
     """
 
     @staticmethod
-    def _home(entry, first_uid):
-        if entry.pw_uid < first_uid or entry.pw_uid in NOT_REAL_UIDS:
+    def _home(entry):
+        if entry.pw_uid in RESERVED_UIDS:
             return None
         return _home_components(entry.pw_dir)
 
     def homes(self):
-        """The homes of every real account the database lists."""
+        """The homes of every account the database lists."""
         try:
             entries = pwd.getpwall()
         except (KeyError, OSError, ValueError):
             return []
-        first_uid = _first_real_uid()
-        return [home for home in (self._home(entry, first_uid) for entry in entries) if home]
+        return [home for home in (self._home(entry) for entry in entries) if home]
 
     def named(self, name):
-        """The home of the real account called `name`, if there is one."""
+        """The home of the account called `name`, if there is one."""
         try:
-            return self._home(pwd.getpwnam(name), _first_real_uid())
+            return self._home(pwd.getpwnam(name))
         except (KeyError, OverflowError, ValueError, OSError):
             return None
 
     def owner(self, path):
-        """The home of the real account that owns the folder `path`, if there is one."""
+        """The home of the account that owns the folder `path`, if there is one."""
         try:
-            return self._home(pwd.getpwuid(os.lstat(path).st_uid), _first_real_uid())
+            return self._home(pwd.getpwuid(os.lstat(path).st_uid))
         except (KeyError, OverflowError, ValueError, OSError):
             return None
 
@@ -700,58 +680,75 @@ class SystemAccounts:
         except (OSError, ValueError):
             return None
 
-    def _owner_home(self, uid, first_uid, by_uid):
-        """The home of the real account with this `uid` (asked once per uid of a walk), or None."""
+    def _owner_home(self, uid, by_uid):
+        """The home of the account with this `uid` (asked once per uid of a walk), or None."""
         if uid not in by_uid:
             try:
-                by_uid[uid] = self._home(pwd.getpwuid(uid), first_uid)
+                by_uid[uid] = self._home(pwd.getpwuid(uid))
             except (KeyError, OverflowError, ValueError, OSError):
                 by_uid[uid] = None
         return by_uid[uid]
 
+    @staticmethod
+    def _open_folder(folder, depth):
+        """The open listing of `folder`, or None for the base of the walk when it is not there.
+
+        Only the base (`depth` 0) may be missing or not be a folder: it has nothing below it. A
+        folder met during the walk that cannot be opened (gone, not a folder any more, unreadable)
+        refuses the walk.
+        """
+        try:
+            return os.scandir(folder)
+        except (FileNotFoundError, NotADirectoryError):
+            if depth == 0:
+                return None
+            raise HomeScanRefused from None
+        except OSError:
+            raise HomeScanRefused from None
+
     def homes_below(self, path):
-        """The folders below `path` that are the home of the real account that owns them.
+        """The first folder below `path` that is the home of the account that owns it, as a list of
+        one, or an empty list when there is none (the walk stops at the first one it finds).
 
         `path` is resolved first; below it nothing is followed (no link is entered, as `restorecon -R`
         does not enter one either). A base that does not exist, or is not a folder, has nothing
-        below it. Fails closed: `HomeScanRefused` if any folder cannot be read, if more than
-        `MAX_SCAN_ENTRIES` entries are seen or if the tree is deeper than `MAX_SCAN_DEPTH`.
+        below it (only the base: whatever disappears or cannot be read once the walk has begun
+        refuses it). Fails closed: `HomeScanRefused` if any folder cannot be read or vanishes
+        between being listed and being looked at, if more than `MAX_SCAN_ENTRIES` folders are seen
+        (files are not counted) or if the tree is deeper than `MAX_SCAN_DEPTH`.
         """
         try:
             root = os.path.realpath(path)
         except (OSError, ValueError):
             raise HomeScanRefused from None
-        first_uid, by_uid, real_homes = _first_real_uid(), {}, {}
-        found, seen, pending = [], 0, [(root, 0)]
+        by_uid, real_homes = {}, {}
+        seen, pending = 0, [(root, 0)]
         while pending:
             folder, depth = pending.pop()
+            listing = self._open_folder(folder, depth)
+            if listing is None:
+                return []
             try:
-                with os.scandir(folder) as entries:
+                with listing as entries:
                     for entry in entries:
-                        seen += 1
-                        if seen > MAX_SCAN_ENTRIES:
-                            raise HomeScanRefused
                         if not entry.is_dir(follow_symlinks=False):
                             continue
-                        if depth + 1 > MAX_SCAN_DEPTH:
+                        seen += 1
+                        if seen > MAX_SCAN_ENTRIES or depth + 1 > MAX_SCAN_DEPTH:
                             raise HomeScanRefused
                         here = _home_components(entry.path)
-                        home = self._owner_home(entry.stat(follow_symlinks=False).st_uid, first_uid, by_uid)
+                        home = self._owner_home(entry.stat(follow_symlinks=False).st_uid, by_uid)
                         if here is None:
                             raise HomeScanRefused
                         if home is not None:
                             if home not in real_homes:
                                 real_homes[home] = self.resolve(_path_text(home))
                             if here in (home, real_homes[home]):
-                                found.append(here)
+                                return [here]
                         pending.append((entry.path, depth + 1))
-            except (FileNotFoundError, NotADirectoryError):
-                if depth == 0:
-                    return []
-                raise HomeScanRefused from None
             except OSError:
                 raise HomeScanRefused from None
-        return found
+        return []
 
 
 _ACCOUNTS = SystemAccounts()
@@ -801,7 +798,7 @@ def _path_text(components):
 
 
 def _account_homes(forms, accounts):
-    """The homes (as components) of the real accounts that matter for the `forms` of a path.
+    """The homes (as components) of the accounts that matter for the `forms` of a path.
 
     The listed accounts plus, for each folder on the way down each form of the path (as written and
     with its links resolved), the account that folder could be the home of: the one called like it
@@ -852,16 +849,18 @@ def _meets_home(place, home, covers):
 
 
 def _exposes_account_home(pattern, accounts):
-    """Whether the rule is over the home of a real account, anything hidden in one, or a folder
-    (with the suffix) that holds one, wherever that home is: nested (`/home/domain/ana`) or not.
+    """Whether the rule is over the home of an account (a service's too), anything hidden in one, or
+    a folder (with the suffix) that holds one, wherever that home is: nested (`/home/domain/ana`),
+    in a service (`/srv/git`) or not.
 
     `accounts` is asked now, at the action of the user. The path is compared as written and with its
     links resolved (`/home` may be a link to `/var/home`), and so is each home. With the suffix the
     folders that exist below the base are walked (`homes_below`), which finds the home of an account
     the database does not list by who owns the folder; the walk fails closed: a tree that cannot be
-    read whole, or is over the limits, refuses the rule. What cannot be recognised is the home of an
-    account that the database neither lists nor knows by the name or by the owner of its folder, and
-    a folder that becomes a home after the rule is written.
+    read whole, or is over the limits, raises `selinux.home_scan_refused` (a refusal that says
+    so, not that the folder is a home). What cannot be recognised is the home of an account that
+    the database neither lists nor knows by the name or by the owner of its folder, and a folder
+    that becomes a home after the rule is written.
     """
     components = _checked_components(_pattern_base(pattern))
     covers = _split_pattern(pattern)[1]
@@ -878,7 +877,9 @@ def _exposes_account_home(pattern, accounts):
         try:
             return bool(accounts.homes_below(_path_text(components)))
         except HomeScanRefused:
-            return True
+            # Not "this is a home": the folders below could not be checked, which is another reason
+            # (and another text) for the same refusal.
+            raise SelinuxError("selinux.home_scan_refused") from None
     return False
 
 
@@ -902,8 +903,9 @@ def validate_file_context(pattern, file_type):
 
 
 def refuse_account_homes(pattern, accounts=None):
-    """Raise `selinux.home_type_refused` if `pattern` is over the home of a real account of this
-    machine (nested or not) or anything hidden in it, whatever the type.
+    """Raise `selinux.home_type_refused` if `pattern` is over the home of an account of this machine
+    (a service's too, nested or not) or anything hidden in it, whatever the type; or
+    `selinux.home_scan_refused` if the folders below it (with the suffix) could not all be checked.
 
     Not pure: it reads the accounts, and only here, when a rule is previewed, applied or reviewed
     (never at startup). `pattern` is already validated.
@@ -1356,7 +1358,13 @@ def _remove_context_plan(pattern, binaries, run, euid, readers):
         steps.append(build_restorecon(base, True, binaries))
     revert, revert_argvs = None, []
     # A type that left the closed list, or that would open a home again, is not offered back.
-    if seen["type"] in FILE_CONTEXT_TYPES and not _exposes_home(pattern):
+    # (A walk of the folders that cannot finish is not an error of the removal, which is never
+    # limited by the accounts: the rule is simply not offered back.)
+    try:
+        exposes = _exposes_home(pattern)
+    except SelinuxError:
+        exposes = True
+    if seen["type"] in FILE_CONTEXT_TYPES and not exposes:
         # Putting the rule back relabels the folder as the removal did (2.3), when it exists.
         relabel = base if len(steps) > 1 else None
         revert = {"action": "set-context", "pattern": pattern, "type": seen["type"], "relabelPath": relabel}

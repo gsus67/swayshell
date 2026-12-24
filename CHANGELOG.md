@@ -20,15 +20,20 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   incluido (`selinux.home_type_refused`, también en la interfaz, las alertas y el aviso del
   texto); una carpeta personal ya tiene su etiqueta normal y no necesita regla, y una carpeta
   visible concreta (`/home/ana/web`) sigue admitida. Lo mismo vale para la carpeta personal
-  de cualquier cuenta real del equipo (uid ≥ `UID_MIN` de `/etc/login.defs`, 1000 si falta),
-  anidada (`/home/dominio/ana`) o fuera de `/home` (`/srv/ana`), y para lo oculto que haya
+  de cualquier cuenta del equipo, también las de servicio como un usuario `git` con carpeta
+  en `/srv/git` (según la base de cuentas, sin umbral de uid ni leer `/etc/login.defs`; solo
+  quedan fuera `nobody` y los ids sin asignar, y un árbol web cuyo dueño es `root` o `apache`
+  no se toma por una carpeta personal), anidada (`/home/dominio/ana`) o fuera de `/home` (`/srv/ana`), y para lo oculto que haya
   dentro: el ayudante consulta las cuentas (la base del sistema, el nombre que sugiere cada
   carpeta de la ruta y el dueño de la carpeta, para las que un servicio de directorio no
   enumera) solo al previsualizar, aplicar o revisar una regla, nunca al arrancar; compara la
   ruta y cada carpeta personal también con sus enlaces resueltos (`/home` enlazada a
   `/var/home`); con `(/.*)?` recorre además, sin seguir enlaces, las carpetas que ya existen
-  bajo la base y rechaza la regla si alguna es la carpeta personal de su dueño, y también si
-  el árbol no se puede leer, tiene más de 20000 entradas o más de 16 niveles (falla cerrado);
+  bajo la base y rechaza la regla si alguna es la carpeta personal de su dueño (se detiene en
+  la primera), y también si el árbol no se puede leer, si una carpeta desaparece durante el
+  recorrido, si tiene más de 20000 carpetas (los archivos no se cuentan) o más de 16 niveles
+  (falla cerrado, con `selinux.home_scan_refused`, que dice que no se pudo comprobar y no que
+  la ruta sea una carpeta personal; en las alertas, `selinux.alert.reason_home_scan`);
   en la lista de alertas las carpetas personales se calculan una sola vez por actualización.
   El filtro de la interfaz solo aplica lo que dice la ruta y el rechazo del ayudante se
   muestra con su texto en español e inglés. Límites que quedan: una cuenta que el sistema ni

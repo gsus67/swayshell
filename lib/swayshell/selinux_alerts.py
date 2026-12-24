@@ -56,15 +56,18 @@ REASON_REJECTED = "selinux.alert.reason_rejected"
 REASON_DISCARDED = "selinux.alert.reason_discarded"
 REASON_SESSION_ONLY = "selinux.alert.reason_session_only"
 REASON_HOME = "selinux.alert.reason_home"
+REASON_HOME_SCAN = "selinux.alert.reason_home_scan"
 REASON_KEYS = frozenset({
     REASON_INVALID, REASON_CONTROL, REASON_TOO_LONG, REASON_SYNTAX, REASON_SHELL, REASON_QUOTES,
     REASON_PROGRAM, REASON_ARGUMENTS, REASON_VALUE, REASON_PLACEHOLDER, REASON_COMPANION,
     REASON_BOOLEAN_UNKNOWN, REASON_REJECTED, REASON_DISCARDED, REASON_SESSION_ONLY, REASON_HOME,
+    REASON_HOME_SCAN,
 })
 # The errors of the validators of `selinux.py` that have a reason of their own.
 VALIDATOR_REASONS = {
     "selinux.boolean_unknown": REASON_BOOLEAN_UNKNOWN,
     "selinux.home_type_refused": REASON_HOME,
+    "selinux.home_scan_refused": REASON_HOME_SCAN,
 }
 
 NORM_PREFIX = "selinux.alert.norm_prefix"
