@@ -983,13 +983,16 @@ la ventana anterior, `FirewallWindow.qml`):
    no listó se lee de su archivo. En la lectura autorizada por D-Bus se pide, con
    la autorización ya concedida, el destino de todas las zonas (las que no están
    activas ni se pidieron solo aportan su destino, no sus reglas). Si `firewalld`
-   no da el de una de ellas (`failed` o `invalid_zone`), esa zona queda desconocida
-   y la lectura sigue con la siguiente. Si se cancela o se deniega la autorización,
-   o se agota el plazo, en ese bucle se conservan las reglas ya leídas, se deja el
-   resto de zonas como desconocidas y no se abre otro diálogo ni se usa
-   `firewall-cmd`; si fue el plazo, tampoco se pide la lectura permanente
-   (`permanentLoaded` queda en `false`); si `firewalld` se detiene (`inactive`) o deja de responder
-   (`unavailable`), la lectura falla entera (`lib/swayshell/firewall.py:1846-1863`).
+   no da el de una de ellas (`failed`), esa zona queda desconocida y la lectura
+   sigue con la siguiente. En una lectura el error nunca se clasifica como
+   `cancelled` ni `invalid_zone` (solo en una escritura): un diálogo cerrado llega
+   como `denied`. Si se deniega la autorización o se agota el plazo, en ese bucle
+   se conservan las reglas ya leídas, se deja el resto de zonas como desconocidas
+   y no se abre otro diálogo ni se usa `firewall-cmd`, tampoco para la lectura
+   permanente (`permanentLoaded` queda en `false`). Si `firewalld` se detiene
+   (`inactive`), se muestra el cortafuegos detenido; si deja de responder
+   (`unavailable`), se descarta lo leído y se recurre a `firewall-cmd` con
+   privilegios, que puede llegar a `pkexec` (`lib/swayshell/firewall.py:1845-1890`).
    Un plazo agotado en la lectura de las reglas sí descarta lo leído y muestra de
    nuevo la petición de autorización. En Fedora
    `/etc/firewalld` es `0750 root`: sin privilegios no se puede leer, y entonces

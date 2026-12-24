@@ -1794,7 +1794,7 @@ def _cli_active_zones(text):
 
 
 # Internal flag between the D-Bus read and the permanent read: never part of the payload sent.
-_AUTHORIZATION_PENDING = "_authorizationPending"
+_SKIP_PERMANENT_READ = "_skipPermanentRead"
 
 
 def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, privileged=False):
@@ -1849,15 +1849,17 @@ def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, priv
             try:
                 other_targets.update(_dbus_zone_target(zone, read(client.get_zone_settings, zone)))
             except FirewalldDBusError as error:
-                if error.kind in ("failed", "invalid_zone"):
+                if error.kind == "failed":
                     # A zone that cannot be read (it vanished, its settings are not valid) stays unknown: it
                     # does not undo the rest of the read, nor send it to firewall-cmd and a second password.
+                    # A read never classifies an error as cancelled or invalid_zone (only a write does).
                     continue
-                if error.kind in ("cancelled", "denied", "timeout"):
+                if error.kind in ("denied", "timeout"):
                     # The rules are already read: the zones left are not asked for again (a new dialog per
-                    # zone, or another wait) and stay unknown, with no firewall-cmd fallback.
-                    # A timeout leaves the authorization pending: the permanent read must not open another.
-                    payload[_AUTHORIZATION_PENDING] = error.kind == "timeout"
+                    # zone, or another wait) and stay unknown, with no firewall-cmd fallback. A closed
+                    # dialog arrives here as denied. After a denial or a timeout the permanent read must
+                    # not open another dialog either.
+                    payload[_SKIP_PERMANENT_READ] = True
                     break
                 # inactive and unavailable mean firewalld is gone or unreachable: the read as a whole fails.
                 raise
@@ -2091,11 +2093,11 @@ def read_status(
         # read leaves a zone unknown (the window warns), never the target of the package.
         payload["zoneTargets"] = _firewalld_zone_targets(
             payload["zones"], firewalld_vendor_dir, firewalld_config_dir, known=payload.get("zoneTargets"))
-        # A pending authorization (timeout) would get a second dialog from the permanent read.
-        authorization_pending = payload.pop(_AUTHORIZATION_PENDING, False)
+        # A refused or pending authorization (denied, timeout) would get a second dialog from the permanent read.
+        skip_permanent_read = payload.pop(_SKIP_PERMANENT_READ, False)
         # Permanent queries use the config API and may trigger Polkit themselves.
         # Only an explicit authorized load may inspect that configuration.
-        if privileged and firewalld_permanent and not authorization_pending:
+        if privileged and firewalld_permanent and not skip_permanent_read:
             return _read_permanent(payload, bins, runner, firewalld_vendor_dir)
         return payload
 

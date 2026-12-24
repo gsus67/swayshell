@@ -615,30 +615,31 @@ class StatusTests(unittest.TestCase):
     def read_zones(self):
         return [call.args[0] for call in self.client.get_zone_settings.call_args_list]
 
-    def test_a_zone_that_is_not_active_and_cannot_be_read_does_not_stop_the_read(self):
-        for kind in ("failed", "invalid_zone"):
-            with self.subTest(kind=kind):
-                result = self.read_with_error_on_the_first_zone_that_is_not_active(kind)
-                self.assertEqual(self.read_zones(), ["public", "home", "a", "b", "c"])
-                self.assertTrue(result["rulesLoaded"])
-                self.assertEqual({rule["zone"] for rule in result["rules"]}, {"public", "home"})
-                self.assertEqual(result["zoneTargets"], {"public": "default", "home": "default",
-                                                         "b": "default", "c": "default"})
-                self.runner.assert_called_once_with(PERMANENT_READ, timeout=fw.READ_PRIVILEGED_TIMEOUT_SECONDS)
+    def test_a_zone_that_is_not_active_and_cannot_be_read_stays_unknown_without_a_second_dialog(self):
+        # A read classifies this error as failed (never invalid_zone). Only the read of the saved
+        # configuration may run: any other command would be a second dialog.
+        result = self.read_with_error_on_the_first_zone_that_is_not_active("failed")
+        self.assertEqual(self.read_zones(), ["public", "home", "a", "b", "c"])
+        self.assertTrue(result["rulesLoaded"])
+        self.assertEqual({rule["zone"] for rule in result["rules"]}, {"public", "home"})
+        self.assertNotIn("a", result["zoneTargets"])
+        self.assertEqual(result["zoneTargets"], {"public": "default", "home": "default",
+                                                 "b": "default", "c": "default"})
+        self.runner.assert_called_once_with(PERMANENT_READ, timeout=fw.READ_PRIVILEGED_TIMEOUT_SECONDS)
 
-    def test_a_cancelled_or_denied_authorization_while_the_targets_are_read_keeps_the_rules_read(self):
+    def test_a_denied_authorization_while_the_targets_are_read_keeps_the_rules_read(self):
         # The authorization of the read of the rules was granted: asking the next zone would open another
-        # dialog, and the user already refused one. The zones left stay unknown, with no firewall-cmd.
-        for kind in ("cancelled", "denied"):
-            with self.subTest(kind=kind):
-                result = self.read_with_error_on_the_first_zone_that_is_not_active(kind)
-                self.assertEqual(self.read_zones(), ["public", "home", "a"])
-                self.assertTrue(result["active"])
-                self.assertTrue(result["rulesLoaded"])
-                self.assertFalse(result.get("needsAuth"))
-                self.assertEqual({rule["zone"] for rule in result["rules"]}, {"public", "home"})
-                self.assertEqual(result["zoneTargets"], {"public": "default", "home": "default"})
-                self.runner.assert_called_once_with(PERMANENT_READ, timeout=fw.READ_PRIVILEGED_TIMEOUT_SECONDS)
+        # dialog, and the user already refused one (a closed dialog arrives as denied in a read). The zones
+        # left stay unknown, with no firewall-cmd, not even the read of the saved configuration.
+        self.runner.side_effect = AssertionError("No second dialog through firewall-cmd")
+        result = self.read_with_error_on_the_first_zone_that_is_not_active("denied")
+        self.assertEqual(self.read_zones(), ["public", "home", "a"])
+        self.assertTrue(result["active"])
+        self.assertTrue(result["rulesLoaded"])
+        self.assertFalse(result.get("needsAuth"))
+        self.assertEqual({rule["zone"] for rule in result["rules"]}, {"public", "home"})
+        self.assertEqual(result["zoneTargets"], {"public": "default", "home": "default"})
+        self.runner.assert_not_called()
 
     def test_a_pending_authorization_while_the_targets_are_read_keeps_the_rules_read(self):
         # #294: the timeout of a zone that carries no rule does not throw away the rules already read, and
@@ -665,24 +666,6 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(self.read_zones(), ["public", "home", "a"])
         self.assertFalse(result["active"])
         self.assertEqual(result["rules"], [])
-
-    def test_a_zone_that_is_not_active_and_cannot_be_read_stays_unknown_without_a_second_dialog(self):
-        for kind in ("failed", "invalid_zone"):
-            with self.subTest(kind=kind):
-                def settings(zone, kind=kind):
-                    if zone == "unused":
-                        raise dbus.FirewalldDBusError(kind)
-                    return self.settings
-                self.client.get_zone_settings.side_effect = settings
-                self.runner.reset_mock()
-                # Only the read of the saved configuration may run: any other command would be a second dialog.
-                self.runner.side_effect = permanent_read_unavailable
-                result = self.status(privileged=True)
-                self.assertTrue(result["rulesLoaded"])
-                self.assertNotIn("unused", result["zoneTargets"])
-                self.assertEqual(result["zoneTargets"], {"public": "default", "home": "default"})
-                self.assertEqual({rule["zone"] for rule in result["rules"]}, {"public", "home"})
-                self.runner.assert_called_once_with(PERMANENT_READ, timeout=fw.READ_PRIVILEGED_TIMEOUT_SECONDS)
 
     def test_only_the_target_of_a_zone_that_is_not_active_is_checked(self):
         # The rest of its settings carries no rule here, so its shape does not matter.
