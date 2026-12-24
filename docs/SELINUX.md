@@ -912,12 +912,13 @@ interfaz no añade ni quita nunca un dominio permisivo.
   `selinux.permissive_read_failed` (o `selinux.timeout`, `selinux.output_too_large`) y nunca
   se muestra como «ninguno»; solo una lista vacía y correcta dice que no hay dominios
   permisivos.
-- Plazo de 75 s en el asistente y 105 s en la interfaz (`permissiveTimeoutMs`); la vista
+- Plazo de 75 s en el puente y 105 s en la interfaz (`permissiveTimeoutMs`); la vista
   previa tiene 30 s. Cerrar la ventana termina las dos (`stopReads`).
 - La lista leída no se conserva: se olvida (con su lectura, su vista previa y la tarjeta de
-  confirmación abierta) al cerrar la ventana, al pulsar Actualizar, al volver a Enforcing y cada vez que el resumen se
-  vuelve a leer (`open selinux` con la ventana ya abierta o al elegir la página). Leerla otra
-  vez pide de nuevo la autorización.
+  confirmación abierta) al cerrar la ventana, al pulsar Actualizar, al volver a Enforcing y
+  cada vez que el resumen se vuelve a leer (`open selinux` con la ventana ya abierta o al elegir
+  la página); lo hace `SelinuxService.refresh()`, así que ninguna lectura del resumen puede
+  dejarla. Leerla otra vez pide de nuevo la autorización.
 - No pasa por el asistente de terminal. Pruebas: `tests/unit/test_selinux_permissive.py`.
 
 ### Plazos de la interfaz

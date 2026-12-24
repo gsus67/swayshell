@@ -523,21 +523,23 @@ ShellRoot {
         fakePackageTerminal.running = false;
         results.packageTerminalBack = win.surfaceVisible === true;
 
-        // 12b. Reading the summary again (`open selinux` on the open window, or selecting its page) forgets the
-        // permissive domains read before, so they never sit next to a newer summary. The other pages keep
-        // them out of it.
+        // 12b. Reading the summary again (`open selinux` on the open window, or selecting its page) is one
+        // read of the service, once per request, and only for that page: the service itself forgets the
+        // permissive domains read before in refresh() (tested with the real service), so the window does
+        // not forget them on its own and the other pages do not ask for that summary.
         win.openOn(null, "selinux");
         const forgotOpen = fakeSelinux.forgot;
         const refreshOpen = fakeSelinux.refreshes;
         win.openOn(null, "selinux");
-        const reopened = fakeSelinux.forgot === forgotOpen + 1 && fakeSelinux.refreshes === refreshOpen + 1;
+        const reopened = fakeSelinux.forgot === forgotOpen && fakeSelinux.refreshes === refreshOpen + 1;
         win.selectPage("booleans");
         win.selectPage("firewall");
         win.selectPage("contexts");
         win.selectPage("alerts");
-        const otherPages = fakeSelinux.forgot === forgotOpen + 1;
+        const otherPages = fakeSelinux.refreshes === refreshOpen + 1 && fakeSelinux.forgot === forgotOpen;
         win.selectPage("selinux");
-        results.refreshForgetsPermissive = reopened && otherPages && fakeSelinux.forgot === forgotOpen + 2;
+        results.refreshReadsSummaryOnce = reopened && otherPages && fakeSelinux.refreshes === refreshOpen + 2
+            && fakeSelinux.forgot === forgotOpen;
 
         // 13. Closing ends the reads still running, and only those.
         results.closeKeptNothing = is([fakeSelinux.stopped, fakeContexts.stopped], [[], []]);
@@ -4464,6 +4466,13 @@ ShellRoot {
         enforcing.lastAction = {action: "set-enforcing", fields: {operation: "enforcing"}, revert: null};
         enforcing.afterAction();
         check("pa_after_enforcing", listedBefore && enforcing.loading && forgotten(enforcing, enforcingView));
+
+        // Asking for the summary is what forgets the list, whoever asks: even a request that has to wait for
+        // the read in progress (it is refused) leaves no list of an earlier moment.
+        answer(enforcing, goodText);
+        const listedAgain = enforcing.permissiveStatus === "ok" && rows(enforcingView).length === 2;
+        const accepted = enforcing.refresh();
+        check("pa_refresh_forgets", listedAgain && !accepted && enforcing.loading && forgotten(enforcing, enforcingView));
     }
 
     // What needs the real processes to start, to be stopped and to end (the helper sleeps).

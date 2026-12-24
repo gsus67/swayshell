@@ -191,10 +191,11 @@ solo la lanza tras confirmar; el resultado se valida (lista cerrada de nombres
 de dominio y de tipo `builtin`/`custom`, con tope de tamaño) y cualquier otra
 orden, un plazo vencido (`selinux.timeout`) o un fallo se muestra como error,
 nunca como «Ningún dominio es permisivo.». La tarjeta no añade ni quita
-dominios. El resultado **se olvida** al cerrar la ventana y al pulsar
-`[Actualizar]` (lista, orden y error), así que al reabrir hay que volver a
-comprobar y no se enseña un resultado antiguo sin edad; mientras el proceso de
-una lectura anterior siga vivo no se acepta otra.
+dominios. El resultado **se olvida** al cerrar la ventana, al pulsar
+`[Actualizar]`, al volver a Enforcing y cada vez que se vuelve a leer el resumen
+(lista, orden y error; lo hace `SelinuxService.refresh()`), así que al reabrir
+hay que volver a comprobar y no se enseña un resultado antiguo sin edad;
+mientras el proceso de una lectura anterior siga vivo no se acepta otra.
 
 ```text
 +----------------------------------------------------------------------------------+
@@ -1318,7 +1319,8 @@ textual `\uFE0E`.
   - `SelinuxSummaryView.qml`: pantalla de resumen de estado de solo lectura,
     salvo `[Volver a Enforcing]` y la lectura explícita (con vista previa,
     confirmación y autorización) de los dominios permisivos, que se olvida al
-    cerrar, al pulsar Actualizar, al volver a Enforcing y cada vez que se vuelve a leer el resumen.
+    cerrar, al pulsar Actualizar, al volver a Enforcing y cada vez que se vuelve a leer el resumen
+    (`SelinuxService.refresh()`).
   - `SelinuxBooleansView.qml`: buscador, filtros por categoría e interruptores de booleanos.
   - `SelinuxContextsView.qml`: sub-pestañas Archivos y Puertos + comprobador de ruta.
   - `SelinuxAlertsView.qml`: lista de avisos de `setroubleshoot`, detalles desplegables y soluciones sugeridas.

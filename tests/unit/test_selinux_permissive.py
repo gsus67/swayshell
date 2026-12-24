@@ -216,19 +216,23 @@ class PermissiveInterfaceTests(unittest.TestCase):
             start = service.index(function)
             guard = service[start:service.index("return false;", start)]
             self.assertIn("permissiveRunning", guard, function)
-        # The window forgets the list when it closes and when it reads the summary again; the page when
-        # it is reloaded, and a page forgotten from outside closes the confirmation of the read.
+        # The service forgets the list whenever it reads the summary (refresh, first thing, so no caller
+        # can forget to do it: the window reading it again, the page reloaded, the return to enforcing);
+        # the window forgets it too when it closes. A page forgotten from outside closes the
+        # confirmation of the read.
+        start = service.index("function refresh()")
+        body = service[start:service.index("function summaryStart()", start)]
+        self.assertLess(body.index("forgetPermissive();"), body.index("if (loading"))
+        self.assertEqual(service.count("forgetPermissive();"), 1)
         window = self.read("shell/core/SecurityWindow.qml")
-        self.assertEqual(window.count("selinux.forgetPermissive()"), 2)
-        refresh = window[window.index("function refresh()"):window.index("function selectPage")]
-        self.assertLess(refresh.index("selinux.forgetPermissive()"), refresh.index("service.refresh()"))
-        self.assertIn('page === "selinux"', refresh)
+        self.assertEqual(window.count("selinux.forgetPermissive()"), 1)
+        window_refresh = window[window.index("function refresh()"):window.index("function selectPage")]
+        self.assertNotIn("forgetPermissive", window_refresh)
         self.assertIn("signal permissiveForgotten()", service)
         self.assertIn("permissiveForgotten();", service[service.index("function forgetPermissive()"):])
-        self.assertIn("function onPermissiveForgotten()", self.read("shell/core/SelinuxSummaryView.qml"))
         view = self.read("shell/core/SelinuxSummaryView.qml")
-        start = view.index("function reload()")
-        self.assertLess(view.index("selinux.forgetPermissive()", start), view.index("selinux.refresh()", start))
+        self.assertIn("function onPermissiveForgotten()", view)
+        self.assertNotIn("forgetPermissive", view)
 
     def test_a_failed_read_is_never_shown_as_none(self):
         view = self.read("shell/core/SelinuxSummaryView.qml")

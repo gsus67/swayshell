@@ -139,8 +139,8 @@ Scope {
     // Reads again only what the page on screen shows: the booleans page loads the booleans (and
     // not the summary), the contexts and alerts pages read nothing (their first read is an explicit
     // step), the other two read their own state. A new summary does not keep the permissive domains
-    // read before: they would sit next to it as if they were from the same moment (the page asks for
-    // them again, with their authorization).
+    // read before (SelinuxService.refresh() forgets them): they would sit next to it as if they were
+    // from the same moment (the page asks for them again, with their authorization).
     function refresh(): void {
         if (page === "contexts" || page === "alerts")
             return;
@@ -150,8 +150,6 @@ Scope {
             return;
         }
         const service = page === "selinux" ? selinux : firewall;
-        if (page === "selinux" && selinux)
-            selinux.forgetPermissive();
         if (service)
             service.refresh();
     }

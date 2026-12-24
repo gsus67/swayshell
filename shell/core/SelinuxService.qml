@@ -277,6 +277,10 @@ Scope {
     }
 
     function refresh(): bool {
+        // A new summary does not keep the permissive domains read before: they would sit next to it as
+        // if they were from the same moment. They are forgotten here, whoever asks for the summary, and
+        // even when the new read has to wait (the answer of the old one is no longer current either).
+        forgetPermissive();
         // A read past its time limit is not replaced until it is gone; a stopped one (window
         // closed) is followed by the new one as soon as it ends. The wait has the same limit.
         if (loading || (process.running && timedOut))
@@ -1156,17 +1160,14 @@ Scope {
     }
 
     // The confirmation is closed. Whatever the outcome, what this service shows and the change may
-    // have touched (the mode or the booleans) is read again; it keeps no file contexts or ports. A new
-    // summary does not keep the permissive domains read before (they would sit next to it as if they
-    // were from the same moment): they are forgotten before it is read again.
+    // have touched (the mode or the booleans) is read again; it keeps no file contexts or ports. The
+    // summary read (refresh) forgets the permissive domains read before.
     function afterAction(): void {
         clearActionPreview();
         if (lastAction === null)
             return;
-        if (lastAction.fields.operation === "enforcing") {
-            forgetPermissive();
+        if (lastAction.fields.operation === "enforcing")
             refresh();
-        }
         else if (lastAction.fields.operation === "boolean")
             loadBooleans();
         else if (lastAction.fields.operation === "port")

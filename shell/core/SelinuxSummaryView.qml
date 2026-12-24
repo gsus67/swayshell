@@ -103,13 +103,12 @@ Item {
         }
     }
 
-    // Reloads the summary. The permissive domains read before are forgotten: they would no longer be
-    // the current ones, and reading them again asks for the authorization again.
+    // Reloads the summary. The service forgets the permissive domains read before: they would no longer
+    // be the current ones, and reading them again asks for the authorization again.
     function reload(): void {
         if (!canReload)
             return;
         cancelRead();
-        selinux.forgetPermissive();
         selinux.refresh();
     }
 
