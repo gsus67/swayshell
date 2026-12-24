@@ -28,7 +28,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (de 13 a 20 píxeles); el porcentaje de batería de la barra de Eleven y Crystal sigue a la altura
   de la barra y no crece. Un `resolved.json` anterior sin `textScale` se regenera y uno con un valor
   no válido usa 100 con un aviso, sin descartar el resto. No añade sondeos al arrancar. También
-  corrige la prueba intermitente del menú Crystal: coloca el árbol dos veces antes de medirlo.
+  corrige la prueba del menú Crystal, que fallaba según el equipo: la métrica de la fuente
+  sans-serif cambia de uno a otro (línea de 18 px en CI, 15 en local) y con la primera tres filas
+  fijadas necesitan 545 px, hay 539 y el menú muestra dos, que es lo correcto. La prueba exigía
+  tres filas fijas; ahora calcula las esperadas a partir de las alturas medidas.
 
 - **El cortafuegos muestra y abre los puertos reales, avisa de más cambios peligrosos y fija el
   idioma en todos los caminos (#409).** (1) Los atajos de servicios (Samba, VNC, Syncthing, mDNS,
