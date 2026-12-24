@@ -45,8 +45,9 @@ class SceneTests(unittest.TestCase):
     def stored(self):
         return json.loads(self.path.read_text())["scenes"]
 
-    def save(self, name=NAME, outputs=OUTPUTS):
-        self.assertEqual(self.run_cli("scene-save", name, sway=FakeSway(outputs=outputs)), (0, {"ok": True}))
+    def save(self, name=NAME, outputs=OUTPUTS, replace=False):
+        argv = ("scene-save", name, "replace") if replace else ("scene-save", name)
+        self.assertEqual(self.run_cli(*argv, sway=FakeSway(outputs=outputs)), (0, {"ok": True}))
 
     def test_empty_until_saved_and_listed_sorted(self):
         self.assertEqual(self.run_cli("scenes"), (0, {"ok": True, "scenes": []}))
@@ -76,7 +77,7 @@ class SceneTests(unittest.TestCase):
 
     def test_overwrite_same_name(self):
         self.save()
-        self.save()
+        self.save(replace=True)
         self.assertEqual(list(self.stored()), [NAME])
 
     def test_a_monitor_lit_while_waiting_for_the_lock_is_still_turned_off(self):
@@ -230,7 +231,10 @@ class SceneTests(unittest.TestCase):
         composed, decomposed = "Caf\u00e9", "Cafe\u0301"
         self.save(decomposed)
         self.assertEqual(list(self.stored()), [composed])
-        self.save(composed)
+        # La misma «é» compuesta es la misma escena: ya existe, así que sin `replace` se rechaza y con él se sustituye.
+        self.assertEqual(self.run_cli("scene-save", composed), (1, {"ok": False, "error": "display.error_scene_exists"}))
+        self.assertEqual(list(self.stored()), [composed])
+        self.save(composed, replace=True)
         self.assertEqual(list(self.stored()), [composed])
         self.assertEqual(self.run_cli("scene-apply", decomposed), (0, {"ok": True, "unchanged": True}))
         self.assertEqual(self.run_cli("scene-delete", decomposed), (0, {"ok": True}))
@@ -270,7 +274,7 @@ class SceneTests(unittest.TestCase):
     def lit_of(self, name, outputs=OUTPUTS):
         code, result = self.run_cli("scenes", sway=FakeSway(outputs=outputs))
         self.assertEqual(code, 0)
-        return [item["lit"] for item in result["scenes"] if item["name"] == name][0]
+        return next(item["lit"] for item in result["scenes"] if item["name"] == name)
 
     def test_the_list_says_which_monitors_the_scene_leaves_lit(self):
         # El panel pregunta por uno de ellos: no puede ser uno que la escena apague.
@@ -408,8 +412,44 @@ class SceneTests(unittest.TestCase):
             self.save(f"escena {number}")
         code, result = self.run_cli("scene-save", "una más")
         self.assertEqual((code, result), (1, {"ok": False, "error": "display.error_scenes_limit"}))
-        self.assertEqual(self.run_cli("scene-save", "escena 3"), (0, {"ok": True}))
+        # Sustituir una existente no suma: cabe aunque la lista esté llena (y sin `replace`, se pregunta antes).
+        self.assertEqual(self.run_cli("scene-save", "escena 3"), (1, {"ok": False, "error": "display.error_scene_exists"}))
+        self.assertEqual(self.run_cli("scene-save", "escena 3", "replace"), (0, {"ok": True}))
         self.assertEqual(len(self.stored()), CLI.MAX_SCENES)
+
+    def test_an_existing_name_is_refused_unless_replacing_is_asked_and_nothing_is_touched(self):
+        self.save()
+        before = self.path.read_bytes()
+        other = without("DP-9")  # otra disposición: sin el monitor apagado
+        self.assertEqual(self.run_cli("scene-save", NAME, sway=FakeSway(outputs=other)),
+                         (1, {"ok": False, "error": "display.error_scene_exists"}))
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.run_cli("scene-save", NAME, "replace", sway=FakeSway(outputs=other)), (0, {"ok": True}))
+        self.assertNotEqual(self.path.read_bytes(), before)
+        self.assertEqual(list(self.stored()), [NAME])
+
+    def test_replace_on_a_new_name_just_saves_it(self):
+        self.assertEqual(self.run_cli("scene-save", "nueva", "replace"), (0, {"ok": True}))
+        self.assertEqual(list(self.stored()), ["nueva"])
+
+    def test_existence_is_checked_under_the_lock_not_on_a_list_read_before(self):
+        # El panel leyó la lista sin el nombre; otro proceso lo guarda mientras este espera el cerrojo.
+        self.save("otra")
+        listed = self.run_cli("scenes")[1]["scenes"]
+        self.assertEqual([item["name"] for item in listed], ["otra"])
+        theirs = self.stored()["otra"]
+        with self.changed_while_waiting(lambda: CLI.write_scenes(self.path, {"otra": theirs, NAME: theirs})):
+            self.assertEqual(self.run_cli("scene-save", NAME),
+                             (1, {"ok": False, "error": "display.error_scene_exists"}))
+        self.assertEqual(self.stored(), {"otra": theirs, NAME: theirs})
+
+    def test_replace_is_the_only_word_allowed_after_the_name(self):
+        for argv in (("scene-save", "a", "Replace"), ("scene-save", "a", "--replace"), ("scene-save", "a", "")):
+            with self.subTest(argv=argv):
+                sway = FakeSway()
+                self.assertEqual(self.run_cli(*argv, sway=sway), (1, {"ok": False, "error": "display.error_usage"}))
+                self.assertEqual(sway.calls, [])
+        self.assertFalse(self.path.exists())
 
     def test_broken_files_are_refused_and_left_untouched(self):
         self.save()
@@ -554,9 +594,30 @@ class ScenePanelTests(unittest.TestCase):
         # Las otras lecturas: tras guardar o borrar, y la que se pidió mientras se leía.
         self.assertEqual(self.source.count("panel.readScenes();"), 3)
 
-    def test_a_reply_without_a_list_leaves_no_scenes_instead_of_failing(self):
-        self.assertIn("read = Array.isArray(result.scenes) ? result.scenes : [];", self.source)
+    def reader(self):
+        start = self.source.index("id: sceneReader")
+        return self.source[start:self.source.index("\n    }\n", start)]
+
+    def writer(self):
+        start = self.source.index("id: writer")
+        return self.source[start:self.source.index("\n    ScriptProcess {\n        id: sceneReader", start)]
+
+    def test_a_reply_without_a_list_is_an_error_not_an_empty_list(self):
+        body = self.reader()
+        self.assertIn('if (!Array.isArray(result.scenes))\n                    throw new Error("");', body)
+        self.assertIn("read = result.scenes;", body)
         self.assertNotIn("panel.scenes = result.scenes;", self.source)
+
+    def test_an_unreadable_reply_has_its_own_text_and_not_the_one_about_sway(self):
+        body = self.reader()
+        self.assertIn('failed = key.startsWith("display.error_") ? key : "display.error_scenes_read";', body)
+        # Ni el nombre del error de Sway ni su filtro (errorKey) se usan para las escenas.
+        self.assertNotIn("errorKey", body)
+        self.assertNotIn("error_swaymsg", body)
+        for language in ("es", "en"):
+            messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            self.assertIn("display.error_scenes_read", messages, language)
+            self.assertNotEqual(messages["display.error_scenes_read"], messages["display.error_swaymsg"], language)
 
     def test_the_list_is_reassigned_only_when_it_changes_so_the_buttons_keep_the_focus(self):
         self.assertIn("JSON.stringify(read) !== JSON.stringify(panel.scenes)", self.source)
@@ -577,24 +638,61 @@ class ScenePanelTests(unittest.TestCase):
         # El botón de borrar ya no borra: pregunta.
         self.assertIn("panel.askDeleteScene(scene.modelData.name)", self.source)
         self.assertNotIn("function deleteScene(", self.source)
-        body = self.function("saveScene")
-        self.assertIn('kind: "replace"', body)
-
-    def test_nothing_is_saved_while_the_list_is_being_read(self):
-        # Sin la lista no se sabe si el nombre existe: Intro y el botón sustituirían sin preguntar.
-        self.assertIn("busy || unsettled || sceneReader.running || scenesError !== \"\" || name === \"\"",
-                      self.function("saveScene"))
-        start = self.source.index('objectName: "displaySceneSave"')
-        button = self.source[start:self.source.index("onClicked: panel.saveScene()", start)]
-        self.assertIn("!sceneReader.running", button)
         self.assertIn("onAccepted: panel.saveScene()", self.source)
 
-    def test_nothing_is_saved_after_a_failed_read_either(self):
-        # Tras un fallo la lista queda vacía: guardar sustituiría una escena que existe sin preguntar.
+    def test_whether_a_name_exists_is_decided_by_the_cli_and_not_by_the_panel_list(self):
+        # La lista puede estar desfasada o sin leer: el panel guarda sin preguntar y es el CLI quien se niega.
+        body = self.function("saveScene")
+        self.assertIn('apply(["scene-save", name]);', body)
+        for stale in ("scenes", "sceneAsk", "sceneReader", "scenesError"):
+            self.assertNotIn(stale, body)
         start = self.source.index('objectName: "displaySceneSave"')
         button = self.source[start:self.source.index("onClicked: panel.saveScene()", start)]
-        self.assertIn('panel.scenesError === ""', button)
-        self.assertIn('scenesError !== ""', self.function("saveScene"))
+        self.assertNotIn("sceneReader", button)
+        self.assertNotIn("scenesError", button)
+        # La pregunta de sustituir sale de la respuesta del CLI, y solo si el campo sigue con ese nombre.
+        body = self.writer()
+        self.assertIn('result.error === "display.error_scene_exists"', body)
+        self.assertIn('command[0] === "scene-save" && command.length === 2', body)
+        self.assertIn('asks = exists && panel.sceneFieldIs(command[1]);', body)
+        self.assertIn('if (asks)\n                panel.sceneAsk = {kind: "replace", name: command[1]};', body)
+        # Con la pregunta, ese rechazo no es un error que mostrar, y la lista desfasada se relee.
+        self.assertIn('panel.writeError = asks ? "" : panel.errorKey(result.error ?? "");', body)
+        self.assertIn("if (exists || (ok && [", body)
+        # Confirmada la pregunta se repite pidiendo sustituir.
+        self.assertIn('["scene-save", asked.name, "replace"]', self.function("confirmScene"))
+
+    def test_the_name_field_is_only_cleared_if_it_still_holds_the_saved_name(self):
+        body = self.writer()
+        self.assertIn('if (ok && command[0] === "scene-save" && panel.sceneFieldIs(command[1]))\n'
+                      '                panel.sceneName = "";', body)
+        self.assertNotIn('if (writer.arguments[0] === "scene-save")\n                    panel.sceneName', body)
+        field = self.function("sceneFieldIs")
+        self.assertIn('name !== "" && sceneKey(sceneName.trim()) === name', field)
+
+    def test_a_refusal_for_a_name_no_longer_in_the_field_is_shown_and_not_swallowed(self):
+        # El usuario cambió el campo mientras se guardaba y el nombre ya existía: no se guardó nada, no se
+        # pregunta por un nombre que ya no es el escrito y el aviso (que ya existe) no se pierde.
+        body = self.writer()
+        decided = body.index("asks = exists && panel.sceneFieldIs(command[1]);")
+        shown = body.index('panel.writeError = asks ? "" : panel.errorKey(result.error ?? "");')
+        self.assertLess(decided, shown)
+        # El error solo se calla si de verdad se pregunta; si no, pasa por errorKey y se muestra la clave del CLI.
+        self.assertNotIn('writeError = exists ?', body)
+        self.assertIn("display.error_scene_exists", json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8")))
+        self.assertIn("display.error_scene_exists", json.loads((ROOT / "i18n/en.json").read_text(encoding="utf-8")))
+        self.assertIn('startsWith("display.error_")', self.function("errorKey"))
+
+    def test_the_confirmed_comment_matches_what_the_scene_snapshot_holds(self):
+        # `confirmed` también guarda las pantallas apagadas y el modo, la escala y la sincronización adaptable.
+        start = self.source.index("property var confirmed: null")
+        comment = self.source[self.source.rindex("// Lo último confirmado", 0, start):start]
+        for part in ("sceneSnapshot", "apagadas", "`mode`", "`scale`", "`vrr`", "`active: false`"):
+            self.assertIn(part, comment)
+        snapshot = self.function("sceneSnapshot")
+        for part in ("entry.active = output.active", "entry.mode =", "entry.scale =", "entry.vrr ="):
+            self.assertIn(part, snapshot)
+        self.assertIn("{name, missing, lit}", self.source)
 
     def test_the_delete_question_keeps_the_keyboard_when_the_list_is_reassigned(self):
         # La pregunta se recrea con la fila: el teclado vuelve a su «Cancelar» (ConfirmationButtons solo
@@ -624,13 +722,14 @@ class ScenePanelTests(unittest.TestCase):
         keys = {"display.scenes", "display.scenes_empty", "display.scene_name", "display.scene_save",
                 "display.scene_apply", "display.scene_delete", "display.scene_delete_named",
                 "display.scene_missing_note", "display.scene_delete_confirm", "display.scene_replace_confirm",
-                "display.error_invalid_scene", "display.error_scene_missing",
-                "display.error_scene_unknown", "display.error_scenes_file", "display.error_scenes_limit"}
+                "display.error_invalid_scene", "display.error_scene_missing", "display.error_scene_exists",
+                "display.error_scene_unknown", "display.error_scenes_file", "display.error_scenes_limit",
+                "display.error_scenes_read"}
         for language in ("es", "en"):
             messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
             self.assertFalse(keys - messages.keys(), (language, sorted(keys - messages.keys())))
         for key in ("display.error_invalid_scene", "display.error_scene_missing", "display.error_scene_unknown",
-                    "display.error_scenes_file", "display.error_scenes_limit"):
+                    "display.error_scene_exists", "display.error_scenes_file", "display.error_scenes_limit"):
             self.assertIn(f'"{key}"', (ROOT / "shell/modules/display/display_cli.py").read_text())
 
 

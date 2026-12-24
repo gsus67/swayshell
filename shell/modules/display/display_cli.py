@@ -4,7 +4,7 @@
 Subcomandos: status, layout-next, mode NAME WxH@Hz, scale NAME N, position NAME X Y,
 transform NAME VALOR, enable NAME, disable NAME, vrr NAME on|off, move NAME X Y,
 rotate NAME 0|90|180|270, apply JSON, apply-save JSON, restore JSON, save, rescue,
-brightness, brightness-set backlight|ddc REF PERCENT, scenes, scene-save NOMBRE, scene-delete NOMBRE,
+brightness, brightness-set backlight|ddc REF PERCENT, scenes, scene-save NOMBRE [replace], scene-delete NOMBRE,
 scene-apply NOMBRE.
 `vrr` (sincronización adaptable) responde "unsupported" si la salida no la admite; no es un error.
 Si falla otra cosa (otra pantalla, el modo o una lectura), sí lo es. `enable` busca sitio a la pantalla
@@ -28,8 +28,9 @@ serie antes que por conector) en display-scenes.json, en el perfil del usuario y
 `scene-apply` la repone como `apply`, solo en las pantallas que difieren; si falta un monitor encendido de
 la escena, no ordena nada, y si ya está tal cual, responde `unchanged`. Una escena es la disposición
 entera: un monitor encendido que no figura en ella (conectado después de guardarla) se apaga, para que no
-quede encima de otro. `scene-save` con un nombre que ya existe lo sustituye (el panel pide confirmación
-antes). El nombre se normaliza a NFC (la misma «é» compuesta o descompuesta es la misma escena).
+quede encima de otro. `scene-save` con un nombre que ya existe falla con `display.error_scene_exists`
+(se comprueba con el cerrojo tomado) y no toca nada; solo lo sustituye con `replace` tras el nombre, que
+el panel manda cuando el usuario lo confirma. El nombre se normaliza a NFC (la misma «é» compuesta o descompuesta es la misma escena).
 `scenes` lista los nombres sin depender de Sway: si no se pueden leer las pantallas, `missing` y `lit`
 (los monitores que la escena deja encendidos) son null (se desconocen) y la escena se puede aplicar o
 borrar igualmente desde la línea de órdenes. `scene-apply` lee la escena con el cerrojo de pantallas ya
@@ -157,6 +158,7 @@ ERROR_CONFIG_INVALID = "display.error_config_invalid"
 ERROR_UNCHECKED = "display.error_unchecked"
 ERROR_SCENE_NAME = "display.error_invalid_scene"
 ERROR_SCENE_UNKNOWN = "display.error_scene_unknown"
+ERROR_SCENE_EXISTS = "display.error_scene_exists"
 ERROR_SCENE_MISSING = "display.error_scene_missing"
 ERROR_SCENE_FILE = "display.error_scenes_file"
 ERROR_SCENE_LIMIT = "display.error_scenes_limit"
@@ -1438,8 +1440,12 @@ def list_scenes(executor):
     return {"ok": True, "scenes": listed}
 
 
-def save_scene(executor, name):
-    """Guarda la disposición actual con ese nombre; si ya existía, la sustituye."""
+def save_scene(executor, name, replace=False):
+    """Guarda la disposición actual con ese nombre.
+
+    Si ya existe falla con ERROR_SCENE_EXISTS, salvo que se pida sustituirla: se comprueba en el archivo
+    con el cerrojo tomado, no en una lista que quien llama haya leído antes y que pudo quedar desfasada.
+    """
     name = validate_scene_name(name)
     with output_lock():
         outputs, scales, custom, keys = scene_context(executor)
@@ -1448,6 +1454,8 @@ def save_scene(executor, name):
         for entry in entries:
             validate_entry({key: value for key, value in entry.items() if key != "key"})
         scenes = read_scenes(scenes_path())
+        if name in scenes and not replace:
+            raise DisplayError(ERROR_SCENE_EXISTS)
         if name not in scenes and len(scenes) >= MAX_SCENES:
             raise DisplayError(ERROR_SCENE_LIMIT)
         scenes[name] = entries
@@ -1848,6 +1856,8 @@ def run(argv, executor=default_executor, tool=default_tool):
         return list_scenes(executor)
     if action == "scene-save" and len(args) == 1:
         return save_scene(executor, args[0])
+    if action == "scene-save" and len(args) == 2 and args[1] == "replace":
+        return save_scene(executor, args[0], replace=True)
     if action == "scene-delete" and len(args) == 1:
         return delete_scene(args[0])
     if action == "scene-apply" and len(args) == 1:

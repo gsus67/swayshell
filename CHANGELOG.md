@@ -17,8 +17,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   identifican por marca, modelo y serie antes que por conector. Se guardan en
   `~/.config/swayshell/display-scenes.json` con escritura atómica y nombres validados (nunca rutas), y no
   se añade ningún sondeo al arrancar. Un monitor encendido que no es de la escena se apaga al recuperarla;
-  borrar y sustituir una escena piden confirmación; un fallo de lectura se muestra como error y no como
-  «sin escenas» y mientras dure no se puede guardar (no se sabría si el nombre existe); la lista y el
+  borrar y sustituir una escena piden confirmación (para sustituir, `scene-save` con un nombre que ya
+  existe falla con `display.error_scene_exists`, comprobado con el cerrojo tomado, y solo con `replace`
+  sustituye; el panel pregunta al recibir ese error y no según su lista, que puede estar desfasada, y
+  no vacía el campo si se ha escrito otro nombre mientras se guardaba); un fallo de lectura se muestra como
+  error y no como «sin escenas» (`display.error_scenes_read` si la salida no se interpreta); la lista y el
   borrado funcionan aunque falle Sway; los nombres se normalizan a NFC y admiten marcas combinantes tras una
   letra o un dígito («हिन्दी»); y la lista no se recrea si no cambia, y si se recrea con la pregunta de
   borrar abierta el teclado vuelve a ella, para no perder el foco. `scene-apply` lee la escena con el

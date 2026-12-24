@@ -41,8 +41,10 @@ Item {
     // Lo último confirmado, mientras pueda no ser lo aplicado: [{name, make, model, serial, x, y,
     // transform}] de las pantallas encendidas, más `mode`, `scale` y `vrr` en las que se han
     // cambiado, y `active` en la que se ha encendido o apagado (con false, solo eso: se volverá a
-    // apagar), o null. Se vacía al conservar un cambio o cuando deja de haber algo que reponer. Siempre se
-    // reasigna.
+    // apagar), o null. Al recuperar una escena (sceneSnapshot) es todo lo que hay: cada pantalla,
+    // apagadas incluidas (solo con `active: false`), y en las encendidas `active`, más `x`, `y`,
+    // `transform`, `mode`, `scale` y `vrr` de los que se conocen. Se vacía al conservar un cambio o
+    // cuando deja de haber algo que reponer. Siempre se reasigna.
     property var confirmed: null
     // Entradas de lo confirmado que aún no se pueden reponer: las de monitores ausentes de su
     // conector y el modo que uno presente ya no anuncia. Siempre se reasigna.
@@ -283,7 +285,8 @@ Item {
         brightnessProbe.running = true;
     }
 
-    // Las escenas guardadas, [{name, missing}], y el nombre que se está escribiendo.
+    // Las escenas guardadas, [{name, missing, lit}] (`lit`: los monitores que dejan encendidos), y el
+    // nombre que se está escribiendo.
     property var scenes: []
     property string sceneName: ""
     // La sección de escenas empieza plegada: no se lee nada hasta que se despliega.
@@ -293,7 +296,9 @@ Item {
     // La última lectura de las escenas falló (clave de error): vacío y fallo no se confunden.
     property string scenesError: ""
     // La escena por la que se pregunta, {kind: "delete" | "replace", name}, o null: borrar y guardar con
-    // un nombre que ya existe piden confirmación.
+    // un nombre que ya existe piden confirmación. Lo segundo lo decide el CLI, no la lista (que puede
+    // estar desfasada: otro proceso guarda o borra): se pregunta al recibir display.error_scene_exists,
+    // que el CLI da según el archivo con el cerrojo tomado.
     property var sceneAsk: null
 
     function toggleScenes(): void {
@@ -319,17 +324,20 @@ Item {
         return typeof name.normalize === "function" ? name.normalize("NFC") : name;
     }
 
-    // Con un nombre que ya existe se pregunta antes de sustituirla. Mientras se lee la lista, o si la
-    // última lectura falló, no se sabe si existe: no se guarda (Intro o el botón sustituirían una
-    // escena sin preguntar).
+    // El campo sigue con ese nombre (el CLI guarda en NFC y sin espacios en los extremos): una orden en
+    // marcha o una respuesta que llega tarde no debe actuar sobre un nombre que ya no es el escrito.
+    function sceneFieldIs(name: string): bool {
+        return name !== "" && sceneKey(sceneName.trim()) === name;
+    }
+
+    // Guarda con el nombre escrito. Si ya existe, el CLI se niega (display.error_scene_exists) y es
+    // entonces cuando se pregunta antes de sustituirla; no se decide con la lista, que puede estar
+    // desfasada o sin leer.
     function saveScene(): void {
         const name = sceneKey(sceneName.trim());
-        if (busy || unsettled || sceneReader.running || scenesError !== "" || name === "")
+        if (busy || unsettled || name === "")
             return;
-        if ((scenes ?? []).some(scene => scene.name === name))
-            sceneAsk = {kind: "replace", name: name};
-        else
-            apply(["scene-save", name]);
+        apply(["scene-save", name]);
     }
 
     function askDeleteScene(name: string): void {
@@ -343,7 +351,7 @@ Item {
         sceneAsk = null;
         if (asked === null || busy || (asked.kind === "replace" && unsettled))
             return;
-        apply([asked.kind === "delete" ? "scene-delete" : "scene-save", asked.name]);
+        apply(asked.kind === "delete" ? ["scene-delete", asked.name] : ["scene-save", asked.name, "replace"]);
     }
 
     // Lo que hay ahora en todas las pantallas, encendidas o apagadas: al deshacer vuelven las que
@@ -1066,6 +1074,12 @@ Item {
             let unchanged = false;
             // El CLI falló, pero la pantalla está como antes: no se envió nada o ya lo repuso.
             let restored = false;
+            // Guardar una escena sin pedir sustituirla y el nombre ya existe (según el archivo, no la lista).
+            let exists = false;
+            // Y el campo sigue con ese nombre: solo entonces se pregunta si sustituirla. Si se escribió otro
+            // mientras tanto no se guardó nada y la pregunta no sería por lo escrito: se muestra el aviso.
+            let asks = false;
+            const command = writer.arguments;
             try {
                 const result = JSON.parse(writer.text);
                 ok = code === 0 && result.ok === true;
@@ -1078,8 +1092,11 @@ Item {
                     panel.vrrRefused = panel.vrrRefused.concat([panel.identity(panel.pending)]);
                 restored = result.ok === false && typeof result.error === "string"
                     && result.error !== "display.error_restore";
+                exists = !ok && command[0] === "scene-save" && command.length === 2
+                    && result.error === "display.error_scene_exists";
+                asks = exists && panel.sceneFieldIs(command[1]);
                 if (!ok)
-                    panel.writeError = panel.errorKey(result.error ?? "");
+                    panel.writeError = asks ? "" : panel.errorKey(result.error ?? "");
                 panel.notices = (result.warnings ?? []).filter(key => String(key).startsWith("display.warn_"));
             } catch (failure) {
                 panel.writeError = panel.errorKey("");
@@ -1092,13 +1109,17 @@ Item {
                 panel.unsaved = true;
                 panel.writeError = "display.error_unreverted";
             }
+            // Escenas. Mientras la orden estaba en marcha se pudo escribir otro nombre: el campo se vacía
+            // solo si sigue con el nombre guardado, y la pregunta de sustituir solo se hace por el nombre
+            // que sigue escrito. Si el nombre ya existía, la lista que se tenía estaba desfasada: se relee.
+            if (asks)
+                panel.sceneAsk = {kind: "replace", name: command[1]};
+            if (ok && command[0] === "scene-save" && panel.sceneFieldIs(command[1]))
+                panel.sceneName = "";
+            if (exists || (ok && ["scene-save", "scene-delete"].includes(command[0])))
+                panel.readScenes();
             // Reversión o reintento logrado: la pantalla ya está en lo confirmado y puede
             // hacerse el guardado que esperaba.
-            if (ok && ["scene-save", "scene-delete"].includes(writer.arguments[0])) {
-                if (writer.arguments[0] === "scene-save")
-                    panel.sceneName = "";
-                panel.readScenes();
-            }
             if (ok && writer.arguments[0] === "apply") {
                 // Lo de un monitor que se ha ido mientras tanto no consta como repuesto.
                 panel.defer();
@@ -1152,9 +1173,15 @@ Item {
                 const result = JSON.parse(sceneReader.text);
                 if (code !== 0 || result.ok !== true)
                     throw new Error(result.error ?? "");
-                read = Array.isArray(result.scenes) ? result.scenes : [];
+                // Una respuesta buena sin lista no es «ninguna escena»: no se interpreta.
+                if (!Array.isArray(result.scenes))
+                    throw new Error("");
+                read = result.scenes;
             } catch (failure) {
-                failed = panel.errorKey(String(failure.message ?? ""));
+                // Un error del CLI trae su clave; si la salida no se interpreta (no es JSON, o no dice qué
+                // falló) no es un fallo de Sway ni se sabe cuál: tiene su texto.
+                const key = String(failure.message ?? "");
+                failed = key.startsWith("display.error_") ? key : "display.error_scenes_read";
             }
             panel.scenesError = failed;
             // Sin cambios no se recrean los botones: un evento no debe quitar el foco.
@@ -1842,7 +1869,7 @@ Item {
                 id: saveButton
                 objectName: "displaySceneSave"
                 label: I18n.t("display.scene_save")
-                interactive: !panel.busy && !panel.unsettled && !sceneReader.running && panel.scenesError === ""
+                interactive: !panel.busy && !panel.unsettled
                     && panel.sceneName.trim() !== "" && panel.sceneAsk?.kind !== "replace"
                 onClicked: panel.saveScene()
             }
