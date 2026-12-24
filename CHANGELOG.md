@@ -9,6 +9,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Las notificaciones del lanzador .exe y de la limpieza del menú ya no muestran entidades HTML
+  (#403).** El servidor de notificaciones muestra texto plano (`bodyMarkupSupported: false`), pero
+  `notify_failure` de `run-exe.sh` y `report` de `cleanup.py` escapaban el cuerpo como HTML: un
+  nombre como `Tom & Jerry` salía como `Tom &amp; Jerry` y las barras invertidas, duplicadas. Ahora
+  el cuerpo se envía tal cual; la limpieza sigue sustituyendo los caracteres de control de los
+  nombres (`display_name`). Las pruebas que fijaban el comportamiento erróneo
+  (`test_startmenu_maintenance.py`, `test_startmenu_cleanup.py`) ahora exigen texto sin escapar.
+
 - **El botón único de Eleven y CrystalShell ya no pierde el Bluetooth ni el volumen (#398).** Con
   esos temas la disposición apaga los módulos sueltos `bluetooth` y `audio`, pero el botón de
   Ajustes rápidos solo dibujaba red, volumen y batería: el Bluetooth desaparecía de la barra y el

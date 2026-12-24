@@ -262,7 +262,8 @@ class SystemCleanupTests(unittest.TestCase):
                 self.assertIn("2.", output.getvalue())
                 argv = run.call_args.args[0]
                 self.assertEqual(argv[:2], (cleanup.NOTIFY, "--"))
-                self.assertIn("&lt;b&gt;name&lt;/b&gt;", argv[-1])
+                self.assertIn("<b>name</b>", argv[-1])
+                self.assertNotIn("&lt;", argv[-1])
                 self.assertNotIn("\x1b", argv[-1])
         with patch.object(sys.stdin, "isatty", return_value=True), patch.object(sys.stdout, "isatty", return_value=True):
             with patch("builtins.input", return_value=""):

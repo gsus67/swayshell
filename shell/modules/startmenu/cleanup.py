@@ -4,7 +4,6 @@ from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 import fcntl
-from html import escape
 import json
 import os
 from pathlib import Path
@@ -715,7 +714,7 @@ def report(result, failed=False):
     print(body, flush=True)
     if available(NOTIFY):
         try:
-            subprocess.run((NOTIFY, "--", t("startmenu.cleanup"), escape(body)),  # noqa: S603 - fixed notifier, escaped body
+            subprocess.run((NOTIFY, "--", t("startmenu.cleanup"), body),  # noqa: S603 - fixed notifier; plain text, names already cleaned by display_name
                            check=False, timeout=5)
         except (OSError, subprocess.SubprocessError):
             pass

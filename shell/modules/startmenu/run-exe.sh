@@ -21,10 +21,8 @@ notify_failure() {
         es*) body=$1 ;;
         *) body=$2 ;;
     esac
-    body=${body//\\/\\\\}
-    body=${body//&/'&amp;'}
-    body=${body//</'&lt;'}
-    body=${body//>/'&gt;'}
+    # The notification server shows plain text (bodyMarkupSupported: false):
+    # the body goes through as is, with no HTML escaping.
     notify-send -- 'swayshell · Proton' "$body" || :
 }
 

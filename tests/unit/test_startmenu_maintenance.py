@@ -3898,14 +3898,18 @@ class ExeLauncherTests(unittest.TestCase):
                 self.assertEqual(stat.S_IMODE(latest.stat().st_mode), 0o600)
                 self.assertEqual(latest.read_bytes().splitlines()[0], b"swayshell exe log")
 
-    def test_failure_notification_escapes_filename_markup(self):
+    def test_failure_notification_is_plain_text_without_html_entities(self):
         target = self.home / "a\\&<b>.exe"
         target.touch()
         self.env["EXE_STATUS"] = "23"
         self.assertEqual(self.launch(target), 23)
         argv = os.fsdecode(self.notification.read_bytes()).split("\0")[:-1]
         self.assertEqual(argv[0], "--")
-        self.assertIn(r"a\\&amp;&lt;b&gt;.exe (exit 23)", argv[2])
+        # The notification server shows plain text: the name goes through as is.
+        self.assertIn(r"a\&<b>.exe (exit 23)", argv[2])
+        self.assertNotIn("&amp;", argv[2])
+        self.assertNotIn("&lt;", argv[2])
+        self.assertNotIn("\\\\", argv[2])
 
     def test_runner_rejects_relative_paths_symlinked_files_and_symlinked_parents(self):
         target = self.home / "real.exe"
@@ -3995,7 +3999,7 @@ class ExeLauncherTests(unittest.TestCase):
         run(target, 127)
         missing = (self.cache / "latest.log").resolve()
 
-        name = str(target).replace("&", "&amp;")
+        name = str(target)  # Plain text: no HTML entities.
         expected = {
             "es": ["Selecciona un archivo .exe o .msi que exista."] * 2 + [
                 f"No se pudo abrir {name} (código 23). Registro: {failed}",
