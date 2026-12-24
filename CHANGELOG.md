@@ -9,6 +9,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Desinstalar retira la asociación de los `.exe` y su generador de miniaturas (#374).**
+  `scripts/install.sh --uninstall` nunca llamaba al controlador de programas de Windows,
+  que solo sabía instalarse: el lanzador `swayshell-run-exe.desktop`, el generador
+  `swayshell-exe.thumbnailer` y la entrada de `mimeapps.list` quedaban para siempre.
+  `exe_handler.py` admite ahora `uninstall` y el instalador lo ejecuta (la
+  previsualización `--dry-run` solo lo anuncia): quita únicamente el lanzador y el
+  generador que son de swayshell, y solo nuestra entrada de cada tipo en `mimeapps.list`,
+  sin tocar las de otras aplicaciones, un archivo del mismo nombre que cambiaste o
+  sustituiste, ni la marca de «desactivado». Si algo no se puede retirar, avisa sin
+  detener la desinstalación. Nuevas pruebas con perfil aislado cubren el controlador y
+  el instalador, y `docs/INSTALACION.md` lo describe.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del

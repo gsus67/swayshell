@@ -632,6 +632,8 @@
   "install.dry_unit_backup": "{unit} has changes of yours or is a link: a copy would be saved before removing it.",
   "install.dry_unit_backup_found": "{unit} has changes of yours or is a link and an identical copy already exists at {path}: no other one would be saved.",
   "install.unit_dropins": "Warning: uninstalling does not remove the additional settings in {path}. Delete them if you do not need them.",
+  "install.dry_uninstall_exe": "The installer would remove the Windows-program launcher and its thumbnailer, and only its entry in the default applications; changed or foreign files and your choice to disable it are kept.",
+  "install.exe_handler_remove_failed": "Could not fully remove the Windows-program launcher or its thumbnailer; check the swayshell files in your data and configuration folders.",
   "install.dry_uninstall_foot": "The installer would remove {path}/swayshell-theme.ini and foot.ini only when its content is exactly the generated stub; a foot.ini with your own settings keeps everything but the theme include= line.",
   "install.dry_uninstall_sway": "The installer would check {path}, remove managed autostart, and restore bar blocks commented out by swayshell.",
   "install.dry_wait": "The installer would prepare swayshell for your next Sway login.",

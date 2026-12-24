@@ -469,6 +469,67 @@ class ExeHandlerTests(unittest.TestCase):
             exe_handler.install()
             self.assertTrue(exe_handler.registered())
 
+    def registered_profile(self):
+        """Our launcher, thumbnailer and entries next to another application's, as install leaves them."""
+        mime = exe_handler.MIME_TYPES
+        config = self.root / "config/mimeapps.list"
+        config.parent.mkdir()
+        config.write_text(f"[Default Applications]\n{mime[0]}={exe_handler.DESKTOP_ID};chosen.desktop;\n"
+                          f"{mime[1]}={exe_handler.DESKTOP_ID};\ntext/plain=editor.desktop;\n")
+        exe_handler.write_file(exe_handler.desktop_path(), exe_handler.desktop_entry(), 0o644, replace=False)
+        exe_thumbnail.setup(True)
+        marker = self.root / "config/swayshell/exe-handler-opt-out"
+        marker.parent.mkdir()
+        marker.write_bytes(b"")
+        return config, marker
+
+    def test_uninstall_removes_the_launcher_thumbnailer_and_only_our_entries(self):
+        config, marker = self.registered_profile()
+        self.assertTrue(exe_handler.registered() and exe_thumbnail.registered())
+        with patch.object(exe_handler, "xdg", return_value="") as xdg:
+            self.assertEqual(exe_handler.main(["uninstall"]), 0)
+        self.assertFalse(exe_handler.registered())
+        self.assertFalse(exe_handler.desktop_path().exists())
+        self.assertFalse((exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION).exists())
+        self.assertEqual(config.read_text(), f"[Default Applications]\n{exe_handler.MIME_TYPES[0]}=chosen.desktop;\n"
+                                             "text/plain=editor.desktop;\n")
+        self.assertTrue(marker.exists())
+        xdg.assert_called_once()
+        self.assertEqual(xdg.call_args.args[0][0], exe_handler.UPDATE_DATABASE)
+        self.notify.assert_not_called()
+        # Running it again, with nothing left, is not an error.
+        with patch.object(exe_handler, "xdg", return_value="") as xdg:
+            self.assertEqual(exe_handler.main(["uninstall"]), 0)
+        xdg.assert_not_called()
+
+    def test_uninstall_with_nothing_installed_creates_nothing(self):
+        with patch.object(exe_handler, "xdg", return_value="") as xdg:
+            self.assertEqual(exe_handler.main(["uninstall"]), 0)
+        xdg.assert_not_called()
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_uninstall_keeps_files_the_user_changed_or_replaced(self):
+        config, marker = self.registered_profile()
+        before = config.read_text()
+        launcher = exe_handler.desktop_path()
+        launcher.write_text("[Desktop Entry]\nName=Mine\n")
+        thumbnailer = exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION
+        thumbnailer.write_text("[Thumbnailer Entry]\nExec=/usr/bin/mine %i %o\n")
+        with patch.object(exe_handler, "xdg", return_value="") as xdg:
+            self.assertEqual(exe_handler.main(["uninstall"]), 0)
+        xdg.assert_not_called()
+        self.assertEqual(launcher.read_text(), "[Desktop Entry]\nName=Mine\n")
+        self.assertEqual(thumbnailer.read_text(), "[Thumbnailer Entry]\nExec=/usr/bin/mine %i %o\n")
+        self.assertEqual(config.read_text(), before)
+        self.assertTrue(marker.exists())
+
+    def test_uninstall_reports_a_failed_refresh_but_still_removes_the_thumbnailer(self):
+        self.registered_profile()
+        with patch.object(exe_handler, "xdg", side_effect=subprocess.CalledProcessError(1, "refresh")):
+            self.assertEqual(exe_handler.main(["uninstall"]), 1)
+        self.assertFalse(exe_thumbnail.registered())
+        self.notify.assert_not_called()
+
     def test_game_shortcut_exposes_embedded_icon_and_window_class_to_existing_catalog(self):
         target = self.root / 'game $test % "quoted".exe'
         target.write_bytes(b"MZ")

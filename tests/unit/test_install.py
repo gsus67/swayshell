@@ -1009,6 +1009,63 @@ class InstallTests(unittest.TestCase):
                     for language in ("es", "en"))
         return any(catalog[key].format(**fields) in output.splitlines() for catalog in catalogs)
 
+    def exe_registration(self):
+        """Our Windows-program launcher, thumbnailer and default-application entries, next to the user's."""
+        data = self.home / ".local/share"
+        launcher = data / "applications/swayshell-run-exe.desktop"
+        thumbnailer = data / "thumbnailers/swayshell-exe.thumbnailer"
+        for path in (launcher, thumbnailer):
+            path.parent.mkdir(parents=True, exist_ok=True)
+        launcher.write_bytes(b"[Desktop Entry]\nX-Swayshell-RunExe=true\nType=Application\n")
+        sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
+        try:
+            import exe_thumbnail
+            thumbnailer.write_bytes(exe_thumbnail.registration())
+        finally:
+            sys.path.remove(str(ROOT / "shell/modules/startmenu"))
+        associations = self.config_home / "mimeapps.list"
+        associations.write_text("[Default Applications]\napplication/x-msdownload=swayshell-run-exe.desktop;mine.desktop;\n"
+                               "application/x-msi=swayshell-run-exe.desktop;\ntext/plain=editor.desktop;\n")
+        opt_out = self.config_dir / "exe-handler-opt-out"
+        opt_out.parent.mkdir(parents=True, exist_ok=True)
+        opt_out.write_bytes(b"")
+        return launcher, thumbnailer, associations, opt_out
+
+    def test_uninstall_dry_run_announces_and_keeps_the_windows_program_handler(self):
+        self.write_sway_config(b"# Sway config\n")
+        self.assertEqual(self.install().returncode, 0)
+        launcher, thumbnailer, associations, opt_out = self.exe_registration()
+        before = [path.read_bytes() for path in (launcher, thumbnailer, associations, opt_out)]
+        result = self.install("--uninstall", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.said("install.dry_uninstall_exe", result.stdout), result.stdout)
+        self.assertEqual([path.read_bytes() for path in (launcher, thumbnailer, associations, opt_out)], before)
+
+    def test_uninstall_removes_the_windows_program_handler_and_only_its_entries(self):
+        self.write_sway_config(b"# Sway config\n")
+        self.assertEqual(self.install().returncode, 0)
+        launcher, thumbnailer, associations, opt_out = self.exe_registration()
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(launcher.exists())
+        self.assertFalse(thumbnailer.exists())
+        self.assertEqual(associations.read_text(), "[Default Applications]\n"
+                         "application/x-msdownload=mine.desktop;\ntext/plain=editor.desktop;\n")
+        self.assertTrue(opt_out.exists())
+
+    def test_uninstall_keeps_the_windows_program_files_the_user_changed(self):
+        self.write_sway_config(b"# Sway config\n")
+        self.assertEqual(self.install().returncode, 0)
+        launcher, thumbnailer, associations, opt_out = self.exe_registration()
+        launcher.write_text("[Desktop Entry]\nName=Mine\n")
+        thumbnailer.write_text("[Thumbnailer Entry]\nExec=/usr/bin/mine %i %o\n")
+        before = associations.read_bytes()
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(launcher.read_text(), "[Desktop Entry]\nName=Mine\n")
+        self.assertEqual(thumbnailer.read_text(), "[Thumbnailer Entry]\nExec=/usr/bin/mine %i %o\n")
+        self.assertEqual(associations.read_bytes(), before)
+
     def test_uninstall_dry_run_announces_the_copy_of_a_linked_unit(self):
         self.write_sway_config(b"# Sway config\n")
         result = self.install()

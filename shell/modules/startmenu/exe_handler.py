@@ -241,6 +241,59 @@ def configure(enable, env, *, expected=None, preserve_other=False):
         os.close(fd)
 
 
+def unregister(env):
+    """Remove our launcher and only our id from the default-application lists.
+
+    Nothing else is touched: other applications keep their entries and order, and a
+    launcher file of the same name that is not ours stays together with its entries.
+    The opt-out marker is the user's own choice and stays too.
+    """
+    directory = Path(env["XDG_CONFIG_HOME"])
+    try:
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        fd = None  # No configuration at all: there are no lists to edit.
+    try:
+        if fd is not None:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        desktop = desktop_path()
+        try:
+            has_desktop = managed_file(desktop, DESKTOP_MARKER)
+        except FileExistsError:
+            return  # Not ours: the user replaced it.
+        if fd is not None:
+            associations = config_file(directory, env, "mimeapps.list", follow_symlinks=False)
+            previous = existing_config(associations)
+            updated = update_defaults(previous)
+            if updated != previous:
+                write_file(associations, updated, 0o600, replace=True)
+        if has_desktop:
+            desktop.unlink()
+            xdg(commands(desktop)[1], env, required=True)
+    finally:
+        if fd is not None:
+            os.close(fd)
+    remove_legacy_files(env)  # Only after a clean unregistering: an error above keeps the old copy.
+
+
+def uninstall():
+    """Undo install(); a thumbnailer that is not ours stays. Both steps run even if one fails."""
+    from exe_thumbnail import setup
+
+    failed = False
+    try:
+        unregister(xdg_environment())
+    except (OSError, subprocess.SubprocessError):
+        failed = True
+    try:
+        setup(False)
+    except (FileNotFoundError, ValueError):
+        pass  # Missing, or a file of the user's or of another copy: keep it.
+    except (OSError, subprocess.SubprocessError):
+        failed = True
+    return int(failed)
+
+
 def install():
     """Seed unclaimed types only; explicit registration may replace defaults."""
     from exe_thumbnail import setup
@@ -310,6 +363,8 @@ def main(args):
         if args == ["install"]:
             install()
             return 0
+        if args == ["uninstall"]:
+            return uninstall()
         if len(args) != 2 or args[0] not in {"open", "launch"}:
             raise ValueError("Invalid arguments")
         path = executable(args[1])
@@ -339,7 +394,7 @@ def main(args):
             ["/usr/bin/bash", str(RUN_EXE), str(path)], check=False,
         ).returncode
     except (OSError, ValueError, subprocess.SubprocessError):
-        if args != ["install"]:
+        if args not in (["install"], ["uninstall"]):
             notify_failure()
         return 1
 

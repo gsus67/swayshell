@@ -144,7 +144,7 @@ paths = [config, config / "swayshell", config / "swayshell/modules",
          state / "swayshell", cache / "swayshell", home / ".sway/config"]
 paths += [home / name for name in (".bash_profile", ".bash_login", ".profile", ".zprofile")]
 paths.append(config / "xdg-desktop-portal/sway-portals.conf")
-# The Windows-program handler (exe_handler.py install) writes the desktop launcher and the thumbnailer
+# The Windows-program handler (exe_handler.py install, undone by uninstall) writes the desktop launcher and the thumbnailer
 # under the data home, and the default-application lists and the opt-out marker under the configuration
 # home. It also deletes the legacy swayshell-run-exe.sh script, under the data home and under
 # ~/.local/share, and the legacy desktop file under ~/.local/share only when that is not the data
@@ -1184,6 +1184,7 @@ if $uninstall; then
         if owns_foot_theme || owns_foot_stub || foot_include_present; then
             message install.dry_uninstall_foot "path=$config_home/foot"
         fi
+        message install.dry_uninstall_exe
         exit 0
     fi
     # Both units depend on the app link removed below: when it is ours, edited or linked ones are
@@ -1237,6 +1238,9 @@ if $uninstall; then
     fi
     if $foot_removed; then
         message install.foot_removed "path=$config_home/foot"
+    fi
+    if ! "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" uninstall; then
+        message install.exe_handler_remove_failed >&2
     fi
     message install.uninstalled
     exit 0

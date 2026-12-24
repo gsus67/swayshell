@@ -509,6 +509,19 @@ si migraste desde `sway-bar`, `sway-bar.service.swayshell.bak` (con un sufijo
 añadido si ya existía una distinta) en `~/.config/systemd/user`, con los cambios que
 hubieras hecho a cada unidad; bórralas si no las necesitas.
 
+La desinstalación también retira el controlador de programas de Windows: el
+lanzador `swayshell-run-exe.desktop` y el generador de miniaturas
+`swayshell-exe.thumbnailer` (en `${XDG_DATA_HOME:-$HOME/.local/share}`), y quita de
+`mimeapps.list` solo la entrada `swayshell-run-exe.desktop` de los tipos `.exe` y
+`.msi`: las demás aplicaciones de cada tipo conservan su lugar y su orden. Un
+lanzador o un generador de miniaturas que modificaste, o que no es el de swayshell,
+se conserva tal cual (y con un lanzador ajeno tampoco se toca `mimeapps.list`).
+Si lo habías desactivado desde el menú, la marca
+`~/.config/swayshell/exe-handler-opt-out` se mantiene como elección tuya. Los
+accesos directos de juegos (`swayshell-exe-*.desktop`) que crea el controlador al
+abrir un `.exe` no se borran. La previsualización con `--dry-run` lo anuncia y no
+cambia nada.
+
 La máquina virtual de Windows no se toca: el instalador no ejecuta Podman, así
 que su contenedor, sus datos y su contraseña siguen ahí. Si hay algo que quitar,
 la desinstalación lo avisa. Conviene quitarla antes desde
