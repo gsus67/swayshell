@@ -16,6 +16,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   falla, también en esos archivos. `tests/unit/test_forbidden_words_job.py` ejecuta el script del
   CI sobre árboles temporales y comprueba que una palabra nueva en un archivo exceptuado falla.
 
+- **Prueba del menú Inicio limitada por tiempo (#418).** `tests/unit/test_startmenu.py` limitaba la
+  espera por número de vueltas del temporizador, y ese límite podía agotarse cuando los procesos
+  auxiliares tardaban. Ahora limita por tiempo (30 s sin cambiar de fase y 100 s en total). La
+  prueba no depende de las aplicaciones instaladas: usa `XDG_DATA_HOME` y `XDG_DATA_DIRS`
+  temporales y «rustdesk» viene de sus propios datos. Si vuelve a fallar, el mensaje indica el estado
+  de carga de mantenimiento y aplicaciones.
+
 - **Siete fallos del instalador (#411).**
   - El acceso por consola en `tty1` ya no se ofrece cuando `login_profile()` está vacío (fish,
     tcsh, nu…): el instalador no pasa `--tty-login` a la ventana y, en modo terminal con entrada
