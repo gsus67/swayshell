@@ -435,13 +435,11 @@ interfaz muestra antes de ejecutarla (diseño: `docs/DISENO-SELINUX-FIREWALL.md`
   etiqueta normal y no necesita regla. Se rechaza con `selinux.home_type_refused`, también
   en las soluciones sugeridas por las alertas. Una carpeta concreta y visible
   (`/home/ana/web`) sí se admite. Una regla así que ya exista se puede quitar, pero no se
-  ofrece reponerla. La confirmación de cada regla dice quién gana acceso. Las etiquetas de
-  las claves SSH y GPG ya cuentan como contenido
-  personal: con los mismos booleanos los servicios ya podían llegar a ellas, y la etiqueta
-  anterior no las cerraba a los servicios. El servidor web lee el contenido personal con
-  `httpd_read_user_content`, aunque `httpd_enable_homedirs` esté desactivado, y Samba, con
-  `samba_enable_home_dirs`, lo lee, cambia y borra. Esto se sabe de cómo es la política; no
-  se ha comprobado sobre un equipo real.
+  ofrece reponerla. La confirmación de cada regla dice quién gana acceso. Sobre el contenido
+  personal, que incluye las claves SSH y GPG, mandan los booleanos de los servicios: el
+  servidor web lo lee con `httpd_read_user_content`, aunque `httpd_enable_homedirs` esté
+  desactivado, y Samba, con `samba_enable_home_dirs`, lo lee, cambia y borra. Esto se sabe
+  de cómo es la política; no se ha comprobado sobre un equipo real.
   Límites: la comprobación mira solo la ruta, trata `/home/<nombre>` como una carpeta
   personal y no consulta las cuentas. Con carpetas personales anidadas
   (`/home/dominio/ana`), `/home/dominio/ana` cuenta como una carpeta visible cualquiera y
@@ -1089,8 +1087,10 @@ cuántos hay.
   cambio dura solo hasta reiniciar (`setenforce` no toca la configuración de arranque):
   si `configMode` es `permissive`, la confirmación (`selinux.enforcing_confirm_restart`) y
   el resultado (`selinux.enforcing_applied_until_restart`) avisan de que el equipo volverá
-  a `permissive` al encenderse. Esa clave la elige la interfaz a partir de `configMode`;
-  el ayudante sigue respondiendo `selinux.enforcing_applied`.
+  a `permissive` al encenderse; si es `disabled`, la confirmación
+  (`selinux.enforcing_confirm_disabled`) y el resultado (`selinux.enforcing_applied_disabled`)
+  avisan de que arrancará con SELinux desactivado. Esa clave la elige la interfaz a partir
+  de `configMode`; el ayudante sigue respondiendo `selinux.enforcing_applied`.
 
 Pruebas: `tests/unit/test_security_window.py` (vista, ventana y teclado) y
 `tests/unit/test_startmenu_maintenance.py` (orden de instalación).

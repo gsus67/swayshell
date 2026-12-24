@@ -184,7 +184,7 @@ function validRequest(request) {
     switch (request.action) {
     case "set-context":
         return sameKeys(request, ["action", "pattern", "type", "relabelPath"]) && validPattern(request.pattern)
-            && validFileType(request.type) && !exposesHome(request.pattern, request.type)
+            && validFileType(request.type) && !exposesHome(request.pattern)
             && (request.relabelPath === null || (validPath(request.relabelPath)
                 && pathInside(request.relabelPath, request.pattern)));
     case "remove-context":

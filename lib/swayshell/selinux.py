@@ -616,7 +616,8 @@ def _exposes_home(pattern):
 def validate_file_context(pattern, file_type):
     """(pattern, type) for `semanage fcontext -a -t`.
 
-    Pure; the path is judged first, then the type, then the two together (`_exposes_home`).
+    Pure; the path is judged first, then the type; after that the pattern is refused if it covers a
+    whole home or anything hidden in one (`_exposes_home`), whatever the type.
     """
     pattern, file_type = validate_file_pattern(pattern), validate_file_type(file_type)
     if _exposes_home(pattern):

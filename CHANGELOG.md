@@ -21,13 +21,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   texto); una carpeta personal ya tiene su etiqueta normal y no necesita regla, y una carpeta
   visible concreta (`/home/ana/web`) sigue admitida. Se retira el aviso «sobre una carpeta
   personal entera» (`selinux.ctx_access_user_home_t_over_home`), que ya no tiene uso. Por otra
-  parte, «Volver a Enforcing»
-  ejecuta `setenforce 1`, que dura solo hasta reiniciar: con `SELINUX=permissive` en la
-  configuración de arranque el equipo vuelve a `permissive` al encenderse y ni la confirmación ni
-  el resultado lo decían. Ahora, con `configMode` en `permissive`, la confirmación
+  parte, «Volver a Enforcing» ejecuta `setenforce 1`, que dura solo hasta reiniciar: con
+  `SELINUX=permissive` o `SELINUX=disabled` en la configuración de arranque el equipo vuelve a
+  `permissive` o arranca con SELinux desactivado, y ni la confirmación ni el resultado lo
+  decían. Ahora, con `configMode` en `permissive`, la confirmación
   (`selinux.enforcing_confirm_restart`) y el resultado (`selinux.enforcing_applied_until_restart`)
-  lo avisan, en español e inglés. Documentado en `docs/SELINUX.md` y
-  `docs/DISENO-SELINUX-FIREWALL.md`.
+  lo avisan; con `configMode` en `disabled`, lo hacen `selinux.enforcing_confirm_disabled` y
+  `selinux.enforcing_applied_disabled`, en español e inglés. Documentado en `docs/SELINUX.md`
+  y `docs/DISENO-SELINUX-FIREWALL.md`.
 
 - **El botón único de Eleven y CrystalShell ya no pierde el Bluetooth ni el volumen (#398).** Con
   esos temas la disposición apaga los módulos sueltos `bluetooth` y `audio`, pero el botón de

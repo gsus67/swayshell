@@ -157,7 +157,8 @@ Item {
             summaryObjectName: "selinuxEnforcingConfirmationText"
             buttonsObjectName: "selinuxEnforcingConfirmationButtons"
             summary: I18n.t("selinux.enforcing_confirm")
-                + (view.selinux.configMode === "permissive" ? "\n" + I18n.t("selinux.enforcing_confirm_restart") : "")
+                + (view.selinux.enforcingConfirmNoticeKey() !== ""
+                    ? "\n" + I18n.t(view.selinux.enforcingConfirmNoticeKey()) : "")
             steps: view.confirming ? view.selinux.actionPreviewSteps : []
             loading: view.confirming && view.selinux.actionPreviewLoading
             unavailable: view.confirming && view.selinux.actionPreviewFailed

@@ -904,10 +904,17 @@ Scope {
     }
 
     // The change of mode lasts until the next restart: with the boot configuration in permissive mode
-    // the result says so, as the confirmation did.
+    // or disabled the confirmation says so, and so does the result (see `appliedMessageKey`).
+    function enforcingConfirmNoticeKey(): string {
+        return configMode === "permissive" ? "selinux.enforcing_confirm_restart"
+            : configMode === "disabled" ? "selinux.enforcing_confirm_disabled" : "";
+    }
+
     function appliedMessageKey(key: string): string {
-        return key === "selinux.enforcing_applied" && configMode === "permissive"
-            ? "selinux.enforcing_applied_until_restart" : key;
+        if (key !== "selinux.enforcing_applied")
+            return key;
+        return configMode === "permissive" ? "selinux.enforcing_applied_until_restart"
+            : configMode === "disabled" ? "selinux.enforcing_applied_disabled" : key;
     }
 
     function failAction(key: string): void {

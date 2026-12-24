@@ -4135,6 +4135,18 @@ ShellRoot {
         check("mode_result_until_restart", mode.actionOk
             && mode.actionMessageKey === "selinux.enforcing_applied_until_restart");
         check("mode_other_key_plain", mode.appliedMessageKey("selinux.boolean_applied") === "selinux.boolean_applied");
+        // Boot configuration disabled: the result says the computer will start with SELinux turned off.
+        mode.configMode = "disabled";
+        mode.lastAction = {action: "set-enforcing", fields: {operation: "enforcing"}, revert: null};
+        mode.completeAction(0, 0, JSON.stringify({ok: true, messageKey: "selinux.enforcing_applied"}));
+        check("mode_result_disabled", mode.actionOk
+            && mode.actionMessageKey === "selinux.enforcing_applied_disabled");
+        check("mode_other_key_plain_disabled",
+            mode.appliedMessageKey("selinux.boolean_applied") === "selinux.boolean_applied");
+        check("mode_notice_keys", mode.enforcingConfirmNoticeKey() === "selinux.enforcing_confirm_disabled");
+        mode.configMode = "enforcing";
+        check("mode_notice_none", mode.enforcingConfirmNoticeKey() === ""
+            && mode.appliedMessageKey("selinux.enforcing_applied") === "selinux.enforcing_applied");
     }
 
     function returning() {
@@ -4162,6 +4174,15 @@ ShellRoot {
         check("enforcing_confirm_restart", permissiveView.confirming
             && named(permissiveView, "selinuxEnforcingConfirmationText").text
                 === I18n.t("selinux.enforcing_confirm") + "\n" + I18n.t("selinux.enforcing_confirm_restart"));
+        permissiveView.cancelConfirmation();
+        // With the boot configuration disabled the confirmation says the computer will start with SELinux off.
+        permissive.applyOutput(0, 0, JSON.stringify({ok: true, status: "ok", mode: "permissive",
+                                                     policy: "targeted", configMode: "disabled", messageKey: ""}));
+        button.clicked();
+        check("enforcing_confirm_disabled", permissiveView.confirming
+            && named(permissiveView, "selinuxEnforcingConfirmationText").text
+                === I18n.t("selinux.enforcing_confirm") + "\n" + I18n.t("selinux.enforcing_confirm_disabled")
+            && I18n.t("selinux.enforcing_confirm_disabled") !== "selinux.enforcing_confirm_disabled");
         permissiveView.cancelConfirmation();
         permissive.applyOutput(0, 0, summary("permissive"));
         button.clicked();

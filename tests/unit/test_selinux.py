@@ -745,7 +745,8 @@ class BridgeTests(unittest.TestCase):
             with self.subTest(where=where):
                 self.assertNotRegex(flat, "más restrictivas|more restrictive")
                 self.assertNotRegex(flat, "estaban protegid|were protected|ampliar quién|widen who|"
-                                          "ampliarse quién|no des por hecho|do not assume")
+                                          "ampliarse quién|no des por hecho|do not assume|"
+                                          "etiqueta anterior|previous label")
 
     def test_the_access_warning_of_the_web_content_type_says_it_can_also_change_and_delete(self):
         # Checked with sesearch on the targeted policy: CGI scripts (httpd_sys_script_t) read, write
@@ -786,10 +787,16 @@ class BridgeTests(unittest.TestCase):
                 with self.subTest(language=language, key=key):
                     self.assertIn(word, catalog[key])
                     self.assertIn("permissive", catalog[key])
+            # With SELINUX=disabled in the boot configuration the computer starts with SELinux off.
+            for key in ("selinux.enforcing_confirm_disabled", "selinux.enforcing_applied_disabled"):
+                with self.subTest(language=language, key=key):
+                    self.assertIn(word, catalog[key])
+                    self.assertIn("disabled", catalog[key])
         service = (ROOT / "shell/core/SelinuxService.qml").read_text(encoding="utf-8")
         view = (ROOT / "shell/core/SelinuxSummaryView.qml").read_text(encoding="utf-8")
-        self.assertIn('configMode === "permissive"', service)
-        self.assertIn('view.selinux.configMode === "permissive"', view)
+        for mode in ("permissive", "disabled"):
+            self.assertIn(f'configMode === "{mode}"', service)
+        self.assertIn("view.selinux.enforcingConfirmNoticeKey()", view)
 
     def test_the_document_names_every_error_the_bridge_may_answer(self):
         text = (ROOT / "docs/SELINUX.md").read_text(encoding="utf-8")
