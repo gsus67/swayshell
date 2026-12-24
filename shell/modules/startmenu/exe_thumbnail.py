@@ -44,6 +44,10 @@ class NoIcon(subprocess.SubprocessError):
     """The program has no icon that can be extracted, now or on a retry."""
 
 
+class Conflict(ValueError):
+    """The registration is there but is not ours: another copy or path, edited, or not a regular file."""
+
+
 def user_path(variable, default):
     path = Path(os.environ.get(variable, ""))
     return path if path.is_absolute() else Path.home() / default
@@ -90,16 +94,16 @@ def ours(parent):
     """Whether the registration in the open directory is ours; False if there is none.
 
     A link, a directory or any other file that is not a regular one, and a regular file with
-    other content (another copy or path, or edited), raise ValueError. It only reads.
+    other content (another copy or path, or edited), raise Conflict. It only reads.
     """
     from local_files import regular_file
 
     try:
         if not stat.S_ISREG(os.stat(REGISTRATION, dir_fd=parent, follow_symlinks=False).st_mode):
-            raise ValueError("Conflicting thumbnailer")
+            raise Conflict("Conflicting thumbnailer")
         with regular_file(parent, REGISTRATION) as source:
             if source.read(4096) != registration():
-                raise ValueError("Conflicting thumbnailer")
+                raise Conflict("Conflicting thumbnailer")
     except FileNotFoundError:
         return False
     return True
@@ -108,22 +112,24 @@ def ours(parent):
 def removable():
     """Whether setup(False) would remove our registration; it only reads and fails like setup(False).
 
-    A registration that is not ours is kept, so it is not removable.
+    A registration that is not ours is kept, so it is not removable. A path that cannot be used
+    raises ValueError, as setup(False) does.
     """
     from local_files import absolute_directory
 
     try:
         with absolute_directory(registration_directory()) as parent:
             return ours(parent)
-    except (FileNotFoundError, ValueError):
+    except (FileNotFoundError, Conflict):
         return False
 
 
 def setup(enable):
     """Create or remove our registration; one that is not ours is never touched.
 
-    That case raises ValueError: other content (another copy or path, or edited) and anything
-    that is not a regular file, such as a link or a directory.
+    That case raises Conflict: other content (another copy or path, or edited) and anything
+    that is not a regular file, such as a link or a directory. A path that cannot be used
+    (not absolute, with "..", not printable) raises the plain ValueError.
     """
     from local_files import absolute_directory, atomic_write
 

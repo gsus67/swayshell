@@ -1184,11 +1184,14 @@ if $uninstall; then
         if owns_foot_theme || owns_foot_stub || foot_include_present; then
             message install.dry_uninstall_foot "path=$config_home/foot"
         fi
-        # Status 3: nothing of ours is registered. Any other status, even a failure, keeps the notice.
+        # Status 0: something of ours would be removed. 3: nothing of ours is registered. Any other
+        # status is a failure to check, which the real run would meet too: it must not claim a removal.
         exe_status=0
         "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" uninstall --check || exe_status=$?
-        if (( exe_status != 3 )); then
+        if (( exe_status == 0 )); then
             message install.dry_uninstall_exe
+        elif (( exe_status != 3 )); then
+            message install.dry_uninstall_exe_unchecked
         fi
         exit 0
     fi

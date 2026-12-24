@@ -523,14 +523,20 @@ sustituiste o lo modificaste), o que es un enlace, una carpeta u otro archivo qu
 normal, se conserva tal cual, y con él tampoco se toca la lista de aplicaciones
 predeterminadas. El generador de miniaturas solo se quita si es un archivo normal con
 exactamente el contenido de esta copia de swayshell: el de otra copia o ruta, uno que
-modificaste, un enlace o una carpeta se conservan. En ambos casos la desinstalación termina con éxito, pero lo avisa por el
-error estándar con la ruta del archivo que conserva, para que lo borres tú si no lo
-necesitas. Si lo habías desactivado desde el menú, la marca
+modificaste, un enlace o una carpeta se conservan. En ambos casos la desinstalación
+termina con éxito, pero lo avisa por el error estándar con la ruta del archivo que
+conserva, para que lo borres tú si no lo necesitas. Si la carpeta de datos
+(`XDG_DATA_HOME`) o la ruta de esta copia no es válida, no se puede ni mirar el
+generador: lo avisa como tal, sin decir que lo conserva, y la desinstalación termina
+con error; lo mismo ocurre si la carpeta de configuración es un enlace o no se puede
+leer. Si lo habías desactivado desde el menú, la marca
 `~/.config/swayshell/exe-handler-opt-out` se mantiene como elección tuya. Los
 accesos directos de juegos (`swayshell-exe-*.desktop`) que crea el controlador al
-abrir un `.exe` no se borran. La previsualización con `--dry-run` lo anuncia solo si
-hay algo que quitar, o si la desinstalación real fallaría al comprobarlo, y no cambia nada. Si falla la edición de `foot.ini`, este paso se
-ejecuta igualmente y la desinstalación termina después con error.
+abrir un `.exe` no se borran. La previsualización con `--dry-run` solo lo anuncia si
+hay algo que quitar; si no puede comprobarlo, porque la desinstalación real también
+fallaría, avisa de que no pudo comprobarlo en lugar de prometer una retirada, y no
+cambia nada. Si falla la edición de `foot.ini`, este paso se ejecuta igualmente y la
+desinstalación termina después con error.
 
 La máquina virtual de Windows no se toca: el instalador no ejecuta Podman, así
 que su contenedor, sus datos y su contraseña siguen ahí. Si hay algo que quitar,

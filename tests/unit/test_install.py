@@ -1039,6 +1039,20 @@ class InstallTests(unittest.TestCase):
         self.assertTrue(self.said("install.dry_uninstall_exe", result.stdout), result.stdout)
         self.assertEqual([path.read_bytes() for path in (launcher, thumbnailer, associations, opt_out)], before)
 
+    def test_uninstall_dry_run_does_not_promise_a_removal_when_the_check_fails(self):
+        self.write_sway_config(b"# Sway config\n")
+        self.assertEqual(self.install().returncode, 0)
+        launcher, thumbnailer, associations, opt_out = self.exe_registration()
+        # A configuration folder that is a link: the check fails like the real run, and says so.
+        actual = self.home / "actual config"
+        self.config_home.rename(actual)
+        self.config_home.symlink_to(actual, target_is_directory=True)
+        result = self.install("--uninstall", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.said("install.dry_uninstall_exe", result.stdout), result.stdout)
+        self.assertTrue(self.said("install.dry_uninstall_exe_unchecked", result.stdout), result.stdout)
+        self.assertTrue(launcher.exists() and thumbnailer.exists())
+
     def test_uninstall_removes_the_windows_program_handler_and_only_its_entries(self):
         self.write_sway_config(b"# Sway config\n")
         self.assertEqual(self.install().returncode, 0)

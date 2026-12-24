@@ -121,6 +121,23 @@ class ExeThumbnailTests(unittest.TestCase):
         path.write_text("[Thumbnailer Entry]\nExec=/usr/bin/mine %i %o\n")
         self.assertFalse(exe_thumbnail.removable())
 
+    def test_removable_fails_like_setup_when_the_path_cannot_be_used_but_only_a_conflict_is_kept(self):
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root / "data/../other")}):
+            with self.assertRaises(ValueError) as raised:
+                exe_thumbnail.setup(False)
+            self.assertNotIsInstance(raised.exception, exe_thumbnail.Conflict)
+            with self.assertRaises(ValueError):
+                exe_thumbnail.removable()
+        exe_thumbnail.setup(True)
+        with patch.object(exe_thumbnail, "registration", side_effect=ValueError("Invalid thumbnailer path")):
+            with self.assertRaises(ValueError):
+                exe_thumbnail.removable()
+        path = exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION
+        path.write_text("[Thumbnailer Entry]\nExec=/usr/bin/mine %i %o\n")
+        with self.assertRaises(exe_thumbnail.Conflict):
+            exe_thumbnail.setup(False)
+        self.assertFalse(exe_thumbnail.removable())
+
     def test_output_rejects_symlinks_hardlinks_nonempty_files_and_other_directories(self):
         from_cache = self.root / "cache"
         from_cache.mkdir()

@@ -638,6 +638,54 @@ class ExeHandlerTests(unittest.TestCase):
             self.assertEqual(exe_handler.main(["uninstall"]), 1)
         self.notify.assert_not_called()
 
+    def assert_check_and_uninstall_both_fail(self):
+        with redirect_stderr(io.StringIO()) as errors:
+            check = exe_handler.main(["uninstall", "--check"])
+        self.assertNotIn(check, (0, exe_handler.NOTHING_TO_REMOVE))
+        self.assertEqual(errors.getvalue(), "")
+        with patch.object(exe_handler, "xdg", return_value=""), redirect_stderr(io.StringIO()):
+            self.assertEqual(exe_handler.main(["uninstall"]), 1)
+        self.notify.assert_not_called()
+
+    def test_check_fails_like_uninstall_when_the_configuration_folder_is_a_link(self):
+        (self.root / "elsewhere").mkdir()
+        (self.root / "config").symlink_to(self.root / "elsewhere")
+        self.assert_check_and_uninstall_both_fail()
+        # Even with our thumbnailer to remove, which --check would otherwise announce first.
+        exe_thumbnail.setup(True)
+        self.assert_check_and_uninstall_both_fail()
+
+    @unittest.skipIf(os.getuid() == 0, "root puede leer pese a los permisos de la carpeta")
+    def test_check_fails_like_uninstall_when_the_configuration_folder_cannot_be_read(self):
+        config = self.root / "config"
+        config.mkdir()
+        config.chmod(0o300)
+        self.addCleanup(config.chmod, 0o700)
+        self.assert_check_and_uninstall_both_fail()
+
+    def test_uninstall_does_not_say_it_kept_a_thumbnailer_it_could_not_even_look_for(self):
+        # A data folder with ".." and a path of this copy that is not printable are not a conflict.
+        thumbnailer = exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION
+        exe_thumbnail.setup(True)
+        with patch.object(exe_thumbnail, "registration", side_effect=ValueError("Invalid thumbnailer path")):
+            self.assert_thumbnailer_unusable(thumbnailer)
+        self.assertTrue(thumbnailer.exists())  # Nothing was removed.
+        data = self.root / "data/../other"
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(data)}):
+            self.assert_thumbnailer_unusable(exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION)
+
+    def assert_thumbnailer_unusable(self, thumbnailer):
+        with redirect_stderr(io.StringIO()) as checked:
+            check = exe_handler.main(["uninstall", "--check"])
+        self.assertNotIn(check, (0, exe_handler.NOTHING_TO_REMOVE))
+        self.assertEqual(checked.getvalue(), "")
+        with patch.object(exe_handler, "xdg", return_value=""), redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(exe_handler.main(["uninstall"]), 1)
+        self.assertTrue(self.said("startmenu.exe_thumbnailer_unusable", errors.getvalue()), errors.getvalue())
+        self.assertFalse(self.said("startmenu.exe_thumbnailer_kept", errors.getvalue(), path=thumbnailer),
+                         errors.getvalue())
+        self.notify.assert_not_called()
+
     def test_uninstall_is_silent_when_everything_it_finds_is_ours(self):
         self.registered_profile()
         status, errors = self.uninstall()

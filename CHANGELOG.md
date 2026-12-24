@@ -22,14 +22,20 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   cambiaste, o un generador de miniaturas de otra copia o ruta (o modificado), lo avisa
   con la ruta del archivo en lugar de callarlo, y lo mismo si el lanzador o el generador
   es un enlace, una carpeta u otro archivo que no es normal (antes el generador así
-  hacía fallar la desinstalación sin avisar y el lanzador no se avisaba); si el lanzador ya está retirado y falla
-  la actualización de la base de datos, igualmente quita el script heredado, y también
-  el lanzador heredado de `~/.local/share` cuando es nuestro aunque su script ya no
-  exista. `--dry-run` solo anuncia el paso si hay algo que quitar o si la desinstalación
-  real fallaría al comprobarlo (`exe_handler.py uninstall --check`), y un fallo al editar `foot.ini` ya no impide
-  retirar el controlador (la desinstalación termina con error después). Nuevas pruebas
-  con perfil aislado cubren el controlador y el instalador, y `docs/INSTALACION.md` lo
-  describe.
+  hacía fallar la desinstalación sin avisar y el lanzador no se avisaba); si la carpeta
+  de datos del usuario (`XDG_DATA_HOME`) o la ruta de esta copia no es válida, no se
+  puede ni mirar el generador y lo avisa como tal, sin decir que lo conserva, y la
+  desinstalación termina con error. Si el lanzador ya está retirado y falla la
+  actualización de la base de datos, igualmente quita el script heredado, y también el
+  lanzador heredado de `~/.local/share` cuando es nuestro aunque su script ya no
+  exista. `--dry-run` solo anuncia el paso si hay algo que quitar
+  (`exe_handler.py uninstall --check`); si la comprobación falla, porque la carpeta de
+  configuración es un enlace o no se puede leer, porque su ruta no es válida o por
+  cualquier otro error con el que la desinstalación real también fallaría, no promete
+  ninguna retirada y avisa de que no pudo comprobarla. Un fallo al editar `foot.ini` ya
+  no impide retirar el controlador (la desinstalación termina con error después).
+  Nuevas pruebas con perfil aislado cubren el controlador y el instalador, y
+  `docs/INSTALACION.md` lo describe.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del

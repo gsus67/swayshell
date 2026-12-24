@@ -306,7 +306,7 @@ def unregister(env):
 
 def uninstall():
     """Undo install(); a launcher or thumbnailer that is not ours stays, with a notice. Both steps run even if one fails."""
-    from exe_thumbnail import REGISTRATION, registration_directory, setup
+    from exe_thumbnail import REGISTRATION, Conflict, registration_directory, setup
 
     failed = False
     try:
@@ -317,9 +317,13 @@ def uninstall():
         setup(False)
     except FileNotFoundError:
         pass  # Nothing registered.
-    except ValueError:
+    except Conflict:
         # Changed, of another copy or path, or not a regular file: only its owner can tell.
         warn("startmenu.exe_thumbnailer_kept", path=registration_directory() / REGISTRATION)
+    except ValueError:
+        # The data folder or the path of this copy cannot be used: nothing was checked or removed.
+        warn("startmenu.exe_thumbnailer_unusable")
+        failed = True
     except (OSError, subprocess.SubprocessError):
         failed = True
     return int(failed)
@@ -331,16 +335,29 @@ def removable(env):
 
     # Like uninstall(): what is not ours is kept (nothing to remove), and an error that would
     # make uninstall() fail is raised too, so that the caller never reports "nothing to do".
-    if thumbnailer_removable():
-        return True
+    directory = Path(env["XDG_CONFIG_HOME"])
     try:
-        if managed_file(desktop_path(), DESKTOP_MARKER):
+        # Opened like unregister() does: a link, or a folder that cannot be read, fails there too.
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        fd = None  # No configuration at all: there are no lists to edit.
+    try:
+        if thumbnailer_removable():
             return True
-        associations = config_file(Path(env["XDG_CONFIG_HOME"]), env, "mimeapps.list", follow_symlinks=False)
-        previous = existing_config(associations)
-        return update_defaults(previous) != previous or any(legacy_copies(env))
-    except FileExistsError:
-        return False  # A launcher that is not ours: unregister() stops there.
+        try:
+            if managed_file(desktop_path(), DESKTOP_MARKER):
+                return True
+            if fd is not None:
+                associations = config_file(directory, env, "mimeapps.list", follow_symlinks=False)
+                previous = existing_config(associations)
+                if update_defaults(previous) != previous:
+                    return True
+            return any(legacy_copies(env))
+        except FileExistsError:
+            return False  # A launcher that is not ours: unregister() stops there.
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 def install():
