@@ -18,12 +18,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   nada fuera (DNS y VNC, este con `5900:5903/tcp`); Samba, Syncthing y mDNS se quitan de `ufw`, y
   pedirlos igualmente se rechaza. (2) La tarjeta de confirmación exige ahora la casilla de
   reconocimiento, con su aviso de PELIGRO, también al bloquear o rechazar el tráfico saliente de
-  `ufw`, al quitar el servicio `ssh`, el puerto 22/tcp, una regla rica de `firewalld` que lo
-  permite o un rango de `ufw` que lo contiene (`20:25/tcp`), al mandar una zona o una interfaz a
+  `ufw`, al quitar el servicio `ssh`, el puerto 22/tcp o un rango de `ufw` que lo contiene
+  (`20:25/tcp`) (la rama de una regla rica de `firewalld` que lo permite es preventiva: esas
+  reglas hoy no se pueden quitar desde la ventana), al mandar una zona o una interfaz a
   una zona cuyo destino es ACCEPT, y al pasarlas a `drop` o `block` (o a una zona cuyo destino
   descarta o rechaza). El destino de cada zona es el que informa `firewalld` (línea `target:` del
   listado o clave `target` de `getZoneSettings2`) y llega a la vista como `zoneTargets`. Los
-  ficheros de zona solo se leen para las zonas que `firewalld` no informa, y el directorio del
+  ficheros de zona solo se leen para las zonas que `firewalld` no informa; con la lectura
+  autorizada por D-Bus se pide el destino de todas las zonas, también las inactivas, así que el
+  aviso de destino desconocido desaparece al autorizar. El destino es el de ejecución: con
+  «Permanente», el guardado puede ser otro si no se recargó (límite conocido). El directorio del
   administrador (`/etc/firewalld`, 0750 root en Fedora) no lo puede leer el usuario: si un fichero
   no se puede comprobar, el destino queda desconocido y la tarjeta lo avisa, sin tomar nunca el del
   paquete, que el administrador pudo cambiar. (3) El idioma no quedaba fijado en todos los

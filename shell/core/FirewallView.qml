@@ -254,6 +254,8 @@ Item {
 
     // "trusted", "open" (target ACCEPT), "closed" (drop, block, or target DROP/REJECT), "unknown" (the target of
     // the zone could not be read: the user cannot read /etc/firewalld and firewalld was not asked) or "" for a zone.
+    // zoneTargets is the target in execution: with "Permanent" the saved target can be another one if the
+    // configuration was not reloaded, and the risk is decided with the one in execution (a known limit).
     function zoneRisk(zone: string): string {
         if (zone === "trusted")
             return "trusted";
@@ -291,7 +293,8 @@ Item {
 
     // Whether the action removes the rule that lets ssh in (the ssh service, a rich rule that accepts it, or a
     // port or range of ports that holds 22/tcp), or switches that service off. The (v6) mark of a ufw rule is
-    // not part of its target.
+    // not part of its target. The branch of the rich rules is preventive: they are listed as not removable and
+    // the window has no command to remove one, so today it is never reached; it holds for the day there is one.
     function isSshRemoval(action): bool {
         if (action.kind === "toggle")
             return action.service === "ssh" && action.allowed === false;

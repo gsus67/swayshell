@@ -580,8 +580,35 @@ class StatusTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as config:
             (Path(config) / "public.xml").write_text('<zone target="DROP"/>')
             result = self.status(privileged=True, firewalld_config_dir=config)
-        self.assertEqual(result["zoneTargets"], {"public": "ACCEPT", "home": "ACCEPT"})
+        self.assertEqual(result["zoneTargets"], {"public": "ACCEPT", "home": "ACCEPT", "unused": "ACCEPT"})
         self.assertEqual({rule["zone"] for rule in result["rules"] if rule["kind"] == "target"}, {"public", "home"})
+
+    def test_an_authorized_read_states_the_target_of_a_zone_that_is_not_active(self):
+        # The warning "the target could not be checked" tells the user to authorize the read: once it is
+        # authorized, a zone that accepts everything is not left as unknown, and it carries no rule.
+        by_zone = {"public": self.settings, "home": self.settings,
+                   "unused": {**self.settings, "target": "ACCEPT"}}
+        self.client.get_zone_settings.side_effect = lambda zone: by_zone[zone]
+        result = self.status(privileged=True)
+        self.assertEqual(result["zoneTargets"], {"public": "default", "home": "default", "unused": "ACCEPT"})
+        self.assertEqual(result["ruleZones"], ["public", "home"])
+        self.assertEqual({rule["zone"] for rule in result["rules"]}, {"public", "home"})
+
+    def test_a_zone_that_is_not_active_is_not_read_without_the_authorization(self):
+        self.status()
+        self.client.get_zone_settings.assert_not_called()
+
+    def test_a_pending_authorization_while_the_other_zones_are_read_is_not_a_failure(self):
+        def settings(zone):
+            if zone == "unused":
+                raise dbus.FirewalldDBusError("timeout")
+            return self.settings
+        self.client.get_zone_settings.side_effect = settings
+        self.runner.side_effect = AssertionError("No second dialog through firewall-cmd")
+        result = self.status(privileged=True)
+        self.assertTrue(result["needsAuth"])
+        self.assertFalse(result["rulesLoaded"])
+        self.assertEqual(result["messageKey"], "firewall.timeout")
 
     def test_without_the_detail_the_zones_whose_file_cannot_be_checked_have_no_target(self):
         with tempfile.TemporaryDirectory() as config:
@@ -603,7 +630,7 @@ class StatusTests(unittest.TestCase):
         self.assertTrue(all(call.args[0] == PERMANENT_READ for call in self.runner.call_args_list))
         self.assertEqual(result["ruleZones"], ["public", "home"])
         self.assertEqual(result["zones"], ["home", "public", "unused"])
-        self.assertEqual(self.client.get_zone_settings.call_args_list, [(("public",),), (("home",),)])
+        self.assertEqual(self.client.get_zone_settings.call_args_list, [(("public",),), (("home",),), (("unused",),)])
         # An independent CLI sample verifies the full JSON including rule ids and metadata.
         zone_body = '''
   target: default
@@ -624,7 +651,8 @@ class StatusTests(unittest.TestCase):
 '''
         samples = {"--state": "running", "--get-default-zone": "public",
                    "--get-zones": "home public unused",
-                   "--list-all-zones": "public (default)" + zone_body + "home (active)" + zone_body}
+                   "--list-all-zones": "public (default)" + zone_body + "home (active)" + zone_body
+                                      + "unused\n  target: default\n"}
         self.client.get_default_zone.side_effect = dbus.FirewalldDBusError("unavailable")
         self.runner.side_effect = lambda argv, **_: (fw.CommandResult(1) if argv == PERMANENT_READ
                                          else fw.CommandResult(0, samples[argv[-1]]))
@@ -1249,7 +1277,8 @@ class RuntimeActionTests(unittest.TestCase):
                 self.assertEqual(result["messageKey"], "firewall." + key)
                 self.assertEqual(result["rules"], before["rules"])
                 self.client.add_service.assert_called_once_with("public", "ssh")
-                self.client.get_zone_settings.assert_called_once_with("public")
+                # The zone of the rules is read first; the other zone is read only for its target.
+                self.assertEqual(self.client.get_zone_settings.call_args_list, [(("public",),), (("home",),)])
                 self.assertTrue(all(call.args[0] == PERMANENT_READ for call in self.runner.call_args_list))
 
     def test_ambiguous_failure_after_write_returns_changed_state_without_retry(self):

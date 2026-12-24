@@ -1821,6 +1821,7 @@ def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, priv
         payload.update(needsAuth=True, rulesLoaded=False, rules=[], incoming="", outgoing="")
         return payload
     rules = []
+    other_targets = {}
     try:
         for zone in rule_zones:
             settings = read(client.get_zone_settings, zone)
@@ -1828,6 +1829,12 @@ def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, priv
             rules.extend(_firewalld_zone_rules(zone, lines, vendor_dir))
         if time.monotonic() >= deadline:
             raise FirewalldDBusError("timeout")
+        # The authorization is already granted: the zones that carry no rule here (not active, not asked for)
+        # are read only for their target, so a zone that accepts everything is never left as "unknown".
+        for zone in zones:
+            if zone not in rule_zones:
+                lines = _dbus_zone_lines(zone, read(client.get_zone_settings, zone))
+                other_targets.update(_listed_zone_targets({zone: lines}))
     except FirewalldDBusError as error:
         if error.kind != "timeout":
             raise
@@ -1836,7 +1843,8 @@ def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, priv
                        detail=str(error))
         return payload
     payload.update(active=True, zone=default, zones=list(dict.fromkeys([*zones, *rule_zones])),
-                   ruleZones=rule_zones, rules=rules, rulesLoaded=True, zoneTargets=_rule_zone_targets(rules))
+                   ruleZones=rule_zones, rules=rules, rulesLoaded=True,
+                   zoneTargets={**other_targets, **_rule_zone_targets(rules)})
     return payload
 
 
