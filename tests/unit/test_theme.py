@@ -1781,24 +1781,27 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
                  for mode, palette, accents in self.theme_palettes(name)]
         request = [{"base": self.channels(palette["base"]), "text": self.channels(palette["text"]),
                     "inks": {**{key: self.channels(palette[key]) for key in ("muted", "warning", "critical", "text")},
-                             **{f"accent {accent}": self.channels(value) for accent, value in accents.items()}}}
+                             **{f"accent {accent}": self.channels(value) for accent, value in accents.items()},
+                             # Theme.clear: the ink a module gives the glyph it hides. It has no opacity.
+                             "clear": [0.0, 0.0, 0.0]}}
                    for _label, palette, accents in cases]
         result = subprocess.run(  # noqa: S603 - resolved node, fixed local expression evaluator
             [shutil.which("node"), "-e", """
                 const fs = require('fs');
                 const vm = require('vm');
                 const {functions, cases, percents} = JSON.parse(fs.readFileSync(0, 'utf8'));
-                const color = ([r, g, b]) => ({r, g, b, a: 1});
+                const color = ([r, g, b], a = 1) => ({r, g, b, a});
                 console.log(JSON.stringify(cases.map(item => percents.map(percent => {
                     const ctx = vm.createContext({
                         Qt: {rgba: (r, g, b, a) => ({r, g, b, a})}, black: color([0, 0, 0]), white: color([1, 1, 1]),
                         barTint: color(item.base), barForeground: color(item.text), barAlpha: 1 - percent / 100,
                     });
                     vm.runInContext(functions, ctx);
-                    ctx.inks = Object.fromEntries(Object.entries(item.inks).map(([key, value]) => [key, color(value)]));
+                    ctx.inks = Object.fromEntries(Object.entries(item.inks).map(
+                        ([key, value]) => [key, color(value, key === 'clear' ? 0 : 1)]));
                     return vm.runInContext(`Object.fromEntries(Object.entries(inks).map(([key, ink]) => {
                         const kept = barHoverInk(ink);
-                        return [key, [barHoverFits(ink), kept.r, kept.g, kept.b]];
+                        return [key, [barHoverFits(ink), kept.r, kept.g, kept.b, kept.a]];
                     }))`, ctx);
                 }))));
             """],
@@ -1812,6 +1815,14 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
             limit = self.bar_limit_percent(palette, accents)
             for percent, inks in zip(percents, by_percent):
                 for key, (fits, *kept) in inks.items():
+                    alpha = kept.pop()
+                    if key == "clear":
+                        # No opacity, nothing to read: it fits and stays transparent, never the foreground.
+                        with self.subTest(case=label, percent=percent, ink=key):
+                            self.assertTrue(fits)
+                            self.assertEqual(alpha, 0)
+                            self.assertEqual([round(value, 6) for value in kept], [0.0, 0.0, 0.0])
+                        continue
                     ink = (self.channels(palette[key]) if key in palette
                            else self.channels(accents[key.removeprefix("accent ")]))
                     with self.subTest(case=label, percent=percent, ink=key):

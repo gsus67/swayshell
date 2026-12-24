@@ -230,7 +230,11 @@ Singleton {
 
     // Whether this ink keeps 4.5:1 over barHover (the fill of a bar control under the pointer or the focus), on
     // a black and on a white desktop. Only the bar foreground always does (barFits); the others depend on the theme.
+    // An ink with no opacity (Theme.clear, the glyph a module hides) draws nothing, so there is nothing to
+    // read: it fits, and barHoverInk keeps it transparent instead of replacing it with the foreground.
     function barHoverFits(ink: color): bool {
+        if (ink.a === 0)
+            return true;
         for (const desktop of [black, white]) {
             const bar = mixOver(barTint, barAlpha, desktop);
             if (contrast(ink, mixOver(barForeground, 0.15 * barAlpha, bar)) < 4.5)

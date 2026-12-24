@@ -16,8 +16,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   urgente, atenuado, acento) donde esta mantiene 4,5:1 sobre su relleno (`muted` daba 3,55:1
   en Eleven y 3,9:1 en Cielo oscuro incluso con la barra opaca); donde no, escribe con el
   primer plano de la barra y dibuja bajo el texto una marca cuya forma distingue el estado
-  sin depender del color: línea simple (aviso, urgente), doble (crítico) o un punto (acento).
-  El estado atenuado no lleva marca, porque una línea se leería como énfasis. El módulo del
+  sin depender del color: línea simple (aviso, urgente), doble (crítico) o un punto (acento de
+  un estado vivo, como el túnel VPN activo). El estado atenuado y el acento fijo del botón de
+  inicio y del menú del sistema no llevan marca, porque una línea se leería como énfasis; bajo
+  el ratón su texto toma la tinta normal de la barra si la suya no se lee. Una tinta
+  transparente, la del glifo que oculta Ajustes rápidos con sus iconos de estado, sigue
+  transparente. El módulo del
   editor con el foco dibuja además un borde con su tinta, para distinguirlo del ratón. La
   documentación separa las cifras de **Auto** de la barra (40 % y 70 %) y de los paneles
   (20 % y 28 %).

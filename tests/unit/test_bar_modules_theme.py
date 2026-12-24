@@ -159,7 +159,8 @@ class BarModulesThemeTests(unittest.TestCase):
                            "start menu": "", "system menu": "",
                            "module warning on another ink": "single", "tray attention": "single",
                            "network error": "single", "module active": "", "module plain": "",
-                           "module active with state": "single", "module without panel": "single"}
+                           "module active with state": "single", "module without panel": "single",
+                           "hidden glyph": "", "hidden glyph module": ""}
         themes = {"eleven", "cielo", "crystalshell", "retro-terminal"}
         # Every case is sampled once in every theme, mode, look, background and bar height of the probe.
         self.assertEqual(len({(s["name"], s["theme"], s["variant"]) for s in samples}), len(samples))
@@ -201,6 +202,14 @@ class BarModulesThemeTests(unittest.TestCase):
                 self.assertEqual(sample["interactive"], not inert)
                 self.assertEqual(sample["handlers"], {"count": 2, "enabled": 0 if inert else 2})
                 focused = sample["focused"]
+                # A hidden glyph (transparent ink) stays transparent under the focus and the pointer, in every
+                # theme: the foreground must not be painted over what the module draws in its place.
+                if name.startswith("hidden glyph"):
+                    self.assertTrue(sample["fits"])
+                    self.assertEqual(sample["idle"]["glyphAlpha"], 0)
+                    self.assertEqual(focused["glyphAlpha"], 0)
+                    self.assertEqual(focused["captionAlpha"], 0)
+                    self.assertEqual(focused["caption"], sample["ink"])
                 # The probe gives the module without a panel no focus: it is sampled as it stands.
                 self.assertEqual(focused["marked"], sample["shape"] != "" and not sample["fits"]
                                  and not sample["filled"] and not inert)
@@ -339,6 +348,8 @@ ShellRoot {
         {name: "fixed accent", button: fixed},
         {name: "critical kind on the warning ink", button: criticalOnWarning},
         {name: "accent kind on the muted ink", button: accentOnMuted},
+        // The glyph a module hides (quick settings with its status icons) has the transparent ink: it stays so.
+        {name: "hidden glyph", button: hiddenGlyph}, {name: "hidden glyph module", loader: moduleHiddenGlyph},
         {name: "temperature warning", loader: tempWarning}, {name: "temperature critical", loader: tempCritical},
         {name: "battery critical", loader: battery}, {name: "vpn connecting", loader: vpnConnecting},
         {name: "vpn active", loader: vpnActive}, {name: "start menu", loader: startMenu},
@@ -369,6 +380,7 @@ ShellRoot {
                 IconButton { id: fixed; compact: true; label: "G"; contentColor: Theme.accent }
                 IconButton { id: criticalOnWarning; compact: true; label: "H"; contentColor: Theme.warning; stateKind: "critical" }
                 IconButton { id: accentOnMuted; compact: true; label: "I"; contentColor: Theme.muted; stateKind: "accent" }
+                IconButton { id: hiddenGlyph; compact: true; icon: "J"; contentColor: Theme.clear }
             }
             Row {
                 Loader { id: tempWarning; Component.onCompleted: setSource(MODULES_URL + "/temperature/Widget.qml", root.props({temperature: {available: true, severity: "warning"}})) }
@@ -390,6 +402,8 @@ ShellRoot {
                 Loader { id: modulePlain; sourceComponent: BarModule { settings: ({}); screen: null; services: ({}); hasPanel: true; showText: true; text: "X" } }
                 // Active with a state of its own: in catppuccin the accent fill replaces the ink and the mark.
                 Loader { id: moduleActiveState; sourceComponent: BarModule { settings: ({}); screen: null; services: ({}); hasPanel: true; showText: true; text: "X"; visualState: "active"; contentColor: Theme.warning; stateKind: "warning" } }
+                // The quick settings module with its status icons: its generic glyph has the transparent ink.
+                Loader { id: moduleHiddenGlyph; sourceComponent: BarModule { settings: ({}); screen: null; services: ({}); hasPanel: true; icon: "K"; contentColor: Theme.clear } }
                 // No panel: not a control, so no tab stop, no pointer and no mark whatever its state.
                 Loader { id: moduleNoPanel; sourceComponent: BarModule { settings: ({}); screen: null; services: ({}); hasPanel: false; showText: true; text: "X"; visualState: "warning" } }
             }
@@ -418,6 +432,7 @@ ShellRoot {
         const lines = items.filter(it => it.objectName.startsWith("mark") && it.visible);
         return {
             hovered: button.hovered, marked: button.stateMarked, caption: caption.color.toString(),
+            captionAlpha: caption.color.a, glyphAlpha: glyph ? glyph.color.a : -1,
             background: button.color.toString(),
             // The workspace square is the first child of the button, drawn only when showWorkspaceMarker.
             marker: button.children[0].visible,
