@@ -2270,7 +2270,9 @@ ShellRoot {
             // of shell/core/ApplicationService.qml plus up to 5 s of the fake systemd-run of this test); the
             // whole run, counted from the launch of qs (the test passes it in PROBE_LAUNCHED_AT) and not from the
             // first tick, gets less than the 120 s of the outer timeout, so that the failure is this one, with its
-            // state, and not a bare kill.
+            // state, and not a bare kill. clockMissing() ends with a synchronous Qt.exit(1), unlike the error path
+            // below (stop() + Qt.callLater), which has nested QtTest event loops to leave: it fails on the first
+            // tick, before any key event is sent, so there is no nested loop yet.
             if (clockMissing())
                 return;
             const now = Date.now();

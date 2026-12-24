@@ -18,6 +18,7 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import (STOP_SIGNALS, end_group, group_running, lock_within, popen_in_group,
                                       probe_clock, read_line, read_until_closed, reap, run_in_group,
                                       with_probe_clock)
+
 QS = shutil.which("quickshell") or shutil.which("qs")
 
 # Keeps creating files in the given directory, for longer than any leader below stays;
@@ -309,6 +310,15 @@ class ProbeProcessTests(unittest.TestCase):
                 self.assertTrue(result.startswith("Timer {\n    running: true\n"))
                 self.assertTrue(result.endswith(tail))
 
+    def test_the_probe_clock_takes_the_indentation_of_its_mark(self):
+        for indent in ("", "    ", "\t\t", "            "):
+            with self.subTest(indent=indent):
+                result = with_probe_clock(f"{indent}// PROBE_CLOCK\n{indent}if (clockMissing()) return;\n", "DEEP")
+                lines = result.split("\n")[:-2]
+                self.assertTrue(lines and all(line.startswith(indent) for line in lines))
+                self.assertIn(f"\n{indent}function clockMissing() {{\n{indent}    if (isFinite", result)
+                self.assertTrue(result.endswith(f"{indent}}}\n{indent}if (clockMissing()) return;\n"))
+
     def test_the_probe_clock_refuses_a_probe_without_exactly_one_place_for_it(self):
         mark = "// PROBE_CLOCK"
         for source in ("Timer {}\n", f"{mark}\n{mark}\n", f"x {mark}\n", f"{mark} later\n"):
@@ -322,7 +332,10 @@ class ProbeProcessTests(unittest.TestCase):
         # The clock without the call leaves launchedAt NaN: no time is ever past the limit, the probe has none.
         mark = "// PROBE_CLOCK"
         for source in (f"Timer {{\n    {mark}\n    onTriggered: {{ Qt.exit(0); }}\n}}\n",
-                       f"{mark}\nonTriggered: {{ if (clockMissing) return; }}\n"):
+                       f"{mark}\nonTriggered: {{ if (clockMissing) return; }}\n",
+                       # Named only in comments: not a call.
+                       f"{mark}\nonTriggered: {{ // if (clockMissing()) return;\n Qt.exit(0); }}\n",
+                       f"{mark}\nonTriggered: {{ /* if (clockMissing()) return; */ Qt.exit(0); }}\n"):
             with self.subTest(source=source), self.assertRaises(ValueError):
                 with_probe_clock(source, "GUIDE")
         self.assertIn("clockMissing()", with_probe_clock(f"{mark}\nif (clockMissing()) return;\n", "GUIDE"))
@@ -354,7 +367,8 @@ class ProbeProcessTests(unittest.TestCase):
                 (Path(directory) / "shell.qml").write_text(with_probe_clock(shell, name), encoding="utf-8")
                 env = {key: value for key, value in os.environ.items()
                        if key not in ("PROBE_LAUNCHED_AT", "PROBE_LIMIT_MS", "WAYLAND_DISPLAY")}
-                env.update({"QT_QPA_PLATFORM": "offscreen", "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory,
+                env.update({"QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                            "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory,
                             "XDG_STATE_HOME": directory, "XDG_DATA_HOME": directory, **clock})
                 result = run_in_group([QS, "-p", str(Path(directory) / "shell.qml"), "--no-color"], timeout=20, env=env)
                 output = result.stdout + result.stderr
