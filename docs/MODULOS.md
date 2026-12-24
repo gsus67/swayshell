@@ -540,8 +540,8 @@ altura de los controles de la barra) y `externalSurface` (el fondo lo pinta
 quien usa el control y la tinta sigue siendo la normal).
 
 Un control `compact` bajo el puntero o con el foco se pinta sobre el relleno
-`barHover`. Conserva allí la tinta de su estado (aviso, crítico, urgente,
-atenuado o acento) si esta mantiene 4,5:1 sobre ese relleno, sobre un fondo
+`barHover`. Conserva allí su tinta de estado (aviso, crítico, urgente o
+acento) o la atenuada (`muted`, que no es un estado) si esta mantiene 4,5:1 sobre ese relleno, sobre un fondo
 negro y sobre uno blanco (`Theme.barHoverFits`). Si no, usa la tinta normal de
 la barra, que siempre lo cumple, y dibuja bajo el texto una marca cuya forma
 distingue el estado sin depender del color: línea simple para aviso y
