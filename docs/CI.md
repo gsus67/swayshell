@@ -53,15 +53,17 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   workflow, donde las palabras se escriben con corchetes. Los archivos con
   bytes NUL se revisan igual que el resto (cada NUL cuenta como un carácter
   más del token y de la línea exacta, de modo que ni oculta una palabra ni la
-  corta). Del nombre del otro sistema, el registro solo muestra un trozo
-  acotado (40 caracteres a cada lado) con lo no imprimible escapado. La búsqueda
+  corta). Del nombre del otro sistema y de las apariciones no permitidas, el
+  registro solo muestra un trozo acotado (40 caracteres a cada lado) y el
+  nombre del archivo, con lo no imprimible escapado. La búsqueda
   del nombre del otro sistema se aplica a todos los archivos, imágenes
   incluidas. Las imágenes (`png`, `jpg`, `jpeg`, `gif`, `webp`, `ico`) cuyos
   primeros bytes son la firma de su formato (en `webp`, `RIFF` y `WEBP`) solo
   quedan fuera de la lista de excepciones: son binarios opacos y sus metadatos
   pueden nombrar a la herramienta que las generó. Una imagen sin esa firma, o
   un binario de otro tipo, también se revisa contra esa lista como texto. Un
-  archivo que no se puede leer hace fallar el paso. Lo comprueba
+  archivo que no se puede leer, o un fallo de lectura o de grep (todo salvo
+  «sin coincidencias»), hace fallar el paso. Lo comprueba
   `tests/unit/test_forbidden_words_job.py`, que ejecuta el script del
   workflow sobre árboles de prueba y sobre el propio repositorio.
 - `osv.yml`: análisis de vulnerabilidades conocidas en dependencias mediante

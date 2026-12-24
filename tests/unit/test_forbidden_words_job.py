@@ -245,10 +245,46 @@ class ForbiddenWordsJobTest(unittest.TestCase):
         self.assertIn("^[", result.stderr)
         self.assertIn("M-", result.stderr)
 
+    def assert_log_is_clean(self, result, limit):
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertLess(len(result.stderr), limit, len(result.stderr))
+        for char in result.stderr:
+            self.assertTrue(char == "\n" or " " <= char <= "~", repr(char))
+
+    def test_exception_check_log_is_bounded_and_escaped(self):
+        # Segundo control: un binario que no es imagen, con la palabra vigilada dentro de una
+        # secuencia larga sin espacios, bytes de control y NUL, en un archivo de la lista de
+        # excepciones o fuera de ella: solo sale un trozo acotado y escapado.
+        blob = (b"\x1b[31m\x07\x00\xff" * 1000 + WORD_A.encode()
+                + b"\x1b]0;x\x07\x00\xe9" * 1000)
+        for name in ("datos.bin", "i18n/en.json", "shell/icons/licenses/BSD-3-Clause-chromium.txt"):
+            with self.subTest(name=name):
+                result = run_check({name: blob})
+                self.assert_log_is_clean(result, 1000)
+                self.assertIn(f"{name}:1:", result.stderr.replace("./", ""))
+                self.assertIn("<NUL>", result.stderr)
+                self.assertIn("^[", result.stderr)
+
     def test_control_characters_in_a_file_name_are_escaped_in_the_log(self):
         result = run_check({"a\x1b[2Jb.md": f"{OTHER_SYSTEM}\n".encode()})
         self.assertEqual(1, result.returncode, result.stderr)
         self.assertNotIn("\x1b", result.stderr)
+        # Lo mismo en el control de excepciones, con un binario que no es imagen.
+        result = run_check({"a\x1b[2Jb.bin": b"\0" + WORD_A.encode() + b"\0\n"})
+        self.assert_log_is_clean(result, 1000)
+        self.assertIn("apariciones no permitidas", result.stderr)
+
+    def test_read_error_after_the_readable_check_fails_the_step(self):
+        # Un fallo de lectura posterior a la comprobacion -r (aqui, un tr falso que sale con
+        # error) no deja el archivo por limpio: hace fallar el paso.
+        with tempfile.TemporaryDirectory(prefix="sws-forbidden-bin-") as tmp:
+            fake = Path(tmp) / "tr"
+            fake.write_text("#!/usr/bin/bash\nexit 1\n", encoding="utf-8")
+            fake.chmod(0o755)
+            env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"}
+            result = run_check({"docs/NOTAS.md": "limpio\n"}, env=env)
+        self.assertNotEqual(0, result.returncode, result.stderr)
+        self.assertIn("no se pudo leer o revisar", result.stderr)
 
     def test_nul_in_a_file_without_watched_words_passes(self):
         result = run_check({"docs/NOTAS.md": b"uno\0dos\n", "datos.bin": bytes(range(256))})

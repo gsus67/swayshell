@@ -88,6 +88,29 @@ jobs:
             esac
             [[ "$(head -c 12 -- "$1" | od -An -tx1 | tr -d ' \n')" == $magic* ]]
           }
+          # Lectura y busqueda: cada NUL del archivo pasa a \001 y el resultado se filtra con el
+          # comando indicado (grep, sed). Solo se tolera el estado 1 del filtro (grep sin
+          # coincidencias); cualquier otro fallo de tr (lectura) o del filtro (grep devuelve 2)
+          # falla, para no dar por limpio un archivo que no se ha podido revisar.
+          scan_file() {
+            local -a st=(0 0)
+            LC_ALL=C tr '\0' '\001' < "$1" | LC_ALL=C "${@:2}" || st=("${PIPESTATUS[@]}")
+            if (( st[0] != 0 || st[1] > 1 )); then
+              echo "ERROR: no se pudo leer o revisar ${1//[![:print:]]/?}" >&2
+              return 2
+            fi
+          }
+          # Formato de todo lo que se imprime (nombres y tokens): con una expresion como argumento
+          # se queda solo con el primer trozo de 40 caracteres a cada lado de la palabra; sin
+          # ella, acota cada linea a 200 bytes. Los NUL (\001) salen como <NUL> y lo no
+          # imprimible escapado (cat -vT): ni cientos de KB ni bytes de control en el registro.
+          fmt_log() {
+            if (( $# )); then
+              LC_ALL=C grep -aioE ".{0,40}($1).{0,40}" | LC_ALL=C sed -n 1p
+            else
+              LC_ALL=C cut -b1-200
+            fi | LC_ALL=C sed 's/\x01/<NUL>/g' | LC_ALL=C cat -vT
+          }
           # Falla si find no encuentra ningun archivo (un arbol vacio no es un arbol limpio) o si
           # algun archivo no se puede leer (no se da por limpio lo que no se ha podido revisar).
           # Un fallo de find o de sort dentro de la sustitucion de proceso se recoge con wait y
@@ -122,12 +145,11 @@ jobs:
           matches=""
           for file in "${files[@]}"; do
             # Solo un trozo acotado (40 caracteres a cada lado) de cada coincidencia, con el nombre
-            # del archivo y todo lo no imprimible escapado (cat -v): un binario sin saltos de
+            # del archivo y todo lo no imprimible escapado (fmt_log): un binario sin saltos de
             # linea no vuelca cientos de KB ni bytes de control en el registro del CI.
             label="${file//[![:print:]]/?}"
-            hits=$(LC_ALL=C tr '\0' '\001' < "$file" \
-              | LC_ALL=C grep -naioE -H --label="$label" '.{0,40}o[m]archy.{0,40}' \
-              | LC_ALL=C sed 's/\x01/<NUL>/g' | LC_ALL=C cat -vT || true)
+            hits=$(scan_file "$file" grep -naioE -H --label="$label" '.{0,40}o[m]archy.{0,40}' \
+              | fmt_log)
             matches+="${hits:+$hits$'\n'}"
           done
           if [[ -n "$matches" ]]; then
@@ -217,20 +239,25 @@ jobs:
           # linea se separa en el primer ':' sin perder los ':' del token. Los NUL ya son \001.
           unexpected=()
           for file in "${scan[@]}"; do
+            label="${file//[![:print:]]/?}"
+            found=$(scan_file "$file" grep -naioE "$pat")
+            if [[ -z "$found" ]]; then
+              continue
+            fi
             while IFS= read -r hit; do
               line="${hit%%:*}"
               token="${hit#*:}"
               if [[ -z "${allowed[$file]:-}" || ! "$token" =~ ^(${allowed[$file]})$ ]]; then
-                unexpected+=("$file:$line: ${token//$'\001'/<NUL>}")
+                unexpected+=("$label:$line: $(printf '%s' "$token" | fmt_log "${cf}|${g}")")
               elif [[ -n "${allowed_line[$file]:-}" ]]; then
                 # Con los NUL ya cambiados por \001: bash descarta los NUL de $(...) y la linea
                 # dejaria de ser la original.
-                text=$(LC_ALL=C tr '\0' '\001' < "$file" | LC_ALL=C sed -n "${line}p")
+                text=$(scan_file "$file" sed -n "${line}p")
                 if [[ ! "$text" =~ ${allowed_line[$file]} ]]; then
-                  unexpected+=("$file:$line: $token")
+                  unexpected+=("$label:$line: $(printf '%s' "$token" | fmt_log "${cf}|${g}")")
                 fi
               fi
-            done < <(LC_ALL=C tr '\0' '\001' < "$file" | LC_ALL=C grep -naioE "$pat" || true)
+            done <<< "$found"
           done
 
           if (( ${#unexpected[@]} > 0 )); then
