@@ -1,0 +1,208 @@
+"""The permissive domains of SELinux (`semanage permissive -l`): one explicit privileged read.
+
+Nothing here runs a real program: every run() is scripted and the real semanage is never started.
+"""
+import importlib.util
+import json
+import re
+import shlex
+import sys
+import unittest
+from pathlib import Path
+
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "lib"))
+
+from swayshell import selinux as se
+
+PKEXEC = "/usr/bin/pkexec"
+SEMANAGE = "/usr/sbin/semanage"
+BINARIES = {"sestatus": "/usr/sbin/sestatus", "getenforce": "/usr/sbin/getenforce",
+            "getsebool": "/usr/sbin/getsebool", "pkexec": PKEXEC, "semanage": SEMANAGE}
+USER = {"euid": lambda: 1000}
+COMMAND = [PKEXEC, SEMANAGE, "permissive", "-l"]
+OUTPUT = ("Builtin Permissive Types \n\nsmokeping_t\nsvirt_t\n\n"
+          "Customized Permissive Types\n\nmy_app_t\n")
+DOMAINS = [{"name": "smokeping_t", "kind": "builtin"}, {"name": "svirt_t", "kind": "builtin"},
+           {"name": "my_app_t", "kind": "custom"}]
+
+
+def done(stdout="", returncode=0, **flags):
+    return se.CommandResult(returncode, stdout, **flags)
+
+
+class Scripted:
+    """A run() that records every call and answers with one scripted result."""
+
+    def __init__(self, result):
+        self.result, self.calls, self.options = result, [], []
+
+    def __call__(self, argv, **options):
+        self.calls.append(list(argv))
+        self.options.append(options)
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+def no_run(argv, **options):
+    raise AssertionError(f"nothing may run: {argv}")
+
+
+class ParsePermissiveTests(unittest.TestCase):
+    def test_reads_both_headings_in_any_order_and_the_empty_output(self):
+        self.assertEqual(se.parse_permissive_domains(OUTPUT), DOMAINS)
+        self.assertEqual(se.parse_permissive_domains(""), [])
+        self.assertEqual(se.parse_permissive_domains("\n  \n"), [])
+        self.assertEqual(se.parse_permissive_domains("Customized Permissive Types\nx_t\n"),
+                         [{"name": "x_t", "kind": "custom"}])
+        self.assertEqual(se.parse_permissive_domains("Builtin Permissive Types\n"), [])
+
+    def test_an_output_that_cannot_be_understood_is_never_none(self):
+        for text in ("smokeping_t\n",  # a name before any heading
+                     "Builtin Permissive Types\nnot a name!\n",
+                     "Builtin Permissive Types\nsmokeping_t extra\n",
+                     "Builtin Permissive Types\n9starts_with_digit\n",
+                     "Builtin Permissive Types\n" + "a" * 129 + "\n",
+                     "ValueError: no policy\n",
+                     "Builtin Permissive Types\n/etc/passwd\n"):
+            with self.subTest(text=text), self.assertRaises(se.SelinuxError) as raised:
+                se.parse_permissive_domains(text)
+            self.assertEqual(str(raised.exception), "selinux.permissive_read_failed")
+
+    def test_has_a_limit(self):
+        lines = "".join(f"d{number}_t\n" for number in range(se.MAX_PERMISSIVE_DOMAINS))
+        self.assertEqual(len(se.parse_permissive_domains("Builtin Permissive Types\n" + lines)),
+                         se.MAX_PERMISSIVE_DOMAINS)
+        with self.assertRaises(se.SelinuxError) as raised:
+            se.parse_permissive_domains("Builtin Permissive Types\n" + lines + "extra_t\n")
+        self.assertEqual(str(raised.exception), "selinux.output_too_large")
+
+    def test_the_key_of_the_failure_is_a_listed_error_key(self):
+        self.assertIn("selinux.permissive_read_failed", se.ERROR_KEYS)
+        self.assertEqual(se.error_key("selinux.permissive_read_failed"), "selinux.permissive_read_failed")
+
+
+class ListPermissiveTests(unittest.TestCase):
+    def test_the_command_only_lists(self):
+        self.assertEqual(se.build_list_permissive(BINARIES), COMMAND)
+        self.assertNotIn("-a", COMMAND)
+        self.assertNotIn("-d", COMMAND)
+
+    def test_the_preview_runs_nothing(self):
+        self.assertEqual(se.preview_list_permissive(binaries=BINARIES, run=no_run, **USER),
+                         {"ok": True, "messageKey": "", "command": shlex.join(COMMAND)})
+
+    def test_one_privileged_read_with_the_command_and_its_domains(self):
+        run = Scripted(done(OUTPUT))
+        result = se.list_permissive(binaries=BINARIES, run=run, **USER)
+        self.assertEqual(run.calls, [COMMAND])
+        self.assertEqual(run.options, [{"timeout": 75}])
+        self.assertEqual(result, {"ok": True, "messageKey": "", "command": shlex.join(COMMAND),
+                                  "domains": DOMAINS})
+        self.assertEqual(json.loads(json.dumps(result)), result)
+
+    def test_a_read_that_found_none_is_ok_with_an_empty_list(self):
+        result = se.list_permissive(binaries=BINARIES, run=Scripted(done("")), **USER)
+        self.assertEqual(result, {"ok": True, "messageKey": "", "command": shlex.join(COMMAND), "domains": []})
+
+    def test_every_failure_is_an_error_with_a_listed_key_and_no_domains(self):
+        for outcome, key in ((done("", returncode=-1, timed_out=True), "selinux.timeout"),
+                             (done("", returncode=-1, truncated=True), "selinux.output_too_large"),
+                             (done("", returncode=1), "selinux.permissive_read_failed"),
+                             (done("", returncode=126), "selinux.permissive_read_failed"),
+                             (done(OUTPUT, returncode=1), "selinux.permissive_read_failed"),
+                             (done("", returncode=-1, os_error=True), "selinux.permissive_read_failed"),
+                             (done("garbage\n"), "selinux.permissive_read_failed")):
+            with self.subTest(key=key, outcome=outcome):
+                result = se.list_permissive(binaries=BINARIES, run=Scripted(outcome), **USER)
+                self.assertEqual(result, {"ok": False, "messageKey": key, "command": shlex.join(COMMAND)})
+                self.assertIn(key, se.ERROR_KEYS)
+
+    def test_refused_for_root_and_without_the_programs(self):
+        with self.assertRaises(se.SelinuxError) as raised:
+            se.list_permissive(binaries=BINARIES, run=no_run, euid=lambda: 0)
+        self.assertEqual(str(raised.exception), "selinux.root_unsupported")
+        for binaries in ({**BINARIES, "pkexec": ""}, {**BINARIES, "semanage": ""}):
+            run = Scripted(done(""))
+            with self.assertRaises(se.SelinuxError) as raised:
+                se.list_permissive(binaries=binaries, run=run, **USER)
+            self.assertEqual(str(raised.exception), "selinux.privilege_unavailable")
+            self.assertEqual(run.calls, [])
+
+
+class PermissiveBridgeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("swayshell_selinux_cli_permissive",
+                                                      ROOT / "shell/core/selinux_cli.py")
+        cls.cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.cli)
+
+    def test_the_actions_take_no_argument_and_are_never_run_by_the_terminal(self):
+        for name, function in (("preview-list-permissive", se.preview_list_permissive),
+                               ("list-permissive", se.list_permissive)):
+            self.assertEqual(self.cli.CONTEXT_ACTIONS[name], (function, 0, 0))
+            self.assertNotIn(name, self.cli.TERMINAL_ACTIONS)
+
+    def test_the_cli_answers_with_the_domains_and_refuses_arguments(self):
+        run = Scripted(done(OUTPUT))
+        result = self.cli.main(["list-permissive"], binaries=BINARIES, run=run, **USER)
+        self.assertEqual((result["ok"], result["domains"]), (True, DOMAINS))
+        self.assertEqual(run.calls, [COMMAND])
+        result = self.cli.main(["preview-list-permissive"], binaries=BINARIES, run=no_run, **USER)
+        self.assertEqual(result["command"], shlex.join(COMMAND))
+        result = self.cli.main(["list-permissive", "x"], binaries=BINARIES, run=no_run, **USER)
+        self.assertEqual(result, {"ok": False, "messageKey": "selinux.action_invalid"})
+
+
+class PermissiveInterfaceTests(unittest.TestCase):
+    """What the interface promises, read from the sources (the harness of the window needs Qt)."""
+
+    def read(self, relative):
+        return (ROOT / relative).read_text(encoding="utf-8")
+
+    def test_the_texts_exist_in_both_languages_with_the_same_placeholders(self):
+        english = json.loads(self.read("i18n/en.json"))
+        spanish = json.loads(self.read("i18n/es.json"))
+        keys = [key for key in english if key.startswith("selinux.permissive_")]
+        self.assertGreaterEqual(len(keys), 12)
+        for key in keys:
+            with self.subTest(key=key):
+                self.assertIn(key, spanish)
+                self.assertTrue(english[key] and spanish[key])
+                self.assertEqual(sorted(re.findall(r"\{(\w+)\}", english[key])),
+                                 sorted(re.findall(r"\{(\w+)\}", spanish[key])))
+        self.assertEqual(set(keys), {key for key in spanish if key.startswith("selinux.permissive_")})
+
+    def test_the_services_know_the_new_error_key(self):
+        for relative in ("shell/core/SelinuxService.qml", "shell/core/SelinuxContextsService.qml"):
+            source = self.read(relative)
+            start = source.index("readonly property var errorKeys")
+            self.assertIn('"selinux.permissive_read_failed"', source[start:source.index("]", start)])
+
+    def test_the_read_is_explicit_previewed_and_never_started_by_itself(self):
+        service = self.read("shell/core/SelinuxService.qml")
+        view = self.read("shell/core/SelinuxSummaryView.qml")
+        self.assertIn('"preview-list-permissive"', service)
+        self.assertIn('"list-permissive"', service)
+        # Only the confirmation of the exact command loads it: no timer or completion starts it.
+        self.assertEqual(view.count("selinux.loadPermissive()"), 1)
+        self.assertEqual(view.count("selinux.requestPermissivePreview()"), 1)
+        self.assertIn("function confirmRead()", view)
+        self.assertNotIn("Component.onCompleted", view)
+        self.assertNotIn("loadPermissive()", service.replace("function loadPermissive()", ""))
+
+    def test_a_failed_read_is_never_shown_as_none(self):
+        view = self.read("shell/core/SelinuxSummaryView.qml")
+        start = view.index("readonly property string permissiveText")
+        block = view[start:view.index("implicitHeight", start)]
+        self.assertLess(block.index('permissiveStatus === "error"'), block.index("selinux.permissive_none"))
+        self.assertIn('permissiveStatus === "ok" ? selinux.permissiveDomains', view)
+        self.assertIn("selinux.permissive_warning", view)
+
+
+if __name__ == "__main__":
+    unittest.main()

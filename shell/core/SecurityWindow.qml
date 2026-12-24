@@ -124,6 +124,10 @@ Scope {
                 selinux.clearPreview();
             if (selinux.actionPreviewLoading)
                 selinux.clearActionPreview();
+            if (selinux.permissiveLoading)
+                selinux.stopPermissive();
+            if (selinux.permissivePreviewLoading)
+                selinux.clearPermissivePreview();
         }
         if (contexts) {
             if (contexts.reading)

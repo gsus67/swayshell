@@ -116,7 +116,9 @@ FocusScope {
 
     // Esc cancels the confirmation open on the page; otherwise it closes the window.
     function handleEscape(): void {
-        if (controller.page === "selinux" && selinuxView.confirming)
+        if (controller.page === "selinux" && selinuxView.readConfirming)
+            selinuxView.cancelRead();
+        else if (controller.page === "selinux" && selinuxView.confirming)
             selinuxView.cancelConfirmation();
         else if (controller.page === "alerts" && alertsView.confirming)
             alertsView.cancelConfirmation();
@@ -153,8 +155,10 @@ FocusScope {
         // A confirmation of any page must not survive out of sight: it could run a command on a
         // state that has changed since it was armed.
         function onPageChanged(): void {
-            if (rootItem.controller.page !== "selinux")
+            if (rootItem.controller.page !== "selinux") {
                 selinuxView.cancelConfirmation();
+                selinuxView.cancelRead();
+            }
             if (rootItem.controller.page !== "alerts")
                 alertsView.cancelConfirmation();
             if (rootItem.controller.page !== "firewall")
@@ -440,7 +444,7 @@ FocusScope {
 
                 // The card grows when its preview arrives: its buttons must stay in view.
                 onHeightChanged: if (booleansView.confirming || contextsView.confirming || alertsView.confirming
-                        || selinuxView.confirming) rootItem.revealFocused()
+                        || selinuxView.confirming || selinuxView.readConfirming) rootItem.revealFocused()
 
                 SelinuxSummaryView {
                     id: selinuxView
@@ -453,6 +457,13 @@ FocusScope {
                     // at the top.
                     onConfirmingChanged: {
                         if (confirming) {
+                            rootItem.scrollBeforeConfirmation = scroller.contentY;
+                            scroller.contentY = 0;
+                        }
+                    }
+                    // The confirmation of the read of the permissive domains follows the same contract.
+                    onReadConfirmingChanged: {
+                        if (readConfirming) {
                             rootItem.scrollBeforeConfirmation = scroller.contentY;
                             scroller.contentY = 0;
                         }

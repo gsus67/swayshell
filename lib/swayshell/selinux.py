@@ -160,6 +160,11 @@ MAX_FILE_RULES = 512
 FILE_RULE_PATTERN_MAX = 512
 CONTEXT_MAX_LENGTH = 256
 MAX_POLICY_PORTS = 4096
+# The permissive domains (`semanage permissive -l`): the two sections it prints and the grammar of a
+# type name. A line of any other shape makes the whole list unreadable, never a shorter list.
+MAX_PERMISSIVE_DOMAINS = 1024
+PERMISSIVE_HEADINGS = {"Builtin Permissive Types": "builtin", "Customized Permissive Types": "custom"}
+PERMISSIVE_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,127}", re.ASCII)
 LABEL_OUTPUT_LIMIT = 4096
 LABEL_REASON_MAX = 128  # the longest reason (a system error) of `matchpathcon -V` that is accepted
 CONTEXT_RE = re.compile(r"[A-Za-z0-9_:.,-]{1,256}", re.ASCII)
@@ -189,6 +194,8 @@ ERROR_KEYS = frozenset({
     "selinux.enforcing_unchanged", "selinux.mode_failed",
     # A command cut off before it finished: like a time-out, what it did is unknown.
     "selinux.interrupted",
+    # The list of permissive domains: a read that could not be made or understood is never "none".
+    "selinux.permissive_read_failed",
 })
 # A change that ends with one of these may have been made, or still be made.
 UNCERTAIN_KEYS = ("selinux.timeout", "selinux.interrupted")
@@ -1043,6 +1050,41 @@ def build_list_policy_ports(binaries):
     return [pkexec, semanage, "port", "-l"]
 
 
+def build_list_permissive(binaries):
+    """`[pkexec, semanage, "permissive", "-l"]`: the domains that are permissive, read-only. Pure.
+
+    It reads the same root-only policy store as the port lists, so it is an explicit action with its
+    own Polkit confirmation too; no flag that adds or removes a permissive domain is ever built.
+    """
+    pkexec, semanage = _privileged_tools(binaries, "semanage", SEMANAGE_PATHS)
+    return [pkexec, semanage, "permissive", "-l"]
+
+
+def parse_permissive_domains(text):
+    """The `{name, kind}` list of the output of `semanage permissive -l` (`kind`: builtin or custom). Pure.
+
+    The output has the headings `Builtin Permissive Types` and `Customized Permissive Types`, each
+    followed by type names, and it is empty when no domain is permissive. A name before the first
+    heading, a line that is not a type name or more domains than `MAX_PERMISSIVE_DOMAINS` is never
+    guessed at: it is `selinux.permissive_read_failed` (or `selinux.output_too_large`), because an
+    unreadable list must never be shown as "none".
+    """
+    kind, domains = "", []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line in PERMISSIVE_HEADINGS:
+            kind = PERMISSIVE_HEADINGS[line]
+        elif kind and PERMISSIVE_NAME_RE.fullmatch(line):
+            domains.append({"name": line, "kind": kind})
+        else:
+            raise SelinuxError("selinux.permissive_read_failed")
+    if len(domains) > MAX_PERMISSIVE_DOMAINS:
+        raise SelinuxError("selinux.output_too_large")
+    return domains
+
+
 def port_rule(selinux_type, protocol, port):
     """(type, protocol, port) of a local port rule, or `selinux.read_failed` if it has another shape."""
     if not _text(selinux_type) or LOCAL_TYPE_RE.fullmatch(selinux_type) is None:
@@ -1461,6 +1503,37 @@ def preview_list_policy_ports(*, binaries=None, run=None, euid=None):
     """The command `list_policy_ports` would run, without running it."""
     binaries, _ = _start(binaries, euid, run)
     return {"ok": True, "messageKey": "", "command": preview_command(build_list_policy_ports(binaries))}
+
+
+def list_permissive(*, binaries=None, run=None, euid=None, env=None):
+    """The permissive domains (`semanage permissive -l`): a read, through one explicit Polkit read.
+
+    Same kind of action as `list_policy_ports`: the policy store is root-only, so the interface asks
+    for it with the exact command shown, never at start-up and never as a poll. `domains` is a list
+    of `{name, kind}` (an empty list is a read that found none). A command that failed, timed out or
+    was cut, or an output that does not parse, is an error with its command and no `domains`.
+    """
+    binaries, run = _start(binaries, euid, run)
+    argv = build_list_permissive(binaries)
+    outcome = {"command": preview_command(argv)}
+    result = _launch(argv, SESSION_TIMEOUT_SECONDS, binaries, env, run)
+    if result.timed_out:
+        return {"ok": False, "messageKey": "selinux.timeout", **outcome}
+    if result.truncated:
+        return {"ok": False, "messageKey": "selinux.output_too_large", **outcome}
+    if result.os_error or result.interrupted or result.returncode != 0:
+        return {"ok": False, "messageKey": "selinux.permissive_read_failed", **outcome}
+    try:
+        domains = parse_permissive_domains(result.stdout)
+    except SelinuxError as error:
+        return {"ok": False, "messageKey": error_key(str(error)), **outcome}
+    return {"ok": True, "messageKey": "", **outcome, "domains": domains}
+
+
+def preview_list_permissive(*, binaries=None, run=None, euid=None):
+    """The command `list_permissive` would run, without running it."""
+    binaries, _ = _start(binaries, euid, run)
+    return {"ok": True, "messageKey": "", "command": preview_command(build_list_permissive(binaries))}
 
 
 def list_file_rules(*, binaries=None, run=None, euid=None, readers=None):

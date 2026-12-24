@@ -51,7 +51,7 @@ ERROR_KEYS = ("selinux.read_failed", "selinux.timeout", "selinux.output_too_larg
               "selinux.preflight.disabled", "selinux.preflight.read_failed",
               "selinux.preflight.ports_not_loaded", "selinux.alerts_missing",
               "selinux.alerts_unreadable", "selinux.alert_not_applicable", "selinux.enforcing_unchanged",
-              "selinux.mode_failed", "selinux.interrupted")
+              "selinux.mode_failed", "selinux.interrupted", "selinux.permissive_read_failed")
 # What a finished change answers with (APPLIED_KEYS of the backend).
 APPLIED_KEYS = ("selinux.boolean_applied", "selinux.context_applied", "selinux.context_relabeled",
                 "selinux.context_removed", "selinux.context_removed_relabeled", "selinux.relabel_applied",
@@ -223,7 +223,7 @@ ShellRoot {
 
         // 10. The 35 keys of the white list are the only ones shown, each with its own text.
         const keys = failed.errorKeys;
-        let keysOk = keys.length === 35;
+        let keysOk = keys.length === 36;
         for (const key of keys) {
             failed.applyOutput(0, 0, JSON.stringify({ok: false, messageKey: key}));
             keysOk = keysOk && failed.status === "error" && failed.messageKey === key
@@ -274,12 +274,16 @@ ShellRoot {
         property bool alertsLoading: false
         property bool previewLoading: false
         property bool actionPreviewLoading: false
+        property bool permissiveLoading: false
+        property bool permissivePreviewLoading: false
         property var stopped: []
         function stopProcess() { stopped = stopped.concat(["stopProcess"]); }
         function stopBooleans() { stopped = stopped.concat(["stopBooleans"]); }
         function stopAlerts() { stopped = stopped.concat(["stopAlerts"]); }
         function clearPreview() { stopped = stopped.concat(["clearPreview"]); }
         function clearActionPreview() { stopped = stopped.concat(["clearActionPreview"]); }
+        function stopPermissive() { stopped = stopped.concat(["stopPermissive"]); }
+        function clearPermissivePreview() { stopped = stopped.concat(["clearPermissivePreview"]); }
     }
     QtObject {
         id: fakeFirewall
@@ -528,17 +532,22 @@ ShellRoot {
         fakeSelinux.alertsLoading = true;
         fakeSelinux.previewLoading = true;
         fakeSelinux.actionPreviewLoading = true;
+        fakeSelinux.permissiveLoading = true;
+        fakeSelinux.permissivePreviewLoading = true;
         fakeContexts.reading = true;
         fakeContexts.previewLoading = true;
         win.close();
         results.closeStopsReads = is(fakeSelinux.stopped,
-            ["stopProcess", "stopBooleans", "stopAlerts", "clearPreview", "clearActionPreview"])
+            ["stopProcess", "stopBooleans", "stopAlerts", "clearPreview", "clearActionPreview",
+             "stopPermissive", "clearPermissivePreview"])
             && is(fakeContexts.stopped, ["stopRead", "clearPreview"]);
         fakeSelinux.loading = false;
         fakeSelinux.booleansLoading = false;
         fakeSelinux.alertsLoading = false;
         fakeSelinux.previewLoading = false;
         fakeSelinux.actionPreviewLoading = false;
+        fakeSelinux.permissiveLoading = false;
+        fakeSelinux.permissivePreviewLoading = false;
         fakeContexts.reading = false;
         fakeContexts.previewLoading = false;
 
@@ -7475,13 +7484,21 @@ class SecurityWindowSourceTests(unittest.TestCase):
             ("alertsProcess.running = true", "function loadAlerts()", '[interpreter, "-B", helper, "alerts"]'),
             ("actionPreviewProcess.running = true", "function actionPreviewStart()", '"preview-apply-alert-fix"'),
             ("actionProcess.running = true", "function applyActionRequest(", "request.action, ...request.arguments,"),
+            ("permissivePreviewProcess.running = true", "function permissivePreviewStart()",
+             '[interpreter, "-B", helper, "preview-list-permissive"]'),
+            ("permissiveProcess.running = true", "function loadPermissive()",
+             '[interpreter, "-B", helper, "list-permissive"]'),
         ):
             self.assertEqual(source.count(needle), 1, needle)
             start = source.index(function)
             body = source[start:source.index("\n    }\n", start)]
             self.assertIn(needle, body, function)
             self.assertIn(argv, body, function)
-        self.assertEqual(source.count(".running = true"), 8)
+        self.assertEqual(source.count(".running = true"), 10)
+        # The permissive domains are read only after the previewed command was confirmed.
+        permissive_function = source[source.index("function loadPermissive()"):]
+        self.assertLess(permissive_function.index("permissivePreviewReady"),
+                        permissive_function.index("permissiveProcess.running = true"))
         # The alerts are read only when asked: no function of the service asks by itself.
         self.assertEqual(source.count("loadAlerts("), 1)
         action_function = source[source.index("function applyActionRequest("):]
@@ -7633,12 +7650,15 @@ class SecurityWindowSourceTests(unittest.TestCase):
         service = self.read("shell/core/SelinuxService.qml")
         self.assertNotRegex(service, r"\b(setenforce|sudo|execDetached|selinux/config|semanage)\b")
         view = self.read("shell/core/SelinuxSummaryView.qml")
-        # The reload button reads, one button only asks the window to show the booleans page and the
-        # last one arms the return to Enforcing, which the confirmation card starts.
-        self.assertEqual(view.count("IconButton {"), 3)
+        # The reload button reads, one button only asks the window to show the booleans page, one arms the
+        # return to Enforcing, which the confirmation card starts, and the last one only arms the read of
+        # the permissive domains, which its own confirmation card starts.
+        self.assertEqual(view.count("IconButton {"), 4)
         self.assertIn("onClicked: view.selinux.refresh()", view)
         self.assertIn("onClicked: view.booleansRequested()", view)
+        self.assertIn("onClicked: if (interactive) view.armPermissive()", view)
         self.assertIn("onConfirmed: view.confirmEnforcing()", view)
+        self.assertIn("onConfirmed: view.confirmRead()", view)
         self.assertEqual(view.count("applyEnforcing("), 1)
         self.assertNotRegex(view, r"selinux\.(applyBoolean|requestPreview|loadBooleans|retryInTerminal|applyFix)")
 

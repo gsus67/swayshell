@@ -47,20 +47,80 @@ Item {
     readonly property bool changedMode: Boolean(selinux && selinux.lastAction
         && selinux.lastAction.fields.operation === "enforcing")
 
+    // The permissive domains of the policy. The read needs authorization, so it only
+    // happens when the user asks for it and after the exact command was shown and confirmed; until
+    // then (and after a failure) the page never says that there are none.
+    property bool readConfirming: false
+    readonly property bool canRead: status === "ok" && mode !== "disabled"
+    readonly property string permissiveStatus: selinux ? selinux.permissiveStatus : ""
+    readonly property bool permissiveReading: Boolean(selinux && selinux.permissiveLoading)
+    readonly property var permissiveDomains: permissiveStatus === "ok" ? selinux.permissiveDomains : []
+    readonly property bool hasPermissive: permissiveDomains.length > 0
+    readonly property string permissiveText: {
+        if (permissiveReading)
+            return I18n.t("selinux.permissive_loading");
+        if (permissiveStatus === "error")
+            return I18n.t(selinux.permissiveMessageKey || "selinux.permissive_read_failed");
+        if (permissiveStatus === "ok")
+            return hasPermissive ? I18n.t("selinux.permissive_warning", {count: permissiveDomains.length})
+                : I18n.t("selinux.permissive_none");
+        return I18n.t("selinux.permissive_not_read");
+    }
+
     implicitHeight: content.implicitHeight + 2 * Theme.spacing
 
-    onVisibleChanged: if (!visible) cancelConfirmation()
-    onModeChanged: if (mode !== "permissive") cancelConfirmation()
-
-    Keys.forwardTo: confirming ? [confirmationCard.focusedButton] : []
-    Keys.onEscapePressed: event => {
-        event.accepted = confirming;
-        if (event.accepted && !event.isAutoRepeat)
+    onVisibleChanged: if (!visible) {
+        cancelConfirmation();
+        cancelRead();
+    }
+    onModeChanged: {
+        if (mode !== "permissive")
             cancelConfirmation();
+        if (!canRead)
+            cancelRead();
+    }
+
+    Keys.forwardTo: confirming ? [confirmationCard.focusedButton]
+        : readConfirming ? [readCard.focusedButton] : []
+    Keys.onEscapePressed: event => {
+        event.accepted = confirming || readConfirming;
+        if (event.accepted && !event.isAutoRepeat) {
+            cancelConfirmation();
+            cancelRead();
+        }
+    }
+
+    // Only asks: the command is previewed first and nothing is read until it is confirmed.
+    function armPermissive(): void {
+        if (readConfirming || confirming || busy || permissiveReading || !canRead)
+            return;
+        readConfirming = true;
+        selinux.requestPermissivePreview();
+    }
+
+    function cancelRead(): void {
+        if (readConfirming)
+            closeRead();
+    }
+
+    // The read, started or not, shows its result in the card where its button is: the scroll goes back.
+    function closeRead(): void {
+        readConfirming = false;
+        selinux.clearPermissivePreview();
+        content.forceLayout();
+        confirmationClosed(false);
+        const active = view.Window.activeFocusItem;
+        if (visible && readButton.visible && (!active || isInside(active)))
+            readButton.forceActiveFocus(Qt.TabFocusReason);
+    }
+
+    function confirmRead(): void {
+        if (readConfirming && !busy && selinux.loadPermissive())
+            closeRead();
     }
 
     function armEnforcing(): void {
-        if (confirming || busy || mode !== "permissive")
+        if (confirming || readConfirming || busy || mode !== "permissive")
             return;
         confirming = true;
         selinux.requestEnforcingPreview();
@@ -362,7 +422,7 @@ Item {
             objectName: "selinuxReturnEnforcing"
             visible: view.status === "ok" && view.mode === "permissive"
             label: I18n.t("selinux.return_enforcing")
-            interactive: !view.busy && !view.confirming
+            interactive: !view.busy && !view.confirming && !view.readConfirming
             color: Theme.surfaceGlass
             onClicked: if (interactive) view.armEnforcing()
             // Owned by the button, so the call is dropped with it.
@@ -371,6 +431,143 @@ Item {
                 onTriggered: view.keepFocus()
             }
             onVisibleChanged: if (!visible) keepFocusLater.start()
+        }
+
+        CommandConfirmationCard {
+            id: readCard
+            objectName: "selinuxPermissiveConfirmation"
+            width: parent.width
+            visible: view.readConfirming
+            active: view.readConfirming
+            summaryObjectName: "selinuxPermissiveConfirmationText"
+            buttonsObjectName: "selinuxPermissiveConfirmationButtons"
+            summary: I18n.t("selinux.permissive_confirm")
+            steps: view.readConfirming ? view.selinux.permissivePreviewSteps : []
+            loading: view.readConfirming && view.selinux.permissivePreviewLoading
+            unavailable: view.readConfirming && view.selinux.permissivePreviewFailed
+            canConfirm: view.readConfirming && view.selinux.permissivePreviewReady && !view.busy
+            onCanceled: view.cancelRead()
+            onConfirmed: view.confirmRead()
+
+            Text {
+                width: parent ? parent.width : 0
+                visible: text !== ""
+                text: view.readConfirming && view.selinux.permissivePreviewFailed
+                    ? I18n.t(view.selinux.permissivePreviewMessageKey) : ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Theme.statusWarn
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.labelFontSize
+            }
+        }
+
+        // Domains that run without SELinux enforcing them: read only on request, never changed here.
+        SecurityCard {
+            id: permissiveCard
+            objectName: "selinuxPermissiveCard"
+            width: parent.width
+            visible: view.canRead
+            implicitHeight: permissiveColumn.implicitHeight + 2 * Theme.spacing
+            border.color: view.permissiveStatus === "error" ? Theme.statusBad
+                : view.hasPermissive ? Theme.statusWarn : Theme.muted
+
+            Column {
+                id: permissiveColumn
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Theme.spacing
+                spacing: Theme.spacing
+
+                Text {
+                    width: parent.width
+                    text: I18n.t("selinux.permissive_title")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Theme.text
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize + 2
+                    font.bold: true
+                    Accessible.role: Accessible.Heading
+                    Accessible.name: text
+                }
+
+                Text {
+                    width: parent.width
+                    text: I18n.t("selinux.permissive_note")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                // Says what was read; a read that failed is never shown as "none".
+                Text {
+                    objectName: "selinuxPermissiveStatus"
+                    width: parent.width
+                    text: view.permissiveText
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: view.permissiveStatus === "error" ? Theme.statusBad
+                        : view.hasPermissive ? Theme.statusWarn : Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    font.bold: view.hasPermissive
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                Repeater {
+                    model: view.hasPermissive ? view.permissiveDomains : []
+
+                    Text {
+                        id: domainText
+                        required property var modelData
+                        objectName: "selinuxPermissiveDomain"
+                        width: permissiveColumn.width
+                        text: I18n.t("selinux.permissive_domain", {
+                            name: domainText.modelData.name,
+                            kind: I18n.t("selinux.permissive_kind_" + domainText.modelData.kind)
+                        })
+                        textFormat: Text.PlainText
+                        wrapMode: Text.WrapAnywhere
+                        color: Theme.text
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.bodyFontSize
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: text
+                    }
+                }
+
+                Text {
+                    objectName: "selinuxPermissiveCommand"
+                    width: parent.width
+                    visible: view.permissiveStatus !== "" && view.selinux.permissiveCommand !== ""
+                    text: view.permissiveStatus !== "" ? view.selinux.permissiveCommand : ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WrapAnywhere
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                // Only asks: the command is previewed first and nothing is read until it is confirmed.
+                IconButton {
+                    id: readButton
+                    objectName: "selinuxPermissiveLoad"
+                    label: I18n.t("selinux.permissive_load")
+                    interactive: !view.busy && !view.confirming && !view.readConfirming
+                        && !view.permissiveReading
+                    color: Theme.surfaceGlass
+                    onClicked: if (interactive) view.armPermissive()
+                }
+            }
         }
 
         // Only moves to the booleans page; it changes nothing by itself.

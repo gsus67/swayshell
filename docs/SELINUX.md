@@ -300,10 +300,11 @@ prueba por separado.
   de contextos y puertos (`selinux.path_invalid`, `selinux.type_invalid`,
   `selinux.port_invalid`, `selinux.home_type_refused`, `selinux.home_scan_refused`,
   `selinux.context_failed`,
-  `selinux.relabel_failed`, `selinux.port_failed`, `selinux.path_symlink`), las de las
+  `selinux.relabel_failed`, `selinux.port_failed`, `selinux.path_symlink`), la de los
+  dominios permisivos (`selinux.permissive_read_failed`), las de las
   alertas y el modo (`selinux.alerts_missing`, `selinux.alerts_unreadable`,
   `selinux.alert_not_applicable`, `selinux.enforcing_unchanged`, `selinux.mode_failed`),
-  las ocho `selinux.preflight.*` y `selinux.interrupted` (las 35 del `ERROR_KEYS` del
+  las ocho `selinux.preflight.*` y `selinux.interrupted` (las 36 del `ERROR_KEYS` del
   backend; una prueba compara ambas listas); cualquier otra (desconocida, de un texto que
   no es un error, o que no es una cadena) se muestra como `selinux.read_failed`. La misma
   lista la aplica el puente (`error_key()` en `lib/swayshell/selinux.py`, usada por
@@ -531,13 +532,14 @@ elude a Polkit.
 | `relabel` | `restorecon [-R] RUTA` |
 | `list-local-ports` | `semanage port -l -C` (lectura privilegiada explícita) |
 | `list-policy-ports` | `semanage port -l` (lectura privilegiada explícita) |
+| `list-permissive` | `semanage permissive -l` (lectura privilegiada explícita) |
 
 `REGEX` es el patrón con cada `.` escapado como `\.` (`fcontext_regex` en
 `lib/swayshell/selinux.py`); el resto, incluido el sufijo `(/.*)?`, va tal cual.
 
 Las vistas previas (`preview-context`, `preview-port`, `preview-relabel`,
 `preview-remove-context`, `preview-remove-port`, `preview-list-local-ports`,
-`preview-list-policy-ports`) no ejecutan nada con privilegios y devuelven `command` (los
+`preview-list-policy-ports`, `preview-list-permissive`) no ejecutan nada con privilegios y devuelven `command` (los
 pasos, uno por línea, con `shlex.join`), `commands`, y los datos para revertir (`revert`,
 `revertCommands`). La orden de la vista previa es exactamente la que se ejecuta. El
 resultado de un cambio trae la misma forma más la clave de resultado:
@@ -749,7 +751,7 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
 - Un `relabelRetry` solo se acepta si su ruta es la base de la regla o está por debajo
   (`retryMatches`): una ruta ajena, un prefijo textual (`/srv/webextra`) o un ascendiente
   se descartan.
-- El resultado usa las claves de `errorKeys` (las mismas 35 que `ERROR_KEYS`) o la de
+- El resultado usa las claves de `errorKeys` (las mismas 36 que `ERROR_KEYS`) o la de
   éxito exacta de la acción; cualquier otra pasa a la clave genérica de la acción. Los
   textos están en `i18n/es.json` y `i18n/en.json` con las mismas claves.
 
@@ -891,6 +893,24 @@ no se eleva nunca ni lo hace por su cuenta.
   puertos»). Al añadir un puerto desde la página se conserva y se actualiza, como la local;
   al quitarlo se descarta (la local se conserva actualizada). Las dos se descartan tras un
   resultado incierto, un intento en la terminal o un cambio de puerto lanzado desde Avisos.
+
+### Dominios permisivos (`list-permissive`)
+
+`semanage permissive -l` también lee el almacén de la política, que solo puede leer root, así
+que usa el mismo patrón explícito: `preview-list-permissive` muestra la orden exacta, el
+usuario confirma en la tarjeta de la página «Resumen» y solo entonces se ejecuta
+`pkexec semanage permissive -l` con Polkit. Nada lo lee al abrir ni por sondeo, y la
+interfaz no añade ni quita nunca un dominio permisivo.
+
+- El resultado es una lista de `{name, kind}` (`kind`: `builtin` o `custom`, según el
+  encabezado de la salida). Hasta 1024 dominios; más es `selinux.output_too_large`.
+- Una lectura que falla, que se interrumpe o cuya salida no se entiende es
+  `selinux.permissive_read_failed` (o `selinux.timeout`, `selinux.output_too_large`) y nunca
+  se muestra como «ninguno»; solo una lista vacía y correcta dice que no hay dominios
+  permisivos.
+- Plazo de 75 s en el asistente y 105 s en la interfaz (`permissiveTimeoutMs`); la vista
+  previa tiene 30 s. Cerrar la ventana termina las dos (`stopReads`).
+- No pasa por el asistente de terminal. Pruebas: `tests/unit/test_selinux_permissive.py`.
 
 ### Plazos de la interfaz
 

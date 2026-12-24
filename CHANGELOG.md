@@ -9,6 +9,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Seguridad: la ventana de SELinux muestra los dominios en modo permisivo (refs #150).**
+  Un dominio permisivo (`semanage permissive -l`) no se aplica aunque SELinux esté en Enforcing,
+  y la ventana no lo mostraba. Ahora el resumen tiene un botón «Comprobar dominios permisivos (autorización)»
+  que enseña el comando exacto, pide confirmación y, solo entonces, lo lee con una autorización
+  de Polkit (nunca al arrancar ni de forma periódica). Si hay alguno, avisa de forma clara y
+  los lista indicando si vienen de la política o son personalizados; si la salida no se puede
+  leer o el comando falla, dice «no se pudo leer» y nunca «ninguno». Solo lee: no añade ni quita
+  ningún dominio permisivo. Textos en español e inglés.
 - **`ruff check tests/unit` queda limpio, con `ruff.toml` (#435).** `ruff.toml` activa E402 y E731 junto a `S`
   (la CI sigue ejecutando solo `ruff check --select S .`) para que RUF100 no marque como «no usados» los
   `noqa` que ya lleva el código, no aplica E402 a `tests/` y ordena las importaciones con una sección

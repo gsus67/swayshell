@@ -41,7 +41,7 @@ Scope {
         "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
         "selinux.preflight.read_failed", "selinux.preflight.ports_not_loaded", "selinux.alerts_missing",
         "selinux.alerts_unreadable", "selinux.alert_not_applicable", "selinux.enforcing_unchanged",
-        "selinux.mode_failed", "selinux.interrupted"]
+        "selinux.mode_failed", "selinux.interrupted", "selinux.permissive_read_failed"]
     // A change that ends with one of these may have been made (UNCERTAIN_KEYS in the helper).
     readonly property var uncertainKeys: ["selinux.timeout", "selinux.interrupted"]
     // The warning each delicate boolean carries when turned on (the same table as DELICATE_BOOLEANS in
@@ -184,8 +184,39 @@ Scope {
     // The preview of a fix of a port was dropped because the lists of the contexts page changed.
     signal portFixPreviewDropped()
 
+    // The permissive domains (the list of the policy tools): a read only, and an explicit one. Reading the
+    // policy store needs authorization, so nothing runs until the summary page asks for the exact
+    // command (a preview, which runs nothing with privileges) and the user confirms it. The status is ""
+    // until a read finished, then "ok" (permissiveDomains, perhaps empty because none is permissive) or
+    // "error": a list that could not be read is never an empty one.
+    property string permissiveStatus: ""
+    property var permissiveDomains: []
+    property string permissiveMessageKey: ""
+    // The command of the last read, exactly as it was previewed and confirmed.
+    property string permissiveCommand: ""
+    property bool permissiveLoading: false
+    property bool permissiveStarting: false
+    // The helper allows the read 75 s (Polkit may be waiting for the password) and, when it hangs,
+    // the stop of its unit follows: the same 75 s plus 30 s that the reads of the ports have.
+    property int permissiveTimeoutMs: 105000
+    // The preview of the command on screen.
+    property string permissivePreviewCommand: ""
+    property string permissivePreviewMessageKey: ""
+    property bool permissivePreviewLoading: false
+    property bool permissivePreviewFailed: false
+    property bool permissivePreviewStarting: false
+    property bool permissivePreviewRestart: false
+    property int permissivePreviewTimeoutMs: 30000
+    readonly property bool permissivePreviewReady: permissivePreviewCommand !== ""
+        && !permissivePreviewLoading && !permissivePreviewFailed
+    readonly property var permissivePreviewSteps: permissivePreviewReady
+        ? [{type: "argv", command: permissivePreviewCommand, copyable: true}] : []
+    readonly property bool permissiveRunning: permissiveProcess.running || permissivePreviewProcess.running
+
     Component.onDestruction: {
         stopProcess();
+        clearPermissivePreview();
+        stopPermissive();
         stopBooleans();
         clearPreview();
         stopApply();
@@ -712,6 +743,160 @@ Scope {
         return true;
     }
 
+    // ---- Permissive domains ------------------------------------------------------------------
+
+    // A key from the white list, or the failure of this read (never the raw key, never "none").
+    function permissiveKey(value: var): string {
+        return typeof value === "string" && errorKeys.includes(value) ? value : "selinux.permissive_read_failed";
+    }
+
+    // The command the helper may show for the read: pkexec and the official program, nothing else.
+    function permissiveCommandMatches(command: var): bool {
+        return Contexts.permissiveCommandMatches(command);
+    }
+
+    // The domains of a good answer, or null: exactly `{name, kind}`, a type name and a known section.
+    function validPermissiveDomains(list: var): var {
+        if (!Array.isArray(list) || list.length > 1024)
+            return null;
+        const domains = [];
+        for (const entry of list) {
+            if (!entry || typeof entry !== "object" || Array.isArray(entry) || Object.keys(entry).length !== 2
+                    || typeof entry.name !== "string" || !/^[A-Za-z][A-Za-z0-9_.-]{0,127}$/.test(entry.name)
+                    || (entry.kind !== "builtin" && entry.kind !== "custom"))
+                return null;
+            domains.push({name: entry.name, kind: entry.kind});
+        }
+        return domains;
+    }
+
+    // Asks the helper for the exact command (it runs nothing with privileges). Nothing starts while a
+    // read is in progress.
+    function requestPermissivePreview(): void {
+        if (permissiveLoading || permissiveStarting)
+            return;
+        clearPermissivePreview();
+        permissivePreviewLoading = true;
+        permissivePreviewDeadline.restart();
+        // A process that was just stopped may still be ending: the new one starts when it has.
+        if (permissivePreviewProcess.running)
+            permissivePreviewRestart = true;
+        else
+            permissivePreviewStart();
+    }
+
+    function permissivePreviewStart(): void {
+        permissivePreviewRestart = false;
+        permissivePreviewStarting = true;
+        permissivePreviewProcess.command = [interpreter, "-B", helper, "preview-list-permissive"];
+        permissivePreviewProcess.running = true;
+    }
+
+    function clearPermissivePreview(): void {
+        permissivePreviewDeadline.stop();
+        permissivePreviewRestart = false;
+        permissivePreviewCommand = "";
+        permissivePreviewMessageKey = "";
+        permissivePreviewFailed = false;
+        permissivePreviewLoading = false;
+        permissivePreviewStarting = false;
+        killProcess(permissivePreviewProcess);
+    }
+
+    function failPermissivePreview(key: string): void {
+        permissivePreviewDeadline.stop();
+        permissivePreviewLoading = false;
+        permissivePreviewCommand = "";
+        permissivePreviewFailed = true;
+        permissivePreviewMessageKey = key;
+    }
+
+    function completePermissivePreview(code: int, exitStatus: int, response: string): void {
+        permissivePreviewStarting = false;
+        if (permissivePreviewRestart) {
+            permissivePreviewStart();
+            return;
+        }
+        if (!permissivePreviewLoading)
+            return;
+        if (code === 0 && exitStatus === 0 && typeof response === "string" && response.length <= 65536) {
+            try {
+                const parsed = JSON.parse(response);
+                if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.ok === "boolean") {
+                    if (!parsed.ok) {
+                        failPermissivePreview(permissiveKey(parsed.messageKey));
+                        return;
+                    }
+                    if (permissiveCommandMatches(parsed.command)) {
+                        permissivePreviewDeadline.stop();
+                        permissivePreviewCommand = parsed.command;
+                        permissivePreviewLoading = false;
+                        return;
+                    }
+                }
+            } catch (error) {}
+        }
+        failPermissivePreview("selinux.permissive_read_failed");
+    }
+
+    // Reads the list: only the command that is previewed on screen, after the confirmation. False when
+    // nothing was started.
+    function loadPermissive(): bool {
+        if (permissiveLoading || permissiveStarting || !permissivePreviewReady)
+            return false;
+        permissiveLoading = true;
+        permissiveStarting = true;
+        // The confirmation closes (and its preview goes) when the read starts: this is what is run.
+        permissiveCommand = permissivePreviewCommand;
+        permissiveStatus = "";
+        permissiveMessageKey = "";
+        permissiveDomains = [];
+        permissiveDeadline.restart();
+        permissiveProcess.command = [interpreter, "-B", helper, "list-permissive"];
+        permissiveProcess.running = true;
+        return true;
+    }
+
+    function stopPermissive(): void {
+        permissiveDeadline.stop();
+        killProcess(permissiveProcess);
+        permissiveStarting = false;
+        permissiveLoading = false;
+    }
+
+    function failPermissive(key: string): void {
+        permissiveStatus = "error";
+        permissiveDomains = [];
+        permissiveMessageKey = key;
+    }
+
+    function completePermissive(code: int, exitStatus: int, response: string): void {
+        permissiveDeadline.stop();
+        permissiveStarting = false;
+        if (!permissiveLoading)
+            return;
+        permissiveLoading = false;
+        if (code === 0 && exitStatus === 0 && typeof response === "string" && response.length <= 262144) {
+            try {
+                const parsed = JSON.parse(response);
+                if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.ok === "boolean") {
+                    if (!parsed.ok) {
+                        failPermissive(permissiveKey(parsed.messageKey));
+                        return;
+                    }
+                    const domains = validPermissiveDomains(parsed.domains);
+                    if (domains !== null && parsed.messageKey === "" && parsed.command === permissiveCommand) {
+                        permissiveDomains = domains;
+                        permissiveStatus = "ok";
+                        permissiveMessageKey = "";
+                        return;
+                    }
+                }
+            } catch (error) {}
+        }
+        failPermissive("selinux.permissive_read_failed");
+    }
+
     // ---- Fix of a suggestion and return to enforcing --------------------------------------
 
     // The request of one safe suggestion of the list on screen, or null.
@@ -1074,6 +1259,63 @@ Scope {
             service.failUnknownAction("selinux.timeout");
             service.afterAction();
         }
+    }
+
+    Timer {
+        id: permissivePreviewDeadline
+        interval: service.permissivePreviewTimeoutMs
+        repeat: false
+        onTriggered: {
+            service.permissivePreviewRestart = false;
+            service.failPermissivePreview("selinux.timeout");
+            service.killProcess(permissivePreviewProcess);
+        }
+    }
+
+    // After the limit the answer is not waited for: the list is an error, never an empty one.
+    Timer {
+        id: permissiveDeadline
+        interval: service.permissiveTimeoutMs
+        repeat: false
+        onTriggered: {
+            service.stopPermissive();
+            service.failPermissive("selinux.timeout");
+        }
+    }
+
+    Process {
+        id: permissivePreviewProcess
+        stdinEnabled: false
+        stdout: StdioCollector { id: permissivePreviewOutput }
+        onStarted: service.permissivePreviewStarting = false
+        onRunningChanged: {
+            if (!running && service.permissivePreviewStarting) {
+                service.permissivePreviewStarting = false;
+                if (service.permissivePreviewRestart)
+                    service.permissivePreviewStart();
+                else if (service.permissivePreviewLoading)
+                    service.failPermissivePreview("selinux.permissive_read_failed");
+            }
+        }
+        onExited: (code, exitStatus) => service.completePermissivePreview(code, exitStatus,
+            permissivePreviewOutput.text)
+    }
+
+    Process {
+        id: permissiveProcess
+        stdinEnabled: false
+        stdout: StdioCollector { id: permissiveOutput }
+        onStarted: service.permissiveStarting = false
+        onRunningChanged: {
+            if (!running && service.permissiveStarting) {
+                permissiveDeadline.stop();
+                service.permissiveStarting = false;
+                service.permissiveLoading = false;
+                service.failPermissive("selinux.permissive_read_failed");
+            }
+        }
+        // A read that was stopped (time limit, window closed) says nothing when its process ends.
+        onExited: (code, exitStatus) => service.completePermissive(code, exitStatus, permissiveOutput.text)
     }
 
     Process {
