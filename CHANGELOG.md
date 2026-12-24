@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Un solo reloj para las sondas del menú Inicio (#441).** `PROBE_CLOCK_QML` y `with_probe_clock`
+  (`tests/unit/probe_process.py`) reúnen en un único fragmento el reloj de las sondas: exige
+  exactamente una línea `// PROBE_CLOCK` y un nombre en mayúsculas, y lo inserta en cada sonda en
+  lugar de repetirlo. Todas las sondas, también la de teclado, informan `<NOMBRE>_NOCLOCK` si les
+  falta `PROBE_LAUNCHED_AT` o `PROBE_LIMIT_MS`; la sonda de teclado usa `clockMissing` y
+  `launchedAt`, y no queda ningún `startedAt`.
+
 - **Límites por tiempo en todas las sondas del menú Inicio y notas de documentación (#436, #433,
   #434).** Las cinco sondas de `tests/unit/test_startmenu.py` que limitaban la espera por vueltas
   ahora la limitan por tiempo (75 s), y esos 75 s, como los 100 s de la prueba del teclado, se
