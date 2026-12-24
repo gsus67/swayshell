@@ -10,12 +10,7 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.qml_source import code
 
 SHELL = ROOT / "shell"
-CHOICES = (100, 115, 130, 150)
-
-
-def rounded(size, percent):
-    """Math.round(size * percent / 100) as JavaScript rounds it (halves go up)."""
-    return int(size * percent / 100 + 0.5)
+DOCS = ROOT / "docs"
 
 
 class ThemeScalingTests(unittest.TestCase):
@@ -25,13 +20,9 @@ class ThemeScalingTests(unittest.TestCase):
         self.assertIn("property int textScale: 100", self.source)
         self.assertIn("readonly property int bodyFontSize: Math.round(13 * textScale / 100)", self.source)
         self.assertIn("readonly property int labelFontSize: Math.round(11 * textScale / 100)", self.source)
-        self.assertEqual([rounded(13, percent) for percent in CHOICES], [13, 15, 17, 20])
-        self.assertEqual([rounded(11, percent) for percent in CHOICES], [11, 13, 14, 17])
 
     def test_scaled_rounds_a_size_by_the_text_scale_and_leaves_it_alone_at_one_hundred(self):
         self.assertIn("function scaled(size: real): int { return Math.round(size * textScale / 100); }", self.source)
-        for size in (28, 66, 88, 100, 220, 280, 340, 360, 380, 390, 440, 540, 600, 640, 720):
-            self.assertEqual(rounded(size, 100), size)
 
     def test_the_panels_grow_with_the_text_and_stay_what_they_were_at_one_hundred(self):
         for name, size in (("clockPanelWidth", None), ("notificationListMaxHeight", 220), ("audioPanelWidth", 360),
@@ -44,6 +35,61 @@ class ThemeScalingTests(unittest.TestCase):
                 self.assertIn("scaled(", line.group(0))
                 if size is not None:
                     self.assertIn(f"scaled({size})", line.group(0))
+
+    def test_the_text_fields_are_scaled_too(self):
+        self.assertIn("readonly property int fieldWidth: scaled(200)", self.source)
+
+    def test_the_bar_font_does_not_depend_on_the_text_scale(self):
+        line = re.search(r"property int barFontSize:[^\n]*\n[^\n]*", self.source)
+        self.assertIsNotNone(line)
+        self.assertNotIn("textScale", line.group(0))
+        self.assertNotIn("scaled(", line.group(0))
+        self.assertNotIn("bodyFontSize", line.group(0))
+        self.assertNotIn("labelFontSize", line.group(0))
+
+
+class BarAndPanelScalingTests(unittest.TestCase):
+    def test_the_battery_percentage_in_the_bar_follows_the_bar_not_the_text_scale(self):
+        strip = code(SHELL / "modules/quicksettings/ElevenStatusIcons.qml")
+        self.assertIn("font.pixelSize: Theme.barFontSize", strip)
+        self.assertNotIn("labelFontSize", strip)
+        self.assertNotIn("bodyFontSize", strip)
+
+    def test_the_panels_that_had_fixed_sizes_are_scaled(self):
+        for path, width in (("modules/bluetooth/Panel.qml", "360"), ("modules/cpu/Panel.qml", "380"),
+                            ("modules/gpu/Panel.qml", "380"), ("modules/memory/Panel.qml", "380"),
+                            ("modules/temperature/Panel.qml", "380"), ("modules/display/Panel.qml", None)):
+            source = code(SHELL / path)
+            with self.subTest(panel=path):
+                if width:
+                    self.assertIn(f"implicitWidth: Theme.scaled({width})", source)
+                self.assertIn("Math.min(Theme.scaled(520), contents.implicitHeight", source)
+                self.assertNotRegex(source, r"Math\.min\(520\b")
+                self.assertNotRegex(source, r"implicitWidth:\s*(?:360|380)\b")
+
+    def test_the_display_panel_width_comes_from_the_scaled_field_width(self):
+        self.assertIn("Math.round(Theme.fieldWidth * 1.5)", code(SHELL / "modules/display/Panel.qml"))
+
+    def test_the_task_view_tiles_are_scaled(self):
+        source = code(SHELL / "core/TaskViewPanel.qml")
+        self.assertIn("readonly property int tileWidth: Theme.scaled(168)", source)
+        self.assertIn("readonly property int tileHeight: Theme.scaled(96)", source)
+
+
+class FloatingTerminalAndDocsTests(unittest.TestCase):
+    def test_the_floating_terminals_take_the_body_font_and_the_docs_say_so(self):
+        source = (SHELL / "core/ThemedTerminal.js").read_text(encoding="utf-8")
+        self.assertIn('":pixelsize=" + theme.bodyFontSize', source)
+        themes = (DOCS / "TEMAS.md").read_text(encoding="utf-8")
+        self.assertIn("`Theme.bodyFontSize` como `pixelsize` de `foot`, de 13 a 20 píxeles", themes)
+        self.assertIn("llega a `20` con 150 %", themes)
+
+    def test_the_docs_do_not_promise_the_factor_the_user_had_before(self):
+        for name in ("TEMAS.md", "INSTALACION.md"):
+            text = " ".join((DOCS / name).read_text(encoding="utf-8").split())
+            with self.subTest(doc=name):
+                self.assertNotIn("como al principio", text)
+                self.assertIn("1.00 o al valor del sistema", text)
 
 
 class StartMenuScalingTests(unittest.TestCase):

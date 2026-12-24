@@ -21,7 +21,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `textScale` (la primera vez que se cambia): sin él no se toca el ajuste de `gsettings` del usuario.
   Las aplicaciones Qt y la ventana de autenticación de Polkit (proceso aparte) conservan su tamaño.
   «Por defecto» lo restaura. Desinstalar no toca `gsettings`: el factor se queda como estaba (véase
-  `docs/TEMAS.md` para restaurarlo). Un `resolved.json` anterior sin `textScale` se regenera y uno
+  `docs/TEMAS.md` para llevarlo a 1.00 o al valor del sistema, no al que había antes). Los paneles de
+  Bluetooth, procesador, gráfica, memoria, temperatura y pantalla, la vista de tareas y los campos de
+  texto se dimensionan con `Theme.scaled()`, y las terminales flotantes temáticas usan
+  `Theme.bodyFontSize` (de 13 a 20 píxeles); el porcentaje de batería de la barra de Eleven y
+  Crystal sigue a la altura de la barra y no crece. Un `resolved.json` anterior sin `textScale` se regenera y uno
   con un valor no válido usa 100 con un aviso, sin descartar el resto. No añade sondeos al arrancar.
 
 - **El botón único de Eleven y CrystalShell ya no pierde el Bluetooth ni el volumen (#398).** Con

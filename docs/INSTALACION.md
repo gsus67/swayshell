@@ -551,7 +551,8 @@ hubieras hecho a cada unidad; bórralas si no las necesitas.
 
 La desinstalación no toca `gsettings`: si cambiaste el tamaño del texto (Ajustes →
 Pantalla), el `text-scaling-factor` de GTK que fijó swayshell se queda como estaba.
-Para devolverlo, elige «Por defecto» antes de desinstalar o ejecuta después
+Para llevarlo a 1.00 o al valor del sistema (no al que tenías antes), elige «Por
+defecto» antes de desinstalar (fija 1.00) o ejecuta después
 `gsettings reset org.gnome.desktop.interface text-scaling-factor` (véase
 `docs/TEMAS.md`, «Tamaño del texto»).
 

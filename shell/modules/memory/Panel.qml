@@ -12,8 +12,8 @@ Item {
     required property var services
     readonly property var monitor: services.memory
     readonly property var snapshot: monitor ? monitor.snapshot : null
-    implicitWidth: 380
-    implicitHeight: Math.min(520, contents.implicitHeight + 2 * Theme.spacing)
+    implicitWidth: Theme.scaled(380)
+    implicitHeight: Math.min(Theme.scaled(520), contents.implicitHeight + 2 * Theme.spacing)
     Flickable {
         anchors.fill: parent
         anchors.margins: Theme.spacing

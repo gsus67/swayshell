@@ -98,6 +98,7 @@ Grid {
         textFormat: Text.PlainText
         color: statusBattery.color
         font.family: Theme.barFontFamily
-        font.pixelSize: Theme.labelFontSize
+        // Sized from the bar, not the text scale: the bar and its slot keep their size.
+        font.pixelSize: Theme.barFontSize
     }
 }

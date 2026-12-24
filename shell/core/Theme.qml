@@ -313,7 +313,7 @@ Singleton {
     readonly property int sliderTrackHeight: 3
     readonly property int sliderHandleSize: 11
     readonly property real disabledControlOpacity: 0.55
-    readonly property int fieldWidth: 200
+    readonly property int fieldWidth: scaled(200)
     readonly property int lockBoxWidth: Math.round(bodyFontSize * 20)
     // Start menu dimensions follow the body font and the theme's spacing.
     readonly property int menuTextLimit: 160
