@@ -27,7 +27,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   dimensionan con `Theme.scaled()`, y las terminales flotantes temáticas usan `Theme.bodyFontSize`
   (de 13 a 20 píxeles); el porcentaje de batería de la barra de Eleven y Crystal sigue a la altura
   de la barra y no crece. Un `resolved.json` anterior sin `textScale` se regenera y uno con un valor
-  no válido usa 100 con un aviso, sin descartar el resto. No añade sondeos al arrancar.
+  no válido usa 100 con un aviso, sin descartar el resto. No añade sondeos al arrancar. También
+  corrige la prueba intermitente del menú Crystal: coloca el árbol dos veces antes de medirlo.
 
 - **El aviso «ocupado» del formulario de unión a una red Wi-Fi ya no oculta el error del intento
   que lo contesta (#421).** Si pulsabas Intro con el servicio de red ocupado, el formulario decía

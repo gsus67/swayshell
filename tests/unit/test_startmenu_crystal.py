@@ -59,11 +59,18 @@ ShellRoot {
     // Positioners (the category strip's Grid, the page Columns) only place their children on the
     // next polish, and a slow first frame can come after the poll. pinnedRows reads the strip's
     // height and the pages read their contents, so the tree is placed first, inner ones first.
-    function layOut(item) {
+    // The walk is depth-first, so a Flickable is placed before the strip that comes after it; a
+    // strip that was out of date changes pinnedRows and the pinned grid's height once placed, and
+    // the contents measured before that are stale. The second pass measures them again.
+    function placeAll(item) {
         for (const child of item.children)
-            layOut(child);
-        if (item.forceLayout)
+            placeAll(child);
+        if (typeof item.forceLayout === "function")
             item.forceLayout();
+    }
+    function layOut(item) {
+        placeAll(item);
+        placeAll(item);
     }
     function find(item, name) {
         if (item.objectName === name)
