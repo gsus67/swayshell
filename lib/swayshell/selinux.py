@@ -29,6 +29,7 @@ import contextlib
 from dataclasses import dataclass
 import json
 import os
+import pwd
 import re
 import selectors
 import shlex
@@ -600,29 +601,148 @@ def validate_file_type(file_type):
     return file_type
 
 
-def _exposes_home(pattern):
-    """Whether the rule is refused inside /home: a whole home, or anything hidden in one.
+# An account is a real one (a person's) from this uid up, leaving out the reserved ids at the top of
+# the range (nobody, the unset ones): the services of the system have their own, lower, ids.
+FIRST_REAL_UID = 1000
+NOT_REAL_UIDS = frozenset({65534, 4294967294, 4294967295})
+
+
+def _home_components(text):
+    """The components of a home directory as the account database gives it, or None.
+
+    Only an absolute, plain path counts (`//` and `.` parts are dropped, `..` is not a home): what
+    the database holds is third-party text and is never used as a path, only compared by component.
+    """
+    if not _text(text) or not text.startswith("/"):
+        return None
+    parts = tuple(part for part in text.split("/") if part not in ("", "."))
+    return None if not parts or ".." in parts else parts
+
+
+class SystemAccounts:
+    """The real accounts of the machine, asked only when a rule is judged (never at startup).
+
+    Reading them is part of an action of the user: the validator that needs them is the one of a
+    rule being created, previewed or reviewed. `homes` lists the accounts the database enumerates;
+    `named` and `owner` ask for one account (by the name its folder suggests, or by who owns the
+    folder), which works for accounts a directory service does not list. An answer is the home of
+    a real account as components, or None.
+    """
+
+    @staticmethod
+    def _home(entry):
+        if entry.pw_uid < FIRST_REAL_UID or entry.pw_uid in NOT_REAL_UIDS:
+            return None
+        return _home_components(entry.pw_dir)
+
+    def homes(self):
+        """The homes of every real account the database lists."""
+        try:
+            entries = pwd.getpwall()
+        except (KeyError, OSError, ValueError):
+            return []
+        return [home for home in map(self._home, entries) if home]
+
+    def named(self, name):
+        """The home of the real account called `name`, if there is one."""
+        try:
+            return self._home(pwd.getpwnam(name))
+        except (KeyError, OverflowError, ValueError, OSError):
+            return None
+
+    def owner(self, path):
+        """The home of the real account that owns the folder `path`, if there is one."""
+        try:
+            return self._home(pwd.getpwuid(os.lstat(path).st_uid))
+        except (KeyError, OverflowError, ValueError, OSError):
+            return None
+
+
+_ACCOUNTS = SystemAccounts()
+
+
+def _account_homes(components, accounts):
+    """The homes (as components) of the real accounts that matter for a pattern of `components`.
+
+    The listed accounts plus, for each folder on the way down the path, the account that folder
+    could be the home of: the one called like it (`ana`, `ana@domain`, `domain\\ana`) and the one
+    that owns it. Together they find the home of an account the database does not enumerate.
+    """
+    homes = {tuple(home) for home in accounts.homes()}
+    for depth in range(2, len(components) + 1):
+        prefix = components[:depth]
+        name, parent = prefix[-1], prefix[-2]
+        for candidate in (name, f"{name}@{parent}", f"{parent}\\{name}"):
+            home = accounts.named(candidate)
+            if home:
+                homes.add(tuple(home))
+        home = accounts.owner("/" + "/".join(prefix))
+        if home:
+            homes.add(tuple(home))
+    return homes
+
+
+def _exposes_home_path(pattern):
+    """Whether the path alone says the rule is over a whole home or something hidden in one.
 
     Pure; `pattern` is already validated. A whole home (`/home/ana`, with or without the suffix)
     holds `.ssh` and `.gnupg`, which carry their own labels (`ssh_home_t`, `gpg_secret_t`): a rule
     over it, `user_home_t` too, makes the next `restorecon -R` replace them. The same goes for
     anything hidden below: nothing of the sort is accepted, whatever the type. What remains is a
-    visible folder of a home (`/home/ana/web`); the ordinary label of a home needs no rule.
+    visible folder of a home (`/home/ana/web`); the ordinary label of a home needs no rule. Inside
+    `/home` the path says it: `/home/<name>` is a home and a hidden part is hidden.
     """
     root, *below = _checked_components(_pattern_base(pattern))
     return root == "home" and (len(below) == 1 or any(name.startswith(".") for name in below))
 
 
+def _exposes_account_home(pattern, accounts):
+    """Whether the rule is over the home of a real account, anything hidden in one, or a folder
+    (with the suffix) that holds one, wherever that home is: nested (`/home/domain/ana`) or not.
+
+    `accounts` is asked now, at the action of the user. What cannot be recognised is the home of an
+    account that the database neither lists nor knows by the name or by the owner of its folder.
+    """
+    components = _checked_components(_pattern_base(pattern))
+    covers = _split_pattern(pattern)[1]
+    for home in _account_homes(components, accounts):
+        if components[:len(home)] == home:
+            inside = components[len(home):]
+            if not inside or any(name.startswith(".") for name in inside):
+                return True
+        elif covers and home[:len(components)] == components:
+            return True
+    return False
+
+
+def _exposes_home(pattern, accounts=None):
+    """The path and the accounts together: the rule is refused if either one exposes a home."""
+    return _exposes_home_path(pattern) or _exposes_account_home(pattern, accounts or _ACCOUNTS)
+
+
 def validate_file_context(pattern, file_type):
     """(pattern, type) for `semanage fcontext -a -t`.
 
-    Pure; the path is judged first, then the type; after that the pattern is refused if it covers a
-    whole home or anything hidden in one (`_exposes_home`), whatever the type.
+    Pure; the path is judged first, then the type; after that the pattern is refused if its path
+    alone covers a whole home or anything hidden in one (`_exposes_home_path`), whatever the type.
+    The homes that only the accounts of the machine reveal are `refuse_account_homes`, which asks
+    for them when the action of the user is judged.
     """
     pattern, file_type = validate_file_pattern(pattern), validate_file_type(file_type)
-    if _exposes_home(pattern):
+    if _exposes_home_path(pattern):
         raise SelinuxError("selinux.home_type_refused")
     return pattern, file_type
+
+
+def refuse_account_homes(pattern, accounts=None):
+    """Raise `selinux.home_type_refused` if `pattern` is over the home of a real account of this
+    machine (nested or not) or anything hidden in it, whatever the type.
+
+    Not pure: it reads the accounts, and only here, when a rule is previewed, applied or reviewed
+    (never at startup). `pattern` is already validated.
+    """
+    if _exposes_home(pattern, accounts):
+        raise SelinuxError("selinux.home_type_refused")
 
 
 def validate_remove_file_context(pattern):
@@ -697,7 +817,10 @@ def _privileged_tools(binaries, program, allowed):
 
 
 def build_set_file_context(pattern, file_type, binaries):
-    """`[pkexec, semanage, "fcontext", "-a", "-t", type, regex]`, the regex of `fcontext_regex`. Pure."""
+    """`[pkexec, semanage, "fcontext", "-a", "-t", type, regex]`, the regex of `fcontext_regex`. Pure.
+
+    The homes that only the accounts reveal are refused by the plan (`refuse_account_homes`).
+    """
     valid_pattern, valid_type = validate_file_context(pattern, file_type)
     pkexec, semanage = _privileged_tools(binaries, "semanage", SEMANAGE_PATHS)
     return [pkexec, semanage, "fcontext", "-a", "-t", valid_type, fcontext_regex(valid_pattern)]
@@ -964,11 +1087,13 @@ def _readers(readers, *names):
 def _context_plan(pattern, file_type, relabel_path, binaries, run, euid, readers):
     """(steps, outcome, binaries, run) for `fcontext -a` and, optionally, `restorecon -R`.
 
-    Validation first, then the preflight (the only part that observes the system). The path to
+    Validation first, then the accounts and the preflight (what observes the system). The path to
     relabel must be the base of the pattern or lie below it, never wider.
     """
     binaries, run = _start(binaries, euid, run)
     steps = [build_set_file_context(pattern, file_type, binaries)]
+    # The accounts are read here, with the rest of what observes the system, when the user acts.
+    refuse_account_homes(pattern)
     base = pattern_base(pattern)
     if relabel_path is not None:
         inside, wanted = _checked_components(relabel_path), _checked_components(base)

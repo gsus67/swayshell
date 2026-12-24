@@ -17,6 +17,20 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell import selinux as se
 from swayshell import selinux_alerts as sa
+from tests.unit import fake_accounts
+from tests.unit.fake_accounts import FakeAccounts
+
+_accounts_patch = None
+
+
+def setUpModule():
+    # The rules are judged over a made-up machine without accounts, never over the real one.
+    global _accounts_patch
+    _accounts_patch = fake_accounts.use()
+
+
+def tearDownModule():
+    _accounts_patch.stop()
 
 STARS = "*" * 18
 KNOWN = ["httpd_can_network_connect", "virt_use_usb", "abrt_anon_write"]
@@ -790,6 +804,16 @@ class ClassifyTests(unittest.TestCase):
         names = ["b"]
         self.classify("setsebool b 1", known=names)
         self.assertEqual(names, ["b"])
+
+    def test_a_label_rule_over_the_home_of_an_account_says_why_it_is_only_shown(self):
+        # The home of a real account that only the accounts of the machine reveal (here, nested).
+        line = "semanage fcontext -a -t httpd_sys_content_t '/home/dominio/ana(/.*)?'"
+        with patch.object(se, "_ACCOUNTS", FakeAccounts(listed=["/home/dominio/ana"])):
+            result = self.classify(line)[0]
+        self.assertEqual((result["kind"], result["reason"], result["fields"], result["original"]),
+                         ("advanced", sa.REASON_HOME, None, line))
+        with patch.object(se, "_ACCOUNTS", FakeAccounts()):
+            self.assertEqual(self.classify(line)[0]["kind"], "safe")
 
     def test_a_label_rule_that_would_open_a_home_says_why_it_is_only_shown(self):
         for pattern in ("/home/ana", "/home/ana(/.*)?", "/home/ana/.ssh", "/home/ana/docs/.git(/.*)?"):

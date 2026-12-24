@@ -19,7 +19,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `/home` y cualquier carpeta personal entera se rechazan con cualquier tipo, `user_home_t`
   incluido (`selinux.home_type_refused`, también en la interfaz, las alertas y el aviso del
   texto); una carpeta personal ya tiene su etiqueta normal y no necesita regla, y una carpeta
-  visible concreta (`/home/ana/web`) sigue admitida. Se retira el aviso «sobre una carpeta
+  visible concreta (`/home/ana/web`) sigue admitida. Lo mismo vale para la carpeta personal
+  de cualquier cuenta real del equipo (uid ≥ 1000), anidada (`/home/dominio/ana`) o fuera de
+  `/home` (`/srv/ana`), y para lo oculto que haya dentro: el ayudante consulta las cuentas
+  (la base del sistema, el nombre que sugiere cada carpeta de la ruta y el dueño de la
+  carpeta, para las que un servicio de directorio no enumera) solo al previsualizar, aplicar
+  o revisar una regla, nunca al arrancar; el filtro de la interfaz solo aplica lo que dice la
+  ruta y el rechazo del ayudante se muestra con su texto en español e inglés. Límite que
+  queda: una cuenta que el sistema ni enumera ni reconoce por ese nombre ni por el dueño de su
+  carpeta. Se retira el aviso «sobre una carpeta
   personal entera» (`selinux.ctx_access_user_home_t_over_home`), que ya no tiene uso. Por otra
   parte, «Volver a Enforcing» ejecuta `setenforce 1`, que dura solo hasta reiniciar: con
   `SELINUX=permissive` o `SELINUX=disabled` en la configuración de arranque el equipo vuelve a
@@ -27,7 +35,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   decían. Ahora, con `configMode` en `permissive`, la confirmación
   (`selinux.enforcing_confirm_restart`) y el resultado (`selinux.enforcing_applied_until_restart`)
   lo avisan; con `configMode` en `disabled`, lo hacen `selinux.enforcing_confirm_disabled` y
-  `selinux.enforcing_applied_disabled`, en español e inglés. Documentado en `docs/SELINUX.md`
+  `selinux.enforcing_applied_disabled`, en español e inglés. La confirmación, además, ya no
+  falla si la vista se crea sin el servicio (`selinux` nulo): lee el aviso una sola vez con
+  `enforcingNoticeKey`. Documentado en `docs/SELINUX.md`
   y `docs/DISENO-SELINUX-FIREWALL.md`.
 - **Las pruebas ya no dependen del idioma heredado del entorno (#402).** Con la regla de idioma
   del sistema (#397), `test_swayshellctl_lock_invokes_ipc_and_reports_error_when_unavailable`

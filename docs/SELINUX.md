@@ -440,14 +440,24 @@ interfaz muestra antes de ejecutarla (diseño: `docs/DISENO-SELINUX-FIREWALL.md`
   servidor web lo lee con `httpd_read_user_content`, aunque `httpd_enable_homedirs` esté
   desactivado, y Samba, con `samba_enable_home_dirs`, lo lee, cambia y borra. Esto se sabe
   de cómo es la política; no se ha comprobado sobre un equipo real.
-  Límites: la comprobación mira solo la ruta, trata `/home/<nombre>` como una carpeta
-  personal y no consulta las cuentas. Con carpetas personales anidadas
-  (`/home/dominio/ana`), `/home/dominio/ana` cuenta como una carpeta visible cualquiera y
-  admite todos los tipos (`/home/dominio` y `/home/dominio/ana/.ssh` sí se
-  rechazan), aunque su `restorecon -R` alcanzaría las carpetas `.ssh` y `.gnupg` de esa
-  cuenta. Y una regla sobre una carpeta visible con sus subcarpetas
-  (`/home/ana/docs(/.*)?`) abarca también lo oculto que haya dentro
-  (`/home/ana/docs/.git`). Revisa la ruta antes de confirmar.
+  Dentro de `/home` basta la ruta: `/home/<nombre>` se toma por una carpeta personal y
+  cualquier parte oculta se rechaza. Además, al previsualizar, aplicar o revisar una regla
+  (nunca al arrancar) el ayudante consulta las cuentas reales del equipo (las que tienen un
+  uid de 1000 en adelante, sin las reservadas `nobody` y sin asignar; las de servicio, como
+  `ftp`, no cuentan) y rechaza, con el mismo `selinux.home_type_refused` y con cualquier tipo,
+  la carpeta personal de cualquiera de ellas aunque esté anidada (`/home/dominio/ana`) o fuera
+  de `/home` (`/srv/ana`), lo oculto que haya dentro de ella y, con `(/.*)?`, una carpeta que
+  la contenga (`/srv/grupo(/.*)?` si `/srv/grupo/ana` es una carpeta personal). Las cuentas
+  que el sistema no enumera (un servicio de directorio) se reconocen también por el nombre
+  que sugiere cada carpeta de la ruta (`ana`, `ana@dominio`, `dominio\ana`) y por quién es el
+  dueño de la carpeta, que se preguntan una a una. La interfaz no lee las cuentas, así que su
+  filtro solo aplica lo que dice la ruta: si la carpeta es el hogar de una cuenta, el rechazo
+  llega al previsualizar y se muestra con su texto en español e inglés. Límites que quedan:
+  una cuenta que el sistema ni enumera ni reconoce por ese nombre ni por el dueño de su
+  carpeta (por ejemplo, con otro nombre de cuenta y la carpeta aún sin crear) pasa por una
+  carpeta visible cualquiera, y una regla sobre una carpeta visible con sus subcarpetas
+  (`/home/ana/docs(/.*)?`) abarca también lo oculto que haya dentro (`/home/ana/docs/.git`).
+  Revisa la ruta antes de confirmar.
 - **`+` y `.` en el patrón de una regla:** `semanage` lee el patrón como expresión
   regular. Un `+` en el patrón (alta y baja de regla) se **rechaza**: `/srv/c++`
   etiquetaría `/srv/cc` y `/srv/my+dir` etiquetaría `/srv/mydir`, no la carpeta elegida.

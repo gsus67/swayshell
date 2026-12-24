@@ -3757,6 +3757,7 @@ ShellRoot {
             SelinuxAlertsView { id: modeView; width: parent.width; selinux: mode; contexts: ctx }
             SelinuxSummaryView { id: permissiveView; width: parent.width; selinux: permissive }
             SelinuxSummaryView { id: enforcingView; width: parent.width; selinux: enforcing }
+            SelinuxSummaryView { id: bareView; width: parent.width }
         }
     }
 
@@ -4165,6 +4166,8 @@ ShellRoot {
             && !permissive.actionApplying);
         permissiveView.cancelConfirmation();
         check("enforcing_cancel", !permissiveView.confirming && permissive.actionRequest === null);
+        // Without the service (it defaults to null) the notice is empty and nothing throws.
+        check("enforcing_notice_without_service", bareView.selinux === null && bareView.enforcingNoticeKey === "");
         check("enforcing_confirm_plain", named(permissiveView, "selinuxEnforcingConfirmationText").text
             === I18n.t("selinux.enforcing_confirm"));
         // With the boot configuration in permissive mode the confirmation says it lasts until the restart.

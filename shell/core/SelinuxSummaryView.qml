@@ -18,6 +18,8 @@ Item {
     readonly property string status: selinux ? selinux.status : ""
     readonly property string mode: status === "ok" && selinux ? selinux.mode : ""
     readonly property bool failed: status === "error"
+    // The line that tells what coming back to Enforcing lasts (empty without the service).
+    readonly property string enforcingNoticeKey: selinux ? selinux.enforcingConfirmNoticeKey() : ""
     readonly property bool unavailable: status === "unavailable"
     readonly property bool loaded: status !== ""
     // A read is in progress: the first one, or a later one over the state already shown.
@@ -157,8 +159,7 @@ Item {
             summaryObjectName: "selinuxEnforcingConfirmationText"
             buttonsObjectName: "selinuxEnforcingConfirmationButtons"
             summary: I18n.t("selinux.enforcing_confirm")
-                + (view.selinux.enforcingConfirmNoticeKey() !== ""
-                    ? "\n" + I18n.t(view.selinux.enforcingConfirmNoticeKey()) : "")
+                + (view.enforcingNoticeKey !== "" ? "\n" + I18n.t(view.enforcingNoticeKey) : "")
             steps: view.confirming ? view.selinux.actionPreviewSteps : []
             loading: view.confirming && view.selinux.actionPreviewLoading
             unavailable: view.confirming && view.selinux.actionPreviewFailed

@@ -129,8 +129,11 @@ function hiddenInHome(pattern) {
 }
 
 // The helper refuses a whole home and anything hidden in one, with any type (user_home_t too: the
-// restorecon that follows would replace ssh_home_t and gpg_secret_t). Mirrors _exposes_home of
-// lib/swayshell/selinux.py.
+// restorecon that follows would replace ssh_home_t and gpg_secret_t). Mirrors _exposes_home_path of
+// lib/swayshell/selinux.py: only what the path itself says. The home of an account that only the
+// accounts of the machine reveal (nested, or outside /home) is not known here: the interface does
+// not read the accounts, and the helper refuses it when the rule is previewed
+// (selinux.home_type_refused, whose text the interface shows in both languages).
 function exposesHome(pattern) {
     return hiddenInHome(pattern) || wholeHome(pattern);
 }

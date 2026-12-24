@@ -400,6 +400,7 @@ def _validated(result, known_names):
             se.validate_relabel(fields["path"], fields["recursive"])
         elif operation == "fcontext":
             se.validate_file_context(fields["pattern"], fields["type"])
+            se.refuse_account_homes(fields["pattern"])
         else:
             se.validate_port(fields["protocol"], fields["port"], fields["type"])
     except se.SelinuxError as error:

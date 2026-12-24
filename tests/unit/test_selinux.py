@@ -25,6 +25,8 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell import selinux as se
 from swayshell import selinux_preflight as preflight
+from tests.unit import fake_accounts
+from tests.unit.fake_accounts import FakeAccounts
 from tests.unit.probe_process import popen_in_group
 
 BINARIES = {"sestatus": "/usr/sbin/sestatus", "getenforce": "/usr/sbin/getenforce",
@@ -50,6 +52,19 @@ SESTATUS_PERMISSIVE = SESTATUS_ENFORCING.replace("Current mode:                 
 SESTATUS_DISABLED = "SELinux status:                 disabled\n"
 GETSEBOOL_NORMAL = ("virt_use_usb --> on\nhttpd_can_network_connect --> on\n"
                     "abrt_anon_write --> off\nssh_sysadm_login --> off\n")
+
+
+_accounts_patch = None
+
+
+def setUpModule():
+    # The tests judge rules over a made-up machine without accounts, never over the real one.
+    global _accounts_patch
+    _accounts_patch = fake_accounts.use()
+
+
+def tearDownModule():
+    _accounts_patch.stop()
 
 
 def done(stdout="", returncode=0, **flags):
@@ -792,11 +807,6 @@ class BridgeTests(unittest.TestCase):
                 with self.subTest(language=language, key=key):
                     self.assertIn(word, catalog[key])
                     self.assertIn("disabled", catalog[key])
-        service = (ROOT / "shell/core/SelinuxService.qml").read_text(encoding="utf-8")
-        view = (ROOT / "shell/core/SelinuxSummaryView.qml").read_text(encoding="utf-8")
-        for mode in ("permissive", "disabled"):
-            self.assertIn(f'configMode === "{mode}"', service)
-        self.assertIn("view.selinux.enforcingConfirmNoticeKey()", view)
 
     def test_the_document_names_every_error_the_bridge_may_answer(self):
         text = (ROOT / "docs/SELINUX.md").read_text(encoding="utf-8")
@@ -1914,6 +1924,134 @@ class PureContextTests(NoIOTestCase):
         self.assertEqual(len(se.decode_local_ports(biggest)), se.MAX_LOCAL_PORTS)
 
 
+class AccountHomeTests(unittest.TestCase):
+    """A rule over the home of any real account, nested or not, or over something hidden in it."""
+
+    @staticmethod
+    def judge(accounts, pattern, file_type):
+        """What the plan of an action does with a rule: the pure validator, then the accounts."""
+        se.validate_file_context(pattern, file_type)
+        se.refuse_account_homes(pattern, accounts)
+
+    def refused(self, accounts, pattern):
+        for file_type in se.FILE_CONTEXT_TYPES:
+            with self.subTest(pattern=pattern, file_type=file_type), self.assertRaises(se.SelinuxError) as raised:
+                self.judge(accounts, pattern, file_type)
+            self.assertEqual(str(raised.exception), "selinux.home_type_refused")
+
+    def accepted(self, accounts, pattern):
+        for file_type in se.FILE_CONTEXT_TYPES:
+            with self.subTest(pattern=pattern, file_type=file_type):
+                self.judge(accounts, pattern, file_type)
+
+    def test_the_nested_home_of_a_listed_account_is_refused_with_any_type(self):
+        accounts = FakeAccounts(listed=["/home/dominio/ana"])
+        for pattern in ("/home/dominio/ana", "/home/dominio/ana(/.*)?", "/home/dominio/ana/.ssh(/.*)?",
+                        "/home/dominio/ana/docs/.git"):
+            self.refused(accounts, pattern)
+        # A visible folder inside it, and a folder that is not a home, stay open.
+        for pattern in ("/home/dominio/ana/web", "/home/dominio/ana/web(/.*)?", "/home/dominio/equipo",
+                        "/home/dominio/equipo(/.*)?", "/home/dominio/anita", "/home/dominio/an"):
+            self.accepted(accounts, pattern)
+
+    def test_the_home_of_a_real_account_outside_home_is_refused_too(self):
+        accounts = FakeAccounts(listed=["/srv/ana", "/media/usuarios/luis", "/srv/grupo/bea"])
+        for pattern in ("/srv/ana", "/srv/ana(/.*)?", "/srv/ana/.ssh", "/srv/ana/.config/app(/.*)?",
+                        "/media/usuarios/luis", "/media/usuarios/luis(/.*)?", "/srv/grupo/bea(/.*)?"):
+            self.refused(accounts, pattern)
+        for pattern in ("/srv/ana/web", "/srv/ana/web(/.*)?", "/srv/anaa", "/srv/an", "/media/usuarios/otro",
+                        "/media/usuarios/luis/fotos(/.*)?", "/srv/web", "/srv/web(/.*)?"):
+            self.accepted(accounts, pattern)
+
+    def test_a_folder_with_the_suffix_that_holds_a_home_is_refused_without_it_stays_open(self):
+        accounts = FakeAccounts(listed=["/srv/grupo/bea", "/home/dominio/ana"])
+        self.refused(accounts, "/srv/grupo(/.*)?")
+        self.accepted(accounts, "/srv/grupo")
+        self.accepted(accounts, "/srv/grupo/compartida(/.*)?")
+        self.accepted(accounts, "/srv/grupo2(/.*)?")
+
+    def test_an_account_the_database_does_not_list_is_found_by_the_name_its_folder_suggests(self):
+        for names in ({"ana": "/home/dominio/ana"}, {"ana@dominio": "/home/dominio/ana"},
+                      {"dominio\\ana": "/home/dominio/ana"}):
+            accounts = FakeAccounts(names=names)
+            for pattern in ("/home/dominio/ana", "/home/dominio/ana(/.*)?"):
+                self.refused(accounts, pattern)
+            self.accepted(accounts, "/home/dominio/ana/web")
+        # The same name with another home is another account: this folder is not its home.
+        self.accepted(FakeAccounts(names={"ana": "/home/otro/ana"}), "/home/dominio/ana")
+        # And so is a name outside /home.
+        self.refused(FakeAccounts(names={"bea": "/srv/grupo/bea"}), "/srv/grupo/bea")
+        self.accepted(FakeAccounts(names={"bea": "/srv/grupo/bea"}), "/srv/grupo/otra")
+
+    def test_an_account_the_database_does_not_list_is_found_by_the_owner_of_its_folder(self):
+        accounts = FakeAccounts(owners={"/home/dominio/ana": "/home/dominio/ana", "/srv/web": "/home/luis"})
+        self.refused(accounts, "/home/dominio/ana(/.*)?")
+        self.refused(accounts, "/home/dominio/ana")
+        # The owner of /srv/web has its home elsewhere: the folder is not a home.
+        self.accepted(accounts, "/srv/web")
+
+    def test_the_accounts_are_read_only_when_the_rule_is_judged_and_never_for_the_path_alone(self):
+        accounts = FakeAccounts()
+        with patch.object(se, "_ACCOUNTS", accounts):
+            for call in (lambda: se.validate_file_pattern("/srv/web(/.*)?"),
+                         lambda: se.validate_remove_file_context("/home/dominio/ana"),
+                         lambda: se.validate_file_context("/home/dominio/ana(/.*)?", "user_home_t"),
+                         lambda: se.build_set_file_context("/home/dominio/ana", "user_home_t", CONTEXT_BINARIES),
+                         lambda: se.pattern_base("/srv/web(/.*)?"),
+                         lambda: se.fcontext_regex("/srv/a.b")):
+                call()
+            self.assertEqual(accounts.asked, [])
+            with self.assertRaises(se.SelinuxError):
+                se.validate_file_context("/home/ana", "user_home_t")
+            with self.assertRaises(se.SelinuxError):
+                se.validate_file_context("/home/ana/.ssh", "user_home_t")
+            self.assertEqual(accounts.asked, [])
+            # Judged as an action, the accounts are asked: the listed ones, and each folder of the path.
+            se.refuse_account_homes("/srv/web")
+            self.assertEqual(accounts.asked, ["homes", ("named", "web"), ("named", "web@srv"),
+                                              ("named", "srv\\web"), ("owner", "/srv/web")])
+
+    def test_the_removal_of_a_rule_is_never_limited_by_the_accounts(self):
+        accounts = FakeAccounts(listed=["/home/dominio/ana"])
+        with patch.object(se, "_ACCOUNTS", accounts):
+            self.assertEqual(se.validate_remove_file_context("/home/dominio/ana(/.*)?"),
+                             "/home/dominio/ana(/.*)?")
+            argv = se.build_remove_file_context("/home/dominio/ana(/.*)?", CONTEXT_BINARIES)
+        self.assertEqual(argv, [PKEXEC, SEMANAGE, "fcontext", "-d", "/home/dominio/ana(/.*)?"])
+        self.assertEqual(accounts.asked, [])
+
+    def test_the_system_accounts_keep_only_the_real_ones_with_a_plain_absolute_home(self):
+        def entry(uid, home):
+            return types.SimpleNamespace(pw_uid=uid, pw_dir=home)
+
+        entries = [entry(0, "/root"), entry(999, "/srv/ftp"), entry(1000, "/home/ana"),
+                   entry(1001, "//home//dominio/./luis/"), entry(1002, "relative/home"), entry(1003, "/"),
+                   entry(1004, "/home/../etc"), entry(1005, ""), entry(1006, None), entry(65534, "/srv/nadie"),
+                   entry(4294967294, "/srv/nfs"), entry(60001, "/home/homed")]
+        fake = types.SimpleNamespace(
+            getpwall=lambda: entries,
+            getpwnam=lambda name: {"ana": entries[2], "ftp": entries[1], "ghost": entry(1007, "/home/x")}[name],
+            getpwuid=lambda uid: {1000: entries[2], 999: entries[1]}[uid])
+        accounts = se.SystemAccounts()
+        with patch.object(se, "pwd", fake):
+            self.assertEqual(accounts.homes(), [("home", "ana"), ("home", "dominio", "luis"), ("home", "homed")])
+            self.assertEqual(accounts.named("ana"), ("home", "ana"))
+            self.assertIsNone(accounts.named("ftp"))
+            self.assertIsNone(accounts.named("nobody-here"))
+            with patch.object(se.os, "lstat", return_value=types.SimpleNamespace(st_uid=1000)):
+                self.assertEqual(accounts.owner("/home/ana"), ("home", "ana"))
+            with patch.object(se.os, "lstat", return_value=types.SimpleNamespace(st_uid=999)):
+                self.assertIsNone(accounts.owner("/srv/ftp"))
+            with patch.object(se.os, "lstat", return_value=types.SimpleNamespace(st_uid=4242)):
+                self.assertIsNone(accounts.owner("/srv/x"))
+            with patch.object(se.os, "lstat", side_effect=FileNotFoundError):
+                self.assertIsNone(accounts.owner("/srv/missing"))
+        broken = types.SimpleNamespace(getpwall=lambda: (_ for _ in ()).throw(OSError("nss")))
+        with patch.object(se, "pwd", broken):
+            self.assertEqual(accounts.homes(), [])
+
+
+
 class ContextBackendTests(unittest.TestCase):
     def plan(self, function, *args, run=None, binaries=CONTEXT_BINARIES, **options):
         run = run or ScriptedRun()
@@ -2193,6 +2331,27 @@ class ContextBackendTests(unittest.TestCase):
         result, run = self.plan(se.remove_context, pattern, readers=readers(files=files))
         self.assertEqual((result["ok"], result["revert"]), (True, None))
         self.assertEqual(run.privileged()[0], [PKEXEC, SEMANAGE, "fcontext", "-d", pattern])
+
+    def test_a_rule_over_the_nested_home_of_an_account_is_never_run(self):
+        accounts = FakeAccounts(listed=["/home/dominio/ana", "/srv/bea"])
+        for pattern in ("/home/dominio/ana(/.*)?", "/home/dominio/ana", "/srv/bea(/.*)?"):
+            for function in (se.preview_context, se.set_context):
+                with self.subTest(function=function.__name__, pattern=pattern), \
+                        patch.object(se, "_ACCOUNTS", accounts), self.assertRaises(se.SelinuxError) as raised:
+                    self.plan(function, pattern, "user_home_t", run=no_run)
+                self.assertEqual(str(raised.exception), "selinux.home_type_refused")
+
+    def test_an_old_rule_over_the_nested_home_of_an_account_is_removed_and_not_offered_back(self):
+        pattern = "/home/dominio/ana(/.*)?"
+        local = POLICY_FILES + "file_contexts.local"
+        files = {**FILE_RULES, local: FILE_RULES[local] + f"{pattern}\tsystem_u:object_r:user_home_t:s0\n"}
+        with patch.object(se, "_ACCOUNTS", FakeAccounts(listed=["/home/dominio/ana"])):
+            result, run = self.plan(se.remove_context, pattern, readers=readers(files=files))
+        self.assertEqual((result["ok"], result["revert"]), (True, None))
+        self.assertEqual(run.privileged()[0], [PKEXEC, SEMANAGE, "fcontext", "-d", pattern])
+        # Where no account has that home the same removal still offers the rule back.
+        result, run = self.plan(se.remove_context, pattern, readers=readers(files=files))
+        self.assertEqual(result["revert"]["action"], "set-context")
 
     def test_an_old_rule_over_a_hidden_home_folder_is_removed_and_not_offered_back(self):
         pattern = "/home/ana/.ssh(/.*)?"
