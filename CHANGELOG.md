@@ -25,8 +25,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Bluetooth, procesador, gráfica, memoria, temperatura y pantalla, la vista de tareas y los campos de
   texto se dimensionan con `Theme.scaled()`, y las terminales flotantes temáticas usan
   `Theme.bodyFontSize` (de 13 a 20 píxeles); el porcentaje de batería de la barra de Eleven y
-  Crystal sigue a la altura de la barra y no crece. Un `resolved.json` anterior sin `textScale` se regenera y uno
-  con un valor no válido usa 100 con un aviso, sin descartar el resto. No añade sondeos al arrancar.
+  Crystal sigue a la altura de la barra y no crece. Un `resolved.json` anterior sin
+  `textScale` se regenera y uno con un valor no válido usa 100 con un aviso, sin
+  descartar el resto. No añade sondeos al arrancar.
 - **Las pruebas ya no dependen del idioma heredado del entorno (#402).** Con la regla de idioma
   del sistema (#397), `test_swayshellctl_lock_invokes_ipc_and_reports_error_when_unavailable`
   fallaba si quien las lanzaba tenía `LANG=en_US.UTF-8` (esperaba «No se pudo bloquear» y salía

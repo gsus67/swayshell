@@ -183,8 +183,9 @@ anteriores tras desinstalar. En Sway, Cristal se distingue de Transparente por s
   o `prefer-light`. Un quinto argumento opcional, el factor de texto (`1.00` a
   `1.50`, validado antes de cualquier efecto), fija además el
   `text-scaling-factor` de `org.gnome.desktop.interface`; swayshell solo lo
-  pasa cuando `config.json` declara `textScale`, y sin él no toca ese ajuste. El portal de ajustes de GTK publica esta preferencia cuando está
-  activo. Thunar puede requerir un reinicio para releer `settings.ini`.
+  pasa cuando `config.json` declara `textScale`, y sin él no toca ese ajuste.
+  El portal de ajustes de GTK publica esta preferencia cuando está activo. Thunar
+  puede requerir un reinicio para releer `settings.ini`.
 - El lector de paleta valida los colores y los ajustes de `palette.json`.
 - El resolvedor de módulos coloca las pastillas en las secciones que ya usa el arrastre.
 - El script de Sway valida cada RGB antes de escribir comandos en el bloque que retira el instalador.
