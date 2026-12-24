@@ -894,6 +894,7 @@ class IconRepairTests(DisksLayout):
         self.device_number = 64
         self.pending = self.directory / "pending"
         self.during_rule = None
+        self.during_query = None
         self.during_relabel = None
 
     def context(self, path):
@@ -940,6 +941,8 @@ class IconRepairTests(DisksLayout):
         if step == self.failing:
             return SimpleNamespace(returncode=1, stdout="")
         if step == "query":
+            if self.during_query:
+                self.during_query()
             return SimpleNamespace(returncode=0, stdout=self.local)
         if step == "rule" and self.during_rule:
             self.during_rule()
@@ -1713,6 +1716,19 @@ class IconRepairTests(DisksLayout):
         self.assertIn(disks.t("startmenu.disks_icons_nested", name=str(self.point)), out)
         self.assertFalse(self.pending.exists())
 
+    def test_a_disk_that_changes_while_the_query_waits_for_sudo_is_not_ruled(self):
+        mounted = f"/dev/sda1 {self.point} ext4 rw,seclabel 0 0\n"
+        nested = disks.t("startmenu.disks_icons_nested", name=str(self.point))
+        unmounted = disks.t("startmenu.disks_icons_unmounted", name=str(self.point))
+        for change, text in ((self.unmount, unmounted), (self.mount_inside, nested)):
+            with self.subTest(change=change):
+                self.mounts.write_text(mounted)
+                self.calls, self.during_query = [], change
+                code, out = self.repair()
+                self.assertEqual((code, self.calls), (2, [self.query()]))
+                self.assertIn(text, out)
+                self.assertFalse(self.pending.exists())
+
     def test_a_mount_that_appears_before_restorecon_prevents_it(self):
         self.during_rule = self.mount_inside
         code, out = self.repair()
@@ -1752,6 +1768,8 @@ class IconRepairTests(DisksLayout):
         code, out = self.repair()
         self.assertEqual((code, self.calls), (0, [self.query(), self.relabel()]))
         self.assertIn(disks.t("startmenu.disks_icons_rule_exists", name=str(self.point)), out)
+        # La consulta va después de confirmar, así que el alta se muestra aunque no se ejecute.
+        self.assertIn(shlex.join(self.add()), out)
         self.assertIsNone(self.state())
 
     def test_an_existing_rule_with_an_unchanged_label_only_runs_restorecon(self):

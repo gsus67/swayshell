@@ -824,15 +824,20 @@ def repair_icons(value, *, runner, mount_root=MOUNT_ROOT, enforce=SELINUX_ENFORC
     print(t("startmenu.disks_icons_warning", name=value))
     if not confirm("startmenu.terminal_confirm"):
         return None
-    # El disco puede haberse desmontado mientras la pregunta esperaba respuesta.
-    if not usable():
-        print(t("startmenu.disks_icons_rejected"))
-        return 2
-    if not same_disk():
-        print(t("startmenu.disks_icons_unmounted", name=value))
-        return 2
-    if nested():
-        return 2
+
+    def recheck():
+        # El disco puede haberse desmontado mientras se esperaba una respuesta o la contraseña.
+        if not usable():
+            print(t("startmenu.disks_icons_rejected"))
+            return 2
+        if not same_disk():
+            print(t("startmenu.disks_icons_unmounted", name=value))
+            return 2
+        return 2 if nested() else None
+
+    stopped = recheck()
+    if stopped is not None:
+        return stopped
     # «semanage -a» modificaría sin avisar una regla previa: se consulta antes de aplicar nada,
     # pero solo tras la confirmación, porque la consulta también se ejecuta con sudo.
     output = query_output(query, runner)
@@ -847,6 +852,10 @@ def repair_icons(value, *, runner, mount_root=MOUNT_ROOT, enforce=SELINUX_ENFORC
         for line in conflicts:
             print("  " + "".join(char for char in line if char.isprintable()))
         return 1
+    # La consulta con sudo puede haber esperado la contraseña: se repite justo antes de aplicar.
+    stopped = recheck()
+    if stopped is not None:
+        return stopped
     if own:
         print(t("startmenu.disks_icons_rule_exists", name=value))
     marker = (pending or pending_dir()) / Path(value).name
