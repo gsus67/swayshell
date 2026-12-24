@@ -64,6 +64,8 @@ POINT_UNREADABLE = 9
 FSTAB_CHANGED = 10
 # fstab sin tocar, pero quedó el archivo preparado o el punto creado: hay que retirarlos a mano.
 CLEANUP_FAILED = 11
+# Ambas cosas a la vez: fstab cambió (no se tocó) y además no se pudo retirar lo temporal.
+FSTAB_CHANGED_CLEANUP_FAILED = 12
 MARKER = "# swayshell:"
 # Sin esta opción gvfs oculta el montaje fstab y no aparece en el gestor de archivos.
 GVFS_SHOW = "x-gvfs-show"
@@ -570,7 +572,8 @@ def apply(plan, runner):
     El paso de reemplazo (REPLACE_SCRIPT) compara /etc/fstab con el texto con el que se preparó el
     cambio y lo sustituye en el mismo comando elevado, sin pasos intermedios entre ambas cosas. Si
     difiere (se editó durante la confirmación o durante los pasos previos) devuelve FSTAB_CHANGED sin
-    reemplazarlo ni restaurar la copia, que pisaría ese cambio. Un fallo antes del reemplazo deja
+    reemplazarlo ni restaurar la copia, que pisaría ese cambio (si además no se puede retirar lo
+    temporal devuelve FSTAB_CHANGED_CLEANUP_FAILED, para avisar de ambas cosas). Un fallo antes del reemplazo deja
     fstab intacto: solo se retiran el archivo preparado y el punto creado (1, o CLEANUP_FAILED si algo
     queda). Tras el reemplazo, un fallo restaura la copia (1, o 4 si no se confirma).
     """
@@ -597,8 +600,9 @@ def apply(plan, runner):
                 return 5
             if args == replace_args:
                 if getattr(result, "returncode", None) == FSTAB_CHANGED:
-                    return abort(False, FSTAB_CHANGED, CLEANUP_FAILED)
-                # Sin respuesta (tiempo agotado...): si el archivo preparado ya no está, el mv se hizo.
+                    return abort(False, FSTAB_CHANGED, FSTAB_CHANGED_CLEANUP_FAILED)
+                # Otro fallo del paso (o sin respuesta si no se pudo ejecutar): el renombrado del archivo
+                # preparado es lo último que hace el comando; si ese archivo ya no existe, se reemplazó.
                 replaced = not plan["staged"].exists()
             return abort(True, 1, 4) if replaced else abort(False, 1, CLEANUP_FAILED)
         backed_up = backed_up or args == backup_args
@@ -964,7 +968,8 @@ def run(action, value, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
     result = apply(plan, runner)
     print(t({4: "startmenu.disks_restore_failed", 5: "startmenu.disks_backup_failed",
              FSTAB_CHANGED: "startmenu.disks_fstab_changed",
-             CLEANUP_FAILED: "startmenu.disks_cleanup_failed"}.get(
+             CLEANUP_FAILED: "startmenu.disks_cleanup_failed",
+             FSTAB_CHANGED_CLEANUP_FAILED: "startmenu.disks_fstab_changed_cleanup_failed"}.get(
         result, "startmenu.disks_rolled_back")) if result else
           t("startmenu.disks_repaired" if plan.get("repair") else "startmenu.disks_enabled"
             if action == MOUNT_AT_BOOT else "startmenu.disks_disabled", name=plan["name"]))

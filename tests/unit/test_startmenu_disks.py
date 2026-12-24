@@ -38,6 +38,7 @@ REQUIRED_KEYS = (
     "startmenu.disks_mnt_link", "startmenu.disks_mnt_missing", "startmenu.disks_point_busy",
     "startmenu.disks_point_unreadable", "startmenu.disks_mnt_link_unchanged", "startmenu.disks_mnt_absent",
     "startmenu.disks_fstab_changed", "startmenu.disks_cleanup_failed",
+    "startmenu.disks_fstab_changed_cleanup_failed",
 )
 
 
@@ -832,7 +833,8 @@ class StagedVerificationTests(DisksLayout):
 
     def test_fstab_changed_before_the_replacement_is_kept_in_every_action(self):
         self.assertNotIn(disks.FSTAB_CHANGED, {disks.MNT_LINK, disks.POINT_BUSY, disks.MNT_MISSING,
-                                               disks.POINT_UNREADABLE, 0, 1, 2, 3, 4, 5})
+                                               disks.POINT_UNREADABLE, disks.CLEANUP_FAILED,
+                                               disks.FSTAB_CHANGED_CLEANUP_FAILED, 0, 1, 2, 3, 4, 5})
         point = self.mount_root / "DATOS"
         for name, action, text, row in self.changed_scenarios():
             steps = ["wait", disks.CP, disks.INSTALL, disks.FINDMNT]
@@ -941,11 +943,16 @@ class StagedVerificationTests(DisksLayout):
                         patch("sys.stdout", new_callable=io.StringIO) as out:
                     code = disks.run(disks.MOUNT_AT_BOOT, "1234-ABCD", 1000, 1000, rows=[self.row()],
                                      runner=run, **self.paths())
-                self.assertEqual(code, disks.CLEANUP_FAILED)
-                self.assertIn(disks.t("startmenu.disks_cleanup_failed"), out.getvalue())
-                for key in ("startmenu.disks_rolled_back", "startmenu.disks_restore_failed",
+                # Si además fstab cambió, el aviso lo dice: un resultado no tapa al otro.
+                shown = ("startmenu.disks_fstab_changed_cleanup_failed" if changed
+                         else "startmenu.disks_cleanup_failed")
+                self.assertEqual(code, disks.FSTAB_CHANGED_CLEANUP_FAILED if changed else disks.CLEANUP_FAILED)
+                self.assertIn(disks.t(shown), out.getvalue())
+                for key in ("startmenu.disks_cleanup_failed", "startmenu.disks_fstab_changed_cleanup_failed",
+                            "startmenu.disks_rolled_back", "startmenu.disks_restore_failed",
                             "startmenu.disks_fstab_changed"):
-                    self.assertNotIn(disks.t(key), out.getvalue())
+                    if key != shown:
+                        self.assertNotIn(disks.t(key), out.getvalue())
                 edit = "# editado a mano\n" if changed else ""
                 self.assertEqual(self.fstab.read_text(), "# original\n" + edit)
                 self.assertEqual([call for call in runner.calls
