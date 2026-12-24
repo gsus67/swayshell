@@ -106,6 +106,65 @@ class SceneTests(unittest.TestCase):
         self.assertFalse(state["DP-9"]["active"])
         self.assertFalse(sway.went_dark)
 
+    def test_a_lit_monitor_outside_the_scene_is_turned_off_and_never_left_on_top(self):
+        self.save(NAME, [copy.deepcopy(OUTPUTS[0]), copy.deepcopy(OUTPUTS[1])])
+        sway = FakeSway()
+        sway.apply("DP-9", ["enable"])
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True}))
+        state = sway.state()
+        self.assertFalse(state["DP-9"]["active"])
+        self.assertTrue(state["eDP-1"]["active"])
+        self.assertTrue(state["HDMI-A-1"]["active"])
+        self.assertFalse(sway.went_dark)
+        self.assertEqual({call[4] for call in sway.commands}, {"DP-9"})
+
+    def test_a_stray_monitor_is_turned_off_together_with_the_changes_of_the_scene(self):
+        self.save(NAME, [copy.deepcopy(OUTPUTS[0]), copy.deepcopy(OUTPUTS[1])])
+        sway = FakeSway()
+        sway.apply("DP-9", ["enable"])
+        sway.apply("eDP-1", ["position", "700", "50"])
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True}))
+        state = sway.state()
+        self.assertFalse(state["DP-9"]["active"])
+        self.assertEqual(state["eDP-1"]["x"], 0)
+        self.assertFalse(sway.went_dark)
+
+    def test_an_unlit_monitor_outside_the_scene_is_not_touched(self):
+        self.save(NAME, [copy.deepcopy(OUTPUTS[0]), copy.deepcopy(OUTPUTS[1])])
+        sway = FakeSway()
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True, "unchanged": True}))
+        self.assertEqual(sway.commands, [])
+
+    def test_the_list_and_the_delete_work_without_sway(self):
+        self.save()
+
+        def failing(argv):
+            raise CLI.DisplayError(CLI.ERROR_SWAYMSG)
+
+        self.assertEqual(self.run_cli("scenes", sway=failing),
+                         (0, {"ok": True, "scenes": [{"name": NAME, "missing": None}]}))
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=failing),
+                         (1, {"ok": False, "error": "display.error_swaymsg"}))
+        self.assertEqual(self.run_cli("scene-delete", NAME, sway=failing), (0, {"ok": True}))
+        self.assertEqual(self.stored(), {})
+
+    def test_names_are_normalized_so_one_name_is_one_scene(self):
+        composed, decomposed = "Caf\u00e9", "Cafe\u0301"
+        self.save(decomposed)
+        self.assertEqual(list(self.stored()), [composed])
+        self.save(composed)
+        self.assertEqual(list(self.stored()), [composed])
+        self.assertEqual(self.run_cli("scene-apply", decomposed), (0, {"ok": True, "unchanged": True}))
+        self.assertEqual(self.run_cli("scene-delete", decomposed), (0, {"ok": True}))
+        self.assertEqual(self.stored(), {})
+
+    def test_a_file_with_a_name_that_is_not_normalized_is_refused(self):
+        self.save()
+        data = json.loads(self.path.read_text())
+        data["scenes"]["Cafe\u0301"] = data["scenes"].pop(NAME)
+        self.path.write_text(json.dumps(data))
+        self.assertEqual(self.run_cli("scenes"), (1, {"ok": False, "error": "display.error_scenes_file"}))
+
     def test_missing_monitor_is_reported_and_nothing_is_ordered(self):
         self.save()
         sway = FakeSway(outputs=without("eDP-1"))
@@ -319,13 +378,46 @@ class ScenePanelTests(unittest.TestCase):
         self.assertEqual(self.source.count("panel.readScenes();"), 3)
 
     def test_a_reply_without_a_list_leaves_no_scenes_instead_of_failing(self):
-        self.assertIn("panel.scenes = Array.isArray(result.scenes) ? result.scenes : [];", self.source)
+        self.assertIn("read = Array.isArray(result.scenes) ? result.scenes : [];", self.source)
         self.assertNotIn("panel.scenes = result.scenes;", self.source)
+
+    def test_the_list_is_reassigned_only_when_it_changes_so_the_buttons_keep_the_focus(self):
+        self.assertIn("JSON.stringify(read) !== JSON.stringify(panel.scenes)", self.source)
+        self.assertEqual(self.source.count("panel.scenes = "), 1)
+
+    def test_a_failed_read_is_an_error_and_not_an_empty_list(self):
+        self.assertIn("property string scenesError", self.source)
+        self.assertIn("objectName: \"displayScenesError\"", self.source)
+        self.assertIn('panel.scenesError === ""', self.source)
+        self.assertIn("panel.scenesError = failed;", self.source)
+
+    def test_delete_and_replace_ask_first(self):
+        for part in ("function askDeleteScene(", "function confirmScene(", "property var sceneAsk",
+                     "display.scene_delete_confirm", "display.scene_replace_confirm",
+                     'objectName: "displaySceneDeleteConfirmation"',
+                     'objectName: "displaySceneReplaceConfirmation"'):
+            self.assertIn(part, self.source)
+        # El botón de borrar ya no borra: pregunta.
+        self.assertIn("panel.askDeleteScene(scene.modelData.name)", self.source)
+        self.assertNotIn("function deleteScene(", self.source)
+        body = self.function("saveScene")
+        self.assertIn('kind: "replace"', body)
+
+    def test_the_scene_controls_are_tab_stops_that_keep_and_give_back_the_focus(self):
+        body = self.function("outsideFocus")
+        for name in ("displayCanvas", "displayIdentify", "displayChoose", "displayScene", "displaySceneDelete",
+                     "displaySceneSave", "displaySceneName"):
+            self.assertIn(f'"{name}"', body)
+        self.assertIn("function sceneButton(", self.source)
+        self.assertIn("row.giveBackFocus(asked.control, asked.scene", self.source)
+        self.assertIn('control: "displayScene"', self.function("applyScene"))
+        self.assertIn("scene.modelData.missing === true", self.source)
 
     def test_texts_exist_in_both_languages(self):
         keys = {"display.scenes", "display.scenes_empty", "display.scene_name", "display.scene_save",
                 "display.scene_apply", "display.scene_delete", "display.scene_delete_named",
-                "display.scene_missing_note", "display.error_invalid_scene", "display.error_scene_missing",
+                "display.scene_missing_note", "display.scene_delete_confirm", "display.scene_replace_confirm",
+                "display.error_invalid_scene", "display.error_scene_missing",
                 "display.error_scene_unknown", "display.error_scenes_file", "display.error_scenes_limit"}
         for language in ("es", "en"):
             messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))

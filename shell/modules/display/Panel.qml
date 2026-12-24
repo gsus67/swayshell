@@ -178,8 +178,13 @@ Item {
         for (let index = 0; index < rows.count; index++) {
             const row = rows.itemAt(index);
             if (row && sameMonitor(row.modelData, asked))
-                row.giveBackFocus(asked.control);
+                row.giveBackFocus(asked.control, asked.scene ?? "");
         }
+    }
+
+    // El botón que recupera esa escena, si se ve.
+    function sceneButton(name: string): var {
+        return rows.controls(contents).find(control => control.objectName === "displayScene" && control.sceneOf === name);
     }
 
     // El teclado está en un control del panel que se ve: un control oculto conserva el foco de Qt,
@@ -206,16 +211,22 @@ Item {
     property var outsideMark: null
 
     // Los controles con el teclado que no son de las filas de ajustes: el lienzo, el botón de
-    // identificar y los de elegir monitor. Al releer se recrean o se ocultan, y el teclado puede
-    // quedarse en uno que ya no se ve. Devuelve {control, name, reason} o null.
+    // identificar, los de elegir monitor y los de las escenas. Al releer se recrean o se ocultan, y el
+    // teclado puede quedarse en uno que ya no se ve. Devuelve {control, name, reason} o null.
     function outsideFocus(): var {
-        const outside = ["displayCanvas", "displayIdentify", "displayChoose"];
+        const outside = ["displayCanvas", "displayIdentify", "displayChoose", "displayScene", "displaySceneDelete",
+                         "displaySceneSave", "displaySceneName"];
         for (let item = panel.Window.activeFocusItem; item && item !== contents; item = item.parent) {
             if (outside.includes(item.objectName))
-                return {control: item.objectName, name: item.modelData?.name ?? "",
+                return {control: item.objectName, name: controlName(item),
                         reason: item.focusReason ?? Qt.OtherFocusReason};
         }
         return null;
+    }
+
+    // A qué monitor o escena pertenece un control que se repite: el de la misma pantalla o escena.
+    function controlName(item: var): string {
+        return item.modelData?.name ?? item.sceneOf ?? "";
     }
 
     // Tras releer, el teclado vuelve al mismo control (el de la misma pantalla, si hay varios); si
@@ -224,7 +235,7 @@ Item {
         if (mark === null || focusInside())
             return;
         const found = rows.controls(contents).filter(control => control.objectName === mark.control);
-        const control = found.find(candidate => (candidate.modelData?.name ?? "") === mark.name) ?? found[0];
+        const control = found.find(candidate => controlName(candidate) === mark.name) ?? found[0];
         if (control)
             control.forceActiveFocus(mark.reason);
         else
@@ -259,14 +270,20 @@ Item {
     property bool scenesOpen: false
     // Se pidió leer las escenas mientras se leían: se leen otra vez al terminar.
     property bool scenesAgain: false
+    // La última lectura de las escenas falló (clave de error): vacío y fallo no se confunden.
+    property string scenesError: ""
+    // La escena por la que se pregunta, {kind: "delete" | "replace", name}, o null: borrar y guardar con
+    // un nombre que ya existe piden confirmación.
+    property var sceneAsk: null
 
     function toggleScenes(): void {
         scenesOpen = !scenesOpen;
+        sceneAsk = null;
         if (scenesOpen)
             readScenes();
     }
 
-    // Se leen al desplegar la sección, al cambiar las pantallas conectadas (de ellas depende qué
+    // Se leen al desplegar la sección, cuando cambia lo leído de las pantallas (de ellas depende qué
     // escenas se pueden recuperar) y al guardar o borrar una.
     function readScenes(): void {
         if (sceneReader.running) {
@@ -277,16 +294,34 @@ Item {
         sceneReader.running = true;
     }
 
-    function saveScene(): void {
-        if (busy || unsettled || sceneName.trim() === "")
-            return;
-        apply(["scene-save", sceneName.trim()]);
+    // El CLI guarda los nombres en NFC: el mismo nombre compuesto o descompuesto es la misma escena.
+    function sceneKey(name: string): string {
+        return typeof name.normalize === "function" ? name.normalize("NFC") : name;
     }
 
-    function deleteScene(name: string): void {
-        if (busy)
+    // Con un nombre que ya existe se pregunta antes de sustituirla.
+    function saveScene(): void {
+        const name = sceneKey(sceneName.trim());
+        if (busy || unsettled || name === "")
             return;
-        apply(["scene-delete", name]);
+        if ((scenes ?? []).some(scene => scene.name === name))
+            sceneAsk = {kind: "replace", name: name};
+        else
+            apply(["scene-save", name]);
+    }
+
+    function askDeleteScene(name: string): void {
+        if (!busy)
+            sceneAsk = {kind: "delete", name: name};
+    }
+
+    // Confirmada la pregunta: el nombre es el de la pregunta, no el que haya ahora en el campo.
+    function confirmScene(): void {
+        const asked = sceneAsk;
+        sceneAsk = null;
+        if (asked === null || busy || (asked.kind === "replace" && unsettled))
+            return;
+        apply([asked.kind === "delete" ? "scene-delete" : "scene-save", asked.name]);
     }
 
     // Lo que hay ahora en todas las pantallas, encendidas o apagadas: al deshacer vuelven las que
@@ -321,7 +356,7 @@ Item {
             return;
         defer();
         confirmed = sceneSnapshot();
-        pending = Object.assign(identity(lit), {control: "displayScene", layout: true});
+        pending = Object.assign(identity(lit), {control: "displayScene", scene: scene.name, layout: true});
         apply(["scene-apply", scene.name]);
     }
 
@@ -1079,15 +1114,30 @@ Item {
         script: "modules/display/display_cli.py"
         arguments: ["scenes"]
         onExited: code => {
+            let read = [];
+            let failed = "";
             try {
                 const result = JSON.parse(sceneReader.text);
                 if (code !== 0 || result.ok !== true)
                     throw new Error(result.error ?? "");
-                panel.scenes = Array.isArray(result.scenes) ? result.scenes : [];
+                read = Array.isArray(result.scenes) ? result.scenes : [];
             } catch (failure) {
-                panel.scenes = [];
-                panel.writeError = panel.errorKey(String(failure.message ?? ""));
+                failed = panel.errorKey(String(failure.message ?? ""));
             }
+            panel.scenesError = failed;
+            // Sin cambios no se recrean los botones: un evento no debe quitar el foco.
+            if (JSON.stringify(read) !== JSON.stringify(panel.scenes)) {
+                // Al reasignar se recrean los botones: se anota dónde estaba el teclado, salvo que ya
+                // lo esté de antes de releer las pantallas (aún sin devolver).
+                if (panel.outsideMark === null)
+                    panel.outsideMark = panel.outsideFocus();
+                panel.scenes = read;
+                if (panel.outsideMark !== null)
+                    revealFocusLater.start();
+            }
+            // La pregunta de una escena que ya no está no tiene a qué referirse.
+            if (panel.sceneAsk?.kind === "delete" && !panel.scenes.some(scene => scene.name === panel.sceneAsk.name))
+                panel.sceneAsk = null;
             if (panel.scenesAgain)
                 panel.readScenes();
         }
@@ -1618,11 +1668,27 @@ Item {
 
         Text {
             width: parent.width
-            visible: panel.tab === 0 && panel.scenesOpen && (panel.scenes ?? []).length === 0
+            visible: panel.tab === 0 && panel.scenesOpen && panel.scenesError === ""
+                && (panel.scenes ?? []).length === 0
             text: I18n.t("display.scenes_empty")
             textFormat: Text.PlainText
             wrapMode: Text.WordWrap
             color: Theme.text
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.bodyFontSize
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
+        }
+
+        // Fallo al leer las escenas: no es lo mismo que no tener ninguna.
+        Text {
+            objectName: "displayScenesError"
+            width: parent.width
+            visible: panel.tab === 0 && panel.scenesOpen && panel.scenesError !== ""
+            text: I18n.t(panel.scenesError)
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: Theme.critical
             font.family: Theme.fontFamily
             font.pixelSize: Theme.bodyFontSize
             Accessible.role: Accessible.StaticText
@@ -1635,6 +1701,7 @@ Item {
             Column {
                 id: scene
                 required property var modelData
+                readonly property bool asking: panel.sceneAsk?.kind === "delete" && panel.sceneAsk.name === modelData.name
                 width: contents.width
                 spacing: Math.round(Theme.spacing / 4)
                 visible: panel.tab === 0
@@ -1645,27 +1712,31 @@ Item {
 
                     IconButton {
                         objectName: "displayScene"
+                        // De qué escena es: tras releer, el teclado vuelve a la misma.
+                        property string sceneOf: scene.modelData.name
                         Layout.fillWidth: true
                         elideLabel: true
                         label: scene.modelData.name
                         description: I18n.t("display.scene_apply", {name: scene.modelData.name})
-                        interactive: !panel.busy && !panel.unsettled && !scene.modelData.missing
+                        interactive: !panel.busy && !panel.unsettled && scene.modelData.missing !== true
                         onClicked: panel.applyScene(scene.modelData)
                     }
 
                     IconButton {
+                        id: deleteButton
                         objectName: "displaySceneDelete"
+                        property string sceneOf: scene.modelData.name
                         icon: Icons.glyph("trash")
                         label: I18n.t("display.scene_delete")
                         description: I18n.t("display.scene_delete_named", {name: scene.modelData.name})
-                        interactive: !panel.busy
-                        onClicked: panel.deleteScene(scene.modelData.name)
+                        interactive: !panel.busy && !scene.asking
+                        onClicked: panel.askDeleteScene(scene.modelData.name)
                     }
                 }
 
                 Text {
                     width: parent.width
-                    visible: scene.modelData.missing
+                    visible: scene.modelData.missing === true
                     text: I18n.t("display.scene_missing_note")
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
@@ -1674,6 +1745,34 @@ Item {
                     font.pixelSize: Theme.labelFontSize
                     Accessible.role: Accessible.StaticText
                     Accessible.name: text
+                }
+
+                Text {
+                    width: parent.width
+                    visible: scene.asking
+                    text: I18n.t("display.scene_delete_confirm", {name: scene.modelData.name})
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.text
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                ConfirmationButtons {
+                    objectName: "displaySceneDeleteConfirmation"
+                    active: scene.asking
+                    canConfirm: !panel.busy
+                    question: I18n.t("display.scene_delete_confirm", {name: scene.modelData.name})
+                    onCanceled: {
+                        panel.sceneAsk = null;
+                        deleteButton.forceActiveFocus();
+                    }
+                    onConfirmed: {
+                        sceneField.forceActiveFocus();
+                        panel.confirmScene();
+                    }
                 }
             }
         }
@@ -1684,21 +1783,58 @@ Item {
             spacing: Theme.spacing
 
             ThemedField {
+                id: sceneField
                 objectName: "displaySceneName"
                 Layout.fillWidth: true
                 text: panel.sceneName
                 placeholder: I18n.t("display.scene_name")
                 description: I18n.t("display.scene_name")
                 maximumLength: 40
-                onEdited: value => panel.sceneName = value
+                onEdited: value => {
+                    panel.sceneName = value;
+                    // Otro nombre: la pregunta de sustituir era por el anterior.
+                    if (panel.sceneAsk?.kind === "replace")
+                        panel.sceneAsk = null;
+                }
                 onAccepted: panel.saveScene()
             }
 
             IconButton {
+                id: saveButton
                 objectName: "displaySceneSave"
                 label: I18n.t("display.scene_save")
                 interactive: !panel.busy && !panel.unsettled && panel.sceneName.trim() !== ""
+                    && panel.sceneAsk?.kind !== "replace"
                 onClicked: panel.saveScene()
+            }
+        }
+
+        Text {
+            width: parent.width
+            visible: replaceConfirmation.active
+            text: I18n.t("display.scene_replace_confirm", {name: panel.sceneAsk?.name ?? ""})
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: Theme.text
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.bodyFontSize
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
+        }
+
+        ConfirmationButtons {
+            id: replaceConfirmation
+            objectName: "displaySceneReplaceConfirmation"
+            active: panel.tab === 0 && panel.scenesOpen && panel.sceneAsk?.kind === "replace"
+            canConfirm: !panel.busy && !panel.unsettled
+            question: I18n.t("display.scene_replace_confirm", {name: panel.sceneAsk?.name ?? ""})
+            onCanceled: {
+                panel.sceneAsk = null;
+                saveButton.forceActiveFocus();
+            }
+            onConfirmed: {
+                sceneField.forceActiveFocus();
+                panel.confirmScene();
             }
         }
 
@@ -1736,11 +1872,12 @@ Item {
                 }
 
                 // Si el teclado sigue en la pregunta, vuelve a `control`; si se fue a otro sitio, no.
-                function giveBackFocus(control: string): void {
+                function giveBackFocus(control: string, scene: string): void {
                     for (let item = panel.focusedItem; item; item = item.parent) {
                         if (item === buttons) {
-                            // El lienzo no es de la fila: lo movido con él se devuelve a él.
+                            // El lienzo y las escenas no son de la fila: lo movido con ellos se devuelve a ellos.
                             const target = control === "displayCanvas" ? (canvas.visible ? canvas : undefined)
+                                : control === "displayScene" ? panel.sceneButton(scene)
                                 : rows.controls(entry).find(found => found.objectName === control);
                             // Si su pestaña ya no está a la vista, el teclado va a la pestaña en que se está.
                             (target ?? rows.controls(tabs).find(found => found.highlighted))?.forceActiveFocus();

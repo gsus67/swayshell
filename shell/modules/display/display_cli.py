@@ -26,7 +26,12 @@ bloque gestionado de outputs.conf, y `scene-save` y `scene-delete`, el archivo d
 Las escenas son disposiciones con nombre: `scene-save` guarda la actual (cada monitor, por marca, modelo y
 serie antes que por conector) en display-scenes.json, en el perfil del usuario y con escritura atómica.
 `scene-apply` la repone como `apply`, solo en las pantallas que difieren; si falta un monitor encendido de
-la escena, no ordena nada, y si ya está tal cual, responde `unchanged`.
+la escena, no ordena nada, y si ya está tal cual, responde `unchanged`. Una escena es la disposición
+entera: un monitor encendido que no figura en ella (conectado después de guardarla) se apaga, para que no
+quede encima de otro. `scene-save` con un nombre que ya existe lo sustituye (el panel pide confirmación
+antes). El nombre se normaliza a NFC (la misma «é» compuesta o descompuesta es la misma escena).
+`scenes` lista los nombres sin depender de Sway: si no se pueden leer las pantallas, `missing` es null
+(se desconoce) y la escena se puede aplicar o borrar igualmente.
 `brightness` lee el brillo de las pantallas encendidas: la interna (eDP, LVDS, DSI) con brightnessctl y las
 externas por DDC/CI con ddcutil, sin root ni cambios de grupos: si el usuario no puede abrir los buses
 i2c de una tarjeta de vídeo, lo dice (`state`) y no intenta elevar. Cada panel interno usa la
@@ -48,6 +53,7 @@ import stat
 import subprocess
 import sys
 import time
+import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 from swayshell import outputs_config, sway_reload  # noqa: E402
@@ -1266,7 +1272,11 @@ def save(executor, entries=None):
 
 
 def validate_scene_name(name):
-    if not isinstance(name, str) or not SCENE_PATTERN.fullmatch(name) or name != name.strip():
+    """El nombre, en forma NFC: la misma letra compuesta o descompuesta es la misma escena."""
+    if not isinstance(name, str):
+        raise DisplayError(ERROR_SCENE_NAME)
+    name = unicodedata.normalize("NFC", name)
+    if not SCENE_PATTERN.fullmatch(name) or name != name.strip():
         raise DisplayError(ERROR_SCENE_NAME)
     return name
 
@@ -1299,7 +1309,9 @@ def read_scenes(path):
         data = {"scenes": {}} if content is None else json.loads(content.decode("utf-8"), object_pairs_hook=unique_keys)
         scenes = data["scenes"] if isinstance(data, dict) and set(data) == {"scenes"} else None
         if (not isinstance(scenes, dict) or len(scenes) > MAX_SCENES
-                or not all(valid_scene(entries) and validate_scene_name(name) for name, entries in scenes.items())):
+                # Un nombre que no está ya en NFC se rechaza: dos formas del mismo nombre serían dos escenas.
+                or not all(valid_scene(entries) and validate_scene_name(name) == name
+                           for name, entries in scenes.items())):
             raise ValueError("scenes")
     except (OSError, ValueError, RecursionError, DisplayError):
         raise DisplayError(ERROR_SCENE_FILE) from None
@@ -1372,19 +1384,26 @@ def scene_changes(entries, outputs):
 
 
 def list_scenes(executor):
-    """Las escenas guardadas, y si a cada una le falta algún monitor encendido."""
+    """Las escenas guardadas, y si a cada una le falta algún monitor encendido.
+
+    Los nombres salen del archivo, no de Sway: si no se pueden leer las pantallas, `missing` es None
+    (se desconoce) y la escena se puede borrar y aplicar igualmente (aplicar vuelve a comprobarlo).
+    """
     scenes = read_scenes(scenes_path())
     if not scenes:
         return {"ok": True, "scenes": []}
-    outputs, _, _, keys = scene_context(executor)
+    try:
+        outputs, _, _, keys = scene_context(executor)
+    except DisplayError:
+        outputs = None
     return {"ok": True, "scenes": [
-        {"name": name, "missing": scene_match(scenes[name], outputs, keys)[1] > 0}
+        {"name": name, "missing": None if outputs is None else scene_match(scenes[name], outputs, keys)[1] > 0}
         for name in sorted(scenes, key=lambda text: (text.casefold(), text))]}
 
 
 def save_scene(executor, name):
     """Guarda la disposición actual con ese nombre; si ya existía, la sustituye."""
-    validate_scene_name(name)
+    name = validate_scene_name(name)
     with output_lock():
         outputs, scales, custom, keys = scene_context(executor)
         require_image(outputs)
@@ -1400,7 +1419,7 @@ def save_scene(executor, name):
 
 
 def delete_scene(name):
-    validate_scene_name(name)
+    name = validate_scene_name(name)
     with output_lock():
         scenes = read_scenes(scenes_path())
         if scenes.pop(name, None) is None:
@@ -1412,9 +1431,10 @@ def delete_scene(name):
 def apply_scene(executor, name):
     """Repone la escena como `apply`: con su misma validación, comprobación y vuelta atrás.
 
-    Si falta un monitor encendido de la escena no se ordena nada.
+    Si falta un monitor encendido de la escena no se ordena nada. La escena es la disposición entera:
+    un monitor encendido que no figura en ella se apaga (sin orden, podría quedar encima de otro).
     """
-    validate_scene_name(name)
+    name = validate_scene_name(name)
     scene = read_scenes(scenes_path()).get(name)
     if scene is None:
         raise DisplayError(ERROR_SCENE_UNKNOWN)
@@ -1422,7 +1442,10 @@ def apply_scene(executor, name):
     entries, missing = scene_match(scene, outputs, keys)
     if missing:
         raise DisplayError(ERROR_SCENE_MISSING)
+    in_scene = {entry["name"] for entry in entries}
     entries = scene_changes(entries, outputs)
+    entries += [{"name": output["name"], "active": False} for output in outputs
+                if output["active"] and output["name"] not in in_scene]
     if entries and apply_layout(executor, entries, unplaced=True):
         return {"ok": True}
     return {"ok": True, "unchanged": True}
