@@ -574,8 +574,12 @@ Las configuraciones anteriores siguen aceptando `style: "flat"` y
 
 ## Iconos y fuentes en Fedora
 
-`JetBrainsMono Nerd Font` es la fuente de texto predeterminada. Puedes elegir
-otra en **Inicio → Apariencia → Fuentes**. El valor `font` de `config.json`
+`JetBrainsMono Nerd Font` es la fuente de texto predeterminada de los temas
+`retro-terminal` y `cielo`, pero ningún paquete de los repositorios oficiales de
+Fedora la proporciona y el instalador no la ofrece. Si no la instalas por tu
+cuenta, el texto se dibuja con otra fuente del sistema. Para usar la que ofrece
+el instalador, elige `CaskaydiaMono NF` (paquete `cascadia-mono-nf-fonts`) en
+**Inicio → Apariencia → Fuentes**. El valor `font` de `config.json`
 queda vacío al elegir **Auto**, que recupera la fuente del tema.
 
 `bar.iconSet` admite `"auto"` (valor por defecto), `"unicode"` y `"nerd"`.
@@ -658,15 +662,15 @@ menú, y durante una confirmación, que la cancela.
 
 ### Monitorización (opcional)
 
-`cpu`, `memory`, `gpu` y `temperature` están desactivados por defecto. Cada
-uno se habilita por separado, se añade a la sección derecha y abre su propio
-panel al hacer clic:
+`cpu` y `memory` vienen activados en `config.default.json` y ocupan la sección
+derecha de una instalación nueva. `gpu` y `temperature` están desactivados por
+defecto. Cada uno se habilita o se desactiva por separado, se añade a la sección
+derecha y abre su propio panel al hacer clic:
 
 ```sh
-bin/swayshellctl enable cpu
-bin/swayshellctl enable memory
 bin/swayshellctl enable gpu
 bin/swayshellctl enable temperature
+bin/swayshellctl disable cpu         # los dos primeros se quitan igual
 ```
 
 Los cuatro aceptan `interval`: segundos enteros entre 1 y 10, con defecto 2.
@@ -773,8 +777,9 @@ pruebas Node se ejecutan también desde `python3 -m unittest discover -s tests/u
 
 ### Batería, brillo, Bluetooth, luz nocturna y energía (opcionales)
 
-`battery`, `brightness`, `bluetooth`, `nightlight` y `power` están desactivados
-por defecto y se añaden a la derecha al habilitarlos. Sus servicios se comparten
+`battery`, `brightness`, `bluetooth` y `nightlight` vienen activados en
+`config.default.json`; `power` está desactivado por defecto y se añade a la
+derecha al habilitarlo. Sus servicios se comparten
 entre pantallas y los widgets se ocultan con `available=false` si falta su
 herramienta o hardware. Las configuraciones que habilitan explícitamente
 `power` conservan el widget. El [menú de inicio](STARTMENU.md) carga también
@@ -1506,12 +1511,12 @@ líneas que se señalen.
 
 ### Audio y red (opcionales)
 
-`audio` y `network` vienen desactivados tanto en sus manifiestos como en
-`config.default.json`. Se incorporan a la sección derecha al activarlos:
+`audio` y `network` vienen activados en `config.default.json` y ocupan la
+sección derecha de una instalación nueva. Se quitan y se vuelven a poner así:
 
 ```sh
-bin/swayshellctl enable audio network
 bin/swayshellctl disable audio network
+bin/swayshellctl enable audio network
 ```
 
 Ambos usan el mismo contrato `BarModule`/`PanelHost` que `clock`: clic en el

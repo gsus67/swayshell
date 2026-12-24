@@ -1,7 +1,9 @@
 # Integración continua
 
-Todos los PR ejecutan todas las verificaciones de `.github/workflows/`,
-independientemente de sus etiquetas:
+Todos los PR ejecutan todas las verificaciones de `.github/workflows/`
+(`codeql.yml`, `osv.yml`, `security.yml` y `unit.yml`), independientemente de
+sus etiquetas. `release.yml` no es una verificación: solo se dispara al subir
+un tag `v*` (véase más abajo) y no se ejecuta en los PR:
 
 - **Seguridad**: `forbidden-words`,
   `gitleaks`, `ruff-s` y `shellcheck`, todos en `security.yml`.
@@ -37,6 +39,10 @@ revisiones semanales:
 - `osv.yml`: análisis de vulnerabilidades conocidas en dependencias mediante
   OSV-Scanner.
 - `codeql.yml`: análisis estático de seguridad sobre el código Python con CodeQL.
+- `release.yml`: publicación de la versión, solo con un `push` de un tag `v*`
+  (no en PR, en `push` a `main` ni programada). Comprueba que el tag coincide
+  con `VERSION` (`vX.Y.Z`) y publica el archivo `swayshell-<tag>.tar.gz` y
+  `SHA256SUMS` en la release de GitHub.
 - `.github/dependabot.yml`: mantiene actualizadas semanalmente las acciones de CI.
 
 La etiqueta `patch` no omite comprobaciones ni modifica esta política.

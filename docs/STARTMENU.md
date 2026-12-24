@@ -1,7 +1,8 @@
 # Menú de inicio
 
-Actívalo con `swayshellctl enable startmenu`. El icono aparece a la derecha de
-forma predeterminada. Si la CLI indica que falta una dependencia, instala
+Viene activado en la configuración predeterminada, a la izquierda de la barra;
+si lo has desactivado, vuelve a activarlo con `swayshellctl enable startmenu`.
+Si la CLI indica que falta una dependencia, instala
 `python3`, `python3-gobject-base` y `glib2` desde los repositorios oficiales de
 Fedora (en Arch son `python`, `python-gobject` y `glib2`, desde sus repositorios
 oficiales).
@@ -269,7 +270,9 @@ Eleven y la barra de tareas.
   activo.
 - **Fuentes** permite elegir la familia de texto de la interfaz. Con **Auto** se
   usa la fuente del tema. La familia predeterminada es `JetBrainsMono Nerd
-  Font`.
+  Font`, que no está en los repositorios oficiales de Fedora ni la ofrece el
+  instalador: sin ella el texto usa otra fuente del sistema (véase
+  [Iconos y fuentes en Fedora](MODULOS.md#iconos-y-fuentes-en-fedora)).
 - **Posición del menú de inicio** elige entre abrirlo junto al botón (valor
   predeterminado) o centrarlo en la pantalla desde la que se abre con el botón o
   con la tecla Super. También con los temas Eleven y CrystalShell, la opción

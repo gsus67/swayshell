@@ -258,9 +258,15 @@ En esa misma confirmación van los iconos Papirus (`papirus-icon-theme`) y
 de los grupos opcionales. Si un repositorio no los tiene, el instalador avisa y
 continúa.
 
-El instalador ofrece por separado las fuentes de iconos (`cascadia-mono-nf-fonts`
-y `google-noto-sans-symbols-2-fonts` en Fedora). Para los símbolos Unicode,
-cualquiera de `Noto Sans Symbols 2`, `Symbola` o `DejaVu Sans` cubre el requisito.
+El instalador ofrece por separado las fuentes (`cascadia-mono-nf-fonts`,
+`google-noto-sans-symbols-2-fonts` y `google-noto-color-emoji-fonts` en Fedora).
+Para los símbolos Unicode, cualquiera de `Noto Sans Symbols 2`, `Symbola` o
+`DejaVu Sans` cubre el requisito. La fuente de texto predeterminada de los temas
+(`JetBrainsMono Nerd Font`) no está en los repositorios oficiales de Fedora y el
+instalador no la ofrece: si no la instalas tú, el texto usa otra fuente del
+sistema y los iconos usan la familia Nerd que haya, por ejemplo la
+`CaskaydiaMono NF` de `cascadia-mono-nf-fonts`. Para fijar esa familia como
+texto, elígela en **Inicio → Apariencia → Fuentes**.
 También ofrece Chromium (si falta un
 navegador compatible), Flatpak, btop, BlueZ, luz nocturna (`gammastep` si faltan
 `wlsunset` y `gammastep`), fastfetch, fzf, el grupo Thunar y GVfs,
@@ -294,7 +300,11 @@ son los de Fedora y Arch):
 | Audio | `pipewire`, `wireplumber`, `pulseaudio-utils` (Fedora) o `libpulse` (Arch) | Volumen, dispositivos y puertos (`pactl`) |
 | Privilegios | `polkit`, `systemd-udev` (Fedora) o `systemd` (Arch) | `pkexec` y regla udev del dispositivo Corsair |
 | Bloqueo | `swaylock`, `swayidle`, `procps-ng` | Pantalla de bloqueo |
-| Escritorio | `libnotify`, `glib2`, `desktop-file-utils` | Notificaciones y lanzamiento de aplicaciones |
+| Máquina virtual de Windows | `podman` | Necesario para la máquina virtual de Windows; el instalador no descarga la imagen ni crea la máquina |
+| Capturas | `grim`, `slurp` | Capturas de pantalla completa y de regiones |
+| Discos | `util-linux`, `udisks2`, `xdg-utils` | Consultar, montar y abrir discos (`lsblk`, `findmnt`, `mount`, `udisksctl`, `xdg-open`) |
+| Notificaciones | `libnotify` | Notificaciones de escritorio de las tareas de mantenimiento (`notify-send`) |
+| Escritorio | `xdg-utils`, `glib2`, `desktop-file-utils` y, en Fedora, `xdg-desktop-portal`, `xdg-desktop-portal-wlr`, `xdg-desktop-portal-gtk`, `gnome-keyring` y `libsecret` | Aplicaciones predeterminadas, lanzamiento de aplicaciones, apariencia, programas de Windows, portales y llavero |
 
 ### Instalador gráfico
 
