@@ -475,18 +475,17 @@ porcentajes independientes en `config.json`. Admiten un entero de 0 a 100
 o `"auto"`. En la barra, Auto pide el 40 % en modo cristal y el 70 % en modo
 transparente; en los paneles, el 20 % y el 28 %. Con el tema `crystalshell`,
 Auto pide el 16 % en cristal, tanto en la barra como en los paneles. El nivel
-pedido se recorta,
-tanto en la barra como en los paneles, según el tema y su modo claro u oscuro,
-hasta donde el texto y los acentos conservan un contraste de 4,5:1 sobre un
-fondo blanco o negro, sin contar con ningún desenfoque. En los temas incluidos
-ese tope queda entre el 2 y el 12 % en los paneles y entre el 2 y el 24 % en la
-barra. Los máximos fijos del código (25 % y 32 % en los paneles, 80 % y 100 %
-en la barra, para cristal y transparente) quedan por encima de todos esos
-topes y no se alcanzan, de modo que cristal y transparente permiten el mismo
-máximo: solo cambia el nivel que pide Auto. El deslizador refleja ese tope y,
-si el tema no admite ninguna transparencia, queda desactivado con una nota que
-lo explica. El
-modo sólido conserva los fondos opacos. El ajuste
+pedido se recorta, tanto en la barra como en los paneles, según el tema y su
+modo claro u oscuro, hasta donde el texto y los acentos conservan un contraste
+de 4,5:1 sobre un fondo blanco o negro, sin contar con ningún desenfoque. En los
+temas incluidos ese tope queda entre el 2 y el 12 % en los paneles y entre el 2
+y el 24 % en la barra. Los máximos fijos del código (25 % y 32 % en los
+paneles, 80 % y 100 % en la barra, para cristal y transparente) quedan por
+encima de todos esos topes y no se alcanzan, de modo que cristal y transparente
+permiten el mismo máximo: solo cambia el nivel que pide Auto. El deslizador
+refleja ese tope y, si el tema no admite ninguna transparencia, queda
+desactivado con una nota que lo explica. El modo sólido conserva los fondos
+opacos. El ajuste
 afecta a fondos de barra, paneles, tarjetas y botones. El texto, los iconos
 y los bordes conservan su opacidad. En los paneles de brillo, Bluetooth,
 red, audio, CPU, GPU y memoria, los controles usan un relleno más tenue
@@ -544,10 +543,14 @@ Un control `compact` bajo el puntero o con el foco se pinta sobre el relleno
 `barHover`. Conserva allí la tinta de su estado (aviso, crítico, urgente,
 atenuado o acento) si esta mantiene 4,5:1 sobre ese relleno, sobre un fondo
 negro y sobre uno blanco (`Theme.barHoverFits`). Si no, usa la tinta normal de
-la barra, que siempre lo cumple, y dibuja una línea bajo el texto: el estado no
-depende solo del color. En los controles de panel, un chip con relleno de
-acento (el editor de la disposición de la barra) dibuja el foco con un borde
-del color de su tinta (`focusRing`), para distinguirlo del puntero.
+la barra, que siempre lo cumple, y dibuja bajo el texto una marca cuya forma
+distingue el estado sin depender del color: línea doble para crítico y
+urgente, línea simple para aviso y un punto para el acento. El estado
+atenuado no lleva marca (una línea se leería como énfasis): bajo el puntero
+o el foco el texto toma la tinta normal de la barra. En los controles de
+panel, un chip con relleno de acento (el editor de la disposición de la barra)
+dibuja el foco con un borde del color de su tinta (`focusRing`), para
+distinguirlo del puntero.
 
 Después de editar `config.json`, ejecuta `swayshellctl apply`: el cambio se
 publica en `resolved.json` y se aplica en caliente. Los cambios de disposición
@@ -743,7 +746,8 @@ ejecuta `bin/swayshellctl apply`.
   sensor. A partir de 75 °C usa `Theme.warning` y de 90 °C `Theme.critical`
   (`warning` si el tema no define `critical`). Usa los colores del tema. Bajo
   el puntero o el foco conserva ese color si mantiene 4,5:1 sobre el relleno
-  de la barra; si no, usa la tinta normal y subraya el texto.
+  de la barra; si no, usa la tinta normal y dibuja bajo el texto una línea
+  simple (aviso) o doble (crítico).
 
 Las lecturas proc/sysfs usan `FileView`, sin procesos. El descubrimiento con
 `FolderListModel` sigue los enlaces a directorios de `/sys/class/hwmon`:

@@ -1498,14 +1498,11 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
                 for accent, value in accents.items():
                     fill = self.channels(value)
                     with self.subTest(case=label, state="hover and focus", accent=accent):
+                        # The focus ring (accentText) is a non-text mark over the same fill and needs only 3:1,
+                        # which the 4.5:1 of its text already holds: it shows as its own edge, unlike the
+                        # accent ring that melted into the fill.
                         self.assertGreaterEqual(self.channels_contrast(self.ink_on(fill), fill),
                                                 self.TEXT_CONTRAST)
-                    with self.subTest(case=label, state="focus ring", accent=accent):
-                        # The ring (accentText) is a non-text mark over the accent fill: it must show as
-                        # its own edge (3:1), unlike the accent ring that melted into the fill.
-                        self.assertGreaterEqual(self.channels_contrast(self.ink_on(fill), fill),
-                                                self.NON_TEXT_CONTRAST)
-                        self.assertNotEqual(self.ink_on(fill), fill)
 
     def test_security_card_border_is_visible_on_every_theme(self):
         # SecurityCard paints a solid `Theme.muted` border: it must stand out (3:1) from the card and the window.
@@ -1835,15 +1832,23 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
         source = re.sub(r"//[^\n]*", "", (ROOT / "shell/ui/IconButton.qml").read_text(encoding="utf-8"))
         self.assertRegex(source, r"stateInk:\s*urgent \? Theme\.warning : contentColor")
         self.assertRegex(source, r"button\.onBarHover \? Theme\.barHoverInk\(button\.stateInk\)\s*:\s*button\.stateInk")
-        self.assertRegex(source, r"stateMarked:\s*onBarHover && !showWorkspaceMarker && !Theme\.barHoverFits\(stateInk\)")
-        # The mark is the foreground, the one ink the bar keeps at 4.5:1 over barHover (3:1 is enough for a line).
-        self.assertRegex(source, r'objectName: "stateMark"[^}]*color: Theme\.barForeground[^}]*visible: button\.stateMarked')
+        self.assertRegex(source, r"stateMarked:\s*onBarHover && !showWorkspaceMarker && stateShape !== \"\"\s*"
+                                 r"&& !Theme\.barHoverFits\(stateInk\)")
+        # The mark is the foreground, the one ink the bar keeps at 4.5:1 over barHover (3:1 is enough for a line),
+        # and its form (double, single, dot; none for muted) tells the state without color.
+        self.assertRegex(source, r'objectName: "stateMark"[\s\S]*?visible: button\.stateMarked[\s\S]*?'
+                                 r'color: Theme\.barForeground')
+        # Each module hands its state ink to the button through contentColor (BarModule passes it on to
+        # IconButton, whose stateInk the caption and the mark follow); the offscreen probe in
+        # test_bar_modules_theme loads temperature, battery and vpn and checks what is drawn under the focus.
+        module = re.sub(r"//[^\n]*", "", (ROOT / "shell/core/BarModule.qml").read_text(encoding="utf-8"))
+        self.assertRegex(module, r"contentColor:\s*module\.contentColor")
         for path, state in (("temperature", "Theme.warning"), ("temperature", "Theme.critical"),
                             ("battery", "Theme.critical"), ("vpn", "Theme.warning"), ("vpn", "Theme.barAccent"),
                             ("workspaces", "Theme.muted")):
             with self.subTest(module=path, state=state):
-                widget = (ROOT / "shell/modules" / path / "Widget.qml").read_text(encoding="utf-8")
-                self.assertIn(state, widget)
+                widget = re.sub(r"//[^\n]*", "", (ROOT / "shell/modules" / path / "Widget.qml").read_text(encoding="utf-8"))
+                self.assertRegex(widget, r"contentColor:[^;{}]*?" + re.escape(state))
 
     def test_eleven_taskbar_marks_over_the_hover_fill_keep_3_to_1(self):
         # tasks/Widget.qml paints the indicator of a window (muted, the accent when active, warning when urgent)

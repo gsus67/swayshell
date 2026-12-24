@@ -55,10 +55,17 @@ Rectangle {
     // A bar control under the pointer or the focus sits on barHover. Only the bar foreground always keeps 4.5:1
     // there (Theme.barFits); a state ink keeps its color where it reads on that fill (Theme.barHoverFits).
     readonly property bool onBarHover: compact && !accentFilled && !externalSurface && (hovered || activeFocus)
+    // The form of the mark that tells the state without color: a double line (critical, urgent), a single
+    // line (warning) or a dot (the accent and any other ink). The muted state and the plain foreground (no
+    // state) have none: a line would read as emphasis, and under the pointer the caption simply takes the foreground.
+    readonly property string stateShape: urgent || Qt.colorEqual(stateInk, Theme.critical) ? "double"
+        : Qt.colorEqual(stateInk, Theme.warning) ? "single"
+        : Qt.colorEqual(stateInk, Theme.muted) || Qt.colorEqual(stateInk, Theme.barForeground)
+            || stateInk.a === 0 ? "" : "dot"
     // Where the state ink does not read on barHover, the caption takes the foreground and the state shows
-    // as a line under it, so it does not depend on color: the state is never lost under the pointer or the focus.
-    readonly property bool stateMarked: onBarHover && !showWorkspaceMarker && !Theme.barHoverFits(stateInk)
-        && !Qt.colorEqual(stateInk, Theme.barForeground)
+    // as that mark under it, so it does not depend on color: the state is never lost under the pointer or the focus.
+    readonly property bool stateMarked: onBarHover && !showWorkspaceMarker && stateShape !== ""
+        && !Theme.barHoverFits(stateInk)
     readonly property bool flatControl: compact && Theme.swayLook
     readonly property bool showWorkspaceMarker: workspaceIndicator && highlighted && flatControl && !urgent
     readonly property bool hasImage: leadingImage.status === Image.Ready
@@ -185,15 +192,32 @@ Rectangle {
 
     // The state mark under the caption while the state ink gives way to the foreground (stateMarked).
     // It stays after captionRow: the workspace marker is child 0 and the caption row child 1 for the probes.
-    Rectangle {
+    Item {
+        id: stateMark
         objectName: "stateMark"
+        readonly property int line: Math.max(1, Theme.borderWidth)
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Math.max(1, Math.floor((button.height - captionRow.height) / 4))
-        width: captionRow.width * button.iconScale
-        height: Math.max(1, Theme.borderWidth)
-        color: Theme.barForeground
+        width: button.stateShape === "dot" ? 2 * line + 1 : captionRow.width * button.iconScale
+        height: 2 * line + 1
         visible: button.stateMarked
+
+        Rectangle {
+            objectName: "markUpper"
+            width: parent.width
+            height: button.stateShape === "dot" ? parent.height : stateMark.line
+            color: Theme.barForeground
+            visible: button.stateShape !== "single"
+        }
+        Rectangle {
+            objectName: "markLower"
+            y: parent.height - height
+            width: parent.width
+            height: stateMark.line
+            color: Theme.barForeground
+            visible: button.stateShape === "single" || button.stateShape === "double"
+        }
     }
 
     HoverHandler {

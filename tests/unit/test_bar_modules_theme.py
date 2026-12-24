@@ -113,6 +113,198 @@ class BarModulesThemeTests(unittest.TestCase):
                         else:
                             self.assertAlmostEqual(state["composedAlpha"], 1, places=3)
 
+    @unittest.skipUnless(QS, "quickshell requerido para probar la marca de estado")
+    def test_bar_button_state_ink_and_mark_under_the_focus_in_the_real_qml(self):
+        # Loads IconButton and the modules that pass a state ink through contentColor (temperature, battery,
+        # vpn) and gives each the focus, which puts it on barHover like the pointer does. Where the ink does
+        # not read there, the caption takes the foreground and a mark of its own form shows; where it reads,
+        # the ink stays and nothing is drawn; the muted state never has a mark.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            for name in ("core", "ui", "modules"):
+                (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            for name in ("themes", "i18n"):
+                (root / name).symlink_to(ROOT / name, target_is_directory=True)
+            (shell / "shell.qml").write_text(
+                MARK_PROBE.replace("MODULES_URL", json.dumps((shell / "modules").as_uri())), encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
+                   "XDG_CONFIG_HOME": directory}
+            for key in ("WAYLAND_DISPLAY", "SWAYSOCK", "I3SOCK"):
+                env.pop(key, None)
+            result = run_in_group([QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env, timeout=30)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ERROR:", "ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                self.assertNotIn(error, output)
+            samples = [json.loads(line.split("MARK_PROBE ", 1)[1])
+                       for line in output.splitlines() if "MARK_PROBE " in line]
+        expected_shapes = {"warning": "single", "critical": "double", "urgent": "double", "accent": "dot",
+                           "muted": "", "foreground": "", "temperature warning": "single",
+                           "temperature critical": "double", "battery critical": "double",
+                           "vpn connecting": "single", "vpn active": "dot"}
+        self.assertEqual({sample["name"] for sample in samples}, set(expected_shapes))
+        marked = {}
+        for sample in samples:
+            name, theme = sample["name"], sample["theme"]
+            with self.subTest(button=name, theme=theme):
+                self.assertEqual(sample["shape"], expected_shapes[name])
+                # Without the pointer or the focus nothing is drawn and the caption keeps its ink.
+                self.assertFalse(sample["idle"]["hovered"])
+                self.assertFalse(sample["idle"]["marked"])
+                self.assertEqual(sample["idle"]["caption"], sample["ink"])
+                focused = sample["focused"]
+                self.assertEqual(focused["marked"], sample["shape"] != "" and not sample["fits"]
+                                 and sample["ink"] != sample["foreground"])
+                self.assertEqual(focused["markVisible"], focused["marked"])
+                if focused["marked"]:
+                    marked.setdefault(name, set()).add(theme)
+                    # The ink gives way to the foreground and the mark has its own form and a visible size.
+                    self.assertEqual(focused["caption"], sample["foreground"])
+                    self.assertGreater(focused["markWidth"], 0)
+                    self.assertGreater(focused["markHeight"], 0)
+                    self.assertEqual(focused["lines"], {"single": 1, "double": 2, "dot": 1}[sample["shape"]])
+                    self.assertEqual(focused["lineColor"], sample["foreground"])
+                    self.assertEqual(focused["dot"], sample["shape"] == "dot")
+                else:
+                    self.assertEqual(focused["caption"], sample["ink"] if sample["fits"] else sample["foreground"])
+                    self.assertEqual(focused["lines"], 0)
+        # The cases the review measured: in these themes warning and critical do not read, yet differ in form.
+        for name in ("warning", "critical", "temperature warning", "temperature critical"):
+            self.assertTrue({"eleven light", "eleven dark"} <= marked.get(name, set()), name)
+        self.assertEqual(marked.get("muted", set()), set())
+        self.assertEqual(marked.get("foreground", set()), set())
+
+
+MARK_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+import qs.ui
+
+ShellRoot {
+    id: root
+    readonly property var themes: [["eleven", "light"], ["eleven", "dark"], ["cielo", "light"], ["cielo", "dark"]]
+    readonly property var cases: [
+        {name: "warning", button: warning}, {name: "critical", button: critical}, {name: "urgent", button: urgent},
+        {name: "accent", button: accent}, {name: "muted", button: muted}, {name: "foreground", button: plain},
+        {name: "temperature warning", loader: tempWarning}, {name: "temperature critical", loader: tempCritical},
+        {name: "battery critical", loader: battery}, {name: "vpn connecting", loader: vpnConnecting},
+        {name: "vpn active", loader: vpnActive}
+    ]
+
+    FloatingWindow {
+        implicitWidth: 700
+        implicitHeight: 300
+        // Offscreen the pointer rests at the corner of the window: no button may sit there, or it would
+        // be under the pointer in the sample taken "without the pointer".
+        Column {
+            x: 100
+            y: 100
+            Row {
+                IconButton { id: warning; compact: true; label: "A"; contentColor: Theme.warning }
+                IconButton { id: critical; compact: true; label: "B"; contentColor: Theme.critical }
+                IconButton { id: urgent; compact: true; label: "C"; urgent: true }
+                IconButton { id: accent; compact: true; label: "D"; contentColor: Theme.accent }
+                IconButton { id: muted; compact: true; label: "E"; contentColor: Theme.muted }
+                IconButton { id: plain; compact: true; label: "F" }
+            }
+            Row {
+                Loader { id: tempWarning; Component.onCompleted: setSource(MODULES_URL + "/temperature/Widget.qml", root.props({temperature: {available: true, severity: "warning"}})) }
+                Loader { id: tempCritical; Component.onCompleted: setSource(MODULES_URL + "/temperature/Widget.qml", root.props({temperature: {available: true, severity: "critical"}})) }
+                Loader { id: battery; Component.onCompleted: setSource(MODULES_URL + "/battery/Widget.qml", root.props({battery: {available: true, percent: 5, entries: [{status: "Discharging"}]}})) }
+                Loader { id: vpnConnecting; Component.onCompleted: setSource(MODULES_URL + "/vpn/Widget.qml", root.props({vpn: {iconState: "connecting"}})) }
+                Loader { id: vpnActive; Component.onCompleted: setSource(MODULES_URL + "/vpn/Widget.qml", root.props({vpn: {iconState: "active"}})) }
+            }
+        }
+    }
+
+    function props(services) {
+        return {settings: ({}), screen: null, services: services, hasPanel: true, showText: true, text: "X"};
+    }
+
+    function descendants(item) {
+        return [item].concat(...item.children.map(child => descendants(child)));
+    }
+
+    function buttonOf(entry) {
+        if (entry.button)
+            return entry.button;
+        return entry.loader.item ? descendants(entry.loader.item).find(it => it.stateShape !== undefined) : null;
+    }
+
+    function look(button) {
+        const items = descendants(button);
+        const mark = items.find(it => it.objectName === "stateMark");
+        const lines = items.filter(it => it.objectName.startsWith("mark") && it.visible);
+        return {
+            hovered: button.hovered, marked: button.stateMarked, caption: items.find(it => it.objectName === "caption").color.toString(),
+            markVisible: mark.visible && mark.width > 0 && mark.height > 0, markWidth: mark.width,
+            markHeight: mark.height, lines: mark.visible ? lines.length : 0,
+            lineColor: lines.length > 0 ? lines[0].color.toString() : "",
+            dot: mark.visible && lines.length === 1 && lines[0].width === lines[0].height
+        };
+    }
+
+    Timer {
+        interval: 60
+        repeat: true
+        running: true
+        property int theme: 0
+        property int entry: 0
+        property int phase: 0
+        property int ticks: 0
+        onTriggered: {
+            try {
+                if (++ticks > 400)
+                    throw new Error("Tiempo agotado");
+                const item = root.cases[entry];
+                const button = root.buttonOf(item);
+                if (!button)
+                    return;
+                if (phase === 0) {
+                    Theme.themeName = root.themes[theme][0];
+                    Theme.panelMode = root.themes[theme][1];
+                    Theme.background = {mode: "solid", color: "auto"};
+                    phase = 1;
+                } else if (phase === 1) {
+                    button.focus = false;
+                    sample = {idle: root.look(button)};
+                    button.forceActiveFocus();
+                    phase = 2;
+                } else if (button.activeFocus) {
+                    sample.focused = root.look(button);
+                    const ink = button.stateInk;
+                    Object.assign(sample, {
+                        name: item.name, theme: root.themes[theme].join(" "), shape: button.stateShape,
+                        ink: ink.toString(), foreground: Theme.barForeground.toString(),
+                        fits: Theme.barHoverFits(ink)
+                    });
+                    console.log("MARK_PROBE " + JSON.stringify(sample));
+                    phase = 1;
+                    if (++entry === root.cases.length) {
+                        entry = 0;
+                        phase = 0;
+                        if (++theme === root.themes.length) {
+                            stop();
+                            Qt.quit();
+                        }
+                    }
+                }
+            } catch (error) {
+                console.error(error);
+                stop();
+                Qt.exit(1);
+            }
+        }
+        property var sample: ({})
+    }
+}
+"""
+
 
 PROBE = """
 import QtQuick

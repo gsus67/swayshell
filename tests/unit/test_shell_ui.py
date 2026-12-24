@@ -323,9 +323,16 @@ class ShellSourceTests(unittest.TestCase):
         self.assertRegex(button, r'stateInk:\s*urgent \? Theme\.warning : contentColor')
         self.assertRegex(button, r':\s*button\.onBarHover \? Theme\.barHoverInk\(button\.stateInk\)\s*'
                                  r':\s*button\.stateInk')
-        self.assertRegex(button, r'stateMarked:\s*onBarHover && !showWorkspaceMarker'
-                                 r' && !Theme\.barHoverFits\(stateInk\)\s*&& !Qt\.colorEqual\(stateInk, Theme\.barForeground\)')
-        self.assertRegex(button, r'objectName: "stateMark"[^}]*color: Theme\.barForeground\s*visible: button\.stateMarked')
+        self.assertRegex(button, r'stateMarked:\s*onBarHover && !showWorkspaceMarker && stateShape !== ""'
+                                 r'\s*&& !Theme\.barHoverFits\(stateInk\)\s*readonly')
+        # The form tells the state without color: double (critical, urgent), single (warning), dot (the rest),
+        # and none for muted or for the plain foreground. The offscreen probe in test_bar_modules_theme loads it and checks what is drawn.
+        self.assertRegex(button, r'stateShape:\s*urgent \|\| Qt\.colorEqual\(stateInk, Theme\.critical\) \? "double"\s*'
+                                 r':\s*Qt\.colorEqual\(stateInk, Theme\.warning\) \? "single"\s*'
+                                 r':\s*Qt\.colorEqual\(stateInk, Theme\.muted\) \|\| Qt\.colorEqual\(stateInk, Theme\.barForeground\)'
+                                 r'\s*\|\| stateInk\.a === 0 \? "" : "dot"')
+        self.assertRegex(button, r'objectName: "stateMark"[^\n]*(?:\n[^\n]*)*?visible: button\.stateMarked')
+        self.assertEqual(button.count("color: Theme.barForeground\n            visible: button.stateShape"), 2)
         self.assertRegex(button, r'border\.color:\s*focusRing')
         self.assertRegex(button, r'property color focusRing:\s*Theme\.accent')
         workspaces = strip_qml_comments((ROOT / "shell/modules/workspaces/Widget.qml").read_text(encoding="utf-8"))
