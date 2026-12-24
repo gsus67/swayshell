@@ -604,6 +604,13 @@ si migraste desde `sway-bar`, `sway-bar.service.swayshell.bak` (con un sufijo
 añadido si ya existía una distinta) en `~/.config/systemd/user`, con los cambios que
 hubieras hecho a cada unidad; bórralas si no las necesitas.
 
+La desinstalación no toca `gsettings`: si cambiaste el tamaño del texto (Ajustes →
+Pantalla), el `text-scaling-factor` de GTK que fijó swayshell se queda como estaba.
+Para llevarlo a 1.00 o al valor del sistema (no al que tenías antes), elige «Por
+defecto» antes de desinstalar (fija 1.00) o ejecuta después
+`gsettings reset org.gnome.desktop.interface text-scaling-factor` (véase
+`docs/TEMAS.md`, «Tamaño del texto»).
+
 La desinstalación también retira el controlador de programas de Windows. Es el
 último paso, antes del aviso final: si uno anterior detiene la desinstalación,
 el controlador no se retira. Si solo falla la edición de `foot.ini`, sí se

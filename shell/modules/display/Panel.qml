@@ -120,7 +120,7 @@ Item {
 
     implicitWidth: Math.round(Theme.fieldWidth * 1.5) + 2 * Theme.spacing
     // Con varias pantallas no cabe: a partir de aquí se desplaza.
-    implicitHeight: Math.min(520, contents.implicitHeight + 2 * Theme.spacing)
+    implicitHeight: Math.min(Theme.scaled(520), contents.implicitHeight + 2 * Theme.spacing)
 
     // Los errores y avisos salen arriba del todo.
     onErrorChanged: if (error !== "" && pending === null) scroll.contentY = 0

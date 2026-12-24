@@ -34,6 +34,30 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   bajo su monitor y un bus denegado de un monitor concreto sale como acceso denegado; la clase
   PCI de vídeo sigue la regla `udev` de `ddcutil` (`0x03*` en cualquier ancestro).
 
+- **Tamaño del texto de la interfaz ajustable (#214).** Ajustes → Pantalla ofrece 100 % (por
+  defecto), 115 %, 130 % y 150 %, también con `swayshellctl appearance textScale <valor>`. Se guarda
+  en `textScale` de `config.json` (validado como entero entre esas opciones), se publica en
+  `resolved.json` y escala `Theme.bodyFontSize` y `Theme.labelFontSize`, de las que cuelgan los
+  paneles y los menús, en todos los temas y al instante: los menús de Eleven y Crystal, la paleta de
+  búsqueda y los paneles de la barra crecen con él (hasta el tamaño de la pantalla) y las teselas y
+  filas de esos dos menús se dimensionan desde la altura real de la línea. La altura de la barra no
+  cambia. El mismo valor fija el `text-scaling-factor` de GTK con `scripts/gtk-appearance.py`
+  (quinto argumento, validado antes de cualquier efecto), pero solo mientras `config.json` declara
+  `textScale` (la primera vez que se cambia): sin él no se toca el ajuste de `gsettings` del
+  usuario. Las aplicaciones Qt, la ventana de autenticación de Polkit (proceso aparte) y el tema de
+  foot que usa la terminal del atajo (`pixelsize=14`) conservan su tamaño. «Por defecto» lo
+  restaura. Desinstalar no toca `gsettings`: el factor se queda como estaba (véase `docs/TEMAS.md`
+  para llevarlo a 1.00 o al valor del sistema, no al que había antes). Los paneles de Bluetooth,
+  procesador, gráfica, memoria, temperatura y pantalla, la vista de tareas y los campos de texto se
+  dimensionan con `Theme.scaled()`, y las terminales flotantes temáticas usan `Theme.bodyFontSize`
+  (de 13 a 20 píxeles); el porcentaje de batería de la barra de Eleven y Crystal sigue a la altura
+  de la barra y no crece. Un `resolved.json` anterior sin `textScale` se regenera y uno con un valor
+  no válido usa 100 con un aviso, sin descartar el resto. No añade sondeos al arrancar. También
+  corrige la prueba del menú Crystal, que fallaba según el equipo: la métrica de la fuente
+  sans-serif cambia de uno a otro (línea de 18 px en CI, 15 en local) y con la primera, tres filas
+  de anclados necesitan 545 px, hay 539 y el menú muestra dos, que es lo correcto. La prueba exigía
+  tres filas fijas; ahora calcula las esperadas a partir de las alturas medidas.
+
 - **El cortafuegos muestra y abre los puertos reales, avisa de más cambios peligrosos y fija el
   idioma en todos los caminos (#409).** (1) Los atajos de servicios (Samba, VNC, Syncthing, mDNS,
   DNS…) enseñaban un solo puerto y `ufw` abría solo ese, mientras que los servicios de `firewalld`
