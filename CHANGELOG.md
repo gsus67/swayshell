@@ -42,6 +42,44 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   LANGUAGE=` (sin `systemd-run`) y `--setenv=LANGUAGE=` (con él) vacían también `LANGUAGE`, sin
   cambiar la acción de polkit. La integración continua instala `firewalld` (repositorio oficial) y
   la prueba de los puertos de los servicios con los ficheros reales ya no se omite.
+- **Con Eleven o CrystalShell y el Bluetooth suelto activado se llega a los dispositivos desde
+  Ajustes rápidos (#404).** La tira de estado oculta el botón suelto de Bluetooth, pero el panel
+  solo mostraba la lista de dispositivos y el emparejamiento con el módulo suelto apagado
+  (`looseBluetoothOff` no miraba `stoodIn`), así que no había forma de llegar a ellos. Ahora
+  también los muestra, y vuelve a leer los dispositivos, cuando la barra asigna el Bluetooth a este
+  botón, como ya hacía con la red. `docs/TEMAS.md` deja de decir que `enable <módulo>` devuelve el
+  botón a la barra mientras el botón de Ajustes rápidos lo sustituye, y recoge la lista de
+  Bluetooth entre lo que el panel ofrece. Pruebas en `test_quicksettings.py`.
+- **La tira de iconos de Ajustes rápidos aparece también con otros temas cuando el botón sustituye
+  a módulos (#405).** Con la disposición Eleven o Crystal aplicada desde la terminal sobre otro
+  tema (`cielo`, `retro-terminal`…), los módulos sueltos `network`, `bluetooth` y `audio` quedan
+  apagados y no están ni en la barra ni en la bandeja: el botón de Ajustes rápidos mostraba el
+  icono genérico y se perdía el estado de la red y del volumen. Fuera de Eleven y CrystalShell la
+  tira solo existía con esos temas. Ahora el botón la activa cuando declara algún
+  módulo como suyo y dibuja solo los iconos de esos módulos, para que ninguno se repita; con la
+  lista vacía vuelve el icono genérico. Con otro tema declara como sustituidos los módulos que
+  la bandeja conserva (el caso de un módulo guardado en la flecha) y los módulos sueltos que la
+  disposición apagó (`network` sin `moduleEnabled`, `bluetooth`, `audio` o `battery` sin
+  servicio) que tienen algún estado que mostrar; uno suelto que sigue en la barra no se repite.
+  Lo declarado sale solo del estado del propio botón, nunca de lo que la barra le asigna
+  (`stoodIn`): antes el ancho del botón dependía de esa respuesta y, en una barra estrecha, la
+  barra quitaba y devolvía módulos sin parar. Para distinguir lo que apagó la disposición de lo
+  que apagó el usuario, el shell lee la copia que la disposición guarda para deshacerse
+  (`eleven-layout.json` o `crystal-layout.json`) con el nuevo adaptador `core/LayoutCopy.qml`
+  y la expone como `services.layoutOff`: un módulo suelto que el usuario apagó antes de aplicar la
+  disposición (por ejemplo la batería) ya no reaparece como icono; la copia solo guarda su estado
+  entonces, así que uno reactivado después y vuelto a apagar sí se muestra. Solo se acepta una copia
+  de versión 1 con `modules` como objeto; el adaptador es más permisivo que `swayshellctl`, que
+  además rechaza otras claves, versiones no enteras y copias demasiado anidadas o que no son un
+  archivo regular. La copia se vigila a sí misma (un `FileView` con `watchChanges`, que también ve
+  el archivo creado o borrado tras arrancar porque vigila el directorio), de modo que una copia
+  creada o deshecha después se nota sin reiniciar; si el directorio de estado no existe al arrancar,
+  no se nota hasta reiniciar el shell. El audio se sigue mostrando aunque no haya dispositivo
+  cuando lo apagó la disposición o lo lleva el botón. Los widgets de Ajustes
+  rápidos, brillo, luz nocturna, energía y reloj, y también los de CPU, memoria, GPU,
+  temperatura y VPN, leen sus servicios con `services?.X`, de modo que un servicio ausente (aún
+  sin cargar o mientras el widget se destruye) no los rompe. Pruebas en `test_quicksettings.py`,
+  `test_replaced_modules.py` (con el widget real en una barra estrecha) y `test_layout_copy.py`.
 - **SELinux: ninguna regla cubre una carpeta personal entera ni nada oculto de ella, con
   ningún tipo, y «Volver a Enforcing» avisa de que dura hasta reiniciar (#407, #408).** La regla
   de etiqueta de archivo `/home/ana/.ssh(/.*)?` con `user_home_t` se aceptaba (solo se

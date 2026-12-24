@@ -48,10 +48,10 @@ Item {
     // in for. The bar decides it: it knows the theme, the tray and what fits.
     readonly property var stoodIn: panel.services?.standsInFor?.("quicksettings", panel.screen?.name ?? "") ?? []
     // The lists below stand in for the loose Wi-Fi and Bluetooth modules, whatever the theme: they only
-    // show when that module is off (the Eleven/Crystal layout turns them off) or, for Wi-Fi, when this
-    // button stands in for it; otherwise they would duplicate it.
+    // show when that module is off (the Eleven/Crystal layout turns them off) or when this button stands
+    // in for it (the bar hides the loose button behind this one); otherwise they would duplicate it.
     readonly property bool looseNetworkOff: !panel.services?.network?.moduleEnabled || stoodIn.includes("network")
-    readonly property bool looseBluetoothOff: !panel.services?.bluetooth
+    readonly property bool looseBluetoothOff: !panel.services?.bluetooth || stoodIn.includes("bluetooth")
     // With the loose module off, forgetting, searching and pairing open here, only when asked for.
     readonly property bool bluetoothManageable: looseBluetoothOff && !!panel.bluetooth?.available
         && panel.bluetooth.powered && panel.bluetooth.canPair === true
@@ -65,9 +65,10 @@ Item {
         + 2 * Math.round(Theme.spacing / 2)
 
     // The paired devices are only read on demand, and only while the list that shows them can appear
-    // (the loose Bluetooth module is off, which already reads them itself otherwise): ask for them when
-    // the panel opens and whenever the service behind it or that condition changes, as the Bluetooth
-    // panel does.
+    // (the loose Bluetooth module is off, or this button stands in for it because the bar hides the
+    // loose button; a loose button that stays on the bar reads them itself): ask for them when the
+    // panel opens and whenever the service behind it or that condition changes, as the Bluetooth panel
+    // does.
     function refreshBluetooth(): void {
         follow();
         if (panel.looseBluetoothOff && panel.bluetooth?.refreshDevices)
@@ -308,8 +309,8 @@ Item {
 
             // The switches and tiles only turn the radios on and off: the networks and the paired
             // devices are listed here, so connecting does not need the loose modules. Each list shows
-            // while the matching loose module is off, whatever the theme; the Wi-Fi one also while this
-            // button stands in for the network one (Eleven and CrystalShell). Otherwise they would
+            // while the matching loose module is off, or while this button stands in for it (the bar
+            // hides the loose button behind this one), whatever the theme. Otherwise they would
             // duplicate it.
             Column {
                 id: wifiList
