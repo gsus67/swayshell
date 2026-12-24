@@ -436,7 +436,10 @@ cual sea, también el `enabled: false` explícito, y quita el `enabled` de los q
 lo tenían. Si la copia ya recuerda un módulo, `tiles` no lo vuelve a anotar, así que
 repetirlo no toma por original el `enabled: false` que escribió una ejecución
 anterior. Falla sin cambiar nada si no hay una disposición aplicada. Para volver a
-verlos en la barra: `swayshellctl enable <módulo>`.
+verlos: `swayshellctl enable <módulo>` los activa de nuevo, pero mientras el botón de
+Ajustes rápidos sustituya a uno, la barra no lo dibuja (su icono está en el botón; ver
+[Sin iconos repetidos](#sin-iconos-repetidos)). La barra solo lo recupera cuando ese botón
+deja de sustituirlo (otro tema, o `quicksettings` quitado o guardado en la flecha).
 
 Una copia guardada por una versión que no registraba esos interruptores se completa
 con `tiles` a partir de la configuración actual: lo que tengan ahí (`true` o
@@ -540,13 +543,39 @@ cómo quedaría la barra con esos módulos ya ocultos: si el botón no cabría e
 (por ejemplo, en una sección central porque otra ganaría sitio) o está guardado en
 la flecha de la bandeja, no se oculta nada.
 
+- Con otro tema, el botón dibuja la tira de iconos solo mientras declara algún módulo
+  como suyo, y solo con los iconos de esos módulos: los demás siguen en la barra y no
+  se repiten. Sin ninguno, vuelve el icono genérico. Lo declarado sale solo del estado
+  del propio botón (la bandeja y la disposición), nunca de lo que la barra le asigna:
+  así su ancho no depende de la respuesta de la barra y no puede entrar en un bucle de
+  quitar y devolver módulos. Son dos casos: un módulo guardado en la flecha de la
+  bandeja y un módulo suelto (`network`, `bluetooth`, `audio` o `battery`) que apagó
+  la disposición. El segundo es el de la disposición Eleven o Crystal aplicada desde
+  la terminal con otro tema (por ejemplo `swayshellctl eleven-layout apply` o
+  `crystal-layout apply` con `cielo` o `retro-terminal` en uso): apaga `network`,
+  `bluetooth` y `audio`, que no están en la barra ni en la bandeja, y el botón
+  conserva su estado (red, Bluetooth y volumen) en lugar de quedarse con el icono
+  genérico. Para saber qué apagó la disposición, el shell lee la copia que esta guarda
+  para deshacerla (`eleven-layout.json` o `crystal-layout.json` en
+  `~/.local/state/swayshell/`): un módulo suelto que apagaste tú antes de aplicar la
+  disposición (por ejemplo la batería) no reaparece como icono, ni siquiera con otro
+  tema. La copia solo guarda su estado en ese momento: uno que reactivas después y
+  vuelves a apagar sí se muestra, como uno que apagó la disposición. Un módulo
+  suelto que sigue encendido conserva su botón y no se repite aquí. Con el módulo
+  apagado por la disposición pero sin nada que mostrar (sin servicio de red, sin
+  adaptador Bluetooth, sin servicio de audio), tampoco se declara y vuelve el icono
+  genérico; el audio, en cambio, se muestra aunque no haya dispositivo de salida
+  (con el icono de salida ausente) cuando lo apagó la disposición o lo lleva el botón.
 - Los paneles de los módulos sin botón propio en la barra (ocultos por este o
   recortados por falta de sitio) siguen abriéndose con sus atajos y órdenes,
   anclados a este botón; los de los módulos guardados en la bandeja, a la flecha.
 - El panel de Ajustes rápidos tiene una fila **Red** (punto de acceso, cable y
   DNS) y la fila de la batería (perfiles de energía) abre su panel, ambas solo
   mientras el módulo no tiene botón propio en la barra de esa pantalla y este
-  botón está en ella.
+  botón está en ella. Con el Bluetooth en ese caso (suelto y activado, pero sin botón
+  en la barra porque este lo sustituye) el panel muestra la lista de dispositivos y
+  la gestión (olvidar, buscar y emparejar), como con el módulo suelto apagado; si el
+  módulo conserva su botón, no se repiten.
 - La rueda y el clic central sobre el botón cambian y silencian el volumen.
 - El porcentaje de batería se escribe en el botón, junto a su icono, mientras el
   ajuste «Mostrar % en la barra» (`show-percent`) del módulo `battery` está
