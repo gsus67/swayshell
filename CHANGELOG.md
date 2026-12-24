@@ -26,7 +26,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   listado o clave `target` de `getZoneSettings2`) y llega a la vista como `zoneTargets`. Los
   ficheros de zona solo se leen para las zonas que `firewalld` no informa; con la lectura
   autorizada por D-Bus se pide el destino de todas las zonas, también las inactivas, así que el
-  aviso de destino desconocido desaparece al autorizar. El destino es el de ejecución: con
+  aviso de destino desconocido desaparece al autorizar para las zonas cuyo destino informa
+  `firewalld` (una zona que no lo da queda desconocida, sin repetir la contraseña). El destino es el de ejecución: con
   «Permanente», el guardado puede ser otro si no se recargó (límite conocido). El directorio del
   administrador (`/etc/firewalld`, 0750 root en Fedora) no lo puede leer el usuario: si un fichero
   no se puede comprobar, el destino queda desconocido y la tarjeta lo avisa, sin tomar nunca el del

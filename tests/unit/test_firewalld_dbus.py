@@ -610,6 +610,37 @@ class StatusTests(unittest.TestCase):
         self.assertFalse(result["rulesLoaded"])
         self.assertEqual(result["messageKey"], "firewall.timeout")
 
+    def test_a_zone_that_is_not_active_and_cannot_be_read_stays_unknown_without_a_second_dialog(self):
+        for kind in ("failed", "invalid_zone"):
+            with self.subTest(kind=kind):
+                def settings(zone, kind=kind):
+                    if zone == "unused":
+                        raise dbus.FirewalldDBusError(kind)
+                    return self.settings
+                self.client.get_zone_settings.side_effect = settings
+                self.runner.reset_mock()
+                # Only the read of the saved configuration may run: any other command would be a second dialog.
+                self.runner.side_effect = permanent_read_unavailable
+                result = self.status(privileged=True)
+                self.assertTrue(result["rulesLoaded"])
+                self.assertNotIn("unused", result["zoneTargets"])
+                self.assertEqual(result["zoneTargets"], {"public": "default", "home": "default"})
+                self.assertEqual({rule["zone"] for rule in result["rules"]}, {"public", "home"})
+                self.runner.assert_called_once_with(PERMANENT_READ, timeout=fw.READ_PRIVILEGED_TIMEOUT_SECONDS)
+
+    def test_only_the_target_of_a_zone_that_is_not_active_is_checked(self):
+        # The rest of its settings carries no rule here, so its shape does not matter.
+        by_zone = {"public": self.settings, "home": self.settings, "unused": {"target": "DROP", "services": "ssh"}}
+        self.client.get_zone_settings.side_effect = lambda zone: by_zone[zone]
+        result = self.status(privileged=True)
+        self.assertEqual(result["zoneTargets"], {"public": "default", "home": "default", "unused": "DROP"})
+        for bad in ({"services": []}, {"target": 3}, {"target": "AC\x1bCEPT"}, None):
+            with self.subTest(settings=bad):
+                by_zone["unused"] = bad
+                result = self.status(privileged=True)
+                self.assertTrue(result["rulesLoaded"])
+                self.assertNotIn("unused", result["zoneTargets"])
+
     def test_without_the_detail_the_zones_whose_file_cannot_be_checked_have_no_target(self):
         with tempfile.TemporaryDirectory() as config:
             result = self.status(firewalld_config_dir=config)

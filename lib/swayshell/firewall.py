@@ -1632,6 +1632,14 @@ def _dbus_unknown_value(value):
     return str(value)
 
 
+def _dbus_zone_target(zone, settings):
+    """{zone: target} from the runtime settings of a zone that carries no rule here; only its target is checked."""
+    target = settings.get("target") if isinstance(settings, dict) else None
+    if not isinstance(target, str) or CONTROL_CHARS_RE.search(target):
+        raise FirewalldDBusError("failed")
+    return _listed_zone_targets({zone: [zone, "  target: " + target]})
+
+
 def _dbus_zone_lines(zone, settings):
     """Adapt typed runtime settings to the existing rule/metadata parser."""
     if not isinstance(settings, dict):
@@ -1832,9 +1840,15 @@ def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, priv
         # The authorization is already granted: the zones that carry no rule here (not active, not asked for)
         # are read only for their target, so a zone that accepts everything is never left as "unknown".
         for zone in zones:
-            if zone not in rule_zones:
-                lines = _dbus_zone_lines(zone, read(client.get_zone_settings, zone))
-                other_targets.update(_listed_zone_targets({zone: lines}))
+            if zone in rule_zones:
+                continue
+            try:
+                other_targets.update(_dbus_zone_target(zone, read(client.get_zone_settings, zone)))
+            except FirewalldDBusError as error:
+                if error.kind == "timeout":
+                    raise
+                # A zone that cannot be read (it vanished, its settings are not valid) stays unknown: it does
+                # not undo the rest of the read, nor send it to firewall-cmd and a second password.
     except FirewalldDBusError as error:
         if error.kind != "timeout":
             raise
