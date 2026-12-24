@@ -1102,9 +1102,10 @@ class CommonServicePortsTests(unittest.TestCase):
 
     def test_the_ports_are_the_ones_of_the_firewalld_service_files(self):
         # Without firewalld there are no service files to compare with, so a machine that does not have it skips
-        # the check. CI (GitHub Actions sets CI=true) installs firewalld in .github/workflows/unit.yml: there a
-        # missing directory is a failure, never a reason to leave the ports unchecked.
-        if not self.SERVICES_DIR.is_dir() and not os.environ.get("CI"):
+        # the check. CI (GitHub Actions sets GITHUB_ACTIONS=true) installs firewalld in
+        # .github/workflows/unit.yml: there a missing directory is a failure, never a reason to leave the ports
+        # unchecked.
+        if not self.SERVICES_DIR.is_dir() and os.environ.get("GITHUB_ACTIONS") != "true":
             self.skipTest("firewalld is not installed (" + str(self.SERVICES_DIR) + "); CI checks the ports")
         self.assertTrue(self.SERVICES_DIR.is_dir(), "firewalld is not installed: " + str(self.SERVICES_DIR))
         for entry in fw.COMMON_SERVICES:
