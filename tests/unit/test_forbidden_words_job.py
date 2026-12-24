@@ -27,16 +27,17 @@ def job_script() -> str:
     return textwrap.dedent(run)
 
 
-def run_check(files: dict[str, str]) -> subprocess.CompletedProcess:
+def run_check(files: dict[str, str | bytes], env: dict[str, str] | None = None
+              ) -> subprocess.CompletedProcess:
     """Ejecuta el control sobre un árbol temporal con esos archivos."""
     with tempfile.TemporaryDirectory(prefix="sws-forbidden-") as tmp:
         for name, content in files.items():
             path = Path(tmp) / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content, encoding="utf-8")
+            path.write_bytes(content if isinstance(content, bytes) else content.encode("utf-8"))
         return subprocess.run(  # noqa: S603 - fixed bash, script read from the repo workflow
             ["/usr/bin/bash", "-c", job_script()], cwd=tmp, capture_output=True,
-            text=True, timeout=60, check=False)
+            text=True, errors="replace", timeout=60, check=False, env=env)
 
 
 class ForbiddenWordsJobTest(unittest.TestCase):
@@ -187,6 +188,197 @@ class ForbiddenWordsJobTest(unittest.TestCase):
                 self.assertEqual(1, result.returncode, result.stderr)
                 self.assertIn(f"./{name}:2: ", result.stderr)
                 self.assertNotIn(f"./{name}:1:", result.stderr)
+
+    # --- #437: archivos con bytes NUL -------------------------------------------------------
+
+    def test_text_file_with_nul_bytes_is_still_checked(self):
+        for name, content in (
+                ("docs/NOTAS.md", f"a\0b\n{WORD_A}\n".encode()),
+                ("docs/NOTAS.md", f"{WORD_B}\0\n".encode()),
+                ("scripts/x.sh", f"\0\0echo {WORD_A}-chrome\n".encode()),
+                ("README.md", f"\0{WORD_A.upper()}\n".encode())):
+            with self.subTest(name=name, content=content):
+                result = run_check({name: content})
+                self.assertEqual(1, result.returncode, result.stderr)
+                self.assertIn(f"./{name}:", result.stderr)
+
+    def test_other_system_name_in_a_file_with_nul_bytes_fails(self):
+        result = run_check({"docs/NOTAS.md": f"ok\n\0{OTHER_SYSTEM}\n".encode()})
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn("./docs/NOTAS.md:2:", result.stderr)
+
+    def test_nul_belongs_to_the_token(self):
+        # Un NUL pegado a un token permitido es otro token: no lo cuela ni lo corta.
+        for tail in ("\0x", "\0", "\0\0"):
+            with self.subTest(tail=tail):
+                result = run_check({"docs/MODULOS.md": f"sudo dnf install {FONT}\n{FONT}{tail}\n".encode()})
+                self.assertEqual(1, result.returncode, result.stderr)
+                self.assertIn(f"./docs/MODULOS.md:2: {FONT}{tail.replace(chr(0), '<NUL>')}", result.stderr)
+                self.assertNotIn("./docs/MODULOS.md:1:", result.stderr)
+
+    def test_nul_in_a_file_without_watched_words_passes(self):
+        result = run_check({"docs/NOTAS.md": b"uno\0dos\n", "datos.bin": bytes(range(256))})
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_images_with_the_words_in_their_bytes_pass(self):
+        words = f"{WORD_A} {WORD_B} {OTHER_SYSTEM} {WORD_A.capitalize()}".encode()
+        headers = {
+            "shell/icons/web/a.png": b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
+            "assets/wallpapers/b.jpeg": b"\xff\xd8\xff\xe1\0\x10Exif\0\0",
+            "assets/wallpapers/c.JPG": b"\xff\xd8\xff\xe0\0\x10JFIF\0",
+            "assets/d.gif": b"GIF89a\0\0",
+            "assets/e.webp": b"RIFF\0\0\0\0WEBP",
+            "assets/f.ico": b"\0\0\x01\0\x01\0",
+        }
+        for name, header in headers.items():
+            with self.subTest(name=name):
+                result = run_check({name: header + b"\0\0" + words + b"\0\n"})
+                self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_image_exemption_needs_the_format_signature(self):
+        words = f"{WORD_A}\n".encode()
+        for name, content in (
+                ("shell/icons/web/a.png", words),                       # texto con extension de imagen
+                ("shell/icons/web/b.png", b"\xff\xd8\xff\0" + words),   # firma de otro formato
+                ("assets/c.jpg", b"\x89PNG\r\n\x1a\n\0" + words),
+                ("assets/d.png", b""),                                  # vacio
+                ("assets/e.png", b"\x89P"),                             # truncado
+                ("assets/f.txt", b"\x89PNG\r\n\x1a\n\0" + words),       # firma con otra extension
+                ("assets/g.png.txt", b"\x89PNG\r\n\x1a\n\0" + words)):
+            with self.subTest(name=name):
+                result = run_check({name: content})
+                if content.endswith(words):
+                    self.assertEqual(1, result.returncode, result.stderr)
+                    self.assertIn(f"./{name}:", result.stderr)
+                else:
+                    self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_other_files_are_still_checked_next_to_images(self):
+        png = b"\x89PNG\r\n\x1a\n\0" + WORD_A.encode()
+        result = run_check({"shell/icons/web/a.png": png, "README.md": f"{WORD_B}\n"})
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn(f"./README.md:1: {WORD_B}", result.stderr)
+        self.assertNotIn("a.png", result.stderr)
+
+    def test_empty_tree_fails_but_a_tree_of_only_images_passes(self):
+        empty = run_check({})
+        self.assertEqual(1, empty.returncode, empty.stderr)
+        self.assertIn("no hay archivos que revisar", empty.stderr)
+        # Solo el directorio .git cuenta como vacio: find lo poda y no encuentra nada.
+        only_git = run_check({".git/config": "x\n"})
+        self.assertEqual(1, only_git.returncode, only_git.stderr)
+        self.assertIn("no hay archivos que revisar", only_git.stderr)
+        only_image = run_check({"assets/a.png": b"\x89PNG\r\n\x1a\n\0"})
+        self.assertEqual(0, only_image.returncode, only_image.stderr)
+
+    def test_find_failure_in_the_process_substitution_fails_the_step(self):
+        # Un find que lista un archivo y despues falla no debe dejar pasar el paso en silencio.
+        with tempfile.TemporaryDirectory(prefix="sws-fakebin-") as fake:
+            find = Path(fake) / "find"
+            find.write_text("#!/usr/bin/bash\nprintf './README.md\\0'\nexit 2\n", encoding="utf-8")
+            find.chmod(0o700)
+            env = {"PATH": f"{fake}:/usr/bin:/bin", "LC_ALL": "C"}
+            result = run_check({"README.md": "limpio\n"}, env=env)
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn("no se pudo listar el arbol de archivos", result.stderr)
+
+    # --- #438: cada excepcion es un literal que existe hoy -----------------------------------
+
+    def test_chrome_in_startmenu_packages_test_is_not_a_family_of_names(self):
+        name = "tests/unit/test_startmenu_packages.py"
+        ok = run_check({name: (f'"available": lambda path: path in {{chromium, "/usr/bin/{WORD_A}-chrome"}},\n'
+                               f'"available": lambda path: path == "/usr/bin/{WORD_A}-chrome",\n'
+                               f'("/usr/bin/{WORD_A}-chrome-stable", "https://x",\n')})
+        self.assertEqual(0, ok.returncode, ok.stderr)
+        for text in (f'"/usr/bin/{WORD_A}-chrome-stable",', f'"/usr/bin/{WORD_A}-chrome-beta",',
+                     f'"/usr/bin/{WORD_A}-chrome-unstable",', f'("/usr/bin/{WORD_A}-chrome",',
+                     f'("/usr/bin/{WORD_A}-chrome-beta",', f'"/usr/bin/{WORD_A}-chrome"),',
+                     f'"/usr/bin/{WORD_A}-chrome-stable"}},'):
+            with self.subTest(text=text):
+                result = run_check({name: f"{text}\n"})
+                self.assertEqual(1, result.returncode, result.stderr)
+                self.assertIn(f"./{name}:1: {text}", result.stderr)
+
+    def test_fonts_in_docs_match_code_test_keep_their_own_punctuation(self):
+        name = "tests/unit/test_docs_match_code.py"
+        symbols = f"{WORD_A}-noto-sans-symbols-2-fonts"
+        emoji = f"{WORD_A}-noto-color-emoji-fonts"
+        ok = run_check({name: f'fonts, {{"cascadia", "{symbols}",\n               "{emoji}"}})\n'})
+        self.assertEqual(0, ok.returncode, ok.stderr)
+        for text in (f'"{symbols}"}})', f'"{emoji}",', f'"{symbols}"', f'"{emoji}"', f'"{symbols}"),',
+                     f'"{emoji}"}}'):
+            with self.subTest(text=text):
+                result = run_check({name: f"{text}\n"})
+                self.assertEqual(1, result.returncode, result.stderr)
+                self.assertIn(f"./{name}:1: {text}", result.stderr)
+
+    def test_i18n_line_needs_each_key_and_value_with_its_comma(self):
+        cf, g = WORD_B, WORD_A
+        key_cf, key_g = f'"network.dns_{cf}":', f'"network.dns_{g}":'
+        val_cf, val_g = f'"{cf.capitalize()}"', f'"{g.capitalize()}"'
+        for name in ("i18n/en.json", "i18n/es.json"):
+            ok = run_check({name: f"{{\n  {key_cf} {val_cf},\n  {key_g} {val_g},\n  \"x\": 1\n}}\n"})
+            self.assertEqual(0, ok.returncode, f"{name}: {ok.stderr}")
+            for line in (f"  {key_cf} {val_cf}",             # sin la coma final
+                         f"  {key_g} {val_g}",
+                         f"  {key_cf} {val_g},",             # valor del otro
+                         f"  {key_g} {val_cf},",
+                         f"    {key_g} {val_g},",            # otra sangria
+                         f"  {key_g} {val_g}, ",            # espacio final
+                         f"  {key_g} {val_g},,"):
+                with self.subTest(name=name, line=line):
+                    result = run_check({name: f"{{\n{line}\n}}\n"})
+                    self.assertEqual(1, result.returncode, result.stderr)
+                    self.assertIn(f"./{name}:2: ", result.stderr)
+
+    def test_speed_urls_are_only_allowed_where_they_exist(self):
+        name = "tests/unit/test_speed_test.py"
+        base = f"https://speed.{WORD_B}.com"
+        real = (f'url == "{base}/__up"\n',
+                f'self.assertEqual(lat.count("{base}/__down?bytes=0"), 21)\n',
+                f'self.assertEqual(first.count("{base}/__down?bytes=0"), 1)\n',
+                f'self.assertEqual(down.count("{base}/__down?bytes=100000"), 1)\n',
+                f'self.assertEqual(final_down.count("{base}/__down?bytes=50000000"), 1)\n',
+                f'urls = [arg for arg in args if arg.startswith("{base}/")]\n',
+                f'if urls[0] == "{base}/__down?bytes=0":\n',
+                f'elif urls[0].startswith("{base}/__down?bytes="):\n',
+                f'elif urls == ["{base}/__up"]:\n')
+        for line in real:
+            with self.subTest(real=line):
+                ok = run_check({name: line})
+                self.assertEqual(0, ok.returncode, ok.stderr)
+        for text in (f'"{base}"', f'"{base}/"', f'"{base}/__up":', f'"{base}/__down?bytes=0"',
+                     f'"{base}/__down?bytes=7":', f'"{base}/__down?bytes=":', f'["{base}/__down?bytes=0"]:',
+                     f'x.count("{base}/__up"),', f'self.assertEqual(lat.count("{base}/__up"),',
+                     f'self.assertEqual(down.count("{base}/__down?bytes=0"),',
+                     f'self.assertEqual(lat.count("{base}/__down?bytes=100000"),',
+                     f'arg.startswith("{base}/__up")]', f'urls[0].startswith("{base}/"):'):
+            with self.subTest(text=text):
+                result = run_check({name: f"{text}\n"})
+                self.assertEqual(1, result.returncode, result.stderr)
+                self.assertIn(f"./{name}:1: ", result.stderr)
+
+    def test_dns_keys_in_panel_keep_their_own_punctuation(self):
+        name = "shell/modules/network/Panel.qml"
+        cf, g = f'"network.dns_{WORD_B}"', f'"network.dns_{WORD_A}"'
+        good = run_check({name: f'{{mode: "public_1", labelKey: {cf}}},\n'
+                                f'{{mode: "public_8", labelKey: {g}}},\n'})
+        self.assertEqual(0, good.returncode, good.stderr)
+        for text in (cf, g, f"{cf},", f"{g}}}", f"{cf})", f"{cf}}}}},"):
+            with self.subTest(text=text):
+                result = run_check({name: f"{text}\n"})
+                self.assertEqual(1, result.returncode, result.stderr)
+
+    def test_dns_keys_in_shell_ui_test_keep_their_own_punctuation(self):
+        name = "tests/unit/test_shell_ui.py"
+        cf, g = f'"network.dns_{WORD_B}"', f'"network.dns_{WORD_A}"'
+        ok = run_check({name: f"[{cf},\n{g}].map(key => key)\n"})
+        self.assertEqual(0, ok.returncode, ok.stderr)
+        for text in (f"[{g},", f"{cf}].map(key", f"{cf}", f"{g},", f"[{cf}]"):
+            with self.subTest(text=text):
+                result = run_check({name: f"{text}\n"})
+                self.assertEqual(1, result.returncode, result.stderr)
+                self.assertIn(f"./{name}:1: {text}", result.stderr)
 
 
 if __name__ == "__main__":

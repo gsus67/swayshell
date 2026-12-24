@@ -64,12 +64,55 @@ jobs:
           set -euo pipefail
           failed=0
 
+          # Archivos a revisar: todo el arbol salvo .git. Se leen como texto aunque contengan bytes
+          # NUL (grep -I los saltaba): cada NUL se sustituye por \001 antes de buscar, asi que
+          # forma parte del token y una palabra pegada a un NUL no se cuela ni queda cortada. La
+          # unica excepcion son las imagenes (png, jpg, jpeg, gif, webp, ico) cuyos primeros bytes
+          # son la firma de su formato: son binarios opacos (los metadatos de un JPEG pueden
+          # nombrar a la herramienta que lo genero) y no texto del proyecto. Una imagen sin la
+          # firma correcta, o cualquier otro archivo con NUL, se revisa como texto.
+          is_image() {
+            local magic
+            case "${1,,}" in
+              *.png) magic='89504e47' ;;
+              *.jpg|*.jpeg) magic='ffd8ff' ;;
+              *.gif) magic='47494638' ;;
+              *.webp) magic='52494646' ;;
+              *.ico) magic='00000100' ;;
+              *) return 1 ;;
+            esac
+            [[ "$(head -c 4 -- "$1" | od -An -tx1 | tr -d ' \n')" == "$magic"* ]]
+          }
+          # Falla si find no encuentra ningun archivo (un arbol vacio no es un arbol limpio), pero
+          # no si todos son imagenes validas: eso solo deja vacia la lista a revisar. Un fallo de
+          # find o de sort dentro de la sustitucion de proceso se recoge con wait y tambien falla.
+          scan=()
+          found=0
+          while IFS= read -r -d '' file; do
+            found=$((found + 1))
+            if ! is_image "$file"; then
+              scan+=("$file")
+            fi
+          done < <(find . -name .git -prune -o -type f -print0 | sort -z)
+          if ! wait "$!"; then
+            echo "ERROR: no se pudo listar el arbol de archivos" >&2
+            exit 1
+          fi
+          if (( found == 0 )); then
+            echo "ERROR: no hay archivos que revisar" >&2
+            exit 1
+          fi
+
           # Bloquear referencias prohibidas en todo el arbol salvo .git. Este workflow tampoco
           # esta exento: escribe la palabra con corchetes y asi no se encuentra a si mismo.
-          matches=$(grep -rnIiE 'o[m]archy' --exclude-dir=.git . || true)
+          matches=""
+          for file in "${scan[@]}"; do
+            hits=$(LC_ALL=C tr '\0' '\001' < "$file" | LC_ALL=C grep -naiE -H --label="$file" 'o[m]archy' || true)
+            matches+="${hits:+$hits$'\n'}"
+          done
           if [[ -n "$matches" ]]; then
             echo "ERROR: termino prohibido detectado en el repositorio:" >&2
-            printf '%s\n' "$matches" >&2
+            printf '%s' "${matches//$'\001'/<NUL>}" >&2
             failed=1
           fi
 
@@ -89,16 +132,23 @@ jobs:
           fonts="${g}-noto-(color-emoji|sans-symbols-2)-fonts"
           agy_cli="https://antigravity\.${g}/cli/install\.sh"
           agy_root="https://antigravity\.${g}/"
-          dns="network\.dns_(${cf}|${g})"
-          # i18n: clave y valor son dos tokens; la linea completa se exige en allowed_line.
-          dns_i18n="\"${dns}\":|\"(Cloud[f]lare|Goo[g]le)\",?"
+          dns_cf="\"network\.dns_${cf}\""
+          dns_g="\"network\.dns_${g}\""
+          # i18n: clave y valor son dos tokens, cada uno con la puntuacion con que aparece (la clave
+          # con ':' y el valor con ','); la linea completa se exige en allowed_line.
+          dns_i18n="${dns_cf}:|${dns_g}:|\"Cloud[f]lare\",|\"Goo[g]le\","
           speed_js="\"https://speed\.${cf}\.com\";"
-          # Direcciones de test_speed_test.py, cada una con la puntuacion con que aparece hoy.
-          speed_url="\"https://speed\.${cf}\.com(/|/__up|/__down\?bytes=[0-9]*)\""
+          # Direcciones de test_speed_test.py: cada token es un literal que existe hoy, sin
+          # combinar direcciones y puntuacion que no aparecen juntas.
+          speed_base="https://speed\.${cf}\.com"
+          speed_up="\"${speed_base}/__up\""
+          speed_down0="\"${speed_base}/__down\?bytes=0\""
+          speed_down100k="\"${speed_base}/__down\?bytes=100000\""
+          speed_down50m="\"${speed_base}/__down\?bytes=50000000\""
           # La expresion regular de la prueba lleva barras invertidas literales: "[\]" es una
           # barra invertida en una expresion regular extendida.
           speed_re="re\.fullmatch\(r\"https://speed[\][.]${cf}[\][.]com/__down[\][?]bytes=[\]d[+]\","
-          speed_test="${speed_url}|${speed_url}:|\[${speed_url}\]:|self\.assertEqual\((lat|first|down|final_down)\.count\(${speed_url}\),|arg\.startswith\(${speed_url}\)\]|urls\[0\]\.startswith\(${speed_url}\):|${speed_re}"
+          speed_test="${speed_up}|${speed_down0}:|\[${speed_up}\]:|self\.assertEqual\(lat\.count\(${speed_down0}\),|self\.assertEqual\(first\.count\(${speed_down0}\),|self\.assertEqual\(down\.count\(${speed_down100k}\),|self\.assertEqual\(final_down\.count\(${speed_down50m}\),|arg\.startswith\(\"${speed_base}/\"\)\]|urls\[0\]\.startswith\(\"${speed_base}/__down\?bytes=\"\):|${speed_re}"
           declare -A allowed=(
             ['./.github/workflows/osv.yml']="${g}/osv-scanner-action/\.github/workflows/osv-scanner-reusable\.yml@[0-9a-f]{40}"
             ['./AGENTS.md']="${bt}${agy_cli}${bt}"
@@ -112,17 +162,17 @@ jobs:
             ['./shell/icons/licenses/BSD-3-Clause-chromium.txt']='Goo[g]le'
             ['./shell/core/SpeedModel.js']="$speed_js"
             ['./shell/core/SwayKeys.js']="\"${g}-chrome-stable\":"
-            ['./shell/modules/network/Panel.qml']="\"${dns}\"\},"
+            ['./shell/modules/network/Panel.qml']="${dns_cf}\},|${dns_g}\},"
             ['./shell/modules/startmenu/cleanup.py']="\"${g}-chrome\":"
             ['./shell/modules/startmenu/maintenance.py']="\"${agy_cli}\"\),|\"${agy_root}\",|\"/usr/bin/${chrome}\","
-            ['./tests/unit/test_docs_match_code.py']="\"${fonts}\"(\}\)|,)"
+            ['./tests/unit/test_docs_match_code.py']="\"${g}-noto-sans-symbols-2-fonts\",|\"${g}-noto-color-emoji-fonts\"\}\)"
             ['./tests/unit/test_install.py']="\"${chrome}\","
             ['./tests/unit/test_install_packages.py']="<${g}-noto-sans-symbols-2-fonts>\",|${g}-noto-sans-symbols-2-fonts\)"
             ['./tests/unit/test_project_rules.py']="${chrome}|\"${agy_cli}\"\),|${bt}${agy_cli}${bt}"
-            ['./tests/unit/test_shell_ui.py']="\[\"${dns}\",|\"${dns}\"\]\.map\(key"
+            ['./tests/unit/test_shell_ui.py']="\[${dns_cf},|${dns_g}\]\.map\(key"
             ['./tests/unit/test_speed_test.py']="$speed_test"
             ['./tests/unit/test_startmenu_maintenance.py']="\"${agy_cli}\","
-            ['./tests/unit/test_startmenu_packages.py']="\"/usr/bin/${chrome}\",|\"/usr/bin/${g}-chrome\"\},|\(\"/usr/bin/${g}-chrome-stable\","
+            ['./tests/unit/test_startmenu_packages.py']="\"/usr/bin/${g}-chrome\",|\"/usr/bin/${g}-chrome\"\},|\(\"/usr/bin/${g}-chrome-stable\","
           )
 
           # Archivos cuya coincidencia solo se admite en una linea exacta, no basta el token:
@@ -131,7 +181,7 @@ jobs:
           # es valida en la clausula de no respaldo ("Neither the name of ... LLC nor the names of
           # its"), no en un aviso de copyright ni en otra frase. En i18n, la clave y su valor solo
           # valen juntos, en su propia linea: un "Goo[g]le" suelto en otra clave falla.
-          i18n_line="^  \"network\.dns_${cf}\": \"Cloud[f]lare\",?\$|^  \"network\.dns_${g}\": \"Goo[g]le\",?\$"
+          i18n_line="^  ${dns_cf}: \"Cloud[f]lare\",\$|^  ${dns_g}: \"Goo[g]le\",\$"
           declare -A allowed_line=(
             ['./i18n/en.json']="$i18n_line"
             ['./i18n/es.json']="$i18n_line"
@@ -143,21 +193,23 @@ jobs:
           # huecos.
           pat="[^[:space:]]*(${cf}|${g})[^[:space:]]*"
 
-          # grep -Z separa el archivo de "linea:coincidencia" con un NUL: la linea se separa en el
-          # primer ':' y no se pierden los ':' del token.
+          # El archivo se conoce por el bucle; cada coincidencia llega como "linea:token" y la
+          # linea se separa en el primer ':' sin perder los ':' del token. Los NUL ya son \001.
           unexpected=()
-          while IFS= read -r -d '' file && IFS= read -r hit; do
-            line="${hit%%:*}"
-            token="${hit#*:}"
-            if [[ -z "${allowed[$file]:-}" || ! "$token" =~ ^(${allowed[$file]})$ ]]; then
-              unexpected+=("$file:$line: $token")
-            elif [[ -n "${allowed_line[$file]:-}" ]]; then
-              text=$(sed -n "${line}p" -- "$file")
-              if [[ ! "$text" =~ ${allowed_line[$file]} ]]; then
-                unexpected+=("$file:$line: $token")
+          for file in "${scan[@]}"; do
+            while IFS= read -r hit; do
+              line="${hit%%:*}"
+              token="${hit#*:}"
+              if [[ -z "${allowed[$file]:-}" || ! "$token" =~ ^(${allowed[$file]})$ ]]; then
+                unexpected+=("$file:$line: ${token//$'\001'/<NUL>}")
+              elif [[ -n "${allowed_line[$file]:-}" ]]; then
+                text=$(sed -n "${line}p" -- "$file")
+                if [[ ! "$text" =~ ${allowed_line[$file]} ]]; then
+                  unexpected+=("$file:$line: $token")
+                fi
               fi
-            fi
-          done < <(grep -rnIioEZ "$pat" --exclude-dir=.git . || true)
+            done < <(LC_ALL=C tr '\0' '\001' < "$file" | LC_ALL=C grep -naioE "$pat" || true)
+          done
 
           if (( ${#unexpected[@]} > 0 )); then
             echo "ERROR: apariciones no permitidas fuera de la lista de excepciones:" >&2
