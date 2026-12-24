@@ -137,7 +137,8 @@ check_source() {
     local config=$source/.git/config key keys actual_origin status tracked
     [[ ! -L $source && -d $source/.git && ! -L $source/.git && -f $config && ! -L $config &&
         ! -e $source/.git/commondir && ! -L $source/.git/commondir &&
-        ! -e $source/.git/info/grafts && ! -L $source/.git/info/grafts ]] ||
+        ! -e $source/.git/info/grafts && ! -L $source/.git/info/grafts &&
+        ! -e $source/.git/info/attributes && ! -L $source/.git/info/attributes ]] ||
         fail 'La ruta de descarga existe y no es una copia Git compatible.' \
             'The download path exists and is not a supported Git checkout.'
     keys=$(isolated_git config --file "$config" --no-includes --name-only --list 2>/dev/null) ||

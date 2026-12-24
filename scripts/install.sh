@@ -1285,9 +1285,26 @@ fi
 # needs nothing here. A clone made earlier at a release tag (`--branch vX.Y.Z`) is
 # detached, which neither the menu update nor scripts/bootstrap.sh accept: in the
 # official source copy, give it a local main that tracks origin. Files are untouched.
+# Same isolation as scripts/bootstrap.sh: no user attributes, ignore files or fsmonitor.
 release_git() {
     env -i PATH="$PATH" HOME="$HOME" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-        GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 "$git_bin" -c core.hooksPath=/dev/null -C "$root" "$@"
+        GIT_ATTR_NOSYSTEM=1 GIT_OPTIONAL_LOCKS=0 GIT_NO_REPLACE_OBJECTS=1 GIT_TERMINAL_PROMPT=0 \
+        "$git_bin" -c core.hooksPath=/dev/null -c core.attributesFile=/dev/null \
+        -c core.excludesFile=/dev/null -c core.fsmonitor=false -c protocol.allow=never \
+        -C "$root" "$@"
+}
+# Only the settings of a normal clone (as in scripts/bootstrap.sh) may be in .git/config.
+release_config_supported() {
+    local config=$root/.git/config key keys
+    [[ -f $config && ! -L $config && ! -e $root/.git/commondir && ! -L $root/.git/commondir ]] || return 1
+    keys=$(release_git config --file "$config" --no-includes --name-only --list 2>/dev/null) || return 1
+    while IFS= read -r key; do
+        case $key in
+            ''|core.repositoryformatversion|core.filemode|core.bare|core.logallrefupdates|core.ignorecase|\
+            remote.origin.url|remote.origin.fetch|branch.main.remote|branch.main.merge) ;;
+            *) return 1 ;;
+        esac
+    done <<< "$keys"
 }
 adopt_release_clone() {
     local git_bin home_real
@@ -1297,6 +1314,10 @@ adopt_release_clone() {
     release_git symbolic-ref -q HEAD >/dev/null 2>&1 && return 0
     release_git show-ref --verify --quiet refs/heads/main && return 0
     release_git describe --tags --exact-match --match 'v*' HEAD >/dev/null 2>&1 || return 0
+    if ! release_config_supported; then
+        message install.release_branch_failed "path=$root" >&2
+        return 0
+    fi
     if ! { release_git switch -q -c main &&
         release_git config branch.main.remote origin &&
         release_git config branch.main.merge refs/heads/main; }; then

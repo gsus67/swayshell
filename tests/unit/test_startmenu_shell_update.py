@@ -77,7 +77,8 @@ class ShellUpdateTests(unittest.TestCase):
 
     def git(self, checkout, *args):
         return subprocess.check_output(  # noqa: S603 - absolute Git with arguments from the test fixture
-            ["/usr/bin/git", "-C", str(checkout), *args], text=True,
+            ["/usr/bin/git", "-C", str(checkout), "-c", "core.attributesFile=/dev/null",
+             "-c", "core.excludesFile=/dev/null", *args], text=True,
             env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}, timeout=60,
         ).strip()
 
@@ -125,6 +126,40 @@ class ShellUpdateTests(unittest.TestCase):
         registration = ["/usr/bin/python3", "-IB", str(self.clone / "shell/modules/startmenu/exe_handler.py"), "install"]
         self.assertLess(self.calls.index([str(self.cli), "apply"]), self.calls.index(registration))
         self.assertLess(self.calls.index(registration), self.calls.index([str(self.cli), "restart"]))
+
+    def test_user_attributes_and_excludes_do_not_rewrite_the_updated_scripts(self):
+        # Profile isolated from the real one: XDG_CONFIG_HOME is the fixture's and HOME is empty.
+        home = self.root / "home"
+        for base in (self.root / "config", home / ".config"):
+            (base / "git").mkdir(parents=True)
+            (base / "git/attributes").write_text("* text eol=crlf\n")
+            (base / "git/ignore").write_text("new\n")
+        self.enterContext(patch.dict(os.environ, {"HOME": str(home)}))
+        latest = self.newer_version()
+        status, output, _ = self.run_update("y")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), latest)
+        self.assertNotIn(b"\r", self.cli.read_bytes())
+        for option in ("core.attributesFile=/dev/null", "core.excludesFile=/dev/null"):
+            self.assertIn(option, shell_update.OPTIONS)
+
+    def test_clone_attributes_file_is_rejected_before_it_can_rewrite_the_scripts(self):
+        (self.clone / ".git/info").mkdir(exist_ok=True)
+        attributes = self.clone / ".git/info/attributes"
+        latest = self.newer_version()
+        for content in ("* text eol=crlf\n", "# comment\n"):
+            with self.subTest(content=content):
+                attributes.write_text(content)
+                status, output, prompt = self.run_update("y")
+                self.assertEqual(status, 1, output)
+                self.assertIn("Git configuration", output)
+                prompt.assert_not_called()
+                self.assertFalse(any("fetch" in args for args in self.calls))
+                self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+        attributes.write_text("")
+        status, output, _ = self.run_update("y")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), latest)
 
     def test_preview_shows_sanitized_subjects_instead_of_raw_git_output(self):
         self.add_commit(self.upstream, "raw-file-name.txt", "test\x1b[31m\x07 red")
@@ -780,8 +815,8 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), latest)
         self.assertEqual(self.git(primary, "rev-parse", "HEAD"), self.original)
 
-    def release_clone(self):
-        """A `git clone --depth 1 --branch <tag>` of the upstream in the official source path, adopted by install.sh."""
+    def detached_release_clone(self):
+        """A `git clone --depth 1 --branch <tag>` of the upstream in the official source path, not yet adopted."""
         home = (self.root / "home").resolve()
         destination = home / ".local/share/swayshell-src"
         destination.parent.mkdir(parents=True)
@@ -792,19 +827,68 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(subprocess.run(  # noqa: S603 - absolute Git on the fixture clone
             ["/usr/bin/git", "-C", str(destination), "symbolic-ref", "-q", "HEAD"],
             capture_output=True, check=False, timeout=60).returncode, 1, "a clone at a tag starts detached")
+        return home, destination
+
+    def adopt_release(self, home, destination, *, path=None):
+        """Runs install.sh's `adopt_release_clone`, extracted, with an isolated environment."""
         text = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
-        functions = [re.search(rf"^{name}\(\) \{{.*?^\}}", text, re.MULTILINE | re.DOTALL)
-                     for name in ("release_git", "adopt_release_clone")]
-        self.assertTrue(all(functions), "release_git/adopt_release_clone not found in scripts/install.sh")
+        names = ("release_git", "release_config_supported", "adopt_release_clone")
+        functions = [re.search(rf"^{name}\(\) \{{.*?^\}}", text, re.MULTILINE | re.DOTALL) for name in names]
+        self.assertTrue(all(functions), f"{', '.join(names)} not found in scripts/install.sh")
         harness = "\n".join(("set -euo pipefail", "message() { printf '%s\\n' \"$1\" >&2; }",
                              *(match.group(0) for match in functions),
                              f"root={shlex.quote(str(destination))}", "adopt_release_clone"))
-        result = subprocess.run(  # noqa: S603 - fixed bash running the extracted installer functions
+        return subprocess.run(  # noqa: S603 - fixed bash running the extracted installer functions
             ["bash", "-c", harness], capture_output=True, text=True, check=False,  # noqa: S607 - fixed bash
-            env={"PATH": os.environ["PATH"], "HOME": str(home)}, timeout=60)
+            env={"PATH": path or os.environ["PATH"], "HOME": str(home)}, timeout=60)
+
+    def release_clone(self):
+        """A `git clone --depth 1 --branch <tag>` of the upstream in the official source path, adopted by install.sh."""
+        home, destination = self.detached_release_clone()
+        result = self.adopt_release(home, destination)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, "")
         return destination
+
+    def test_installer_adoption_isolates_git_from_the_user_profile(self):
+        home, destination = self.detached_release_clone()
+        recorder = self.root / "recorder"
+        recorder.mkdir()
+        log = self.root / "git-calls"
+        fake = recorder / "git"
+        fake.write_text(f"#!/bin/bash\n{{ printf '%s\\n' \"$GIT_ATTR_NOSYSTEM|$GIT_NO_REPLACE_OBJECTS|$*\"; }} "
+                        f">> {shlex.quote(str(log))}\nexec /usr/bin/git \"$@\"\n")
+        fake.chmod(0o700)
+        (home / ".config/git").mkdir(parents=True)
+        (home / ".config/git/attributes").write_text("* text eol=crlf\n")
+        result = self.adopt_release(home, destination, path=f"{recorder}:{os.environ['PATH']}")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git(destination, "symbolic-ref", "-q", "HEAD"), "refs/heads/main")
+        calls = log.read_text().splitlines()
+        self.assertTrue(calls)
+        for call in calls:
+            self.assertTrue(call.startswith("1|1|"), call)
+            for option in ("core.hooksPath=/dev/null", "core.attributesFile=/dev/null",
+                           "core.excludesFile=/dev/null", "core.fsmonitor=false", "protocol.allow=never"):
+                self.assertIn(f"-c {option}", call)
+
+    def test_installer_adoption_rejects_unsupported_local_git_settings(self):
+        for key, value in (("core.fsmonitor", None), ("core.attributesFile", "/nonexistent/attributes"), ("include.path", "extra")):
+            with self.subTest(key=key):
+                home, destination = self.detached_release_clone()
+                marker = self.root / "ran"
+                hook = self.root / "monitor"
+                hook.write_text(f"#!/bin/sh\ntouch {shlex.quote(str(marker))}\n")
+                hook.chmod(0o700)
+                self.git(destination, "config", key, value or str(hook))
+                result = self.adopt_release(home, destination)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("install.release_branch_failed", result.stderr)
+                self.assertFalse(marker.exists())
+                self.assertEqual(subprocess.run(  # noqa: S603 - absolute Git on the fixture clone
+                    ["/usr/bin/git", "-C", str(destination), "show-ref", "--verify", "--quiet", "refs/heads/main"],
+                    capture_output=True, check=False, timeout=60).returncode, 1)
+                shutil.rmtree(home)
 
     def test_shallow_release_clone_adopted_by_the_installer_updates_to_the_new_release(self):
         # Installer: clone --depth 1 --branch vX.Y.Z -> local main tracking origin; then both the
