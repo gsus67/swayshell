@@ -17,7 +17,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 from swayshell.config import (
-    ConfigError, DEFAULT_THEME, RGB_PATTERN, configured_language, load_json,
+    ConfigError, DEFAULT_THEME, RGB_PATTERN, configured_language, default_settings, load_json,
     load_theme, palette_overrides, valid_theme_name, validate_config, xdg_dir,
 )
 from swayshell.foot_theme import apply_foot_theme
@@ -106,7 +106,7 @@ def client_colors(palette):
 
 
 def sway_palette(config_dir):
-    defaults = validate_config(load_json(ROOT / "config/config.default.json"))
+    defaults = default_settings(load_json(ROOT / "config/config.default.json"))
     settings = config_dir / "config.json"
     raw = None
     if settings.is_file():

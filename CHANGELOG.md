@@ -9,16 +9,37 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **La guía de instalación dice qué idioma se usa con un `config.json` dañado (#397).**
-  `docs/INSTALACION.md` solo cubría el archivo ausente. Ahora describe el comportamiento real,
-  sin cambiar código: el instalador (mensajes, ventana y siembra de las aplicaciones
-  predeterminadas) trata un `config.json` ilegible como si no fijara idioma y usa el del sistema
-  (inglés solo si `LC_ALL`, `LC_MESSAGES` o `LANG` empiezan por `en` según la regla del
-  instalador, español en los demás casos); la shell usa el `lang` del `resolved.json` vigente o,
-  en modo seguro, español; `swayshellctl` y las herramientas que no pasan otra regla usan español;
-  y las notificaciones de captura, del lanzador y del manejador de `.exe` usan español solo si el
-  idioma del sistema empieza por `es` e inglés en los demás casos. También documenta que la
-  elección de idioma, tema y módulos de la ventana no se aplica con el archivo dañado.
+- **Una sola regla de idioma cuando `config.json` falta, no se puede leer o está dañado (#397,
+  #400).** Antes cada pieza decidía por su cuenta: el instalador usaba el idioma del sistema,
+  pero `swayshellctl`, `sway-barctl`, las herramientas de la shell y el modo seguro usaban
+  español, y la notificación de la captura, el lanzador de programas `.exe` (`run-exe.sh`) y el
+  manejador de `.exe` usaban español solo si el idioma del sistema empezaba por `es` e inglés en
+  los demás casos. Ahora todos aplican la regla del instalador: manda el `lang` de `config.json`
+  si fija `es` o `en`; si no (archivo ausente, ilegible, dañado, o `lang` ausente o con otro
+  valor, como `fr`), se usa la primera de `LC_ALL`, `LC_MESSAGES` y `LANG` con valor, inglés solo
+  si es `en`, `en_*`, `en-*`, `en.*` o `en@*`, y español en los demás casos o si no hay ninguna.
+  La regla está escrita una sola vez en Python (`system_language()` en `lib/swayshell/i18n.py`,
+  que usa `configured_language()`), sin sondeos al arrancar; los scripts de shell la repiten
+  solo como respaldo si Python falla, y `scripts/bootstrap.sh` acepta también `en@*`.
+  `scripts/install.sh` ya no pasa el idioma del sistema a Python como respaldo redundante:
+  `configured_language()` lo calcula igual. La shell en ejecución, con `config.json` ausente o
+  válido pero sin `lang`, también usa el idioma del sistema al escribir `resolved.json`
+  (`default_settings()` en `lib/swayshell/config.py`), no el `es` de `config.default.json`. La
+  validación (`validate_config()`) y `resolve()` aplican la misma regla (`language_or_system()` en
+  `lib/swayshell/i18n.py`): un `lang` que no sea `es` ni `en` (ausente o inválido, como `fr`) vale
+  el idioma del sistema, ya no siempre `es`, igual que en `configured_language()`. El modo
+  seguro usa el `lang` que fije un `config.json` que sea JSON válido o, si no, el idioma del
+  sistema, y `resolved.json` vigente sigue mandando en la shell mientras sea válido.
+  «Dañado» incluye un archivo que no es regular, que no es JSON ni UTF-8, que no es un objeto,
+  demasiado profundo, con una clave repetida o con un número fuera de rango (`1e999`): estos dos
+  últimos son JSON válido, pero se descartan enteros, también su `lang`. Un objeto legible con
+  otros campos incorrectos conserva su `lang`, pero `swayshellctl` se niega a modificarlo: las
+  opciones de idioma, tema y módulos de la ventana no se aplican y se arranca en modo seguro.
+  Con ventana, el instalador siembra las aplicaciones predeterminadas en el idioma elegido en
+  ella aunque `swayshellctl set lang` falle; sin ventana, en el configurado o del sistema.
+  `swayshellctl set lang X` escribe todos sus mensajes, errores incluidos, en `X`.
+  `docs/INSTALACION.md` lo describe, y hay pruebas con `config.json` dañado del instalador, la
+  siembra, `swayshellctl`, el modo seguro y las notificaciones.
 
 - **El botón único de Eleven y CrystalShell ya no pierde el Bluetooth ni el volumen (#398).** Con
   esos temas la disposición apaga los módulos sueltos `bluetooth` y `audio`, pero el botón de

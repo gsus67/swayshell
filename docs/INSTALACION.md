@@ -200,43 +200,53 @@ primera de estas variables que tenga valor: `LC_ALL`, `LC_MESSAGES` y `LANG`
 ninguna está definida, habla español. `LANGUAGE` se ignora.
 
 Con Python 3.11 la regla es la misma, de modo que los mensajes no cambian de
-idioma cuando Python pasa a estar disponible: el `lang` de `config.json` del
-usuario manda siempre, y solo si ese archivo no existe, no se puede leer o no fija
-`es` ni `en` se usa el idioma del sistema descrito arriba. La ventana del instalador
-sigue esta misma regla para el idioma que marca de entrada, que es el primero que se
-guarda si no se elige otro.
+idioma cuando Python pasa a estar disponible: manda el `lang` de `config.json` si
+fija `es` o `en`, y en cualquier otro caso (el archivo no existe, no se puede leer,
+está dañado o `lang` falta o tiene otro valor, como `fr`) se usa el idioma del
+sistema descrito arriba. Es la única regla de idioma para todo lo que se ejecuta
+sin una configuración legible: instalador, ventana, `swayshellctl`, `sway-barctl`,
+herramientas de la shell, aviso de modo seguro y notificaciones de la captura de
+pantalla, del lanzador de programas `.exe` (`run-exe.sh`) y del manejador de `.exe`.
+`scripts/bootstrap.sh` aplica la misma regla, incluido `en@modificador`.
 
-**Con `config.json` dañado** (no es un archivo regular, no es JSON válido ni UTF-8,
-no es un objeto JSON o es demasiado profundo), el instalador no lo repara ni lo
-sustituye y no lo toma por español: lo trata como si no fijara idioma y usa el del
-sistema (`LC_ALL`, `LC_MESSAGES`, `LANG`; inglés solo si el valor es `en`, `en_XX`,
-`en-XX`, `en.codificación` o `en@modificador`, español en cualquier otro caso o si
-ninguna variable tiene valor). Eso vale para los mensajes del instalador, para la
-ventana (que marca ese idioma de entrada) y para el idioma con el que siembra las
-aplicaciones predeterminadas. Solo se mira el campo `lang`: si el archivo es JSON
-válido y fija `es` o `en`, ese idioma se usa aunque otros campos sean incorrectos.
-La elección de idioma, tema y módulos de la ventana no se aplica con un
-`config.json` dañado, porque `swayshellctl` se niega a modificarlo: el instalador
-avisa («No se pudo aplicar una de las opciones elegidas») y el archivo se conserva
-tal cual. Corrígelo y cambia esas opciones después en Ajustes.
+**`config.json` dañado** significa que no se puede usar como configuración: no es
+un archivo regular (un directorio, un enlace roto), no es JSON válido ni UTF-8, no
+es un objeto, es demasiado profundo, repite una clave o contiene un número fuera de
+rango (por ejemplo `1e999`). Estos dos últimos casos son JSON sintácticamente
+válido, pero se descarta el archivo entero, también su `lang`. Un archivo que sí es
+un objeto JSON legible con otros campos incorrectos no se considera dañado para el
+idioma: si fija `es` o `en`, ese idioma se usa. Pero `swayshellctl` se niega a
+modificarlo, así que las opciones de idioma, tema y módulos de la ventana no se
+aplican, el instalador avisa («No se pudo aplicar una de las opciones elegidas») y
+el archivo se conserva tal cual. Corrígelo y cambia esas opciones después en Ajustes.
 
-Fuera del instalador, con `config.json` dañado el idioma no es siempre el del
-sistema:
+Con `config.json` dañado el instalador no lo repara ni lo sustituye, y lo trata
+como si no fijara idioma:
 
+- Sin ventana, los mensajes y la siembra de las aplicaciones predeterminadas usan
+  el idioma del sistema.
+- Con ventana, los mensajes parten del idioma del sistema, que la ventana marca de
+  entrada. La siembra usa el idioma elegido en la ventana, aunque
+  `swayshellctl set lang` falle y no quede guardado.
 - La shell (barra, paneles y ajustes) usa el `lang` del `resolved.json` vigente,
-  que no se toca mientras sea válido. Si hay que reconstruirlo y `config.json`
-  sigue dañado, arranca en modo seguro con la configuración por defecto, cuyo
-  idioma es **español**, sea cual sea el idioma del sistema o el `lang` del archivo
-  (véase «Recuperación de la configuración»).
-- `swayshellctl`, `sway-barctl` y las herramientas de la shell que leen el idioma
-  configurado sin otra regla (incluido el aviso de arranque en modo seguro) usan
-  **español** si no pueden leer `config.json`, sin mirar el idioma del sistema. Si
-  el archivo es JSON válido y fija `lang`, se usa ese idioma aunque lo demás sea
-  incorrecto.
-- La notificación de la captura de pantalla y los avisos del lanzador y del
-  manejador de `.exe` usan el idioma del sistema, pero con otra regla que el
-  instalador: español si el valor de `LC_ALL`, `LC_MESSAGES` o `LANG` empieza por
-  `es`, e inglés en cualquier otro caso o si no hay ninguna.
+  que no se toca mientras sea válido.
+- Si hay que reconstruir `resolved.json` y `config.json` sigue dañado, la shell
+  arranca en modo seguro (véase «Recuperación de la configuración»). Su aviso de
+  arranque y sus textos usan el `lang` que fije un `config.json` que sea JSON
+  válido, o el idioma del sistema si no hay ninguno.
+- `swayshellctl`, `sway-barctl` y las herramientas de la shell usan la misma
+  regla. La excepción es `swayshellctl set lang X`: escribe todos sus mensajes,
+  errores incluidos, en `X`, que es el idioma que el instalador le pasa con el
+  elegido en la ventana.
+
+La shell en ejecución sigue la misma regla cuando `config.json` no existe o es un
+objeto válido sin `lang`: al escribir `resolved.json` (`swayshellctl apply`) se
+guarda el idioma del sistema, no el `es` de `config/config.default.json`, que ya no
+decide. Un `lang` inválido en `config.json` (por ejemplo `fr`) cuenta igual que si
+faltara: también da el idioma del sistema, no `es`, tanto al validar como al
+resolver la configuración. Se calcula solo al aplicar la configuración, leyendo las variables de
+entorno; no hay sondeos al arrancar. Para fijar un idioma, `swayshellctl set lang es`
+o `swayshellctl set lang en`.
 
 El instalador incluye siempre `bubblewrap` (`bwrap`) e `icoutils` (`icotool` y
 `wrestool`) en la confirmación general de dependencias. Se usan para extraer
@@ -525,8 +535,9 @@ para actualizar los enlaces, recargar las unidades y reiniciar el servicio.
 Al arrancar, la unidad ejecuta `swayshellctl apply --if-missing`. Conserva un
 `resolved.json` válido, o lo reconstruye desde `config.json` si falta o está
 dañado. Si tampoco puede validar `config.json`, arranca en modo seguro con
-los valores por defecto y los módulos integrados (incluido el idioma por defecto,
-español, aunque el sistema esté en inglés). El archivo del usuario se
+los valores por defecto y los módulos integrados. El idioma es el `es` o `en` que
+fije un `config.json` que sea JSON válido o, si no fija ninguno, el del sistema (la
+regla de la sección de instalación de arriba). El archivo del usuario se
 conserva. Corrígelo y ejecuta `swayshellctl apply` en la sesión para cargarlo.
 
 Si cancelas una aplicación en curso con Ctrl+C, la CLI restaura los archivos
