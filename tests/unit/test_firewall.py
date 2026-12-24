@@ -1108,17 +1108,28 @@ class CommonServicePortsTests(unittest.TestCase):
             self.skipTest("firewalld is not installed (" + str(self.SERVICES_DIR) + "); CI checks the ports")
         self.assertTrue(self.SERVICES_DIR.is_dir(), "firewalld is not installed: " + str(self.SERVICES_DIR))
         for entry in fw.COMMON_SERVICES:
-            path = self.SERVICES_DIR / (entry["firewalld"] + ".xml")
             with self.subTest(service=entry["id"]):
-                self.assertTrue(path.is_file(), "missing firewalld service file " + str(path))
-                root = ET.parse(path).getroot()  # noqa: S314 - the package files of firewalld, never user-supplied XML
-                ports = {port.get("port") + "/" + port.get("protocol") for port in root.iter("port")}
+                roots = self.service_roots(entry["firewalld"])
+                ports = {port.get("port") + "/" + port.get("protocol") for root in roots for port in root.iter("port")}
                 self.assertEqual(ports, set(entry["ports"]))
-                destination = root.find("destination")
                 expected = {address for address in entry.get("destination", ())}
-                actual = set() if destination is None else {
-                    value for value in (destination.get("ipv4"), destination.get("ipv6")) if value}
+                actual = {value for root in roots for destination in root.iter("destination")
+                          for value in (destination.get("ipv4"), destination.get("ipv6")) if value}
                 self.assertEqual(actual, expected)
+
+    def service_roots(self, name, seen=None):
+        """The service file and, as firewalld applies them, those of its <include service="..."/> (no cycles)."""
+        seen = set() if seen is None else seen
+        if name in seen:
+            return []
+        seen.add(name)
+        path = self.SERVICES_DIR / (name + ".xml")
+        self.assertTrue(path.is_file(), "missing firewalld service file " + str(path))
+        root = ET.parse(path).getroot()  # noqa: S314 - the package files of firewalld, never user-supplied XML
+        roots = [root]
+        for include in root.iter("include"):
+            roots.extend(self.service_roots(include.get("service"), seen))
+        return roots
 
 
 class FirewalldZoneTargetTests(unittest.TestCase):
