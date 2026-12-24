@@ -90,11 +90,53 @@ class ExeThumbnailTests(unittest.TestCase):
         folder = exe_thumbnail.registration_directory()
         folder.mkdir(parents=True)
         (folder / exe_thumbnail.REGISTRATION).symlink_to(other)
-        with self.assertRaises(OSError):
-            exe_thumbnail.setup(True)
-        with self.assertRaises(OSError):
-            exe_thumbnail.setup(False)
+        for enable in (True, False):
+            with self.subTest(enable=enable), self.assertRaises(exe_thumbnail.Conflict):
+                exe_thumbnail.setup(enable)
+        self.assertFalse(exe_thumbnail.removable())
         self.assertEqual(other.read_text(), "other")
+        # A dangling link and a folder are not ours either, and are neither followed nor removed.
+        for kind in ("dangling link", "folder"):
+            with self.subTest(kind=kind):
+                path = folder / exe_thumbnail.REGISTRATION
+                path.unlink(missing_ok=True)
+                if kind == "folder":
+                    path.mkdir()
+                else:
+                    path.symlink_to(self.root / "missing")
+                for enable in (True, False):
+                    with self.assertRaises(exe_thumbnail.Conflict):
+                        exe_thumbnail.setup(enable)
+                self.assertFalse(exe_thumbnail.removable())
+                self.assertTrue(path.is_symlink() or path.is_dir())
+                if kind == "folder":
+                    path.rmdir()
+
+    def test_removable_reads_only_and_agrees_with_setup(self):
+        self.assertFalse(exe_thumbnail.removable())  # Nothing registered, not even the folder.
+        self.assertFalse(exe_thumbnail.registration_directory().exists())
+        exe_thumbnail.setup(True)
+        self.assertTrue(exe_thumbnail.removable())
+        path = exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION
+        path.write_text("[Thumbnailer Entry]\nExec=/usr/bin/mine %i %o\n")
+        self.assertFalse(exe_thumbnail.removable())
+
+    def test_removable_fails_like_setup_when_the_path_cannot_be_used_but_only_a_conflict_is_kept(self):
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root / "data/../other")}):
+            with self.assertRaises(ValueError) as raised:
+                exe_thumbnail.setup(False)
+            self.assertNotIsInstance(raised.exception, exe_thumbnail.Conflict)
+            with self.assertRaises(ValueError):
+                exe_thumbnail.removable()
+        exe_thumbnail.setup(True)
+        with patch.object(exe_thumbnail, "registration", side_effect=ValueError("Invalid thumbnailer path")), \
+                self.assertRaises(ValueError):
+            exe_thumbnail.removable()
+        path = exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION
+        path.write_text("[Thumbnailer Entry]\nExec=/usr/bin/mine %i %o\n")
+        with self.assertRaises(exe_thumbnail.Conflict):
+            exe_thumbnail.setup(False)
+        self.assertFalse(exe_thumbnail.removable())
 
     def test_output_rejects_symlinks_hardlinks_nonempty_files_and_other_directories(self):
         from_cache = self.root / "cache"

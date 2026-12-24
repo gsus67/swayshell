@@ -104,9 +104,15 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
             "fail", "exists", "stub_body", "owns_foot_theme", "owns_foot_stub", "foot_include_present",
             "foot_link_keeps_include", "drop_foot_include",
         ))
-        # The slice stops before the `fi` that closes the enclosing `if ! $blocks_kept` of install.sh.
-        branch = self.source[self.source.index("        foot_removed=false"):self.source.index("    fi\n    message install.uninstalled")]
-        return functions + "\n" + branch
+        # The slice stops before the `fi` that closes the enclosing `if ! $blocks_kept` of install.sh,
+        # ahead of the Windows-program step. A foot.ini that cannot be edited does not fail there but
+        # at the end, where install.sh exits 1 on `foot_failed`: both lines are taken from the source.
+        start = self.source.index("        foot_removed=false")
+        branch = self.source[start:self.source.index("    fi\n    # The launcher is recognised by its mark", start)]
+        initial = re.search(r"^    foot_failed=false$", self.source, re.MULTILINE)
+        final = re.search(r"^    if \$foot_failed; then exit 1; fi$", self.source, re.MULTILINE)
+        self.assertTrue(initial and final and initial.start() < start < final.start())
+        return functions + "\n" + initial.group(0) + "\n" + branch + "\n" + final.group(0) + "\n"
 
     def test_uninstall_removes_generated_foot_stub_and_keeps_customized_one(self):
         script = self.uninstall_script()

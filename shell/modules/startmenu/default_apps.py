@@ -117,9 +117,18 @@ def current_default(role, env, apps):
     return ""
 
 
+def current_desktops(env):
+    return [desktop.lower() for desktop in env.get("XDG_CURRENT_DESKTOP", "sway").split(":")
+            if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", desktop)]
+
+
+def config_candidates(directory, env, name):
+    """Every file that may hold name's settings, most specific first; they may not exist."""
+    return [*(directory / f"{desktop}-{name}" for desktop in current_desktops(env)), directory / name]
+
+
 def config_file(directory, env, name, *, terminal=False, follow_symlinks=True):
-    desktops = [desktop.lower() for desktop in env.get("XDG_CURRENT_DESKTOP", "sway").split(":")
-                if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", desktop)]
+    desktops = current_desktops(env)
     for desktop in desktops:
         path = directory / f"{desktop}-{name}"
         if os.path.lexists(path):
