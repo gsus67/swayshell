@@ -269,7 +269,7 @@ def valid_runtime(path, modules_dir):
             raise ConfigError(t("cli.runtime_structure"))
         if retire_bar_modules(data) is not data:
             return False
-        if not {"panels", "font", "dock"} <= data.keys():
+        if not {"panels", "font", "textScale", "dock"} <= data.keys():
             return False
         # validate_config accepts a missing or invalid lang now: a published one must be es or en to be kept.
         if data.get("lang") not in LANGUAGES:
@@ -280,6 +280,9 @@ def valid_runtime(path, modules_dir):
         config = {"version": data.get("version"), "lang": data.get("lang"), "bar": bar,
                   "layout": data["layout"], "panels": data["panels"], "font": data["font"],
                   "dock": data["dock"]}
+        # null: config.json does not declare it, and the published file says so.
+        if data["textScale"] is not None:
+            config["textScale"] = data["textScale"]
         theme_obj = {}
         if "themeSource" in data and data["themeSource"] != "":
             theme_obj["source"] = data["themeSource"]
@@ -1656,7 +1659,7 @@ def execute(args, config_dir):
             print(json.dumps({"bar": runtime["bar"], "barStyleChoice": raw.get("bar", {}).get("style", "auto"),
                               "barLayout": runtime["barLayout"],
                               "panels": runtime["panels"], "font": runtime["font"],
-                              "idle": runtime["idle"], "dock": runtime["dock"],
+                              "textScale": runtime["textScale"] or 100, "idle": runtime["idle"], "dock": runtime["dock"],
                               "themeSource": runtime["themeSource"],
                               "themeName": runtime["themeName"], "themes": discover_themes(config_dir),
                               "elevenLayoutUndo": has_undo_copy(state_dir, "eleven-layout"),

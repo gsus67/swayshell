@@ -612,7 +612,7 @@ class InstallTests(unittest.TestCase):
                 before = (path.is_symlink(), path.read_bytes())
                 dry = self.install("--uninstall", "--dry-run")
                 self.assertEqual(dry.returncode, 0, dry.stderr)
-                self.assertTrue(self.said("install.dry_portal_kept", dry.stderr, path=path), dry.stderr)
+                self.assertTrue(self.said("install.dry_portal_kept", dry.stdout, path=path), dry.stdout)
                 self.assertFalse(self.said("install.portal_kept", dry.stderr, path=path), dry.stderr)
                 self.assertFalse(self.said("install.dry_uninstall_portal", dry.stdout, path=path), dry.stdout)
                 result = self.install("--uninstall")

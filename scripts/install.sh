@@ -1252,7 +1252,7 @@ if $uninstall; then
                 if owns_portal_config; then
                     message install.dry_uninstall_portal "path=$portal_config"
                 else
-                    message install.dry_portal_kept "path=$portal_config" >&2
+                    message install.dry_portal_kept "path=$portal_config"
                 fi
             fi
         fi
