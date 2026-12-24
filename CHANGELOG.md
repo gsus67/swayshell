@@ -22,7 +22,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   textos del panel lo dicen. Una lectura no pisa lo recién escrito (escritura y lectura no se
   solapan), el brillo mínimo por DDC/CI nunca es 0, solo cuentan los buses i2c de la tarjeta de
   vídeo, cada panel interno usa su propia retroiluminación (el que no la tiene queda sin control)
-  y cambiar un monitor por otro en el mismo conector vuelve a leer el brillo.
+  y cambiar un monitor por otro en el mismo conector vuelve a leer el brillo. Una escritura
+  correcta no repite la lectura (incluye `ddcutil detect`, hasta 20 s): se muestra el porcentaje
+  que devuelve la escritura. Un fallo de lectura se dice como tal en vez de culpar al monitor, el
+  fallo de una escritura sale solo bajo su monitor y un bus denegado de un monitor concreto sale
+  como acceso denegado; la clase PCI de vídeo sigue la regla `udev` de `ddcutil` (`0x03*` en
+  cualquier ancestro).
 
 - **El botón único de Eleven y CrystalShell ya no pierde el Bluetooth ni el volumen (#398).** Con
   esos temas la disposición apaga los módulos sueltos `bluetooth` y `audio`, pero el botón de

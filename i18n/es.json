@@ -177,6 +177,7 @@
   "display.brightness_denied": "Tu usuario no puede abrir los buses i2c de la tarjeta de vídeo, así que el brillo de este monitor no se puede cambiar desde aquí. Si acabas de instalar ddcutil, reinicia el equipo: el permiso se aplica al reiniciar.",
   "display.brightness_missing": "Instala {tool} para cambiar el brillo de este monitor.",
   "display.brightness_no_bus": "El sistema no ofrece ningún bus i2c (el módulo i2c-dev no está cargado), así que el brillo de este monitor no se puede cambiar desde aquí. Si acabas de instalar ddcutil, reinicia el equipo: el módulo se carga al reiniciar.",
+  "display.brightness_read_error": "No se pudo leer el brillo de los monitores. Vuelve a abrir el panel para reintentarlo.",
   "display.brightness_reading": "Leyendo el brillo…",
   "display.brightness_unsupported": "Este monitor no ofrece control del brillo.",
   "display.canvas_hint": "Arrastra un monitor con el ratón o muévelo con las flechas del teclado.",

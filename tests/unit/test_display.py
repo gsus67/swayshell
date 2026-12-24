@@ -468,6 +468,10 @@ if args == ["brightness"]:
     brightness_log("read-start")
     time.sleep(snapshot.get("brightness_delay", 0))
     brightness_log("read-end")
+    # «brightness_read_error»: la lectura falla (no es que los monitores no tengan control).
+    if snapshot.get("brightness_read_error"):
+        print("no es JSON")
+        sys.exit(1)
     print(json.dumps({"ok": True, "brightness": snapshot.get("brightness", [])}))
     sys.exit(0)
 if args[:1] == ["brightness-set"]:
@@ -866,6 +870,11 @@ ShellRoot {
                     + (find(panel, "displayBrightnessNote")?.text || "-") + " | "
                     + (find(panel, "displayBrightnessError")?.text || "-"));
             }
+            // «errors»: cuántos controles de brillo se ven y el texto de cada aviso de fallo que se ve.
+            else if (verb === "errors")
+                console.info("DISPLAY_BRIGHT_ERRORS " + JSON.stringify({
+                    sliders: findAll(panel, "displayBrightness").length,
+                    errors: findAll(panel, "displayBrightnessError").map(item => item.text)}));
             // «reread»: pide leer el brillo otra vez, como cuando cambian las pantallas encendidas.
             else if (verb === "reread") panel.readBrightness();
             else if (verb === "slide") {
@@ -1322,16 +1331,15 @@ class PanelRestoreTests(unittest.TestCase):
         return {json.loads((ROOT / "i18n" / f"{lang}.json").read_text(encoding="utf-8"))[key].format(**values)
                 for lang in ("es", "en")}
 
-    def test_brightness_is_read_on_open_and_after_a_write_and_a_laptop_slider_writes_the_device(self):
+    def test_brightness_is_read_on_open_and_not_after_a_successful_write_and_a_laptop_slider_writes_the_device(self):
         writes, output = self.run_panel(
             [], ["idle", "lit", "tab:1", "bright", "slide:25", "writes:1", "wait:5", "bright", "wait:25", "close"],
             extra={"brightness": [self.LAPTOP]})
         self.assertEqual(writes, [["brightness-set", "backlight", "intel_backlight", "25"]])
+        # La escritura devuelve el porcentaje real: se muestra sin repetir la lectura (que incluye ddcutil detect).
         self.assertEqual(self.bright(output), [("true 40", "-", "-"), ("true 25", "-", "-")])
-        # Al abrir y, tras la escritura, una vez más para mostrar lo que el monitor tiene de verdad.
-        self.assertEqual(self.brightness_reads, 2)
-        self.assertEqual(self.brightness_io,
-                         ["read-start", "read-end", "write-start", "write-end", "read-start", "read-end"])
+        self.assertEqual(self.brightness_reads, 1)
+        self.assertEqual(self.brightness_io, ["read-start", "read-end", "write-start", "write-end"])
 
     SLOW = {"brightness": [LAPTOP], "brightness_delay": 0.6}
     READ_WRITE_READ = ["read-start", "read-end", "write-start", "write-end", "read-start", "read-end"]
@@ -1343,9 +1351,9 @@ class PanelRestoreTests(unittest.TestCase):
         self.assertEqual(writes, [["brightness-set", "backlight", "intel_backlight", "25"],
                                   ["brightness-set", "backlight", "intel_backlight", "80"]])
         self.assertEqual(self.bright(output), [("true 80", "-", "-")])
-        # Nunca dos a la vez, y una sola lectura al acabar la última escritura.
+        # Nunca dos a la vez, y sin releer tras las escrituras que salen bien.
         self.assertEqual(self.brightness_io, ["read-start", "read-end", "write-start", "write-end",
-                                              "write-start", "write-end", "read-start", "read-end"])
+                                              "write-start", "write-end"])
 
     def test_an_older_reading_that_ends_after_a_change_does_not_overwrite_it(self):
         writes, output = self.run_panel(
@@ -1355,7 +1363,7 @@ class PanelRestoreTests(unittest.TestCase):
         self.assertEqual(self.bright(output), [("true 25", "-", "-")])
         # La escritura espera a que acabe la lectura en marcha; nunca se solapan.
         self.assertEqual(self.brightness_io, ["read-start", "read-end", "read-start", "read-end", "write-start",
-                                              "write-end", "read-start", "read-end"])
+                                              "write-end"])
 
     def test_a_reading_requested_during_a_write_waits_for_it_and_is_done_once(self):
         _, output = self.run_panel(
@@ -1422,6 +1430,40 @@ class PanelRestoreTests(unittest.TestCase):
         [(slider, note, error)] = self.bright(output)
         self.assertEqual((slider, note), ("true 40", "-"))
         self.assertIn(error, self.texts("display.error_brightness_denied"))
+        # Tras el fallo se lee otra vez lo que el monitor tiene de verdad.
+        self.assertEqual(self.brightness_reads, 2)
+
+    def test_a_brightness_error_shows_only_under_the_monitor_it_belongs_to(self):
+        external = {"name": "HDMI-A-1", "kind": "ddc", "state": "ok", "percent": 70, "ref": "5"}
+        _, output = self.run_panel(
+            [], ["idle", "lit", "tab:1", "slide:25", "writes:1", "wait:5", "errors",
+                 "choose:1", "errors", "choose:0", "errors", "close"],
+            extra={"brightness": [self.LAPTOP, external], "brightness_error": "display.error_brightness_denied"})
+        # El panel solo enseña los ajustes del monitor elegido: un control de brillo cada vez.
+        affected, other, back = [json.loads(line) for line in self.logged(output, "DISPLAY_BRIGHT_ERRORS")]
+        self.assertEqual((affected["sliders"], other["sliders"], back["sliders"]), (1, 1, 1))
+        # El fallo del portátil sale bajo el portátil, no bajo el otro monitor, y vuelve al elegirlo de nuevo.
+        [error] = affected["errors"]
+        self.assertIn(error, self.texts("display.error_brightness_denied"))
+        self.assertEqual(other["errors"], [])
+        self.assertEqual(back["errors"], [error])
+
+    def test_a_failed_brightness_read_is_not_blamed_on_the_monitors(self):
+        _, output = self.run_panel(
+            [], ["idle", "wait:25", "choose:1", "tab:1", "bright", "close"],
+            extra={"brightness": [self.LAPTOP], "brightness_read_error": True})
+        self.assertEqual(self.brightness_reads, 1)
+        [(slider, note, error)] = self.bright(output)
+        self.assertEqual((slider, error), ("false 1", "-"))
+        self.assertIn(note, self.texts("display.brightness_read_error"))
+        self.assertNotIn(note, self.texts("display.brightness_unsupported"))
+
+    def test_the_brightness_read_error_is_in_both_languages(self):
+        for lang in ("es", "en"):
+            catalog = json.loads((ROOT / "i18n" / f"{lang}.json").read_text(encoding="utf-8"))
+            self.assertTrue(catalog["display.brightness_read_error"].strip(), lang)
+        panel = (MODULE_DIR / "Panel.qml").read_text()
+        self.assertIn("display.brightness_read_error", panel)
 
     def announce(self, kind, change, update, until, extra=None):
         """Con el panel ya en reposo, cambia el estado y anuncia un evento.
@@ -2888,8 +2930,10 @@ class FakeTools:
         return [argv for argv, _ in self.calls]
 
 
-def run_brightness(argv, tools, sway=None, i2c="ok", present=(CLI.BRIGHTNESSCTL, CLI.DDCUTIL), owned=None):
+def run_brightness(argv, tools, sway=None, i2c="ok", present=(CLI.BRIGHTNESSCTL, CLI.DDCUTIL), owned=None,
+                   openable=lambda bus: True):
     with patch.object(CLI, "i2c_state", return_value=i2c), \
+            patch.object(CLI, "bus_openable", side_effect=openable), \
             patch.object(CLI, "backlight_connectors", return_value=owned or {}), \
             patch.object(CLI, "installed", side_effect=lambda path: path in present):
         out = StringIO()
@@ -2934,6 +2978,40 @@ class BrightnessTests(unittest.TestCase):
                 self.assertEqual(result["brightness"][1]["percent"], None)
                 self.assertEqual(result["brightness"][0]["state"], "ok")
                 self.assertNotIn(CLI.DDCUTIL, [argv[0] for argv in tools.argvs])
+
+    def test_a_monitor_whose_own_bus_is_denied_is_denied_not_unsupported(self):
+        # i2c_state da «ok» porque otro bus de vídeo se abre: solo el bus 5 de este monitor está denegado.
+        tools = FakeTools()
+        _, result = run_brightness(["brightness"], tools, openable=lambda bus: bus != "5")
+        self.assertEqual(result["brightness"][1], {"name": "HDMI-A-1", "kind": "ddc", "state": "denied",
+                                                   "percent": None, "ref": ""})
+        self.assertNotIn("getvcp", [part for argv in tools.argvs for part in argv])
+        # ddcutil lo da por «Invalid display» cuando no puede abrir el bus: también es «denied».
+        invalid = DETECT.replace("Display 1\n   I2C bus:  /dev/i2c-5", "Invalid display\n   I2C bus:  /dev/i2c-5")
+        self.assertNotEqual(invalid, DETECT)
+        _, result = run_brightness(["brightness"], FakeTools(detect=invalid), openable=lambda bus: bus != "5")
+        self.assertEqual(result["brightness"][1]["state"], "denied")
+        _, result = run_brightness(["brightness"], FakeTools(detect=invalid))
+        self.assertEqual(result["brightness"][1]["state"], "unsupported")
+
+    def test_writing_to_a_denied_bus_reports_the_denied_error_without_running_ddcutil(self):
+        tools = FakeTools()
+        code, result = run_brightness(["brightness-set", "ddc", "5", "50"], tools, openable=lambda bus: False)
+        self.assertEqual((code, result), (1, {"ok": False, "error": "display.error_brightness_denied"}))
+        self.assertEqual(tools.argvs, [])
+
+    def test_bus_openable_checks_the_permissions_of_that_bus_only(self):
+        with tempfile.TemporaryDirectory() as folder:
+            dev = Path(folder)
+            (dev / "i2c-5").touch(mode=0o600)
+            (dev / "i2c-7").touch(mode=0o600)
+            (dev / "i2c-7").chmod(0o000)
+            self.assertTrue(CLI.bus_openable("5", dev))
+            if os.access(dev / "i2c-7", os.R_OK | os.W_OK):  # root ignora los permisos
+                self.skipTest("los permisos no se aplican a este usuario")
+            self.assertFalse(CLI.bus_openable("7", dev))
+            self.assertFalse(CLI.bus_openable("8", dev))
+            self.assertFalse(CLI.bus_openable("../5", dev))
 
     def test_a_missing_brightnessctl_or_an_unmatched_monitor_is_unsupported_or_missing(self):
         _, result = run_brightness(["brightness"], FakeTools(), present=(CLI.DDCUTIL,))
@@ -3071,9 +3149,23 @@ class BrightnessTests(unittest.TestCase):
             self.assertEqual(CLI.i2c_state(dev, sysfs), "no_video")
             (root / "pci" / "class").write_text("0x030000junk")
             self.assertEqual(CLI.i2c_state(dev, sysfs), "no_video")
-            for value in ("0x030000", "0x038000\n"):
+            # La regla udev es ATTRS{class}=="0x03*": vale cualquier subclase e interfaz (prog-if).
+            for value in ("0x030000", "0x038000\n", "0x030001", "0x030200\n", "0x0380ff"):
                 (root / "pci" / "class").write_text(value)
                 self.assertEqual(CLI.i2c_state(dev, sysfs), "ok", value)
+
+    def test_a_video_class_on_any_ancestor_counts_even_if_a_closer_one_does_not(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            dev, sysfs = root / "dev", root / "sys"
+            dev.mkdir()
+            sysfs.mkdir()
+            (root / "pci" / "port" / "i2c-3").mkdir(parents=True)
+            (root / "pci" / "class").write_text("0x030000\n")
+            (root / "pci" / "port" / "class").write_text("0x060400\n")
+            (sysfs / "i2c-3").symlink_to(root / "pci" / "port" / "i2c-3")
+            (dev / "i2c-3").touch(mode=0o600)
+            self.assertEqual(CLI.i2c_state(dev, sysfs), "ok")
 
     def test_invalid_brightness_arguments_never_reach_a_program(self):
         cases = [

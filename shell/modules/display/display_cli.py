@@ -77,8 +77,9 @@ MAX_BACKLIGHTS = 16
 I2C_DEV_DIR = Path("/dev")
 I2C_SYS_DIR = Path("/sys/class/i2c-dev")
 BACKLIGHT_SYS_DIR = Path("/sys/class/backlight")
-# La regla udev de ddcutil solo da acceso (uaccess) a los buses cuyo ancestro es una tarjeta de vídeo.
-VIDEO_CLASS = re.compile(r"0x03[0-9a-f]{2}00", re.ASCII)
+# La regla udev de ddcutil (ATTRS{class}=="0x03*") da acceso (uaccess) a los buses con algún ancestro de la
+# clase PCI de vídeo, sea cual sea su subclase e interfaz.
+VIDEO_CLASS = re.compile(r"0x03[0-9a-f]{4}", re.ASCII)
 MAX_SYSFS_ANCESTORS = 8
 CONNECTOR_DIR = re.compile(r"card\d+-([A-Za-z0-9._:-]{1,40})", re.ASCII)
 INTERNAL_PATTERN = re.compile(r"(eDP|LVDS|DSI)-\d{1,3}", re.ASCII)
@@ -1269,7 +1270,10 @@ def installed(path):
 
 
 def video_bus(sys_dir, name):
-    """Si el bus i2c cuelga de una tarjeta de vídeo (clase PCI 0x03), como pide la regla udev de ddcutil."""
+    """Si el bus i2c cuelga de una tarjeta de vídeo (clase PCI 0x03), como pide la regla udev de ddcutil.
+
+    ATTRS de udev vale si coincide cualquier ancestro: se sigue subiendo mientras no coincida el que se mira.
+    """
     try:
         path = (sys_dir / name).resolve(strict=True)
     except (OSError, RuntimeError):
@@ -1277,7 +1281,8 @@ def video_bus(sys_dir, name):
     for folder in [path, *path.parents][:MAX_SYSFS_ANCESTORS]:
         try:
             with (folder / "class").open("r", encoding="ascii", errors="replace") as handle:
-                return VIDEO_CLASS.fullmatch(handle.read(16).strip()) is not None
+                if VIDEO_CLASS.fullmatch(handle.read(16).strip()) is not None:
+                    return True
         except OSError:
             continue
     return False
@@ -1341,16 +1346,26 @@ def parse_backlight(text):
     return {"device": fields[0], "percent": round(current / maximum * 100)}
 
 
-def parse_detect(text):
-    """Bus i2c de cada conector que `ddcutil detect` da por válido: {conector: bus}."""
+def parse_detect(text, valid=True):
+    """Bus i2c de cada conector que `ddcutil detect` da por válido: {conector: bus}.
+
+    Con valid=False da los de las pantallas que `ddcutil` no ha podido usar («Invalid display»).
+    """
     buses = {}
+    header = r"Display \d{1,3}\s*$" if valid else r"Invalid display\s*$"
     for block in re.split(r"^(?=\S)", text if isinstance(text, str) else "", flags=re.M):
-        if not re.match(r"Display \d{1,3}\s*$", block.split("\n", 1)[0]):
+        if not re.match(header, block.split("\n", 1)[0]):
             continue
         bus, connector = DETECT_BUS.search(block), DETECT_CONNECTOR.search(block)
         if bus and connector:
             buses.setdefault(connector.group(1), bus.group(1))
     return buses
+
+
+def bus_openable(bus, dev_dir=None):
+    """Si el usuario puede abrir /dev/i2c-<bus> para leer y escribir."""
+    dev_dir = I2C_DEV_DIR if dev_dir is None else Path(dev_dir)
+    return BUS_PATTERN.fullmatch(bus) is not None and os.access(dev_dir / f"i2c-{bus}", os.R_OK | os.W_OK)
 
 
 def read_vcp(tool, bus):
@@ -1412,14 +1427,21 @@ def read_brightness(executor, tool):
         read_backlights(internal, tool)
     # Sin pantallas externas no se ejecuta ddcutil.
     reason = ddc_unavailable() if external else None
-    buses = parse_detect(tool([DDCUTIL, "detect"], DETECT_TIMEOUT_SECONDS)) if external and reason is None else {}
+    detected = tool([DDCUTIL, "detect"], DETECT_TIMEOUT_SECONDS) if external and reason is None else None
+    buses = parse_detect(detected)
+    unusable = parse_detect(detected, valid=False)
     for entry in external:
         if reason is not None:
             entry["state"] = reason
+            continue
+        bus = buses.get(entry["name"], unusable.get(entry["name"]))
+        # i2c_state solo mira si algún bus de vídeo se abre: el de este monitor puede estar denegado.
+        if bus is not None and not bus_openable(bus):
+            entry["state"] = "denied"
         elif entry["name"] in buses:
-            reading = read_vcp(tool, buses[entry["name"]])
+            reading = read_vcp(tool, bus)
             if reading is not None:
-                entry.update(state="ok", percent=round(reading[0] / reading[1] * 100), ref=buses[entry["name"]])
+                entry.update(state="ok", percent=round(reading[0] / reading[1] * 100), ref=bus)
     return {"ok": True, "brightness": entries}
 
 
@@ -1444,6 +1466,8 @@ def set_brightness(kind, ref, value, tool):
     if reason is not None:
         raise DisplayError({"missing": ERROR_BRIGHTNESS_MISSING, "denied": ERROR_BRIGHTNESS_DENIED}
                            .get(reason, ERROR_BRIGHTNESS))
+    if not bus_openable(ref):
+        raise DisplayError(ERROR_BRIGHTNESS_DENIED)
     reading = read_vcp(tool, ref)
     if reading is None:
         raise DisplayError(ERROR_BRIGHTNESS)

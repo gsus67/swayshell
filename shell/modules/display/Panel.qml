@@ -83,8 +83,10 @@ Item {
     // Brillo de las pantallas encendidas, {name, kind, state, percent, ref}. Se lee al abrir el panel
     // y solo cuando cambian las pantallas encendidas, no con cada aviso de Sway: DDC/CI es lento.
     property var brightness: []
-    // Clave del último fallo al cambiar el brillo.
-    property string brightnessError: ""
+    // La última lectura del brillo falló (no el monitor): no se culpa a los monitores de no tener control.
+    property bool brightnessReadFailed: false
+    // Último fallo al cambiar el brillo, {name, key}: solo se muestra en el monitor afectado.
+    property var brightnessError: null
     // Pantallas encendidas con su identidad (conector, fabricante, modelo y serie): cambiar un monitor
     // por otro en el mismo conector también obliga a leer el brillo de nuevo.
     property string brightnessSeen: "[]"
@@ -100,7 +102,7 @@ Item {
             .map(output => [output.name, output.make, output.model, output.serial]));
         if (seen !== brightnessSeen) {
             brightnessSeen = seen;
-            brightnessError = "";
+            brightnessError = null;
             readBrightness();
         }
     }
@@ -261,7 +263,7 @@ Item {
             brightnessNext = {item: item, percent: percent};
             return;
         }
-        brightnessError = "";
+        brightnessError = null;
         brightnessWriter.target = item.name;
         brightnessWriter.arguments = ["brightness-set", item.kind, item.ref, String(percent)];
         brightnessWriter.running = true;
@@ -269,8 +271,11 @@ Item {
 
     // Por qué un monitor no tiene el control activo (la herramienta que falta según su tipo).
     function brightnessNote(reading: var): string {
-        if (reading === null)
-            return I18n.t(brightnessProbe.running ? "display.brightness_reading" : "display.brightness_unsupported");
+        if (reading === null) {
+            if (brightnessProbe.running)
+                return I18n.t("display.brightness_reading");
+            return I18n.t(brightnessReadFailed ? "display.brightness_read_error" : "display.brightness_unsupported");
+        }
         const tool = reading.kind === "backlight" ? "brightnessctl" : "ddcutil";
         return ({
             missing: I18n.t("display.brightness_missing", {tool: tool}),
@@ -1001,8 +1006,10 @@ Item {
                 if (code !== 0 || result.ok !== true)
                     throw new Error("");
                 panel.brightness = result.brightness;
+                panel.brightnessReadFailed = false;
             } catch (failure) {
                 panel.brightness = [];
+                panel.brightnessReadFailed = true;
             }
             if (panel.brightnessAgain) {
                 panel.brightnessAgain = false;
@@ -1021,23 +1028,30 @@ Item {
         script: "modules/display/display_cli.py"
         property string target: ""
         onExited: code => {
+            // La escritura ya devuelve el porcentaje real: solo se lee de nuevo si falla (o si se pidió
+            // una lectura durante ella), porque la lectura incluye `ddcutil detect` y tarda.
+            let failed = false;
+            const target = brightnessWriter.target;
             try {
                 const result = JSON.parse(brightnessWriter.text);
                 if (code === 0 && result.ok === true) {
-                    panel.brightness = panel.brightness.map(item => item.name === brightnessWriter.target
+                    panel.brightness = panel.brightness.map(item => item.name === target
                         ? Object.assign({}, item, {percent: result.percent}) : item);
                 } else {
+                    failed = true;
                     const key = String(result.error ?? "");
-                    panel.brightnessError = key.startsWith("display.error_brightness") ? key : "display.error_brightness";
+                    panel.brightnessError = {name: target,
+                        key: key.startsWith("display.error_brightness") ? key : "display.error_brightness"};
                 }
             } catch (failure) {
-                panel.brightnessError = "display.error_brightness";
+                failed = true;
+                panel.brightnessError = {name: target, key: "display.error_brightness"};
             }
             const next = panel.brightnessNext;
             panel.brightnessNext = null;
             if (next !== null)
                 panel.setBrightness(panel.brightnessOf(next.item), next.percent);
-            else
+            if (!brightnessWriter.running && (failed || panel.brightnessAgain))
                 panel.readBrightness();
         }
     }
@@ -1646,8 +1660,11 @@ Item {
                 Text {
                     objectName: "displayBrightnessError"
                     width: parent.width
-                    visible: entry.settings && panel.brightnessError !== ""
-                    text: panel.brightnessError === "" ? "" : I18n.t(panel.brightnessError)
+                    // Solo bajo el monitor al que se le intentó cambiar el brillo.
+                    readonly property bool mine: panel.brightnessError !== null
+                        && panel.brightnessError.name === entry.modelData.name
+                    visible: entry.settings && mine
+                    text: mine ? I18n.t(panel.brightnessError.key) : ""
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
                     color: Theme.critical
