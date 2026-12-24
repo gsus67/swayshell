@@ -15,6 +15,7 @@ from tests.unit.test_ci_workflows import jobs
 # Las palabras vigiladas se construyen por partes para que este archivo no las contenga.
 WORD_A = "goo" + "gle"
 WORD_B = "cloud" + "flare"
+OTHER_SYSTEM = "o" + "marchy"
 FONT = f"{WORD_A}-noto-color-emoji-fonts"
 
 
@@ -48,8 +49,8 @@ class ForbiddenWordsJobTest(unittest.TestCase):
             with self.subTest(extra=extra):
                 result = run_check({"docs/MODULOS.md": f"sudo dnf install {FONT}\n{extra}\n"})
                 self.assertEqual(1, result.returncode, result.stderr)
-                self.assertIn(f"./docs/MODULOS.md: {extra}", result.stderr)
-                self.assertNotIn(f"./docs/MODULOS.md: {FONT}\n", result.stderr)
+                self.assertIn(f"./docs/MODULOS.md:2: {extra}", result.stderr)
+                self.assertNotIn(f"./docs/MODULOS.md:1: {FONT}\n", result.stderr)
 
     def test_match_allowed_for_another_file_fails(self):
         result = run_check({"docs/MODULOS.md": f"https://antigravity.{WORD_A}/cli/install.sh\n"})
@@ -58,7 +59,7 @@ class ForbiddenWordsJobTest(unittest.TestCase):
     def test_watched_word_in_unlisted_file_fails(self):
         result = run_check({"README.md": f"{FONT}\n"})
         self.assertEqual(1, result.returncode, result.stderr)
-        self.assertIn(f"./README.md: {FONT}", result.stderr)
+        self.assertIn(f"./README.md:1: {FONT}", result.stderr)
 
     def test_the_repository_passes_its_own_check(self):
         listed = subprocess.run(  # noqa: S603 - fixed git, no user input
@@ -82,14 +83,37 @@ class ForbiddenWordsJobTest(unittest.TestCase):
             with self.subTest(extra=extra):
                 result = run_check({"docs/MODULOS.md": f"sudo dnf install {FONT}\n{extra}\n"})
                 self.assertEqual(1, result.returncode, result.stderr)
-                self.assertIn(f"./docs/MODULOS.md: {extra}", result.stderr)
+                self.assertIn(f"./docs/MODULOS.md:2: {extra}", result.stderr)
 
     def test_workflow_itself_is_not_exempt(self):
         for content in (f"echo {WORD_A}\n", f"echo {WORD_B}\n", f"echo {FONT}\n"):
             with self.subTest(content=content):
                 result = run_check({".github/workflows/security.yml": content})
                 self.assertEqual(1, result.returncode, result.stderr)
-                self.assertIn("./.github/workflows/security.yml: ", result.stderr)
+                self.assertIn("./.github/workflows/security.yml:1: ", result.stderr)
+
+    def test_other_system_name_in_workflow_fails(self):
+        for word in (OTHER_SYSTEM, OTHER_SYSTEM.capitalize(), OTHER_SYSTEM.upper()):
+            with self.subTest(word=word):
+                result = run_check({".github/workflows/security.yml": f"# x\necho {word}\n"})
+                self.assertEqual(1, result.returncode, result.stderr)
+                self.assertIn(f"./.github/workflows/security.yml:2:echo {word}", result.stderr)
+
+    def test_error_names_file_line_and_token(self):
+        result = run_check({"docs/MODULOS.md": f"uno\ndos\nsudo dnf install {FONT}\n{WORD_B}: x\n"})
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn(f"./docs/MODULOS.md:4: {WORD_B}:\n", result.stderr)
+        self.assertNotIn("./docs/MODULOS.md:3:", result.stderr)
+
+    def test_backslash_belongs_to_the_token(self):
+        # Texto tal como aparece en tests/unit/test_speed_test.py: barras invertidas literales.
+        body = f"https://speed\\.{WORD_B}\\.com/__down\\?bytes=\\d+"
+        line = f're.fullmatch(r"{body}", url)\n'
+        ok = run_check({"tests/unit/test_speed_test.py": line})
+        self.assertEqual(0, ok.returncode, ok.stderr)
+        bad = run_check({"tests/unit/test_speed_test.py": f'{line}r = "{body}x"\n'})
+        self.assertEqual(1, bad.returncode, bad.stderr)
+        self.assertIn(f'./tests/unit/test_speed_test.py:2: "{body}x"', bad.stderr)
 
     def test_bracketed_words_in_workflow_do_not_trigger(self):
         text = (ROOT / ".github" / "workflows" / "security.yml").read_text(encoding="utf-8")
@@ -103,12 +127,12 @@ class ForbiddenWordsJobTest(unittest.TestCase):
                 result = run_check({"shell/core/SpeedModel.js": f'var BASE_URL = "{speed}";\n'
                                     f"var X = {speed}{tail}\n"})
                 self.assertEqual(1, result.returncode, result.stderr)
-                self.assertIn(f"./shell/core/SpeedModel.js: {speed}{tail}", result.stderr)
+                self.assertIn(f"./shell/core/SpeedModel.js:2: {speed}{tail}", result.stderr)
 
     def test_trailing_colon_is_kept_in_the_token(self):
         result = run_check({"docs/MODULOS.md": f"sudo dnf install {FONT}\n{FONT}:\n"})
         self.assertEqual(1, result.returncode, result.stderr)
-        self.assertIn(f"./docs/MODULOS.md: {FONT}:", result.stderr)
+        self.assertIn(f"./docs/MODULOS.md:2: {FONT}:", result.stderr)
 
     def test_bare_word_does_not_inherit_a_listed_value(self):
         key = f'"network.dns_{WORD_A}": "{WORD_A.capitalize()}"'

@@ -64,9 +64,9 @@ jobs:
           set -euo pipefail
           failed=0
 
-          # Bloquear referencias prohibidas en todo el arbol salvo .git y este workflow.
-          matches=$(grep -rnIiE 'o[m]archy' --exclude-dir=.git . \
-            | grep -vE '^\./\.github/workflows/security\.yml:' || true)
+          # Bloquear referencias prohibidas en todo el arbol salvo .git. Este workflow tampoco
+          # esta exento: escribe la palabra con corchetes y asi no se encuentra a si mismo.
+          matches=$(grep -rnIiE 'o[m]archy' --exclude-dir=.git . || true)
           if [[ -n "$matches" ]]; then
             echo "ERROR: termino prohibido detectado en el repositorio:" >&2
             printf '%s\n' "$matches" >&2
@@ -118,17 +118,23 @@ jobs:
           )
 
           # Caracteres que pueden formar parte de una URL o ruta: ninguno corta el token, para que
-          # "https://host.permitido%2F@otro.host" no pase por tener un prefijo permitido.
+          # "https://host.permitido%2F@otro.host" no pase por tener un prefijo permitido. La barra
+          # invertida (\-) tambien es parte de la clase: el token de test_speed_test.py lleva
+          # barras invertidas literales (speed[\][.]...) y, sin ella, el token se cortaria ahi y
+          # el resto quedaria fuera de la coincidencia.
           cls='[[:alnum:]._/:@%?#=+~&!*$\-]'
           pat="(\"[[:alnum:]._]+\": )?\"?${cls}*(${cf}|${g})${cls}*\"?"
 
-          # grep -Z separa archivo y coincidencia con un NUL: no se pierden ':' finales del token.
+          # grep -Z separa el archivo de "linea:coincidencia" con un NUL: la linea se separa en el
+          # primer ':' y no se pierden los ':' del token.
           unexpected=()
-          while IFS= read -r -d '' file && IFS= read -r token; do
+          while IFS= read -r -d '' file && IFS= read -r hit; do
+            line="${hit%%:*}"
+            token="${hit#*:}"
             if [[ -z "${allowed[$file]:-}" || ! "$token" =~ ^(${allowed[$file]})$ ]]; then
-              unexpected+=("$file: $token")
+              unexpected+=("$file:$line: $token")
             fi
-          done < <(grep -rIioEZ "$pat" --exclude-dir=.git . || true)
+          done < <(grep -rnIioEZ "$pat" --exclude-dir=.git . || true)
 
           if (( ${#unexpected[@]} > 0 )); then
             echo "ERROR: apariciones no permitidas fuera de la lista de excepciones:" >&2
