@@ -144,6 +144,19 @@ class ForbiddenWordsJobTest(unittest.TestCase):
                 result = run_check({"i18n/en.json": f"{{\n  {key},\n  {line}\n}}\n"})
                 self.assertEqual(1, result.returncode, result.stderr)
 
+    def test_license_only_allows_the_exact_no_endorsement_clause(self):
+        name = "shell/icons/licenses/BSD-3-Clause-chromium.txt"
+        clause = f"//    * Neither the name of {WORD_A.capitalize()} LLC nor the names of its"
+        ok = run_check({name: f"// uno\n{clause}\n// dos\n"})
+        self.assertEqual(0, ok.returncode, ok.stderr)
+        for other in (f"// Copyright {WORD_A.capitalize()} LLC", f"// {WORD_A.capitalize()}",
+                      f"{clause} x", f"// {clause}", f"// otra frase con {WORD_A.capitalize()} dentro"):
+            with self.subTest(other=other):
+                result = run_check({name: f"{clause}\n{other}\n"})
+                self.assertEqual(1, result.returncode, result.stderr)
+                self.assertIn(f"./{name}:2: ", result.stderr)
+                self.assertNotIn(f"./{name}:1:", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -101,8 +101,6 @@ jobs:
             ['./i18n/es.json']="$dns_i18n"
             ['./scripts/install.sh']="${chrome}|=?${g}-noto-color-emoji-fonts(:Noto)?|=${g}-noto-sans-symbols-2-fonts"
             ['./shell/icons/CREDITS']="https://antigravity\.${g}/"
-            # Límite conocido: en la licencia se admite la palabra sola (aviso de copyright), así que
-            # otra frase con ella en ese archivo también pasaría.
             ['./shell/icons/licenses/BSD-3-Clause-chromium.txt']='Goo[g]le'
             ['./shell/core/SpeedModel.js']="$speed_js"
             ['./shell/core/SwayKeys.js']="\"${g}-chrome-stable\""
@@ -117,6 +115,14 @@ jobs:
             ['./tests/unit/test_speed_test.py']="$speed_test"
             ['./tests/unit/test_startmenu_maintenance.py']="\"antigravity\": \"${agy_cli}\""
             ['./tests/unit/test_startmenu_packages.py']="\"/usr/bin/${g}-chrome(-stable)?\""
+          )
+
+          # Archivos cuya coincidencia solo se admite en una linea exacta, no basta el token. En la
+          # licencia de Chromium la palabra solo es valida en la clausula de no respaldo ("Neither
+          # the name of ... LLC nor the names of its"), no en un aviso de copyright ni en otra
+          # frase: la linea completa de la coincidencia debe ser exactamente esa clausula.
+          declare -A allowed_line=(
+            ['./shell/icons/licenses/BSD-3-Clause-chromium.txt']='^//    \* Neither the name of Goo[g]le LLC nor the names of its$'
           )
 
           # Caracteres que pueden formar parte de una URL o ruta: ninguno corta el token, para que
@@ -135,6 +141,11 @@ jobs:
             token="${hit#*:}"
             if [[ -z "${allowed[$file]:-}" || ! "$token" =~ ^(${allowed[$file]})$ ]]; then
               unexpected+=("$file:$line: $token")
+            elif [[ -n "${allowed_line[$file]:-}" ]]; then
+              text=$(sed -n "${line}p" -- "$file")
+              if [[ ! "$text" =~ ${allowed_line[$file]} ]]; then
+                unexpected+=("$file:$line: $token")
+              fi
             fi
           done < <(grep -rnIioEZ "$pat" --exclude-dir=.git . || true)
 
