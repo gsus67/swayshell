@@ -1,4 +1,5 @@
 """El control forbidden-words exceptúa archivos por coincidencia, no archivos enteros."""
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -60,9 +61,20 @@ class ForbiddenWordsJobTest(unittest.TestCase):
         self.assertIn(f"./README.md: {FONT}", result.stderr)
 
     def test_the_repository_passes_its_own_check(self):
-        result = subprocess.run(  # noqa: S603 - fixed bash, script read from the repo workflow
-            ["/usr/bin/bash", "-c", job_script()], cwd=ROOT, capture_output=True,
-            text=True, timeout=120, check=False)
+        listed = subprocess.run(  # noqa: S603 - fixed git, no user input
+            ["/usr/bin/git", "ls-files", "-z"], cwd=ROOT, capture_output=True,
+            text=True, timeout=60, check=True).stdout.split("\0")
+        with tempfile.TemporaryDirectory(prefix="sws-forbidden-") as tmp:
+            for name in filter(None, listed):
+                source = ROOT / name
+                if not source.is_file():
+                    continue
+                target = Path(tmp) / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target, follow_symlinks=False)
+            result = subprocess.run(  # noqa: S603 - fixed bash, script read from the repo workflow
+                ["/usr/bin/bash", "-c", job_script()], cwd=tmp, capture_output=True,
+                text=True, timeout=120, check=False)
         self.assertEqual(0, result.returncode, result.stderr)
 
     def test_different_case_in_listed_file_fails(self):

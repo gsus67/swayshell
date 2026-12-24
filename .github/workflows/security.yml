@@ -90,7 +90,7 @@ jobs:
           # En test_speed_test.py la expresion regular de la prueba lleva barras invertidas
           # literales: "[\]" es una barra invertida en una expresion regular extendida.
           speed_re="\"https://speed[\][.]${cf}[\][.]com/__down[\][?]bytes=[\]d[+]\""
-          speed_test="\"https://speed\.${cf}\.com/(__down\?bytes=[0-9]*|__up)?\"|${speed_re}|\.${cf}"
+          speed_test="\"https://speed\.${cf}\.com/(__down\?bytes=[0-9]*|__up)?\"|${speed_re}"
           declare -A allowed=(
             ['./.github/workflows/osv.yml']="${g}/osv-scanner-action/\.github/workflows/osv-scanner-reusable\.yml@[0-9a-f]{40}"
             ['./AGENTS.md']="$agy_cli"
@@ -106,14 +106,14 @@ jobs:
             ['./shell/core/SwayKeys.js']="\"${g}-chrome-stable\""
             ['./shell/modules/network/Panel.qml']="\"$dns\""
             ['./shell/modules/startmenu/cleanup.py']="\"${g}-chrome\""
-            ['./shell/modules/startmenu/maintenance.py']="\"https://antigravity\.${g}/(cli/install\.sh)?\"|\"antigravity\": \"https://antigravity\.${g}/\"|\"/usr/bin/${chrome}\""
+            ['./shell/modules/startmenu/maintenance.py']="\"${agy_cli}\"|\"antigravity\": \"https://antigravity\.${g}/\"|\"/usr/bin/${chrome}\""
             ['./tests/unit/test_docs_match_code.py']="\"$fonts\""
             ['./tests/unit/test_install.py']="\"$chrome\""
             ['./tests/unit/test_install_packages.py']="${g}-noto-sans-symbols-2-fonts"
-            ['./tests/unit/test_project_rules.py']="${chrome}|\"?${agy_cli}\"?"
+            ['./tests/unit/test_project_rules.py']="${chrome}|${agy_cli}|\"${agy_cli}\""
             ['./tests/unit/test_shell_ui.py']="\"$dns\""
             ['./tests/unit/test_speed_test.py']="$speed_test"
-            ['./tests/unit/test_startmenu_maintenance.py']="\"${agy_cli}\"|\"antigravity\": \"${agy_cli}\""
+            ['./tests/unit/test_startmenu_maintenance.py']="\"antigravity\": \"${agy_cli}\""
             ['./tests/unit/test_startmenu_packages.py']="\"/usr/bin/${g}-chrome(-stable)?\""
           )
 
