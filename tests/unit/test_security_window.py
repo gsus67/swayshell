@@ -266,6 +266,7 @@ ShellRoot {
         property int refreshes: 0
         property int booleanLoads: 0
         property bool applying: false
+        property bool actionApplying: false
         property bool terminalRunning: false
         function refresh() { refreshes++; }
         function loadBooleans() { booleanLoads++; return true; }
@@ -275,6 +276,7 @@ ShellRoot {
         property bool previewLoading: false
         property bool actionPreviewLoading: false
         property bool permissiveLoading: false
+        property bool permissiveRunning: false
         property var stopped: []
         property int forgot: 0
         function stopProcess() { stopped = stopped.concat(["stopProcess"]); }
@@ -294,6 +296,10 @@ ShellRoot {
     QtObject {
         id: fakeContexts
         property bool applying: false
+        // The properties the window reads and the probe assigns: they must exist here (assigning one
+        // that does not is a QML error that stops the probe before Qt.quit).
+        property bool terminalRunning: false
+        property bool terminalStarting: false
         property int refreshes: 0
         function refresh() { refreshes++; }
         property bool reading: false
@@ -558,6 +564,55 @@ ShellRoot {
         win.openOn(null, "selinux");
         results.permissiveReadLocksTheSummary = lockedRead && unlockedRead
             && fakeSelinux.refreshes === refreshBeforeRead + 1;
+
+        // 12d. One authorization prompt at a time across the services of the window: the read of the
+        // permissive domains (and its stopped process, until it ends) holds the pages of the contexts and
+        // the firewall back, and the contexts or the firewall working hold the summary back, even when the
+        // window was closed and `open selinux` shows it again.
+        const quietBefore = !win.permissiveBusy && !win.otherServicesWorking;
+        fakeSelinux.permissiveLoading = true;
+        const readHolds = win.permissiveBusy && !win.otherServicesWorking;
+        fakeSelinux.permissiveLoading = false;
+        fakeSelinux.permissiveRunning = true;
+        const stoppedHolds = win.permissiveBusy && !win.permissiveWorking;
+        fakeSelinux.permissiveRunning = false;
+        fakeContexts.applying = true;
+        const contextsHold = win.otherServicesWorking && !win.permissiveBusy;
+        fakeContexts.applying = false;
+        fakeFirewall.busy = true;
+        const firewallHolds = win.otherServicesWorking;
+        fakeFirewall.busy = false;
+        results.oneAuthorizationAtATime = quietBefore && readHolds && stoppedHolds && contextsHold
+            && firewallHolds && !win.permissiveBusy && !win.otherServicesWorking;
+
+        // 12e. Every page gives the keyboard up while ANY service of the window works (the window was
+        // closed with a change running and `open ...` shows another page again), so that the prompt of
+        // Polkit of that service is not covered; with nothing working every page keeps the keyboard.
+        const workers = {
+            firewallBusy: [fakeFirewall, "busy"], firewallTerminal: [fakeFirewall, "terminalRunning"],
+            selinuxApplying: [fakeSelinux, "applying"], selinuxAction: [fakeSelinux, "actionApplying"],
+            selinuxTerminal: [fakeSelinux, "terminalRunning"], permissiveRead: [fakeSelinux, "permissiveLoading"],
+            permissiveStopped: [fakeSelinux, "permissiveRunning"], contextsApplying: [fakeContexts, "applying"],
+            contextsStarting: [fakeContexts, "terminalStarting"], contextsTerminal: [fakeContexts, "terminalRunning"]
+        };
+        const keyboardFailures = [];
+        win.openOn(null, "selinux");
+        for (const pageId of ["firewall", "selinux", "booleans", "contexts", "alerts"]) {
+            win.selectPage(pageId);
+            if (win.page !== pageId || win.keyboardReleased) keyboardFailures.push(pageId + ":quiet");
+            for (const name of Object.keys(workers)) {
+                const holder = workers[name][0];
+                const key = workers[name][1];
+                holder[key] = true;
+                if (win.page !== pageId || !win.keyboardReleased) keyboardFailures.push(pageId + ":" + name);
+                holder[key] = false;
+                if (win.keyboardReleased) keyboardFailures.push(pageId + ":" + name + ":stays");
+            }
+        }
+        if (keyboardFailures.length > 0) console.error("KEYBOARD_FAILED", JSON.stringify(keyboardFailures));
+        results.everyPageGivesTheKeyboardUp = keyboardFailures.length === 0;
+        win.selectPage("selinux");
+        results.keyboardBackWhenIdle = !win.keyboardReleased;
 
         // 13. Closing ends the reads still running, and only those.
         results.closeKeptNothing = is([fakeSelinux.stopped, fakeContexts.stopped], [[], []]);
@@ -1916,6 +1971,18 @@ ShellRoot {
             && named(idleView, "selinuxCtxTitle").text === I18n.t("selinux.contexts_title")
             && !shown(idleView, "selinuxCtxConfirmation") && !shown(idleView, "selinuxCtxResult")
             && !shown(idleView, "selinuxCtxWorking"));
+
+        // 1b. While the read of the permissive domains waits for its authorization (or its stopped process
+        // has not ended) nothing that asks for one starts: no review, no read of the rules of the ports, no
+        // confirmation. The reads that run as the user are not held back. The window sets the flag.
+        idleView.permissiveBusy = true;
+        idleView.loadPorts();
+        idleView.review(idleView.fileRequest);
+        check("permissive_wait", !idleView.idle && idleView.readIdle && !idleView.confirming
+            && idleView.pendingConfirmation === null && !idleView.canConfirmPending && !idle.previewLoading
+            && idle.previewRequest === null);
+        idleView.permissiveBusy = false;
+        check("permissive_free", idleView.idle && idleView.readIdle);
 
         // 2. The two tabs: files first, then ports.
         check("tab_files", idleView.tab === "files" && shown(idleView, "selinuxCtxFileAddCard")
@@ -4557,6 +4624,43 @@ ShellRoot {
             && !guarded.permissiveStarting);
         guarded.clearPermissivePreview();
         guarded.actionApplying = false;
+
+        // The other pages of the window ask for authorization too (contexts, ports and the fixes of the
+        // alerts, the firewall): while they apply a change, whether the window was closed and shown again
+        // or not, the window tells the summary, and neither the read nor the return to Enforcing starts.
+        const loadButton = named(guardedView, "selinuxPermissiveLoad");
+        check("pw_idle", !guardedView.windowWorking && loadButton.interactive && returnButton.interactive);
+        guardedView.windowWorking = true;
+        check("pw_buttons", !loadButton.interactive && !returnButton.interactive && !guardedView.permissiveBusy);
+        loadButton.clicked();
+        returnButton.clicked();
+        guardedView.armPermissive();
+        guardedView.armEnforcing();
+        check("pw_no_arm", !guardedView.readConfirming && !guardedView.confirming
+            && !guarded.permissivePreviewLoading && !guarded.actionPreviewLoading);
+        // Reading the summary again is not an authorization: the page still reloads.
+        check("pw_reload", guardReload.interactive && guardedView.canReload);
+        // A confirmation that was open when the other change started cannot start its own either.
+        guardedView.confirming = true;
+        guardedView.confirmEnforcing();
+        check("pw_no_enforcing", guardedView.confirming && !guarded.actionApplying);
+        guardedView.confirming = false;
+        guardedView.readConfirming = true;
+        guarded.permissivePreviewCommand = root.listCommand;
+        guardedView.confirmRead();
+        check("pw_no_read", guardedView.readConfirming && !guarded.permissiveLoading && !guarded.permissiveStarting
+            && !named(guardedView, "selinuxPermissiveConfirmation").canConfirm);
+        guardedView.readConfirming = false;
+        guarded.clearPermissivePreview();
+        guardedView.windowWorking = false;
+        check("pw_free", loadButton.interactive && returnButton.interactive);
+
+        // The read holds the authorization too: the fixes of the alerts wait for it (the contexts page and
+        // the firewall page are held back by their own views, tested with them).
+        idleView.permissiveBusy = true;
+        check("pw_alerts_wait", idleView.busy);
+        idleView.permissiveBusy = false;
+        check("pw_alerts_free", !idleView.busy);
     }
 
     // What needs the real processes to start, to be stopped and to end (the helper sleeps).
@@ -4577,6 +4681,21 @@ ShellRoot {
             check("pc_read_waits", closing.loadPermissive() === false && !closing.permissiveLoading
                 && !closing.permissiveStarting);
             closing.clearPermissivePreview();
+            // Its authorization prompt may still be open: no change asks for another one meanwhile, not
+            // even one whose preview is on screen, nor a retry in a terminal (the helper would refuse an
+            // unknown boolean anyway).
+            closing.previewResult = {name: "swayshell_test_unknown", value: "on", scope: "session", command: ""};
+            check("pc_preview_ready", closing.previewReady && !closing.permissiveLoading);
+            check("pc_change_waits", closing.applyBoolean("swayshell_test_unknown", "on", "session") === false
+                && !closing.applying && !closing.applyStarting);
+            closing.lastRequest = {name: "swayshell_test_unknown", value: "on", scope: "session"};
+            closing.applyMessageKey = "selinux.apply_failed";
+            check("pc_retry_waits", !closing.canRetryInTerminal
+                && closing.retryInTerminal("swayshell_test_unknown", "on", "session") === false
+                && !closing.terminalStarting);
+            closing.applyMessageKey = "";
+            closing.lastRequest = null;
+            closing.previewResult = null;
             // The button does not look active while the stopped read's process is still alive.
             check("pc_button_inactive", closingView.permissiveRunning
                 && !named(closingView, "selinuxPermissiveLoad").interactive);
@@ -6257,12 +6376,17 @@ class SelinuxQmlTests(QuickshellCase):
                 "install": INSTALL_ALERTS, "usb": USB_FIX, "command": USB_COMMAND, "enforce": ENFORCE_COMMAND, "hostile": HOSTILE,
             }
 
-        # The clipboard of the test keeps what was copied instead of the one of the session.
+        # The clipboard of the test keeps what was copied instead of the one of the session. Nothing here
+        # may open a terminal on the real machine even if a guard is broken (the retry of a boolean and of
+        # a context goes through systemd-run, and the helper of the test only sleeps: it never reaches
+        # pkexec), so both terminals are swapped for /usr/bin/true.
+        no_terminal = ('terminal.command = ["/usr/bin/systemd-run", "--user"',
+                       'terminal.command = ["/usr/bin/true", "--user"')
         recorded = {"Clipboard.qml": [
             ("    function copy(text: string): void {\n        Quickshell.clipboardText = text;",
              ("    property var copied: []\n    function copy(text: string): void {\n"
               "        copied = copied.concat([text]);")),
-        ]}
+        ], "SelinuxService.qml": [no_terminal], "SelinuxContextsService.qml": [no_terminal]}
         self.run_qml(build, "ALERTS_VIEW_QML_OK", patches=recorded)
 
     def test_alerts_page_keeps_its_result_and_focus_and_runs_the_package_terminal_safely(self):
@@ -8568,7 +8692,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
             (db, "382-383"): ("def remove_service", 'return self._call("removeService"', ()),
             (pu, "29-33"): ("def unit_flags", '"-p", "".join(("TimeoutStopSec="', ()),
             (pu, "36-45"): ("def stop_argv", "return []", ('"stop"',)),
-            (view, "1241-1248"): ("IconButton {", "}", ('objectName: "firewallActivate"',)),
+            (view, "1245-1252"): ("IconButton {", "}", ('objectName: "firewallActivate"',)),
             (service, "203-207"): ("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
             ("shell/core/Theme.qml", "71"): ("readonly property color barForeground", None, ("< 4.5",)),
             ("shell/core/Icons.qml", "52"): ('"windows-vm": "', None, ('"terminal": ">_"',)),
@@ -8593,7 +8717,8 @@ class SecurityWindowSourceTests(unittest.TestCase):
             for needle in needles:
                 self.assertIn(needle, text, where)
         # The ranges that used to be cited for the same code must not come back.
-        for stale in ("firewall.py:343-351", "firewalld_dbus.py:312-317", "FirewallView.qml:1053-1060"):
+        for stale in ("firewall.py:343-351", "firewalld_dbus.py:312-317", "FirewallView.qml:1053-1060",
+                      "FirewallView.qml:1241-1248"):
             self.assertNotIn(stale, design)
 
     @staticmethod

@@ -221,20 +221,66 @@ class PermissiveInterfaceTests(unittest.TestCase):
         for function in ("function applyBoolean(", "function applyActionRequest(",
                          "readonly property bool canRetryInTerminal"):
             start = service.index(function)
-            self.assertIn("permissiveLoading", service[start:service.index("\n\n", start)], function)
+            guard = service[start:service.index("\n\n", start)]
+            self.assertIn("permissiveLoading", guard, function)
+            # The process of a stopped read outlives its flag: its prompt may still be open.
+            self.assertIn("permissiveRunning", guard, function)
+        # The privileged processes (the change, the action, the terminal) start from one place each, and
+        # those places are the guarded functions above: the other processes only read.
+        for process, function in (("applyProcess", "function applyBoolean("),
+                                  ("actionProcess", "function applyActionRequest("),
+                                  ("terminal", "function retryInTerminal(")):
+            self.assertEqual(service.count(process + ".running = true;"), 1, process)
+            start = service.index(function)
+            self.assertIn(process + ".running = true;", service[start:service.index("\n    }\n", start)], process)
         view = self.read("shell/core/SelinuxSummaryView.qml")
         self.assertIn("readonly property bool permissiveBusy: permissiveReading || permissiveRunning", view)
         for function in ("function armEnforcing()", "function confirmEnforcing()", "function confirmRead()",
                          "function armPermissive()"):
             start = view.index(function)
             self.assertIn("permissiveBusy", view[start:view.index("\n    }", start)], function)
-        self.assertIn("!view.permissiveBusy && !view.confirming", view)
+        self.assertIn("!view.permissiveBusy && !view.windowWorking && !view.confirming", view)
         self.assertIn("!selinux.permissiveLoading", view[view.index("property bool canReload"):])
         window = self.read("shell/core/SecurityWindow.qml")
         self.assertIn("(page === \"selinux\" && summaryWorking)", window)
-        self.assertIn("overlay.page === \"selinux\" && overlay.summaryWorking", window)
+        # The window gives the keyboard up while ANY of its services works, whatever the page on screen
+        # (the window may have been closed with a change running and shown again on another page), and
+        # the surface takes the keyboard only when the window does not release it.
+        self.assertIn("readonly property bool keyboardReleased: Boolean(firewallWorking || selinuxWorking "
+                      "|| contextsWorking\n        || summaryWorking || permissiveBusy)", window)
+        self.assertNotIn("(page === \"selinux\" && (summaryWorking || permissiveBusy || otherServicesWorking))",
+                         window)
+        self.assertIn("WlrLayershell.keyboardFocus: visible && !overlay.keyboardReleased", window)
         start = window.index("function refresh()")
         self.assertIn("page === \"selinux\" && permissiveWorking", window[start:window.index("function selectPage")])
+
+    def test_the_services_of_the_window_never_ask_for_authorization_at_once(self):
+        # The window knows what its other services do: the summary waits while the contexts (and ports and
+        # fixes of the alerts) or the firewall change something, even after a click outside closed the
+        # window and `open selinux` shows it again; and those pages wait while the read holds its prompt.
+        view = self.read("shell/core/SelinuxSummaryView.qml")
+        self.assertIn("property bool windowWorking: false", view)
+        for function in ("function armPermissive()", "function confirmRead()", "function armEnforcing()",
+                         "function confirmEnforcing()"):
+            start = view.index(function)
+            self.assertIn("windowWorking", view[start:view.index("\n    }", start)], function)
+        for name, end in (("selinuxReturnEnforcing", "onClicked"), ("selinuxPermissiveLoad", "onClicked"),
+                          ("selinuxPermissiveConfirmation", "onConfirmed"),
+                          ("selinuxEnforcingConfirmation", "onConfirmed")):
+            start = view.index('objectName: "%s"' % name)
+            self.assertIn("view.windowWorking", view[start:view.index(end, start)], name)
+        window = self.read("shell/core/SecurityWindow.qml")
+        self.assertIn("readonly property bool otherServicesWorking: contextsWorking || firewallWorking", window)
+        self.assertIn("selinux.permissiveLoading || selinux.permissiveRunning", window)
+        body = self.read("shell/core/SecurityWindowBody.qml")
+        self.assertIn("windowWorking: rootItem.controller.otherServicesWorking", body)
+        self.assertEqual(body.count("permissiveBusy: rootItem.controller.permissiveBusy"), 3)
+        for relative, gate in (("shell/core/FirewallView.qml", "&& !permissiveBusy"),
+                               ("shell/core/SelinuxContextsView.qml", "readonly property bool idle: quiet && !permissiveBusy"),
+                               ("shell/core/SelinuxAlertsView.qml", "|| permissiveBusy")):
+            source = self.read(relative)
+            self.assertIn("property bool permissiveBusy: false", source, relative)
+            self.assertIn(gate, source, relative)
 
     def test_a_stopped_read_blocks_the_next_one_until_its_process_ends(self):
         service = self.read("shell/core/SelinuxService.qml")

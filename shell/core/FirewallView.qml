@@ -113,7 +113,11 @@ Item {
     property string acknowledgedRisk: ""
     readonly property bool riskAcknowledged: riskKey === "" || acknowledgedRisk === riskKey
     readonly property bool portValid: Boolean(firewall && firewall.validPortInput(portText))
+    // The read of the permissive domains of SELinux waits for its authorization (or its stopped process has
+    // not ended): no change of the firewall asks for a second prompt of Polkit meanwhile. The window sets it.
+    property bool permissiveBusy: false
     readonly property bool canMutateNow: Boolean(firewall && firewall.available && firewall.canMutate && !firewall.busy)
+        && !permissiveBusy
     readonly property bool readyToMutate: canMutateNow && !confirming
     readonly property bool rulesEditable: Boolean(readyToMutate && firewall.active)
     readonly property bool canConfirmPending: {

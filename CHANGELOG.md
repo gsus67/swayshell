@@ -20,9 +20,19 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Solo lee: no añade ni quita ningún dominio permisivo. Además, ahora todas las órdenes que piden
   autorización funcionan igual con el sistema en otro idioma.
   La lista se olvida al cerrar la ventana, al actualizar, al volver a Enforcing y cada vez que se vuelve
-  a leer el resumen; leerla otra vez pide de nuevo la autorización. Mientras se lee, no se puede volver
-  a Enforcing, actualizar, cambiar de página ni aplicar otro cambio (nunca dos avisos de Polkit a la
-  vez), y mientras se aplica un cambio no se puede empezar la lectura. Textos en español e inglés.
+  a leer el resumen; leerla otra vez pide de nuevo la autorización. Mientras se lee, la página queda
+  bloqueada (no se cambia de página), la ventana cede el teclado a Polkit y «Volver a Enforcing»,
+  «Actualizar» y los demás cambios de la ventana (contextos, puertos, soluciones de Avisos y
+  cortafuegos) quedan desactivados; `open selinux` no vuelve a leer el resumen mientras tanto. Al
+  revés, mientras los contextos, los puertos, las soluciones de Avisos o el cortafuegos aplican un
+  cambio no se puede empezar la lectura ni volver a Enforcing, aunque un clic fuera cierre la
+  ventana y se vuelva a abrir; y en ese caso la ventana, reabierta en cualquier página (Cortafuegos,
+  Booleanos, Contextos, Avisos o el resumen) mientras otro servicio aplica un cambio con Polkit,
+  también cede el teclado para no tapar su aviso: el teclado se cede en todas las páginas mientras
+  trabaje cualquiera de los servicios de la ventana. Los cambios de un booleano, las soluciones de Avisos y el
+  reintento en una terminal tampoco empiezan mientras sigue vivo el proceso de una lectura detenida.
+  Así la ventana no abre dos avisos de Polkit a la vez; otros programas
+  del sistema pueden abrir avisos propios. Textos en español e inglés.
 - **`ruff check tests/unit` queda limpio, con `ruff.toml` (#435).** `ruff.toml` activa E402 y E731 junto a `S`
   (la CI sigue ejecutando solo `ruff check --select S .`) para que RUF100 no marque como «no usados» los
   `noqa` que ya lleva el código, no aplica E402 a `tests/` y ordena las importaciones con una sección

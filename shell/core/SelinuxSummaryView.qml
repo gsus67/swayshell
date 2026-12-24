@@ -62,6 +62,11 @@ Item {
     // The read of the permissive domains asks for an authorization too: the return to Enforcing must not
     // ask for a second one (two prompts of Polkit) nor read the summary again (that ends the read).
     readonly property bool permissiveBusy: permissiveReading || permissiveRunning
+    // Another page of the window applies a change (contexts, ports or fixes of the alerts, the firewall):
+    // that change holds its own authorization prompt, so neither the read nor the return to Enforcing may
+    // ask for a second one. The window sets it. A click outside closes the window while they work, and
+    // opening it again on this page must not offer a second prompt.
+    property bool windowWorking: false
     readonly property var permissiveDomains: permissiveStatus === "ok" ? selinux.permissiveDomains : []
     readonly property bool hasPermissive: permissiveDomains.length > 0
     readonly property string permissiveText: {
@@ -121,7 +126,7 @@ Item {
     // Only asks: the command is previewed first and nothing is read until it is confirmed. Nothing
     // is shown when the helper cannot be asked yet (the process of a stopped read has not ended).
     function armPermissive(): void {
-        if (readConfirming || confirming || busy || permissiveBusy || !canRead)
+        if (readConfirming || confirming || busy || permissiveBusy || windowWorking || !canRead)
             return;
         if (selinux.requestPermissivePreview())
             readConfirming = true;
@@ -144,12 +149,12 @@ Item {
     }
 
     function confirmRead(): void {
-        if (readConfirming && !busy && !permissiveBusy && selinux.loadPermissive())
+        if (readConfirming && !busy && !permissiveBusy && !windowWorking && selinux.loadPermissive())
             closeRead();
     }
 
     function armEnforcing(): void {
-        if (confirming || readConfirming || busy || permissiveBusy || mode !== "permissive")
+        if (confirming || readConfirming || busy || permissiveBusy || windowWorking || mode !== "permissive")
             return;
         confirming = true;
         selinux.requestEnforcingPreview();
@@ -192,7 +197,7 @@ Item {
     }
 
     function confirmEnforcing(): void {
-        if (confirming && !busy && !permissiveBusy && selinux.applyEnforcing())
+        if (confirming && !busy && !permissiveBusy && !windowWorking && selinux.applyEnforcing())
             closeConfirmation(true);
     }
 
@@ -252,7 +257,7 @@ Item {
             steps: view.confirming ? view.selinux.actionPreviewSteps : []
             loading: view.confirming && view.selinux.actionPreviewLoading
             unavailable: view.confirming && view.selinux.actionPreviewFailed
-            canConfirm: view.confirming && view.selinux.actionPreviewReady && !view.busy
+            canConfirm: view.confirming && view.selinux.actionPreviewReady && !view.busy && !view.windowWorking
             onCanceled: view.cancelConfirmation()
             onConfirmed: view.confirmEnforcing()
 
@@ -451,7 +456,8 @@ Item {
             objectName: "selinuxReturnEnforcing"
             visible: view.status === "ok" && view.mode === "permissive"
             label: I18n.t("selinux.return_enforcing")
-            interactive: !view.busy && !view.permissiveBusy && !view.confirming && !view.readConfirming
+            interactive: !view.busy && !view.permissiveBusy && !view.windowWorking && !view.confirming
+                && !view.readConfirming
             color: Theme.surfaceGlass
             onClicked: if (interactive) view.armEnforcing()
             // Owned by the button, so the call is dropped with it.
@@ -475,6 +481,7 @@ Item {
             loading: view.readConfirming && view.selinux.permissivePreviewLoading
             unavailable: view.readConfirming && view.selinux.permissivePreviewFailed
             canConfirm: view.readConfirming && view.selinux.permissivePreviewReady && !view.busy
+                && !view.windowWorking
             onCanceled: view.cancelRead()
             onConfirmed: view.confirmRead()
 
@@ -592,7 +599,7 @@ Item {
                     objectName: "selinuxPermissiveLoad"
                     label: I18n.t("selinux.permissive_load")
                     interactive: !view.busy && !view.confirming && !view.readConfirming
-                        && !view.permissiveBusy
+                        && !view.permissiveBusy && !view.windowWorking
                     color: Theme.surfaceGlass
                     onClicked: if (interactive) view.armPermissive()
                 }

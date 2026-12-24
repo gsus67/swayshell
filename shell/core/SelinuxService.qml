@@ -126,7 +126,7 @@ Scope {
     // The change failed (authorization denied or the command failed): it can be retried in a terminal.
     readonly property bool canRetryInTerminal: lastRequest !== null && !applyOk
         && applyMessageKey === "selinux.apply_failed" && !applying && !actionApplying && !terminal.running
-        && !permissiveLoading
+        && !permissiveLoading && !permissiveRunning
 
     // The denial alerts (sealert through the helper): "" until asked, then "ok", "missing" (the
     // package of sealert, with its install command) or "error".
@@ -565,9 +565,10 @@ Scope {
     // Runs `set-boolean` for the previewed change (nothing else): the helper validates it again
     // and only the setsebool command goes through pkexec. False when nothing was started.
     function applyBoolean(name: string, value: string, scope: string): bool {
-        // One authorization prompt at a time: not while the permissive domains are being read.
+        // One authorization prompt at a time: not while the permissive domains are being read (nor while
+        // the process of a stopped read has not ended: its prompt may still be open).
         if (applying || applyProcess.running || actionApplying || actionProcess.running || terminal.running
-                || permissiveLoading || !previewMatches(name, value, scope))
+                || permissiveLoading || permissiveRunning || !previewMatches(name, value, scope))
             return false;
         applying = true;
         applyStarting = true;
@@ -1094,7 +1095,8 @@ Scope {
     // Runs only the request whose exact commands are previewed on screen. False when nothing started.
     function applyActionRequest(request: var): bool {
         if (actionApplying || actionProcess.running || applying || applyProcess.running || terminal.running
-                || permissiveLoading || !actionPreviewReady || !sameAction(request, actionRequest))
+                || permissiveLoading || permissiveRunning || !actionPreviewReady
+                || !sameAction(request, actionRequest))
             return false;
         if (request.action === "apply-alert-fix") {
             keptFix = null;

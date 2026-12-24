@@ -3719,8 +3719,25 @@ ShellRoot {
             const loadedPolicies = incomingPolicy.text === I18n.t("firewall.policy_deny")
                 && outgoingPolicy.text === I18n.t("firewall.policy_allow")
                 && serviceRow.detail === I18n.t("firewall.allowed");
+            // One authorization prompt at a time: while the read of the permissive domains of SELinux waits for
+            // its authorization (the window sets the flag) nothing of the firewall can be changed, and a change
+            // that was waiting for confirmation is dropped.
+            confirmView.pendingConfirmation = null;
+            const permissiveFreeBefore = confirmView.canMutateNow && confirmView.readyToMutate;
+            confirmView.armConfirmation({kind: "port", port: "8080", protocol: "tcp"});
+            const permissiveWasArmed = confirmView.confirming;
+            confirmView.permissiveBusy = true;
+            const permissiveDropped = !confirmView.confirming && !confirmView.canMutateNow
+                && !confirmView.readyToMutate && !confirmView.rulesEditable;
+            confirmView.armConfirmation({kind: "port", port: "8080", protocol: "tcp"});
+            const permissiveNoArm = !confirmView.confirming;
+            confirmView.permissiveBusy = false;
+            const permissiveFreeAfter = confirmView.canMutateNow && confirmView.readyToMutate;
+            confirmView.pendingConfirmation = null;
+            const permissiveHolds = permissiveFreeBefore && permissiveWasArmed && permissiveDropped
+                && permissiveNoArm && permissiveFreeAfter;
             const checks = [
-                authRequired, checking, readUnavailable, loadedPolicies, unknownPermanentDefaultsRuntime,
+                permissiveHolds, authRequired, checking, readUnavailable, loadedPolicies, unknownPermanentDefaultsRuntime,
                 saveVisibleWithoutAdvanced, permanentDisabled, permanentSelectionBlocked,
                 permanentConfirmationBlocked, runtimeStillAvailable, permanentRevoked,
                 runtimeDefault, permanentSent, removeDefaultsRuntime, permanentRemoved, diffVisible,

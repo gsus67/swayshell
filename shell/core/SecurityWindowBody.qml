@@ -452,6 +452,7 @@ FocusScope {
                     width: parent.width
                     visible: rootItem.controller.page === "selinux"
                     selinux: rootItem.controller.selinux
+                    windowWorking: rootItem.controller.otherServicesWorking
                     onBooleansRequested: rootItem.chooseEntry("booleans")
                     // Same scroll contract as the alerts page: once the change starts, what shows it is
                     // at the top.
@@ -482,6 +483,7 @@ FocusScope {
                     visible: rootItem.controller.page === "alerts"
                     selinux: rootItem.controller.selinux
                     contexts: rootItem.controller.contexts
+                    permissiveBusy: rootItem.controller.permissiveBusy
                     installTerminal: rootItem.controller.packageTerminal
                     // Same scroll contract as the booleans page, except after a confirmation that started
                     // something: what shows it is at the top.
@@ -527,6 +529,7 @@ FocusScope {
                     width: parent.width
                     visible: rootItem.controller.page === "contexts"
                     contexts: rootItem.controller.contexts
+                    permissiveBusy: rootItem.controller.permissiveBusy
                     // The link of a port label: the firewall page opens with the port typed in and
                     // nothing else (no confirmation is armed, no firewall action is called).
                     onFirewallRequested: (port, protocol) => rootItem.openFirewallWith(port, protocol)
@@ -550,6 +553,7 @@ FocusScope {
                     width: parent.width
                     visible: rootItem.controller.page === "firewall"
                     firewall: rootItem.controller.firewall
+                    permissiveBusy: rootItem.controller.permissiveBusy
                     // Ligado a la ventana (no al marco) para no crear un ciclo con implicitHeight.
                     // En pantallas bajas (720p) la lista de actividad no ocupa media ventana.
                     activityMaxHeight: Math.min(320, Math.max(120, rootItem.height * 0.4))

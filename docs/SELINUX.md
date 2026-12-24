@@ -276,8 +276,9 @@ prueba por separado.
   pantalla y lo describen como «No disponible ahora». El bloqueo solo vale con la ventana
   abierta: un clic fuera la cierra aunque el cortafuegos trabaje (solo la terminal con la
   clave lo impide) y entonces `open selinux` muestra SELinux. Solo afecta a la página del
-  cortafuegos: la de SELinux nunca depende del estado del cortafuegos (ni su teclado ni su
-  visibilidad).
+  cortafuegos: la selección y la visibilidad de la de SELinux nunca dependen del estado del
+  cortafuegos. El teclado sí: mientras trabaja cualquier servicio de la ventana, esta lo cede en
+  todas las páginas (`keyboardReleased`) para no tapar su aviso de Polkit.
 - Teclado: Tab recorre la barra lateral y la página; las flechas arriba y abajo cambian
   de sección y se detienen en los extremos, Intro o Espacio la eligen y Esc cierra (o
   cancela la confirmación abierta en la página). Un clic fuera la cierra. Si `openOn` o
@@ -326,7 +327,8 @@ prueba por separado.
   solo lee y «Volver a Enforcing» es el único que cambia algo (véanse «Dominios permisivos
   (`list-permissive`)» y «Avisos de denegaciones: acciones»). El control de actualizar
   vuelve a leer el estado y está desactivado mientras se lee o el proceso auxiliar sigue
-  vivo. Mientras se vuelve a leer sobre un estado ya mostrado, solo se atenúa el fondo
+  vivo, y también mientras se leen los dominios permisivos (volver a leer el resumen
+  terminaría esa lectura, con su aviso de Polkit abierto, sin decir por qué). Mientras se vuelve a leer sobre un estado ya mostrado, solo se atenúa el fondo
   de la tarjeta (el texto conserva todo su contraste) y aparece «Leyendo el estado de
   SELinux…» (el estado puede estar desfasado).
 - Un control desactivado solo por ahora (`IconButton` con `interactive: false`) conserva
@@ -929,6 +931,28 @@ interfaz no añade ni quita nunca un dominio permisivo.
   cada vez que el resumen se vuelve a leer (`open selinux` con la ventana ya abierta o al elegir
   la página); lo hace `SelinuxService.refresh()`, así que ninguna lectura del resumen puede
   dejarla. Leerla otra vez pide de nuevo la autorización.
+- Un solo aviso de Polkit a la vez dentro de la ventana. Mientras se lee (`permissiveLoading`) o
+  el proceso de una lectura detenida no ha terminado (`permissiveRunning`):
+  - la página «Resumen» queda bloqueada (no se puede elegir otra página, `pageLocked`) y la
+    ventana cede el teclado a Polkit, que lo necesita para pedir la autorización;
+  - «Volver a Enforcing», «Actualizar» y «Comprobar dominios permisivos» quedan desactivados, y
+    los demás cambios de la ventana tampoco empiezan: los de SELinux (booleanos y soluciones de
+    Avisos) los rechaza `SelinuxService`, y los de contextos, puertos, soluciones de puerto de
+    Avisos y cortafuegos los desactivan sus vistas (`permissiveBusy`, que fija la ventana);
+  - `open selinux` con la ventana abierta en esta página no vuelve a leer el resumen, porque eso
+    terminaría la lectura con su aviso abierto; al terminar la lectura todo vuelve.
+  Al revés, mientras los contextos, los puertos, las soluciones de Avisos o el cortafuegos aplican
+  un cambio (`otherServicesWorking`), la vista del resumen (`windowWorking`) no empieza la lectura
+  ni «Volver a Enforcing». Esto se mantiene aunque un clic fuera cierre la ventana mientras esos
+  servicios aplican (el clic solo se ignora mientras una terminal pide la contraseña) y
+  `open selinux` la vuelva a abrir; en ese caso la ventana, reabierta en el resumen, también cede
+  el teclado para no tapar el aviso de Polkit de esos servicios.
+  El teclado (`keyboardReleased`) lo cede la ventana en cualquier página mientras trabaje
+  cualquiera de sus servicios (cortafuegos, SELinux, contextos o la lectura de dominios
+  permisivos, incluido el proceso de una lectura detenida): así, al reabrirla en Cortafuegos,
+  Booleanos, Contextos, Avisos o el resumen mientras otro servicio aplica un cambio con Polkit, el
+  aviso de ese servicio no queda tapado. Solo cubre los avisos de esta ventana: otros programas del
+  sistema pueden abrir avisos propios.
 - No pasa por el asistente de terminal. Pruebas: `tests/unit/test_selinux_permissive.py` y las
   pruebas QML de `tests/unit/test_security_window.py` (traducción de claves, lista y vista previa).
 
@@ -1153,8 +1177,10 @@ cuántos hay.
   la vista de Avisos la vuelve a pedir con las listas nuevas, también si estaba rechazada, de
   modo que la tarjeta nunca queda sin pasos, sin carga y sin motivo con «Aplicar» desactivado.
   Una solución que ya se está aplicando, las de booleanos y la vuelta a Enforcing no se tocan.
-- Mientras se aplica un cambio, la página no cede la selección ni retiene el teclado, para
-  que Polkit pueda pedir la autorización.
+- Mientras se aplica un cambio, o se leen los dominios permisivos del resumen, la página no
+  cede la selección ni retiene el teclado, para que Polkit pueda pedir la autorización. En esos
+  dos casos «Volver a Enforcing», «Actualizar» y los demás cambios quedan desactivados, y
+  `open selinux` no vuelve a leer el resumen (véase «Dominios permisivos (`list-permissive`)»).
 - El resumen ofrece «Volver a Enforcing» solo en modo permisivo, con confirmación. El
   cambio dura solo hasta reiniciar (`setenforce` no toca la configuración de arranque):
   si `configMode` es `permissive`, la confirmación (`selinux.enforcing_confirm_restart`) y

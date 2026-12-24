@@ -40,9 +40,13 @@ Item {
         return needle === "" ? list : list.filter(alert => String(alert.source).toLowerCase().includes(needle)
             || (view.hasTarget(alert) && String(alert.target).toLowerCase().includes(needle)));
     }
+    // The read of the permissive domains waits for its authorization (or its stopped process has not ended):
+    // no fix, undo or retry asks for a second prompt of Polkit meanwhile. The window sets it.
+    property bool permissiveBusy: false
     readonly property bool busy: Boolean(selinux
             && (selinux.applying || selinux.actionApplying || selinux.terminalRunning))
         || Boolean(contexts && (contexts.applying || contexts.terminalRunning || contexts.terminalStarting))
+        || permissiveBusy
     readonly property var outcome: currentOutcome()
     // A change of ports is compared with the rules of the ports, which only the contexts page reads.
     readonly property bool revertNeedsPorts: Boolean(contexts) && contexts.needsPorts(outcome.revert)
