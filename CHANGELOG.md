@@ -19,16 +19,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Bluetooth entre lo que el panel ofrece. Pruebas en `test_quicksettings.py`.
 
 - **La tira de iconos de Ajustes rápidos aparece también con otros temas cuando el botón sustituye
-  a módulos (#405).** Fuera de Eleven y CrystalShell la tira solo existía con esos temas, así que
-  un módulo de red, Bluetooth, sonido o batería guardado en la bandeja no tenía su estado en la
-  barra. Ahora el botón la activa cuando la barra le asigna algún módulo sin botón propio en esa
-  pantalla (`stoodIn` no vacío) y dibuja solo los iconos de esos módulos, para que ninguno se
-  repita; con la lista vacía vuelve el icono genérico. En esos temas declara como sustituidos los
-  módulos de su lista que la bandeja conserva. Los módulos de red, Bluetooth y sonido leen sus
-  servicios con `services?.X`, de modo que un servicio ausente (aún sin cargar) no rompe el botón.
-  La opción de instalar o quitar desde AUR de Inicio ya está protegida por la detección de
-  distribución (`aur_supported` es verdadera solo en Arch): sin cambios. Pruebas en
-  `test_quicksettings.py`.
+  a módulos (#405).** Con la disposición Eleven o Crystal aplicada desde la terminal sobre otro
+  tema (`cielo`, `retro-terminal`…), los módulos sueltos `network`, `bluetooth` y `audio` quedan
+  apagados y no están ni en la barra ni en la bandeja: el botón de Ajustes rápidos mostraba el
+  icono genérico y se perdía el estado de la red y del volumen. Fuera de Eleven y CrystalShell la
+  tira solo existía con esos temas. Ahora el botón la activa cuando la barra le asigna algún
+  módulo sin botón propio en esa pantalla (`stoodIn` no vacío) y dibuja solo los iconos de esos
+  módulos, para que ninguno se repita; con la lista vacía vuelve el icono genérico. Con otro tema
+  declara como sustituidos los módulos que la bandeja conserva (el caso de un módulo guardado en
+  la flecha) y, con el mismo criterio que las listas del panel, los módulos sueltos apagados
+  (`network` sin `moduleEnabled`, `bluetooth`, `audio` o `battery` sin servicio) que tienen algún
+  estado que mostrar; uno suelto que sigue en la barra no se repite. Los widgets de Ajustes
+  rápidos, brillo, luz nocturna, energía y reloj leen sus servicios con `services?.X`, de modo que
+  un servicio ausente (aún sin cargar o mientras el widget se destruye) no los rompe. La opción
+  de instalar o quitar desde AUR de Inicio ya está protegida por la detección de distribución
+  (`aur_supported` es verdadera solo en Arch): sin cambios. Pruebas en `test_quicksettings.py`.
 
 - **El botón único de Eleven y CrystalShell ya no pierde el Bluetooth ni el volumen (#398).** Con
   esos temas la disposición apaga los módulos sueltos `bluetooth` y `audio`, pero el botón de

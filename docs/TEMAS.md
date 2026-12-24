@@ -544,9 +544,18 @@ cómo quedaría la barra con esos módulos ya ocultos: si el botón no cabría e
 la flecha de la bandeja, no se oculta nada.
 
 - Con otro tema, el botón dibuja la tira de iconos solo mientras sustituye a algún módulo
-  que no tiene botón propio en la barra de esa pantalla (por ejemplo, uno guardado en la
-  flecha de la bandeja), y solo con los iconos de esos módulos: los demás siguen en la
-  barra y no se repiten. Sin ninguno, vuelve el icono genérico.
+  que no tiene botón propio en la barra de esa pantalla, y solo con los iconos de esos
+  módulos: los demás siguen en la barra y no se repiten. Sin ninguno, vuelve el icono
+  genérico. Son dos casos: un módulo guardado en la flecha de la bandeja y un módulo
+  suelto (`network`, `bluetooth`, `audio` o `battery`) apagado. El segundo es el de la
+  disposición Eleven o Crystal aplicada desde la terminal con otro tema (por ejemplo
+  `swayshellctl eleven-layout apply` o `crystal-layout apply` con `cielo` o
+  `retro-terminal` en uso): apaga `network`, `bluetooth` y `audio`,
+  que no están en la barra ni en la bandeja, y el botón conserva su estado (red,
+  Bluetooth y volumen) en lugar de quedarse con el icono genérico. Un módulo suelto
+  que sigue encendido conserva su botón y no se repite aquí. Con el módulo apagado
+  pero sin nada que mostrar (sin red, sin adaptador, sin salida de audio), tampoco se
+  declara y vuelve el icono genérico.
 - Los paneles de los módulos sin botón propio en la barra (ocultos por este o
   recortados por falta de sitio) siguen abriéndose con sus atajos y órdenes,
   anclados a este botón; los de los módulos guardados en la bandeja, a la flecha.

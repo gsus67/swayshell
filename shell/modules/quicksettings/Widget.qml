@@ -16,6 +16,15 @@ BarModule {
     // in for, which is what lets the bar start giving it any.
     readonly property var kept: ["network", "bluetooth", "audio", "battery"]
         .filter(id => (services?.overflow ?? []).some(entry => entry.id === id))
+    // The loose modules that are off, so that no button of theirs is on the bar whatever the theme: the
+    // Eleven and Crystal layout turns them off, and it can be applied over any other theme. The same
+    // conditions as the panel's lists (Panel.qml: looseNetworkOff, looseBluetoothOff).
+    readonly property var looseOff: ["network", "bluetooth", "audio", "battery"].filter(id => id === "network"
+        ? !services?.network?.moduleEnabled : !services?.[id])
+    // Under any other theme this button stands in for what the tray keeps and for the status of those off
+    // modules that have something to show; it never stands in for a loose module that is on the bar.
+    readonly property var declared: ["network", "bluetooth", "audio", "battery"].filter(id => kept.includes(id)
+        || (looseOff.includes(id) && strip.present.includes(id)))
     // Eleven and Crystal replace the generic glyph with the status icons, when there is any to show.
     readonly property bool showsStatus: (tiles || stoodIn.length > 0) && strip.count > 0
     // The percentage of the battery button this one hides. It follows that module's setting, never the
@@ -25,7 +34,7 @@ BarModule {
         && !(services.overflow ?? []).some(entry => entry.id === "battery")
     available: quickSettings.hasControls
     // Never reads what the bar answers (`stoodIn`): the bar derives that from this, so a read would loop.
-    replaces: tiles ? strip.present : kept
+    replaces: tiles ? strip.present : declared
     icon: Icons.glyph("active")
     contentColor: showsStatus ? Theme.clear : Theme.barForeground
     minimumWidth: showsStatus && !vertical ? Math.max(44, strip.implicitWidth + 2 * Theme.barPadding) : 0

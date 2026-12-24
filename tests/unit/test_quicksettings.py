@@ -935,6 +935,8 @@ ShellRoot {
     property int refreshed: 0
     property int listStep: 0
     property bool genericStep: false
+    // The classic phase checks what the button declares first and gives the layout a turn afterwards.
+    property bool declaredChecked: false
     property string placed: ""
     property int placedTicks: 0
     property var listBackup: []
@@ -1798,6 +1800,44 @@ ShellRoot {
         require(widget.replaces.length === 0 && !widget.showsStatus, "tira tras vaciar la bandeja");
     }
 
+    // The case of the issue: the Eleven/Crystal layout applied over a classic theme turns the loose Wi-Fi,
+    // Bluetooth and volume modules off, and they are in neither the tray nor the bar. The button stands in
+    // for them, so that their status does not disappear; the loose battery, still on, is not repeated.
+    function checkStripStandsInForTheModulesTheLayoutTurnedOff() {
+        const widget = bar.item;
+        const off = Object.assign({}, root.services, {network: {moduleEnabled: false}, bluetooth: null, audio: null});
+        // LIMIT OF THIS HARNESS: in the shell the controls read their own services for what is off; here they
+        // keep the mocks, so that the strip has data (and no real service starts): the widget's map changes
+        // without handing it to the controls. What is checked is what the button declares from its own map.
+        widget.registered = false;
+        widget.services = off;
+        widget.registered = true;
+        require(JSON.stringify(widget.looseOff) === '["network","bluetooth","audio"]', "módulos apagados: " + widget.looseOff);
+        require(JSON.stringify(widget.replaces) === '["network","bluetooth","audio"]',
+            "no declara los módulos apagados: " + widget.replaces);
+        require(widget.showsStatus && !widget.tiles && Qt.colorEqual(widget.contentColor, Theme.clear),
+            "icono genérico con los módulos sueltos apagados");
+        const shown = statusIcons().map(icon => icon.objectName);
+        require(JSON.stringify(shown) === '["statusNetwork","statusBluetooth","statusVolume"]',
+            "iconos con los módulos sueltos apagados: " + shown);
+        require(widget.tooltip !== "" && widget.tooltip !== I18n.t("module.quicksettings.name"),
+            "descripción genérica con los módulos sueltos apagados: " + widget.tooltip);
+        require(find(widget, "volumeGestures").enabled, "sin gestos de volumen con el audio suelto apagado");
+        // Without anything to show from them, nothing is declared and the generic icon stays.
+        hasNetwork = false;
+        hasBluetooth = false;
+        hasAudio = false;
+        require(widget.replaces.length === 0 && !widget.showsStatus, "declara módulos apagados sin estados");
+        hasNetwork = true;
+        hasBluetooth = true;
+        hasAudio = true;
+        widget.registered = false;
+        widget.services = root.services;
+        widget.registered = true;
+        require(widget.looseOff.length === 0 && widget.replaces.length === 0 && !widget.showsStatus
+            && statusIcons().length === 0, "tira tras volver a activar los módulos sueltos");
+    }
+
     function press(key) {
         const before = calls.length;
         keys.keyClick(key);
@@ -2175,7 +2215,15 @@ ShellRoot {
             phase++;
         } else if (phase === 9) {
             requireClassic();
-            checkStripFollowsWhatItStandsInFor();
+            if (!declaredChecked) {
+                checkStripFollowsWhatItStandsInFor();
+                // This check turns the Wi-Fi and Bluetooth services off and on again, which empties and
+                // rebuilds the rows of both lists: their layout is only done on the next turn, so the
+                // list checks below wait for it instead of reading rows that have not been placed yet.
+                checkStripStandsInForTheModulesTheLayoutTurnedOff();
+                declaredChecked = true;
+                return false;
+            }
             // The lists follow the loose modules, not the theme. Data is still loaded from before.
             require(network.wifiEnabled && bluetooth.powered && network.networks.length > 0
                 && bluetooth.devices.length > 0, "sin datos para las listas");
