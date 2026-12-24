@@ -351,6 +351,8 @@ class ClientTests(unittest.TestCase):
 
 
 PERMANENT_READ = ["/usr/bin/firewall-cmd", "--permanent", "--list-all-zones"]
+# Without systemd-run the privileged command still runs in the C language.
+ENV_PREFIX = ["/usr/bin/env", "LC_ALL=C", "LANG=C"]
 
 
 def permanent_read_unavailable(argv, **unused):
@@ -1301,6 +1303,8 @@ class PermanentActionTests(unittest.TestCase):
                 text += "\n  services: " + " ".join(settings["services"])
                 text += "\n  ports: " + " ".join("/".join(port) for port in settings["ports"]) + "\n"
             return fw.CommandResult(0, text)
+        self.assertEqual(argv[:3], ENV_PREFIX)
+        argv = argv[3:]
         self.assertEqual(argv[:3], ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--permanent"])
         self.assertEqual(len(argv), 5)
         if self.denied:

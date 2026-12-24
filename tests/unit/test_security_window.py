@@ -6146,7 +6146,9 @@ ShellRoot {
     property var steps: [
         () => {
             svc.applyResponse({ok: true, backend: "ufw", available: true, active: true, incoming: "deny",
-                outgoing: "allow", canMutate: true, rulesLoaded: true, rules: [22, 80, 443, 8080].map(port => (
+                // Not port 22: removing the way in through ssh asks for an acknowledgement first, which is not
+                // what this test is about.
+                outgoing: "allow", canMutate: true, rulesLoaded: true, rules: [2222, 80, 443, 8080].map(port => (
                     {id: "ufw:" + port, kind: "port", target: port + "/tcp", protocol: "tcp", action: "allow",
                         direction: "in", from: "Anywhere", families: "IPv4", removable: true}))});
             view.advancedOpen = true;
@@ -6563,6 +6565,140 @@ ShellRoot {
      "confirmed=false,set-interface wlp2s0 trusted --permanent | "
      "zone=true,true,false,false | again=true,false,false")
 
+    @unittest.skipUnless(QS, "quickshell requerido para probar los avisos de riesgo del cortafuegos")
+    def test_zones_that_open_or_close_everything_outgoing_blocks_and_ssh_removal_need_an_acknowledgement(self):
+        self.run_qml("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    FirewallService {
+        id: svc
+        function run(args, privileged) { busy = true; return true; }
+        function previewStart() {
+            previewStarting = false;
+            previewLoading = false;
+            previewResult = {ok: true, steps: [{type: "argv", command: previewArgs.join(" "),
+                details: "", copyable: true}]};
+        }
+    }
+
+    Window {
+        id: window
+        visible: true
+        width: 760
+        height: 900
+        FocusScope {
+            anchors.fill: parent
+            focus: true
+            FirewallView {
+                id: view
+                width: 720
+                firewall: svc
+            }
+        }
+    }
+
+    function find(item, predicate) {
+        if (!item) return null;
+        if (predicate(item)) return item;
+        for (const child of item.children || []) {
+            const found = find(child, predicate);
+            if (found) return found;
+        }
+        return null;
+    }
+    function ack() { return find(view, item => item.objectName === "firewallRiskAcknowledge"); }
+    // What the confirmation of this action shows: its risk key, whether the box is there, and whether
+    // Confirm already works (it must not, until the box is ticked).
+    function risk(action) {
+        view.cancelConfirmation();
+        view.armConfirmation(action);
+        return view.riskKey + "," + ack().visible + "," + view.canConfirmPending;
+    }
+
+    property var seen: []
+    property var steps: [
+        () => {
+            svc.applyResponse({ok: true, backend: "firewalld", available: true, active: true, zone: "public",
+                zones: ["public", "work", "drop", "block", "lab", "walled", "trusted"],
+                zoneTargets: {public: "default", work: "default", lab: "ACCEPT", walled: "%%REJECT%%",
+                    drop: "DROP", block: "%%REJECT%%"},
+                ruleZones: ["public"], canMutate: true, canSetZone: true, canSavePermanent: true,
+                rulesLoaded: true, rules: [], interfaces: [{name: "wlp2s0", zone: "public", assigned: false}]});
+            view.currentTab = 1;
+        },
+        () => {
+            seen.push("work=" + risk({kind: "zone", zone: "work"}));
+            seen.push("lab=" + risk({kind: "zone", zone: "lab"}));
+            seen.push("drop=" + risk({kind: "zone", zone: "drop"}));
+            seen.push("block=" + risk({kind: "zone", zone: "block"}));
+            seen.push("walled=" + risk({kind: "zone", zone: "walled"}));
+            seen.push("ifLab=" + risk({kind: "interface", name: "wlp2s0", zone: "lab"}));
+            seen.push("ifDrop=" + risk({kind: "interface", name: "wlp2s0", zone: "drop"}));
+            seen.push("ifWork=" + risk({kind: "interface", name: "wlp2s0", zone: "work"}));
+        },
+        () => {
+            view.cancelConfirmation();
+            view.armConfirmation({kind: "zone", zone: "lab"});
+            seen.push("labText=" + (view.confirmationText === I18n.t("firewall.confirm_zone", {zone: "lab"}) + " "
+                + I18n.t("firewall.warn_open_zone", {zone: "lab"})));
+            view.cancelConfirmation();
+            view.armConfirmation({kind: "zone", zone: "drop"});
+            seen.push("dropText=" + (view.confirmationText === I18n.t("firewall.confirm_zone", {zone: "drop"}) + " "
+                + I18n.t("firewall.warn_closed_zone", {zone: "drop"})));
+            view.cancelConfirmation();
+            view.armConfirmation({kind: "interface", name: "wlp2s0", zone: "lab"});
+            seen.push("ifLabText=" + view.confirmationText.endsWith(
+                I18n.t("firewall.warn_open_interface", {name: "wlp2s0", zone: "lab"})));
+        },
+        () => {
+            seen.push("ssh=" + risk({kind: "toggle", service: "ssh", allowed: false, label: "SSH 22/tcp"}));
+            seen.push("sshOn=" + risk({kind: "toggle", service: "ssh", allowed: true, label: "SSH 22/tcp"}));
+            seen.push("httpsOff=" + risk({kind: "toggle", service: "https", allowed: false, label: "HTTPS"}));
+            seen.push("rmService=" + risk({kind: "remove", rule: {kind: "service", target: "ssh",
+                action: "allow", direction: "in"}}));
+            seen.push("rmPort=" + risk({kind: "remove", rule: {kind: "port", target: "22/tcp (v6)",
+                action: "allow", direction: "in"}}));
+            seen.push("rmOther=" + risk({kind: "remove", rule: {kind: "port", target: "2222/tcp",
+                action: "allow", direction: "in"}}));
+            seen.push("rmDeny=" + risk({kind: "remove", rule: {kind: "port", target: "22/tcp",
+                action: "deny", direction: "in"}}));
+            view.cancelConfirmation();
+            view.armConfirmation({kind: "remove", rule: {kind: "port", target: "22/tcp",
+                action: "allow", direction: "in"}});
+            seen.push("rmText=" + view.confirmationText.endsWith(I18n.t("firewall.warn_remove_ssh")));
+        },
+        () => view.cancelConfirmation(),
+        () => {}
+    ]
+    property int step: 0
+
+    Timer {
+        interval: 60
+        running: true
+        repeat: true
+        onTriggered: {
+            if (root.step < root.steps.length) {
+                root.steps[root.step++]();
+                return;
+            }
+            console.log("RISKS " + root.seen.join(" | "));
+            Qt.quit();
+        }
+    }
+}
+""", "RISKS work=,false,true | lab=zone:open:lab,true,false | drop=zone:closed:drop,true,false | "
+     "block=zone:closed:block,true,false | walled=zone:closed:walled,true,false | "
+     "ifLab=interface:wlp2s0:open:lab,true,false | ifDrop=interface:wlp2s0:closed:drop,true,false | "
+     "ifWork=,false,true | labText=true | dropText=true | ifLabText=true | "
+     "ssh=remove:ssh,true,false | sshOn=,false,true | httpsOff=,false,true | "
+     "rmService=remove:ssh,true,false | rmPort=remove:ssh,true,false | rmOther=,false,true | "
+     "rmDeny=,false,true | rmText=true")
+
     @unittest.skipUnless(QS, "quickshell requerido para probar el teclado del aviso")
     def test_the_acknowledgement_is_reached_and_ticked_with_the_keyboard_and_only_where_asked(self):
         self.run_qml("""
@@ -6685,7 +6821,7 @@ ShellRoot {
         () => { seen.push("up=" + at()); events.keyClick(Qt.Key_Down, Qt.NoModifier, 0); },
         () => { seen.push("down=" + (at() === button("common.cancel").label)); events.keyClick(Qt.Key_Escape, Qt.NoModifier, 0); },
         () => { seen.push("escape=" + view.confirming); },
-        // Changes that filter, and every outgoing policy, show no box and keep the two buttons.
+        // Changes that filter, and the outgoing policies that let traffic out, show no box and keep the two buttons.
         () => { svc.busy = false; ask("firewallPolicy_incoming_reject"); },
         () => { seen.push("reject=" + ack().visible + "," + view.riskKey + "," + view.canConfirmPending + "," + ring()); },
         () => { button("common.cancel").clicked(); },
@@ -6699,6 +6835,10 @@ ShellRoot {
             outgoing: "allow", canMutate: true, rulesLoaded: true, rules: []}); },
         () => { svc.busy = false; ask("firewallPolicy_incoming_deny"); },
         () => { seen.push("inDeny=" + ack().visible + "," + view.riskKey + "," + view.canConfirmPending + "," + ring()); },
+        () => { button("common.cancel").clicked(); },
+        // Blocking everything outgoing is a danger too, whether it denies or rejects.
+        () => { svc.busy = false; ask("firewallPolicy_outgoing_reject"); },
+        () => { seen.push("outReject=" + ack().visible + "," + view.riskKey + "," + view.canConfirmPending); },
         () => { button("common.cancel").clicked(); },
         () => {}
     ]
@@ -6723,19 +6863,27 @@ ShellRoot {
      "confirmed=false,[[\"set-policy\",\"incoming\",\"allow\"]] | up=firewallRiskAcknowledge | down=true | "
      "escape=false | "
      "reject=false,,true,confirm>cancel>confirm>cancel | "
-     "outAllow=false,,true,confirm>cancel>confirm>cancel | outDeny=false,,true | "
-     "inDeny=false,,true,confirm>cancel>confirm>cancel")
+     "outAllow=false,,true,confirm>cancel>confirm>cancel | outDeny=true,policy:outgoing:block,false | "
+     "inDeny=false,,true,confirm>cancel>confirm>cancel | outReject=true,policy:outgoing:block,false")
 
     def test_dangerous_firewall_changes_are_gated_in_the_view(self):
         view = (CORE / "FirewallView.qml").read_text(encoding="utf-8")
         # Both dangers (incoming "allow" policy, trusted zone) are recognized in one place,
         # and Confirm cannot work until the acknowledgement of this very action is given.
         self.assertRegex(view, r'action\.policy === "allow"')
-        self.assertRegex(view, r'action\.zone === "trusted"')
+        self.assertRegex(view, r'zone === "trusted"')
+        # The other dangers: blocking everything outgoing, removing the way in through ssh, and moving to a zone
+        # that accepts everything or drops everything.
+        self.assertRegex(view, r'action\.direction === "outgoing"')
+        self.assertIn("isSshRemoval(action)", view)
+        self.assertRegex(view, r'target === "ACCEPT"')
+        self.assertRegex(view, r'zone === "drop" \|\| zone === "block"')
         self.assertRegex(view, r"if \(!confirming \|\| !canMutateNow \|\| !riskAcknowledged\)")
         self.assertIn('objectName: "firewallRiskAcknowledge"', view)
         for key in ("firewall.warn_allow_incoming", "firewall.warn_trusted_zone",
-                    "firewall.warn_trusted_interface", "firewall.risk_acknowledge"):
+                    "firewall.warn_trusted_interface", "firewall.risk_acknowledge",
+                    "firewall.warn_block_outgoing", "firewall.warn_remove_ssh", "firewall.warn_open_zone",
+                    "firewall.warn_closed_zone", "firewall.warn_open_interface", "firewall.warn_closed_interface"):
             with self.subTest(key=key):
                 self.assertIn(key, view)
                 for language in ("es", "en"):
@@ -6744,10 +6892,17 @@ ShellRoot {
         for language, word in (("es", "PELIGRO"), ("en", "DANGER")):
             messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
             for key in ("firewall.warn_allow_incoming", "firewall.warn_trusted_zone",
-                        "firewall.warn_trusted_interface"):
+                        "firewall.warn_trusted_interface", "firewall.warn_block_outgoing",
+                        "firewall.warn_remove_ssh", "firewall.warn_open_zone", "firewall.warn_closed_zone",
+                        "firewall.warn_open_interface", "firewall.warn_closed_interface"):
                 with self.subTest(language=language, key=key):
                     self.assertTrue(messages[key].startswith(word))
             self.assertIn("{name}", messages["firewall.warn_trusted_interface"])
+            for key in ("firewall.warn_open_interface", "firewall.warn_closed_interface"):
+                self.assertIn("{name}", messages[key])
+                self.assertIn("{zone}", messages[key])
+            for key in ("firewall.warn_open_zone", "firewall.warn_closed_zone"):
+                self.assertIn("{zone}", messages[key])
             self.assertIn("trusted", messages["firewall.warn_trusted_zone"])
 
     @unittest.skipUnless(QS, "quickshell requerido para probar el aviso de arranque")
@@ -7824,34 +7979,34 @@ class SecurityWindowSourceTests(unittest.TestCase):
         backend_unsupported = 'raise FirewallError("firewall.backend_unsupported")'
         # (file, citation) -> (first line starts with, last line starts with, text held by the range)
         expected = {
-            (fw, "42-43"): ("SS_PATHS = ", "JOURNALCTL_PATHS = ", ('"/usr/sbin/ss"', '"/usr/bin/journalctl"')),
-            (fw, "51"): ('BACKENDS = ("firewalld", "ufw")', None, ()),
-            (fw, "401-409"): ("def argv_set_enabled", backend_unsupported, ('"--force", "enable"',)),
-            (fw, "412-416"): ("def argv_set_policy", 'return [pkexec, ufw, "default"', ()),
-            (fw, "426-465"): ("def argv_add_port", backend_unsupported,
+            (fw, "43-44"): ("SS_PATHS = ", "JOURNALCTL_PATHS = ", ('"/usr/sbin/ss"', '"/usr/bin/journalctl"')),
+            (fw, "52"): ('BACKENDS = ("firewalld", "ufw")', None, ()),
+            (fw, "411-419"): ("def argv_set_enabled", backend_unsupported, ('"--force", "enable"',)),
+            (fw, "422-426"): ("def argv_set_policy", 'return [pkexec, ufw, "default"', ()),
+            (fw, "436-478"): ("def argv_add_port", backend_unsupported,
                               ("def argv_remove_port", "def argv_add_service", '"delete", "allow"', '"allow", spec')),
-            (fw, "478-484"): ("def argv_remove_ufw_rule", 'return [pkexec, ufw, "--force", "delete", valid_action, valid_t',
+            (fw, "491-497"): ("def argv_remove_ufw_rule", 'return [pkexec, ufw, "--force", "delete", valid_action, valid_t',
                               ()),
-            (fw, "487-496"): ("def argv_firewalld_permanent", '"--" + action + "=" + target]', ('"--permanent"',)),
-            (fw, "499-505"): ("def argv_firewalld_interface_permanent", '"--change-interface=" + interface]',
+            (fw, "500-509"): ("def argv_firewalld_permanent", '"--" + action + "=" + target]', ('"--permanent"',)),
+            (fw, "512-518"): ("def argv_firewalld_interface_permanent", '"--change-interface=" + interface]',
                               ('"--permanent"',)),
-            (fw, "508-511"): ("def argv_firewalld_runtime_to_permanent", 'return [pkexec, firewall_cmd, "--runtime-to',
+            (fw, "521-524"): ("def argv_firewalld_runtime_to_permanent", 'return [pkexec, firewall_cmd, "--runtime-to',
                               ()),
-            (fw, "539-569"): ("def wrap_privileged_argv", "]", ("*argv,",)),
-            (fw, "572-588"): ("def _run_privileged", "return result", ("stop_argv",)),
-            (fw, "1321-1336"): ("def read_activity", "return payload",
+            (fw, "552-584"): ("def wrap_privileged_argv", "]", ("*argv,",)),
+            (fw, "587-603"): ("def _run_privileged", "return result", ("stop_argv",)),
+            (fw, "1361-1376"): ("def read_activity", "return payload",
                                 ("SS_PATHS", "JOURNALCTL_PATHS", "first_executable(paths, exists)")),
-            (fw, "1408-1413"): ("fw_unit = runner(", 'return "ufw"', ('"is-active", "firewalld.service"',
+            (fw, "1448-1453"): ("fw_unit = runner(", 'return "ufw"', ('"is-active", "firewalld.service"',
                                                                       '"is-active", "ufw.service"')),
-            (fw, "1422-1455"): ("def read_boot_state", 'return ("disabled" if disabled else "unknown"), conf_off',
+            (fw, "1462-1495"): ("def read_boot_state", 'return ("disabled" if disabled else "unknown"), conf_off',
                                 ()),
-            (fw, "1769"): ("unit = runner(", None, ('"is-active", "firewalld.service"',)),
-            (fw, "1993"): ("unit = runner(", None, ('"is-active", "ufw.service"',)),
-            (fw, "2025-2029"): ("target, zone = _firewalld_runtime_target", "zone = validate_zone(client.get_default_zone",
+            (fw, "1822"): ("unit = runner(", None, ('"is-active", "firewalld.service"',)),
+            (fw, "2049"): ("unit = runner(", None, ('"is-active", "ufw.service"',)),
+            (fw, "2081-2085"): ("target, zone = _firewalld_runtime_target", "zone = validate_zone(client.get_default_zone",
                                 ()),
-            (fw, "2209"): ('if action == "set-enabled"', None, ()),
-            (fw, "2277"): ('if action == "set-enabled"', None, ()),
-            (fw, "2336"): ('elif action == "set-enabled"', None, ()),
+            (fw, "2265"): ('if action == "set-enabled"', None, ()),
+            (fw, "2333"): ('if action == "set-enabled"', None, ()),
+            (fw, "2392"): ('elif action == "set-enabled"', None, ()),
             (db, "18"): ("GDBUS_PATHS = (", None, ()),
             (db, "24-47"): ("METHODS = {", '"setDefaultZone", "StartUnit", "changeZoneOfInterface"})',
                             ("WRITE_METHODS = ",)),
@@ -7875,8 +8030,8 @@ class SecurityWindowSourceTests(unittest.TestCase):
             (db, "382-383"): ("def remove_service", 'return self._call("removeService"', ()),
             (pu, "29-33"): ("def unit_flags", '"-p", "".join(("TimeoutStopSec="', ()),
             (pu, "36-45"): ("def stop_argv", "return []", ('"stop"',)),
-            (view, "1146-1153"): ("IconButton {", "}", ('objectName: "firewallActivate"',)),
-            (service, "199-203"): ("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
+            (view, "1195-1202"): ("IconButton {", "}", ('objectName: "firewallActivate"',)),
+            (service, "203-207"): ("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
             ("shell/core/Theme.qml", "71"): ("readonly property color barForeground", None, ("< 4.5",)),
             ("shell/core/Icons.qml", "52"): ('"windows-vm": "', None, ('"terminal": ">_"',)),
             ("shell/core/Icons.qml", "92"): ('"windows-vm": "', None, ('"terminal": "\\uDB80\\uDD8D"',)),

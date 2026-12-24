@@ -58,16 +58,28 @@ Item {
     // traffic, or the "trusted" zone, which accepts everything). They name the danger in the
     // confirmation and need an explicit acknowledgement before Confirm works. The key leaves out
     // the duration, so changing it does not undo the acknowledgement; another target does.
+    // The same holds for blocking all outgoing traffic (ufw), removing the way in through ssh, and moving a
+    // zone or an interface to a zone that accepts everything (the "ACCEPT" target of a custom zone) or
+    // that drops everything (drop, block or a DROP/REJECT target).
     readonly property string riskKey: {
         const action = pendingConfirmation;
         if (!action)
             return "";
         if (action.kind === "policy" && action.direction === "incoming" && action.policy === "allow")
             return "policy:incoming:allow";
-        if (action.kind === "zone" && action.zone === "trusted")
-            return "zone:trusted";
-        if (action.kind === "interface" && action.zone === "trusted")
-            return "interface:" + action.name + ":trusted";
+        if (action.kind === "policy" && action.direction === "outgoing"
+                && (action.policy === "deny" || action.policy === "reject"))
+            return "policy:outgoing:block";
+        if (isSshRemoval(action))
+            return "remove:ssh";
+        if (action.kind === "zone" || action.kind === "interface") {
+            const prefix = action.kind === "zone" ? "zone:" : "interface:" + action.name + ":";
+            const kind = zoneRisk(action.zone);
+            if (kind === "trusted")
+                return prefix + "trusted";
+            if (kind !== "")
+                return prefix + kind + ":" + action.zone;
+        }
         return "";
     }
     readonly property string riskWarning: {
@@ -75,10 +87,19 @@ Item {
         if (riskKey === "")
             return "";
         if (action.kind === "policy")
-            return I18n.t("firewall.warn_allow_incoming");
-        if (action.kind === "interface")
-            return I18n.t("firewall.warn_trusted_interface", {name: action.name});
-        return I18n.t("firewall.warn_trusted_zone");
+            return I18n.t(action.policy === "allow" ? "firewall.warn_allow_incoming" : "firewall.warn_block_outgoing");
+        if (riskKey === "remove:ssh")
+            return I18n.t("firewall.warn_remove_ssh");
+        const kind = zoneRisk(action.zone);
+        if (action.kind === "interface") {
+            if (kind === "trusted")
+                return I18n.t("firewall.warn_trusted_interface", {name: action.name});
+            return I18n.t(kind === "open" ? "firewall.warn_open_interface" : "firewall.warn_closed_interface",
+                {name: action.name, zone: action.zone});
+        }
+        if (kind === "trusted")
+            return I18n.t("firewall.warn_trusted_zone");
+        return I18n.t(kind === "open" ? "firewall.warn_open_zone" : "firewall.warn_closed_zone", {zone: action.zone});
     }
     property string acknowledgedRisk: ""
     readonly property bool riskAcknowledged: riskKey === "" || acknowledgedRisk === riskKey
@@ -152,7 +173,7 @@ Item {
                 {name: pendingConfirmation.name, zone: pendingConfirmation.zone}));
         }
         if (pendingConfirmation.kind === "toggle" && !pendingConfirmation.allowed)
-            return I18n.t("firewall.confirm_remove", {rule: pendingConfirmation.label});
+            return withWarning(I18n.t("firewall.confirm_remove", {rule: pendingConfirmation.label}));
         if (["port", "service", "toggle"].includes(pendingConfirmation.kind))
             return I18n.t("firewall.confirm_open", {rule: pendingConfirmation.label});
         if (pendingConfirmation.kind === "policy") {
@@ -164,9 +185,9 @@ Item {
             }));
         }
         if (pendingConfirmation.kind === "remove")
-            return I18n.t("firewall.confirm_remove", {
+            return withWarning(I18n.t("firewall.confirm_remove", {
                 rule: Theme.plainText(pendingConfirmation.rule ? (pendingConfirmation.rule.target || "") : "", 80)
-            });
+            }));
         return "";
     }
     // The interface whose zone is shown; the first one while none was chosen or it is gone.
@@ -220,6 +241,34 @@ Item {
         event.accepted = confirming;
         if (event.accepted && !event.isAutoRepeat)
             cancelConfirmation();
+    }
+
+    // "trusted", "open" (target ACCEPT), "closed" (drop, block, or target DROP/REJECT) or "" for a zone.
+    function zoneRisk(zone: string): string {
+        if (zone === "trusted")
+            return "trusted";
+        const target = String(((firewall && firewall.zoneTargets) || {})[zone] || "").toUpperCase();
+        if (target === "ACCEPT")
+            return "open";
+        if (zone === "drop" || zone === "block" || target === "DROP" || target === "%%REJECT%%")
+            return "closed";
+        return "";
+    }
+
+    // Whether the action removes the rule that lets ssh in (the ssh service or port 22/tcp), or switches
+    // that service off. The (v6) mark of a ufw rule is not part of its target.
+    function isSshRemoval(action): bool {
+        if (action.kind === "toggle")
+            return action.service === "ssh" && action.allowed === false;
+        if (action.kind !== "remove" || !action.rule)
+            return false;
+        const rule = action.rule;
+        if (rule.action !== "allow" && rule.action !== "limit")
+            return false;
+        if (rule.direction !== "in" && rule.direction !== "")
+            return false;
+        const target = String(rule.target || "").replace(/ \(v6\)$/, "").toLowerCase();
+        return ["ssh", "openssh", "22", "22/tcp"].includes(target);
     }
 
     // The question followed by the danger it carries, when the change has one.
@@ -1270,7 +1319,7 @@ Item {
                                     model: view.firewall ? view.firewall.commonServices : []
                                     IconButton {
                                         required property var modelData
-                                        label: Theme.plainText(modelData.label + " (" + modelData.port + ")", 40)
+                                        label: Theme.plainText(modelData.label + " (" + modelData.port + ")", 80)
                                         labelFontSize: Theme.labelFontSize
                                         highlighted: view.selectedService === modelData.id
                                         checkable: true

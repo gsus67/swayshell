@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from unittest.mock import Mock, patch
 
 
@@ -89,6 +90,16 @@ class UnprivilegedFirewallTests(unittest.TestCase):
                 result = fw.read_activity(kind, exists=lambda _path: True,
                                           runner=lambda *args, **kwargs: fw.CommandResult(0, ""))
                 self.assertTrue(result["ok"])
+
+
+# What the wrapper puts in front of a privileged command when there is no systemd-run to set the language.
+ENV_PREFIX = ["/usr/bin/env", "LC_ALL=C", "LANG=C"]
+
+
+def unwrapped(argv):
+    """The command without the language prefix, as the fake runners of the tests without systemd-run read it."""
+    argv = list(argv)
+    return argv[3:] if argv[:3] == ENV_PREFIX else argv
 
 
 FIREWALLD_LIST_ALL_SAMPLE = """\
@@ -992,7 +1003,14 @@ class FirewallArgvTests(unittest.TestCase):
     def test_no_new_privs_wraps_pkexec_with_systemd_run(self):
         cmd = ["/usr/bin/pkexec", "/usr/bin/ufw", "allow", "80/tcp"]
         no_systemd_run = {**self.bins, "systemd_run": ""}
-        self.assertEqual(fw.wrap_privileged_argv(cmd, no_systemd_run, env={}), cmd)
+        # Without systemd-run nothing else sets the language: ufw would answer in the one of the session, and
+        # its status is read only in the C one (#409).
+        for env in ({}, {"LC_ALL": "es_ES.UTF-8", "LANG": "es_ES.UTF-8"}):
+            with self.subTest(env=env):
+                self.assertEqual(fw.wrap_privileged_argv(cmd, no_systemd_run, env=env),
+                                 ["/usr/bin/env", "LC_ALL=C", "LANG=C", *cmd])
+        # The polkit action is still the one of pkexec: env goes before it, never after.
+        self.assertEqual(fw.wrap_privileged_argv(cmd, no_systemd_run, env={}).index("/usr/bin/pkexec"), 3)
         for nnp in (None, False, True):
             with self.subTest(no_new_privs=nnp):
                 wrapped = fw.wrap_privileged_argv(
@@ -1022,6 +1040,154 @@ class FirewallArgvTests(unittest.TestCase):
                                 isinstance(kw.value, ast.Constant) and kw.value.value is True,
                                 f"shell=True found in {rel}",
                             )
+
+
+class CommonServicePortsTests(unittest.TestCase):
+    """The ports the window shows are the ones the backend opens (#409)."""
+
+    bins = {"firewall_cmd": "/usr/bin/firewall-cmd", "ufw": "/usr/bin/ufw", "pkexec": "/usr/bin/pkexec"}
+    SERVICES_DIR = Path("/usr/lib/firewalld/services")
+
+    @staticmethod
+    def shown(backend):
+        return {item["id"]: item["port"] for item in fw.public_common_services(backend)}
+
+    def test_firewalld_shows_every_port_of_the_service(self):
+        shown = self.shown("firewalld")
+        self.assertEqual(shown["samba"], "137/udp, 138/udp, 139/tcp, 445/tcp")
+        self.assertEqual(shown["vnc-server"], "5900-5903/tcp")
+        self.assertEqual(shown["syncthing"], "22000/tcp, 22000/udp, 21027/udp")
+        self.assertEqual(shown["dns"], "53/tcp, 53/udp")
+        # mDNS opens its port only towards the multicast addresses, and the window says so.
+        self.assertEqual(shown["mdns"], "5353/udp → 224.0.0.251, ff02::fb")
+        self.assertEqual(shown["ssh"], "22/tcp")
+
+    def test_ufw_offers_only_the_services_one_rule_opens_exactly(self):
+        shown = self.shown("ufw")
+        for service in ("samba", "syncthing", "mdns"):
+            with self.subTest(service=service):
+                self.assertNotIn(service, shown)
+                with self.assertRaisesRegex(fw.FirewallError, "firewall.service_invalid"):
+                    fw.argv_add_service("ufw", service, binaries=self.bins)
+                # firewalld still opens the whole service.
+                self.assertEqual(fw.argv_add_service("firewalld", service, binaries=self.bins)[-1],
+                                 "--add-service=" + service)
+        self.assertEqual(shown["vnc-server"], "5900:5903/tcp")
+        self.assertEqual(fw.argv_add_service("ufw", "vnc-server", binaries=self.bins)[-2:],
+                         ["allow", "5900:5903/tcp"])
+
+    def test_what_ufw_shows_is_what_its_rule_opens(self):
+        for item in fw.public_common_services("ufw"):
+            with self.subTest(service=item["id"]):
+                rule = fw.argv_add_service("ufw", item["id"], binaries=self.bins)[-1]
+                opened = {rule} if "/" in rule else {rule + "/tcp", rule + "/udp"}
+                self.assertEqual(opened, set(item["port"].split(", ")))
+                self.assertEqual(item["match"], [rule])
+
+    def test_a_service_with_several_ports_or_a_destination_matches_no_plain_port_rule(self):
+        by_id = {item["id"]: item for item in fw.public_common_services("firewalld")}
+        for service in ("samba", "syncthing", "dns", "mdns"):
+            with self.subTest(service=service):
+                self.assertEqual(by_id[service]["match"], [])
+        self.assertEqual(by_id["ssh"]["match"], ["22/tcp"])
+        self.assertEqual(by_id["vnc-server"]["match"], ["5900-5903/tcp"])
+
+    def test_the_ports_are_the_ones_of_the_firewalld_service_files(self):
+        found = 0
+        for entry in fw.COMMON_SERVICES:
+            path = self.SERVICES_DIR / (entry["firewalld"] + ".xml")
+            if not path.is_file():
+                continue
+            found += 1
+            root = ET.parse(path).getroot()  # noqa: S314 - the package files of firewalld, never user-supplied XML
+            with self.subTest(service=entry["id"]):
+                ports = {port.get("port") + "/" + port.get("protocol") for port in root.iter("port")}
+                self.assertEqual(ports, set(entry["ports"]))
+                destination = root.find("destination")
+                expected = {address for address in entry.get("destination", ())}
+                actual = set() if destination is None else {
+                    value for value in (destination.get("ipv4"), destination.get("ipv6")) if value}
+                self.assertEqual(actual, expected)
+        if not found:
+            self.skipTest("firewalld service files are not installed")
+
+
+class FirewalldZoneTargetTests(unittest.TestCase):
+    """The target of each zone is read from its file, so the window can warn before choosing a custom zone."""
+
+    def targets(self, vendor, config, zones):
+        return fw._firewalld_zone_targets(zones, vendor, config)
+
+    def test_the_target_comes_from_the_zone_file_and_the_administrator_wins(self):
+        with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config:
+            (Path(vendor) / "public.xml").write_text('<zone><short>x</short></zone>', encoding="utf-8")
+            (Path(vendor) / "drop.xml").write_text('<zone target="DROP"/>', encoding="utf-8")
+            (Path(vendor) / "block.xml").write_text('<zone target="%%REJECT%%"/>', encoding="utf-8")
+            (Path(vendor) / "lab.xml").write_text('<zone target="default"/>', encoding="utf-8")
+            (Path(config) / "lab.xml").write_text('<zone target="ACCEPT"/>', encoding="utf-8")
+            result = self.targets(vendor, config, ["public", "drop", "block", "lab", "ghost", "bad zone"])
+        self.assertEqual(result, {"public": "default", "drop": "DROP", "block": "%%REJECT%%", "lab": "ACCEPT"})
+
+    def test_a_file_that_cannot_be_read_leaves_the_target_unknown(self):
+        with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config:
+            (Path(config) / "broken.xml").write_text("<zone", encoding="utf-8")
+            (Path(vendor) / "real.xml").write_text('<zone target="ACCEPT"/>', encoding="utf-8")
+            (Path(config) / "linked.xml").symlink_to(Path(vendor) / "real.xml")
+            result = self.targets(vendor, config, ["broken", "linked"])
+        self.assertEqual(result, {"linked": "ACCEPT"})
+
+    def test_read_status_reports_the_targets_of_the_zones_it_lists(self):
+        cmd = "/usr/bin/firewall-cmd"
+
+        def runner(argv, timeout=15):
+            samples = {
+                (cmd, "--state"): "running\n",
+                (cmd, "--get-default-zone"): "public\n",
+                (cmd, "--get-zones"): "lab public\n",
+                (cmd, "--list-all-zones"): FIREWALLD_ACTIVE_ZONES_SAMPLE,
+            }
+            if tuple(argv) in samples:
+                return fw.CommandResult(0, samples[tuple(argv)])
+            return fw.CommandResult(1, "", "unexpected")
+
+        with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config:
+            (Path(vendor) / "public.xml").write_text("<zone/>", encoding="utf-8")
+            (Path(config) / "lab.xml").write_text('<zone target="ACCEPT"/>', encoding="utf-8")
+            status = fw.read_status(privileged=True, binaries={"firewall_cmd": cmd}, runner=runner,
+                                    firewalld_vendor_dir=vendor, firewalld_config_dir=config)
+        self.assertEqual(status["zoneTargets"], {"lab": "ACCEPT", "public": "default"})
+        self.assertEqual(fw._base_payload("ufw", {})["zoneTargets"], {})
+
+
+class FirewalldDefaultZoneWriteTests(unittest.TestCase):
+    """Without a zone the change goes to the default zone read when it is applied; a given zone wins (#409)."""
+
+    bins = {"firewall_cmd": "/usr/bin/firewall-cmd", "ufw": "", "pkexec": "/usr/bin/pkexec",
+            "systemctl": "/usr/bin/systemctl", "systemd_run": "/usr/bin/systemd-run", "foot": ""}
+
+    @staticmethod
+    def read_back(**kwargs):
+        """The read after the write: the service is there, in the zone that was asked for."""
+        zone = kwargs["firewalld_zone"]
+        return {"ok": True, "rulesLoaded": True, "ruleZones": [zone],
+                "rules": [{"zone": zone, "kind": "service", "target": "ssh"}]}
+
+    def apply(self, client, arguments=("ssh",), **extra):
+        with patch.object(fw, "read_status", side_effect=self.read_back):
+            return fw.perform_action("add-service", list(arguments), binaries=self.bins,
+                                     runner=lambda argv, timeout=15: fw.CommandResult(1, "", "unexpected"),
+                                     no_new_privs=False, dbus_client=client, backend="firewalld", **extra)
+
+    def test_without_a_zone_the_default_one_is_written(self):
+        client = runtime_client("home")
+        self.assertTrue(self.apply(client)["ok"])
+        client.add_service.assert_called_once_with("home", "ssh")
+
+    def test_a_zone_given_explicitly_is_the_one_written(self):
+        client = runtime_client("home")
+        result = self.apply(client, ("ssh", "work"))
+        self.assertTrue(result["ok"])
+        client.add_service.assert_called_once_with("work", "ssh")
 
 
 class FirewallOptionalZoneTests(unittest.TestCase):
@@ -1104,7 +1270,8 @@ class FirewallOptionalZoneTests(unittest.TestCase):
         )
 
         def runner(argv, timeout=15):
-            calls.append(list(argv))
+            argv = unwrapped(argv)  # without systemd-run the wrapper puts the C language before pkexec
+            calls.append(argv)
             if argv == ["/usr/bin/firewall-cmd", "--state"]:
                 return fw.CommandResult(0, "running\n")
             if argv == ["/usr/bin/firewall-cmd", "--get-default-zone"]:
@@ -2472,6 +2639,7 @@ class FirewallWorkflowTests(unittest.TestCase):
             calls = []
 
             def runner(argv, timeout=15):
+                argv = unwrapped(argv)
                 calls.append(argv)
                 if argv == ["/usr/bin/ufw", "status", "verbose"]:
                     return fw.CommandResult(1, "", "ERROR: You need to be root to run this script\n")
@@ -2537,7 +2705,8 @@ class FirewallWorkflowTests(unittest.TestCase):
             calls = []
 
             def runner(argv, timeout=15):
-                calls.append(list(argv))
+                argv = unwrapped(argv)
+                calls.append(argv)
                 if argv[0] == "/usr/bin/ufw":
                     return fw.CommandResult(1, "", "ERROR: You need to be root\n")
                 return fw.CommandResult(0, "")
@@ -2581,6 +2750,7 @@ class FirewallWorkflowTests(unittest.TestCase):
         calls = []
 
         def runner(argv, timeout=15):
+            argv = unwrapped(argv)
             calls.append(argv)
             if argv == ["/usr/bin/firewall-cmd", "--state"]:
                 return fw.CommandResult(0, "running\n")
@@ -2632,6 +2802,7 @@ class FirewallWorkflowTests(unittest.TestCase):
         }
 
         def missing_pkexec_runner(argv, timeout=15):
+            argv = unwrapped(argv)
             if argv[0] == "/usr/bin/pkexec":
                 return missing
             if argv == ["/usr/bin/firewall-cmd", "--state"]:
@@ -3038,8 +3209,14 @@ ShellRoot {
             cancelBtn.clicked();
             const removeCanceled = !confirmView.confirming && mockSvc.calls.length === callsBeforeRemove;
             removeBtn.clicked();
+            // The rule is the one that lets ssh in: the danger is named and Confirm alone removes nothing.
+            const sshWarned = confirmText.text.includes(I18n.t("firewall.warn_remove_ssh"))
+                && riskAck.visible && !riskAck.checked && !confirmView.canConfirmPending;
             confirmBtn.clicked();
-            const removeConfirmed = !confirmView.confirming
+            const sshBlocked = confirmView.confirming && mockSvc.calls.length === callsBeforeRemove;
+            riskAck.clicked();
+            confirmBtn.clicked();
+            const removeConfirmed = sshWarned && sshBlocked && !confirmView.confirming
                 && JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1])
                     === JSON.stringify(["removeRule", "ufw:allow:in:22/tcp:Anywhere"]);
 

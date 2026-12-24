@@ -9,6 +9,23 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El cortafuegos muestra y abre los puertos reales, avisa de más cambios peligrosos y fija el
+  idioma en todos los caminos (#409).** (1) Los atajos de servicios (Samba, VNC, Syncthing, mDNS,
+  DNS…) enseñaban un solo puerto y `ufw` abría solo ese, mientras que los servicios de `firewalld`
+  abren varios. Ahora la lista muestra todos los puertos de cada servicio, con su destino cuando lo
+  limita (mDNS: 224.0.0.251 y ff02::fb), y las reglas que se reconocen como abiertas son las que
+  de verdad lo cubren. En `ufw` solo se ofrecen los servicios que una única regla abre sin dejar
+  nada fuera (DNS y VNC, este con `5900:5903/tcp`); Samba, Syncthing y mDNS se quitan de `ufw`, y
+  pedirlos igualmente se rechaza. (2) La tarjeta de confirmación exige ahora la casilla de
+  reconocimiento, con su aviso de PELIGRO, también al bloquear o rechazar el tráfico saliente de
+  `ufw`, al quitar el servicio `ssh` o el puerto 22/tcp, al mandar una zona o una interfaz a una
+  zona cuyo destino es ACCEPT, y al pasarlas a `drop` o `block` (o a una zona cuyo destino
+  descarta o rechaza). El destino de cada zona se lee de `/etc/firewalld/zones` (con la del
+  proveedor como respaldo) y llega a la vista como `zoneTargets`. (3) `wrap_privileged_argv`
+  fijaba `LC_ALL=C` solo cuando existe `systemd-run`; sin él `ufw` respondía en el idioma de la
+  sesión y su estado, que solo se lee en inglés, quedaba mal interpretado. Ahora se antepone
+  `/usr/bin/env LC_ALL=C LANG=C` a `pkexec`, sin cambiar la acción de polkit.
+
 - **El botón único de Eleven y CrystalShell ya no pierde el Bluetooth ni el volumen (#398).** Con
   esos temas la disposición apaga los módulos sueltos `bluetooth` y `audio`, pero el botón de
   Ajustes rápidos solo dibujaba red, volumen y batería: el Bluetooth desaparecía de la barra y el
