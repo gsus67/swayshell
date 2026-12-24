@@ -15,12 +15,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   reescribía los scripts con CRLF al actualizar. Ahora ambos apuntan a `/dev/null`. El
   instalador (`scripts/install.sh`), al adoptar una copia hecha en una etiqueta de versión,
   aísla también Git (sin atributos, exclusiones, `fsmonitor` ni objetos de reemplazo) y, como
-  `scripts/bootstrap.sh`, solo acepta en `.git/config` los ajustes de una copia normal, sin
-  `commondir`, `info/grafts` ni `info/attributes`; lo comprueba antes de ejecutar ningún
-  otro comando de Git y, si no se cumple, avisa (con un mensaje propio, que no manda ejecutar
-  Git a mano) y no toca la copia. Nuevas pruebas, con un perfil aislado, comprueban la
-  actualización con atributos CRLF, el aislamiento del instalador, el rechazo de ajustes
-  locales como `core.fsmonitor` y que un archivo ignorado solo por el `ignore` del usuario
+  `scripts/bootstrap.sh`, solo acepta en `.git/config` los mismos ajustes que la actualización
+  del menú (`CONFIG_KEYS` y `BRANCH_KEY` de `lib/swayshell/shell_update.py`, p. ej.
+  `user.email`, `branch.<x>.merge` o `extensions.refstorage`, que ya no dan un aviso falso;
+  `core.fsmonitor` y `core.hooksPath` se anulan con `-c`), sin `commondir`, `info/grafts` ni
+  `info/attributes`. Lee `.git/HEAD` en bruto y no hace nada, ni avisa, si la copia ya está en
+  una rama; si no, lo comprueba antes de ejecutar ningún otro comando de Git y, si no se
+  cumple, avisa (con un mensaje propio, que no manda ejecutar Git a mano) y no toca la copia.
+  Nuevas pruebas, con un perfil aislado, comprueban la actualización con atributos CRLF, el
+  aislamiento del instalador, que la lista del instalador y la del bootstrap coinciden con la
+  de Python, el rechazo de ajustes locales como `core.sshCommand` y que un archivo ignorado
+  solo por el `ignore` del usuario
   sigue contando como cambio. Git no permite ignorar `.git/info/attributes` de la propia
   copia, que podría reescribir los scripts (`eol`, `ident`): la actualización del menú, el
   instalador y `scripts/bootstrap.sh` se niegan si existe, aunque esté vacío (con pruebas

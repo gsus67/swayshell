@@ -1285,15 +1285,18 @@ fi
 # needs nothing here. A clone made earlier at a release tag (`--branch vX.Y.Z`) is
 # detached, which neither the menu update nor scripts/bootstrap.sh accept: in the
 # official source copy, give it a local main that tracks origin. Files are untouched.
-# Same isolation as scripts/bootstrap.sh: no user attributes, ignore files or fsmonitor.
+# Same isolation as scripts/bootstrap.sh and the menu update (OPTIONS in
+# lib/swayshell/shell_update.py): no user attributes, ignore files, hooks or fsmonitor.
 release_git() {
     env -i PATH="$PATH" HOME="$HOME" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
         GIT_ATTR_NOSYSTEM=1 GIT_OPTIONAL_LOCKS=0 GIT_NO_REPLACE_OBJECTS=1 GIT_TERMINAL_PROMPT=0 \
-        "$git_bin" -c core.hooksPath=/dev/null -c core.attributesFile=/dev/null \
-        -c core.excludesFile=/dev/null -c core.fsmonitor=false -c protocol.allow=never \
+        "$git_bin" -c core.filemode=true -c core.autocrlf=false -c core.eol=lf -c core.ignorecase=false \
+        -c core.symlinks=true -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+        -c core.attributesFile=/dev/null -c core.excludesFile=/dev/null -c protocol.allow=never \
         -C "$root" "$@"
 }
-# Only the settings of a normal clone (as in scripts/bootstrap.sh) may be in .git/config, and
+# Only the settings the menu update accepts (CONFIG_KEYS and BRANCH_KEY in
+# lib/swayshell/shell_update.py, same list as scripts/bootstrap.sh) may be in .git/config, and
 # neither commondir, info/grafts nor info/attributes (Git cannot be told to skip it) may exist.
 release_config_supported() {
     local config=$root/.git/config key keys
@@ -1303,18 +1306,31 @@ release_config_supported() {
     keys=$(release_git config --file "$config" --no-includes --name-only --list 2>/dev/null) || return 1
     while IFS= read -r key; do
         case $key in
-            ''|core.repositoryformatversion|core.filemode|core.bare|core.logallrefupdates|core.ignorecase|\
-            remote.origin.url|remote.origin.fetch|branch.main.remote|branch.main.merge) ;;
+            ''|core.repositoryformatversion|core.bare|core.logallrefupdates|core.precomposeunicode|\
+            core.filemode|core.autocrlf|core.eol|core.ignorecase|core.symlinks|core.safecrlf|\
+            core.hookspath|core.fsmonitor|extensions.objectformat|extensions.refstorage|\
+            remote.origin.url|remote.origin.fetch|user.name|user.email|pull.ff|pull.rebase|\
+            branch.?*.remote|branch.?*.merge|branch.?*.rebase) ;;
             *) return 1 ;;
         esac
     done <<< "$keys"
+}
+# True when nothing needs adopting: HEAD names a branch. Read raw, before any Git command or
+# the settings check. The reftable backend always writes a placeholder symbolic HEAD, so it
+# cannot tell and is left to Git.
+release_on_branch() {
+    local head=$root/.git/HEAD line=
+    [[ -f $head && ! -L $head ]] || return 0
+    IFS= read -r line < "$head" || [[ -n $line ]] || return 0
+    [[ $line == ref:* && $line != 'ref: refs/heads/.invalid' ]]
 }
 adopt_release_clone() {
     local git_bin home_real
     home_real=$(cd -- "$HOME" && pwd -P) || return 0
     [[ $root == "$home_real/.local/share/swayshell-src" && -d $root/.git && ! -L $root/.git ]] || return 0
     git_bin=$(type -P git) || return 0
-    # Before any Git command: the local settings are only read raw, never acted on.
+    release_on_branch && return 0
+    # Before any other Git command: the local settings are only read raw, never acted on.
     if ! release_config_supported; then
         message install.release_config_unsupported "path=$root" >&2
         return 0

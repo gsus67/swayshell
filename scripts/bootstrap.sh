@@ -25,8 +25,10 @@ fail() {
 isolated_git() {
     env -i PATH="$PATH" HOME="$HOME" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
         GIT_ATTR_NOSYSTEM=1 GIT_OPTIONAL_LOCKS=0 GIT_NO_REPLACE_OBJECTS=1 GIT_TERMINAL_PROMPT=0 \
-        "$git_bin" -c core.hooksPath=/dev/null -c core.attributesFile=/dev/null \
-        -c core.excludesFile=/dev/null -c protocol.allow=never -c protocol.https.allow=always \
+        "$git_bin" -c core.filemode=true -c core.autocrlf=false -c core.eol=lf -c core.ignorecase=false \
+        -c core.symlinks=true -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+        -c core.attributesFile=/dev/null -c core.excludesFile=/dev/null \
+        -c protocol.allow=never -c protocol.https.allow=always \
         -c http.sslVerify=true -c http.followRedirects=false "$@"
 }
 
@@ -145,8 +147,11 @@ check_source() {
         fail 'No se pudo leer la configuración local de Git.' 'Could not read the local Git configuration.'
     while IFS= read -r key; do
         case $key in
-            ''|core.repositoryformatversion|core.filemode|core.bare|core.logallrefupdates|core.ignorecase|\
-            remote.origin.url|remote.origin.fetch|branch.main.remote|branch.main.merge) ;;
+            ''|core.repositoryformatversion|core.bare|core.logallrefupdates|core.precomposeunicode|\
+            core.filemode|core.autocrlf|core.eol|core.ignorecase|core.symlinks|core.safecrlf|\
+            core.hookspath|core.fsmonitor|extensions.objectformat|extensions.refstorage|\
+            remote.origin.url|remote.origin.fetch|user.name|user.email|pull.ff|pull.rebase|\
+            branch.?*.remote|branch.?*.merge|branch.?*.rebase) ;;
             *) fail 'La copia tiene una configuración local de Git que el bootstrap no admite.' \
                 'The checkout has local Git settings that the bootstrap does not support.' ;;
         esac

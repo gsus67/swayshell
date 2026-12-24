@@ -128,7 +128,7 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertLess(self.calls.index(registration), self.calls.index([str(self.cli), "restart"]))
 
     def test_user_attributes_and_excludes_do_not_rewrite_the_updated_scripts(self):
-        # Profile isolated from the real one: XDG_CONFIG_HOME is the fixture's and HOME is empty.
+        # Profile isolated from the real one: XDG_CONFIG_HOME and HOME are directories of the test, not the real ones.
         home = self.root / "home"
         for base in (self.root / "config", home / ".config"):
             (base / "git").mkdir(parents=True)
@@ -849,7 +849,7 @@ class ShellUpdateTests(unittest.TestCase):
     def adopt_release(self, home, destination, *, path=None):
         """Runs install.sh's `adopt_release_clone`, extracted, with an isolated environment."""
         text = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
-        names = ("release_git", "release_config_supported", "adopt_release_clone")
+        names = ("release_git", "release_config_supported", "release_on_branch", "adopt_release_clone")
         functions = [re.search(rf"^{name}\(\) \{{.*?^\}}", text, re.MULTILINE | re.DOTALL) for name in names]
         self.assertTrue(all(functions), f"{', '.join(names)} not found in scripts/install.sh")
         harness = "\n".join(("set -euo pipefail", "message() { printf '%s\\n' \"$1\" >&2; }",
@@ -919,16 +919,73 @@ class ShellUpdateTests(unittest.TestCase):
             capture_output=True, check=False, timeout=60).returncode, 1)
 
     def test_installer_adoption_rejects_unsupported_local_git_settings(self):
-        for key, value in (("core.fsmonitor", None), ("core.attributesFile", "/nonexistent/attributes"), ("include.path", "extra")):
+        for key, value in (("core.sshCommand", None), ("core.attributesFile", "/nonexistent/attributes"),
+                           ("include.path", "extra"), ("alias.switch", "!true"), ("branch.main.description", "x")):
             with self.subTest(key=key):
                 home, destination = self.fresh_release_clone()
                 marker = home / "ran"
-                hook = home / "monitor"
+                hook = home / "ssh"
                 hook.write_text(f"#!/bin/sh\ntouch {shlex.quote(str(marker))}\n")
                 hook.chmod(0o700)
                 self.git(destination, "config", key, value or str(hook))
                 self.refused_adoption(home, destination)
                 self.assertFalse(marker.exists())
+
+    def test_installer_adoption_accepts_every_setting_the_menu_update_accepts(self):
+        # Same list as CONFIG_KEYS and BRANCH_KEY: none of these may stop the adoption or warn.
+        for key, value in (("user.email", "someone@example.invalid"), ("user.name", "Someone"), ("pull.rebase", "true"),
+                           ("branch.other.merge", "refs/heads/other"), ("branch.other.remote", "origin"),
+                           ("branch.main.rebase", "true"), ("core.autocrlf", "true"), ("core.safecrlf", "warn"),
+                           ("core.hooksPath", None), ("core.fsmonitor", None),
+                           ("extensions.objectformat", "sha1")):
+            with self.subTest(key=key):
+                home, destination = self.fresh_release_clone()
+                marker = home / "ran"
+                hook = home / "hook"
+                hook.write_text(f"#!/bin/sh\ntouch {shlex.quote(str(marker))}\n")
+                hook.chmod(0o700)
+                if key.startswith("extensions."):
+                    # Git only reads extensions from a repository of format version 1.
+                    self.git(destination, "config", "core.repositoryformatversion", "1")
+                self.git(destination, "config", key, value or str(hook))
+                result = self.adopt_release(home, destination)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(self.git(destination, "symbolic-ref", "-q", "HEAD"), "refs/heads/main")
+                self.assertFalse(marker.exists())
+
+    def test_installer_adoption_does_nothing_for_a_copy_already_on_a_branch(self):
+        # Nothing to adopt: no warning and not a single Git command, whatever .git/config holds.
+        for key, value in (("user.email", "someone@example.invalid"), ("branch.other.merge", "refs/heads/other"),
+                           ("core.sshCommand", "/nonexistent/ssh"), ("include.path", "extra")):
+            with self.subTest(key=key):
+                home, destination = self.fresh_release_clone()
+                self.git(destination, "switch", "-q", "-c", "main")
+                self.git(destination, "config", key, value)
+                recorder = self.root / "recorder"
+                recorder.mkdir(exist_ok=True)
+                log = self.root / "git-calls"
+                log.unlink(missing_ok=True)
+                fake = recorder / "git"
+                fake.write_text(f"#!/bin/bash\nprintf '%s\\n' \"$*\" >> {shlex.quote(str(log))}\nexec /usr/bin/git \"$@\"\n")
+                fake.chmod(0o700)
+                result = self.adopt_release(home, destination, path=f"{recorder}:{os.environ['PATH']}")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, "")
+                self.assertFalse(log.exists(), "no Git command may run for a copy that is already on a branch")
+
+    def test_installer_and_bootstrap_accept_the_same_settings_as_the_menu_update(self):
+        expected = set(shell_update.CONFIG_KEYS)
+        for script in ("install.sh", "bootstrap.sh"):
+            with self.subTest(script=script):
+                text = (ROOT / "scripts" / script).read_text(encoding="utf-8")
+                block = re.search(r"case \$key in\n\s*''\|(.*?)\) ;;\n", text, re.DOTALL)
+                self.assertTrue(block, f"key list not found in scripts/{script}")
+                patterns = set(block.group(1).replace("\\\n", "").replace(" ", "").split("|"))
+                self.assertEqual({pattern for pattern in patterns if not pattern.startswith("branch.")}, expected)
+                self.assertEqual({pattern for pattern in patterns if pattern.startswith("branch.")},
+                                 {"branch.?*.remote", "branch.?*.merge", "branch.?*.rebase"})
+                self.assertEqual(shell_update.BRANCH_KEY.pattern, r"branch\..+\.(remote|merge|rebase)")
 
     def test_installer_adoption_rejects_attributes_grafts_and_commondir(self):
         for name, content in (("info/attributes", "* text eol=crlf\n"), ("info/attributes", ""),
