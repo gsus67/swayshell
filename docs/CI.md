@@ -1,7 +1,9 @@
 # Integración continua
 
-Todos los PR ejecutan todas las verificaciones de `.github/workflows/`,
-independientemente de sus etiquetas:
+Todos los PR ejecutan todas las verificaciones de `.github/workflows/`
+(`codeql.yml`, `osv.yml`, `security.yml` y `unit.yml`), independientemente de
+sus etiquetas. `release.yml` no es una verificación: solo se dispara al subir
+un tag `v*` (véase más abajo) y no se ejecuta en los PR:
 
 - **Seguridad**: `forbidden-words`,
   `gitleaks`, `ruff-s` y `shellcheck`, todos en `security.yml`.
@@ -16,8 +18,8 @@ Los `push` a `main` también ejecutan todas las verificaciones. Las
 revisiones programadas semanales (`codeql.yml`, `osv.yml` y `security.yml`)
 también ejecutan todo; `unit.yml` no tiene ejecución programada.
 
-Los flujos de trabajo en `.github/workflows/` validan cada cambio y ejecutan
-revisiones semanales:
+Estos son los flujos de trabajo de `.github/workflows/`; los de verificación
+validan cada cambio y algunos ejecutan revisiones semanales:
 
 - `unit.yml`: pruebas unitarias de Python y validación de estado QML/JS. La
   suite (26-30 minutos en un solo job) se reparte en una matriz de 3 shards
@@ -37,6 +39,10 @@ revisiones semanales:
 - `osv.yml`: análisis de vulnerabilidades conocidas en dependencias mediante
   OSV-Scanner.
 - `codeql.yml`: análisis estático de seguridad sobre el código Python con CodeQL.
+- `release.yml`: publicación de la versión, solo con un `push` de un tag `v*`
+  (no en PR, en `push` a `main` ni programada). Comprueba que el tag coincide
+  con `VERSION` (`vX.Y.Z`) y publica el archivo `swayshell-<tag>.tar.gz` y
+  `SHA256SUMS` en la release de GitHub.
 - `.github/dependabot.yml`: mantiene actualizadas semanalmente las acciones de CI.
 
 La etiqueta `patch` no omite comprobaciones ni modifica esta política.

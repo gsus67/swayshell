@@ -59,6 +59,7 @@ ConfigurationService 1.0 ConfigurationService.qml
 ConfigurationWriterService 1.0 ConfigurationWriterService.qml
 MaintenanceService 1.0 MaintenanceService.qml
 WindowsVmState 1.0 WindowsVmState.qml
+LayoutCopy 1.0 LayoutCopy.qml
 PackageWindow 1.0 PackageWindow.qml
 ExeSavesWindow 1.0 ExeSavesWindow.qml
 KeybindingsService 1.0 KeybindingsService.qml

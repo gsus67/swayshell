@@ -91,6 +91,7 @@ jobs:
             './shell/modules/network/Panel.qml'
             './shell/modules/startmenu/cleanup.py'
             './shell/modules/startmenu/maintenance.py'
+            './tests/unit/test_docs_match_code.py'
             './tests/unit/test_install.py'
             './tests/unit/test_install_packages.py'
             './tests/unit/test_project_rules.py'

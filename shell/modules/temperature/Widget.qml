@@ -2,7 +2,7 @@ import QtQuick
 import qs.core
 
 BarModule {
-    readonly property var monitor: services.temperature
+    readonly property var monitor: services?.temperature
     available: monitor !== null && monitor !== undefined && monitor.available
     icon: Icons.glyph("temperature")
     tooltip: I18n.t("temperature.details")
