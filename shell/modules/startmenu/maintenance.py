@@ -328,6 +328,7 @@ ICON_GROUPS = {
 ALL_WEB_ICON_URLS = {entry_id: url for group in ICON_GROUPS.values() for entry_id, url in group.items()}
 CHATGPT_ARCHITECTURES = {"x86_64", "aarch64"}
 CHATGPT_RPM_MAX_BYTES = 512 * 1024 * 1024
+UMU_RPM_MAX_BYTES = 10 * 1024 * 1024
 AI_SCRIPT_MAX_BYTES = 1024 * 1024
 ACTIONS = {
     "install-component": "startmenu.install",
@@ -823,6 +824,69 @@ def verified_umu_asset(filename, digest):
             yield package, verified, 0
 
 
+# Runs as root (umu-launcher and ChatGPT): argv is the RPM path, the expected SHA-256, the size limit, the
+# message for a file that is not what was verified, the message for an I/O failure and the install command
+# (the verified private copy is appended to it). The path is in a directory the user controls, so nothing
+# from there is trusted: it is opened without following a link, must be a regular file within the limit (a
+# FIFO or a device would block it or fill the disk) and is streamed in chunks, never whole in memory, into a
+# directory that root creates in a fixed place (TMPDIR is ignored) while its SHA-256 is computed; dnf5 gets
+# a clean environment (fixed PATH, locale variables and TERM kept) and only that copy. A hangup, a
+# termination or Ctrl-C while copying removes the directory and leaves quietly; the first one to arrive
+# swallows all of them before it raises, and once the copy phase ends, however it ends (also with an exit
+# for a file that is not what was verified), they are swallowed too (a handler, not SIG_IGN, which dnf5
+# would inherit), so that none can interrupt the cleanup and leave the directory behind. They are blocked
+# while the directory is created, so that none lands between its creation and the cleanup being armed.
+# Once dnf5 runs, the script waits for it to end its transaction (neither the script nor the menu kills it;
+# Ctrl-C and a hangup also reach dnf5 directly, and what it does is up to dnf5 and rpm).
+# No backslash: the script is a normal string.
+RPM_INSTALL_SCRIPT = """import hashlib, os, signal, stat, subprocess, sys, tempfile
+source, digest, limit, changed, failed, *command = sys.argv[1:]
+limit = int(limit)
+signals = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
+def swallow():
+    for number in signals:
+        signal.signal(number, lambda number, frame: None)
+def leave(number, frame):
+    swallow()
+    sys.exit(128 + number)
+for number in signals:
+    signal.signal(number, leave)
+try:
+    descriptor = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+except OSError:
+    sys.exit(changed)
+environment = {"PATH": "/usr/bin:/usr/sbin",
+               **{key: value for key, value in os.environ.items()
+                  if key in ("LANG", "LANGUAGE", "TERM") or key.startswith("LC_")}}
+try:
+    with os.fdopen(descriptor, "rb") as original:
+        if not stat.S_ISREG(os.fstat(original.fileno()).st_mode):
+            sys.exit(changed)
+        before = signal.pthread_sigmask(signal.SIG_BLOCK, signals)
+        with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="swayshell-rpm-") as directory:
+            signal.pthread_sigmask(signal.SIG_SETMASK, before)
+            copy = os.path.join(directory, "package.rpm")
+            total = 0
+            hasher = hashlib.sha256()
+            try:
+                with open(os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400), "wb") as private:
+                    while chunk := original.read(min(1048576, limit + 1 - total)):
+                        total += len(chunk)
+                        if total > limit:
+                            sys.exit(changed)
+                        hasher.update(chunk)
+                        private.write(chunk)
+                if hasher.hexdigest() != digest:
+                    sys.exit(changed)
+            finally:
+                swallow()
+            status = subprocess.Popen([*command, copy], env=environment).wait()
+            sys.exit(128 - status if status < 0 else status)
+except OSError:
+    sys.exit(failed)
+"""
+
+
 def install_umu_rpm():
     fedora = os_release().get("VERSION_ID", "")
     arch = os.uname().machine
@@ -850,8 +914,12 @@ def install_umu_rpm():
             print(t("startmenu.umu_rpm_metadata_mismatch"))
             return 1
 
-        args = [SUDO, "--", DNF5, *DNF_OPTIONS, f"--repo={','.join(repos)}", "--exclude=kernel,kernel-*",
-                "--assumeyes", "install", "--", str(path)]
+        # dnf5 reopens the package by path after sudo: as root, copy it into a private directory and
+        # check the SHA-256 there, so that only the verified bytes are installed.
+        args = [SUDO, "--", "/usr/bin/python3", "-I", "-c", RPM_INSTALL_SCRIPT, str(path), digest,
+                str(UMU_RPM_MAX_BYTES), t("startmenu.umu_rpm_changed"), t("startmenu.rpm_copy_failed"), DNF5,
+                *DNF_OPTIONS, f"--repo={','.join(repos)}",
+                "--exclude=kernel,kernel-*", "--assumeyes", "install", "--"]
 
         def recheck():
             if component_available("umu") or dnf_install_context() != context:
@@ -2521,6 +2589,29 @@ def refresh_timezone(zone):
             print(t(error))
 
 
+@contextmanager
+def interrupt_held():
+    """Holds Ctrl-C while a command runs and raises KeyboardInterrupt once it has ended.
+
+    Ctrl-C reaches the whole foreground group, the command included, which ends or finishes as it sees fit.
+    subprocess.run, on an exception, kills its child with SIGKILL: with `sudo` that leaves the script that
+    root runs (and dnf5 under it) alone, orphaned, half way through a transaction. So the signal is only
+    noted here (a handler, not SIG_IGN, which the child would inherit) and the wait is not interrupted.
+    """
+    received = []
+    try:
+        previous = signal.signal(signal.SIGINT, lambda _number, _frame: received.append(True))
+    except ValueError:  # outside the main thread no handler can be set
+        yield
+        return
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, signal.SIG_DFL if previous is None else previous)
+    if received:
+        raise KeyboardInterrupt
+
+
 def confirm_command(args, label, source, recheck, *, warning="", warning_args=None, extra_confirm=False,
                     on_success=None, install=False, source_args=None):
     return confirm_commands([args] if args else [], label, source,
@@ -2556,7 +2647,8 @@ def confirm_commands(commands, label, source, recheck, *, warning="", warning_ar
             if can_execute is not None and not can_execute(args):
                 print(t("startmenu.maintenance_unavailable"))
                 return 1
-            result = subprocess.run(args, check=False)  # noqa: S603 - allowlisted commands and validated arguments
+            with interrupt_held():
+                result = subprocess.run(args, check=False)  # noqa: S603 - allowlisted commands and validated arguments
             if result.returncode:
                 return result.returncode
     except (EOFError, KeyboardInterrupt):
@@ -2621,7 +2713,8 @@ def install_chatgpt_rpm(args, target):
                 print(t("startmenu.maintenance_exec_failed"))
                 return 1
             package.seek(0)
-            print(f"SHA-256: {hashlib.file_digest(package, 'sha256').hexdigest()}")
+            digest = hashlib.file_digest(package, "sha256").hexdigest()
+            print(f"SHA-256: {digest}")
             if not available(RPM):
                 print(t("startmenu.ai_rpm_verifier_missing"))
                 return 1
@@ -2648,7 +2741,14 @@ def install_chatgpt_rpm(args, target):
                 print(t("startmenu.ai_rpm_unsigned"))
                 return 1
 
+            # dnf5 reopens the package by path after sudo: as root, copy it into a private directory and
+            # check the SHA-256 there, so that only the verified bytes are installed.
+            command = [SUDO, "--", "/usr/bin/python3", "-I", "-c", RPM_INSTALL_SCRIPT, str(path), digest,
+                       str(CHATGPT_RPM_MAX_BYTES), t("startmenu.ai_rpm_changed"), t("startmenu.rpm_copy_failed"),
+                       DNF5, *DNF_OPTIONS, f"--repo={','.join(context[1])}", "--exclude=kernel,kernel-*",
+                       "--setopt=localpkg_gpgcheck=True", "install", "--"]
             print(t("startmenu.ai_package_install"))
+            print(t("startmenu.terminal_command", command=shlex.join(command)))
             if not confirm_ai_install("chatgpt"):
                 return None
             current = path.lstat()
@@ -2659,10 +2759,8 @@ def install_chatgpt_rpm(args, target):
             if dnf_install_context() != context:
                 print(t("startmenu.ai_repos_changed"))
                 return 1
-            return subprocess.run(  # noqa: S603 - confirmed RPM in private directory
-                [SUDO, "--", DNF5, *DNF_OPTIONS, f"--repo={','.join(context[1])}", "--exclude=kernel,kernel-*",
-                 "install", "--", str(path)], check=False,
-            ).returncode
+            with interrupt_held():
+                return subprocess.run(command, check=False).returncode  # noqa: S603 - confirmed, checked by root
 
 
 def install_ai_script(name, args):
@@ -2736,7 +2834,12 @@ def execute_ai(name):
         print(t("startmenu.ai_script_source", url=target))
         if installer == "rpm":
             args[2:2] = ["--max-time", "300", "--max-filesize", str(CHATGPT_RPM_MAX_BYTES)]
-            return install_chatgpt_rpm(args, target)
+            # Ctrl-C at any step (download, queries, the confirmation, the install) ends quietly, not with a trace.
+            try:
+                return install_chatgpt_rpm(args, target)
+            except KeyboardInterrupt:
+                print(t("startmenu.maintenance_interrupted"))
+                return 1
         args[2:2] = ["--max-time", "60", "--max-filesize", str(AI_SCRIPT_MAX_BYTES)]
         return install_ai_script(name, args)
     if not confirm_ai_install(name):
