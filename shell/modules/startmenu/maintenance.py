@@ -835,8 +835,9 @@ def verified_umu_asset(filename, digest):
 # swallows all of them before it raises, and once the copy phase ends, however it ends (also with an exit
 # for a file that is not what was verified), they are swallowed too (a handler, not SIG_IGN, which dnf5
 # would inherit), so that none can interrupt the cleanup and leave the directory behind. They are blocked
-# while the directory is created, so that none lands between its creation and the cleanup being armed. Once dnf5 runs, the script waits for it to end its transaction (neither the script nor
-# the menu kills it; Ctrl-C and a hangup also reach dnf5 directly, and what it does is up to dnf5 and rpm).
+# while the directory is created, so that none lands between its creation and the cleanup being armed.
+# Once dnf5 runs, the script waits for it to end its transaction (neither the script nor the menu kills it;
+# Ctrl-C and a hangup also reach dnf5 directly, and what it does is up to dnf5 and rpm).
 # No backslash: the script is a normal string.
 RPM_INSTALL_SCRIPT = """import hashlib, os, signal, stat, subprocess, sys, tempfile
 source, digest, limit, changed, failed, *command = sys.argv[1:]

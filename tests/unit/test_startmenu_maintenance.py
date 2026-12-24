@@ -2076,6 +2076,35 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     self.assertFalse(record.exists(), "dnf5 ran after a signal")
                     self.assertEqual(list(base.iterdir()), [])
 
+    def test_root_rpm_script_removes_its_directory_when_a_signal_arrives_as_it_is_created(self):
+        script = self.helper["install_umu_rpm"].__globals__["RPM_INSTALL_SCRIPT"]
+        payload = b"umu rpm"
+        digest = hashlib.sha256(payload).hexdigest()
+        self.assertEqual(script.count("signal.pthread_sigmask(signal.SIG_BLOCK, signals)"), 1)
+        self.assertEqual(script.count("signal.pthread_sigmask(signal.SIG_SETMASK, before)"), 1)
+        for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=number.name), tempfile.TemporaryDirectory() as root, \
+                    tempfile.TemporaryDirectory() as user:
+                base, user = Path(root), Path(user)
+                source, record = user / "package.rpm", user / "record"
+                source.write_bytes(payload)
+                # The script signals itself right after the directory exists, before the cleanup is armed:
+                # only blocking the signals while it is created keeps it from being left behind.
+                patched = self.root_rpm_script(script, base).replace(
+                    "def swallow():",
+                    "original_mkdtemp = tempfile.mkdtemp\n"
+                    "tempfile.mkdtemp = lambda *a, **k: (lambda path: (os.kill(os.getpid(), "
+                    f"{int(number)}), path)[1])(original_mkdtemp(*a, **k))\n"
+                    "def swallow():")
+                result = REAL_RUN(  # noqa: S603 - this interpreter and the script under test
+                    [sys.executable, "-I", "-c", patched, str(source), digest, "1000", "changed", "failed",
+                     sys.executable, "-c", FAKE_DNF5_RECORD, str(record)],
+                    capture_output=True, text=True, check=False, timeout=15)
+                self.assertEqual(result.returncode, 128 + number)
+                self.assertEqual(result.stderr, "")
+                self.assertFalse(record.exists(), "dnf5 ran after a signal")
+                self.assertEqual(list(base.iterdir()), [])
+
     def test_root_rpm_script_reports_an_io_failure_without_a_traceback(self):
         script = self.helper["install_umu_rpm"].__globals__["RPM_INSTALL_SCRIPT"]
         payload = b"umu rpm"
