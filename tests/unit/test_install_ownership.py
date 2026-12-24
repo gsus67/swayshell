@@ -50,7 +50,7 @@ UMask=0077
 [Install]
 WantedBy=sway-session.target
 """
-LEGACY_FUNCTIONS = ("exists", "owns_unit", "matches_previous_unit", "known_unit", "edited_unit", "same_copy",
+LEGACY_FUNCTIONS = ("fail", "exists","owns_unit", "matches_previous_unit", "known_unit", "edited_unit", "same_copy",
                     "existing_copy", "backup_edited_unit")
 
 
@@ -98,10 +98,14 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
     def test_uninstall_preserves_customized_theme_even_with_generated_marker(self):
         palette = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))["sway_palette"](self.config)
         generated = theme_ini(palette).encode()
-        functions = "\n".join(self.function(name) for name in (
-            "exists", "owns_foot_theme", "owns_foot_stub", "foot_include_present", "drop_foot_include",
+        stub_literals = "\n".join(re.findall(r"^stub_(?:header|note)=.*$", self.source, re.MULTILINE))
+        self.assertEqual(stub_literals.count("\n"), 1)
+        functions = stub_literals + "\n" + "\n".join(self.function(name) for name in (
+            "fail", "exists", "stub_body", "owns_foot_theme", "owns_foot_stub", "foot_include_present",
+            "drop_foot_include",
         ))
-        branch = self.source[self.source.index("    foot_removed=false"):self.source.index("    message install.uninstalled")]
+        # The slice stops before the `fi` that closes the enclosing `if ! $blocks_kept` of install.sh.
+        branch = self.source[self.source.index("        foot_removed=false"):self.source.index("    fi\n    message install.uninstalled")]
         for content in (generated, b"[main]\nfont=Custom\n", generated + b"# custom\n",
                         generated.replace(b"alpha=1.0", b"alpha=0.7")):
             with self.subTest(content=content[-30:]):
