@@ -13,9 +13,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   decía que el RPM se instala «con `sudo dnf5`», pero el mantenimiento ejecuta
   `sudo -- python3 -I -c` con un programa fijo que, ya como root, comprueba el SHA-256 y es quien
   ejecuta `dnf5`. Un párrafo nuevo, fuera del texto aprobado de la regla 1 (que no cambia), lista
-  los comandos que se elevan con `sudo` y con `pkexec` y dónde, y aclara que el RPM no se instala
-  con `sudo dnf5` directamente. Solo describe lo que el código ya hacía: no añade ni permite
-  ninguna elevación.
+  las tres vías de elevación (`sudo`, `pkexec` y las llamadas D-Bus que Polkit autoriza), los
+  comandos principales de las dos primeras y los que solo existen en Arch (regla 8), y aclara que el
+  RPM no se instala con `sudo dnf5` directamente. Solo describe lo que el código ya hacía: no añade
+  ni permite ninguna elevación. **Pendiente de aprobación:** la frase de la regla 1(e) («con
+  `sudo dnf5`») sigue sin cambiar, así que `AGENTS.md` aún se contradice en ese punto hasta que se
+  apruebe reformularla (p. ej. «`dnf5` ejecutado como root por un programa fijo lanzado con
+  `sudo`»); la prueba `tests/unit/test_project_rules.py` fija el texto actual.
 
 - **El botón único de Eleven y CrystalShell ya no pierde el Bluetooth ni el volumen (#398).** Con
   esos temas la disposición apaga los módulos sueltos `bluetooth` y `audio`, pero el botón de
