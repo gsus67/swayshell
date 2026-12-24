@@ -459,6 +459,60 @@ ShellRoot {
         self.assertEqual(lines, ["STATE [false,false,true]"], output)
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_power_profiles_say_so_when_the_check_is_too_slow_and_ask_again_on_the_next_request(self):
+        # The first existence probe outlasts its deadline: the panel is told ("unavailable", not an
+        # unanswered reading with the buttons off), and the next request checks again and reads.
+        def prepare(root):
+            mock = root / "mock"
+            mock.mkdir()
+            (mock / "HardwareModel.js").symlink_to(ROOT / "shell/core/HardwareModel.js")
+            # The first probe sleeps (and is killed at the 100 ms deadline); later ones run `test`.
+            probe = root / "probe.sh"
+            probe.write_text('#!/bin/sh\n'
+                             'marker="$(dirname "$0")/probed"\n'
+                             'if [ -e "$marker" ]; then exec /usr/bin/test "$@"; fi\n'
+                             ': > "$marker"\nexec /usr/bin/sleep 3\n', encoding="utf-8")
+            probe.chmod(0o700)
+            runner = self.slow_probe_runner()
+            old = 'runner.slow ? ["/usr/bin/sleep", "3"] : ["/usr/bin/test", "-x", runner.executable]'
+            self.assertIn(old, runner)
+            (mock / "LocalRunner.qml").write_text(
+                runner.replace(old, f'["{probe}", "-x", runner.executable]', 1), encoding="utf-8")
+            script = root / "powerprofilesctl"
+            script.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$(dirname "$0")/calls.log"\n'
+                              'printf "* balanced:\\n    Driver: x\\n  power-saver:\\n    Driver: x\\n"\n',
+                              encoding="utf-8")
+            script.chmod(0o700)
+            service = (ROOT / "shell/core/PowerProfilesService.qml").read_text(encoding="utf-8")
+            (mock / "PowerProfilesService.qml").write_text(
+                service.replace("/usr/bin/powerprofilesctl", str(script)), encoding="utf-8")
+
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock"
+ShellRoot {
+    PowerProfilesService { id: ppd }
+    Timer {
+        id: report
+        property int phase: 0
+        interval: 600; running: true; repeat: true
+        onTriggered: {
+            console.log("STATE " + JSON.stringify([ppd.answered, ppd.unavailable, ppd.available,
+                ppd.activeProfile, ppd.busy]));
+            if (phase++ === 0) ppd.refresh(true);
+            else Qt.quit();
+        }
+    }
+    Component.onCompleted: ppd.refresh(true)
+}
+''', prepare)
+        lines = [line.split("qml: ", 1)[1] for line in output.splitlines()
+                 if line.split("qml: ", 1)[-1].startswith("STATE ")]
+        self.assertEqual(lines, ['STATE [true,true,false,"",false]',
+                                 'STATE [true,false,true,"balanced",false]'], output)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_the_sway_reload_outlives_the_page_that_asked_for_it(self):
         def prepare(root):
             mock = root / "mock"

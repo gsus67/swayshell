@@ -202,6 +202,8 @@ Item {
             executable: "/usr/bin/powerprofilesctl"
             Component.onCompleted: check()
             onCheckedChanged: if (checked && exists) service.refresh(true)
+            // A check that decided nothing (too slow) is an ended reading: the panel says so.
+            onProbeEnded: service.failPoll()
             onFinished: (code, data) => service.finished(code, data)
         }
     }
@@ -214,6 +216,7 @@ Item {
             executable: "/usr/bin/busctl"
             Component.onCompleted: check()
             onCheckedChanged: if (checked && exists) service.refresh(true)
+            onProbeEnded: service.failPoll()
             onFinished: (code, data) => service.finished(code, data)
         }
     }

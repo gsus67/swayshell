@@ -81,7 +81,8 @@ class ShellSourceTests(unittest.TestCase):
         self.assertEqual(len(re.findall(r"\bprobeEnded\(\)", runner)), 2)  # the signal and its one emission
         for path, flag in (("shell/modules/quicksettings/GammaProbe.qml", r"probe\.waiting\s*=\s*false"),
                            ("shell/core/KeybindingsService.qml", r"service\.waitingForReader\s*=\s*false"),
-                           ("shell/core/NightlightService.qml", r"startPending\s*=\s*false")):
+                           ("shell/core/NightlightService.qml", r"startPending\s*=\s*false"),
+                           ("shell/core/PowerProfilesService.qml", r"onProbeEnded\s*:\s*service\.failPoll\(\)")):
             source = strip_qml_comments((ROOT / path).read_text(encoding="utf-8"))
             self.assertRegex(source, r"onProbeEnded\s*:", path)
             self.assertRegex(source, flag, path)

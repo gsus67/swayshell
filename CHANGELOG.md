@@ -26,8 +26,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   atajos avisan y el interruptor vuelve a preguntar al pulsarlo), una orden pedida mientras la
   comprobación vencida aún se cierra espera una comprobación nueva en vez de terminar sin haber
   comprobado nada (igual que un `check()` suelto en ese hueco, que antes no hacía nada y dejaba
-  colgado a quien solo esperaba `checked`), y el servicio de perfiles de energía vuelve a comprobar su herramienta al abrir
-  el panel.
+  colgado a quien solo esperaba `checked`), y el servicio de perfiles de energía vuelve a
+  comprobar su herramienta al abrir el panel y, si esa comprobación vence con el panel abierto,
+  lo dice («no disponible») en vez de dejar los botones desactivados sin mensaje.
 - **Las pruebas ya no dependen del idioma heredado del entorno (#402).** Con la regla de idioma
   del sistema (#397), `test_swayshellctl_lock_invokes_ipc_and_reports_error_when_unavailable`
   fallaba si quien las lanzaba tenía `LANG=en_US.UTF-8` (esperaba «No se pudo bloquear» y salía
