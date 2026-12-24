@@ -7890,7 +7890,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
                 self.assertIsNone(banned.search(table[key]), (lang, key))
             self.assertEqual(set(re.findall(r"\{(\w+)\}", tables["es"][key])),
                              set(re.findall(r"\{(\w+)\}", tables["en"][key])), key)
-        for name in ("SelinuxSummaryView.qml", "SecurityWindow.qml","SecurityWindowBody.qml", "SelinuxService.qml",
+        for name in ("SelinuxSummaryView.qml", "SecurityWindow.qml", "SecurityWindowBody.qml", "SelinuxService.qml",
                      "SelinuxBooleansView.qml", "SelinuxContextsView.qml", "SelinuxContextsService.qml",
                      "SelinuxAlertsView.qml", "SelinuxPackageTerminal.qml"):
             source = self.read("shell/core/" + name)
