@@ -1472,6 +1472,30 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
                         self.assertGreaterEqual(self.channels_contrast(self.ink_on(fill), fill),
                                                 self.TEXT_CONTRAST)
 
+    def test_bar_layout_chips_keep_4_5_to_1_idle_under_the_pointer_and_focused(self):
+        # BarLayoutEditor chips: idle they write text (active module) or muted (not active) over the panel,
+        # inside a card; under the pointer or the focus they take the solid accent and accentText. Neither
+        # text nor muted keeps 4.5:1 over an accent fill, so the ink must be the one the accent brings.
+        editor = (ROOT / "shell/modules/startmenu/BarLayoutEditor.qml").read_text(encoding="utf-8")
+        self.assertIn("color: hovered || activeFocus ? Theme.accent : Theme.panelBackground", editor)
+        self.assertIn("contentColor: hovered || activeFocus ? Theme.accentText", editor)
+        self.assertIn("readonly property color accentText: contrastingInk(accent)",
+                      (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8"))
+        for name in self.bundled_theme_names():
+            for mode, palette, accents in self.theme_palettes(name):
+                label = f"{name} {mode}"
+                for background in ("base", "surface"):
+                    for key in ("text", "muted"):
+                        with self.subTest(case=label, state="idle", ink=key, background=background):
+                            self.assertGreaterEqual(self.channels_contrast(
+                                self.channels(palette[key]), self.channels(palette[background])),
+                                self.TEXT_CONTRAST)
+                for accent, value in accents.items():
+                    fill = self.channels(value)
+                    with self.subTest(case=label, state="hover and focus", accent=accent):
+                        self.assertGreaterEqual(self.channels_contrast(self.ink_on(fill), fill),
+                                                self.TEXT_CONTRAST)
+
     def test_security_card_border_is_visible_on_every_theme(self):
         # SecurityCard paints a solid `Theme.muted` border: it must stand out (3:1) from the card and the window.
         card = (ROOT / "shell/core/SecurityCard.qml").read_text(encoding="utf-8")
@@ -1712,8 +1736,9 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
         for limit, (label, palette, accents) in zip(limits, cases):
             with self.subTest(case=label, limit=limit):
                 self.assertTrue(0 <= limit <= 100)
-                # 0 % is the opaque bar, which test_every_theme_text_contrast_is_readable already covers.
-                for percent in range(1, limit + 1):
+                # 0 % is the opaque bar; it also keeps the foreground over its own hover fill (the only ink
+                # IconButton paints there), which test_every_theme_text_contrast_is_readable does not measure.
+                for percent in range(limit + 1):
                     self.assertEqual(self.bar_failures(palette, accents, percent), [],
                                      f"{percent} % is under the limit")
                 # The limit is not needlessly low: one more percent breaks a contrast (100 is the widest level).

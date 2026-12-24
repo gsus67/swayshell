@@ -309,8 +309,16 @@ class ShellSourceTests(unittest.TestCase):
         self.assertEqual(seen, allowed)
         editor = strip_qml_comments((ROOT / "shell/modules/startmenu/BarLayoutEditor.qml").read_text(encoding="utf-8"))
         self.assertRegex(editor, r'interactive:\s*editor\.ready\b')
-        self.assertRegex(editor, r'contentColor:\s*editor\.modules\?\.\[modelData\]\?\.status === "active"'
+        self.assertRegex(editor, r'color:\s*hovered \|\| activeFocus \? Theme\.accent : Theme\.panelBackground')
+        self.assertRegex(editor, r'contentColor:\s*hovered \|\| activeFocus \? Theme\.accentText\s*'
+                                 r':\s*editor\.modules\?\.\[modelData\]\?\.status === "active"'
                                  r'\s*\?\s*Theme\.text\s*:\s*Theme\.muted')
+        # A bar control under the pointer or the focus sits on barHover, where only the foreground keeps 4.5:1.
+        button = strip_qml_comments((ROOT / "shell/ui/IconButton.qml").read_text(encoding="utf-8"))
+        self.assertRegex(button, r'onBarHover:\s*compact && !accentFilled && !externalSurface'
+                                 r' && \(hovered \|\| activeFocus\)')
+        self.assertRegex(button, r':\s*button\.onBarHover \? Theme\.barForeground\s*'
+                                 r':\s*button\.urgent \? Theme\.warning : button\.contentColor')
         workspaces = strip_qml_comments((ROOT / "shell/modules/workspaces/Widget.qml").read_text(encoding="utf-8"))
         self.assertRegex(workspaces, r'contentColor:\s*inUse\s*\?\s*Theme\.barForeground\s*:\s*Theme\.muted')
 

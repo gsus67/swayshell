@@ -303,8 +303,9 @@ barra. Los máximos fijos del código (80 % y 25 % en cristal, 100 % y 32 % en
 transparente) quedan por encima de todos esos topes, así que cristal y
 transparente tienen el mismo tope. Si el tema no admite ninguna transparencia, el
 deslizador queda desactivado y una nota lo explica.
-El botón **Auto** restaura el nivel del modo activo, 40 % para cristal (16 % con
-el tema `crystalshell`) y 70 % para transparente, con el mismo recorte. En modo
+El botón **Auto** restaura el nivel del modo activo. En **Barra** es el 40 % para
+cristal y el 70 % para transparente; en **Paneles**, el 20 % y el 28 %. Con el
+tema `crystalshell`, el 16 % para cristal en ambos. El recorte es el mismo. En modo
 sólido, el deslizador queda oculto. Las letras, los iconos y los bordes
 conservan su opacidad.
 

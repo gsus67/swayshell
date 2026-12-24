@@ -46,6 +46,9 @@ Rectangle {
     readonly property int textSize: detail === "" ? labelFontSize
         : Math.min(labelFontSize, Math.floor(Theme.controlHeight * 0.4))
     readonly property bool hovered: hover.hovered
+    // A bar control under the pointer or the focus sits on barHover. Only the bar foreground keeps 4.5:1
+    // there (Theme.barFits); the muted, accent and warning inks do not, so they give way while it shows.
+    readonly property bool onBarHover: compact && !accentFilled && !externalSurface && (hovered || activeFocus)
     readonly property bool flatControl: compact && Theme.swayLook
     readonly property bool showWorkspaceMarker: workspaceIndicator && highlighted && flatControl && !urgent
     readonly property bool hasImage: leadingImage.status === Image.Ready
@@ -143,6 +146,7 @@ Rectangle {
                 elide: button.elideLabel ? Text.ElideRight : Text.ElideNone
                 color: button.accentFilled
                     ? (button.compact ? Theme.accentText : Theme.controlAccentText(button))
+                    : button.onBarHover ? Theme.barForeground
                     : button.urgent ? Theme.warning : button.contentColor
                 opacity: button.showWorkspaceMarker ? 0 : 1
                 font.family: button.compact ? Theme.barFontFamily : Theme.fontFamily

@@ -211,7 +211,9 @@ Singleton {
                 if (contrast(ink, bar) < 4.5)
                     return false;
             }
-            // barHover is the foreground at 15% of the bar alpha.
+            // barHover is the foreground at 15% of the bar alpha. The foreground is the only ink a bar control
+            // paints over it (IconButton.onBarHover): muted, the accents, warning and critical lose 4.5:1 there
+            // (Eleven's muted gives 3.55:1 on it even on an opaque bar), so none of them is ever drawn on it.
             if (contrast(barForeground, mixOver(barForeground, 0.15 * alpha, bar)) < 4.5)
                 return false;
             // barAccentFill carries accentText (the ink the fill gets from contrastingInk).

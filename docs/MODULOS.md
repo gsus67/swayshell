@@ -472,8 +472,10 @@ el modo efectivo de la barra.
 
 `bar.background.transparency` y `panels.background.transparency` guardan
 porcentajes independientes en `config.json`. Admiten un entero de 0 a 100
-o `"auto"`. En modo cristal, Auto pide el 40 % (16 % con el tema
-`crystalshell`) y en modo transparente el 70 %. El nivel pedido se recorta,
+o `"auto"`. En la barra, Auto pide el 40 % en modo cristal y el 70 % en modo
+transparente; en los paneles, el 20 % y el 28 %. Con el tema `crystalshell`,
+Auto pide el 16 % en cristal, tanto en la barra como en los paneles. El nivel
+pedido se recorta,
 tanto en la barra como en los paneles, según el tema y su modo claro u oscuro,
 hasta donde el texto y los acentos conservan un contraste de 4,5:1 sobre un
 fondo blanco o negro, sin contar con ningún desenfoque. En los temas incluidos
