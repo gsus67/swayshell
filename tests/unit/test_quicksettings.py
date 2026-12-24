@@ -329,6 +329,9 @@ ShellRoot {
         id: bluetooth
         property bool available: root.hardware
         property bool powered: false
+        // As the real service: `known` once the adapter has been read, `stale` while a change is unread.
+        property bool known: false
+        property bool stale: false
         property bool busy: false
         property string message: ""
         property var devices: []
@@ -376,15 +379,17 @@ ShellRoot {
             property var properties: ({"application.name": "Firefox"})
             property var audio: ({volume: 0.8, muted: false})
         }
-        readonly property var outputs: root.hardware ? [device, dummy] : [dummy]
-        readonly property var inputs: root.hardware ? [mic, dummyInput] : [dummyInput]
+        // As the real service: the dummy device is among the nodes, but never in the lists it offers.
+        function isDummy(node) { return !!node && node.name === "auto_null"; }
+        readonly property var outputs: (root.hardware ? [device, dummy] : [dummy]).filter(node => !isDummy(node))
+        readonly property var inputs: (root.hardware ? [mic, dummyInput] : [dummyInput]).filter(node => !isDummy(node))
         readonly property var streams: root.hardware ? [appStream] : []
         readonly property var sink: root.hardware ? device : dummy
         readonly property var source: root.hardware ? mic : dummyInput
         property real streamMaxVolume: 1.5
         // As the real service: the dummy device PipeWire puts in when there is none is no audio.
-        readonly property bool sinkReady: sink.name !== "auto_null"
-        readonly property bool sourceReady: source.name !== "auto_null"
+        readonly property bool sinkReady: !isDummy(sink)
+        readonly property bool sourceReady: !isDummy(source)
         property int percentage: 42
         property int inputPercentage: 55
         property string icon: ""
@@ -1013,6 +1018,10 @@ ShellRoot {
         id: bluetooth
         property bool available: root.hasBluetooth
         property bool powered: false
+        // As the real service: `known` once the adapter has been read, `stale` while a change is unread.
+        // Neither is claimed here unless a step sets it, so the state of the tooltip is only asked for there.
+        property bool known: false
+        property bool stale: false
         property bool busy: false
         property string message: ""
         property var devices: []
@@ -1149,6 +1158,31 @@ ShellRoot {
     }
 
     // The percentage of the hidden battery button is written on this one, when its setting asks for it.
+    // The description names Bluetooth as on or off only when the service has really read it.
+    function checkBluetoothState() {
+        const on = I18n.t("module.bluetooth.name") + ": " + I18n.t("common.on");
+        const off = I18n.t("module.bluetooth.name") + ": " + I18n.t("common.off");
+        const was = {known: bluetooth.known, stale: bluetooth.stale, powered: bluetooth.powered};
+        bluetooth.stale = false;
+        bluetooth.known = false;
+        bluetooth.powered = false;
+        require(bar.item.tooltip.includes(I18n.t("module.bluetooth.name"))
+            && !bar.item.tooltip.includes(on) && !bar.item.tooltip.includes(off),
+            "estado de Bluetooth sin leer: " + bar.item.tooltip);
+        bluetooth.known = true;
+        require(bar.item.tooltip.includes(off) && !bar.item.tooltip.includes(on),
+            "Bluetooth apagado: " + bar.item.tooltip);
+        bluetooth.powered = true;
+        require(bar.item.tooltip.includes(on) && !bar.item.tooltip.includes(off),
+            "Bluetooth encendido: " + bar.item.tooltip);
+        // A reading out of date is no state: neither on nor off is claimed.
+        bluetooth.stale = true;
+        require(!bar.item.tooltip.includes(on) && !bar.item.tooltip.includes(off),
+            "estado de Bluetooth desactualizado: " + bar.item.tooltip);
+        bluetooth.stale = was.stale;
+        bluetooth.known = was.known;
+        bluetooth.powered = was.powered;
+    }
     function checkBatteryPercent() {
         const percent = find(bar.item, "statusPercent");
         const strip = percent.parent;
@@ -2039,6 +2073,7 @@ ShellRoot {
                                 I18n.t("quicksettings.battery", {value: "72%"})])
                 require(bar.item.tooltip.includes(part), "descripción: " + bar.item.tooltip);
             require(Qt.colorEqual(statusIcons()[3].color, Theme.barForeground), "batería normal");
+            checkBluetoothState();
             checkBatteryPercent();
             checkKeyboard();
             checkScroll();

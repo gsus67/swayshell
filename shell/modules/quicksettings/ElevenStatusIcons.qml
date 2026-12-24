@@ -19,6 +19,8 @@ Grid {
     readonly property var entries: battery?.available ? battery.entries ?? [] : []
     readonly property bool plugged: entries.some(entry => Hardware.batteryPlugged(entry))
     readonly property string batteryStatus: entries[0]?.status ?? ""
+    // The service exposes `known` once it has read the adapter and `stale` while a controller change is unread.
+    readonly property bool bluetoothStateKnown: controls.bluetooth?.known === true && controls.bluetooth?.stale !== true
     readonly property bool muted: !!controls.audio?.sink?.audio?.muted
     // Counted from the glyphs: visibility is effective and would depend on this count.
     readonly property int count: [statusNetwork.text, statusBluetooth.text, statusVolume.text, statusBattery.text]
@@ -35,8 +37,10 @@ Grid {
         const parts = [];
         if (statusNetwork.text !== "")
             parts.push(I18n.t("network.tooltip", {status: Theme.plainText(controls.network.status, 64)}));
+        // On or off only once the service has read it (and not while the reading is out of date): never a guess.
         if (statusBluetooth.text !== "")
-            parts.push(I18n.t("module.bluetooth.name"));
+            parts.push(I18n.t("module.bluetooth.name") + (bluetoothStateKnown
+                ? ": " + I18n.t(controls.bluetooth.powered === true ? "common.on" : "common.off") : ""));
         // Without an output the loose button shows the glyph of a missing one, and so does this.
         if (statusVolume.text !== "")
             parts.push(I18n.t("quicksettings.volume") + " " + (!controls.volumeReady ? I18n.t("audio.no_device")

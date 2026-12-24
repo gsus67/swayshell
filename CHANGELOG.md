@@ -17,7 +17,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Bluetooth con el servicio disponible, y volumen con el servicio de audio disponible y su icono
   (el de salida ausente si no hay salida). El Bluetooth entra en el recuento de iconos, en los
   módulos que el botón sustituye (`replaces`, que fija el ancho y el desbordamiento de la barra) y
-  en la descripción. El volumen sin salida lo dice («Sin dispositivo») en vez de un 0 %. No añade
+  en la descripción, donde el Bluetooth dice si está activo o inactivo solo cuando el servicio ya
+  lo ha leído (nunca lo supone). El volumen sin salida lo dice («Sin dispositivo») en vez de un 0 %. No añade
   sondeos: usa los servicios que los controles ya cargaban. El servicio de audio trata como sin
   salida (y sin micrófono) el dispositivo ficticio `auto_null` que PipeWire pone cuando no hay
   otro, en el origen: el icono, la descripción y el porcentaje del módulo suelto, del botón único

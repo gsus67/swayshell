@@ -1534,7 +1534,7 @@ En la barra el widget muestra solo el icono, sin texto; la rueda cambia la
 salida en pasos de 5 puntos, con máximo 100 %, y el clic central alterna el
 silencio. El icono se ve siempre, con cualquier tema: sin salida de audio
 (ninguna, o solo el dispositivo ficticio `auto_null` que PipeWire pone cuando no
-hay otro) muestra el de salida ausente (la X), «Sin dispositivo» y un 0 %; el
+hay otro) muestra el de salida ausente (la X) y «Sin dispositivo»; el
 micrófono ficticio se trata igual. Ese dispositivo no aparece en las listas de
 salidas y entradas de ningún panel, y el clic central y la rueda no actúan sobre él.
 

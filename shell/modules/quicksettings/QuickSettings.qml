@@ -26,8 +26,9 @@ Item {
     readonly property bool nightlightReady: nightlight?.available === true
         && (nightlight?.active === true || gammaLoader.item?.supported !== false)
     readonly property bool probingGamma: gammaLoader.item?.busy === true
-    readonly property var outputs: audio?.outputs ? audio.outputs.filter(node => node?.ready && node.name !== "auto_null") : []
-    readonly property var inputs: audio?.inputs ? audio.inputs.filter(node => node?.ready && node.name !== "auto_null") : []
+    // The dummy device "auto_null" is left out by the audio service itself: its rule lives only there.
+    readonly property var outputs: audio?.outputs ? audio.outputs.filter(node => node?.ready) : []
+    readonly property var inputs: audio?.inputs ? audio.inputs.filter(node => node?.ready) : []
     readonly property var streams: audio?.streams ? audio.streams.filter(node => node?.ready && node.audio) : []
     readonly property bool volumeReady: audio?.sinkReady === true
     readonly property bool inputReady: audio?.sourceReady === true
