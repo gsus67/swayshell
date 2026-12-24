@@ -24,6 +24,7 @@ from tests.unit.ufw_guard import forbid_host_ufw_reads
 PKEXEC = "/usr/bin/pkexec"
 CMD = "/usr/bin/firewall-cmd"
 GDBUS = dbus.GDBUS_PATHS[0]
+ENV_PREFIX = ["/usr/bin/env", "LC_ALL=C", "LANG=C", "LANGUAGE="]
 BINS = {"pkexec": PKEXEC, "ufw": "", "firewall_cmd": CMD, "systemctl": "", "systemd_run": "", "foot": ""}
 BAD_NAMES = ("", "lo", "-eth0", "..", "a..b", "eth0;id", "eth 0", "eth0/1", "eth+", "eth0:1",
              "a" * 16, "eth0\n", "é0", None, 3)
@@ -43,6 +44,8 @@ class FakeFirewalld:
         self.permanent_code = permanent_code
         self.apply = apply
         self.calls = []
+        # The privileged commands that came with the C language set by the wrapper (there is no systemd-run).
+        self.language_fixed = []
 
     def active(self):
         zones = {}
@@ -51,7 +54,11 @@ class FakeFirewalld:
         return zones
 
     def __call__(self, argv, timeout=15):
-        self.calls.append(list(argv))
+        argv = list(argv)
+        if argv[:len(ENV_PREFIX)] == ENV_PREFIX:
+            argv = argv[len(ENV_PREFIX):]
+            self.language_fixed.append(argv)
+        self.calls.append(argv)
         if argv[0] == PKEXEC:
             return fw.CommandResult(self.permanent_code, "", "Error: simulated" if self.permanent_code else "")
         method = argv[argv.index("--method") + 1].rsplit(".", 1)[1]
@@ -263,6 +270,8 @@ class ApplyTests(InterfaceCase):
         self.assertTrue(state["ok"])
         self.assertEqual(fake.privileged,
                          [[PKEXEC, CMD, "--permanent", "--zone=work", "--change-interface=wlp2s0"]])
+        # Without systemd-run the command still runs in the C language: the answer is read in it.
+        self.assertEqual(fake.language_fixed, fake.privileged)
 
     def test_already_in_that_zone_still_saves_it_permanently(self):
         fake = FakeFirewalld({"enp1s0": "home"},

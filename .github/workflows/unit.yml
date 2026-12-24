@@ -38,9 +38,10 @@ jobs:
           dnf install -y --setopt=install_weak_deps=False \
             git python3 python3-gobject-base nodejs quickshell qt6-qtdeclarative-devel \
             bash coreutils diffutils findutils tar gzip procps-ng util-linux shadow-utils which \
-            xdg-utils desktop-file-utils
+            xdg-utils desktop-file-utils firewalld
           command -v quickshell
           command -v node
+          test -f /usr/lib/firewalld/services/ssh.xml
           command -v xdg-mime
           command -v update-desktop-database
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

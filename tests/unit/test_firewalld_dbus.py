@@ -351,6 +351,8 @@ class ClientTests(unittest.TestCase):
 
 
 PERMANENT_READ = ["/usr/bin/firewall-cmd", "--permanent", "--list-all-zones"]
+# Without systemd-run the privileged command still runs in the C language.
+ENV_PREFIX = ["/usr/bin/env", "LC_ALL=C", "LANG=C", "LANGUAGE="]
 
 
 def permanent_read_unavailable(argv, **unused):
@@ -572,12 +574,133 @@ class StatusTests(unittest.TestCase):
                               runner=self.runner, dbus_client=self.client,
                               firewalld_vendor_dir=self.directory.name, **kwargs)
 
+    def test_the_target_of_a_zone_is_the_one_firewalld_sends_not_the_one_of_a_file(self):
+        # An administrator who changed a zone to ACCEPT is warned even where /etc/firewalld cannot be read.
+        self.settings["target"] = "ACCEPT"
+        with tempfile.TemporaryDirectory() as config:
+            (Path(config) / "public.xml").write_text('<zone target="DROP"/>')
+            result = self.status(privileged=True, firewalld_config_dir=config)
+        self.assertEqual(result["zoneTargets"], {"public": "ACCEPT", "home": "ACCEPT", "unused": "ACCEPT"})
+        self.assertEqual({rule["zone"] for rule in result["rules"] if rule["kind"] == "target"}, {"public", "home"})
+
+    def test_an_authorized_read_states_the_target_of_a_zone_that_is_not_active(self):
+        # The warning "the target could not be checked" tells the user to authorize the read: once it is
+        # authorized, a zone that accepts everything is not left as unknown, and it carries no rule.
+        by_zone = {"public": self.settings, "home": self.settings,
+                   "unused": {**self.settings, "target": "ACCEPT"}}
+        self.client.get_zone_settings.side_effect = lambda zone: by_zone[zone]
+        result = self.status(privileged=True)
+        self.assertEqual(result["zoneTargets"], {"public": "default", "home": "default", "unused": "ACCEPT"})
+        self.assertEqual(result["ruleZones"], ["public", "home"])
+        self.assertEqual({rule["zone"] for rule in result["rules"]}, {"public", "home"})
+
+    def test_a_zone_that_is_not_active_is_not_read_without_the_authorization(self):
+        self.status()
+        self.client.get_zone_settings.assert_not_called()
+
+    def read_with_error_on_the_first_zone_that_is_not_active(self, kind):
+        # Three zones that are not active ("a", "b", "c"), the first one cannot be read: what happens to the
+        # other two shows whether the read goes on, stops or fails.
+        self.client.get_zones.return_value = ["home", "public", "a", "b", "c"]
+
+        def settings(zone):
+            if zone == "a":
+                raise dbus.FirewalldDBusError(kind)
+            return self.settings
+        self.client.get_zone_settings.side_effect = settings
+        self.client.get_zone_settings.reset_mock()
+        self.runner.reset_mock()
+        return self.status(privileged=True)
+
+    def read_zones(self):
+        return [call.args[0] for call in self.client.get_zone_settings.call_args_list]
+
+    def test_a_zone_that_is_not_active_and_cannot_be_read_stays_unknown_without_a_second_dialog(self):
+        # A read classifies this error as failed (never invalid_zone). Only the read of the saved
+        # configuration may run: any other command would be a second dialog.
+        result = self.read_with_error_on_the_first_zone_that_is_not_active("failed")
+        self.assertEqual(self.read_zones(), ["public", "home", "a", "b", "c"])
+        self.assertTrue(result["rulesLoaded"])
+        self.assertEqual({rule["zone"] for rule in result["rules"]}, {"public", "home"})
+        self.assertNotIn("a", result["zoneTargets"])
+        self.assertEqual(result["zoneTargets"], {"public": "default", "home": "default",
+                                                 "b": "default", "c": "default"})
+        self.runner.assert_called_once_with(PERMANENT_READ, timeout=fw.READ_PRIVILEGED_TIMEOUT_SECONDS)
+
+    def test_a_denied_authorization_while_the_targets_are_read_keeps_the_rules_read(self):
+        # The authorization of the read of the rules was granted: asking the next zone would open another
+        # dialog, and the user already refused one (a closed dialog arrives as denied in a read). The zones
+        # left stay unknown, with no firewall-cmd, not even the read of the saved configuration.
+        self.runner.side_effect = AssertionError("No second dialog through firewall-cmd")
+        result = self.read_with_error_on_the_first_zone_that_is_not_active("denied")
+        self.assertEqual(self.read_zones(), ["public", "home", "a"])
+        self.assertTrue(result["active"])
+        self.assertTrue(result["rulesLoaded"])
+        self.assertFalse(result.get("needsAuth"))
+        self.assertEqual({rule["zone"] for rule in result["rules"]}, {"public", "home"})
+        self.assertEqual(result["zoneTargets"], {"public": "default", "home": "default"})
+        self.runner.assert_not_called()
+
+    def test_a_pending_authorization_while_the_targets_are_read_keeps_the_rules_read(self):
+        # #294: the timeout of a zone that carries no rule does not throw away the rules already read, and
+        # it neither asks for the other zones nor opens a second dialog through firewall-cmd.
+        self.runner.side_effect = AssertionError("No second dialog through firewall-cmd")
+        result = self.read_with_error_on_the_first_zone_that_is_not_active("timeout")
+        self.assertEqual(self.read_zones(), ["public", "home", "a"])
+        self.assertTrue(result["rulesLoaded"])
+        self.assertFalse(result.get("needsAuth"))
+        self.assertEqual({rule["zone"] for rule in result["rules"]}, {"public", "home"})
+        self.assertEqual(result["zoneTargets"], {"public": "default", "home": "default"})
+        self.runner.assert_not_called()
+
+    def test_a_firewalld_that_stops_while_the_targets_are_read_is_not_shown_as_active(self):
+        result = self.read_with_error_on_the_first_zone_that_is_not_active("inactive")
+        self.assertEqual(self.read_zones(), ["public", "home", "a"])
+        self.assertFalse(result["active"])
+        self.assertTrue(result["rulesLoaded"])
+        self.assertEqual(result["rules"], [])
+
+    def test_a_firewalld_that_stops_answering_while_the_targets_are_read_falls_back(self):
+        self.runner.side_effect = lambda argv, **_: fw.CommandResult(252, "not running")
+        result = self.read_with_error_on_the_first_zone_that_is_not_active("unavailable")
+        self.assertEqual(self.read_zones(), ["public", "home", "a"])
+        self.assertFalse(result["active"])
+        self.assertEqual(result["rules"], [])
+
+    def test_only_the_target_of_a_zone_that_is_not_active_is_checked(self):
+        # The rest of its settings carries no rule here, so its shape does not matter.
+        by_zone = {"public": self.settings, "home": self.settings, "unused": {"target": "DROP", "services": "ssh"}}
+        self.client.get_zone_settings.side_effect = lambda zone: by_zone[zone]
+        result = self.status(privileged=True)
+        self.assertEqual(result["zoneTargets"], {"public": "default", "home": "default", "unused": "DROP"})
+        for bad in ({"services": []}, {"target": 3}, {"target": "AC\x1bCEPT"}, None):
+            with self.subTest(settings=bad):
+                by_zone["unused"] = bad
+                result = self.status(privileged=True)
+                self.assertTrue(result["rulesLoaded"])
+                self.assertNotIn("unused", result["zoneTargets"])
+
+    def test_without_the_detail_the_zones_whose_file_cannot_be_checked_have_no_target(self):
+        with tempfile.TemporaryDirectory() as config:
+            result = self.status(firewalld_config_dir=config)
+            self.assertEqual(result["zoneTargets"], {"public": "default"})
+            real_stat = fw.os.stat
+
+            def stat(path, *args, **kwargs):
+                if str(path).startswith(config):  # /etc/firewalld is 0750 root on Fedora
+                    raise PermissionError(13, "Permission denied", str(path))
+                return real_stat(path, *args, **kwargs)
+
+            with patch.object(fw.os, "stat", side_effect=stat):
+                result = self.status(firewalld_config_dir=config)
+        self.assertEqual(result["zoneTargets"], {})
+
     def test_prefers_dbus_and_preserves_complete_cli_json(self):
         result = self.status(privileged=True)
         self.assertTrue(all(call.args[0] == PERMANENT_READ for call in self.runner.call_args_list))
         self.assertEqual(result["ruleZones"], ["public", "home"])
         self.assertEqual(result["zones"], ["home", "public", "unused"])
-        self.assertEqual(self.client.get_zone_settings.call_args_list, [(("public",),), (("home",),)])
+        self.assertEqual(self.client.get_zone_settings.call_args_list, [(("public",),), (("home",),), (("unused",),)])
         # An independent CLI sample verifies the full JSON including rule ids and metadata.
         zone_body = '''
   target: default
@@ -598,7 +721,8 @@ class StatusTests(unittest.TestCase):
 '''
         samples = {"--state": "running", "--get-default-zone": "public",
                    "--get-zones": "home public unused",
-                   "--list-all-zones": "public (default)" + zone_body + "home (active)" + zone_body}
+                   "--list-all-zones": "public (default)" + zone_body + "home (active)" + zone_body
+                                      + "unused\n  target: default\n"}
         self.client.get_default_zone.side_effect = dbus.FirewalldDBusError("unavailable")
         self.runner.side_effect = lambda argv, **_: (fw.CommandResult(1) if argv == PERMANENT_READ
                                          else fw.CommandResult(0, samples[argv[-1]]))
@@ -1223,7 +1347,8 @@ class RuntimeActionTests(unittest.TestCase):
                 self.assertEqual(result["messageKey"], "firewall." + key)
                 self.assertEqual(result["rules"], before["rules"])
                 self.client.add_service.assert_called_once_with("public", "ssh")
-                self.client.get_zone_settings.assert_called_once_with("public")
+                # The zone of the rules is read first; the other zone is read only for its target.
+                self.assertEqual(self.client.get_zone_settings.call_args_list, [(("public",),), (("home",),)])
                 self.assertTrue(all(call.args[0] == PERMANENT_READ for call in self.runner.call_args_list))
 
     def test_ambiguous_failure_after_write_returns_changed_state_without_retry(self):
@@ -1301,6 +1426,8 @@ class PermanentActionTests(unittest.TestCase):
                 text += "\n  services: " + " ".join(settings["services"])
                 text += "\n  ports: " + " ".join("/".join(port) for port in settings["ports"]) + "\n"
             return fw.CommandResult(0, text)
+        self.assertEqual(argv[:len(ENV_PREFIX)], ENV_PREFIX)
+        argv = argv[len(ENV_PREFIX):]
         self.assertEqual(argv[:3], ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--permanent"])
         self.assertEqual(len(argv), 5)
         if self.denied:

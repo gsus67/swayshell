@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import stat
 import subprocess
 import time
 import unicodedata
@@ -38,6 +39,10 @@ UFW_PATHS = (
 PKEXEC_PATHS = ("/usr/bin/pkexec",)
 SYSTEMCTL_PATHS = ("/usr/bin/systemctl", "/bin/systemctl")
 SYSTEMD_RUN_PATHS = ("/usr/bin/systemd-run",)
+ENV_PATH = "/usr/bin/env"
+# What fixes the language of a command: ufw (Python) reads LANGUAGE before LC_ALL and pkexec keeps it, so an empty
+# LANGUAGE is part of the set. The same assignments go in the env prefix and, with --setenv=, in the unit.
+LANGUAGE_ENV = ("LC_ALL=C", "LANG=C", "LANGUAGE=")
 FOOT_PATHS = ("/usr/bin/foot",)
 SS_PATHS = ("/usr/bin/ss", "/usr/sbin/ss")
 JOURNALCTL_PATHS = ("/usr/bin/journalctl",)
@@ -58,6 +63,7 @@ UFW_RULE_DIRECTIONS = ("in", "out")
 UFW_CONF_PATH = Path("/etc/ufw/ufw.conf")
 UFW_DEFAULT_PATH = Path("/etc/default/ufw")
 FIREWALLD_VENDOR_DIR = Path("/usr/lib/firewalld/zones")
+FIREWALLD_CONFIG_DIR = Path("/etc/firewalld/zones")
 PROC_STATUS_PATH = Path("/proc/self/status")
 SYS_CLASS_NET_DIR = Path("/sys/class/net")
 
@@ -113,18 +119,26 @@ UFW_FILE_POLICY_MAP = {
     "REJECT": "reject",
 }
 
+# "ports" is everything the firewalld service of that name opens (/usr/lib/firewalld/services), and what the window
+# shows. "destination" limits those ports to those addresses. "ufw" is the one ufw rule that opens the very same ports
+# from anywhere, or None when no single rule does: Samba and Syncthing mix protocols and mDNS is limited to a
+# destination, so ufw offers them no shortcut (the ports are added by hand there).
 COMMON_SERVICES = (
-    {"id": "ssh", "label": "SSH", "port": "22/tcp", "firewalld": "ssh", "ufw": "22/tcp"},
-    {"id": "wireguard", "label": "WireGuard", "port": "51820/udp", "firewalld": "wireguard", "ufw": "51820/udp"},
-    {"id": "http", "label": "HTTP", "port": "80/tcp", "firewalld": "http", "ufw": "80/tcp"},
-    {"id": "https", "label": "HTTPS", "port": "443/tcp", "firewalld": "https", "ufw": "443/tcp"},
-    {"id": "dns", "label": "DNS", "port": "53", "firewalld": "dns", "ufw": "53"},
-    {"id": "mdns", "label": "mDNS", "port": "5353/udp", "firewalld": "mdns", "ufw": "5353/udp"},
-    {"id": "ftp", "label": "FTP", "port": "21/tcp", "firewalld": "ftp", "ufw": "21/tcp"},
-    {"id": "smtp", "label": "SMTP", "port": "25/tcp", "firewalld": "smtp", "ufw": "25/tcp"},
-    {"id": "samba", "label": "Samba", "port": "445/tcp", "firewalld": "samba", "ufw": "445/tcp"},
-    {"id": "vnc-server", "label": "VNC", "port": "5900/tcp", "firewalld": "vnc-server", "ufw": "5900/tcp"},
-    {"id": "syncthing", "label": "Syncthing", "port": "22000/tcp", "firewalld": "syncthing", "ufw": "22000/tcp"},
+    {"id": "ssh", "label": "SSH", "ports": ("22/tcp",), "firewalld": "ssh", "ufw": "22/tcp"},
+    {"id": "wireguard", "label": "WireGuard", "ports": ("51820/udp",), "firewalld": "wireguard", "ufw": "51820/udp"},
+    {"id": "http", "label": "HTTP", "ports": ("80/tcp",), "firewalld": "http", "ufw": "80/tcp"},
+    {"id": "https", "label": "HTTPS", "ports": ("443/tcp",), "firewalld": "https", "ufw": "443/tcp"},
+    {"id": "dns", "label": "DNS", "ports": ("53/tcp", "53/udp"), "firewalld": "dns", "ufw": "53"},
+    {"id": "mdns", "label": "mDNS", "ports": ("5353/udp",), "destination": ("224.0.0.251", "ff02::fb"),
+     "firewalld": "mdns", "ufw": None},
+    {"id": "ftp", "label": "FTP", "ports": ("21/tcp",), "firewalld": "ftp", "ufw": "21/tcp"},
+    {"id": "smtp", "label": "SMTP", "ports": ("25/tcp",), "firewalld": "smtp", "ufw": "25/tcp"},
+    {"id": "samba", "label": "Samba", "ports": ("137/udp", "138/udp", "139/tcp", "445/tcp"),
+     "firewalld": "samba", "ufw": None},
+    {"id": "vnc-server", "label": "VNC", "ports": ("5900-5903/tcp",), "firewalld": "vnc-server",
+     "ufw": "5900:5903/tcp"},
+    {"id": "syncthing", "label": "Syncthing", "ports": ("22000/tcp", "22000/udp", "21027/udp"),
+     "firewalld": "syncthing", "ufw": None},
 )
 COMMON_SERVICES_BY_ID = {entry["id"]: entry for entry in COMMON_SERVICES}
 
@@ -461,6 +475,9 @@ def argv_add_service(backend, service, *, zone="", binaries):
         ]
     if backend == "ufw":
         ufw = _require_binary(binaries, "ufw")
+        if entry["ufw"] is None:
+            # No single ufw rule opens what this service opens: never open a part of it under its name.
+            raise FirewallError("firewall.service_invalid")
         return [pkexec, ufw, "allow", entry["ufw"]]
     raise FirewallError("firewall.backend_unsupported")
 
@@ -543,15 +560,16 @@ def wrap_privileged_argv(argv, binaries, *, env=None, no_new_privs=None, timeout
     _ = no_new_privs
     systemd_run = binaries.get("systemd_run", "") if isinstance(binaries, dict) else ""
     if not systemd_run:
-        return list(argv)
+        # Without the unit nothing else fixes the language: ufw would answer in the one of the session (LANGUAGE
+        # included), and its status is read only in the C one.
+        return [ENV_PATH, *LANGUAGE_ENV, *argv]
     source_env = os.environ if env is None else env
     env_flags = []
     for key in SESSION_ENV_KEYS:
         value = source_env.get(key)
         if value:
             env_flags.append("".join(("--setenv=", key, "=", value)))
-    env_flags.append("--setenv=LC_ALL=C")
-    env_flags.append("--setenv=LANG=C")
+    env_flags.extend("--setenv=" + assignment for assignment in LANGUAGE_ENV)
     return [
         systemd_run,
         "--user",
@@ -843,6 +861,74 @@ def _firewalld_factory_entries(zone, vendor_dir):
         elif element.tag in FIREWALLD_FLAG_KINDS:
             entries.add((element.tag, ""))
     return entries
+
+
+def _firewalld_zone_file_target(directory, name):
+    """The target in one zone file: (found, target). found is False only when the file does not exist.
+
+    A file that exists but cannot be used (the directory or the file is not readable by the user, it is not a
+    file, or it is not valid XML) raises ValueError: its target is unknown. Following a link counts as the file.
+    """
+    path = Path(directory) / name
+    try:
+        mode = os.stat(path).st_mode  # Follows links. Not Path.is_file: that one hides a permission error.
+    except (FileNotFoundError, NotADirectoryError):
+        return False, ""
+    except OSError as error:
+        raise ValueError("unreadable") from error
+    if not stat.S_ISREG(mode):  # A pipe or a device would block the read.
+        raise ValueError("not a file")
+    try:
+        return True, ET.parse(path).getroot().get("target", "default")  # noqa: S314 - fixed system directories
+    except (OSError, ET.ParseError) as error:
+        raise ValueError("unreadable") from error
+
+
+def _firewalld_zone_targets(zones, vendor_dir, config_dir, known=None):
+    """What each zone does with traffic no rule covers ("default", "ACCEPT", "DROP" or "%%REJECT%%").
+
+    The target that firewalld itself reported (`known`: the "target:" line of the listing or the "target" key of
+    getZoneSettings2) is the one that counts. For the other zones it is read from the saved zone file (the zone of
+    the administrator wins over the one of the package). The administrator's directory is not readable by the
+    user on Fedora (/etc/firewalld is 0750 root): a zone whose file cannot be checked is left out as unknown, and
+    never takes the target of the package, which the administrator may have changed. Only a zone file that does
+    not exist falls back to the package one. A link counts as its file.
+    """
+    targets = {}
+    for zone, target in (known or {}).items():
+        if isinstance(zone, str) and isinstance(target, str) and target.strip():
+            targets[zone] = target.strip()
+    for zone in zones:
+        if zone in targets:
+            continue
+        try:
+            name = validate_zone(zone) + ".xml"
+        except FirewallError:
+            continue
+        for directory in (config_dir, vendor_dir):
+            try:
+                found, target = _firewalld_zone_file_target(directory, name)
+            except ValueError:
+                break
+            if found:
+                targets[zone] = target
+                break
+    return targets
+
+
+def _listed_zone_targets(sections):
+    """The target firewalld printed for each zone of a full listing, for the zones that state one."""
+    targets = {}
+    for zone, lines in sections.items():
+        target = parse_firewalld_list_all("\n".join(lines))["target"]
+        if target:
+            targets[zone] = target
+    return targets
+
+
+def _rule_zone_targets(rules):
+    """The target of each zone whose rules were read (its "target" entry)."""
+    return {rule["zone"]: rule["target"] for rule in rules if rule.get("kind") == "target" and rule.get("zone")}
 
 
 def _firewalld_zone_rules(zone, lines, vendor_dir):
@@ -1174,7 +1260,8 @@ def _set_ufw_rules(payload, parsed):
 
 def run_argv(argv, *, timeout=15):
     """Run a fixed argv without a shell. It returns at the deadline even if the child cannot be killed."""
-    env = {**os.environ, "LC_ALL": "C", "LANG": "C"}
+    # LANGUAGE wins over LC_ALL in gettext (ufw is Python): it is emptied too.
+    env = {**os.environ, "LC_ALL": "C", "LANG": "C", "LANGUAGE": ""}
     try:
         process = subprocess.Popen(  # noqa: S603 - validated absolute executables and list argv, no shell
             list(argv),
@@ -1455,11 +1542,23 @@ def read_boot_state(backend, binaries, runner, ufw_files):
     return ("disabled" if disabled else "unknown"), conf_off, fixable
 
 
-def public_common_services():
-    return [
-        {"id": item["id"], "label": item["label"], "port": item["port"]}
-        for item in COMMON_SERVICES
-    ]
+def public_common_services(backend="firewalld"):
+    """The shortcuts of a backend with every port they open. "match" lists the plain port rules that are the same."""
+    services = []
+    for item in COMMON_SERVICES:
+        if backend == "ufw":
+            if item["ufw"] is None:
+                continue
+            ports = [port.replace("-", ":") for port in item["ports"]]
+            match = [item["ufw"]]
+        else:
+            ports = list(item["ports"])
+            match = ports if len(ports) == 1 and "destination" not in item else []
+        shown = ", ".join(ports)
+        if "destination" in item:
+            shown = " ".join((shown, "→", ", ".join(item["destination"])))
+        services.append({"id": item["id"], "label": item["label"], "port": shown, "match": match})
+    return services
 
 
 def _base_payload(backend, binaries, exists=available):
@@ -1473,6 +1572,7 @@ def _base_payload(backend, binaries, exists=available):
         "bootConfFixable": False,
         "zone": "",
         "zones": [],
+        "zoneTargets": {},
         "ruleZones": [],
         "interfaces": [],
         "incoming": "",
@@ -1486,7 +1586,7 @@ def _base_payload(backend, binaries, exists=available):
         "canSetZone": backend == "firewalld",
         "canSetEnabled": backend == "firewalld" or bool(binaries.get("pkexec")),
         "canSavePermanent": backend == "firewalld" and bool(binaries.get("pkexec")),
-        "commonServices": public_common_services(),
+        "commonServices": public_common_services(backend),
         "installHint": suggest_install_command() if backend == "none" else "",
         "canOpenTerminal": bool(binaries.get("foot")),
         "messageKey": "",
@@ -1530,6 +1630,14 @@ def _dbus_unknown_value(value):
         return " ".join("/".join(map(_dbus_unknown_value, item)) if isinstance(item, (list, tuple))
                         else _dbus_unknown_value(item) for item in value)
     return str(value)
+
+
+def _dbus_zone_target(zone, settings):
+    """{zone: target} from the runtime settings of a zone that carries no rule here; only its target is checked."""
+    target = settings.get("target") if isinstance(settings, dict) else None
+    if not isinstance(target, str) or CONTROL_CHARS_RE.search(target):
+        raise FirewalldDBusError("failed")
+    return _listed_zone_targets({zone: [zone, "  target: " + target]})
 
 
 def _dbus_zone_lines(zone, settings):
@@ -1685,6 +1793,10 @@ def _cli_active_zones(text):
     return list(sections), _cli_bindings(sections, stray)
 
 
+# Internal flag between the D-Bus read and the permanent read: never part of the payload sent.
+_SKIP_PERMANENT_READ = "_skipPermanentRead"
+
+
 def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, privileged=False):
     # The detail getters may open the Polkit dialog: the read waits as long as it takes to type the
     # password, and a deadline that passes meanwhile is a pending authorization, not a failed read.
@@ -1721,6 +1833,7 @@ def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, priv
         payload.update(needsAuth=True, rulesLoaded=False, rules=[], incoming="", outgoing="")
         return payload
     rules = []
+    other_targets = {}
     try:
         for zone in rule_zones:
             settings = read(client.get_zone_settings, zone)
@@ -1728,6 +1841,28 @@ def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, priv
             rules.extend(_firewalld_zone_rules(zone, lines, vendor_dir))
         if time.monotonic() >= deadline:
             raise FirewalldDBusError("timeout")
+        # The authorization is already granted: the zones that carry no rule here (not active, not asked for)
+        # are read only for their target, so a zone that accepts everything is never left as "unknown".
+        for zone in zones:
+            if zone in rule_zones:
+                continue
+            try:
+                other_targets.update(_dbus_zone_target(zone, read(client.get_zone_settings, zone)))
+            except FirewalldDBusError as error:
+                if error.kind == "failed":
+                    # A zone that cannot be read (it vanished, its settings are not valid) stays unknown: it
+                    # does not undo the rest of the read, nor send it to firewall-cmd and a second password.
+                    # A read never classifies an error as cancelled or invalid_zone (only a write does).
+                    continue
+                if error.kind in ("denied", "timeout"):
+                    # The rules are already read: the zones left are not asked for again (a new dialog per
+                    # zone, or another wait) and stay unknown, with no firewall-cmd fallback. A closed
+                    # dialog arrives here as denied. After a denial or a timeout the permanent read must
+                    # not open another dialog either.
+                    payload[_SKIP_PERMANENT_READ] = True
+                    break
+                # inactive and unavailable mean firewalld is gone or unreachable: the read as a whole fails.
+                raise
     except FirewalldDBusError as error:
         if error.kind != "timeout":
             raise
@@ -1736,7 +1871,8 @@ def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, priv
                        detail=str(error))
         return payload
     payload.update(active=True, zone=default, zones=list(dict.fromkeys([*zones, *rule_zones])),
-                   ruleZones=rule_zones, rules=rules, rulesLoaded=True)
+                   ruleZones=rule_zones, rules=rules, rulesLoaded=True,
+                   zoneTargets={**other_targets, **_rule_zone_targets(rules)})
     return payload
 
 
@@ -1870,6 +2006,8 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
     payload["rules"] += [_unrecognized_entry(line, "".join(("unrecognized:", str(index))))
                          for index, line in enumerate(stray)]
     payload["rulesLoaded"] = bool(rule_zones or stray)
+    # The listing of every zone states the target of each one: the saved files need no read.
+    payload["zoneTargets"] = _listed_zone_targets(sections)
     return payload
 
 
@@ -1925,6 +2063,7 @@ def read_status(
     ufw_default_path=UFW_DEFAULT_PATH,
     no_new_privs=None,
     firewalld_vendor_dir=FIREWALLD_VENDOR_DIR,
+    firewalld_config_dir=FIREWALLD_CONFIG_DIR,
     dbus_client=None,
     firewalld_zone="",
     firewalld_cli=False,
@@ -1950,9 +2089,15 @@ def read_status(
             payload = _read_firewalld_cmd(payload, bins, runner, False, no_new_privs, firewalld_vendor_dir)
         else:
             payload = _read_firewalld(payload, bins, runner, privileged, no_new_privs, firewalld_vendor_dir, dbus_client, firewalld_zone)
+        # What firewalld reported wins; the files cover the zones it did not list, and a directory the user cannot
+        # read leaves a zone unknown (the window warns), never the target of the package.
+        payload["zoneTargets"] = _firewalld_zone_targets(
+            payload["zones"], firewalld_vendor_dir, firewalld_config_dir, known=payload.get("zoneTargets"))
+        # A refused or pending authorization (denied, timeout) would get a second dialog from the permanent read.
+        skip_permanent_read = payload.pop(_SKIP_PERMANENT_READ, False)
         # Permanent queries use the config API and may trigger Polkit themselves.
         # Only an explicit authorized load may inspect that configuration.
-        if privileged and firewalld_permanent:
+        if privileged and firewalld_permanent and not skip_permanent_read:
             return _read_permanent(payload, bins, runner, firewalld_vendor_dir)
         return payload
 
@@ -2237,7 +2382,7 @@ def _masked_wrapped(argv, binaries, env):
             # A new random name on every launch: showing this one would not name the real unit.
             item = "".join(("--unit=", privileged_unit.UNIT_PREFIX, "….service"))
             hidden = True
-        if item.startswith("--setenv=") and item not in {"--setenv=LC_ALL=C", "--setenv=LANG=C"}:
+        if item.startswith("--setenv=") and item not in {"--setenv=" + fixed for fixed in LANGUAGE_ENV}:
             item = item.split("=", 2)[0] + "=" + item.split("=", 2)[1] + "=…"
             hidden = True
         masked.append(item)

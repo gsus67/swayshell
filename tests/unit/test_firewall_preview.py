@@ -27,6 +27,7 @@ CMD = "/usr/bin/firewall-cmd"
 GDBUS = dbus.GDBUS_PATHS[0]
 BINS = {"pkexec": PKEXEC, "ufw": UFW, "firewall_cmd": CMD, "systemctl": "/usr/bin/systemctl",
         "systemd_run": "", "foot": ""}
+ENV_PREFIX = ["/usr/bin/env", "LC_ALL=C", "LANG=C", "LANGUAGE="]
 WRAPPED = dict(BINS, systemd_run="/usr/bin/systemd-run")
 BASE_STATE = {"ok": True, "active": True, "zone": "home", "rulesLoaded": True, "ruleZones": [],
               "rules": [], "permanentLoaded": False, "permanentRules": []}
@@ -41,9 +42,15 @@ class Capture:
 
     def __init__(self):
         self.calls = []
+        # The calls that came with the C language set by the wrapper (BINS has no systemd-run).
+        self.language_fixed = []
 
     def __call__(self, argv, timeout=15):
-        self.calls.append(list(argv))
+        argv = list(argv)
+        if argv[:len(ENV_PREFIX)] == ENV_PREFIX:
+            argv = argv[len(ENV_PREFIX):]
+            self.language_fixed.append(argv)
+        self.calls.append(argv)
         method = argv[argv.index("--method") + 1] if argv and argv[0] == GDBUS else ""
         if method.endswith(".StartUnit"):
             return fw.CommandResult(0, "(objectpath '/org/freedesktop/systemd1/job/1',)")
@@ -90,6 +97,7 @@ class UfwPreviewMatchesExecutionTests(unittest.TestCase):
             with self.subTest(action=action, args=args):
                 capture = execute("ufw", action, args)
                 self.assertEqual(capture.privileged, [expected])
+                self.assertEqual(capture.language_fixed, [expected])
                 previewed = fw.preview_command(action, args, backend="ufw", binaries=BINS)
                 self.assertEqual(previewed, capture.privileged[0])
                 self.assertEqual(previewed, expected)
@@ -183,6 +191,8 @@ class FirewalldPreviewMatchesExecutionTests(unittest.TestCase):
         self.assertIn("--setenv=DISPLAY=…", shown)
         self.assertIn("--setenv=XDG_RUNTIME_DIR=…", shown)
         self.assertIn("--setenv=LC_ALL=C", shown)
+        self.assertIn("--setenv=LANG=C", shown)
+        self.assertIn("--setenv=LANGUAGE=", shown)
         self.assertNotIn("/run/user/1000", step["details"])
         self.assertNotIn("DISPLAY=:0", step["details"])
         self.assertEqual(shown[shown.index("--") + 1:], argv)
