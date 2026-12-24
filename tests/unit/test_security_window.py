@@ -7841,7 +7841,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
             (service, "199-203"): ("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
             ("shell/core/Theme.qml", "71"): ("readonly property color barForeground", None, ("< 4.5",)),
             ("shell/core/Icons.qml", "52"): ('"windows-vm": "', None, ('"terminal": ">_"',)),
-            ("shell/core/Icons.qml", "91"): ('"windows-vm": "', None, ('"terminal": "\\uDB80\\uDD8D"',)),
+            ("shell/core/Icons.qml", "92"): ('"windows-vm": "', None, ('"terminal": "\\uDB80\\uDD8D"',)),
         }
         cited = self.design_line_citations(design, {Path(path).name: path for path, _ in expected})
         self.assertTrue(cited)

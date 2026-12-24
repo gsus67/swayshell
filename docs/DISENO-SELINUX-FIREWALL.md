@@ -1091,7 +1091,7 @@ textual `\uFE0E`.
 | `folder` | Contextos de archivos y comprobador de ruta. |
 | `module-toggle` | Sección Booleanos. |
 | `notifications` | Sección Avisos de denegación. |
-| `terminal` / glifo de terminal ya definido en `shell/core/Icons.qml:52,91` | Botón **Abrir terminal** y **Autenticar en terminal**. |
+| `terminal` / glifo de terminal ya definido en `shell/core/Icons.qml:52,92` | Botón **Abrir terminal** y **Autenticar en terminal**. |
 | `about` | Sección Resumen y detalles técnicos desplegables. |
 
 **Glifos nuevos recomendados en `Icons.qml` (solo 3 incorporaciones mínimas):**
