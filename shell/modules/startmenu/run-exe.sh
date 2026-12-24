@@ -21,8 +21,10 @@ notify_failure() {
         es*) body=$1 ;;
         *) body=$2 ;;
     esac
-    # The notification server shows plain text (bodyMarkupSupported: false):
-    # the body goes through as is, with no HTML escaping.
+    # The notification server shows plain text (bodyMarkupSupported: false), so
+    # there is no HTML escaping. notify-send does interpret backslash escapes in
+    # the body (\n, \\), so each backslash is doubled: the user sees it once.
+    body=${body//\\/\\\\}
     notify-send -- 'swayshell · Proton' "$body" || :
 }
 

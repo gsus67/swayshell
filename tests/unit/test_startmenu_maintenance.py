@@ -3905,11 +3905,11 @@ class ExeLauncherTests(unittest.TestCase):
         self.assertEqual(self.launch(target), 23)
         argv = os.fsdecode(self.notification.read_bytes()).split("\0")[:-1]
         self.assertEqual(argv[0], "--")
-        # The notification server shows plain text: the name goes through as is.
-        self.assertIn(r"a\&<b>.exe (exit 23)", argv[2])
+        # Plain text, no HTML entities; the backslash is doubled because
+        # notify-send interprets backslash escapes, so the user sees it once.
+        self.assertIn(r"a\\&<b>.exe (exit 23)", argv[2])
         self.assertNotIn("&amp;", argv[2])
         self.assertNotIn("&lt;", argv[2])
-        self.assertNotIn("\\\\", argv[2])
 
     def test_runner_rejects_relative_paths_symlinked_files_and_symlinked_parents(self):
         target = self.home / "real.exe"
