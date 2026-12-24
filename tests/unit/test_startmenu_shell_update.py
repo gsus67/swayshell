@@ -29,6 +29,31 @@ from tests.unit.probe_process import run_in_group
 
 @unittest.skipUnless(Path("/usr/bin/git").is_file(), "Git is required")
 class ShellUpdateTests(unittest.TestCase):
+    # Overrides that scripts/install.sh and scripts/bootstrap.sh pass to every Git command so the
+    # local and user configuration cannot change what is checked out (all are also in OPTIONS).
+    ISOLATING_OPTIONS = (
+        "core.filemode=true", "core.autocrlf=false", "core.eol=lf", "core.ignorecase=false",
+        "core.symlinks=true", "core.hooksPath=/dev/null", "core.fsmonitor=false",
+        "core.attributesFile=/dev/null", "core.excludesFile=/dev/null",
+    )
+
+    # One case per key of CONFIG_KEYS plus the branch ones (BRANCH_KEY), as Git writes them in
+    # .git/config; None stands for a script that records that it ran. Only the values that
+    # OPTIONS overrides are changed from what Git writes.
+    ACCEPTED_SETTINGS = (
+        ("core.repositoryformatversion", "0"), ("core.bare", "false"), ("core.logallrefupdates", "true"),
+        ("core.precomposeunicode", "true"), ("core.filemode", "false"), ("core.autocrlf", "true"),
+        ("core.eol", "crlf"), ("core.ignorecase", "true"), ("core.symlinks", "false"),
+        ("core.safecrlf", "warn"), ("core.hooksPath", None), ("core.fsmonitor", None),
+        ("extensions.objectformat", "sha1"), ("extensions.refstorage", "files"),
+        ("remote.origin.url", shell_update.ORIGIN),
+        ("remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main"),
+        ("user.name", "Someone"), ("user.email", "someone@example.invalid"),
+        ("pull.ff", "only"), ("pull.rebase", "true"),
+        ("branch.other.merge", "refs/heads/other"), ("branch.other.remote", "origin"),
+        ("branch.main.rebase", "true"),
+    )
+
     def setUp(self):
         self.enterContext(patch("sys.stdin.isatty", return_value=True))
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -885,9 +910,103 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertTrue(calls)
         for call in calls:
             self.assertTrue(call.startswith("1|1|"), call)
-            for option in ("core.hooksPath=/dev/null", "core.attributesFile=/dev/null",
-                           "core.excludesFile=/dev/null", "core.fsmonitor=false", "protocol.allow=never"):
-                self.assertIn(f"-c {option}", call)
+            for option in self.ISOLATING_OPTIONS + ("protocol.allow=never",):
+                self.assertIn(f"-c {option} ", f"{call} ")
+
+    def test_isolating_options_are_overridden_by_the_menu_update_too(self):
+        overridden = {value for flag, value in zip(shell_update.OPTIONS, shell_update.OPTIONS[1:]) if flag == "-c"}
+        self.assertLessEqual(set(self.ISOLATING_OPTIONS), overridden)
+
+    def test_accepted_settings_cover_every_key_of_the_menu_update(self):
+        # A key added to CONFIG_KEYS without a case here (and so without a test) fails.
+        self.assertEqual({key.lower() for key, _ in self.ACCEPTED_SETTINGS if not key.startswith("branch.")},
+                         shell_update.CONFIG_KEYS)
+        for key, _ in self.ACCEPTED_SETTINGS:
+            if key.startswith("branch."):
+                self.assertRegex(key, shell_update.BRANCH_KEY.pattern)
+
+    def configure_setting(self, home, destination, key, value):
+        """Sets a local Git setting; hook-like ones run a script that creates (and returns) a marker."""
+        marker = home / "ran"
+        if key == "core.hooksPath":
+            # A directory holding a hook that Git runs after every switch: a file would prove nothing.
+            hooks = home / "hooks"
+            hooks.mkdir()
+            hook = hooks / "post-checkout"
+            value = str(hooks)
+        else:
+            hook = home / "hook"
+        hook.write_text(f"#!/bin/sh\ntouch {shlex.quote(str(marker))}\n")
+        hook.chmod(0o700)
+        if key.startswith("extensions."):
+            # Git only reads extensions from a repository of format version 1.
+            self.git(destination, "config", "core.repositoryformatversion", "1")
+        self.git(destination, "config", key, value or str(hook))
+        return marker
+
+    def recording_git(self):
+        """A `git` ahead of the real one on PATH: logs the isolation variables and arguments of every call."""
+        recorder = self.root / "recorder"
+        recorder.mkdir(exist_ok=True)
+        log = self.root / "git-calls"
+        log.unlink(missing_ok=True)
+        fake = recorder / "git"
+        fake.write_text(f"#!/bin/bash\n{{ printf '%s\\n' \"$GIT_ATTR_NOSYSTEM|$GIT_NO_REPLACE_OBJECTS|$*\"; }} "
+                        f">> {shlex.quote(str(log))}\nexec /usr/bin/git \"$@\"\n")
+        fake.chmod(0o700)
+        return f"{recorder}:{os.environ['PATH']}", log
+
+    def test_installer_adoption_leaves_the_placeholder_head_of_reftable_to_git(self):
+        # The reftable backend writes this symbolic HEAD whatever the state: it must not count as a branch.
+        home, destination = self.fresh_release_clone()
+        (destination / ".git/HEAD").write_text("ref: refs/heads/.invalid\n")
+        path, log = self.recording_git()
+        result = self.adopt_release(home, destination, path=path)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("install.release_head_unreadable", result.stderr)
+        self.assertTrue(log.exists() and " symbolic-ref " in f" {log.read_text()}",
+                        "the placeholder HEAD was taken for a branch: Git was never asked")
+
+    def test_installer_adoption_adopts_a_reftable_clone(self):
+        probe = subprocess.run(  # noqa: S603 - absolute Git on a fixture path
+            ["/usr/bin/git", "init", "-q", "--ref-format=reftable", str(self.root / "reftable-probe")],
+            capture_output=True, check=False, timeout=60,
+            env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"})
+        if probe.returncode != 0:
+            self.skipTest("this Git has no reftable backend")
+        home = (self.root / "home").resolve()
+        destination = home / ".local/share/swayshell-src"
+        destination.parent.mkdir(parents=True)
+        self.git(self.root, "clone", "-q", "--depth", "1", "--branch", "v0.0.1", "--ref-format=reftable", "--",
+                 f"file://{self.upstream}", str(destination))
+        self.git(destination, "remote", "set-url", "origin", shell_update.ORIGIN)
+        self.assertEqual((destination / ".git/HEAD").read_text().strip(), "ref: refs/heads/.invalid")
+        self.assertEqual(self.git(destination, "config", "extensions.refstorage"), "reftable")
+        result = self.adopt_release(home, destination)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(self.git(destination, "symbolic-ref", "-q", "HEAD"), "refs/heads/main")
+        self.assertEqual(self.git(destination, "config", "branch.main.remote"), "origin")
+
+    def test_installer_adoption_warns_when_head_cannot_be_read(self):
+        # An unreadable or empty .git/HEAD must give the translated warning, not a bare shell error.
+        for name, make in (("unreadable", lambda head: head.chmod(0)), ("empty", lambda head: head.write_text(""))):
+            with self.subTest(head=name):
+                home, destination = self.fresh_release_clone()
+                head = destination / ".git/HEAD"
+                self.assertTrue(head.is_file(), f"{head} is not the HEAD of the clone")
+                make(head)
+                try:  # restore the mode now: a cleanup would run after the clone is gone
+                    if name == "unreadable" and os.access(head, os.R_OK):
+                        self.skipTest("this user can read any file")
+                    path, log = self.recording_git()
+                    result = self.adopt_release(home, destination, path=path)
+                finally:
+                    head.chmod(0o644)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, "install.release_head_unreadable\n")
+                self.assertNotIn("denied", result.stderr.lower())
+                self.assertFalse(log.exists(), "no Git command may run when HEAD cannot be read")
 
     def fresh_release_clone(self):
         """A detached release clone whose directory is removed when the test ends, even if it fails."""
@@ -933,21 +1052,17 @@ class ShellUpdateTests(unittest.TestCase):
 
     def test_installer_adoption_accepts_every_setting_the_menu_update_accepts(self):
         # Same list as CONFIG_KEYS and BRANCH_KEY: none of these may stop the adoption or warn.
-        for key, value in (("user.email", "someone@example.invalid"), ("user.name", "Someone"), ("pull.rebase", "true"),
-                           ("branch.other.merge", "refs/heads/other"), ("branch.other.remote", "origin"),
-                           ("branch.main.rebase", "true"), ("core.autocrlf", "true"), ("core.safecrlf", "warn"),
-                           ("core.hooksPath", None), ("core.fsmonitor", None),
-                           ("extensions.objectformat", "sha1")):
+        for key, value in self.ACCEPTED_SETTINGS:
             with self.subTest(key=key):
                 home, destination = self.fresh_release_clone()
-                marker = home / "ran"
-                hook = home / "hook"
-                hook.write_text(f"#!/bin/sh\ntouch {shlex.quote(str(marker))}\n")
-                hook.chmod(0o700)
-                if key.startswith("extensions."):
-                    # Git only reads extensions from a repository of format version 1.
-                    self.git(destination, "config", "core.repositoryformatversion", "1")
-                self.git(destination, "config", key, value or str(hook))
+                marker = self.configure_setting(home, destination, key, value)
+                if key == "core.hooksPath":
+                    # Control: plain Git does run this hook on a switch, so the check below means something.
+                    self.git(destination, "switch", "-q", "-c", "control")
+                    self.assertTrue(marker.exists(), "the fixture hook must run when Git is not isolated")
+                    self.git(destination, "switch", "-q", "--detach", "v0.0.1")
+                    self.git(destination, "branch", "-q", "-D", "control")
+                    marker.unlink()
                 result = self.adopt_release(home, destination)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stderr, "")
@@ -1007,7 +1122,7 @@ class ShellUpdateTests(unittest.TestCase):
         # scripts/bootstrap.sh: --dry-run on an existing copy runs check_source and then stops.
         clone = self.release_clone()
         home = clone.parents[2]
-        env = {"PATH": os.environ["PATH"], "HOME": str(home), "LC_ALL": "en"}
+        env = {"PATH": os.environ["PATH"], "HOME": str(home), "LANG": "en"}
 
         def bootstrap():
             return subprocess.run(  # noqa: S603 - fixed bash running the repository script on the fixture
@@ -1032,6 +1147,56 @@ class ShellUpdateTests(unittest.TestCase):
                 self.assertEqual(self.git(clone, "symbolic-ref", "-q", "HEAD"), "refs/heads/main")
                 self.assertEqual(self.git(clone, "rev-parse", "HEAD"), head)
                 self.assertEqual(self.git(clone, "status", "--porcelain", "--untracked-files=all"), "")
+
+    def run_bootstrap(self, clone, *, path=None):
+        """scripts/bootstrap.sh --dry-run on an existing copy: runs check_source and stops."""
+        env = {"PATH": path or os.environ["PATH"], "HOME": str(clone.parents[2]), "LANG": "en"}
+        return subprocess.run(  # noqa: S603 - fixed bash running the repository script on the fixture
+            ["bash", str(ROOT / "scripts/bootstrap.sh"), "--dry-run"], capture_output=True, text=True,  # noqa: S607 - fixed bash
+            check=False, env=env, timeout=60)
+
+    def test_bootstrap_runs_every_git_command_isolated_from_the_user_and_local_configuration(self):
+        clone = self.release_clone()
+        path, log = self.recording_git()
+        result = self.run_bootstrap(clone, path=path)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = log.read_text().splitlines()
+        self.assertTrue(calls)
+        for call in calls:
+            self.assertTrue(call.startswith("1|1|"), call)
+            for option in self.ISOLATING_OPTIONS + ("protocol.allow=never", "protocol.https.allow=always",
+                                                    "http.sslVerify=true", "http.followRedirects=false"):
+                self.assertIn(f"-c {option} ", f"{call} ")
+
+    def test_bootstrap_accepts_every_setting_the_menu_update_accepts(self):
+        for key, value in self.ACCEPTED_SETTINGS:
+            with self.subTest(key=key):
+                home, destination = self.fresh_release_clone()
+                self.assertEqual(self.adopt_release(home, destination).returncode, 0)
+                marker = self.configure_setting(home, destination, key, value)
+                result = self.run_bootstrap(destination)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, "")
+                self.assertFalse(marker.exists())
+                self.assertEqual(self.git(destination, "symbolic-ref", "-q", "HEAD"), "refs/heads/main")
+
+    def test_bootstrap_rejects_unsupported_local_git_settings_and_leaves_the_copy_untouched(self):
+        for key in ("core.sshCommand", "core.attributesFile", "include.path", "alias.status", "branch.main.description"):
+            with self.subTest(key=key):
+                home, destination = self.fresh_release_clone()
+                self.assertEqual(self.adopt_release(home, destination).returncode, 0)
+                marker = home / "ran"
+                hook = home / "hook"
+                hook.write_text(f"#!/bin/sh\ntouch {shlex.quote(str(marker))}\n")
+                hook.chmod(0o700)
+                # A script would break every later Git call of the test as an include: point it nowhere.
+                self.git(destination, "config", key, "extra" if key == "include.path" else str(hook))
+                head = self.git(destination, "rev-parse", "HEAD")
+                result = self.run_bootstrap(destination)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("local Git settings that the bootstrap does not support", result.stderr)
+                self.assertFalse(marker.exists())
+                self.assertEqual(self.git(destination, "rev-parse", "HEAD"), head)
 
     def test_shallow_release_clone_adopted_by_the_installer_updates_to_the_new_release(self):
         # Installer: clone --depth 1 --branch vX.Y.Z -> local main tracking origin; then both the

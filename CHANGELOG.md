@@ -18,14 +18,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `scripts/bootstrap.sh`, solo acepta en `.git/config` los mismos ajustes que la actualización
   del menú (`CONFIG_KEYS` y `BRANCH_KEY` de `lib/swayshell/shell_update.py`, p. ej.
   `user.email`, `branch.<x>.merge` o `extensions.refstorage`, que ya no dan un aviso falso;
-  `core.fsmonitor` y `core.hooksPath` se anulan con `-c`), sin `commondir`, `info/grafts` ni
+  `core.filemode`, `core.autocrlf`, `core.eol`, `core.ignorecase`, `core.symlinks`,
+  `core.hooksPath` y `core.fsmonitor` se anulan con `-c`), sin `commondir`, `info/grafts` ni
   `info/attributes`. Lee `.git/HEAD` en bruto y no hace nada, ni avisa, si la copia ya está en
-  una rama; si no, lo comprueba antes de ejecutar ningún otro comando de Git y, si no se
-  cumple, avisa (con un mensaje propio, que no manda ejecutar Git a mano) y no toca la copia.
-  Nuevas pruebas, con un perfil aislado, comprueban la actualización con atributos CRLF, el
-  aislamiento del instalador, que la lista del instalador y la del bootstrap coinciden con la
-  de Python, el rechazo de ajustes locales como `core.sshCommand` y que un archivo ignorado
-  solo por el `ignore` del usuario
+  una rama (el respaldo `reftable` escribe siempre un `HEAD` simbólico de relleno,
+  `refs/heads/.invalid`, que no indica nada: en ese caso decide Git); si no, lo comprueba antes
+  de ejecutar ningún otro comando de Git y, si no se cumple, avisa (con un mensaje propio, que
+  no manda ejecutar Git a mano) y no toca la copia. Si `.git/HEAD` existe pero no se puede
+  leer, avisa con un mensaje traducido en lugar de dejar pasar el error del shell. Nuevas
+  pruebas, con un perfil aislado, comprueban la actualización con atributos CRLF, el
+  aislamiento de Git en el instalador y en `scripts/bootstrap.sh` (todas las anulaciones `-c`
+  en cada llamada), que ambas listas coinciden con la de Python y que cada clave tiene su
+  caso de aceptación (con un `core.hooksPath` que es un directorio con un gancho que se
+  ejecutaría), el rechazo de ajustes locales como `core.sshCommand` también en el bootstrap,
+  la adopción de una copia con `reftable`, el `HEAD` de relleno y el `HEAD` ilegible, y que un
+  archivo ignorado solo por el `ignore` del usuario
   sigue contando como cambio. Git no permite ignorar `.git/info/attributes` de la propia
   copia, que podría reescribir los scripts (`eol`, `ident`): la actualización del menú, el
   instalador y `scripts/bootstrap.sh` se niegan si existe, aunque esté vacío (con pruebas

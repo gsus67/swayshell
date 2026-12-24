@@ -1315,21 +1315,28 @@ release_config_supported() {
         esac
     done <<< "$keys"
 }
-# True when nothing needs adopting: HEAD names a branch. Read raw, before any Git command or
-# the settings check. The reftable backend always writes a placeholder symbolic HEAD, so it
-# cannot tell and is left to Git.
+# Reads .git/HEAD raw, before any Git command or the settings check. Returns 0 when nothing
+# needs adopting (HEAD names a branch, or there is no regular HEAD file), 1 when HEAD is
+# detached and 2 when it cannot be read (the caller warns). The reftable backend always
+# writes a placeholder symbolic HEAD, so it cannot tell and is left to Git (1).
 release_on_branch() {
     local head=$root/.git/HEAD line=
     [[ -f $head && ! -L $head ]] || return 0
-    IFS= read -r line < "$head" || [[ -n $line ]] || return 0
-    [[ $line == ref:* && $line != 'ref: refs/heads/.invalid' ]]
+    # The group keeps the shell's own, untranslated redirection error out of the output.
+    { IFS= read -r line < "$head"; } 2>/dev/null || [[ -n $line ]] || return 2
+    [[ $line == ref:* && $line != 'ref: refs/heads/.invalid' ]] || return 1
 }
 adopt_release_clone() {
-    local git_bin home_real
+    local git_bin home_real on_branch=0
     home_real=$(cd -- "$HOME" && pwd -P) || return 0
     [[ $root == "$home_real/.local/share/swayshell-src" && -d $root/.git && ! -L $root/.git ]] || return 0
     git_bin=$(type -P git) || return 0
-    release_on_branch && return 0
+    release_on_branch || on_branch=$?
+    if (( on_branch == 2 )); then
+        message install.release_head_unreadable "path=$root" >&2
+        return 0
+    fi
+    (( on_branch == 1 )) || return 0
     # Before any other Git command: the local settings are only read raw, never acted on.
     if ! release_config_supported; then
         message install.release_config_unsupported "path=$root" >&2
