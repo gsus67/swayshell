@@ -246,7 +246,8 @@ Solo con `theme.name: "crystalshell"`, la primera pantalla de Inicio mide
 1. **Buscador**, arriba.
 2. **Anclados**: rejilla de seis columnas en páginas de tres filas (dos si el
    alto del menú no basta para las tres: una pantalla baja, como 1024×600, o
-   una fuente de línea más alta, que también las reduce a dos en 1366×768),
+   una fuente de línea más alta o un tamaño del texto mayor (ver
+   docs/TEMAS.md), que también las reducen a dos en 1366×768),
    con el botón **Todas las aplicaciones** en la cabecera. Los puntos, AvPág y
    RePág cambian de página; el clic derecho ancla o desancla.
 3. **Recientes**: una fila con las últimas aplicaciones abiertas que no estén

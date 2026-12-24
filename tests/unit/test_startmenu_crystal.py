@@ -95,7 +95,8 @@ ShellRoot {
     // The heights must follow from the measured text lines, which stay within fixed bounds for the
     // 100 % sizes: a font gone wrong or an inflated height fails here instead of quietly lowering
     // the number of rows the menu can show. With the minimum metrics (a body line of up to 16 px)
-    // the sizes are fixed numbers, whatever the formula in the product says.
+    // the anchored tiles and the header have fixed sizes, whatever the formula in the product says;
+    // the recent tiles only have a maximum.
     function checkMetrics(view) {
         const body = view.bodyLine;
         const label = view.labelLine;
@@ -109,7 +110,7 @@ ShellRoot {
             "The heights do not follow from the text lines: " + shown);
         if (body <= 16)
             root.check(view.tileHeight === 92 && view.recentTileHeight <= 82
-                && view.headerHeight === 28, "The minimum metrics are fixed: " + shown);
+                && view.headerHeight === 28, "Sizes with minimum metrics (recent: maximum only): " + shown);
     }
     // The height the view needs for three pinned rows, from what it measured (the font decides it).
     function rowsNeeded(view) {
