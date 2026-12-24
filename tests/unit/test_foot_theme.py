@@ -241,11 +241,13 @@ class FootThemeTests(unittest.TestCase):
 
     def test_autostart_keeps_the_foot_font_size_when_config_declares_a_text_scale(self):
         self.config_dir.mkdir()
-        (self.config_dir / "config.json").write_text(json.dumps({"version": 1, "textScale": 150}))
+        # The custom font proves config.json validated with textScale=150 instead of falling back to defaults.
+        (self.config_dir / "config.json").write_text(
+            json.dumps({"version": 1, "textScale": 150, "font": "DejaVu Sans Mono"}))
         result = self.run_autostart("--colors-only")
         self.assertEqual(result.returncode, 0, result.stderr)
         fragment = (self.foot_dir / "swayshell-theme.ini").read_text()
-        self.assertIn(":pixelsize=14\n", fragment)
+        self.assertIn("font=DejaVu Sans Mono:pixelsize=14\n", fragment)
         self.assertEqual(fragment.count("pixelsize="), 1)
 
     def test_explicit_path_leaves_the_real_foot_alone(self):
