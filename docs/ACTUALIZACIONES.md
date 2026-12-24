@@ -41,7 +41,12 @@ la historia local se ha desviado, se detiene. Una copia superficial (`--depth 1`
 oculta su propia historia: si no avanza por avance rápido, el bootstrap trae la
 historia completa de `main` y del release para comprobarlo (solo en ese caso) y
 solo da la copia por delante si el release está en su historia; si `main` se
-reescribió, se detiene como desviada. En `main` sigue avanzando a `main`.
+reescribió, se detiene como desviada. Un fallo de Git al comparar la copia con el
+release se indica como fallo, no como desviación. Al elegir el release, a diferencia
+de `swayshellctl update` (que descarta los tags que no apuntan a un commit y toma el
+más alto del resto), el bootstrap toma el más alto y, si no es un commit, se detiene:
+es deliberado y más seguro, porque nunca se conforma con un release anterior al
+publicado. En `main` sigue avanzando a `main`.
 Un valor de `updateChannel` inválido lo detiene antes de tocar la copia, también con
 `--dry-run`, que además indica el canal y el destino sin consultar la red. El
 bootstrap no ejecuta `apply` ni `restart` ni guarda punto de recuperación: eso lo

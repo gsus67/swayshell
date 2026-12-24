@@ -1058,6 +1058,27 @@ class InstallerPackagesTests(unittest.TestCase):
                 self.assertEqual(self.head(), local)
                 self.assertFalse(self.log.exists())
 
+    def test_stable_reports_a_git_failure_checking_for_a_fast_forward_as_a_failure(self):
+        commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ("v0.0.2",)))
+        # Only the first check (is HEAD part of the release?) fails fatally, in a shallow and a complete copy.
+        for depth in (True, False):
+            shutil.rmtree(self.source, ignore_errors=True)
+            self.real_checkout("v0.0.1", depth=depth)
+            self.guard_git('args=("$@")\nfor index in "${!args[@]}"; do\n'
+                           '  if [[ ${args[index]} == --is-ancestor && ${args[index + 1]} == HEAD ]]; then\n'
+                           '    echo "fatal: injected" >&2; exit 128; fi\n'
+                           'done\n')
+            for language, message in (("es", "Git falló al comparar"), ("en", "Git failed while comparing")):
+                with self.subTest(shallow=depth, language=language):
+                    self.env["LANG"] = language
+                    result = self.bootstrap("--yes")
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(message, result.stderr)
+                    self.assertNotIn("avance rápido", result.stderr)
+                    self.assertNotIn("fast-forwarded", result.stderr)
+                    self.assertEqual(self.head(), commits[0])
+                    self.assertFalse(self.log.exists())
+
     def test_dry_run_rejects_an_invalid_channel_like_a_real_run(self):
         commits = self.real_upstream(("one", ("v0.0.1",)), ("dev", ()))
         self.real_checkout("v0.0.1")

@@ -219,7 +219,10 @@ version_greater() {
     return 1
 }
 
-# Stable: the highest published vX.Y.Z, like `swayshellctl update`; never past it, never to main.
+# Stable: the highest published vX.Y.Z; never past it, never to main. Unlike `swayshellctl update`,
+# which skips tags that do not point to a commit and takes the highest of the rest, this takes the
+# highest tag first and stops if it is not a commit: the safer choice, it never settles for an older
+# release than the one published.
 update_stable() {
     local tags ref tag release='' target status release_ref=refs/swayshell/release
     tags=$(source_git ls-remote --tags --refs "$origin" 'refs/tags/v*') ||
@@ -237,10 +240,15 @@ update_stable() {
         fail "No se pudo traer el release $release." "Could not fetch the $release release."
     target=$(source_git rev-parse --verify --quiet "$release_ref^{commit}") ||
         fail "El tag $release no es un commit." "The $release tag is not a commit."
-    if source_git merge-base --is-ancestor HEAD "$target"; then
+    # 0: fast-forward; 1: not an ancestor (go on to tell ahead from diverged); 128: a fatal Git error.
+    status=0
+    source_git merge-base --is-ancestor HEAD "$target" || status=$?
+    if (( status == 0 )); then
         source_git merge --ff-only --no-overwrite-ignore "$target"
         return
     fi
+    (( status == 1 )) || fail 'Git falló al comparar la copia con el último release.' \
+        'Git failed while comparing the checkout with the latest release.'
     if [[ $(source_git rev-parse --is-shallow-repository) == true ]]; then
         # A shallow copy hides its own history, so it cannot tell "ahead" from "diverged". Complete it from
         # main and the release: that reaches HEAD only if HEAD is part of the published history. After a
