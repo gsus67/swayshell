@@ -55,13 +55,19 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   más del token y de la línea exacta, de modo que ni oculta una palabra ni la
   corta). Del nombre del otro sistema y de las apariciones no permitidas, el
   registro solo muestra un trozo acotado (40 caracteres a cada lado) y el
-  nombre del archivo, con lo no imprimible escapado. La búsqueda
+  nombre del archivo, con lo no imprimible escapado (`cat -vT`: los bytes de
+  control salen como `^X` y también los bytes ≥ 0x80, así que el UTF-8
+  imprimible sale en notación `M-`, por ejemplo `ñá` como `M-CM-1M-CM-!`; el
+  registro es solo ASCII a propósito). La búsqueda
   del nombre del otro sistema se aplica a todos los archivos, imágenes
-  incluidas. Las imágenes (`png`, `jpg`, `jpeg`, `gif`, `webp`, `ico`) cuyos
-  primeros bytes son la firma de su formato (en `webp`, `RIFF` y `WEBP`) solo
-  quedan fuera de la lista de excepciones: son binarios opacos y sus metadatos
-  pueden nombrar a la herramienta que las generó. Una imagen sin esa firma, o
-  un binario de otro tipo, también se revisa contra esa lista como texto. Un
+  incluidas. Solo tres fondos de pantalla
+  (`assets/wallpapers/swayshell-aurora-acantilado.jpeg`,
+  `swayshell-aurora-fiordo.jpeg` y `swayshell-cristal-fluido.jpeg`), y solo si
+  sus tres primeros bytes son la firma JPEG (`ffd8ff`), quedan fuera de la
+  lista de excepciones: son binarios opacos y sus metadatos pueden nombrar a
+  la herramienta que los generó. Cualquier otra imagen, esté donde esté y
+  tenga la firma que tenga, esas rutas sin la firma o un binario de otro tipo
+  también se revisan contra esa lista como texto. Un
   archivo que no se puede leer, o un fallo de lectura o de grep (todo salvo
   «sin coincidencias»), hace fallar el paso. Lo comprueba
   `tests/unit/test_forbidden_words_job.py`, que ejecuta el script del

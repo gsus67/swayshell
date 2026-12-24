@@ -68,25 +68,21 @@ jobs:
           # aunque contengan bytes NUL (grep -I los saltaba): cada NUL se sustituye por \001 antes
           # de buscar, asi que forma parte del token y una palabra pegada a un NUL no se cuela ni
           # queda cortada. La busqueda del nombre del otro sistema se aplica a TODOS los archivos,
-          # tambien a las imagenes. Las imagenes (png, jpg, jpeg, gif, webp, ico) cuyos primeros
-          # bytes son la firma de su formato solo quedan fuera de la lista de excepciones (la
-          # segunda comprobacion): son binarios opacos y los metadatos de un JPEG pueden nombrar
-          # a la herramienta que lo genero. Una imagen sin la firma correcta, o cualquier otro
-          # archivo con NUL, se revisa tambien en la lista de excepciones, como texto.
-          # Se comparan los primeros 12 bytes en hexadecimal; "?" admite cualquier digito (en
-          # webp, el tamano de RIFF en los bytes 4-7; WEBP en los bytes 8-11 lo distingue de WAV
-          # o AVI).
-          is_image() {
-            local magic
-            case "${1,,}" in
-              *.png) magic='89504e47' ;;
-              *.jpg|*.jpeg) magic='ffd8ff' ;;
-              *.gif) magic='47494638' ;;
-              *.webp) magic='52494646????????57454250' ;;
-              *.ico) magic='00000100' ;;
+          # tambien a las imagenes. Solo tres fondos de pantalla (los JPEG swayshell-aurora-
+          # acantilado, swayshell-aurora-fiordo y swayshell-cristal-fluido de assets/wallpapers)
+          # quedan fuera de la lista de excepciones (la segunda comprobacion), y solo si sus tres
+          # primeros bytes son la firma JPEG (ffd8ff): son binarios opacos y sus metadatos pueden
+          # nombrar a la herramienta que los genero. Cualquier otra imagen, en cualquier otra
+          # ruta, esas rutas sin la firma correcta o cualquier otro archivo con NUL se revisan
+          # tambien en la lista de excepciones, como texto.
+          is_exempt_image() {
+            case "$1" in
+              ./assets/wallpapers/swayshell-aurora-acantilado.jpeg) ;;
+              ./assets/wallpapers/swayshell-aurora-fiordo.jpeg) ;;
+              ./assets/wallpapers/swayshell-cristal-fluido.jpeg) ;;
               *) return 1 ;;
             esac
-            [[ "$(head -c 12 -- "$1" | od -An -tx1 | tr -d ' \n')" == $magic* ]]
+            [[ "$(head -c 3 -- "$1" | od -An -tx1 | tr -d ' \n')" == ffd8ff ]]
           }
           # Lectura y busqueda: cada NUL del archivo pasa a \001 y el resultado se filtra con el
           # comando indicado (grep, sed). Solo se tolera el estado 1 del filtro (grep sin
@@ -104,6 +100,9 @@ jobs:
           # se queda solo con el primer trozo de 40 caracteres a cada lado de la palabra; sin
           # ella, acota cada linea a 200 bytes. Los NUL (\001) salen como <NUL> y lo no
           # imprimible escapado (cat -vT): ni cientos de KB ni bytes de control en el registro.
+          # Es deliberado que el registro sea solo ASCII: cat -vT escapa tambien los bytes >= 0x80,
+          # asi que el UTF-8 imprimible sale en notacion M- ("ñá" como "M-CM-1M-CM-!") y un byte
+          # suelto o una secuencia invalida no puede ensuciar el registro.
           fmt_log() {
             if (( $# )); then
               LC_ALL=C grep -aioE ".{0,40}($1).{0,40}" | LC_ALL=C sed -n 1p
@@ -115,7 +114,7 @@ jobs:
           # algun archivo no se puede leer (no se da por limpio lo que no se ha podido revisar).
           # Un fallo de find o de sort dentro de la sustitucion de proceso se recoge con wait y
           # tambien falla. "files" son todos los archivos; "scan" los que ademas pasan por la
-          # lista de excepciones (todos salvo las imagenes validas).
+          # lista de excepciones (todos salvo los tres fondos validos).
           files=()
           scan=()
           unreadable=0
@@ -124,7 +123,7 @@ jobs:
             if [[ ! -r "$file" ]]; then
               echo "ERROR: no se puede leer $file" >&2
               unreadable=1
-            elif ! is_image "$file"; then
+            elif ! is_exempt_image "$file"; then
               scan+=("$file")
             fi
           done < <(find . -name .git -prune -o -type f -print0 | sort -z)

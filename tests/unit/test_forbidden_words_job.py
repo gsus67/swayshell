@@ -290,26 +290,49 @@ class ForbiddenWordsJobTest(unittest.TestCase):
         result = run_check({"docs/NOTAS.md": b"uno\0dos\n", "datos.bin": bytes(range(256))})
         self.assertEqual(0, result.returncode, result.stderr)
 
-    IMAGE_HEADERS = {
+    # Las tres unicas rutas exentas de la lista de excepciones (y solo con firma JPEG).
+    EXEMPT_IMAGES = (
+        "assets/wallpapers/swayshell-aurora-acantilado.jpeg",
+        "assets/wallpapers/swayshell-aurora-fiordo.jpeg",
+        "assets/wallpapers/swayshell-cristal-fluido.jpeg",
+    )
+    JPEG = b"\xff\xd8\xff\xe1\0\x10Exif\0\0"
+    # Imagenes con firma valida de su formato, en cualquier otro sitio: no estan exentas.
+    OTHER_IMAGES = {
         "shell/icons/web/a.png": b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
-        "assets/wallpapers/b.jpeg": b"\xff\xd8\xff\xe1\0\x10Exif\0\0",
+        "docs/x.png": b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
+        "assets/wallpapers/b.jpeg": JPEG,
         "assets/wallpapers/c.JPG": b"\xff\xd8\xff\xe0\0\x10JFIF\0",
         "assets/d.gif": b"GIF89a\0\0",
         "assets/e.webp": b"RIFF\x10\0\0\0WEBPVP8 ",
         "assets/f.ico": b"\0\0\x01\0\x01\0",
+        "shell/a.ico": b"\0\0\x01\0",
     }
 
-    def test_images_with_watched_words_in_their_bytes_pass_the_exception_check(self):
-        # Los metadatos de un JPEG pueden nombrar a la herramienta: la imagen solo queda fuera de
-        # la lista de excepciones, no de la busqueda del nombre del otro sistema.
+    def test_exempt_wallpapers_with_watched_words_in_their_bytes_pass_the_exception_check(self):
+        # Los metadatos de un JPEG pueden nombrar a la herramienta: estos tres fondos solo quedan
+        # fuera de la lista de excepciones, no de la busqueda del nombre del otro sistema.
         words = f"{WORD_A} {WORD_B} {WORD_A.capitalize()}".encode()
-        for name, header in self.IMAGE_HEADERS.items():
+        for name in self.EXEMPT_IMAGES:
             with self.subTest(name=name):
-                result = run_check({name: header + b"\0\0" + words + b"\0\n"})
+                result = run_check({name: self.JPEG + b"\0\0" + words + b"\0\n"})
                 self.assertEqual(0, result.returncode, result.stderr)
 
-    def test_other_system_name_in_a_valid_image_fails(self):
-        for name, header in self.IMAGE_HEADERS.items():
+    def test_any_other_image_is_checked_against_the_exception_list_as_text(self):
+        # Una imagen con firma valida fuera de las tres rutas exactas no se salta la lista.
+        words = f"{WORD_A}-analytics".encode()
+        for name, header in self.OTHER_IMAGES.items():
+            with self.subTest(name=name):
+                content = header + b"\0\0" + words + b"\0\n"
+                # La linea sale del contenido: la firma PNG ya lleva saltos de linea.
+                line = content.count(b"\n", 0, content.index(words)) + 1
+                result = run_check({name: content})
+                self.assertEqual(1, result.returncode, result.stderr)
+                self.assertIn(f"./{name}:{line}: ", result.stderr)
+
+    def test_other_system_name_in_an_image_fails(self):
+        images = {**self.OTHER_IMAGES, **{name: self.JPEG for name in self.EXEMPT_IMAGES}}
+        for name, header in images.items():
             for word in (OTHER_SYSTEM, OTHER_SYSTEM.upper()):
                 with self.subTest(name=name, word=word):
                     result = run_check({name: header + b"\0\0" + word.encode() + b"\0\n"})
@@ -321,18 +344,23 @@ class ForbiddenWordsJobTest(unittest.TestCase):
         self.assertEqual(1, result.returncode, result.stderr)
         self.assertIn("./assets/a.png:", result.stderr)
 
-    def test_image_exemption_needs_the_format_signature(self):
+    def test_wallpaper_exemption_needs_the_exact_path_and_the_jpeg_signature(self):
         words = f"{WORD_A}\n".encode()
+        exact = self.EXEMPT_IMAGES[0]
         for name, content in (
-                ("shell/icons/web/a.png", words),                       # texto con extension de imagen
-                ("shell/icons/web/b.png", b"\xff\xd8\xff\0" + words),   # firma de otro formato
-                ("assets/c.jpg", b"\x89PNG\r\n\x1a\n\0" + words),
-                ("assets/d.png", b""),                                  # vacio
-                ("assets/e.png", b"\x89P"),                             # truncado
-                ("assets/h.webp", b"RIFF\x10\0\0\0WAVEfmt " + words),   # RIFF que no es WEBP
-                ("assets/i.webp", b"RIFF\x10\0\0\0AVI LIST" + words),
-                ("assets/f.txt", b"\x89PNG\r\n\x1a\n\0" + words),       # firma con otra extension
-                ("assets/g.png.txt", b"\x89PNG\r\n\x1a\n\0" + words)):
+                (exact, words),                                      # texto con la ruta exenta
+                (exact, b"\xff\xd8\0" + words),                      # firma incompleta
+                (exact, b"\x89PNG\r\n\x1a\n\0" + words),             # firma de otro formato
+                (exact, b""),                                        # vacio
+                (exact, b"\xff\xd8"),                                # truncado, sin palabra
+                (exact.upper().replace("ASSETS", "assets"), self.JPEG + words),  # otra mayuscula
+                (exact + ".txt", self.JPEG + words),                 # otra extension
+                (exact.replace("assets/wallpapers", "assets"), self.JPEG + words),  # otra carpeta
+                ("x/" + exact, self.JPEG + words),                   # ruta anidada
+                (exact.replace("acantilado", "otro"), self.JPEG + words),
+                ("shell/icons/web/b.png", b"\xff\xd8\xff\0" + words),
+                ("assets/h.webp", b"RIFF\x10\0\0\0WAVEfmt " + words),
+                ("assets/f.txt", b"\x89PNG\r\n\x1a\n\0" + words)):
             with self.subTest(name=name):
                 result = run_check({name: content})
                 if content.endswith(words):
@@ -342,11 +370,17 @@ class ForbiddenWordsJobTest(unittest.TestCase):
                     self.assertEqual(0, result.returncode, result.stderr)
 
     def test_other_files_are_still_checked_next_to_images(self):
-        png = b"\x89PNG\r\n\x1a\n\0" + WORD_A.encode()
-        result = run_check({"shell/icons/web/a.png": png, "README.md": f"{WORD_B}\n"})
+        jpeg = self.JPEG + WORD_A.encode()
+        result = run_check({self.EXEMPT_IMAGES[0]: jpeg, "README.md": f"{WORD_B}\n"})
         self.assertEqual(1, result.returncode, result.stderr)
         self.assertIn(f"./README.md:1: {WORD_B}", result.stderr)
-        self.assertNotIn("a.png", result.stderr)
+        self.assertNotIn("swayshell-aurora", result.stderr)
+
+    def test_log_escapes_utf8_as_documented(self):
+        # El registro es solo ASCII por diseno: el UTF-8 imprimible sale en notacion M-.
+        result = run_check({"README.md": f"ñá{WORD_B}\n"})
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn(f"./README.md:1: M-CM-1M-CM-!{WORD_B}", result.stderr)
 
     def test_unreadable_file_fails_the_step(self):
         if os.geteuid() == 0:
@@ -373,7 +407,7 @@ class ForbiddenWordsJobTest(unittest.TestCase):
         only_git = run_check({".git/config": "x\n"})
         self.assertEqual(1, only_git.returncode, only_git.stderr)
         self.assertIn("no hay archivos que revisar", only_git.stderr)
-        only_image = run_check({"assets/a.png": b"\x89PNG\r\n\x1a\n\0"})
+        only_image = run_check({self.EXEMPT_IMAGES[0]: self.JPEG + WORD_A.encode()})
         self.assertEqual(0, only_image.returncode, only_image.stderr)
 
     def test_find_failure_in_the_process_substitution_fails_the_step(self):

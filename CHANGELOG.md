@@ -12,16 +12,19 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **`forbidden-words` revisa archivos con bytes NUL y sus excepciones son literales (#437, #438).**
   El control de `security.yml` usaba `grep -I`, que se salta los archivos con bytes NUL: ahora los
   lee como texto (cada NUL cuenta como un carácter del token). La búsqueda del nombre del otro
-  sistema alcanza a todos los archivos, imágenes incluidas; las imágenes con la firma de su
-  formato (`png`, `jpg`, `jpeg`, `gif`, `webp` con `RIFF` y `WEBP`, `ico`), cuyos metadatos pueden
-  nombrar a la herramienta que las generó, solo quedan fuera de la lista de excepciones. Un
+  sistema alcanza a todos los archivos, imágenes incluidas; solo los tres fondos
+  `assets/wallpapers/swayshell-{aurora-acantilado,aurora-fiordo,cristal-fluido}.jpeg`, y solo con
+  la firma JPEG (`ffd8ff`), cuyos metadatos pueden nombrar a la herramienta que los generó, quedan
+  fuera de la lista de excepciones: cualquier otra imagen, esté donde esté, se revisa como texto. Un
   archivo ilegible hace fallar el paso. Las excepciones de `test_startmenu_packages.py`,
   `test_docs_match_code.py`, `test_shell_ui.py`, `test_speed_test.py`, `Panel.qml` y la línea de
   i18n pasan de alternativas combinables a un literal por cada coincidencia real (por ejemplo, la
   coma final obligatoria en i18n), y `tests/unit/test_forbidden_words_job.py` cubre cada caso. La
   línea exacta también cuenta los NUL (un NUL al inicio de la línea de i18n ya no la deja pasar), y
-  el registro del CI lleva solo un trozo acotado de cada coincidencia del nombre del otro sistema
-  (40 caracteres a cada lado), con los caracteres no imprimibles escapados.
+  el registro del CI lleva solo un trozo acotado (40 caracteres a cada lado) de cada coincidencia,
+  tanto del nombre del otro sistema como de las apariciones no permitidas de la lista de
+  excepciones, con los caracteres no imprimibles escapados (`cat -vT`, que escapa también los bytes
+  ≥ 0x80: el UTF-8 imprimible sale en notación `M-`, el registro es solo ASCII a propósito).
 
 - **Límites por tiempo en todas las sondas del menú Inicio y notas de documentación (#436, #433,
   #434).** Las cinco sondas de `tests/unit/test_startmenu.py` que limitaban la espera por vueltas
