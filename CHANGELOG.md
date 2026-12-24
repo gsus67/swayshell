@@ -30,6 +30,40 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   no válido usa 100 con un aviso, sin descartar el resto. No añade sondeos al arrancar. También
   corrige la prueba intermitente del menú Crystal: coloca el árbol dos veces antes de medirlo.
 
+- **El cortafuegos muestra y abre los puertos reales, avisa de más cambios peligrosos y fija el
+  idioma en todos los caminos (#409).** (1) Los atajos de servicios (Samba, VNC, Syncthing, mDNS,
+  DNS…) enseñaban un solo puerto y `ufw` abría solo ese, mientras que los servicios de `firewalld`
+  abren varios. Ahora la lista muestra todos los puertos de cada servicio, con su destino cuando lo
+  limita (mDNS: 224.0.0.251 y ff02::fb), y las reglas que se reconocen como abiertas son las que de
+  verdad lo cubren. En `ufw` los servicios de un solo puerto se ofrecen tal cual y, de los que
+  tienen varios, solo DNS y VNC (este con `5900:5903/tcp`), que una única regla abre sin dejar nada
+  fuera; Samba, Syncthing y mDNS se quitan de `ufw`, y pedirlos igualmente se rechaza. (2) La
+  tarjeta de confirmación exige ahora la casilla de reconocimiento, con su aviso de PELIGRO, también
+  al bloquear o rechazar el tráfico saliente de `ufw`, al quitar el servicio `ssh`, el puerto 22/tcp
+  o un rango de `ufw` que lo contiene (`20:25/tcp`) (la rama de una regla rica de `firewalld` que lo
+  permite es preventiva: esas reglas hoy no se pueden quitar desde la ventana), al mandar una zona o
+  una interfaz a una zona cuyo destino es ACCEPT, y al pasarlas a `drop` o `block` (o a una zona
+  cuyo destino descarta o rechaza). El destino de cada zona es el que informa `firewalld` (línea
+  `target:` del listado o clave `target` de `getZoneSettings2`) y llega a la vista como
+  `zoneTargets`. Los ficheros de zona solo se leen para las zonas que `firewalld` no informa; con la
+  lectura autorizada por D-Bus se pide el destino de todas las zonas, también las inactivas, así que
+  el aviso de destino desconocido desaparece al autorizar para las zonas cuyo destino informa
+  `firewalld`. Una zona cuyo destino no se puede leer (`failed`) queda desconocida y la lectura
+  sigue; si se deniega la autorización (un diálogo cerrado llega como denegado) o se agota el plazo,
+  mientras se leen solo destinos, se conservan las reglas ya leídas y el resto queda desconocido,
+  sin otro diálogo ni `firewall-cmd`, tampoco para la lectura permanente (`permanentLoaded` queda en
+  `false`). El destino es el de ejecución: con «Permanente», el guardado puede ser otro si no se
+  recargó (límite conocido). El directorio del administrador (`/etc/firewalld`, 0750 root en Fedora)
+  no lo puede leer el usuario: si un fichero no se puede comprobar, el destino queda desconocido y
+  la tarjeta lo avisa, sin tomar nunca el del paquete, que el administrador pudo cambiar. (3) El
+  idioma no quedaba fijado en todos los caminos: `run_argv` ya pasaba `LC_ALL=C` y `LANG=C`, pero
+  `LANGUAGE` lo leen `gettext` y `ufw` antes que `LC_ALL` y `pkexec` lo conserva, así que con
+  `LANGUAGE=es` el estado de `ufw`, que solo se lee en inglés, se interpretaba mal. Ahora
+  `run_argv`, el prefijo `/usr/bin/env LC_ALL=C LANG=C LANGUAGE=` (sin `systemd-run`) y
+  `--setenv=LANGUAGE=` (con él) vacían también `LANGUAGE`, sin cambiar la acción de polkit. La
+  integración continua instala `firewalld` (repositorio oficial) y la prueba de los puertos de los
+  servicios con los ficheros reales ya no se omite.
+
 - **El aviso «ocupado» del formulario de unión a una red Wi-Fi ya no oculta el error del intento
   que lo contesta (#421).** Si pulsabas Intro con el servicio de red ocupado, el formulario decía
   que estaba ocupado; si volvías a enviar justo cuando quedaba libre y la unión fallaba (contraseña
