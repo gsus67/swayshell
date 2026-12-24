@@ -1385,17 +1385,40 @@ def scene_entries(outputs, scales, custom, keys):
 def scene_match(scene, outputs, keys):
     """(pantallas de la escena con su conector de ahora, cuántas de las encendidas faltan).
 
-    El monitor se reconoce por su clave y también por marca, modelo y serie: no basta el conector.
-    Uno apagado en la escena que no está conectado no importa.
+    El monitor se reconoce por su clave y, si esta ha cambiado (es el conector cuando hay un gemelo
+    idéntico conectado, y la marca, modelo y serie cuando no), por su mismo conector o por su marca,
+    modelo y serie si solo hay un candidato. Entre candidatos ambiguos no se elige y un monitor nunca
+    se asigna a dos entradas. Uno apagado en la escena que no está conectado no importa.
     """
-    found = {keys[output["name"]][0]: output for output in outputs}
+    free = {output["name"]: output for output in outputs}
+    chosen = {}
+
+    def take(index, output):
+        chosen[index] = output
+        del free[output["name"]]
+
+    by_key = {keys[output["name"]][0]: output for output in outputs}
+    for index, saved in enumerate(scene):
+        output = by_key.get(saved["key"])
+        if output is not None and same_monitor(saved, output):
+            take(index, output)
+    for index, saved in enumerate(scene):
+        output = free.get(saved["name"])
+        if index not in chosen and output is not None and same_monitor(saved, output):
+            take(index, output)
+    candidates = {index: [output for output in free.values() if same_monitor(saved, output)]
+                  for index, saved in enumerate(scene) if index not in chosen}
+    for index, options in candidates.items():
+        # Si otra entrada puede ser el mismo monitor, tampoco se sabe cuál es cuál.
+        if len(options) == 1 and sum(options[0] in other for other in candidates.values()) == 1:
+            take(index, options[0])
     entries, missing = [], 0
-    for saved in scene:
-        output = found.get(saved["key"])
-        if output is None or not same_monitor(saved, output):
+    for index, saved in enumerate(scene):
+        if index not in chosen:
             missing += saved["active"]
             continue
-        entries.append({**{key: value for key, value in saved.items() if key != "key"}, "name": output["name"]})
+        entries.append({**{key: value for key, value in saved.items() if key != "key"},
+                        "name": chosen[index]["name"]})
     return entries, missing
 
 

@@ -14,7 +14,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `scene-delete` y `scene-apply` en `display_cli.py`). Recuperar una escena usa la misma validación,
   cuenta atrás y vuelta atrás que los demás cambios de disposición y nunca deja todos los monitores
   apagados; si falta un monitor encendido de la escena, se avisa y no se ordena nada. Los monitores se
-  identifican por marca, modelo y serie antes que por conector. Se guardan en
+  identifican por marca, modelo y serie antes que por conector (si la clave guardada cambia porque se
+  conecta o desconecta un gemelo idéntico, se reconoce por el mismo conector o por un único candidato, nunca
+  entre ambiguos ni con un monitor para dos entradas). «No hay escenas guardadas» y «No se encontraron
+  pantallas» solo salen tras una lectura terminada. Se guardan en
   `~/.config/swayshell/display-scenes.json` con escritura atómica y nombres validados (nunca rutas), y no
   se añade ningún sondeo al arrancar. Un monitor encendido que no es de la escena se apaga al recuperarla;
   borrar y sustituir una escena piden confirmación (para sustituir, `scene-save` con un nombre que ya

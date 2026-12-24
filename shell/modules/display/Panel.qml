@@ -14,6 +14,8 @@ Item {
 
     readonly property var scales: [1, 1.2, 1.5, 2]
     property var outputs: []
+    // Ya salió bien una lectura de las pantallas: antes, la lista vacía es «aún no se sabe», no «no hay».
+    property bool outputsRead: false
     property var keyboard: null
     property string readError: ""
     property string writeError: ""
@@ -295,6 +297,9 @@ Item {
     property bool scenesAgain: false
     // La última lectura de las escenas falló (clave de error): vacío y fallo no se confunden.
     property string scenesError: ""
+    // Ya terminó una lectura de las escenas desde que se desplegó la sección: mientras corre la primera,
+    // la lista vacía es «aún no se sabe», no «no hay ninguna».
+    property bool scenesRead: false
     // La escena por la que se pregunta, {kind: "delete" | "replace", name}, o null: borrar y guardar con
     // un nombre que ya existe piden confirmación. Lo segundo lo decide el CLI, no la lista (que puede
     // estar desfasada: otro proceso guarda o borra): se pregunta al recibir display.error_scene_exists,
@@ -304,6 +309,7 @@ Item {
     function toggleScenes(): void {
         scenesOpen = !scenesOpen;
         sceneAsk = null;
+        scenesRead = false;
         if (scenesOpen)
             readScenes();
     }
@@ -1046,6 +1052,7 @@ Item {
                 }
                 panel.checkAsked();
                 panel.keyboard = result.keyboard;
+                panel.outputsRead = true;
                 panel.readError = "";
             } catch (failure) {
                 panel.readError = panel.errorKey(String(failure.message ?? ""));
@@ -1184,6 +1191,9 @@ Item {
                 failed = key.startsWith("display.error_") ? key : "display.error_scenes_read";
             }
             panel.scenesError = failed;
+            // Con otra lectura pedida mientras esta corría (la sección se desplegó entonces), esta puede
+            // ser anterior: aún no se sabe.
+            panel.scenesRead = !panel.scenesAgain;
             // Sin cambios no se recrean los botones: un evento no debe quitar el foco.
             if (JSON.stringify(read) !== JSON.stringify(panel.scenes)) {
                 // Al reasignar se recrean los botones: se anota dónde estaba el teclado, salvo que ya
@@ -1467,7 +1477,7 @@ Item {
 
         Text {
             width: parent.width
-            visible: panel.outputs.length === 0
+            visible: panel.outputsRead && panel.outputs.length === 0
             text: I18n.t("display.no_outputs")
             textFormat: Text.PlainText
             wrapMode: Text.WordWrap
@@ -1727,7 +1737,7 @@ Item {
 
         Text {
             width: parent.width
-            visible: panel.tab === 0 && panel.scenesOpen && panel.scenesError === ""
+            visible: panel.tab === 0 && panel.scenesOpen && panel.scenesRead && panel.scenesError === ""
                 && (panel.scenes ?? []).length === 0
             text: I18n.t("display.scenes_empty")
             textFormat: Text.PlainText

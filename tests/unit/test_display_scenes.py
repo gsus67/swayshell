@@ -322,6 +322,71 @@ class SceneTests(unittest.TestCase):
         self.assertTrue(all("eDP-2" in call for call in sway.commands))
         self.assertEqual(sway.state()["eDP-2"]["x"], 0)
 
+    @staticmethod
+    def twin(name, x=None):
+        """Otro monitor idéntico al primero (misma marca, modelo y serie) en otro conector."""
+        twin = copy.deepcopy(OUTPUTS[0])
+        twin["name"] = name
+        if x is None:
+            twin.update(active=False, rect={"x": 0, "y": 0, "width": 0, "height": 0})
+            for field in ("scale", "transform", "current_mode"):
+                del twin[field]
+        else:
+            twin["rect"]["x"] = x
+        return twin
+
+    def assert_scene_found(self, outputs):
+        code, result = self.run_cli("scenes", sway=FakeSway(outputs=outputs))
+        self.assertEqual((code, [(item["name"], item["missing"]) for item in result["scenes"]]), (0, [(NAME, False)]))
+        sway = FakeSway(outputs=outputs)
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway)[0], 0)
+        return sway
+
+    def assert_scene_missing(self, outputs):
+        code, result = self.run_cli("scenes", sway=FakeSway(outputs=outputs))
+        self.assertEqual((code, [(item["name"], item["missing"]) for item in result["scenes"]]), (0, [(NAME, True)]))
+        sway = FakeSway(outputs=outputs)
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway),
+                         (1, {"ok": False, "error": "display.error_scene_missing"}))
+        self.assertEqual(sway.commands, [])
+
+    def test_a_twin_connected_later_does_not_lose_the_monitor_of_the_same_connector(self):
+        # Con un gemelo idéntico la clave pasa a ser el conector: la guardada ya no aparece.
+        self.save()
+        self.assertEqual(self.stored()[NAME][0]["key"], "BOE 0x0BCA 0x00000000")
+        sway = self.assert_scene_found(OUTPUTS + [self.twin("DP-2")])
+        self.assertEqual(sway.commands, [])
+
+    def test_a_twin_gone_later_does_not_lose_the_monitor_saved_under_its_connector(self):
+        self.save(outputs=OUTPUTS + [self.twin("DP-2")])
+        self.assertEqual(self.stored()[NAME][0]["key"], "eDP-1")
+        sway = self.assert_scene_found(OUTPUTS)
+        self.assertEqual(sway.commands, [])
+
+    def test_a_monitor_is_found_by_identity_when_it_is_the_only_candidate(self):
+        # Su marca no se puede escribir en una clave: se guardó bajo el conector y ahora está en otro.
+        self.save()
+        self.assertEqual(self.stored()[NAME][1]["key"], "HDMI-A-1")
+        moved = copy.deepcopy(OUTPUTS)
+        moved[1]["name"] = "HDMI-A-2"
+        self.assert_scene_found(moved)
+
+    def test_identical_candidates_are_never_chosen_between(self):
+        self.save()
+        # El monitor guardado en eDP-1 pudo ser cualquiera de los dos, que ya no están en ese conector.
+        moved = copy.deepcopy(OUTPUTS)
+        moved[0]["name"] = "eDP-2"
+        self.assert_scene_missing(moved + [self.twin("DP-2")])
+        # Y el guardado junto a un gemelo apagado no se reconoce en un conector nuevo: pudo ser el gemelo.
+        self.save("pareja", OUTPUTS + [self.twin("DP-2")])
+        self.assertEqual(self.run_cli("scene-apply", "pareja", sway=FakeSway(outputs=moved))[0], 1)
+
+    def test_one_monitor_is_never_assigned_to_two_entries_of_the_scene(self):
+        self.save(outputs=[self.twin("DP-1", 0), self.twin("DP-2", 1920)] + OUTPUTS[1:2])
+        self.assertEqual([entry["key"] for entry in self.stored()[NAME][:2]], ["DP-1", "DP-2"])
+        # Solo queda un gemelo y en un conector nuevo: podría ser cualquiera de las dos entradas.
+        self.assert_scene_missing([self.twin("DP-3", 0)] + OUTPUTS[1:2])
+
     def test_never_leaves_every_monitor_off(self):
         only = [copy.deepcopy(OUTPUTS[0]), copy.deepcopy(OUTPUTS[2])]
         self.save("a", only)
@@ -628,6 +693,16 @@ class ScenePanelTests(unittest.TestCase):
         self.assertIn("objectName: \"displayScenesError\"", self.source)
         self.assertIn('panel.scenesError === ""', self.source)
         self.assertIn("panel.scenesError = failed;", self.source)
+
+    def test_the_empty_messages_wait_for_a_finished_read(self):
+        # Mientras corre la primera lectura la lista vacía es «aún no se sabe», no «no hay».
+        self.assertIn("property bool scenesRead: false", self.source)
+        self.assertIn("panel.scenesOpen && panel.scenesRead && panel.scenesError === \"\"", self.source)
+        self.assertIn("scenesRead = false;", self.source)
+        self.assertIn("panel.scenesRead = !panel.scenesAgain;", self.source)
+        self.assertIn("property bool outputsRead: false", self.source)
+        self.assertIn("visible: panel.outputsRead && panel.outputs.length === 0", self.source)
+        self.assertIn("panel.outputsRead = true;", self.source)
 
     def test_delete_and_replace_ask_first(self):
         for part in ("function askDeleteScene(", "function confirmScene(", "property var sceneAsk",

@@ -1283,7 +1283,7 @@ que la escena sigue valiendo si el monitor cambia de puerto. El nombre tiene de 
 `. ( ) + -`, más las marcas combinantes (categoría Unicode M) que van detrás de una
 letra o un dígito («हिन्दी»; nunca al principio ni tras un espacio o un signo): nunca
 es una ruta ni lleva «_». Se normaliza a NFC antes de validarlo y compararlo, de
-modo que «Café» escrito con la tilde combinada o suelta es la misma escena (un archivo con
+modo que «Café» escrito con la «é» compuesta (é) o con la tilde combinante (e + ◌́) es la misma escena (un archivo con
 un nombre sin normalizar se rechaza). El archivo se lee de forma estricta: si no es válido
 (JSON mal formado, claves repetidas, valores fuera de rango, una pantalla sin `active`
 booleano, una escena sin ninguna pantalla encendida, un enlace simbólico), todas las órdenes responden
@@ -1293,6 +1293,10 @@ se guarda. Al desinstalar no se toca: el desinstalador no conoce `display-scenes
 controlador de programas de Windows), así que las escenas se conservan, igual que `outputs.conf`.
 
 `scene-apply` reconoce los monitores de la escena aunque cambien de conector. Si
+la clave guardada ya no aparece (pasa al conectar o desconectar un gemelo idéntico, con la
+misma marca, modelo y serie, que cambia la clave de ambos), reconoce el monitor por su mismo
+conector o por su marca, modelo y serie si solo hay un candidato; entre candidatos ambiguos
+no elige ni asigna un monitor a dos entradas, y lo da por ausente. Si
 falta alguno que estaba encendido, no ordena nada; uno apagado en la escena que no
 está conectado no cuenta. Si todos están, aplica como `apply` solo en las pantallas
 que difieren y apaga los monitores encendidos que no son de la escena (si ya está todo
@@ -1314,7 +1318,9 @@ anterior. Solo las lee al
 desplegar la sección, cada vez que cambia lo leído de las pantallas con ella desplegada
 y tras guardar o borrar: al abrir el panel no lanza ninguna orden más. Si la lectura
 falla se muestra el error (no «No hay escenas guardadas»): el del CLI si trae clave, y
-`display.error_scenes_read` si su salida no se interpreta. La lista
+`display.error_scenes_read` si su salida no se interpreta. «No hay escenas guardadas» solo
+sale tras una lectura terminada, no mientras corre la primera; igual que «No se encontraron
+pantallas» solo sale tras una lectura buena de las pantallas. La lista
 solo se rehace si ha cambiado, para que los botones no pierdan el foco del teclado, y
 si se rehace con la pregunta de borrar abierta, el teclado vuelve a su «Cancelar».
 
