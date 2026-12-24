@@ -1036,9 +1036,10 @@ npm, el terminal muestra el comando completo y pregunta antes de ejecutarlo.
   nuevo de `/var/tmp` propiedad de root (ignora `TMPDIR`) y solo si la huella
   coincide con la mostrada lo instala
   `dnf5 --no-plugins --setopt=localpkg_gpgcheck=True` con un entorno limpio, de
-  modo que `dnf5` también vuelva a comprobar la firma de esa copia. Como lo que corre como root es ahora Python además de `dnf5`, una
-  regla de `sudoers` que solo permita `dnf5` ya no vale. Si el archivo cambió,
-  no instala. La descarga se elimina al terminar. La opción aparece en sistemas y
+  modo que `dnf5` también vuelva a comprobar la firma de esa copia. Como lo
+  que corre como root es ahora Python además de `dnf5`, una regla de `sudoers`
+  que solo permita `dnf5` ya no vale. Si el archivo cambió, no instala. La
+  descarga se elimina al terminar. La opción aparece en sistemas y
   arquitecturas compatibles. [ChatGPT para
   Linux](https://learn.chatgpt.com/docs/linux/linux-app)
 - OpenCode usa npm con el prefijo de usuario `~/.local` (`opencode-ai`), incluye

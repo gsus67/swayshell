@@ -831,10 +831,11 @@ def verified_umu_asset(filename, digest):
 # FIFO or a device would block it or fill the disk) and is streamed in chunks, never whole in memory, into a
 # directory that root creates in a fixed place (TMPDIR is ignored) while its SHA-256 is computed; dnf5 gets
 # a clean environment (fixed PATH, locale variables and TERM kept) and only that copy. A hangup, a
-# termination or Ctrl-C while copying removes the directory and leaves quietly; once the copy phase ends,
-# however it ends (also with an exit for a file that is not what was verified), they are swallowed here (a
-# handler, not SIG_IGN, which dnf5 would inherit) so that one arriving during the cleanup cannot leave the
-# directory behind. Once dnf5 runs, the script waits for it to end its transaction (neither the script nor
+# termination or Ctrl-C while copying removes the directory and leaves quietly; the first one to arrive
+# swallows all of them before it raises, and once the copy phase ends, however it ends (also with an exit
+# for a file that is not what was verified), they are swallowed too (a handler, not SIG_IGN, which dnf5
+# would inherit), so that none can interrupt the cleanup and leave the directory behind. They are blocked
+# while the directory is created, so that none lands between its creation and the cleanup being armed. Once dnf5 runs, the script waits for it to end its transaction (neither the script nor
 # the menu kills it; Ctrl-C and a hangup also reach dnf5 directly, and what it does is up to dnf5 and rpm).
 # No backslash: the script is a normal string.
 RPM_INSTALL_SCRIPT = """import hashlib, os, signal, stat, subprocess, sys, tempfile
@@ -842,12 +843,13 @@ source, digest, limit, changed, failed, *command = sys.argv[1:]
 limit = int(limit)
 signals = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
 def swallow():
-    before = signal.pthread_sigmask(signal.SIG_BLOCK, signals)
     for number in signals:
         signal.signal(number, lambda number, frame: None)
-    signal.pthread_sigmask(signal.SIG_SETMASK, before)
+def leave(number, frame):
+    swallow()
+    sys.exit(128 + number)
 for number in signals:
-    signal.signal(number, lambda number, frame: sys.exit(128 + number))
+    signal.signal(number, leave)
 try:
     descriptor = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
 except OSError:
@@ -859,7 +861,9 @@ try:
     with os.fdopen(descriptor, "rb") as original:
         if not stat.S_ISREG(os.fstat(original.fileno()).st_mode):
             sys.exit(changed)
+        before = signal.pthread_sigmask(signal.SIG_BLOCK, signals)
         with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="swayshell-rpm-") as directory:
+            signal.pthread_sigmask(signal.SIG_SETMASK, before)
             copy = os.path.join(directory, "package.rpm")
             total = 0
             hasher = hashlib.sha256()
