@@ -16,6 +16,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   el aviso de una licencia) y cualquier otra palabra vigilada falla, también en esos archivos.
   `tests/unit/test_forbidden_words_job.py` ejecuta el script del CI sobre árboles temporales y
   comprueba que una palabra nueva en un archivo exceptuado falla.
+  El propio `security.yml` ya no está exento: escribe las palabras con corchetes para no
+  encontrarse a sí mismo.
 
 - **Prueba del menú Inicio limitada por tiempo (#418).** `tests/unit/test_startmenu.py` limitaba la
   espera por número de vueltas del temporizador, y ese límite podía agotarse cuando los procesos
