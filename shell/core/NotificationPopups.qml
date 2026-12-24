@@ -8,12 +8,13 @@ PanelWindow {
     id: popups
     required property var notifications
 
-    // Only local files and theme icon names may reach an image loader.
+    // Only local files and theme icon names may reach an image loader. A path is encoded part by part,
+    // so a `#` or `?` in it is not read as the fragment or the query of the URL.
     function iconSource(icon: string): string {
         if (!icon || icon.split("/").indexOf("..") !== -1)
             return "";
         if (icon.startsWith("/") && !icon.startsWith("//"))
-            return "file://" + icon;
+            return "file://" + icon.split("/").map(encodeURIComponent).join("/");
         if (icon.startsWith("file:///") && !icon.startsWith("file:////"))
             return icon;
         return /^[a-zA-Z0-9_.-]+$/.test(icon) ? PackagedIcons.resolve([icon]) : "";
@@ -133,14 +134,10 @@ PanelWindow {
                                     width: Math.min(implicitWidth, content.width)
                                     elideLabel: true
                                     label: modelData.text
-                                    onClicked: {
-                                        // Resident actions stay tracked until explicitly closed.
-                                        const notification = card.modelData;
-                                        const resident = notification.resident;
-                                        modelData.invoke();
-                                        if (resident)
-                                            notification.dismiss();
-                                    }
+                                    // A resident notification stays after its action (a player keeps its
+                                    // controls) until the user or the sender closes it; Quickshell closes
+                                    // the others itself when the action is invoked.
+                                    onClicked: modelData.invoke()
                                 }
                             }
                             IconButton {

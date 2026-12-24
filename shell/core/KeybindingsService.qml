@@ -204,6 +204,11 @@ Item {
         executable: "/usr/bin/python3"
         outputLimit: 1048576
         onCheckedChanged: if (checked && service.waitingForReader) service.readConfig()
+        // The check decided nothing (too slow, or ended by a signal): say so instead of waiting for ever.
+        onProbeEnded: if (service.waitingForReader) {
+            service.waitingForReader = false;
+            service.message("about.keys.unavailable");
+        }
         onFinished: (code, data) => {
             if (code !== 0) return service.message("about.keys.unavailable");
             try {
