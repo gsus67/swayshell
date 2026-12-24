@@ -24,6 +24,7 @@ from swayshell import shell_update
 from swayshell.foot_theme import stub_ini, theme_ini
 
 from tests.unit.probe_process import popen_in_group, run_in_group
+from tests.unit.test_install_ownership import OLD_BAR_UNITS
 
 # Executables of the base system the installer already requires (systemd, coreutils, util-linux,
 # PAM, bash), so they need no package of their own.
@@ -569,6 +570,114 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((self.config_home / "xdg-desktop-portal").exists())
 
+    def test_uninstall_removes_the_portal_configuration_only_when_it_is_the_one_installed(self):
+        path = self.config_home / "xdg-desktop-portal/sway-portals.conf"
+        shipped = (ROOT / "config/sway-portals.conf").read_bytes()
+        self.assertEqual(self.install("--yes", "--no-reload").returncode, 0)
+        self.assertEqual(path.read_bytes(), shipped)
+        dry = self.install("--uninstall", "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertTrue(self.said("install.dry_uninstall_portal", dry.stdout, path=path), dry.stdout)
+        self.assertEqual(path.read_bytes(), shipped)
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.said("install.portal_removed", result.stdout, path=path), result.stdout)
+        self.assertFalse(path.exists())
+        # The folder may hold the user's other portal files: it stays.
+        self.assertTrue(path.parent.is_dir())
+        # A second uninstall has nothing to say about it.
+        again = self.install("--uninstall")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        for key in ("install.portal_removed", "install.portal_kept"):
+            for text in (again.stdout, again.stderr):
+                self.assertFalse(self.said(key, text, path=path), text)
+
+    def test_uninstall_keeps_a_portal_configuration_that_is_not_ours_and_says_so(self):
+        path = self.config_home / "xdg-desktop-portal/sway-portals.conf"
+        shipped = (ROOT / "config/sway-portals.conf").read_bytes()
+        target = self.home / "portals-of-the-user.conf"
+
+        def edit(_):
+            path.write_bytes(shipped + b"# mine\n")
+
+        def link(_):
+            target.write_bytes(shipped)
+            path.unlink()
+            path.symlink_to(target)
+
+        for name, change in (("edited", edit), ("symlink with the same bytes", link)):
+            with self.subTest(name):
+                self.assertEqual(self.install("--yes", "--no-reload").returncode, 0)
+                change(path)
+                before = (path.is_symlink(), path.read_bytes())
+                dry = self.install("--uninstall", "--dry-run")
+                self.assertEqual(dry.returncode, 0, dry.stderr)
+                self.assertTrue(self.said("install.dry_portal_kept", dry.stdout, path=path), dry.stdout)
+                self.assertFalse(self.said("install.portal_kept", dry.stderr, path=path), dry.stderr)
+                self.assertFalse(self.said("install.dry_uninstall_portal", dry.stdout, path=path), dry.stdout)
+                result = self.install("--uninstall")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(self.said("install.portal_kept", result.stderr, path=path), result.stderr)
+                self.assertFalse(self.said("install.portal_removed", result.stdout, path=path), result.stdout)
+                self.assertEqual((path.is_symlink(), path.read_bytes()), before)
+                path.unlink()
+
+    def test_terminal_install_says_it_cannot_offer_tty1_for_a_shell_without_a_profile(self):
+        profiles = (".bash_profile", ".bash_login", ".profile", ".zprofile")
+        for shell in ("fish", "tcsh", "nu"):
+            with self.subTest(shell=shell):
+                self.env["SHELL"] = f"/usr/bin/{shell}"
+                result = self.install_with_login_answer(b"")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(self.said("install.tty_login_unsupported", result.stderr, login_shell=shell),
+                                result.stderr)
+                self.assertNotIn("tty1? [S/n]", result.stderr)
+                for name in profiles:
+                    self.assertFalse((self.home / name).exists(), name)
+        # With a display manager the question would not have been asked either: nothing to explain.
+        (self.home / "display-manager").write_text("", encoding="utf-8")
+        self.env["SHELL"] = "/usr/bin/fish"
+        result = self.install_with_login_answer(b"")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.said("install.tty_login_unsupported", result.stderr, login_shell="fish"),
+                         result.stderr)
+
+    def test_install_without_a_terminal_does_not_complain_about_the_shell(self):
+        self.env["SHELL"] = "/usr/bin/fish"
+        result = self.install("--yes", "--no-reload")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.said("install.tty_login_unsupported", result.stderr, login_shell="fish"),
+                         result.stderr)
+
+    def test_install_retires_an_edited_legacy_unit_of_an_old_git_checkout_with_a_copy(self):
+        self.unit_dir.mkdir(parents=True)
+        old = self.unit_dir / "sway-bar.service"
+        edited = OLD_BAR_UNITS[0] + b"Environment=MINE=1\n"
+        old.write_bytes(edited)
+        for _ in range(2):
+            result = self.install()
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(old.exists())
+        self.assertEqual(old.with_name(old.name + ".swayshell.bak").read_bytes(), edited)
+
+    def test_every_python_the_installer_runs_is_the_validated_one_in_isolated_mode(self):
+        # A python3 first in the PATH that records how it is called. The installer validates it once
+        # and must then run it as "$translator -I ..." (or "-I -B" / "-IB", which also skip the bytecode),
+        # never as a bare `python3` found again later.
+        calls = self.home / "python3.log"
+        self.executable("python3", f'printf "%s\\n" "$1" >> "{calls}"\nexec "{sys.executable}" "$@"\n')
+        self.set_sway_session()
+        self.write_sway_config(b"# Sway config\n")
+        result = self.install_with_login_answer(b"\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        first_arguments = calls.read_text(encoding="utf-8").splitlines()
+        self.assertTrue(first_arguments)
+        # The CLI is started by its own `#!/usr/bin/env python3` line: that call is not the installer's.
+        own_calls = [argument for argument in first_arguments if argument != str(ROOT / "bin/swayshellctl")]
+        self.assertTrue(own_calls, first_arguments)
+        self.assertLessEqual(set(own_calls), {"-I", "-IB"}, first_arguments)
+        self.assertIn(b"exec sway", (self.home / ".bash_profile").read_bytes())
+
     def write_sway_config(self, content):
         self.sway_config.parent.mkdir(parents=True, exist_ok=True)
         self.sway_config.write_bytes(content)
@@ -923,7 +1032,9 @@ class InstallTests(unittest.TestCase):
         old_config.write_text('{"bar": {"height": 34}}\n', encoding="utf-8")
         self.unit_dir.mkdir(parents=True)
         old_unit = self.unit_dir / "sway-bar.service"
-        old_unit.write_bytes((ROOT / "systemd/swayshell.service").read_bytes())
+        # The unit a git checkout of sway-bar really published (paths under %E/sway-bar/app), not
+        # the current one: the test would otherwise hide that the old one was treated as foreign.
+        old_unit.write_bytes(OLD_BAR_UNITS[-1])
         wants_dir = self.unit_dir / "sway-session.target.wants"
         wants_dir.mkdir()
         old_enablement = wants_dir / old_unit.name
@@ -945,6 +1056,8 @@ class InstallTests(unittest.TestCase):
                 self.assertIn("app", result.stderr)
 
         self.assertFalse(old_unit.exists())
+        # Intact as published: nothing worth a copy.
+        self.assertFalse(old_unit.with_name(old_unit.name + ".swayshell.bak").exists())
         self.assertFalse(old_enablement.is_symlink())
         self.assertTrue(overrides.is_dir())
         unit = self.unit_dir / "swayshell.service"
@@ -1562,7 +1675,8 @@ class InstallTests(unittest.TestCase):
         exe_files = self.exe_registration()
         app.unlink()
         replace(app)
-        files = (*units, self.sway_config, profile, stub, fragment, *exe_files)
+        portal = self.config_home / "xdg-desktop-portal/sway-portals.conf"
+        files = (*units, self.sway_config, profile, stub, fragment, portal, *exe_files)
         before = {path: path.read_bytes() for path in files}
         links = {link: os.readlink(link) for link in (self.cli_link, keys)}
         self.assertIn(b"exec sway", before[profile])
@@ -1583,6 +1697,11 @@ class InstallTests(unittest.TestCase):
                                 "install.exe_handler_remove_failed"):
                     for stream_text in (result.stdout, result.stderr):
                         self.assertFalse(self.said(exe_key, stream_text), stream_text)
+                # Nor the portal configuration: it is neither removed nor announced as kept.
+                for portal_key in ("install.dry_uninstall_portal", "install.portal_removed",
+                                   "install.portal_kept", "install.dry_portal_kept"):
+                    for stream_text in (result.stdout, result.stderr):
+                        self.assertFalse(self.said(portal_key, stream_text, path=portal), stream_text)
                 # Nothing about Foot or the links is announced, changed or removed.
                 for stream_text in (result.stdout, result.stderr):
                     self.assertNotIn(str(stub.parent), stream_text)
@@ -3040,7 +3159,7 @@ class InstallTests(unittest.TestCase):
         result = self.install("--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
         for name in ("qrencode + wl-clipboard", "NetworkManager + curl + iputils", "pciutils",
-                     "fwupd", "power-profiles-daemon", "brightnessctl", "polkit + udev"):
+                     "fwupd", "power-profiles-daemon", "brightnessctl + ddcutil", "polkit + udev"):
             self.assertIn(f"  - {name}.", result.stderr)
         self.assertNotIn("Comando de instalación", result.stderr)
         self.assertNotIn("[S/n]", result.stderr)

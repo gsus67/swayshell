@@ -14,6 +14,288 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   error. Ahora limita por tiempo (30 s sin cambiar de fase y 100 s en total) y el mensaje de fallo
   indica el estado de carga de mantenimiento y aplicaciones.
 
+- **Siete fallos del instalador (#411).**
+  - El acceso por consola en `tty1` ya no se ofrece cuando `login_profile()` está vacío (fish,
+    tcsh, nu…): el instalador no pasa `--tty-login` a la ventana y, en modo terminal con entrada
+    interactiva y sin gestor de pantalla, avisa con el nombre de la shell
+    (`install.tty_login_unsupported`) en vez de omitirlo en silencio.
+  - Desinstalar retira `~/.config/xdg-desktop-portal/sway-portals.conf` si es un archivo normal
+    idéntico a `config/sway-portals.conf` y el enlace `app` es de esta copia o no existe
+    (`install.portal_removed`; en la previsualización, `install.dry_uninstall_portal`). Con `app`
+    de esta copia o sin `app`, un archivo editado o enlazado se conserva y se avisa
+    (`install.portal_kept` / `install.dry_portal_kept`). Si `app` existe y no es el enlace de esta
+    copia (otra copia, un archivo o directorio normal o un enlace roto), se conserva y entra en
+    `install.blocks_kept` / `install.dry_blocks_kept`.
+  - `install.log` ya no se trunca: cada ejecución añade una cabecera con la fecha
+    (`install.log_header`) y, pasado 1 MiB, el registro anterior pasa a `install.log.1`.
+  - `edit_sway`, `edit_login` y la recarga de Sway usan el `python3` validado (≥ 3.11) y no el
+    primero del `PATH`.
+  - `is-arch`, `installer-arch`, la siembra de `default_apps.py` y la instalación de `mise`
+    también ejecutan Python con `-I`; `shell/modules/startmenu/default_apps.py`
+    cambia su ruta de importación en consecuencia.
+  - Las unidades `sway-bar.service` que instalaban las copias anteriores al cambio de nombre
+    (rutas `%E/sway-bar/app`) se reconocen como propias (`LEGACY_UNIT` en
+    `lib/swayshell/units.py`, con sus SHA-256) y se retiran sin dejar dos barras; las editadas
+    conservan su copia `.swayshell.bak`. Las pruebas usan ya el contenido real de esas unidades.
+  - `bootstrap.sh` rechaza ejecutarse como root en el idioma del sistema (antes solo en español);
+    se añade una prueba para `en@*` en ambos scripts (la regla ya lo cubría).
+
+- **El panel de pantallas ajusta el brillo de cada monitor (#214).** Cada monitor activo tiene un
+  control de brillo en sus ajustes. El portátil usa `brightnessctl` y los monitores externos usan
+  DDC/CI con `ddcutil` (repositorios de Fedora), sin root ni cambios de grupos: si el usuario no
+  puede abrir `/dev/i2c-*`, falta una herramienta, el monitor no admite DDC/CI o no se encuentra su
+  bus, el control queda desactivado y dice la razón, sin intentar elevar permisos. El brillo se
+  consulta al abrir el panel y cuando cambia el conjunto de monitores activos, nunca al arrancar.
+  Los subcomandos `brightness` y `brightness-set` de `display_cli.py` lanzan los programas sin
+  shell, con tiempo máximo y con el dispositivo, el bus y el porcentaje validados. `ddcutil` se
+  ofrece como paquete opcional en el instalador (Fedora y Arch); tras instalarlo hay que reiniciar
+  el equipo (su módulo `i2c-dev` y su permiso sobre los buses se aplican al reiniciar), y los
+  textos del panel lo dicen. Una lectura no pisa lo recién escrito (escritura y lectura no se
+  solapan), el brillo mínimo por DDC/CI nunca es 0, solo cuentan los buses i2c de la tarjeta de
+  vídeo y `brightness-set ddc` rechaza un bus que no lo sea antes de lanzar `ddcutil`, cada panel
+  interno usa su propia retroiluminación (el que no la tiene queda sin control, y la predeterminada
+  solo vale con un único panel y ninguna retroiluminación ligada a un conector)
+  y cambiar un monitor por otro en el mismo conector vuelve a leer el brillo. Una escritura
+  correcta no repite la lectura (incluye `ddcutil detect`, hasta 20 s): se muestra el porcentaje
+  que devuelve la escritura. Un fallo de lectura se dice como tal en vez de culpar al monitor
+  (también si fallan `ddcutil detect`, `getvcp` o `brightnessctl`: estado `error`), salvo que
+  `getvcp 10` responda `Unsupported feature code` (cualquier otra respuesta es `error`, y una
+  escritura `setvcp` que sale con error siempre falla) o que no haya ninguna retroiluminación
+  en `/sys/class/backlight` (`unsupported`); el fallo de una escritura sale solo
+  bajo su monitor y un bus denegado de un monitor concreto sale como acceso denegado; la clase
+  PCI de vídeo sigue la regla `udev` de `ddcutil` (`0x03*` en cualquier ancestro).
+
+- **Tamaño del texto de la interfaz ajustable (#214).** Ajustes → Pantalla ofrece 100 % (por
+  defecto), 115 %, 130 % y 150 %, también con `swayshellctl appearance textScale <valor>`. Se guarda
+  en `textScale` de `config.json` (validado como entero entre esas opciones), se publica en
+  `resolved.json` y escala `Theme.bodyFontSize` y `Theme.labelFontSize`, de las que cuelgan los
+  paneles y los menús, en todos los temas y al instante: los menús de Eleven y Crystal, la paleta de
+  búsqueda y los paneles de la barra crecen con él (hasta el tamaño de la pantalla) y las teselas y
+  filas de esos dos menús se dimensionan desde la altura real de la línea. La altura de la barra no
+  cambia. El mismo valor fija el `text-scaling-factor` de GTK con `scripts/gtk-appearance.py`
+  (quinto argumento, validado antes de cualquier efecto), pero solo mientras `config.json` declara
+  `textScale` (la primera vez que se cambia): sin él no se toca el ajuste de `gsettings` del
+  usuario. Las aplicaciones Qt, la ventana de autenticación de Polkit (proceso aparte) y el tema de
+  foot que usa la terminal del atajo (`pixelsize=14`) conservan su tamaño. «Por defecto» lo
+  restaura. Desinstalar no toca `gsettings`: el factor se queda como estaba (véase `docs/TEMAS.md`
+  para llevarlo a 1.00 o al valor del sistema, no al que había antes). Los paneles de Bluetooth,
+  procesador, gráfica, memoria, temperatura y pantalla, la vista de tareas y los campos de texto se
+  dimensionan con `Theme.scaled()`, y las terminales flotantes temáticas usan `Theme.bodyFontSize`
+  (de 13 a 20 píxeles); el porcentaje de batería de la barra de Eleven y Crystal sigue a la altura
+  de la barra y no crece. Un `resolved.json` anterior sin `textScale` se regenera y uno con un valor
+  no válido usa 100 con un aviso, sin descartar el resto. No añade sondeos al arrancar. También
+  corrige la prueba del menú Crystal, que fallaba según el equipo: la métrica de la fuente
+  sans-serif cambia de uno a otro (línea de 18 px en CI, 15 en local) y con la primera, tres filas
+  de anclados necesitan 545 px, hay 539 y el menú muestra dos, que es lo correcto. La prueba exigía
+  tres filas fijas; ahora calcula las esperadas a partir de las alturas medidas.
+
+- **El cortafuegos muestra y abre los puertos reales, avisa de más cambios peligrosos y fija el
+  idioma en todos los caminos (#409).** (1) Los atajos de servicios (Samba, VNC, Syncthing, mDNS,
+  DNS…) enseñaban un solo puerto y `ufw` abría solo ese, mientras que los servicios de `firewalld`
+  abren varios. Ahora la lista muestra todos los puertos de cada servicio, con su destino cuando lo
+  limita (mDNS: 224.0.0.251 y ff02::fb), y las reglas que se reconocen como abiertas son las que de
+  verdad lo cubren. En `ufw` los servicios de un solo puerto se ofrecen tal cual y, de los que
+  tienen varios, solo DNS y VNC (este con `5900:5903/tcp`), que una única regla abre sin dejar nada
+  fuera; Samba, Syncthing y mDNS se quitan de `ufw`, y pedirlos igualmente se rechaza. (2) La
+  tarjeta de confirmación exige ahora la casilla de reconocimiento, con su aviso de PELIGRO, también
+  al bloquear o rechazar el tráfico saliente de `ufw`, al quitar el servicio `ssh`, el puerto 22/tcp
+  o un rango de `ufw` que lo contiene (`20:25/tcp`) (la rama de una regla rica de `firewalld` que lo
+  permite es preventiva: esas reglas hoy no se pueden quitar desde la ventana), al mandar una zona o
+  una interfaz a una zona cuyo destino es ACCEPT, y al pasarlas a `drop` o `block` (o a una zona
+  cuyo destino descarta o rechaza). El destino de cada zona es el que informa `firewalld` (línea
+  `target:` del listado o clave `target` de `getZoneSettings2`) y llega a la vista como
+  `zoneTargets`. Los ficheros de zona solo se leen para las zonas que `firewalld` no informa; con la
+  lectura autorizada por D-Bus se pide el destino de todas las zonas, también las inactivas, así que
+  el aviso de destino desconocido desaparece al autorizar para las zonas cuyo destino informa
+  `firewalld`. Una zona cuyo destino no se puede leer (`failed`) queda desconocida y la lectura
+  sigue; si se deniega la autorización (un diálogo cerrado llega como denegado) o se agota el plazo,
+  mientras se leen solo destinos, se conservan las reglas ya leídas y el resto queda desconocido,
+  sin otro diálogo ni `firewall-cmd`, tampoco para la lectura permanente (`permanentLoaded` queda en
+  `false`). El destino es el de ejecución: con «Permanente», el guardado puede ser otro si no se
+  recargó (límite conocido). El directorio del administrador (`/etc/firewalld`, 0750 root en Fedora)
+  no lo puede leer el usuario: si un fichero no se puede comprobar, el destino queda desconocido y
+  la tarjeta lo avisa, sin tomar nunca el del paquete, que el administrador pudo cambiar. (3) El
+  idioma no quedaba fijado en todos los caminos: `run_argv` ya pasaba `LC_ALL=C` y `LANG=C`, pero
+  `LANGUAGE` lo leen `gettext` y `ufw` antes que `LC_ALL` y `pkexec` lo conserva, así que con
+  `LANGUAGE=es` el estado de `ufw`, que solo se lee en inglés, se interpretaba mal. Ahora
+  `run_argv`, el prefijo `/usr/bin/env LC_ALL=C LANG=C LANGUAGE=` (sin `systemd-run`) y
+  `--setenv=LANGUAGE=` (con él) vacían también `LANGUAGE`, sin cambiar la acción de polkit. La
+  integración continua instala `firewalld` (repositorio oficial) y la prueba de los puertos de los
+  servicios con los ficheros reales ya no se omite.
+
+- **El aviso «ocupado» del formulario de unión a una red Wi-Fi ya no oculta el error del intento
+  que lo contesta (#421).** Si pulsabas Intro con el servicio de red ocupado, el formulario decía
+  que estaba ocupado; si volvías a enviar justo cuando quedaba libre y la unión fallaba (contraseña
+  errónea, por ejemplo), `WifiJoinForm.qml` seguía mostrando el aviso antiguo en lugar del error
+  hasta que el servicio quedaba libre otra vez. El aviso se retira ahora al aceptarse el envío. La
+  prueba de unión comprueba el texto del estado en el instante en que el servicio queda libre tras el
+  fallo, antes de que el temporizador del formulario pudiera retirar el aviso.
+
+- **Las pruebas de red (unión a una red Wi-Fi, servicio de red e IPv4) ya no fallan según la
+  carga de la máquina (#421).**
+  `test_joining_a_new_network_by_keyboard_sends_the_password_only_on_stdin` juzgaba en el tick
+  siguiente que el aviso «ocupado» del formulario había desaparecido, pero el formulario lo retira
+  desde un `Timer` de intervalo 0 y solo cuando el servicio queda libre: con carga el tick de la sonda
+  (40 ms) llegaba antes. La sonda espera ahora a esa condición. Además, las esperas eran de tiempo
+  fijo (por paso en la sonda y 20 s en total en Python) aunque cada ejecución de `nmcli` tarda más
+  con carga: la sonda reinicia su espera con cada tarea del servicio y `run_in_group` acepta
+  `progress`, de modo que el límite se cuenta desde el último avance (cada `nmcli` registrado) y
+  solo se agota ante una ejecución detenida (tope: seis veces el plazo); si se agota, el error
+  indica el tiempo transcurrido de verdad y no el plazo. Los temporizadores fijos de las sondas de
+  panel y de unión (9 s desde el arranque) cuentan ahora ticks desde el último avance (un cambio de
+  tarea del servicio, una fila nueva) con un tope total (el de la sonda del panel, medido con el
+  reloj: 60 s), y sus procesos de Python se detienen por el último `nmcli` registrado o por un tope
+  superior al de la sonda. La de 5 s (servicio sin `nmcli`) cuenta los ticks en que el servicio
+  sigue ocupado, no desde el arranque, y informa tras más de 125 ticks (5 s como mínimo, el
+  margen de antes), muy por debajo de su plazo de 15 s.
+  Mismo origen en otras tres pruebas de red (#421): la sonda del servicio de red y la de IPv4
+  (`test_processes_receive_credentials_on_stdin_and_apply_only_edited_ipv4` acababa con «Network
+  test timed out at step 9 active», e `test_ipv4_saved_updates_form_immediately_and_errors_recover`
+  igual) tenían 5 s en total para unas treinta ejecuciones de `nmcli`, y el subproceso 10 s: ahora el
+  plazo (10 s) se cuenta desde el último avance del servicio y el del subproceso (20 s) desde el
+  último `nmcli` registrado, con topes de 1500 ticks (60 s como mínimo) y 120 s. Y las sondas de
+  unión pulsaban Intro con el servicio libre pero con la lectura IPv4 del perfil guardado aún
+  pendiente: el temporizador del formulario IPv4 (250 ms) la lanzaba entre dos teclas, porque cada
+  evento de teclado deja correr el bucle de eventos, y el Intro solo recibía el aviso «ocupado»
+  (`test_the_join_form_keeps_the_notices_that_name_a_temporary_profile`, «Error: joining»). Las
+  teclas se envían ahora cuando esa lectura ha terminado. En este último caso no hay defecto del
+  producto: el servicio avisa de que está ocupado, como debe.
+
+- **Con Eleven o CrystalShell y el Bluetooth suelto activado se llega a los dispositivos desde
+  Ajustes rápidos (#404).** La tira de estado oculta el botón suelto de Bluetooth, pero el panel
+  solo mostraba la lista de dispositivos y el emparejamiento con el módulo suelto apagado
+  (`looseBluetoothOff` no miraba `stoodIn`), así que no había forma de llegar a ellos. Ahora
+  también los muestra, y vuelve a leer los dispositivos, cuando la barra asigna el Bluetooth a este
+  botón, como ya hacía con la red. `docs/TEMAS.md` deja de decir que `enable <módulo>` devuelve el
+  botón a la barra mientras el botón de Ajustes rápidos lo sustituye, y recoge la lista de
+  Bluetooth entre lo que el panel ofrece. Pruebas en `test_quicksettings.py`.
+
+- **La tira de iconos de Ajustes rápidos aparece también con otros temas cuando el botón sustituye
+  a módulos (#405).** Con la disposición Eleven o Crystal aplicada desde la terminal sobre otro
+  tema (`cielo`, `retro-terminal`…), los módulos sueltos `network`, `bluetooth` y `audio` quedan
+  apagados y no están ni en la barra ni en la bandeja: el botón de Ajustes rápidos mostraba el
+  icono genérico y se perdía el estado de la red y del volumen. Fuera de Eleven y CrystalShell la
+  tira solo existía con esos temas. Ahora el botón la activa cuando declara algún
+  módulo como suyo y dibuja solo los iconos de esos módulos, para que ninguno se repita; con la
+  lista vacía vuelve el icono genérico. Con otro tema declara como sustituidos los módulos que
+  la bandeja conserva (el caso de un módulo guardado en la flecha) y los módulos sueltos que la
+  disposición apagó (`network` sin `moduleEnabled`, `bluetooth`, `audio` o `battery` sin
+  servicio) que tienen algún estado que mostrar; uno suelto que sigue en la barra no se repite.
+  Lo declarado sale solo del estado del propio botón, nunca de lo que la barra le asigna
+  (`stoodIn`): antes el ancho del botón dependía de esa respuesta y, en una barra estrecha, la
+  barra quitaba y devolvía módulos sin parar. Para distinguir lo que apagó la disposición de lo
+  que apagó el usuario, el shell lee la copia que la disposición guarda para deshacerse
+  (`eleven-layout.json` o `crystal-layout.json`) con el nuevo adaptador `core/LayoutCopy.qml`
+  y la expone como `services.layoutOff`: un módulo suelto que el usuario apagó antes de aplicar la
+  disposición (por ejemplo la batería) ya no reaparece como icono; la copia solo guarda su estado
+  entonces, así que uno reactivado después y vuelto a apagar sí se muestra. Solo se acepta una copia
+  de versión 1 con `modules` como objeto; el adaptador es más permisivo que `swayshellctl`, que
+  además rechaza otras claves, versiones no enteras y copias demasiado anidadas o que no son un
+  archivo regular. La copia se vigila a sí misma (un `FileView` con `watchChanges`, que también ve
+  el archivo creado o borrado tras arrancar porque vigila el directorio), de modo que una copia
+  creada o deshecha después se nota sin reiniciar; si el directorio de estado no existe al arrancar,
+  no se nota hasta reiniciar el shell. El audio se sigue mostrando aunque no haya dispositivo
+  cuando lo apagó la disposición o lo lleva el botón. Los widgets de Ajustes
+  rápidos, brillo, luz nocturna, energía y reloj, y también los de CPU, memoria, GPU,
+  temperatura y VPN, leen sus servicios con `services?.X`, de modo que un servicio ausente (aún
+  sin cargar o mientras el widget se destruye) no los rompe. Pruebas en `test_quicksettings.py`,
+  `test_replaced_modules.py` (con el widget real en una barra estrecha) y `test_layout_copy.py`.
+
+- **SELinux: ninguna regla cubre una carpeta personal entera ni nada oculto de ella, con
+  ningún tipo, y «Volver a Enforcing» avisa de que dura hasta reiniciar (#407, #408).** La regla
+  de etiqueta de archivo `/home/ana/.ssh(/.*)?` con `user_home_t` se aceptaba (solo se
+  rechazaban los demás tipos) y, tras `restorecon`, cambiaba `ssh_home_t` y `gpg_secret_t` por
+  `user_home_t`: quitaba esa protección a las claves SSH y GPG y podía romper el acceso por
+  clave pública. Lo mismo ocurría con `/home/ana(/.*)?` (o `/home/ana`) y `user_home_t`: el
+  `restorecon -R` posterior recorría `.ssh` y `.gnupg`. Ahora cualquier componente oculto bajo
+  `/home` y cualquier carpeta personal entera se rechazan con cualquier tipo, `user_home_t`
+  incluido (`selinux.home_type_refused`, también en la interfaz, las alertas y el aviso del
+  texto); una carpeta personal ya tiene su etiqueta normal y no necesita regla, y una carpeta
+  visible concreta (`/home/ana/web`) sigue admitida. Lo mismo vale para la carpeta personal
+  de cualquier cuenta del equipo, también las de servicio como un usuario `git` con carpeta
+  en `/srv/git` (según la base de cuentas, sin umbral de uid ni leer `/etc/login.defs`; solo
+  quedan fuera `nobody` y los ids sin asignar, y un árbol web cuyo dueño es `root` o `apache`
+  no se toma por una carpeta personal), anidada (`/home/dominio/ana`) o fuera de `/home` (`/srv/ana`), y para lo oculto que haya
+  dentro: el ayudante consulta las cuentas (la base del sistema, el nombre que sugiere cada
+  carpeta de la ruta y el dueño de la carpeta, para las que un servicio de directorio no
+  enumera) solo al previsualizar, aplicar o revisar una regla, nunca al arrancar; compara la
+  ruta y cada carpeta personal también con sus enlaces resueltos (`/home` enlazada a
+  `/var/home`); con `(/.*)?` recorre además, sin seguir enlaces, las carpetas que ya existen
+  bajo la base y rechaza la regla si alguna es la carpeta personal de su dueño (se detiene en
+  la primera), y también si el árbol no se puede leer, si una carpeta desaparece durante el
+  recorrido, si tiene más de 20000 carpetas (los archivos no se cuentan) o más de 16 niveles
+  (falla cerrado, con `selinux.home_scan_refused`, que dice que no se pudo comprobar y no que
+  la ruta sea una carpeta personal; en las alertas, `selinux.alert.reason_home_scan`);
+  en la lista de alertas las carpetas personales se calculan una sola vez por actualización.
+  El filtro de la interfaz solo aplica lo que dice la ruta y el rechazo del ayudante se
+  muestra con su texto en español e inglés. Límites que quedan: una cuenta que el sistema ni
+  enumera ni reconoce por ese nombre ni por el dueño de su carpeta, y una carpeta personal
+  que se crea después de escribir la regla. Se retira el aviso «sobre una carpeta
+  personal entera» (`selinux.ctx_access_user_home_t_over_home`), que ya no tiene uso. Por otra
+  parte, «Volver a Enforcing» ejecuta `setenforce 1`, que dura solo hasta reiniciar: con
+  `SELINUX=permissive` o `SELINUX=disabled` en la configuración de arranque el equipo vuelve a
+  `permissive` o arranca con SELinux desactivado, y ni la confirmación ni el resultado lo
+  decían. Ahora, con `configMode` en `permissive`, la confirmación
+  (`selinux.enforcing_confirm_restart`) y el resultado (`selinux.enforcing_applied_until_restart`)
+  lo avisan; con `configMode` en `disabled`, lo hacen `selinux.enforcing_confirm_disabled` y
+  `selinux.enforcing_applied_disabled`, en español e inglés. La confirmación, además, ya no
+  falla si la vista se crea sin el servicio (`selinux` nulo): lee el aviso una sola vez con
+  `enforcingNoticeKey`. Documentado en `docs/SELINUX.md`
+  y `docs/DISENO-SELINUX-FIREWALL.md`.
+
+- **Avisos residentes, comprobación lenta de ejecutables e iconos con `#` o `?` (#410).** Pulsar
+  una acción de un aviso residente (un reproductor con sus controles, por ejemplo) lo cerraba, al
+  revés de lo que dice la especificación: ahora el aviso residente se queda hasta que lo cierras tú
+  o la aplicación, y los no residentes los sigue cerrando Quickshell al ejecutar la acción. Si
+  `test -x` tardaba más de 1,5 s (el sistema cargado), `LocalRunner` daba el ejecutable por ausente
+  para siempre y el servicio de energía perdía Suspender, Reiniciar, Apagar e Hibernar hasta
+  reiniciar el shell: ahora un plazo vencido termina la orden con error sin decidir nada y la
+  próxima comprobación vuelve a preguntar. Los iconos de aviso con ruta local se codifican por
+  partes (`encodeURIComponent`), así que una ruta con `#` o `?` ya no se lee como fragmento o
+  consulta y el icono carga. Con pruebas que fallan sin el arreglo.
+  Además, una comprobación vencida (o matada con una señal) emite `probeEnded()`: antes, quien solo
+  llamaba a `check()` y esperaba `checked` se quedaba colgado, con el sondeo de gamma bloqueando el
+  interruptor y el control de Luz nocturna hasta reabrir el panel, los atajos sin mostrar «no
+  disponible» y el interruptor de Luz nocturna sin hacer nada. Ahora esas esperas terminan (los
+  atajos avisan y el interruptor vuelve a preguntar al pulsarlo), una orden pedida mientras la
+  comprobación vencida aún se cierra espera una comprobación nueva en vez de terminar sin haber
+  comprobado nada (igual que un `check()` suelto en ese hueco, que antes no hacía nada y dejaba
+  colgado a quien solo esperaba `checked`), y el servicio de perfiles de energía vuelve a
+  comprobar su herramienta al abrir el panel y, si esa comprobación vence con el panel abierto,
+  lo dice («no disponible») en vez de dejar los botones desactivados sin mensaje.
+
+- **La sesión se bloquea antes de suspender, hibernar o cerrar la tapa (#406).** El listener
+  gestionado de `swayidle` solo atendía `lock` (la orden de bloqueo de logind) y la inactividad:
+  al suspender, hibernar o cerrar la tapa el equipo dormía con la sesión abierta y al despertar
+  quedaba al descubierto. Ahora lleva `before-sleep` con el mismo comando de bloqueo; con `-w`,
+  `swayidle` mantiene el inhibidor de retraso de logind hasta que `swayshellctl lock` retorna,
+  que solo ocurre con la sesión ya bloqueada. Límite: logind no espera más de
+  `InhibitDelayMaxSec` (5 s por defecto; no se toca la configuración del sistema), y el bloqueo
+  puede tardar más (hasta 12 s por IPC, 3 s de confirmación y luego swaylock); pasado ese plazo
+  logind duerme sin esperar. Las líneas anteriores, sin `before-sleep`, se reconocen como propias
+  y se reescriben al instalar o actualizar, al aplicar un fondo y al refrescar el listener
+  (`swayshellctl set screen-off`); en los tres casos se detiene el `swayidle` en marcha y se
+  lanza el nuevo en la sesión. Un listener de `swayidle` del usuario se respeta y debe añadir
+  `before-sleep` por su cuenta (documentado en `docs/DISENO.md` y `docs/STARTMENU.md`).
+  Suspender e Hibernar del menú de energía ya no dependen de ese listener (`swayidle` es
+  opcional): bloquean primero, esperan a que la sesión conste bloqueada y, si no se confirma en
+  15 s, no duermen el equipo y lo avisan. No añade sondeos.
+
+- **Las notificaciones del lanzador .exe y de la limpieza del menú ya no muestran entidades HTML
+  (#403).** El servidor de notificaciones muestra texto plano (`bodyMarkupSupported: false`), pero
+  `notify_failure` de `run-exe.sh` y `report` de `cleanup.py` escapaban el cuerpo como HTML: un
+  nombre como `Tom & Jerry` salía como `Tom &amp; Jerry`. Ahora el cuerpo se envía sin entidades
+  HTML. `notify-send` interpreta las secuencias con barra invertida (`\n`, `\\`), así que las
+  barras se duplican para que el usuario las vea una sola vez: `run-exe.sh` ya lo hacía y lo sigue
+  haciendo; `cleanup.py` no lo hacía (un nombre con `\n` salía como salto de línea en el aviso) y
+  ahora las duplica solo al llamar al notificador, no en la salida estándar. Además `run-exe.sh`
+  sustituye por `�` antes de avisar todo lo no imprimible y los caracteres de formato del nombre
+  (U+202E, U+2028, los de control y los C1: la misma regla que `display_name` en la limpieza,
+  sin recortar el texto), y la captura de pantalla de `scripts/sway-keys.sh` duplica las barras
+  de la ruta que muestra. Las pruebas que fijaban el comportamiento erróneo
+  (`test_startmenu_maintenance.py`, `test_startmenu_cleanup.py`) ahora exigen texto sin entidades
+  y con las barras invertidas duplicadas.
+
 - **Las pruebas ya no dependen del idioma heredado del entorno (#402).** Con la regla de idioma
   del sistema (#397), `test_swayshellctl_lock_invokes_ipc_and_reports_error_when_unavailable`
   fallaba si quien las lanzaba tenía `LANG=en_US.UTF-8` (esperaba «No se pudo bloquear» y salía
@@ -23,6 +305,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   programas sin `config.json` dependa del idioma de quien las ejecuta; los procesos hijos de la
   ejecución conservan el idioma que cada prueba les da. Cubierto por
   `test_a_run_does_not_inherit_the_language_of_the_caller`; explicado en `CONTRIBUTING.md`.
+
 - **Una sola regla de idioma cuando `config.json` falta, no se puede leer o está dañado (#397,
   #400).** Antes cada pieza decidía por su cuenta: el instalador usaba el idioma del sistema,
   pero `swayshellctl`, `sway-barctl`, las herramientas de la shell y el modo seguro usaban
@@ -106,6 +389,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   de la copia que lo instaló y sus entradas de las listas son de esa copia,
   que sigue instalada. Nuevas pruebas con perfil aislado cubren el controlador
   y el instalador, y `docs/INSTALACION.md` lo describe.
+
 - **Contraste del editor de la barra y de los botones de la barra (#150).** Un módulo del editor
   de la disposición de la barra bajo el ratón o con el foco se pinta con el acento sólido y su
   tinta propia (antes `muted` o `text` sobre el acento translúcido, de 1:1 a 3:1). Un botón de
@@ -120,6 +404,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   oculta Ajustes rápidos con sus iconos de estado, sigue transparente. El módulo del editor con
   el foco dibuja además un borde con su tinta, para distinguirlo del ratón. La documentación
   separa las cifras de **Auto** de la barra (40 % y 70 %) y de los paneles (20 % y 28 %).
+
 - **Contraste de los temas y de las pantallas de seguridad (#150).** Una revisión midió
   contrastes por debajo de los umbrales (4,5:1 texto, 3:1 no texto). El tema `cielo` oscuro
   usaba `#e81123` (crítico), `#0078d4` (acento) y los acentos con nombre naranja `#f7630c` y
@@ -156,6 +441,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   de seguridad usa `Theme.muted` opaco (antes un `muted` al 30 %), y las etiquetas de los espacios
   de trabajo vacíos y de los módulos inactivos del editor de la barra ya no se desvanecen (0,45 y
   0,60 de opacidad bajaban el texto de 4,5:1): se distinguen por la tinta `Theme.muted`.
+
 - **Volver a ejecutar `bootstrap.sh` ya no pasa una instalación estable a `main` (#377).**
   Sobre una copia Git, el bootstrap avanzaba siempre a `origin/main` e ignoraba
   `updateChannel` (y el canal `stable` por defecto), de modo que una instalación en un
@@ -188,6 +474,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   fallo de la consulta de releases, el fallo al traer `main`, los fallos de Git al comparar
   (en ambos canales, distinguidos de la desviación), el tag local intacto y `--dry-run` (con
   y sin canal válido, sin tocar la red).
+
 - **Desinstalar desde una copia ya no retira las unidades ni los bloques de otra, y avisa de un `foot.ini` enlazado cuyo `include=` quedaría sin tema (#378).**
   `scripts/install.sh --uninstall` retiraba `swayshell.service` y `swayshell-polkit.service`
   si coincidían con las publicadas, aunque el enlace `~/.config/swayshell/app` apuntara a
@@ -214,6 +501,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   perfil de inicio y los enlaces `app`, `cli` y `keys`: corrige el problema y repite
   `--uninstall`. Una prueba hace la desinstalación completa en un perfil aislado, primero
   con la edición fallando y luego con éxito.
+
 - **La actualización con Git ignora los atributos y las exclusiones del usuario (#376).** El
   Git de la actualización del menú no fijaba `core.attributesFile` ni `core.excludesFile` y
   conservaba `XDG_CONFIG_HOME`, de modo que un `~/.config/git/attributes` con `eol=crlf`
@@ -246,6 +534,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   copia). `.git/info/exclude` no hace falta aislarlo: la comprobación del árbol ya cuenta
   como sucio cualquier archivo ignorado (salvo cachés de Python) y la fusión usa
   `--no-overwrite-ignore`.
+
 - **El instalador habla español o inglés también sin Python (#375).** Sin Python 3.11 el
   instalador no puede cargar los catálogos y casi todos sus mensajes (dependencias que faltan,
   preguntas de instalación, uso, opción desconocida, Python necesario) salían solo en español, y
@@ -263,6 +552,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `PATH`); otra compara cada texto escrito en `scripts/install.sh` con su clave de `i18n/es.json`
   e `i18n/en.json`, también sin tocar el `PATH`, de modo que un texto que se desvíe del catálogo
   hace fallar la suite.
+
 - **Se instala solo el RPM que se verificó (#381).** `dnf5` volvía a abrir por ruta, tras
   pedir la contraseña, el RPM que el programa había comprobado en un directorio del usuario,
   y `localpkg_gpgcheck` está apagado por defecto: un archivo cambiado en ese intervalo se
@@ -295,6 +585,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   archivo válido, otro sustituido, un enlace, una FIFO y uno demasiado grande, y que `dnf5`
   recibe el entorno limpio y no una variable inyectada. Una señal que llega durante la limpieza
   del directorio, tras salir de la copia por un archivo distinto, ya no lo deja en `/var/tmp`.
+
 - **Pantallas: pestañas «Uso diario» y «Ajustes» en el panel (#214).** El panel de Pantallas y teclado se
   divide en dos pestañas, manejables con el teclado: «Uso diario» (distribución de teclado, lienzo e
   «Identificar») y «Ajustes», con lo del monitor elegido: encender o apagar (nunca el último encendido, lo
@@ -311,6 +602,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (con `{"ok": true, "unsupported": true}` si no se admite), el campo `vrr` de `status` y de `apply`, y guarda
   `adaptive_sync` solo si Sway lo informa; `enable`, `disable` y `vrr` aceptan el monitor mostrado. Textos nuevos
   en es y en, iconos de orientación nuevos y pruebas del CLI y del panel.
+
 - **Discos: no se sobrescriben los cambios de `/etc/fstab` hechos mientras se espera la
   confirmación (#379).** `/etc/fstab` se leía antes de confirmar y no se volvía a comparar
   antes de instalar la versión preparada, de modo que un cambio hecho durante la espera se
@@ -327,6 +619,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   tocar» también cubre los cambios durante los pasos previos. Las pruebas cambian el archivo
   durante la espera y tras los pasos previos, con las tres acciones (activar, reparar y
   desactivar), y comprueban que se conserva, también con un paso que falla.
+
 - **Discos: «Reparar iconos y miniaturas» no ejecuta nada con `sudo` antes de confirmar
   (#383).** La consulta `sudo semanage fcontext -l -C -n` se lanzaba antes de preguntar,
   así que `sudo` pedía la contraseña y ejecutaba un comando con privilegios sin que el
@@ -334,6 +627,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   confirmación y solo entonces lanza la consulta (tras volver a comprobar el disco);
   si hay conflicto o falla, se detiene sin cambiar nada. Las pruebas comprueban que
   cancelar, o un disco que cambia durante la pregunta, no ejecutan ninguna orden.
+
 - **ChatGPT: la instalación del RPM se limita a los repositorios oficiales y excluye el
   kernel (#380).** El `sudo dnf5 install` del RPM de ChatGPT no restringía `--repo=` ni
   llevaba `--exclude=kernel,kernel-*` (la instalación de umu sí), así que sus dependencias
@@ -344,6 +638,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   oficial de Fedora, muestra un aviso específico (es/en) y no descarga ni instala; si
   cambian tras la confirmación, el aviso también dice ese motivo. Nuevas
   pruebas que lo fijan y actualización de `docs/STARTMENU.md`.
+
 - **Pantallas: se colocan arrastrando sus rectángulos en un lienzo (#214).** El panel de Pantallas y teclado
   sustituye los botones Izquierda, Derecha, Encima y Debajo por un lienzo donde cada monitor encendido es un
   rectángulo a escala de su tamaño lógico (escala y giro incluidos) que enseña solo el número de la pantalla,
@@ -362,6 +657,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   un botón de monitor tienen el teclado y la lectura los recrea o los oculta (por ejemplo, al desconectar
   una pantalla), el foco vuelve al mismo control o, si ya no existe, a la primera fila de ajustes, en vez de
   salirse del panel.
+
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del
@@ -372,6 +668,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `PATH` no las sustituye, y se retira la excepción de `shutil.which` de las reglas del
   proyecto. El instalador declara además el paquete que provee `ss` (`iproute` en Fedora,
   `iproute2` en Arch), con una prueba que fija ambos nombres.
+
 - **Las pestañas de red se declaran como el resto de grupos de opciones
   (#370).** Las pestañas Wi-Fi, Punto de acceso y Cableada fijaban a mano
   `Accessible.checkable` y `Accessible.checked` sin usar `checkable`, `checked`
@@ -382,6 +679,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   esas pestañas, y otra impide que cualquier `IconButton` vuelva a fijar
   `Accessible.checkable` o `Accessible.checked` por su cuenta (el resto de
   usos de esas propiedades son controles que no son `IconButton`).
+
 - **Pruebas: el CLI falso de las pantallas ya no deja `state.json` a medias al morir con el panel (#368).**
   `test_layout_changes_are_saved_only_after_confirming` (caso «closed while saving») volvió a fallar con
   `[] != [['save']]` tras #361. La causa no era el panel, que relanzaba el guardado: el CLI falso
@@ -393,6 +691,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   cerrar. Ahora el CLI guarda el estado de forma atómica (archivo temporal y `os.replace`) y anota la
   escritura después, y una prueba nueva comprueba que un CLI muerto al guardar deja el estado entero y
   la escritura sin anotar. El panel no cambia.
+
 - **Docs: referencias de línea actualizadas en `docs/DISENO-SELINUX-FIREWALL.md` (#349).**
   Los rangos citados de `firewall.py`, `firewalld_dbus.py`, `FirewallView.qml`, `Icons.qml` y
   `FirewallService.qml` (activación, envoltorio privilegiado, órdenes `argv`, llamadas D-Bus y
@@ -405,6 +704,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   última línea son las esperadas y que contiene el texto que nombra. Una cita sin entrada en la
   prueba, o una entrada que el documento ya no cita, hace fallar la prueba; el analizador de citas
   tiene su propia prueba (`test_design_line_citations_include_the_short_form`).
+
 - **Los botones no disponibles se ven apagados y la casilla de riesgo del
   cortafuegos muestra su estado (#366).** `IconButton` atenúa por sí mismo,
   con `Theme.disabledControlOpacity`, todo botón con `interactive` en falso,
@@ -424,6 +724,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   continuar» del cortafuegos muestra ahora un icono de casilla vacía o marcada
   (`checkbox-off` y `checkbox-on`, con su glifo Unicode y el de Nerd Font), no
   solo el cambio de color.
+
 - **Cortafuegos: el identificador de una regla de `ufw` ya no colisiona ni lleva caracteres
   invisibles (#351).** El id unía destino y origen con `:` tal cual, de modo que `2001:db8::1`
   con origen `2` y `2001:db8::1:2` daban el mismo id, y los caracteres invisibles o secuencias
@@ -433,6 +734,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (`1000:2000/tcp`, que llevan `:`) y de las direcciones IPv6; los ids de las reglas normales
   (`22/tcp`, `Anywhere`) no cambian. Pruebas cubren la colisión, los rangos de puertos y los
   caracteres invisibles.
+
 - **QML: un solo criterio para las firmas con valores por defecto y anotaciones de tipo (#350).**
   Varias firmas mezclan ambas cosas (`Icons.batteryIcon(percent: real, charging: bool, status = ""): string`,
   `Theme.controlFill`, `VpnService.run`, `PackageWindow.openCatalog`, `MaintenanceService.launch`,
@@ -449,12 +751,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   no termina en su propia barra, y reconociendo los literales de expresión regular, de modo que una
   comilla, un `/*` o una `/` dentro de `[...]` no abren una cadena ni un comentario) y otra comprueba
   con ejemplos que distingue una forma de la otra.
+
 - **La prueba de lectura de sensores `hwmon` ya no falla al azar (#363).** La sonda de
   `test_hwmon_fileview_filter_reload_and_missing_sensor` escribía el archivo y pedía la recarga
   en el mismo instante, y muestreaba con un temporizador fijo de 250 ms, así que podía leer el
   valor viejo. Ahora la recarga se pide al terminar de guardar (`onSaved`) y cada fase espera a que
   `source.readings` refleje el valor esperado, con un número máximo de comprobaciones por fase que, si
   se agota, falla de inmediato e informa de lo que se leyó. No cambia el producto.
+
 - **SELinux: la ventana entre la comprobación previa y `restorecon` queda fijada por una
   prueba y su riesgo residual, documentado (#292).** Entre la comprobación de la ruta
   (enlaces y montajes) y el arranque de `restorecon` siempre queda un hueco: el de `pkexec`
@@ -470,6 +774,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   pedida recuperen su etiqueta por defecto. Se descarta `restorecon -x`: en btrfs cada
   subvolumen anidado tiene su propio `st_dev` y no aparece en `/proc/self/mounts`, así que
   `-x` se saltaría esos subvolúmenes sin avisar. La orden no cambia.
+
 - **Instalador: también se valida `XDG_DATA_HOME` (#259).** `check_destinations` comprobaba que
   configuración, estado y caché resolvieran dentro de `HOME`, pero no `XDG_DATA_HOME`, donde el
   controlador de programas de Windows escribe el lanzador (`applications/`) y el generador de
@@ -478,6 +783,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   rutas heredadas bajo `~/.local/share`) que resuelva fuera de `HOME`, y lo mismo para
   `mimeapps.list`, `sway-mimeapps.list` y `swayshell/exe-handler-opt-out` bajo `XDG_CONFIG_HOME`.
   Los enlaces que apuntan dentro de `HOME` se siguen admitiendo.
+
 - **Cortafuegos: la lectura con privilegios da tiempo para escribir la contraseña (#294).**
   Al pulsar «Cargar reglas», firewalld puede abrir el diálogo de Polkit durante la lectura
   de detalle, pero la lectura por D-Bus tenía 8 s en total, y `firewall-cmd --list-all-zones`,
@@ -494,6 +800,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   320 s, para no matar al auxiliar antes de que pueda pedir la parada de la unidad. Pruebas:
   `tests/unit/test_firewalld_dbus.py`, `tests/unit/test_firewall_deadlines.py` y
   `tests/unit/test_firewall.py`.
+
 - **Si no se puede leer la lista de aplicaciones, Inicio ya no ofrece instalarlas (#313).**
   Las aplicaciones que se reconocen por su acceso directo y no constan como instaladas aparecen
   como «Desconocido», sin acción, y el pie avisa del fallo; las que no tienen acceso directo que
@@ -506,17 +813,20 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   respuesta (las herramientas de IA de terminal sí ofrecen Instalar). Además, un refresco pedido
   mientras otro estaba en curso ya no se pierde si vence el plazo, así que el cambio se vuelve a
   leer.
+
 - **Las filas de catálogo esperan a la comprobación del sistema (#313).**
   Las filas de catálogo de las páginas (Instalar, Mensajería, Juegos, IA…) quedan inactivas
   mientras el sistema comprueba lo instalado, y el pie dice «Comprobando herramientas del
   sistema…» al seleccionarlas, como ya hacía la búsqueda. Si hay una acción en marcha, el pie dice
   «Procesando la configuración…» en vez de «Desconocido» o «Cargando aplicaciones…».
+
 - **El paso de la máquina Windows de Primeros pasos respeta una lista sin leer (#313).**
   Solo cuando la lista de aplicaciones no se pudo leer, el paso aparece como «Desconocido». Antes de
   la consulta de Inicio se ofrece sin estado ni aviso; solo al elegirlo, cuando se consulta,
   queda como «Desconocido» o «Cargando aplicaciones…» (o «Comprobando herramientas del
   sistema…» si aún se comprueba el sistema), sin ejecutar nada. Si falta /dev/kvm se muestra
   ese motivo en vez de «Desconocido» y del aviso de lista no leída.
+
 - **Pruebas: `test_layout_changes_are_saved_only_after_confirming` ya no falla de forma intermitente (#361).**
   El caso «closed while saving» (y los demás que cierran el panel con un guardado en marcha) fallaba
   a veces con `got[len(writes):] == []` en lugar de `[['save']]`. La causa no era un defecto del
@@ -526,10 +836,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   la orden «hang» sigue en marcha hasta que el panel o la prueba la matan o desaparece el directorio del
   caso, sin plazo fijo, y una prueba nueva con reloj simulado comprueba que no acaba sola. El
   panel no cambia.
+
 - **La prueba de la unión con el servicio ocupado ya no falla al azar (#355).** El formulario
   quita el aviso «ocupado» desde un temporizador de cero milisegundos, una vuelta del bucle después
   de que `busy` baje, y la sonda podía juzgar en ese hueco. Ahora espera una vuelta más, también
   si otra lectura vuelve a ocupar el servicio. No cambia el panel.
+
 - **CI: las pruebas unitarias se reparten en 3 shards en paralelo (#338, #339).** La suite
   tardaba 26-30 minutos en un solo job. Ahora `.github/workflows/unit.yml` ejecuta una matriz
   de 3 shards (`unit-shard`) con la misma imagen de Fedora, los mismos repositorios oficiales,
@@ -543,6 +855,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   baja a 30 minutos. Una prueba comprueba que el reparto cubre todos los módulos una sola vez, que
   es estable, que está equilibrado y que el workflow y el script no pueden divergir. Además, el
   comentario del workflow dice «así» (con tilde) (#339).
+
 - **Cortafuegos: permitir todo el tráfico entrante o usar la zona `trusted` exige una
   confirmación reforzada (#289).** Poner en `Permitir` la política por defecto del tráfico
   entrante de `ufw`, o elegir la zona `trusted` de firewalld como predeterminada o para una
@@ -554,6 +867,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   desde los botones, y `Espacio` o `Intro`, también el del teclado numérico, la marcan o la
   desmarcan sin repetirse al mantener la tecla). Los cambios que filtran y el tráfico saliente
   se confirman como antes.
+
 - **Cortafuegos: los textos leídos ya no conservan escapes ni caracteres invisibles (#298).**
   `sanitize_text` solo quitaba los caracteres de control, de modo que una secuencia ANSI dejaba
   su resto visible (`[31m`, o el título de una secuencia OSC) y los caracteres bidireccionales,
@@ -569,6 +883,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   terminar sigue contando como comentario: su regla no se puede quitar ni se funde con la misma
   regla sin comentario, ni con otra cuyo comentario solo se distinga por esos caracteres. Las
   líneas de ajustes desconocidos que da D-Bus pasan por la misma limpieza.
+
 - **Bloqueo: `id -un` ya no se ejecuta al arrancar (#323).** El nombre de usuario solo se
   necesita para verificar una contraseña, y eso exige antes un bloqueo: ahora lo lanza
   `lock()` (también el bloqueo de recuperación), antes de las comprobaciones de
@@ -586,6 +901,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   cayó con la sesión bloqueada debe volver a bloquearla sin esperar a que alguien lo pida.
   Pruebas del arranque sin `id -un`, de la recuperación al arrancar, de la verificación
   pendiente con aviso, de `id -un` colgado y de uno que sigue vivo tras el plazo.
+
 - **Pruebas: los módulos de plazos también usan el perfil aislado (#347).** Los módulos
   `test_firewall_deadlines`, `test_privileged_timeout` y `test_selinux_deadlines` no cargaban
   `tests.unit.profile_env` antes de importar código del proyecto, que es el orden que exige
@@ -596,6 +912,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (`tests/unit/__init__.py`) antes que él; `test_privileged_timeout` y `test_selinux_deadlines`
   tampoco ponían en riesgo el perfil. Ahora cada uno carga el perfil temporal antes de importar
   nada del proyecto, como el resto de módulos de pruebas (#270).
+
 - **SELinux: la vista previa de una solución de puerto se anula si Contextos cambia sus listas
   (#330).** La vista previa de una solución de Avisos que cambia un puerto se calcula con las
   listas de puertos de Contextos, y aplicarla reutiliza esas mismas listas. Hasta ahora solo lo
@@ -605,10 +922,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   confirmación abierta, la vista de Avisos vuelve a pedir la vista previa con las listas nuevas
   (también si estaba rechazada), así que la tarjeta no queda sin pasos ni motivo. Una solución
   que ya se está aplicando, las de booleanos y la vuelta a Enforcing no se tocan.
+
 - **CI: el job de pruebas unitarias admite hasta 60 minutos (#336).** La suite ya tarda entre
   26 y 30 minutos y el límite de 30 del job `unit` en `.github/workflows/unit.yml` la
   cancelaba al rozarlo. Se sube a 60 minutos, que sigue cortando un panel colgado mucho antes
   que el límite de GitHub (6 h).
+
 - **Cortafuegos: se avisa si puede quedar apagado tras reiniciar (#293).** «Activar
   cortafuegos» no habilita el servicio al arrancar. La tarjeta de estado muestra ahora si
   `firewalld` o `ufw` se inicia al arrancar; si no está habilitado, está enmascarado o no se
@@ -625,12 +944,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   la elección del motor, que siguen la lectura propia de UFW. Con `firewalld` enmascarado y
   detenido se avisa de que no se puede activar.
   SwayShell no cambia la habilitación.
+
 - **SELinux: con el sufijo de subcarpetas escrito, el formulario ya lo explica (#314).** Si en
   «Añadir una regla de contexto de archivos» la ruta ya termina en `(/.*)?`, la opción «Incluir
   todo lo que hay dentro» aparece marcada y bloqueada, y una nota dice que el sufijo no se añade
   otra vez. Si la ruta no es válida solo se muestra el error del campo: la opción queda libre y
   sin nota. Si es una carpeta personal entera o algo oculto en ella, con un tipo que no es
   `user_home_t`, el campo sigue explicando el rechazo.
+
 - **SELinux: añadir un puerto compara rangos y las reglas de la política (#299).** Antes de
   añadir una etiqueta de puerto hay que cargar en Contextos → Puertos las reglas locales y las
   de la política (cada lectura pide autorización); para quitarla, las locales. Sin ellas el
@@ -643,6 +964,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   local quitada puede no poderse volver a añadir desde aquí (tampoco deshaciendo la baja) si
   choca con la política o con otra regla local; la confirmación de la baja lo avisa antes. El
   ayudante rechaza las listas de reglas en una solución de Avisos que no sea de un puerto.
+
 - **Las esperas ya no se alargan si el reloj retrocede (#268).** Los reintentos de Bluetooth,
   luz nocturna, perfiles de energía y brillo y la protección de 400 ms contra el doble clic
   al confirmar apagar, reiniciar y demás acciones de energía ya no comparan horas del
@@ -650,6 +972,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   los alarga. Ninguno avanza con el equipo suspendido: al reanudar queda por cumplir lo que
   faltaba de la espera. La confirmación de energía, además, no ejecuta nada si según el
   reloj ya pasaron sus 5 segundos.
+
 - **Red: una lectura fallida ya no dice que falta nmcli o NetworkManager (#272, #301).**
   Si falla una consulta del estado de la red, o la respuesta de estado o de radio no se
   entiende, el panel avisa, conserva lo que ya sabía y lo vuelve a intentar en el
@@ -673,6 +996,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   de acceso activo para mostrar el QR o copiar la contraseña, el aviso lo dice así y no
   habla de perfiles ni de Wi-Fi. Si un punto de acceso no se puede activar y el borrado de
   su perfil agota el tiempo límite o el tamaño, se conserva el aviso del primer fallo.
+
 - **Discos admite que `/mnt` sea un enlace del sistema (#281).** Si `/mnt` es un enlace de
   root a `/var/mnt`, absoluto o relativo (`var/mnt`), los discos montados ahí ofrecen
   **Reparar iconos y miniaturas**, ya no figuran como partición del sistema (se pueden abrir,
@@ -702,6 +1026,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ese enlace, «montar al iniciar» escribe en `/etc/fstab`, crea y monta la ruta real
   `/var/mnt/<nombre>` (no `/mnt/<nombre>`), para que `findmnt --verify` no avise de una ruta
   no canónica. Comprobado con pruebas unitarias; todavía no en una Fedora con `/mnt` enlazado.
+
 - **Primeros pasos ya no escanea las aplicaciones y el menú Inicio lo hace como mucho una vez
   por apertura (#263).** La guía que se abre al iniciar sesión no ejecuta `apps.py`. La lista
   se actualiza una sola vez en cada apertura, para mostrar lo recién instalado: al abrir el
@@ -718,19 +1043,23 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   archivo ajeno con el nombre de su acceso directo sigue siendo una aplicación más: para
   decidir el paso de la guía, elegirlo lee entonces la lista (la guía no la pedía y el paso
   quedaba para siempre en «Cargando aplicaciones…») y el paso continúa al terminar.
+
 - **Una salida muy grande de `sealert` ya no hace perder todos los avisos de SELinux (#300).**
   Si `sealert -l '*'` imprimía más de 1 MiB, la lectura se descartaba entera y la pantalla de
   avisos daba error. Ahora se conservan los avisos que llegaron completos, se descarta solo el
   que quedó cortado en el límite y se marca `truncated` con el aviso «Hay más avisos de los que
   se muestran». Si ni siquiera hay un aviso completo en el primer MiB, sigue dando
   `selinux.output_too_large`.
+
 - **Cerrar un panel con una acción pendiente ya no da errores (#267).** Lo que un panel, una
   ventana o un servicio dejaba para justo después (devolver el foco a una fila, releer un
   dato o aplicar un cambio) se descarta si el objeto se cierra antes, en vez de fallar con
   un `TypeError`.
+
 - **Los cambios de anclados, recientes y «Más» se guardan en el orden en que se hacen
   (#304).** Un cambio pedido justo al terminar de guardarse otro podía adelantarse al que ya
   esperaba: por ejemplo, al abrir y cerrar «Más» seguido, podía quedar abierto.
+
 - **Inicio automático: se rechaza root y los fallos se explican (#296).** El programa del
   panel no consulta ni cambia nada si se ejecuta con UID 0, y cualquier error inesperado
   devuelve una respuesta JSON con `security.failed` en lugar de cortarse. Un archivo de
@@ -740,6 +1069,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   último cambio, y no muestra estado, motivo ni sesiones ni ofrece activar. Permite volver
   a leerlo y, salvo que el programa rechace la cuenta, desactivar. Una nueva lectura
   retira la confirmación pendiente.
+
 - **El bloqueo de pantalla ya no sondea al arrancar (#247, #320).** El shell ejecutaba al
   iniciarse una comprobación (`/usr/bin/test -x`) de `systemd-run` y `unix_chkpwd`; ahora la
   hace en el primer bloqueo (la única excepción es un arranque que recupera un bloqueo
@@ -753,6 +1083,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   espera ahora hasta unos 3 segundos, medidos con un reloj, a que el shell confirme el bloqueo
   (antes, 0,6 segundos de pausas más hasta 4 consultas de 5 segundos cada una, unos 20,6 en el
   peor caso), para que no lance `swaylock` mientras el shell todavía comprueba las herramientas.
+
 - **Los booleanos delicados de SELinux avisan antes de activarse (#291).** La
   confirmación dice qué puede dejar de funcionar. `secure_mode_policyload` y
   `secure_mode_insmod` solo se pueden activar hasta reiniciar: no se guardan ni se
@@ -763,10 +1094,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   corresponde a ese booleano y a ese valor (ni otro, ni ninguno si debe llevarlo).
   `ssh_sysadm_login` y `xdm_sysadm_login` tienen cada uno su aviso, que describe solo lo
   que abre ese booleano.
+
 - **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al
   hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
   conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese
   hilo. Ahora el cierre espera a que termine. Solo cambian las pruebas.
+
 - **SELinux: un tipo de servicio ya no abre una carpeta personal entera ni las ocultas
   (#290).** Las reglas sobre `/home/<usuario>`, sobre sus carpetas y archivos ocultos (como `.ssh`
   o `.netrc`) o sobre lo que hay dentro de esas carpetas solo admiten `user_home_t`; el
@@ -776,6 +1109,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   recuerda que las de las claves SSH y GPG ya cuentan como contenido personal al que los
   servicios llegan con los mismos booleanos. Una regla antigua de ese tipo se puede quitar,
   pero no se ofrece reponerla.
+
 - **Cortafuegos: la terminal comprueba sus argumentos y muestra el error (#295).** El
   reintento en terminal rechaza, antes de ejecutar nada, un idioma, una acción o un número de
   argumentos no válidos y lo dice. Cuando un cambio o **Recargar** fallan, además del
@@ -786,6 +1120,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   palabra «timeout», ni una clave sin traducir, ni el texto fijo en inglés de D-Bus, ni el
   de un `OSError` cuando el comando no pudo arrancar; usa la salida de error y, si está
   vacía, la estándar.
+
 - **Cortafuegos: la terminal solo acepta lo que la ventana envía a su backend (#295).** Una
   vez detectado el backend, `firewall_cli.py --terminal` rechaza con «La acción solicitada
   no es válida» (código 2) las acciones del otro (`set-policy` y `remove-rule` solo con
@@ -794,24 +1129,29 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `remove-port`, `remove-service` y `set-interface`) sin el `--runtime`/`--permanent` final
   y, con `ufw`, una zona o un `--runtime`/`--permanent` en `add-port` o
   `add-service`. La lectura `status-auth` no necesita comprobarlo.
+
 - **Cortafuegos: Conexiones y Registros quitan más secuencias de terminal (#295).** Además de
   las secuencias CSI (colores) que ya se quitaban, el texto de ambas listas pierde las
   cadenas de control (OSC, DCS, SOS, PM y APC), la selección de juego de caracteres (como
   `ESC ( B`) y la CSI y los introductores de 8 bits; antes su contenido llegaba a pantalla
   como texto suelto.
+
 - **Cortafuegos: un comando terminado por la señal SIGHUP ya no se muestra como «tiempo
   agotado» (#295).** El código de salida -1 de ese caso se confundía con un tiempo agotado en
   las lecturas de Conexiones y Registros, en el clasificador de fallos con privilegios y en las
   llamadas a firewalld por `gdbus`; ahora se informa como un fallo del comando.
+
 - **SELinux: una ruta escrita con `(/.*)?` al final ya no desactiva el botón de la regla
   (#290).** Si la ruta ya termina en ese sufijo, la casilla de incluir lo que hay dentro no lo
   añade otra vez (antes la regla quedaba duplicada, el formulario no la aceptaba y el botón se
   desactivaba sin explicación). Sin ruta propia para reetiquetar, se usa la de la regla sin el
   sufijo.
+
 - **Una señal que llega al devolver el aviso de rechazo ya no lo cambia por «cancelado»
   (#312).** En la terminal de instalación, un Ctrl+C o un cierre de ventana justo cuando el
   programa se niega a empezar (llamada no admitida, código 2, u orden desconocida, código 1)
   conserva ese código en vez de salir con 125.
+
 - **Un plazo agotado ya no deja viva la orden privilegiada sin avisar (#288).** En el
   cortafuegos, SELinux y el inicio automático, la unidad de usuario que lleva `pkexec`
   tiene nombre propio y `RuntimeMaxSec`; el auxiliar pide pararla si, estando vivo, vence su
@@ -849,6 +1189,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   se pudo parar) da resultado incierto, no fallo. Abrir la pestaña de conexiones o de registros mientras
   se resuelve un cambio ya no cancela la relectura ni borra el aviso: esas listas esperan a
   que termine y no lo quitan.
+
 - **Ctrl+C o cerrar la ventana ya no falsean el resultado de la instalación (#312).** En la
   terminal que abren SELinux y el cortafuegos, un Ctrl+C o un cierre de la ventana que el
   programa recibe antes de su comprobación previa a una orden impiden que esa orden empiece.
@@ -859,6 +1200,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   una señal anotada no pasa la comprobación ninguna otra orden. Una señal para terminar el
   programa que llegue justo antes de que la terminal se ponga a esperar la respuesta ya se
   atiende sin necesidad de pulsar una tecla.
+
 - **Cortafuegos: la lectura de reglas ya no pierde entradas (refs #286, #287).** La lectura de
   firewalld por D-Bus usa las claves reales del diccionario de zona, así que vuelven a verse los
   bloqueos ICMP, los puertos de origen, los reenvíos, la inversión ICMP y las reglas avanzadas;
@@ -872,18 +1214,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   zona ni oculta las reglas que la siguen; un estado o una política de UFW desconocidos se
   muestran; las entradas largas se comparan enteras, y el listado de la terminal incluye el
   comentario de UFW sin caracteres invisibles. Falta comprobar en Fedora la lectura por D-Bus.
+
 - **La guía del menú de inicio describe lo que muestra «Actualizar swayshell» (#261).**
   Antes de confirmar se ven el canal, el `git fetch` de la consulta previa (se ejecuta hacia
   una copia temporal) y, si hay una actualización aplicable, los asuntos de los cambios,
   sin identificadores de commit, y las versiones cuando las etiquetas permiten nombrarlas.
   Los comandos principales que actúan sobre la copia instalada aparecen después de
   confirmar.
+
 - **El bootstrap ya no ignora `--release` ni las opciones de firma sobre una copia Git
   (#250).** Si `~/.local/share/swayshell-src` contiene `.git`, `--release` (o la variable
   `SWAYSHELL_RELEASE`), `--require-signature` y `--allow-unsigned` se rechazan con un
   mensaje en español o inglés, sin ejecutar Git ni el instalador; antes se ignoraban y
   `main` avanzaba. La [guía de instalación](docs/INSTALACION.md) explica cómo pasar de una
   copia Git a un release anterior.
+
 - **Pantallas: posición y rotación desde el panel (parte 5, refs #214).** El panel gira cada
   pantalla y, con dos o más encendidas, la coloca respecto a las demás (`display_cli.py move`
   y `rotate`, que calculan las posiciones con el tamaño lógico y dejan la disposición sin
@@ -903,9 +1248,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   tampoco se repone la posición de ninguna otra, además todas quedan unidas entre sí y sin
   huecos. Si las pantallas no se pueden releer tras una orden, el panel ofrece volver a
   leerlas y no cambia ni guarda nada hasta conseguirlo.
+
 - **Las pruebas de discos no dependen de la ruta temporal (#277).** Dan el mismo resultado
   aunque `TMPDIR` lleve puntos o espacios o pase por un enlace simbólico. No cambia el
   programa.
+
 - **El desplegable de energía de Eleven y Crystal ya no oculta Suspender e
   Hibernar sin haberlas comprobado (#328).** Hibernar se consulta cada vez que se
   pulsa el botón de energía (nunca al arrancar; en Primeros pasos, esa consulta
@@ -916,6 +1263,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   permite o la comprobación falla. La lista de acciones es fija: la respuesta
   solo muestra u oculta esas dos, sin recrear el menú abierto ni perder la
   selección del teclado.
+
 - **La desinstalación ya no deja atrás unidades editadas o enlazadas (#249).**
   `scripts/install.sh --uninstall` guarda una copia, deshabilita, quita y avisa también
   cuando `swayshell-polkit.service` o `swayshell.service` están modificadas o son un
@@ -932,6 +1280,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `swayshell.service.d/` y
   `swayshell-polkit.service.d/` se conservan y se avisa de su ruta. Al instalar, de un
   enlace roto `sway-bar.service` también se guarda una copia antes de retirarlo.
+
 - **«Ejecutar con Proton» ya no instala una copia sin uso del lanzador (#266).** El registro
   copiaba `run-exe.sh` como `swayshell-run-exe.sh`: desde v0.1.0-beta.1 hasta v0.1.26,
   siempre en `~/.local/share/swayshell/`, desde donde la ejecutaba el `.desktop`; desde
@@ -950,11 +1299,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   limpieza se hace al volver a registrarla (el menú solo ofrece quitarla mientras sigue
   registrada). Además, una salida no UTF-8 de las herramientas XDG (por ejemplo, el nombre
   de un archivo) ya no interrumpe la operación.
+
 - **La prueba de redes guardadas ya no falla al azar en CI (#264).** El `nmcli` falso de las
   pruebas reescribía sus perfiles en el sitio mientras un borrado desacoplado y una lectura
   corrían a la vez; la lectura podía fallar y el servicio quedaba en «nmcli o NetworkManager
   no disponible». Ahora sustituye cada archivo de una vez y la prueba espera a que termine
   el borrado. No cambia el panel.
+
 - **La terminal de instalación distingue «cancelado» de «interrumpido» al cerrar la ventana,
   aunque la señal de cierre llegue tarde o a la vez que el fin de `sudo` (#310).** Al cerrar la
   ventana la señal de cierre competía con el fin de `sudo`, y la prueba
@@ -1000,6 +1351,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Ahora consulta también la historia completa de `main` en el repositorio temporal y avisa
   de que ya vas por delante, sin modificar el checkout. La lista de cambios deja además de
   contar como nuevos commits anteriores a lo instalado cuando entra una rama fusionada.
+
 - **GPU: NVIDIA se declara en los ajustes, sin sondear al arrancar (#248).** El módulo `gpu`
   ya no ejecuta `test -x` ni `nvidia-smi` para averiguar qué hay instalado, algo que podía
   despertar la GPU dedicada. **Si usas las lecturas de NVIDIA, actívalas** con
@@ -1011,6 +1363,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `bin/swayshellctl apply --setting gpu nvidia true`; se respeta el mínimo de 5 segundos
   entre consultas. Las esperas se miden con un reloj monótono: cambiar la hora del sistema
   ya no detiene las consultas ni adelanta ninguna.
+
 - **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si
   faltaba la primera vez, abría por su cuenta una terminal para instalarlo (en Fedora, desde
   un repositorio de terceros). Ahora solo se ofrece cuando lo pides: desde el instalador
@@ -1023,6 +1376,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   mira `~/.local/state/swayshell/windows-vm.json` para saber si hay una máquina de Windows
   (instalada, a medias o quitada conservando sus datos).
   Si existe `~/.local/state/swayshell/mise-offered`, ya no se usa y puedes borrarlo.
+
 - **Pruebas: las carpetas XDG de la ejecución ya no son las de tu perfil (#318).** Alguna prueba
   de Inicio llegaba a ejecutar `flatpak`, que crea `flatpak/repo` dentro de `XDG_DATA_HOME`, y lo
   hacía en el perfil real de quien lanzaba las pruebas; las de QML escribían además en
@@ -1073,15 +1427,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `tests/unit/test_profile_isolation.py` lo comprueba, además de que un programa que escribe en
   esos cuatro directorios, lanzado desde un perfil ajeno por las funciones reales del sondeo, no
   lo modifica.
+
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con
   doble clic conserva `LANG`, `LC_ALL` y `LC_MESSAGES` de la sesión. El aviso de captura
   guardada también respeta `LC_ALL`.
+
 - **Cortafuegos: zona de cada interfaz de red (refs #150).** La pestaña Zonas permite ver a
   qué zona de firewalld pertenece cada interfaz y asignarle otra, solo en ejecución o
   también de forma permanente, con vista previa exacta y confirmación. La lectura y la
   ventana usan la cuenta normal; la autorización se pide con Polkit solo al aplicar.
+
 - **Pruebas: ejecutarlas ya no escribe en el perfil de quien las lanza (#258).**
   Con `XDG_DATA_HOME` definida en la sesión, las pruebas del instalador reescribían el
   lanzador de programas de Windows y su generador de miniaturas, que quedaban apuntando a la
@@ -1109,6 +1466,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   documentado. Quien tenga esos archivos alterados debe borrar
   `~/.local/share/thumbnailers/swayshell-exe.thumbnailer` (o el equivalente en
   `XDG_DATA_HOME`) y volver a ejecutar el instalador desde su copia instalada.
+
 - **Seguridad: accesibilidad y pulido de las ventanas de SELinux y cortafuegos (refs #150).**
   Las opciones elegidas, los botones repetidos, los campos no válidos (que ahora explican el
   motivo) y los grupos de opciones tienen nombre o estado accesible, y los títulos son
@@ -1116,6 +1474,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   y, al cerrar una confirmación, el foco vuelve a quien la pidió o, si ese control
   desaparece, a **Recargar**. Los títulos y textos que se recortaban en estas ventanas se
   parten en líneas. No cambian los comandos ni los permisos.
+
 - **La receta del asistente de AUR se muestra entera antes de compilar (#237).** Las líneas
   largas ya no se cortan y se enseñan todos los archivos de la receta, con `PKGBUILD` al
   final y una marca al principio de cada fila, para que su contenido no pueda pasar por el
@@ -1126,14 +1485,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   tabuladores al final de una línea, un archivo sin salto de línea final o con permiso de
   ejecución, un espacio al final de un nombre, directorios vacíos, enlaces, contenido que no
   es texto UTF-8 o más de 500 filas de terminal o 64 KiB.
+
 - **Actualizar: un error de Git ya no se muestra como historial desviado (#262).** Con el canal
   estable, si Git falla al comparar el historial en una copia completa (por ejemplo, un objeto
   dañado), la actualización se cancela sin tocar nada, como antes, pero ahora dice «No se pudo
   inspeccionar la copia Git» y muestra el error de Git en vez de «El historial local se ha
   desviado». En una instalación rápida (clon superficial) el historial ausente sigue
   informándose como desviación.
+
 - **Un Intro adelantado ya no acepta (#237).** Las preguntas de sí o no descartan lo
   tecleado antes de mostrarse, así que un Intro pulsado durante una descarga no confirma.
+
 - **Iconos: `DOCTYPE` en cualquier codificación y validación al empaquetar (#237).** La
   clasificación de color rechaza también un `DOCTYPE` escrito en UTF-16 y ya no falla con
   una codificación desconocida. `scripts/bundle-icons.py` lee los iconos existentes con las
@@ -1160,6 +1522,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   tolerancia del 10 % de la espera (500 ms con 5 s, 1 s con 10 s) y el periodo real es el
   configurado; cualquier otra petición (p. ej. volver a declarar NVIDIA) sigue exigiendo la
   espera entera.
+
 - **Pantallas: guardar la disposición (parte 4, refs #214).** `display_cli.py save` escribe las
   pantallas conectadas en `outputs.conf`, que el instalador incluye en su bloque de la
   configuración de Sway (vuelve a ejecutarlo en una instalación anterior). Identifica cada una
@@ -1167,12 +1530,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `sway --validate` antes de escribirlo y avisa si tu configuración tiene líneas `output`
   propias. Si una guardada como apagada deja el equipo sin ninguna encendida al cargar la
   configuración, `swayshellctl display-rescue` las enciende.
+
 - **Red: los datos IPv6 ya no se cortan en los detalles de conexión (#223).** `nmcli` solo
   escapa los `:` en la salida tabular; `device show` y `connection show` de un perfil usan el
   modo multilínea, y ahí cada línea se separa únicamente por el primer `:`. Sin IPv4, la
   rejilla del panel muestra completas la dirección y la puerta de enlace IPv6; el `ping`
   local sigue siendo solo IPv4. Si un perfil guarda algún servidor DNS que el panel no puede
   editar (por ejemplo, `dns+tls://…`), no marca ninguna opción ni ofrece una lista parcial.
+
 - **Pruebas: ya no esperan Enter ni leen del terminal (refs #211, #234).** La ejecución de
   las pruebas pone su entrada en `/dev/null`, suelta el terminal de control y hace fallar un
   `input()` sin sustituir, así que tampoco `scripts/install.sh` lanzado por ellas puede
@@ -1186,9 +1551,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   archivo. Cerrar el panel no interrumpe la recarga pedida; si la pestaña ya no está a la
   vista al terminar, el resultado se notifica en el escritorio (si está instalado
   `notify-send` y las notificaciones están activas). Reiniciar el shell sí la corta.
+
 - **Excepciones de seguridad de ruff explicadas (#235).** Cada `noqa` de las reglas `S`
   fuera de las pruebas que se conserva indica su motivo en la misma línea, y se quitan cinco
   que no suprimían nada. No cambia el comportamiento.
+
 - **Análisis de seguridad de las pruebas (#232).** Se atienden los avisos de
   `ruff check --select S` en `tests/`: una comprobación con `assert` pasa a lanzar el error
   de forma explícita y los falsos positivos se marcan línea a línea con su motivo. El CI y
@@ -1202,6 +1569,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   También falla si otra pantalla pierde la imagen o cambia de modo sin haberlo pedido. Los
   cambios son en vivo. El panel no ofrece cambiar de modo si la pantalla usa uno que no
   anuncia.
+
 - **Un solo botón para red, volumen y batería en Eleven y CrystalShell (#222).** La barra
   ya no repite los módulos sueltos cuyo icono muestra Ajustes rápidos, y vuelven al cambiar
   de tema. Sus paneles siguen disponibles desde sus atajos y órdenes, y Ajustes rápidos
@@ -1216,6 +1584,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   deshacer o reintentar. Si falta `setroubleshoot-server`, la página ayuda a instalarlo
   (cancelar al pedir la clave o cerrar la terminal antes de instalar no deja aviso), y
   el resumen ofrece volver a Enforcing desde el modo permisivo.
+
 - **Actualización: las unidades de usuario ya instaladas se ponen al día (refs #221).**
   `swayshellctl restart`, y con él la actualización y la restauración, renueva las
   unidades propias de `~/.config/systemd/user`, recarga systemd y reinicia el agente polkit,
@@ -1231,11 +1600,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   reconoce las versiones publicadas antes y respalda en `.swayshell.bak` una unidad
   principal editada antes de sustituirla o retirarla; la migración desde `sway-bar` guarda
   una copia de la unidad antigua solo si se editó, sin pisar respaldos anteriores.
+
 - **SELinux: backend de los avisos de denegaciones (PR 6b, refs #209).** El puente y el
   servicio leen los avisos con `sealert` (solo cuando se pide), aplican únicamente las
   sugerencias seguras, reconstruidas con los validadores propios, y permiten volver del
   modo permisivo a `enforcing` (nunca al contrario), siempre tras previsualizar el comando
   exacto y autorizarlo con Polkit.
+
 - **Pantallas: salidas apagadas y lectura por eventos (parte 1, refs #215).**
   `display_cli.py status` devuelve todas las pantallas, también las apagadas, con modo,
   escala, posición, rotación, marca, modelo y número de serie; el panel marca las apagadas y
@@ -1243,6 +1614,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   el panel cada 3 s: el panel lee al abrirse y cuando Sway anuncia un evento `output` o
   `input`. El tooltip del widget muestra la distribución de teclado a partir del primer
   cambio de distribución o de mapa de teclado que Sway anuncia.
+
 - **Sway se valida antes de recargar (refs #216).** `swaymsg reload` responde éxito aunque
   el fichero tenga errores de sintaxis, así que un atajo erróneo quedaba guardado. Ahora los
   atajos, el fondo predeterminado, el apagado de pantalla y el instalador comprueban la
@@ -1259,6 +1631,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   se puede escribir la línea del oyente de inactividad, o fallan la recarga o el propio
   oyente, Ajustes y `swayshellctl` lo avisan; si un archivo de fondos ya escrito no se puede
   restaurar, también se avisa.
+
 - **Bluetooth: buscar, emparejar y olvidar (#218).** El panel de Bluetooth, y «Gestionar
   dispositivos Bluetooth» en ajustes rápidos cuando el módulo `bluetooth` está apagado,
   buscan equipos solo cuando se pide (hasta 30 segundos; también termina al cerrar), los
@@ -1269,6 +1642,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   tratan como texto plano. Con varios adaptadores se usa el mismo que lee `bluetoothctl`.
   No se ejecuta nada al arrancar. Buscar y emparejar necesitan `python3-gobject-base`,
   paquete opcional de los módulos `bluetooth` y `quicksettings`: sin él siguen cargando.
+
 - **Red: conectar a una red Wi-Fi nueva (refs #217).** El panel de red y los ajustes
   rápidos permiten conectar a redes abiertas y WPA/WPA2/WPA3 Personal solo con teclado. La
   contraseña va a `nmcli` por stdin, nunca en los argumentos, y la guarda NetworkManager; un
@@ -1282,9 +1656,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   como una opción. Los avisos sobre un perfil temporal que no se pudo borrar o guardar
   quedan a la vista hasta cerrarlos, y ese perfil no cuenta como red guardada si no está
   conectado.
+
 - **Teclado: Intro del teclado numérico.** Los botones y las filas que solo respondían a
   Intro principal responden ya también al del teclado numérico, y las confirmaciones y los
   botones de energía se activan una sola vez por pulsación.
+
 - **SELinux: adaptador de avisos de denegaciones (PR 6a, refs #207).** Módulo puro
   `lib/swayshell/selinux_alerts.py` que interpreta la salida de `sealert` y clasifica sus
   sugerencias en seguras, avanzadas o descartadas con un tokenizador cerrado (sin shell),
@@ -1292,6 +1668,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Las sugerencias seguras vuelven a pasar por los validadores de `selinux.py`; `setenforce`
   se descarta y un `restorecon` junto a una regla de contexto queda como avanzado. El
   módulo no ejecuta nada.
+
 - **SELinux: lecturas de contextos y puertos (PR 5c, refs #203).** La página «Contextos»
   de la ventana de Seguridad (`SecurityWindow`) añade, solo con una acción del usuario y
   sin leer nada al abrirla: la lista de reglas locales de archivos (se lee sin
@@ -1306,6 +1683,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   de las respuestas de las dos listas largas se calculan con las cotas del ayudante (un
   carácter no ASCII ocupa 12 en su JSON) para que nunca rechacen una lista válida. Textos
   en `es` y `en`; véase `docs/SELINUX.md`.
+
 - **SELinux: interfaz de contextos de archivos y puertos (PR 5b, refs #202).** Nueva
   página «Contextos» en la ventana de Seguridad (SELinux › Contextos), con las pestañas
   Archivos y Puertos: añadir, quitar y reetiquetar reglas de archivos, y añadir y quitar
@@ -1323,6 +1701,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   «Reintentar en una terminal» (vista previa y confirmación, `systemd-run --user`, sin
   elevar la interfaz), y cada puerto único enlaza con «Abrir N/proto en Cortafuegos»,
   que solo rellena el formulario. Textos en `es` y `en`; véase `docs/SELINUX.md`.
+
 - **SELinux: backend de contextos de archivos y puertos (PR 5a, refs #200).** Nuevas
   acciones del puente `preview-context`/`set-context`, `preview-port`/`set-port`,
   `preview-relabel`/`relabel`, `preview-remove-context`/`remove-context` y
@@ -1351,6 +1730,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   las devuelve a la interfaz, que las pasa como parámetro JSON validado; aplicar no
   vuelve a listar. Las reglas `sctp` y `dccp` se ignoran. Claves de error y de
   resultado nuevas en `es`/`en`; `docs/SELINUX.md` y el diseño describen la decisión.
+
 - **SELinux: interfaz de booleanos (PR 4b, refs #198).** Nueva página «SELinux ›
   Booleanos» en la ventana de Seguridad (`SelinuxBooleansView.qml`, se llega también
   desde «Ver booleanos» del Resumen): búsqueda, filtros por grupo deducidos del nombre y
@@ -1376,6 +1756,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (interruptor al cancelar, vista previa que no coincide, resultado, búsqueda y corte).
   Límites: no hay filtro «Modificados» ni `semanage` y las etiquetas son los nombres
   técnicos.
+
 - **SELinux: backend de booleanos (PR 4a, refs #196).** `lib/swayshell/selinux.py`
   añade `validate_boolean()`, `build_set_boolean()` y `preview_command()` (funciones
   puras, sin entrada ni salida): el nombre debe estar literalmente en la lista de
@@ -1407,6 +1788,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   mapas de paquetes de `scripts/install.sh` y en `APPROVED_PROGRAM_PATHS`, claves
   `selinux.*` es/en en paridad y pruebas en `tests/unit/test_selinux.py`.
   Documentado en `docs/SELINUX.md`.
+
 - **Seguridad: correcciones de la revisión de la ventana unificada (refs #194).**
   Mientras el cortafuegos trabaja o la terminal pide la clave, la página del
   cortafuegos no cede la selección (`selectPage`, barra lateral, pestañas y
@@ -1428,6 +1810,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `staticDisplay`. Pruebas de ejecución con quickshell en
   `tests/unit/test_security_window.py` (que ahora falla si falta quickshell) y
   `tests/unit/test_selinux.py`. Documentado en `docs/SELINUX.md`.
+
 - **Seguridad: ventana unificada y resumen de SELinux (PR 3, refs #194).** Nueva
   `shell/core/SecurityWindow.qml` con barra lateral (SELinux › Resumen y
   Cortafuegos) que sustituye a `FirewallWindow.qml` (eliminada): mismo marco,
@@ -1443,6 +1826,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   «Esta interfaz no permite desactivarlo». Solo usa tokens de `Theme`. Cadenas es/en
   en paridad y pruebas en `tests/unit/test_security_window.py`. Documentado en
   `docs/SELINUX.md`.
+
 - **SELinux: backend de solo lectura (PR 2, refs #188).** Nuevo
   `lib/swayshell/selinux.py` con `read_summary()` (modo `enforcing`,
   `permissive` o `disabled`, política cargada, modo configurado y qué binarios
@@ -1458,6 +1842,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   al importar ni al arrancar y nunca desactiva SELinux. Rutas nuevas en
   `APPROVED_PROGRAM_PATHS`, cadenas `selinux.*` es/en en paridad y pruebas en
   `tests/unit/test_selinux.py`. Documentado en `docs/SELINUX.md`.
+
 - **Cortafuegos: tarjetas de Seguridad y vista previa exacta (PR 1b, refs #150).**
   Nuevas `SecurityCard`, `CommandConfirmationCard` y `MissingPackageCard`
   (`shell/core`, solo tokens de `Theme`, sin privilegios). Antes de confirmar un
@@ -1481,6 +1866,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   copia todo cuando un paso no tiene comando (sin `gdbus`); una llamada D-Bus
   sola, como la activación de firewalld, sigue sin «Copiar». Además «Confirmar»
   también exige que el motor y la zona de la vista previa sean los actuales.
+
 - **Cortafuegos: retirada del apagado (#184).** Se elimina del código toda
   acción de desactivar o detener el cortafuegos, en firewalld y en UFW:
   `argv_set_enabled` ya no construye `ufw disable` (llamarla con `False` lanza
@@ -1495,6 +1881,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `firewall.change_uncertain` en vez de `firewall.enabled_saved`, igual que
   firewalld; la prueba QML cubre que «Activar cortafuegos» despacha `activate()`
   y que desaparece con el cortafuegos activo.
+
 - **Tokens de estado fijos en `Theme.qml` (#182).** `Theme.statusGood`, `Theme.statusWarn` y
   `Theme.statusBad` (verde, amarillo y rojo clásicos) tienen cada uno dos valores literales,
   uno para superficies oscuras y otro para claras, que no se leen de `themes/*.json` ni de la
@@ -1957,7 +2344,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   la cabecera (o Intro y Espacio) pliega o despliega el grupo, y cada grupo
   tiene un botón para borrarlo entero. Las ventanas emergentes no cambian.
 
-
 - **Desbordamiento de la barra**: cualquier módulo puede moverse a la flecha de
   la bandeja y volver a su sitio, desde el editor de la barra o con
   `swayshellctl overflow add|remove|list` (se guarda en `bar.overflow`). Dentro
@@ -1987,7 +2373,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   microsegundos; y se corrige el texto de profundidad de la búsqueda de
   `exe-icons` (carpeta de partida más dos niveles de subcarpetas).
 
-
 - **Instalador gráfico**: en una sesión Wayland, `scripts/install.sh` abre una
   ventana centrada que pregunta idioma, tema, módulos y paquetes opcionales y
   muestra el avance, el registro y los errores. La contraseña de `sudo` se sigue
@@ -2013,7 +2398,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - Corregida la prueba del anfitrión de paneles, que fallaba con
   `entrance is not defined` porque su doble de `PanelWindow` no incluía la
   animación de entrada. El shell no cambia.
-
 
 - En la barra de tareas y el Dock, un botón con **varias ventanas de la misma
   aplicación** alterna entre ellas con clics repetidos, y el **clic central abre

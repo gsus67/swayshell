@@ -95,7 +95,7 @@ class InstallerPackagesTests(unittest.TestCase):
         # Present by default, so these tests only see the prompts they are about; the optional feature
         # groups that offer them are covered in test_install.
         for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "curl", "ping", "wg", "firewall-cmd", "ss", "lspci", "fwupdmgr",
-                     "powerprofilesctl", "brightnessctl", "pipewire", "wpctl", "pactl", "pkexec", "udevadm", "swaylock",
+                     "powerprofilesctl", "brightnessctl", "ddcutil", "pipewire", "wpctl", "pactl", "pkexec", "udevadm", "swaylock",
                      "swayidle", "pgrep", "grim", "slurp", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
                      "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open", "podman"):
             self.stub(name)
@@ -1385,8 +1385,8 @@ class InstallerPackagesTests(unittest.TestCase):
         self.stub("rpm", 'if [[ $1 == -E ]]; then echo 45; '
                   'else [[ $3 != papirus-icon-theme && $3 != tuned-ppd ]]; fi\n')
         for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "ping", "wg", "firewall-cmd", "ss", "lspci", "fwupdmgr",
-                     "powerprofilesctl", "brightnessctl", "wpctl", "pactl", "pkexec", "udevadm", "swaylock", "swayidle",
-                     "pgrep", "grim", "slurp", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
+                     "powerprofilesctl", "brightnessctl", "ddcutil", "wpctl", "pactl", "pkexec", "udevadm", "swaylock",
+                     "swayidle", "pgrep", "grim", "slurp", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
                      "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open", "podman"):
             (self.bin / name).unlink()
         config = self.home / ".config/swayshell/config.json"
@@ -1403,7 +1403,7 @@ class InstallerPackagesTests(unittest.TestCase):
             "Nerd Font + Noto Sans Symbols 2", "Chromium", "flatpak", "btop", "bluez", "wlsunset/gammastep",
             "fastfetch", "fzf", "fuzzel", "Thunar", "Mousepad", "imv", "mpv", "qrencode + wl-clipboard",
             "NetworkManager + iputils", "WireGuard", "firewalld + iproute", "pciutils", "fwupd", "power-profiles-daemon",
-            "Podman", "brightnessctl", "WirePlumber + pactl", "polkit + udev", "swaylock + swayidle + procps-ng",
+            "Podman", "brightnessctl + ddcutil", "WirePlumber + pactl", "polkit + udev", "swaylock + swayidle + procps-ng",
             "grim + slurp", "util-linux + util-linux + util-linux + udisks2 + xdg-utils", "libnotify",
             "xdg-mime + gio (GLib) + gsettings (GLib) + desktop-file-utils",
         ])
@@ -1453,8 +1453,10 @@ class InstallerPackagesTests(unittest.TestCase):
     def test_the_pactl_package_has_its_name_in_each_distribution(self):
         (self.bin / "pactl").unlink()
         (self.bin / "python3").unlink()
-        # The installer asks the maintenance module which system this is: the stub answers for it.
-        self.stub("python3", "if [[ $3 == is-arch || $3 == installer-arch ]]; then [[ $SYSTEM == arch ]]; exit; fi\n"
+        # The installer asks the maintenance module which system this is: the stub answers for it. The
+        # question is the last argument, whatever options (-I, -B) the installer puts before the script.
+        self.stub("python3", "last=${@: -1}\n"
+                             "if [[ $last == is-arch || $last == installer-arch ]]; then [[ $SYSTEM == arch ]]; exit; fi\n"
                              f'exec {shlex.quote(sys.executable)} "$@"\n')
         for system, manager, package, other in (
                 ("fedora", "/usr/bin/dnf", "pulseaudio-utils", "libpulse"),
@@ -1483,7 +1485,8 @@ class InstallerPackagesTests(unittest.TestCase):
             self.stub(name)
         self.stub_fonts("Cascadia Mono NF", "Noto Sans Symbols 2")
         (self.bin / "python3").unlink()
-        self.stub("python3", "if [[ $3 == is-arch || $3 == installer-arch ]]; then [[ $SYSTEM == arch ]]; exit; fi\n"
+        self.stub("python3", "last=${@: -1}\n"
+                             "if [[ $last == is-arch || $last == installer-arch ]]; then [[ $SYSTEM == arch ]]; exit; fi\n"
                              f'exec {shlex.quote(sys.executable)} "$@"\n')
         self.env["SYSTEM"] = system
         if system == "arch":
@@ -1770,8 +1773,9 @@ class InstallerPackagesTests(unittest.TestCase):
                      "mousepad", "imv", "mpv", "xdg-mime"):
             self.stub(name)
         (self.bin / "python3").unlink()
-        self.stub("python3", 'if [[ $2 == */default_apps.py ]]; then\n'
-                  '  shift 2; printf "%s\\n" "$@" >> "$LOG"; exit 0\nfi\n'
+        # The installer runs it as `python3 -I -B default_apps.py seed LANGUAGE ROLE`.
+        self.stub("python3", 'if [[ $1 == -I && $2 == -B && $3 == */default_apps.py ]]; then\n'
+                  '  shift 3; printf "%s\\n" "$@" >> "$LOG"; exit 0\nfi\n'
                   f'exec {shlex.quote(sys.executable)} "$@"\n')
         config = self.home / ".config/swayshell/config.json"
         config.parent.mkdir(parents=True)

@@ -258,9 +258,16 @@ En esa misma confirmación van los iconos Papirus (`papirus-icon-theme`) y
 de los grupos opcionales. Si un repositorio no los tiene, el instalador avisa y
 continúa.
 
-El instalador ofrece por separado las fuentes de iconos (`cascadia-mono-nf-fonts`
-y `google-noto-sans-symbols-2-fonts` en Fedora). Para los símbolos Unicode,
-cualquiera de `Noto Sans Symbols 2`, `Symbola` o `DejaVu Sans` cubre el requisito.
+El instalador ofrece por separado las fuentes (`cascadia-mono-nf-fonts`,
+`google-noto-sans-symbols-2-fonts` y `google-noto-color-emoji-fonts` en Fedora).
+Para los símbolos Unicode, cualquiera de `Noto Sans Symbols 2`, `Symbola` o
+`DejaVu Sans` cubre el requisito. La fuente de texto predeterminada de los temas
+`retro-terminal` y `cielo` (`JetBrainsMono Nerd Font`) no está en los repositorios oficiales de Fedora y el
+instalador no la ofrece: si no la instalas tú, el texto usa otra fuente del
+sistema y los iconos usan la familia Nerd que haya, por ejemplo la
+familia NF de `cascadia-mono-nf-fonts` (`Cascadia Mono NF`; `fc-list : family`
+muestra el nombre exacto). Para fijar esa familia como
+texto, elígela en **Inicio → Apariencia → Fuentes**.
 También ofrece Chromium (si falta un
 navegador compatible), Flatpak, btop, BlueZ, luz nocturna (`gammastep` si faltan
 `wlsunset` y `gammastep`), fastfetch, fzf, el grupo Thunar y GVfs,
@@ -290,11 +297,15 @@ son los de Fedora y Arch):
 | VPN | `wireguard-tools` | WireGuard |
 | Cortafuegos | `firewalld`, `iproute` (Fedora) o `iproute2` (Arch) | Panel del cortafuegos (en Arch también vale `ufw`) y lista de conexiones (`ss`) |
 | Controladores y firmware | `pciutils`, `fwupd` | Entradas del menú de inicio |
-| Energía y brillo | `power-profiles-daemon` (no se ofrece si está `tuned-ppd`), `brightnessctl` | Perfiles de energía y brillo |
+| Energía y brillo | `power-profiles-daemon` (no se ofrece si está `tuned-ppd`), `brightnessctl`, `ddcutil` | Perfiles de energía y brillo; `ddcutil` da el brillo de los monitores externos (DDC/CI) en el panel de pantallas; tras instalarlo, reinicia el equipo (el módulo `i2c-dev` y el permiso sobre los buses de la tarjeta de vídeo se aplican al reiniciar) |
 | Audio | `pipewire`, `wireplumber`, `pulseaudio-utils` (Fedora) o `libpulse` (Arch) | Volumen, dispositivos y puertos (`pactl`) |
 | Privilegios | `polkit`, `systemd-udev` (Fedora) o `systemd` (Arch) | `pkexec` y regla udev del dispositivo Corsair |
 | Bloqueo | `swaylock`, `swayidle`, `procps-ng` | Pantalla de bloqueo |
-| Escritorio | `libnotify`, `glib2`, `desktop-file-utils` | Notificaciones y lanzamiento de aplicaciones |
+| Máquina virtual de Windows | `podman` | Necesario para la máquina virtual de Windows; el instalador no descarga la imagen ni crea la máquina |
+| Capturas | `grim`, `slurp` | Capturas de pantalla completa y de regiones |
+| Discos | `util-linux`, `udisks2`, `xdg-utils` | Consultar, montar y abrir discos (`lsblk`, `findmnt`, `mount`, `udisksctl`, `xdg-open`) |
+| Notificaciones | `libnotify` | Notificaciones de escritorio de las tareas de mantenimiento (`notify-send`) |
+| Escritorio | `xdg-utils`, `glib2`, `desktop-file-utils` y, en Fedora, `xdg-desktop-portal`, `xdg-desktop-portal-wlr`, `xdg-desktop-portal-gtk`, `gnome-keyring` y `libsecret` | Aplicaciones predeterminadas, lanzamiento de aplicaciones, apariencia, programas de Windows, portales y llavero |
 
 ### Instalador gráfico
 
@@ -317,6 +328,10 @@ La comunicación es por archivos (`state.json`, `answers.json`) en un directorio
 privado bajo `XDG_RUNTIME_DIR`, que se borra al terminar; no hay sockets ni red.
 La salida queda además en
 `${XDG_STATE_HOME:-$HOME/.local/state}/swayshell/install.log` (permisos 0600).
+El registro no se trunca: cada instalación añade al final una cabecera con la
+fecha y su salida, así que conservas la de las ejecuciones anteriores. Si pasa
+de 1 MiB, la siguiente ejecución lo mueve a `install.log.1` (sustituye al que
+hubiera) y empieza uno nuevo; si `install.log` es un enlace, no se sigue.
 `swayshellctl installer-preview` abre la ventana con datos de demostración.
 
 ### Backend de bloqueo
@@ -500,6 +515,12 @@ dash y ksh. En `tty1`, si no hay una sesión Wayland ni X11, exporta
 `XDG_CURRENT_DESKTOP=sway` y ejecuta `exec sway`. La opción usa la consola
 del sistema y prescinde de un gestor gráfico.
 
+Solo se ofrece si tu shell de entrada es Bash, Zsh, sh, dash o ksh. Con otra
+(fish, tcsh, nu…) el instalador no sabe en qué perfil escribir: la ventana
+gráfica no muestra la opción y, en la terminal, lo dice con un aviso que nombra
+tu shell y sigue sin tocar ningún perfil. En ese caso, añade tú el arranque de
+Sway al archivo de entrada de tu shell.
+
 ### Migrar desde `include /etc/sway/config`
 
 Si tu configuración dependía de esa inclusión, revisa `/etc/sway/config` y
@@ -519,7 +540,10 @@ para actualizar los enlaces, recargar las unidades y reiniciar el servicio.
   incluidos los enlaces de módulos. Si el `config.json` antiguo apunta a un
   destino inexistente, corrige el enlace y vuelve a ejecutar el instalador.
 - El instalador retira `sway-bar.service`. Si la habías editado, o es un enlace
-  roto, guarda antes una copia en `sway-bar.service.swayshell.bak`. Si detecta
+  roto, guarda antes una copia en `sway-bar.service.swayshell.bak`. Reconoce
+  también las unidades que publicaron las versiones antiguas de `sway-bar`
+  (rutas `%E/sway-bar/app`): si siguen intactas, las retira sin copia; si las
+  editaste, guarda la copia como en los demás casos. Si detecta
   `sway-bar.service.d/`, avisa y conserva los archivos. Revisa qué ajustes
   necesitas trasladar con `systemctl --user edit swayshell.service`.
 - El cambio de destino IPC de `swaybar` a `swayshell` es incompatible.
@@ -592,6 +616,24 @@ estado y las copias de seguridad. Entre ellas pueden quedar
 si migraste desde `sway-bar`, `sway-bar.service.swayshell.bak` (con un sufijo
 añadido si ya existía una distinta) en `~/.config/systemd/user`, con los cambios que
 hubieras hecho a cada unidad; bórralas si no las necesitas.
+
+La instalación crea `~/.config/xdg-desktop-portal/sway-portals.conf` (la
+configuración de portales para Sway). La desinstalación lo borra solo si es un
+archivo normal idéntico byte a byte a `config/sway-portals.conf` de este
+repositorio y el enlace `app` no apunta a otra copia (es de este repositorio o
+no existe); si lo editaste o lo sustituiste por un enlace, lo conserva y lo
+avisa con su ruta. Si `app` existe y no es el enlace de este repositorio (otra
+copia, un archivo o directorio normal o un enlace roto), lo conserva y lo
+incluye en el aviso general de lo que se conserva, sin su ruta.
+La carpeta `xdg-desktop-portal` no se borra, y la previsualización indica si
+quitaría el archivo o lo conservaría.
+
+La desinstalación no toca `gsettings`: si cambiaste el tamaño del texto (Ajustes →
+Pantalla), el `text-scaling-factor` de GTK que fijó swayshell se queda como estaba.
+Para llevarlo a 1.00 o al valor del sistema (no al que tenías antes), elige «Por
+defecto» antes de desinstalar (fija 1.00) o ejecuta después
+`gsettings reset org.gnome.desktop.interface text-scaling-factor` (véase
+`docs/TEMAS.md`, «Tamaño del texto»).
 
 La desinstalación también retira el controlador de programas de Windows. Es el
 último paso, antes del aviso final: si uno anterior detiene la desinstalación,

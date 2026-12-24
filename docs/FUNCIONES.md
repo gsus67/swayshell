@@ -30,9 +30,10 @@ servidor, se describe en [Audio y red](MODULOS.md#audio-y-red-opcionales).
 
 ## Menú de inicio
 
-La configuración predeterminada activa los espacios de trabajo, el reloj y Ajustes.
-Para añadir el menú de inicio y los ajustes rápidos, ejecuta
-`swayshellctl enable startmenu quicksettings` después de instalar.
+La configuración predeterminada ya activa el menú de inicio, los espacios de
+trabajo, el brillo, la luz nocturna, el reloj, CPU, memoria, Bluetooth, red,
+audio y batería. Para añadir los ajustes rápidos, ejecuta
+`swayshellctl enable quicksettings` después de instalar.
 
 El menú de inicio mantiene el mismo tamaño al buscar y al abrir Información
 del sistema o Atajos de teclado. Las listas largas se desplazan dentro del

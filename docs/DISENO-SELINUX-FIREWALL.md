@@ -18,9 +18,9 @@ proyecto (`AGENTS.md`) y los requisitos del issue #150:
 | Restricción | Aplicación concreta en el diseño |
 | --- | --- |
 | **Nunca desactivar SELinux** | El modo (`Enforcing`, `Permissive`, `Disabled`) es de **solo lectura**. La interfaz nunca ofrece desactivar SELinux, nunca edita `/etc/selinux/config` para bajar protección ni ofrece pasar a `Permissive`. Si el equipo ya se encuentra en `Permissive`, la única acción disponible sobre el modo es **Volver a Enforcing** (`pkexec /usr/sbin/setenforce 1`, gramática y comprobaciones en 2.4.1), previa confirmación y Polkit. |
-| **Nunca desactivar el cortafuegos (`firewalld` ni `ufw`)** | La interfaz **no ofrece desactivar ni detener** ninguno de los dos motores: ni interruptor, ni botón, ni atajo, ni entrada de menú. Si el motor está activo se muestra como estado protegido de solo lectura; solo si está detenido se ofrece el botón seguro **Activar cortafuegos**. Las acciones de apagado que existían ya están **retiradas del código**: `argv_set_enabled` (`lib/swayshell/firewall.py:401-409`) y `set_enabled` (`lib/swayshell/firewalld_dbus.py:331-336`) solo admiten `True`, y la vista solo ofrece la activación (`shell/core/FirewallView.qml:1146-1153`). No deben volver a introducirse (véase 2.5 y 5.1). |
+| **Nunca desactivar el cortafuegos (`firewalld` ni `ufw`)** | La interfaz **no ofrece desactivar ni detener** ninguno de los dos motores: ni interruptor, ni botón, ni atajo, ni entrada de menú. Si el motor está activo se muestra como estado protegido de solo lectura; solo si está detenido se ofrece el botón seguro **Activar cortafuegos**. Las acciones de apagado que existían ya están **retiradas del código**: `argv_set_enabled` (`lib/swayshell/firewall.py:415-423`) y `set_enabled` (`lib/swayshell/firewalld_dbus.py:331-336`) solo admiten `True`, y la vista solo ofrece la activación (`shell/core/FirewallView.qml:1241-1248`). No deben volver a introducirse (véase 2.5 y 5.1). |
 | **Nunca desactivar Polkit ni ejecutar como `root`** | Toda escritura se solicita mediante Polkit (`pkexec` dentro de `systemd-run --user` o D-Bus con autorización interactiva), conservando `NoNewPrivileges=yes` en `systemd/swayshell.service`. Los helpers rechazan ejecutarse con `UID 0`. **La interfaz (ventana, tema, lecturas y vistas previas) corre siempre como el usuario de la sesión, sin privilegios.** Abrir la ventana y las lecturas normales no piden contraseña. Una consulta que necesite privilegios (la acción **Autorizar consulta**) y toda escritura (orden con `pkexec` o llamada D-Bus de `firewalld` con autorización interactiva) solicitan Polkit solo para esa orden o llamada, por separado y tras confirmar; es Polkit quien eleva únicamente esa orden o llamada y la interfaz nunca se eleva. |
-| **Solo herramientas oficiales de Fedora** | Únicamente binarios en rutas absolutas de los paquetes oficiales de Fedora: `sestatus`, `getenforce`, `getsebool`, `setsebool`, `semanage`, `restorecon`, `matchpathcon`, `setenforce`, `sealert` (`setroubleshoot-server`), `firewall-cmd`, `ufw`, `pkexec`, `systemd-run`, `ss`, `journalctl` y `foot` (`ss` y `journalctl` se ejecutan desde las rutas absolutas fijas `/usr/bin/ss`, `/usr/sbin/ss` y `/usr/bin/journalctl`, sin buscarlos nunca en `PATH`: `lib/swayshell/firewall.py:42-43,1321-1336`), más `gdbus` (paquete `glib2`, solo como transporte alternativo de las llamadas D-Bus de `firewalld` cuando `Gio` no está disponible: `lib/swayshell/firewalld_dbus.py:18,290-311`), más `systemctl`, que **se ejecuta para lectura** (`is-active`, `lib/swayshell/firewall.py:1408-1413,1769,1993`, e `is-enabled`, `lib/swayshell/firewall.py:1422-1455`) y, como única escritura, `systemctl --user stop` de la unidad transitoria propia que agotó su plazo o cuya orden se cortó (`lib/swayshell/privileged_unit.py:36-45`, ejecutado en `lib/swayshell/firewall.py:572-588`), más `sudo` y `sudoedit` (paquete `sudo`), que **solo aparecen como texto** en el aviso de arranque (`sudo systemctl enable|unmask`, `sudoedit /etc/ufw/ufw.conf`) y nunca se ejecutan; las órdenes `enable` y `unmask` del aviso se muestran como texto para el usuario. Toda herramienta que la interfaz ejecute o muestre como comando exacto debe estar en esta lista y en `APPROVED_PROGRAM_PATHS`. Sin repositorios externos ni descargas. |
+| **Solo herramientas oficiales de Fedora** | Únicamente binarios en rutas absolutas de los paquetes oficiales de Fedora: `sestatus`, `getenforce`, `getsebool`, `setsebool`, `semanage`, `restorecon`, `matchpathcon`, `setenforce`, `sealert` (`setroubleshoot-server`), `firewall-cmd`, `ufw`, `pkexec`, `systemd-run`, `env` (paquete `coreutils`, ruta fija `/usr/bin/env`; se antepone a `pkexec` para fijar el idioma de `ufw` cuando falta `systemd-run`: `lib/swayshell/firewall.py:42,565`), `ss`, `journalctl` y `foot` (`ss` y `journalctl` se ejecutan desde las rutas absolutas fijas `/usr/bin/ss`, `/usr/sbin/ss` y `/usr/bin/journalctl`, sin buscarlos nunca en `PATH`: `lib/swayshell/firewall.py:47-48,1408-1423`), más `gdbus` (paquete `glib2`, solo como transporte alternativo de las llamadas D-Bus de `firewalld` cuando `Gio` no está disponible: `lib/swayshell/firewalld_dbus.py:18,290-311`), más `systemctl`, que **se ejecuta para lectura** (`is-active`, `lib/swayshell/firewall.py:1495-1500,1905,2138`, e `is-enabled`, `lib/swayshell/firewall.py:1509-1542`) y, como única escritura, `systemctl --user stop` de la unidad transitoria propia que agotó su plazo o cuya orden se cortó (`lib/swayshell/privileged_unit.py:36-45`, ejecutado en `lib/swayshell/firewall.py:590-606`), más `sudo` y `sudoedit` (paquete `sudo`), que **solo aparecen como texto** en el aviso de arranque (`sudo systemctl enable|unmask`, `sudoedit /etc/ufw/ufw.conf`) y nunca se ejecutan; las órdenes `enable` y `unmask` del aviso se muestran como texto para el usuario. Toda herramienta que la interfaz ejecute o muestre como comando exacto debe estar en esta lista y en `APPROVED_PROGRAM_PATHS`. Sin repositorios externos ni descargas. |
 | **Sin sondeos al arrancar** | No se ejecuta ningún comando, lector ni consulta D-Bus de SELinux o cortafuegos al iniciar sesión o arrancar swayshell. Toda lectura se dispara bajo demanda al abrir la ventana, cambiar de sección o pulsar **Actualizar**. |
 | **Sin telemetría ni conexiones externas** | Todo el flujo es estrictamente local. Ningún dato de alertas, políticas o reglas sale del equipo. |
 | **Solo Fedora y Sway** | Sin texto, rutas ni dependencias de otras distribuciones ni de otros escritorios. |
@@ -133,8 +133,8 @@ explícitamente** cualquier patrón incompatible con swayshell y Fedora:
 
 ### 2.0 Convivencia con el cortafuegos y navegación
 
-La ventana actual `FirewallWindow.qml` (cuyo título ya es `SwayShell Security`)
-evoluciona hacia **`SecurityWindow.qml`**, una ventana unificada con dos áreas
+La ventana anterior `FirewallWindow.qml` (cuyo título ya era `SwayShell Security`)
+evolucionó hacia **`SecurityWindow.qml`**, una ventana unificada con dos áreas
 hermanas —**SELinux** y **Cortafuegos**— accesibles desde:
 
 - **Inicio -> Sistema -> Seguridad**:
@@ -508,7 +508,13 @@ las escrituras: `setsebool`, `semanage fcontext -a`/`-d`, `semanage port
    de lanzar el proceso privilegiado (el sistema puede haber cambiado entre
    ambos momentos). Un fallo bloquea la acción con una clave
    `selinux.preflight.*` propia, distinta de los errores de validación, sin tocar
-   nada. Ninguna comprobación previa puede ampliar lo que el validador admite.
+   nada. Ninguna comprobación previa puede ampliar lo que el validador admite. La
+   consulta de cuentas de las carpetas personales (`refuse_account_homes`, tabla de
+   2.4.1, fila **Carpetas personales**) también es de esta capa: lee la base de
+   cuentas del sistema y el dueño de las carpetas de la ruta (`SystemAccounts`),
+   solo al previsualizar, aplicar o revisar una regla de archivo (nunca al
+   arrancar), y solo puede rechazar más, nunca admitir más; el validador puro y
+   `build_set_file_context` no leen nada.
    **Solo lee lo que un usuario puede leer** (el único programa que ejecuta es
    `getenforce`); `semanage fcontext -l -C` y `semanage port -l -C` fallan sin
    privilegios porque el almacén de la política (`/var/lib/selinux`) es de root,
@@ -585,11 +591,11 @@ las escrituras: `setsebool`, `semanage fcontext -a`/`-d`, `semanage port
 | **Etiqueta de archivos** (`semanage fcontext -a -t`) | **Tipo:** elemento de una lista cerrada de tipos de contenido definida como constante en `lib/swayshell/selinux.py`, inicialmente `httpd_sys_content_t`, `httpd_sys_rw_content_t`, `httpd_cache_t`, `samba_share_t`, `public_content_t`, `public_content_rw_t`, `user_home_t`, `container_file_t` y `virt_image_t`; no basta con que acabe en `_t` ni con que el tipo exista en la política. **Patrón:** ruta absoluta formada por componentes `[A-Za-z0-9._@+-]{1,255}` separados por `/`, con el único metacaracter permitido el sufijo estándar `(/.*)?` al final; sin `..`, sin componentes `.` ni vacíos (`//`), sin un `+` justo detrás de un `.` (`.+` casa también con `/`), sin espacios, comillas, `*`, `?`, `[`, `]`, `{`, `}`, `\|`, `^`, `$`, `\`, caracteres de control ni nuevas líneas, y con un máximo de 4096 caracteres. **Sin `+` en ningún componente del patrón:** `semanage` lo lee como expresión regular y `+` repite el carácter anterior (`/srv/c++` etiquetaría `/srv/cc`, `/srv/my+dir` etiquetaría `/srv/mydir` y `/srv/+x` etiquetaría `/srv/x`, nunca la carpeta elegida); el `+` sí sigue siendo válido en la ruta de `restorecon` (literal) y se entiende en las reglas ya existentes que lee la comprobación previa. **El `.` sí se admite** (`.config`, `v1.2`, `sitio.example.com`) y no se rechaza: la interfaz maneja la ruta literal y solo el `argv` de `semanage` lleva cada `.` escapado como `\.` (`fcontext_regex`: `/srv/a.b(/.*)?` se envía como `/srv/a\.b(/.*)?`; el sufijo va tal cual), porque un `.` sin escapar casa con cualquier carácter, `/` incluido, y `/srv/a.b` etiquetaría también `/srv/axb` y `/srv/a/b`. `restorecon`, la vista previa del reetiquetado, la comprobación previa del recorrido y la reversión usan la ruta literal; el `argv` mostrado en la vista previa es el escapado, el que se ejecuta. |
 | **Reetiquetado** (`restorecon [-R]`) | Ruta absoluta con la misma gramática de componentes, **sin** sufijo ni metacaracteres. El único indicador admitido es `-R`. **Sin `-x`, a propósito** (`restorecon -x` no baja a un directorio con otro `st_dev`): en btrfs, el sistema de archivos por defecto de Fedora, cada subvolumen anidado tiene su propio `st_dev` y no figura en `/proc/self/mounts`, así que con `-x` `restorecon` se saltaría esos subvolúmenes (uno creado por el usuario en `/srv` o `/home`, el almacenamiento btrfs de `podman` sin privilegios) sin avisar y devolvería éxito mientras la confirmación promete reetiquetar «todo lo que hay dentro»; la comprobación previa no los detecta. **Ventana entre la comprobación y la orden:** no son atómicas. El orden ya era este y una prueba (`tests/unit/test_selinux.py`) lo fija: el modo se lee primero, y el recorrido de la ruta y la lectura de montajes van los últimos, justo antes de lanzar la orden (y otra vez antes del reetiquetado de una regla recién aplicada o quitada, y del que lanza una sugerencia de Avisos). Se estrecha, no se cierra. Riesgo residual: mientras `pkexec` autentica y arranca `restorecon`, quien pueda escribir en una carpeta superior podría cambiar un componente por un enlace simbólico, y un montaje que aparezca dentro de la carpeta sí se recorrería; `restorecon` no tiene opción para rechazar enlaces y aplica la etiqueta que la política da al archivo real, nunca una elegida por el usuario, así que lo peor es que archivos fuera de la carpeta recuperen su etiqueta por defecto. **Sin `-v`**: con `-v` `restorecon` escribe una línea por archivo cambiado, y en una carpeta grande la salida superaría `OUTPUT_LIMIT` (256 KiB) y el proceso se mataría a medias. Al reetiquetar, la salida se vacía y se descarta (`discard`, sin límite y sin matar el proceso), de modo que la vista previa y lo ejecutado son exactamente el mismo `argv`. |
 | **Raíces permitidas** (fcontext y restorecon) | Lista explícita y cerrada: `/srv`, `/mnt`, `/media`, `/var/www` y `/home`. La ruta debe quedar **por debajo** de una raíz, comparando por componentes, no por texto: `/srv/web` es válida; `/srv` (igualdad con la raíz), `/srvx/web`, `/srv/../etc` y cualquier ruta fuera de la lista se rechazan. Las raíces críticas de 2.3 se rechazan además como comprobación redundante, nunca como sustituto de la lista de raíces permitidas. |
-| **Carpetas personales** (alta de regla) | Ruta y tipo se validan también **juntos**: todo tipo de la lista salvo `user_home_t` deja entrar a un servicio, así que se rechaza (`selinux.home_type_refused`) sobre `/home/<usuario>` entero y sobre cualquier ruta de `/home` con un componente que empiece por `.` (la carpeta oculta y lo que contiene, y también un archivo oculto suelto, como `/home/ana/.netrc`), con o sin `(/.*)?`. La baja no se limita, para poder quitar reglas antiguas. La confirmación dice quién gana acceso con cada tipo, y con `user_home_t` sobre una de esas rutas avisa de que puede sustituir etiquetas más específicas, y recuerda que las de las claves SSH y GPG ya cuentan como contenido personal al que los servicios llegan con los mismos booleanos (conocido por la política, no comprobado en un equipo real). Límites: solo se mira la ruta y `/home/<nombre>` se toma por una carpeta personal, sin consultar las cuentas: con carpetas anidadas, `/home/dominio/ana` admite todos los tipos sin ese aviso; y `/home/ana/docs(/.*)?` abarca también las subcarpetas ocultas. |
+| **Carpetas personales** (alta de regla) | La ruta se valida también contra `/home`, con cualquier tipo: se rechaza (`selinux.home_type_refused`) cualquier tipo de la lista, `user_home_t` incluido, sobre cualquier ruta de `/home` con un componente que empiece por `.` (la carpeta oculta y lo que contiene, y también un archivo oculto suelto, como `/home/ana/.netrc`), con o sin `(/.*)?`: esas rutas tienen etiquetas propias (`ssh_home_t`, `gpg_secret_t`) y la regla las sustituiría en el siguiente `restorecon`. Sobre `/home/<usuario>` entero (con o sin `(/.*)?`) se rechaza también todo tipo, `user_home_t` incluido: la carpeta contiene `.ssh` y `.gnupg`, y el `restorecon -R` que sigue a la regla les cambiaría `ssh_home_t` y `gpg_secret_t` por el tipo de la regla (y con un tipo de servicio, además, dejaría entrar a ese servicio); una carpeta personal ya tiene su etiqueta normal y no necesita regla. La baja no se limita, para poder quitar reglas antiguas, y esa baja no ofrece reponerlas. La confirmación dice quién gana acceso con cada tipo (conocido por la política, no comprobado en un equipo real). **Cuentas reales:** además de la ruta (dentro de `/home`, `/home/<nombre>` se toma por una carpeta personal y toda parte oculta se rechaza), al previsualizar, aplicar o revisar la regla (nunca al arrancar) la capa 2 consulta las cuentas del equipo, todas las de la base del sistema, también las de servicio (`ftp`, un usuario `git` con carpeta en `/srv/git`) y `root`, sin `nobody` ni los ids sin asignar (sin umbral de uid: no se lee `/etc/login.defs` ni otro archivo que la base; un árbol web cuyo dueño es `root` o `apache` no es una carpeta personal porque solo cuenta la carpeta que es la carpeta personal de su dueño), y rechaza con el mismo `selinux.home_type_refused` y con cualquier tipo la carpeta personal de cualquiera de ellas aunque esté anidada (`/home/dominio/ana`) o fuera de `/home` (`/srv/ana`), lo oculto que haya dentro de ella y, con `(/.*)?`, la carpeta que la contenga (`/srv/grupo(/.*)?` si `/srv/grupo/ana` es una carpeta personal): su `restorecon -R` alcanzaría las carpetas `.ssh` y `.gnupg` de esa cuenta y sustituiría `ssh_home_t` y `gpg_secret_t` (riesgo de seguridad). Las cuentas se obtienen de la base del sistema (`getpwall`) y, para las que un servicio de directorio no enumera, por el nombre que sugiere cada carpeta de la ruta (`ana`, `ana@dominio`, `dominio\ana`; `getpwnam`) y por el dueño de la carpeta (`getpwuid`), siempre en esa acción y nunca al arrancar. La ruta y cada carpeta personal se comparan tal como están escritas y con sus enlaces resueltos (`os.path.realpath`; `/home` puede ser un enlace a `/var/home`). Con `(/.*)?`, si la carpeta de la regla existe, `SystemAccounts.homes_below` recorre además las carpetas que hay debajo (`os.scandir`, sin seguir enlaces, hasta 20000 carpetas —los archivos no se cuentan— y 16 niveles; se detiene en la primera carpeta personal que encuentra), pregunta el dueño de cada una (`getpwuid` sobre su uid) y rechaza la regla si alguna es la carpeta personal de su dueño (así se reconoce `/srv/grupo/ana` aunque un servicio de directorio no enumere a `ana`); falla cerrado: una carpeta ilegible o que desaparece durante el recorrido, superar un límite o no poder resolver la base rechaza con `selinux.home_scan_refused` (que dice que no se pudieron comprobar las carpetas, no que la ruta sea una carpeta personal; en una baja solo implica no ofrecer reponer la regla); una base inexistente o que no es una carpeta no tiene nada debajo, y sin `(/.*)?` no se recorre nada. `list_alerts` comparte una sola instantánea de las cuentas (`AccountsSnapshot`) entre todas sus sugerencias, de modo que las carpetas personales se calculan una vez por llamada y solo si alguna sugerencia de regla de archivo lo necesita. El filtro de la interfaz (`SelinuxContexts.js`) no puede saberlo sin consultar las cuentas, así que solo aplica lo que dice la ruta; el rechazo del ayudante llega al previsualizar y se muestra con su texto en español e inglés. **Límites que quedan:** una cuenta que el sistema ni enumera ni reconoce por ese nombre ni por el dueño de su carpeta (otro nombre de cuenta y la carpeta aún sin crear) pasa por una carpeta visible cualquiera; una carpeta personal que se crea o se asigna después de escribir la regla no se ve (se comprueba al actuar el usuario); y `/home/ana/docs(/.*)?` abarca también las subcarpetas ocultas. |
 | **Puerto** (`semanage port -a -t -p`) | **Protocolo:** solo `tcp` o `udp` (minúsculas). **Puerto:** entero decimal de 1 a 65535 sin signo ni ceros a la izquierda, o rango `N-M` con 1 ≤ N < M ≤ 65535. **Tipo:** elemento de una lista cerrada, inicialmente `ssh_port_t`, `http_port_t`, `dns_port_t`, `smtp_port_t`, `vnc_port_t` y `syncthing_port_t`. |
 | **Quitar etiqueta de archivos** (`semanage fcontext -d`) | `argv` = `[pkexec, semanage, "fcontext", "-d", <expresión>]`. Un único indicador `-d` y un único argumento posicional: la **expresión** del patrón, con exactamente la gramática del patrón de `semanage fcontext -a` (misma ruta absoluta, sin `+`, mismo sufijo `(/.*)?` opcional, mismas raíces permitidas) y con cada `.` escapado como `\.` igual que en el alta. Sin `-t`, sin `-a`, sin `-D` (borrado total de reglas locales), sin `-m` ni ningún otro indicador. Que el patrón exista como regla **local** es una comprobación previa (lectura de `file_contexts.local`, igualdad exacta de cadena con la expresión escapada, tal como `semanage` la guardó; véase la capa 2), no del validador. En una tarjeta son dos pasos: `semanage fcontext -d <patrón>` y `restorecon -R <ruta base>`; si el primero falla no se ejecuta el segundo, y si la carpeta ya no existe solo se ejecuta el primero. |
 | **Quitar etiqueta de puerto** (`semanage port -d`) | `argv` = `[pkexec, semanage, "port", "-d", "-p", <tcp\|udp>, <puerto>]`. Protocolo y puerto o rango con la gramática de la fila **Puerto**; sin `-t`, sin `-a`, sin `-D`, sin `-m`. Que el par protocolo/puerto exista como regla **local** es una comprobación previa contra las reglas que la acción `list-local-ports` devolvió a la interfaz (igualdad exacta; véase la capa 2), no del validador y no una lectura de `semanage port -l -C` como usuario. Sin esos datos se rechaza (`selinux.preflight.ports_not_loaded`). |
-| **Volver a Enforcing** (`setenforce 1`) | `argv` = `[pkexec, setenforce, "1"]`: exactamente un argumento posicional cuyo valor es la cadena literal `1`. Se rechazan `0`, `Enforcing`, `enforcing`, `Permissive`, `permissive`, `Disabled`, `-1`, `01`, `1 ` (con espacio), vacío, cualquier indicador y cualquier argumento adicional. `validate_set_enforcing()` no recibe ningún parámetro de usuario: el valor `1` es una constante del módulo. Que el modo actual sea `Permissive` es una comprobación previa (`getenforce`): con `Enforcing` no hay nada que hacer y con `Disabled` el botón no existe. |
+| **Volver a Enforcing** (`setenforce 1`) | `argv` = `[pkexec, setenforce, "1"]`: exactamente un argumento posicional cuyo valor es la cadena literal `1`. Se rechazan `0`, `Enforcing`, `enforcing`, `Permissive`, `permissive`, `Disabled`, `-1`, `01`, `1 ` (con espacio), vacío, cualquier indicador y cualquier argumento adicional. `validate_set_enforcing()` no recibe ningún parámetro de usuario: el valor `1` es una constante del módulo. Que el modo actual sea `Permissive` es una comprobación previa (`getenforce`): con `Enforcing` no hay nada que hacer y con `Disabled` el botón no existe. `setenforce 1` dura solo hasta reiniciar: si `configMode` es `permissive`, la confirmación (`selinux.enforcing_confirm_restart`) y el resultado (`selinux.enforcing_applied_until_restart`, que elige la interfaz; el ayudante responde `selinux.enforcing_applied`) avisan de que el equipo volverá a `permissive` al encenderse; si es `disabled`, la confirmación (`selinux.enforcing_confirm_disabled`) y el resultado (`selinux.enforcing_applied_disabled`) avisan de que arrancará con SELinux desactivado. |
 | **Reglas comunes** | Un solo valor por argumento (el `argv` nunca se concatena en una cadena); sin ejecutar en un intérprete de shell; el `argv` lo construye únicamente el validador, con `pkexec` como primer elemento y rutas absolutas de binarios oficiales; la vista previa se obtiene del mismo `argv` con `shlex.join` (el entrecomillado es solo de visualización, para que **Copiar** sea seguro en un intérprete; el `argv` ejecutado no contiene comillas); la lista de tipos solo se amplía mediante un PR que la modifique. |
 
 **Reversión de cada operación** (siempre es una acción nueva, con su propia
@@ -633,7 +639,7 @@ al sistema de archivos**; la prueba lo impone sustituyendo `subprocess`, `os` y
   `(/.*)?/x` o `(/.*)?` en medio;
   ruta igual a una raíz (`/srv`), raíz con prefijo parecido (`/srvx/a`), `/etc/x`,
   `/usr/x`, `/home/../etc`; ruta de más de 4096 caracteres; salto de línea o
-  carácter de control. Con un tipo de la lista distinto de `user_home_t`, también
+  carácter de control. Con cualquier tipo de la lista, `user_home_t` incluido, también
   `/home/ana`, `/home/ana(/.*)?`, `/home/ana/.ssh`, `/home/ana/.config/app(/.*)?` y
   `/home/ana/docs/.git(/.*)?` (`selinux.home_type_refused`).
   Estos casos literales (incluidos `(/.*)*`, `[a-z]`, `08080`, `9000-8000`,
@@ -752,7 +758,7 @@ Reutiliza la arquitectura actual de `FirewallView.qml`, `FirewallService.qml`,
 ventana unificada y alineada con la regla 3 (`AGENTS.md`): **no hay ninguna
 acción que permita desactivar `firewalld` o `ufw`**. La vista cubre
 los dos motores con las mismas garantías (`BACKENDS = ("firewalld", "ufw")` en
-`lib/swayshell/firewall.py:51`); el wireframe siguiente muestra `firewalld` y las
+`lib/swayshell/firewall.py:56`); el wireframe siguiente muestra `firewalld` y las
 diferencias de `ufw` se describen justo después. En ninguno de los dos hay
 interruptor, botón, atajo ni entrada de menú para apagar: el control de estado
 queda como indicador de solo lectura.
@@ -820,7 +826,7 @@ opción de desactivación.
 - **Si `ufw` está detenido:** la tarjeta pasa a `Theme.statusWarn` y ofrece un único
   botón `[Activar cortafuegos]`. Su confirmación muestra el comando exacto,
   generado del mismo `argv` que se ejecuta (`argv_set_enabled` con `True`,
-  `lib/swayshell/firewall.py:401-409`) y con `ufw` y `pkexec` en la lista de
+  `lib/swayshell/firewall.py:415-423`) y con `ufw` y `pkexec` en la lista de
   herramientas permitidas: `pkexec /usr/sbin/ufw --force enable` (ruta absoluta
   tal como la resuelve el detector de binarios). El envoltorio
   `systemd-run --user …` que añade `wrap_privileged_argv` es común a todas las
@@ -833,13 +839,13 @@ opción de desactivación.
 
 **Acción de apagado retirada:** el código ya no permite apagar ninguno de los
 dos motores y la sección debe conservarlo así. `argv_set_enabled` solo construye
-la activación de `ufw` (`lib/swayshell/firewall.py:401-409`); `set_enabled` solo
+la activación de `ufw` (`lib/swayshell/firewall.py:415-423`); `set_enabled` solo
 llama a `StartUnit` (`lib/swayshell/firewalld_dbus.py:331-336`), y ni `METHODS`
 ni `WRITE_METHODS` (`lib/swayshell/firewalld_dbus.py:24-47`) incluyen métodos de
 parada. La vista solo arma la confirmación `activate`
-(`shell/core/FirewallView.qml:1146-1153`) y el servicio solo envía
-`set-enabled on` (`shell/core/FirewallService.qml:199-203`), el único valor que
-acepta el backend (`lib/swayshell/firewall.py:2209,2277,2336`). Las pruebas
+(`shell/core/FirewallView.qml:1241-1248`) y el servicio solo envía
+`set-enabled on` (`shell/core/FirewallService.qml:203-207`), el único valor que
+acepta el backend (`lib/swayshell/firewall.py:2354,2422,2481`). Las pruebas
 de `tests/unit/test_firewall.py` y `tests/unit/test_firewalld_dbus.py` comprueban
 que la API de apagado lanza `FirewallError` y que no reaparecen las cadenas ni
 los métodos retirados.
@@ -863,8 +869,8 @@ los métodos retirados.
 
 Todas las mutaciones de SELinux y Cortafuegos usan el mismo componente
 compartido (`CommandConfirmationCard.qml`), anclado en la parte superior del
-área visible (haciendo `scroller.contentY = 0` al abrirse, igual que ya hace
-`FirewallWindow.qml`):
+área visible (haciendo `scroller.contentY = 0` al abrirse, igual que ya hacía
+la ventana anterior, `FirewallWindow.qml`):
 
 ```text
 +---------------------------------------------------------------+
@@ -901,9 +907,9 @@ compartido (`CommandConfirmationCard.qml`), anclado en la parte superior del
      `systemd-run --user --pipe --quiet --collect --wait
      --expand-environment=no -p Type=exec --unit=swayshell-priv-….service
      -p RuntimeMaxSec=<segundos> -p TimeoutStopSec=5 --setenv=… -- …` que añade
-     `wrap_privileged_argv` (`lib/swayshell/firewall.py:539-569`) no ensucia la
+     `wrap_privileged_argv` (`lib/swayshell/firewall.py:556-587`) no ensucia la
      caja: se muestra completo en «Ver detalles técnicos», con los valores de las
-     variables `--setenv=` de la sesión (salvo `LANG=C` y `LC_ALL=C`) sustituidos
+     variables `--setenv=` de la sesión (salvo `LANG=C`, `LC_ALL=C` y `LANGUAGE=` vacío, que se muestran tal cual) sustituidos
      por `…`, igual que la parte aleatoria del nombre de la unidad, que cambia en
      cada ejecución (`RuntimeMaxSec` es el plazo de la orden más 5 segundos,
      `lib/swayshell/privileged_unit.py:29-33`). Lleva botón
@@ -935,19 +941,68 @@ compartido (`CommandConfirmationCard.qml`), anclado en la parte superior del
    | Quitar puerto, estado en ejecución | `firewalld` | D-Bus `…zone.removePort`, `('<zona>', '<puerto>', '<proto>')`, firma `(sss)` (`:36,371-372`) |
    | Abrir servicio, estado en ejecución | `firewalld` | D-Bus `…zone.addService`, `('<zona>', '<servicio>', 0)`, firma `(ssi)` (`:37,379-380`) |
    | Quitar servicio, estado en ejecución | `firewalld` | D-Bus `…zone.removeService`, `('<zona>', '<servicio>')`, firma `(ss)` (`:38,382-383`) |
-   | Alcance **Permanente** de las cuatro anteriores | `firewalld` | Además de la llamada D-Bus, un segundo paso con `argv`: `pkexec /usr/bin/firewall-cmd --permanent --zone=<zona> --add-port=<puerto>/<proto>` (o `--remove-port=`, `--add-service=`, `--remove-service=`) (`firewall.py:487-496`). Ambos pasos se muestran en la misma tarjeta, en orden. |
-   | Guardar reglas temporales como permanentes | `firewalld` | `pkexec /usr/bin/firewall-cmd --runtime-to-permanent` (`firewall.py:508-511`) |
+   | Alcance **Permanente** de las cuatro anteriores | `firewalld` | Además de la llamada D-Bus, un segundo paso con `argv`: `pkexec /usr/bin/firewall-cmd --permanent --zone=<zona> --add-port=<puerto>/<proto>` (o `--remove-port=`, `--add-service=`, `--remove-service=`) (`firewall.py:504-513`). Ambos pasos se muestran en la misma tarjeta, en orden. |
+   | Guardar reglas temporales como permanentes | `firewalld` | `pkexec /usr/bin/firewall-cmd --runtime-to-permanent` (`firewall.py:525-528`) |
    | Cambiar zona predeterminada | `firewalld` | D-Bus `org.fedoraproject.FirewallD1.setDefaultZone`, `('<zona>')`, firma `(s)` (`firewalld_dbus.py:27,327-329`) |
    | Activar cortafuegos | `firewalld` | D-Bus `org.freedesktop.systemd1.Manager.StartUnit` en `org.freedesktop.systemd1`, `/org/freedesktop/systemd1`, `('firewalld.service', 'replace')`, firma `(ss)` (`:28,331-336`) |
-   | Asignar interfaz a una zona | `firewalld` | D-Bus `org.fedoraproject.FirewallD1.zone.changeZoneOfInterface`, `('<zona>', '<interfaz>')`, firma `(ss)` (`firewalld_dbus.py:30,341-343`). Con **Permanente**, un segundo paso: `pkexec /usr/bin/firewall-cmd --permanent --zone=<zona> --change-interface=<interfaz>` (`firewall.py:499-505`) |
-   | Abrir/quitar puerto o servicio | `ufw` | `pkexec /usr/sbin/ufw allow <puerto>[/<proto>]`, `pkexec /usr/sbin/ufw --force delete allow <destino>` (`firewall.py:426-465`) |
-   | Cambiar política | `ufw` | `pkexec /usr/sbin/ufw default <política> <dirección>` (`firewall.py:412-416`) |
-   | Quitar regla | `ufw` | `pkexec /usr/sbin/ufw --force delete <acción> [out] <destino>` (`firewall.py:478-484`) |
-   | Activar cortafuegos | `ufw` | `pkexec /usr/sbin/ufw --force enable` (`firewall.py:401-409`) |
+   | Asignar interfaz a una zona | `firewalld` | D-Bus `org.fedoraproject.FirewallD1.zone.changeZoneOfInterface`, `('<zona>', '<interfaz>')`, firma `(ss)` (`firewalld_dbus.py:30,341-343`). Con **Permanente**, un segundo paso: `pkexec /usr/bin/firewall-cmd --permanent --zone=<zona> --change-interface=<interfaz>` (`firewall.py:516-522`) |
+   | Abrir/quitar puerto o servicio | `ufw` | `pkexec /usr/sbin/ufw allow <puerto>[/<proto>]`, `pkexec /usr/sbin/ufw --force delete allow <destino>` (`firewall.py:440-482`) |
+   | Cambiar política | `ufw` | `pkexec /usr/sbin/ufw default <política> <dirección>` (`firewall.py:426-430`) |
+   | Quitar regla | `ufw` | `pkexec /usr/sbin/ufw --force delete <acción> [out] <destino>` (`firewall.py:495-501`) |
+   | Activar cortafuegos | `ufw` | `pkexec /usr/sbin/ufw --force enable` (`firewall.py:415-423`) |
 
    Cuando la acción no indica zona (`zone == ""`), el backend resuelve la zona
-   leyendo `getDefaultZone` antes de escribir (`firewall.py:2025-2029`); la vista
-   previa muestra esa zona ya resuelta, no un valor vacío.
+   leyendo `getDefaultZone` antes de escribir (`firewall.py:2170-2174`); la vista
+   previa muestra esa zona ya resuelta, no un valor vacío. La ventana real envía
+   siempre la zona (la de la regla o la predeterminada que leyó), así que esa
+   resolución solo se usa al invocar el ayudante sin zona.
+
+   Servicios y puertos: `COMMON_SERVICES` (`lib/swayshell/firewall.py`) lista
+   todos los puertos reales de cada servicio de `firewalld` (Samba, VNC,
+   Syncthing, mDNS…), con su destino cuando lo limita, y la lista muestra
+   exactamente eso. En `ufw` los servicios de un solo puerto se ofrecen tal
+   cual y, de los que tienen varios, solo DNS y VNC (`5900:5903/tcp`), que una
+   sola regla abre entera; los demás (Samba, Syncthing, mDNS) no tienen entrada
+   para `ufw` y `argv_add_service` los rechaza. Todos los `argv` privilegiados
+   salen con `LC_ALL=C`, `LANG=C` y `LANGUAGE=` vacío (`ufw` es Python y
+   `gettext` mira `LANGUAGE` antes que `LC_ALL`; `pkexec` lo conserva): dentro
+   de la unidad transitoria de `systemd-run` (`--setenv=`), o antepuestos con
+   `/usr/bin/env` cuando no existe, siempre antes de `pkexec`
+   (`lib/swayshell/firewall.py:42-45,556-572`); la lectura sin privilegios
+   (`run_argv`) hace lo mismo con su entorno.
+   La tarjeta de confirmación exige la casilla de reconocimiento para abrir todo
+   el tráfico entrante, bloquear o rechazar el saliente de `ufw`, quitar `ssh`,
+   `22/tcp` o un rango de puertos que lo contenga (`20:25/tcp`), y mandar una
+   zona o una interfaz a una zona abierta (destino `ACCEPT`, `zoneTargets`) o
+   cerrada (`drop`, `block`, o destino `DROP`/`%%REJECT%%`). La rama de
+   `isSshRemoval` que reconoce una regla rica de `firewalld` que acepta `ssh` es
+   preventiva: hoy las reglas ricas se listan siempre como no quitables
+   (`removable: False`) y la ventana no tiene ninguna orden para quitarlas, así
+   que esa casilla no se puede mostrar; queda para el día en que exista la orden.
+   El destino de cada zona es el que informa `firewalld` (línea `target:` de
+   `--list-all-zones` o clave `target` de `getZoneSettings2`); el de una zona que
+   no listó se lee de su archivo. En la lectura autorizada por D-Bus se pide, con
+   la autorización ya concedida, el destino de todas las zonas (las que no están
+   activas ni se pidieron solo aportan su destino, no sus reglas). Si `firewalld`
+   no da el de una de ellas (`failed`), esa zona queda desconocida y la lectura
+   sigue con la siguiente. En una lectura el error nunca se clasifica como
+   `cancelled` ni `invalid_zone` (solo en una escritura): un diálogo cerrado llega
+   como `denied`. Si se deniega la autorización o se agota el plazo, en ese bucle
+   se conservan las reglas ya leídas, se deja el resto de zonas como desconocidas
+   y no se abre otro diálogo ni se usa `firewall-cmd`, tampoco para la lectura
+   permanente (`permanentLoaded` queda en `false`). Si `firewalld` se detiene
+   (`inactive`), se muestra el cortafuegos detenido; si deja de responder
+   (`unavailable`), se descarta lo leído y se recurre a `firewall-cmd` con
+   privilegios, que puede llegar a `pkexec` (`lib/swayshell/firewall.py:1846-1865,1879-1896,1949-1950`).
+   Un plazo agotado en la lectura de las reglas sí descarta lo leído y muestra de
+   nuevo la petición de autorización. En Fedora
+   `/etc/firewalld` es `0750 root`: sin privilegios no se puede leer, y entonces
+   el destino queda desconocido (nunca pasa a ser el del paquete, que el
+   administrador pudo cambiar) y la pregunta de confirmación lo avisa, sin casilla
+   (`lib/swayshell/firewall.py:887-916`). `zoneTargets` es el destino en
+   ejecución: con la opción «Permanente», el destino guardado puede ser otro si
+   la configuración no se recargó, y la casilla se decide con el destino en
+   ejecución (límite conocido).
 3. **Ejecución privilegiada sin romper el endurecimiento:**
    - El proceso del shell mantiene `NoNewPrivileges=yes` en `systemd/swayshell.service`.
    - Los comandos `argv` privilegiados se ejecutan sin intérprete de shell mediante
@@ -1224,13 +1279,13 @@ textual `\uFE0E`.
   - Mantener retirada toda acción de desactivar el cortafuegos: solo existe la
     activación (`StartUnit` en `firewalld`,
     `lib/swayshell/firewalld_dbus.py:331-336`; `pkexec /usr/sbin/ufw --force
-    enable` en `ufw`, `lib/swayshell/firewall.py:401-409`) cuando el servicio
+    enable` en `ufw`, `lib/swayshell/firewall.py:415-423`) cuando el servicio
     está detenido. Las pruebas de `tests/unit/` deben seguir demostrando que no
     existe ningún `argv` de apagado, que `METHODS` y `WRITE_METHODS` no incluyen
     métodos de parada y que `set-enabled off` se rechaza.
 
 #### Capa QML (`shell/ui/` y `shell/core/`)
-- **Nuevos componentes reutilizables en `shell/ui/`** (registrados en `shell/ui/qmldir`):
+- **Nuevos componentes reutilizables** (los tres están en `shell/core/` y se registran en `shell/core/qmldir`; en `shell/ui/qmldir` solo se añadió `SecurityPage.qml`):
   - `SecurityCard.qml`: tarjeta estándar (`Card` + `SectionHeading` extraídos de `FirewallView.qml`).
   - `CommandConfirmationCard.qml`: tarjeta universal de confirmación con resumen llano, caja de vista previa exacta seleccionable (`argv` con `pkexec` y botón **Copiar**, o llamada D-Bus sin **Copiar**, según 3.1), selector de alcance opcional (`Hasta reiniciar` / `Permanente`) y `ConfirmationButtons`.
   - `MissingPackageCard.qml`: tarjeta uniforme para herramientas oficiales ausentes (`policycoreutils-python-utils`, `setroubleshoot-server`, `firewalld`) con comando `sudo dnf install ...` y botón **Abrir terminal**.
@@ -1243,7 +1298,7 @@ textual `\uFE0E`.
   - `SelinuxAlertsView.qml`: lista de avisos de `setroubleshoot`, detalles desplegables y soluciones sugeridas.
 - **Modificaciones en archivos existentes**:
   - `shell/core/FirewallView.qml`: adoptar `SecurityCard`, `CommandConfirmationCard` y `MissingPackageCard`; mantener la vista sin interruptor ni confirmación de apagado (`firewalld` y `ufw`); aceptar `prefillPort(port, protocol)` desde SELinux.
-  - `shell/core/FirewallWindow.qml`: delegar en `SecurityWindow.qml` (o sustituirse manteniendo la propiedad `services.firewall` y el IPC `swayshell open firewall`).
+  - `shell/core/FirewallWindow.qml` (ya no existe): la sustituyen `SecurityWindow.qml` y `SecurityWindowBody.qml`, que mantienen el IPC `swayshell open firewall`.
   - `shell/core/Icons.qml`: añadir `shield`, `port` y `copy`.
   - `shell/shell.qml`: instanciar `SecurityWindow`, añadir IPC `open("selinux")` y `open("security")`, cerrar la ventana en `sessionLockScreen.onLockRequested`.
   - `shell/modules/startmenu/Panel.qml`: añadir entrada `SELinux` junto a `Cortafuegos` en `pages.security` con palabras clave de búsqueda (`SELinux booleans contextos alertas setroubleshoot`).

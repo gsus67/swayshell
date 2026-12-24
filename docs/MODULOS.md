@@ -421,7 +421,8 @@ barra. Puedes ocultarlo con su propio interruptor y recuperarlo con
   desactivados. Si falta un paquete requerido o hay un error de configuración,
   la fila muestra el motivo aunque el interruptor esté activo.
 - **Pantalla** elige tras cuánto tiempo de inactividad se apaga la pantalla, o
-  que no se apague nunca.
+  que no se apague nunca, y el tamaño del texto de la interfaz (100 %, 115 %,
+  130 % o 150 %; véase `docs/TEMAS.md`, «Tamaño del texto»).
 - **Zona horaria** permite buscar en la lista de `timedatectl list-timezones`.
   La confirmación y la autenticación se hacen en el mismo terminal flotante
   que usa Actualizar → Zona horaria en el menú de inicio.
@@ -574,8 +575,12 @@ Las configuraciones anteriores siguen aceptando `style: "flat"` y
 
 ## Iconos y fuentes en Fedora
 
-`JetBrainsMono Nerd Font` es la fuente de texto predeterminada. Puedes elegir
-otra en **Inicio → Apariencia → Fuentes**. El valor `font` de `config.json`
+`JetBrainsMono Nerd Font` es la fuente de texto predeterminada de los temas
+`retro-terminal` y `cielo`, pero ningún paquete de los repositorios oficiales de
+Fedora la proporciona y el instalador no la ofrece. Si no la instalas por tu
+cuenta, el texto se dibuja con otra fuente del sistema. Para usar la que ofrece
+el instalador, elige la familia NF de `cascadia-mono-nf-fonts` (`Cascadia Mono NF`;
+`fc-list : family` muestra el nombre exacto) en **Inicio → Apariencia → Fuentes**. El valor `font` de `config.json`
 queda vacío al elegir **Auto**, que recupera la fuente del tema.
 
 `bar.iconSet` admite `"auto"` (valor por defecto), `"unicode"` y `"nerd"`.
@@ -658,15 +663,15 @@ menú, y durante una confirmación, que la cancela.
 
 ### Monitorización (opcional)
 
-`cpu`, `memory`, `gpu` y `temperature` están desactivados por defecto. Cada
-uno se habilita por separado, se añade a la sección derecha y abre su propio
-panel al hacer clic:
+`cpu` y `memory` vienen activados en `config.default.json` y ocupan la sección
+derecha de una instalación nueva. `gpu` y `temperature` están desactivados por
+defecto. Cada uno se habilita o se desactiva por separado, se añade a la sección
+derecha y abre su propio panel al hacer clic:
 
 ```sh
-bin/swayshellctl enable cpu
-bin/swayshellctl enable memory
 bin/swayshellctl enable gpu
 bin/swayshellctl enable temperature
+bin/swayshellctl disable cpu         # memory se quita igual
 ```
 
 Los cuatro aceptan `interval`: segundos enteros entre 1 y 10, con defecto 2.
@@ -773,8 +778,9 @@ pruebas Node se ejecutan también desde `python3 -m unittest discover -s tests/u
 
 ### Batería, brillo, Bluetooth, luz nocturna y energía (opcionales)
 
-`battery`, `brightness`, `bluetooth`, `nightlight` y `power` están desactivados
-por defecto y se añaden a la derecha al habilitarlos. Sus servicios se comparten
+`battery`, `brightness`, `bluetooth` y `nightlight` vienen activados en
+`config.default.json`; `power` está desactivado por defecto y se añade a la
+derecha al habilitarlo. Sus servicios se comparten
 entre pantallas y los widgets se ocultan con `available=false` si falta su
 herramienta o hardware. Las configuraciones que habilitan explícitamente
 `power` conservan el widget. El [menú de inicio](STARTMENU.md) carga también
@@ -965,9 +971,19 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
 
 Las lecturas sysfs usan `FileView` sin procesos; fuentes inválidas se reintentan
 cada 30 segundos sin avisos repetidos. Los ejecutables se comprueban una sola
-vez por vida del servicio. Las operaciones cortas cierran stdin, descartan
-stderr, limitan la salida total a 64 KiB conservadores y tienen un tiempo límite de
-15 segundos mediante `Timer`; no se solapan. El proceso persistente de luz
+vez por vida del servicio, salvo que la comprobación tarde más de 1,5 segundos
+(el sistema muy cargado) o la maten con una señal: eso no decide nada, la orden
+en curso termina con error, quien solo espera la comprobación recibe la señal
+`probeEnded()` (y deja de esperar: Luz nocturna descarta el arranque pendiente,
+la lectura de atajos avisa de que no está disponible y el sondeo de gamma libera
+los controles) y se vuelve a comprobar la próxima vez, en vez de dar el
+ejecutable por ausente hasta reiniciar el shell. Una orden pedida mientras la
+comprobación vencida aún se cierra espera una comprobación nueva. El servicio de
+perfiles de energía también oye `probeEnded()` (`failPoll()`): el panel muestra
+«no disponible» en vez de dejar los botones desactivados sin mensaje. Las
+operaciones cortas cierran stdin, descartan stderr, limitan la salida total a
+64 KiB conservadores y tienen un tiempo límite de 15 segundos mediante `Timer`;
+no se solapan. El proceso persistente de luz
 nocturna limita su salida a 16 KiB y termina si supera ese presupuesto.
 Los argumentos son listas, sin intérprete shell. Los parsers y las listas
 permitidas residen en `HardwareModel.js`; sus fixtures Node, pruebas de
@@ -1050,12 +1066,51 @@ deshacer y guardar):
 | `apply JSON` | Aplica una disposición completa. |
 | `restore JSON` | Como `apply`, pero omite las pantallas ausentes o apagadas y aplica el resto. |
 | `apply-save JSON` | Aplica como `restore` y, solo si se cumple, guarda como `save`. Si una pantalla presente ya no anuncia el modo pedido, aplica el resto, no guarda y responde `display.error_unreverted`. |
+| `brightness` | Brillo de cada pantalla encendida: `{"ok": true, "brightness": [{"name", "kind", "state", "percent", "ref"}]}`. `kind` es `backlight` (portátil, `brightnessctl`) o `ddc` (externa, `ddcutil`); `state` es `ok`, `missing` (falta la herramienta), `denied` (el usuario no puede abrir los `/dev/i2c-*` de la tarjeta de vídeo, los únicos para los que `ddcutil` instala permiso —los de cualquier ancestro PCI de clase `0x03*`, como su regla `udev`—, o no puede abrir el bus concreto de ese monitor, comprobado tras `ddcutil detect`), `no_bus` (el equipo no tiene ningún `/dev/i2c-*`), `unsupported` (hay buses i2c pero ninguno de vídeo, el bus del monitor no es de vídeo, `ddcutil` no encuentra la pantalla, esta no da el brillo por DDC/CI —`getvcp 10` responde `Unsupported feature code`—, o es un panel interno sin retroiluminación propia o sin ninguna en `/sys/class/backlight`) o `error` (la herramienta falló o agotó su plazo: `ddcutil detect`, `ddcutil getvcp` o `brightnessctl`; un fallo pasajero de DDC/CI no es que el monitor carezca de control, y el panel lo dice con `display.brightness_read_error`); `percent` es `null` salvo en `ok`; `ref` es el dispositivo o el bus que luego recibe `brightness-set`. |
+| `brightness-set backlight\|ddc REF PORCENTAJE` | Fija el brillo (1 a 100) con el `ref` leído por `brightness`, validado antes de lanzar el programa. En `ddc` exige además que el bus sea de la tarjeta de vídeo (la misma comprobación de sysfs que `brightness`) y lo rechaza con `display.error_brightness` si no lo es, para que un usuario con acceso a todos los `/dev/i2c-*` no haga escribir a `ddcutil` en un bus SMBus; relee el máximo de la pantalla y escribe la proporción (nunca 0: el mínimo es 1). Responde `{"ok": true, "percent": N}`. |
 
 `mode`, `scale`, `position`, `move`, `rotate`, `enable`, `disable` y `vrr` admiten un último argumento opcional con el
 monitor que se mostraba, tal como lo da `status`
 (`{"make":"…","model":"…","serial":"…"}`, con los tres campos). El panel lo manda
 siempre: si en el conector hay ya otro monitor, la orden responde
 `display.error_unknown_output` y no cambia nada.
+
+El brillo se consulta solo cuando el panel recibe las pantallas por primera
+vez y cuando cambia el conjunto de pantallas encendidas, nunca al arrancar la
+shell ni en cada evento de Sway. `brightnessctl` y `ddcutil` (paquetes de
+Fedora; `ddcutil` es opcional en el instalador) se ejecutan sin shell, con
+plazo y sin permisos de administrador: la shell no cambia grupos ni reglas
+`udev`. Si el usuario no puede acceder a los `/dev/i2c-*` de la tarjeta de vídeo
+o falta una herramienta, el control de brillo de esa pantalla se muestra
+desactivado con la razón. Tras instalar `ddcutil` hay que reiniciar el equipo: su
+`modules-load.d` (`i2c-dev`) y su regla `udev` de `uaccess` solo se aplican al
+reiniciar. Cada panel interno (eDP, LVDS, DSI) usa la retroiluminación que el
+núcleo cuelga de su conector (`/sys/class/backlight`); solo con un único panel
+y ninguna retroiluminación ligada a un conector (a ninguno, ni siquiera al de
+una pantalla apagada) vale la predeterminada de `brightnessctl`. Si alguna está
+ligada a otro conector, o hay varios paneles, el que no tiene la suya queda sin
+control (`unsupported`), nunca comparte la de otro. Si `/sys/class/backlight` está
+vacío, los paneles internos quedan en `unsupported` sin ejecutar `brightnessctl`
+(que sin dispositivo sale con error). Las lecturas y las escrituras no se
+solapan en el mismo bus: una escritura pedida durante una lectura espera a que
+acabe. Una escritura correcta no repite la lectura (la lectura incluye
+`ddcutil detect`, que puede tardar hasta 20 s, y retrasaría los ajustes
+seguidos): el panel muestra el porcentaje real que la propia escritura
+devuelve. Solo se vuelve a leer si la escritura falla o si se pidió una lectura
+mientras se escribía. Las escrituras del control son de una en una: si se mueve
+mientras se escribe, solo se envía el último valor. La lectura se repite si
+cambia el conjunto de pantallas encendidas o el monitor (fabricante, modelo o
+serie) de un conector. Si la propia lectura falla (código de salida distinto de
+0 o respuesta que no es JSON), el panel dice que no pudo leer el brillo
+(`display.brightness_read_error`) en vez de afirmar que el monitor no tiene
+control. Lo mismo ocurre monitor a monitor con el estado `error`: si
+`ddcutil detect` falla o agota sus 20 s, o falla `ddcutil getvcp` (o
+`brightnessctl`), ese monitor no sale como `unsupported`; solo sale así si
+`getvcp 10` (sin `--brief`, que escribe `VCP 10 ERR` ante cualquier error)
+responde `Unsupported feature code`, y cualquier otra respuesta que no sea una
+lectura es `error`. `brightness-set` da por fallida toda escritura (`setvcp`)
+que sale con error, diga lo que diga. El fallo de una
+escritura sale solo bajo el monitor afectado, no bajo los demás.
 
 Sway solo admite posiciones `X Y` absolutas, así que `move` y `rotate` las
 calculan con el tamaño lógico de las pantallas encendidas y fijan la posición de
@@ -1506,12 +1561,12 @@ líneas que se señalen.
 
 ### Audio y red (opcionales)
 
-`audio` y `network` vienen desactivados tanto en sus manifiestos como en
-`config.default.json`. Se incorporan a la sección derecha al activarlos:
+`audio` y `network` vienen activados en `config.default.json` y ocupan la
+sección derecha de una instalación nueva. Se quitan y se vuelven a poner así:
 
 ```sh
-bin/swayshellctl enable audio network
 bin/swayshellctl disable audio network
+bin/swayshellctl enable audio network
 ```
 
 Ambos usan el mismo contrato `BarModule`/`PanelHost` que `clock`: clic en el
