@@ -30,7 +30,8 @@ Item {
     // monitor elegido.
     property int tab: 0
     // Los monitores que han respondido que no admiten la sincronización adaptable: [{name, make,
-    // model, serial}]. Solo se sabe tras probarla: no se sondea al abrir.
+    // model, serial}]. Solo se sabe tras probarla: no se sondea al abrir. Se vacía al reiniciar la
+    // shell y se quita el monitor que deja de estar conectado: al volver a conectarlo se prueba otra vez.
     property var vrrRefused: []
     // Otro monitor ha pasado por el conector del cambio pendiente con su orden en marcha: aunque
     // vuelva el anterior, no se pregunta y se deshace al acabar la orden.
@@ -476,6 +477,13 @@ Item {
         return vrrRefused.some(item => sameMonitor(output, item));
     }
 
+    // Olvida los monitores que ya no están conectados. Siempre se reasigna.
+    function forgetRefused(): void {
+        const kept = vrrRefused.filter(item => outputs.some(output => sameMonitor(output, item)));
+        if (kept.length !== vrrRefused.length)
+            vrrRefused = kept;
+    }
+
     // Una pantalla encendida solo se apaga si queda otra encendida: el CLI lo comprueba también.
     function switchable(output: var): bool {
         return !output.active || outputs.filter(item => item.active).length > 1;
@@ -686,6 +694,9 @@ Item {
             return "";
         const args = {scale: pending.value, mode: pending.value, previous: pending.previous, seconds: revertLeft,
             name: pending.name, state: I18n.t(pending.value === true ? "display.state_on" : "display.state_off")};
+        // En la sincronización adaptable lo anterior es un booleano: se dice a qué estado se vuelve.
+        if (pending.field === "vrr")
+            args.previous = I18n.t(pending.previous === true ? "display.state_on" : "display.state_off");
         if (pending.layout)
             return withheld ? I18n.t("display.layout_keep_unsaved", args) : I18n.t("display.layout_keep", args);
         if (pending.field === "scale")
@@ -807,6 +818,8 @@ Item {
                     // Al reasignar se recrean o se ocultan controles: se anota dónde estaba el teclado.
                     panel.outsideMark = panel.outsideFocus();
                     panel.outputs = result.outputs;
+                    // Un monitor que se desconecta se vuelve a probar al volver a conectarlo.
+                    panel.forgetRefused();
                     if (panel.outsideMark !== null)
                         revealFocusLater.start();
                 }
@@ -1441,7 +1454,7 @@ Item {
                     visible: entry.listed
                     elideLabel: true
                     ignoreAutoRepeat: true
-                    icon: Icons.glyph(entry.modelData.active ? "checkbox-on" : "checkbox-off")
+                    icon: Icons.glyph("power")
                     label: I18n.t(entry.modelData.active ? "display.power_off" : "display.power_on")
                     description: I18n.t(entry.modelData.active ? "display.power_off_description" : "display.power_on_description",
                         {name: entry.modelData.name})

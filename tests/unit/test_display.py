@@ -311,6 +311,29 @@ class ManifestTests(unittest.TestCase):
             [shutil.which("node"), str(ROOT / "tests/unit/display_geometry.test.js")], check=True, timeout=10,
         )
 
+    def test_power_button_uses_an_action_icon_and_vrr_notice_names_the_state_it_returns_to(self):
+        panel = (MODULE_DIR / "Panel.qml").read_text()
+        block = panel[panel.index('objectName: "displayPower"'):]
+        block = block[:block.index("onClicked: panel.switchOutput")]
+        # Una casilla marcada junto a una acción («Apagar esta pantalla») se lee al revés.
+        self.assertIn('icon: Icons.glyph("power")', block)
+        self.assertNotIn("checkbox", block)
+        icons = (ROOT / "shell/core/Icons.qml").read_text()
+        self.assertEqual(icons.count('"power":'), 2)  # Unicode y Nerd: ya existe, no se duplica
+        for lang in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{lang}.json").read_text())
+            for key in ("display.vrr_keep", "display.vrr_keep_unsaved"):
+                self.assertIn("{previous}", catalog[key], (lang, key))
+        self.assertIn('args.previous = I18n.t(pending.previous === true ? "display.state_on" : "display.state_off");',
+                      panel)
+
+    def test_refused_adaptive_sync_is_forgotten_when_the_monitor_is_unplugged(self):
+        panel = (MODULE_DIR / "Panel.qml").read_text()
+        self.assertIn("function forgetRefused(): void {", panel)
+        self.assertIn("vrrRefused.filter(item => outputs.some(output => sameMonitor(output, item)))", panel)
+        # Se olvida en la misma lectura que cambia la lista de pantallas.
+        self.assertRegex(panel, r"panel\.outputs = result\.outputs;\s*//[^\n]*\n\s*panel\.forgetRefused\(\);")
+
     def test_mode_change_reverts_unless_confirmed(self):
         panel = (MODULE_DIR / "Panel.qml").read_text()
         self.assertIn("readonly property int revertSeconds: 15", panel)
@@ -3002,6 +3025,10 @@ class WriteTests(unittest.TestCase):
             with self.subTest(argv=argv):
                 # Con otra encendida, un cambio de tamaño además recoloca (ArrangeTests).
                 sway = FakeSway(outputs=[OUTPUTS[0], OUTPUTS[2]]) if argv[0] == "scale" else FakeSway()
+                if argv[0] == "enable":
+                    # DP-9 recuerda un sitio libre (junto a eDP-1): al encenderla no se mueve nada.
+                    free = {**OUTPUTS[2], "rect": {"x": 1920, "y": 0, "width": 0, "height": 0}}
+                    sway = FakeSway(outputs=[OUTPUTS[0], OUTPUTS[1], free])
                 self.assertEqual(run_main(argv, sway), (0, {"ok": True}))
                 self.assertEqual(self.words(sway), [["output", argv[1], *expected]])
                 self.assertEqual(sway.state()[argv[1]][field], value)
@@ -3073,6 +3100,74 @@ class WriteTests(unittest.TestCase):
         code, result = run_main(["vrr", "DP-1", "off"], sway)
         self.assertEqual((code, result), (1, {"ok": False, "error": "display.error_not_applied"}))
         self.assertIs(sway.state()["DP-1"]["vrr"], True)
+
+    def test_turning_adaptive_sync_on_fails_when_something_else_does_not_apply(self):
+        # La salida tampoco admite la sincronización adaptable, pero hay otro fallo: no es «unsupported».
+        sway_modes = {"width": 1280, "height": 720, "refresh": 60000}
+        for label, options in (
+                ("otra pantalla pierde la imagen", {"degrade": {"adaptive_sync": "DP-2"}}),
+                ("el modo cambia", {"drift": {"adaptive_sync": ("DP-1", {"current_mode": sway_modes})}})):
+            with self.subTest(label=label):
+                sway = FakeSway(outputs=self.synced(no_vrr=True), **options)
+                code, result = run_main(["vrr", "DP-1", "on"], sway)
+                self.assertEqual((code, result), (1, {"ok": False, "error": "display.error_not_applied"}))
+                # Y se ha repuesto todo: la imagen, el modo y la sincronización.
+                state = sway.state()
+                self.assertIs(state["DP-1"]["vrr"], False)
+                self.assertEqual(state["DP-1"]["mode"], "1920x1080@60Hz")
+                self.assertTrue(all(item["power"] for item in state.values()))
+
+    def test_turning_adaptive_sync_on_is_not_unsupported_when_the_state_cannot_be_read(self):
+        class Garbled(FakeSway):
+            def __call__(self, argv):
+                # Tras la primera orden, Sway deja de responder con algo legible.
+                if argv[:3] == [CLI.SWAYMSG, "-r", "-t"] and self.commands:
+                    return "{"
+                return super().__call__(argv)
+
+        sway = Garbled(outputs=self.synced(no_vrr=True))
+        code, result = run_main(["vrr", "DP-1", "on"], sway)
+        self.assertEqual(code, 1)
+        self.assertIs(result["ok"], False)
+        self.assertNotIn("unsupported", result)
+
+    def test_adaptive_sync_that_works_is_never_reported_unsupported(self):
+        sway = FakeSway(outputs=self.synced())
+        self.assertEqual(run_main(["vrr", "DP-1", "on"], sway), (0, {"ok": True}))
+
+    def test_enabling_a_screen_whose_remembered_place_is_taken_finds_it_a_free_one(self):
+        # Sway vuelve a la posición que guardó: aquí es la de DP-1, que la pisaría.
+        sway = FakeSway(outputs=[screen("DP-1"), screen("DP-2", active=False)])
+        self.assertEqual(run_main(["enable", "DP-2"], sway), (0, {"ok": True}))
+        state = sway.state()
+        self.assertTrue(state["DP-2"]["active"] and state["DP-2"]["power"])
+        first = [state["DP-1"][key] for key in ("x", "y", "width", "height")]
+        second = [state["DP-2"][key] for key in ("x", "y", "width", "height")]
+        self.assertFalse(CLI.overlapping(first, second))
+        self.assertTrue(CLI.touching(first, second))
+        self.assertEqual((state["DP-1"]["x"], state["DP-1"]["y"]), (0, 0))
+
+    def test_enabling_a_screen_that_would_overlap_moves_only_that_screen(self):
+        # Las otras tienen huecos y coordenadas negativas que el usuario no ha pedido cambiar.
+        outputs = [OUTPUTS[0], OUTPUTS[1], OUTPUTS[2]]  # DP-9 recuerda 0 0 y pisaría a eDP-1
+        sway = FakeSway(outputs=outputs)
+        before = sway.state()
+        self.assertEqual(run_main(["enable", "DP-9"], sway), (0, {"ok": True}))
+        state = sway.state()
+        for name in ("eDP-1", "HDMI-A-1"):
+            self.assertEqual((state[name]["x"], state[name]["y"]), (before[name]["x"], before[name]["y"]), name)
+        self.assertEqual([call[1] for call in self.words(sway) if "position" in call], ["DP-9"])
+        rects = {name: [item[key] for key in ("x", "y", "width", "height")]
+                 for name, item in state.items() if item["active"]}
+        self.assertFalse(any(CLI.overlapping(rects["DP-9"], rects[other]) for other in ("eDP-1", "HDMI-A-1")))
+        self.assertTrue(CLI.touching(rects["DP-9"], rects["eDP-1"]) or CLI.touching(rects["DP-9"], rects["HDMI-A-1"]))
+
+    def test_enabling_a_screen_with_a_free_remembered_place_does_not_move_anything(self):
+        sway = FakeSway(outputs=[screen("DP-1"), screen("DP-2", 1920, 0, active=False)])
+        self.assertEqual(run_main(["enable", "DP-2"], sway), (0, {"ok": True}))
+        state = sway.state()
+        self.assertEqual((state["DP-2"]["x"], state["DP-2"]["y"]), (1920, 0))
+        self.assertEqual([call for call in self.words(sway) if "position" in call], [])
 
     def test_adaptive_sync_rejects_a_disabled_screen_an_unknown_one_and_a_different_monitor(self):
         wrong = json.dumps({**self.IDENTITY, "serial": "otro"})

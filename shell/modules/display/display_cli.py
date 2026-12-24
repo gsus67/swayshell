@@ -5,6 +5,8 @@ Subcomandos: status, layout-next, mode NAME WxH@Hz, scale NAME N, position NAME 
 transform NAME VALOR, enable NAME, disable NAME, vrr NAME on|off, move NAME X Y,
 rotate NAME 0|90|180|270, apply JSON, apply-save JSON, restore JSON, save, rescue.
 `vrr` (sincronización adaptable) responde "unsupported" si la salida no la admite; no es un error.
+Si falla otra cosa (otra pantalla, el modo o una lectura), sí lo es. `enable` busca sitio a la pantalla
+para que no pise a otra.
 `move` y `rotate` calculan la posición de todas las pantallas encendidas: sin huecos y desde 0 0
 (Xwayland puede fallar con coordenadas negativas).
 `apply` rechaza la orden entera si algo no cuadra; `restore` y `apply-save`, con los que el
@@ -811,9 +813,11 @@ def reflow(tracked, executor, before, name, wanted):
     fix_positions(tracked, executor, rects, wanted)
 
 
-def fix_positions(tracked, executor, rects, wanted):
-    """Fija la posición de todas las pantallas de `rects` y comprueba el resultado."""
+def fix_positions(tracked, executor, rects, wanted, only=None):
+    """Fija la posición de las pantallas de `rects` (solo las de `only`, si se da) y comprueba el resultado."""
     for name, (x, y, _, _) in rects.items():
+        if only is not None and name not in only:
+            continue
         command(tracked, "output", name, "position", str(x), str(y))
         wanted.setdefault(name, {}).update(x=x, y=y)
     if not wait_for(executor, lambda outputs: matches(outputs, wanted)):
@@ -825,11 +829,14 @@ def find_places(tracked, executor, before, entries, wanted):
 
     Una entrada sin posición es de una pantalla cuyo sitio se desconoce: se aparta de las que pisa
     y se pega a alguna; si ya cumple las dos cosas, no se mueve. Una sin giro puede seguir
-    duplicando exactamente a otra, pero no empezar a hacerlo. Si otras entradas piden posición,
-    solo se mueven las que no la piden. Si ninguna la pide, las vecinas lo siguen siendo, como en
+    duplicando exactamente a otra, pero no empezar a hacerlo (una que se acaba de encender no
+    duplicaba a ninguna, y Sway la pone donde la tuvo por última vez). Si otras entradas piden posición,
+    solo se mueven las que no la piden. Si solo se han encendido pantallas, solo se mueve la que pisa a
+    otra o queda suelta, y las demás conservan su posición, con sus huecos. Si ninguna la pide, las vecinas lo siguen siendo, como en
     `reflow`, y todas acaban unidas entre sí, sin huecos.
     """
-    loose = {entry["name"]: "transform" not in entry for entry in entries
+    shown = geometry(before)
+    loose = {entry["name"]: "transform" not in entry and entry["name"] in shown for entry in entries
              if "x" not in entry and entry.get("active") is not False}
     if not loose:
         return
@@ -879,6 +886,12 @@ def find_places(tracked, executor, before, entries, wanted):
                 rects[member][:] = best
         placed.append(name)
         pending.remove(name)
+    if not any(name in shown for name in loose):
+        # Solo se han encendido pantallas: buscan sitio y las demás conservan el suyo, sin cerrar huecos.
+        moved = {name for name, rect in rects.items() if rect[:2] != current[name][:2]}
+        if moved:
+            fix_positions(tracked, executor, rects, wanted, only=moved)
+        return
     if not pinned:
         # Tocar a una no basta: puede quedar otra suelta, o unida solo por una esquina.
         rejoin(rects, {name: list(rect) for name, rect in rects.items()},
@@ -889,20 +902,34 @@ def find_places(tracked, executor, before, entries, wanted):
         fix_positions(tracked, executor, rects, wanted)
 
 
+class VrrNotTaken(DisplayError):
+    """La salida sigue sin la sincronización adaptable pedida y todo lo demás está como se pidió."""
+
+
+def vrr_only_missing(executor, wanted):
+    """Indica si lo único que falta de `wanted` es la sincronización adaptable, aún desactivada."""
+    outputs = read_outputs(executor)[0]
+    found = {output["name"]: output for output in outputs}
+    asked = [name for name, fields in wanted.items() if fields.get("vrr") is True]
+    rest = {name: {key: value for key, value in fields.items() if key != "vrr"} for name, fields in wanted.items()}
+    return bool(asked) and matches(outputs, rest) and all(found[name]["vrr"] is False for name in asked)
+
+
 def apply_layout(executor, entries, resized=None, unplaced=False):
     """`change_outputs` sin ningún otro cambio de pantallas a la vez."""
     with output_lock():
         return change_outputs(executor, entries, resized, unplaced)
 
 
-def change_outputs(executor, entries, resized=None, unplaced=False):
+def change_outputs(executor, entries, resized=None, unplaced=False, probing=False):
     """Aplica entradas ya validadas por validate_entry; verifica y restaura si algo falla.
 
     `entries` puede ser también una función que las calcula a partir de las pantallas actuales.
     Las pantallas que no figuran no reciben órdenes y deben conservar el encendido, la imagen
     y el modo; Sway puede recolocar las que no tienen posición fija. Con `resized`, si esa
     pantalla cambia de tamaño se fija además la posición de todas. Con `unplaced`, a las entradas
-    sin posición se les busca sitio (`find_places`). Indica si ha ordenado algo.
+    sin posición se les busca sitio (`find_places`). Con `probing`, si lo único que no se cumple es
+    la sincronización adaptable pedida, el fallo es `VrrNotTaken`. Indica si ha ordenado algo.
     """
     before, scales, custom = read_outputs(executor)
     if callable(entries):
@@ -932,6 +959,8 @@ def change_outputs(executor, entries, resized=None, unplaced=False):
             for name in disable:
                 disable_output(tracked, name, disable)
         if not wait_for(executor, lambda outputs: matches(outputs, wanted)):
+            if probing and vrr_only_missing(executor, wanted):
+                raise VrrNotTaken(ERROR_NOT_APPLIED)
             raise DisplayError(ERROR_NOT_APPLIED)
         if resized is not None:
             reflow(tracked, executor, before, resized, wanted)
@@ -964,8 +993,10 @@ def single_entry(action, args):
 def set_vrr(executor, entry):
     """Cambia la sincronización adaptable; `unsupported` si la salida no la admite.
 
-    Sway no anuncia si una salida la admite: se sabe porque, al pedirla, sigue sin activarse.
-    Entonces se repone lo anterior y no es un fallo. Sin el dato `adaptive_sync_status`, que
+    Sway no anuncia si una salida la admite: se sabe porque, al pedirla, sigue sin activarse
+    mientras todo lo demás (imagen, modo, posición y las otras pantallas) está como se pidió.
+    Entonces se repone lo anterior y no es un fallo; cualquier otro fallo (otra pantalla u otro
+    campo que no cuadra, o una lectura que no sale) sigue siendo un error. Sin el dato `adaptive_sync_status`, que
     solo existe en una salida encendida, no se manda nada.
     """
     with output_lock():
@@ -974,11 +1005,9 @@ def set_vrr(executor, entry):
                     and output["active"] and output["vrr"] is None):
                 return {"ok": True, "unsupported": True}
         try:
-            change_outputs(executor, [entry])
-        except DisplayError as error:
+            change_outputs(executor, [entry], probing=entry["vrr"])
+        except VrrNotTaken:
             # change_outputs ya ha repuesto y comprobado el estado anterior antes de este error.
-            if error.key != ERROR_NOT_APPLIED or not entry["vrr"]:
-                raise
             return {"ok": True, "unsupported": True}
     return {"ok": True}
 
@@ -1211,7 +1240,9 @@ def run(argv, executor=default_executor):
         entry = {**single_entry(action, args), **identity}
         if action == "vrr":
             return set_vrr(executor, entry)
-        apply_layout(executor, [entry], resized=entry["name"] if action in ("mode", "scale") else None)
+        # Al encender, Sway puede volver a la posición que guardó, que ahora puede pisar a otra.
+        apply_layout(executor, [entry], resized=entry["name"] if action in ("mode", "scale") else None,
+                     unplaced=action == "enable")
         return {"ok": True}
     if ARRANGEMENTS.get(action) == len(args):
         name = validate_name(args[0])
