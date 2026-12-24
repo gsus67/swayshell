@@ -143,6 +143,10 @@ class InstallerAdoptsReleaseCloneTest(unittest.TestCase):
         for language in ("es", "en"):
             catalog = json.loads((ROOT / "i18n" / f"{language}.json").read_text(encoding="utf-8"))
             self.assertIn("{path}", catalog["install.release_branch_failed"])
+            # A rejected copy is never told to run Git commands by hand: those would honor its local settings.
+            unsupported = catalog["install.release_config_unsupported"]
+            self.assertIn("{path}", unsupported)
+            self.assertNotIn("git -C", unsupported)
 
 
 if __name__ == "__main__":
