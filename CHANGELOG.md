@@ -13,10 +13,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   pedir la contraseña, el RPM que el programa había comprobado en un directorio del usuario,
   y `localpkg_gpgcheck` está apagado por defecto: un archivo cambiado en ese intervalo se
   instalaba sin comprobar. Ahora los RPM de ChatGPT y de umu-launcher se copian como root a un
-  directorio temporal propiedad de root, se comprueba allí su SHA-256 (el que el programa
-  calculó y mostró antes de confirmar) y solo entonces los abre `dnf5`; si el archivo cambió,
-  no se instala. La copia se hace en flujo, calculando la huella a la vez, sin leer el archivo
-  entero en memoria. Lo que corre como root pasa a ser, además de `dnf5`, un script mínimo de
+  directorio temporal propiedad de root, se comprueba allí su SHA-256 (en ChatGPT, el que el
+  programa calculó y mostró antes de confirmar; en umu-launcher, la huella fijada en el programa)
+  y solo entonces los abre `dnf5`; si el archivo cambió, no se instala. La copia se hace en
+  flujo, calculando la huella a la vez, sin leer el archivo entero en memoria. Un fallo de
+  disco (lleno, error de entrada/salida) sale con un mensaje traducido y no con una traza como
+  root; un corte de terminal, una terminación o Ctrl-C mientras se copia borran el directorio, y
+  una vez que `dnf5` está instalando se esperan a que termine su transacción en lugar de
+  matarlo a medias; por la misma razón, Ctrl-C con `sudo` en marcha ya no lo mata con
+  SIGKILL (dejando el script de root huérfano): el programa espera a que termine y avisa de la
+  interrupción, sin traza. Cada fallo de verificación (enlace, FIFO, tamaño, archivo que no abre,
+  huella distinta) da un mensaje específico en vez de hablar siempre de la huella, y el flujo de
+  ChatGPT enseña el comando que se ejecuta como root antes de pedir confirmación. Lo que corre como root pasa a ser, además de `dnf5`, un script mínimo de
   Python en línea (`sudo -- /usr/bin/python3 -I -c …`): se ve en el comando que se revisa, y
   una regla de `sudoers` que solo permita `dnf5` ya no basta. El RPM de ChatGPT se instala
   además con `--setopt=localpkg_gpgcheck=True`, de modo que `dnf5` sigue comprobando la firma
