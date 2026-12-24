@@ -62,6 +62,11 @@ class InstallTests(unittest.TestCase):
             "XDG_CACHE_HOME": str(self.home / "cache"),
         }
         self.env["SHELL"] = "/bin/bash"
+        # The texts of the installer follow the system language: fix it, whatever the host speaks, and
+        # drop what would override LANG. A test that checks another language sets it on purpose.
+        self.env.pop("LC_ALL", None)
+        self.env.pop("LC_MESSAGES", None)
+        self.env["LANG"] = "es_ES.UTF-8"
         self.tools = self.home / "bin"
         self.tools.mkdir()
         self.log = self.home / "systemctl.log"
@@ -655,8 +660,10 @@ class InstallTests(unittest.TestCase):
     def test_installer_without_python_matches_the_catalogs(self):
         script = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
         pick = re.search(r"^pick\(\) \{.*?^\}", script, re.MULTILINE | re.DOTALL)
+        detector = re.search(r"^system_language\(\) \{.*?^\}", script, re.MULTILINE | re.DOTALL)
         message = re.search(r"^message\(\) \{.*?^\}", script, re.MULTILINE | re.DOTALL)
         self.assertIsNotNone(pick)
+        self.assertIsNotNone(detector)
         self.assertIsNotNone(message)
         # Every key the no-Python branch answers is compared with the catalog, with the fields the
         # callers pass (the catalogs name them {dependencies}, {option} and {script}).
@@ -676,7 +683,8 @@ class InstallTests(unittest.TestCase):
                 with self.subTest(language=language, key=key):
                     values = fields.get(key, {})
                     arguments = " ".join(f"{name}={value}" for name, value in values.items())
-                    harness = f"translator=\n{pick.group(0)}\n{message.group(0)}\nmessage {key} {arguments}\n"
+                    harness = (f"translator=\n{detector.group(0)}\n{pick.group(0)}\n{message.group(0)}\n"
+                               f"message {key} {arguments}\n")
                     result = run_in_group(["bash", "-c", harness], env=self.env, timeout=15)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout.strip(), catalog[key].format(**values))
@@ -684,11 +692,16 @@ class InstallTests(unittest.TestCase):
     def test_installer_refuses_root_in_the_system_language(self):
         script = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
         pick = re.search(r"^pick\(\) \{.*?^\}", script, re.MULTILINE | re.DOTALL)
+        detector = re.search(r"^system_language\(\) \{.*?^\}", script, re.MULTILINE | re.DOTALL)
         guard = re.search(r"^if \(\( EUID == 0 \)\); then\n(.*?)^fi$", script, re.MULTILINE | re.DOTALL)
         self.assertIsNotNone(pick)
+        self.assertIsNotNone(detector)
         self.assertIsNotNone(guard)
-        # The refusal has to sit inside the root guard, which runs before `set -u`.
+        # The refusal has to sit inside the root guard, which runs before `set -u`,
+        # and both functions it needs have to be defined before the guard.
         self.assertIn("Ejecuta el instalador con tu usuario.", guard.group(1))
+        self.assertLess(detector.end(), pick.start())
+        self.assertLess(pick.end(), guard.start())
         self.assertLess(guard.end(), script.index("set -euo pipefail"))
         for language, text in (("en", "Run the installer as your own user."),
                                ("es", "Ejecuta el instalador con tu usuario.")):
@@ -696,7 +709,8 @@ class InstallTests(unittest.TestCase):
             self.env.pop("LC_MESSAGES", None)
             self.env["LANG"] = language
             # Runs the body of the guard, as the installer does when EUID is 0.
-            result = run_in_group(["bash", "-c", f"{pick.group(0)}\n{guard.group(1)}"], env=self.env, timeout=15)
+            harness = f"{detector.group(0)}\n{pick.group(0)}\n{guard.group(1)}"
+            result = run_in_group(["bash", "-c", harness], env=self.env, timeout=15)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertEqual(result.stderr.strip(), text)
 
@@ -725,6 +739,33 @@ class InstallTests(unittest.TestCase):
         self.assertNotIn("Herramientas de terminal que faltan", result.stderr)
         for package in ("wl-clipboard", "qrencode", "fwupd", "pciutils"):
             self.assertNotIn(package, result.stderr)
+
+    def test_installer_with_python_and_no_config_follows_the_system_language(self):
+        # Without config.json the system language decides, with the same rule as the texts written in
+        # install.sh, so the messages do not change language when Python becomes available.
+        self.assertFalse((self.config_dir / "config.json").exists())
+        for name in ("LC_ALL", "LC_MESSAGES"):
+            self.env.pop(name, None)
+        cases = (({"LANG": "en_US.UTF-8"}, "Usage: install.sh", "Unknown option: --bogus"),
+                 ({"LC_ALL": "en", "LANG": "es_ES.UTF-8"}, "Usage: install.sh", "Unknown option: --bogus"),
+                 ({"LANG": "es_ES.UTF-8"}, "Uso: install.sh", "Opción desconocida: --bogus"),
+                 ({"LANG": "C"}, "Uso: install.sh", "Opción desconocida: --bogus"))
+        for variables, usage, unknown in cases:
+            with self.subTest(variables=variables):
+                env = {**self.env, **variables}
+                help_result = run_in_group([str(ROOT / "scripts/install.sh"), "--help"], env=env, timeout=30)
+                self.assertEqual(help_result.returncode, 0, help_result.stderr)
+                self.assertIn(usage, help_result.stdout)
+                bogus = run_in_group([str(ROOT / "scripts/install.sh"), "--bogus"], env=env, timeout=30)
+                self.assertEqual(bogus.returncode, 2)
+                self.assertIn(unknown, bogus.stderr)
+        # The configuration of the user still wins over the system language.
+        self.config_dir.mkdir(parents=True)
+        (self.config_dir / "config.json").write_text('{"lang":"es"}', encoding="utf-8")
+        result = run_in_group([str(ROOT / "scripts/install.sh"), "--help"],
+                              env={**self.env, "LANG": "en_US.UTF-8"}, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Uso: install.sh", result.stdout)
 
     def test_installer_and_autostart_use_configured_language(self):
         self.config_dir.mkdir(parents=True)

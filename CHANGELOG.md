@@ -15,10 +15,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   el aviso de ejecución como root no se traducía nunca. Ahora todos esos textos se ofrecen en
   español e inglés según el idioma del sistema (`LC_ALL`, `LC_MESSAGES` o `LANG`, en ese orden de
   prioridad; `LANGUAGE` se ignora), con una única función `pick` en lugar de repetir la
-  comprobación en cada mensaje. Nuevas pruebas, con perfil aislado y sin Python en el `PATH`,
-  comprueban el idioma de los mensajes del instalador y la negativa a ejecutarse como root; otra
-  compara cada texto escrito en `scripts/install.sh` con su clave de `i18n/es.json` e
-  `i18n/en.json`, de modo que un texto que se desvíe del catálogo hace fallar la suite.
+  comprobación en cada mensaje. Con Python 3.11 y sin `config.json`, los mensajes del instalador
+  siguen ahora el mismo idioma del sistema (el `lang` de `config.json` del usuario sigue
+  mandando), de modo que no cambian de idioma cuando Python pasa a estar disponible. Nuevas
+  pruebas, con perfil aislado, comprueban el idioma de los mensajes del instalador sin Python en
+  el `PATH`, ese mismo idioma con Python y sin `config.json`, y la negativa a ejecutarse como root
+  (esta última ejecuta solo el bloque de `scripts/install.sh` que la contiene, sin tocar el
+  `PATH`); otra compara cada texto escrito en `scripts/install.sh` con su clave de `i18n/es.json`
+  e `i18n/en.json`, también sin tocar el `PATH`, de modo que un texto que se desvíe del catálogo
+  hace fallar la suite.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del

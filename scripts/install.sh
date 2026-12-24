@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 # Without Python the catalogs cannot be loaded: the system language picks between the
 # Spanish and English texts written in this file.
+# system_language prints "en" or "es" from the first of LC_ALL, LC_MESSAGES and LANG that has a value.
+system_language() {
+    case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
+        en|en[_-]*|en.*|en@*) printf 'en\n' ;;
+        *) printf 'es\n' ;;
+    esac
+}
+
 # pick SPANISH ENGLISH [ARGUMENT...] prints one of them as a printf format.
 pick() {
     local format=$1
-    case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
-        en|en[_-]*|en.*|en@*) format=$2 ;;
-    esac
+    if [[ $(system_language) == en ]]; then format=$2; fi
     shift 2
     # shellcheck disable=SC2059 # both formats are literals from this file
     printf -- "$format" "$@"
@@ -73,12 +79,12 @@ sys.path.insert(0, sys.argv[1])
 from swayshell.config import configured_language
 from swayshell.i18n import t, using_language
 
-with using_language(configured_language()):
-    fields = dict(arg.split("=", 1) for arg in sys.argv[3:])
+with using_language(configured_language(fallback=sys.argv[2])):
+    fields = dict(arg.split("=", 1) for arg in sys.argv[4:])
     if "reason_key" in fields:
         fields["reason"] = t(fields.pop("reason_key"))
-    print(t(sys.argv[2], **fields))
-' "$root/lib" "$@"
+    print(t(sys.argv[3], **fields))
+' "$root/lib" "$(system_language)" "$@"
 }
 
 fail() {
@@ -126,7 +132,7 @@ done
 check_destinations() {
     if [[ ${HOME:-} != /* || ${HOME:-} =~ ^/+$ ]]; then fail install.invalid_home; fi
     [[ -n $translator ]] || return 0
-    "$translator" -I -B - "$root/lib" <<'DESTINATIONS'
+    "$translator" -I -B - "$root/lib" "$(system_language)" <<'DESTINATIONS'
 import os
 import sys
 from pathlib import Path
@@ -136,7 +142,7 @@ from swayshell.config import configured_language
 from swayshell.i18n import t, using_language
 
 def translated(key, **fields):
-    with using_language(configured_language()):
+    with using_language(configured_language(fallback=sys.argv[2])):
         return t(key, **fields)
 home = Path(os.environ.get("HOME", ""))
 if not home.is_absolute() or home.resolve() == Path("/"):
@@ -852,15 +858,13 @@ else
     fi
     if ! $dry_run; then
         seed_language=$("$translator" -I -B -c '
-import os
-import re
 import sys
 
 sys.path.insert(0, sys.argv[1])
 from swayshell.config import configured_language
 
-print(configured_language(fallback=re.split(r"[_@.-]", os.environ.get("LANG", ""), maxsplit=1)[0]))
-' "$root/lib")
+print(configured_language(fallback=sys.argv[2]))
+' "$root/lib" "$(system_language)")
     fi
     if $gui; then seed_language=$ui_lang; fi
     if ! available mise; then

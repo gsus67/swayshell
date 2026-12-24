@@ -190,6 +190,11 @@ primera de estas variables que tenga valor: `LC_ALL`, `LC_MESSAGES` y `LANG`
 `en@modificador`, el instalador habla inglés; con cualquier otro valor, o si
 ninguna está definida, habla español. `LANGUAGE` se ignora.
 
+Con Python 3.11 la regla es la misma, de modo que los mensajes no cambian de
+idioma cuando Python pasa a estar disponible: el `lang` de `config.json` del
+usuario manda siempre, y solo si ese archivo no existe o no fija `es` ni `en`
+se usa el idioma del sistema descrito arriba.
+
 El instalador incluye siempre `bubblewrap` (`bwrap`) e `icoutils` (`icotool` y
 `wrestool`) en la confirmación general de dependencias. Se usan para extraer
 los iconos de programas de Windows en un entorno aislado. Si falta algún
