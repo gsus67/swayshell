@@ -11,7 +11,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 - **Siete fallos del instalador (#411).**
   - El acceso por consola en `tty1` ya no se ofrece cuando `login_profile()` está vacío (fish,
-    tcsh, nu…): la ventana no pasa `--tty-login` y la terminal avisa con el nombre de la shell
+    tcsh, nu…): el instalador no pasa `--tty-login` a la ventana y, en modo terminal con entrada
+    interactiva y sin gestor de pantalla, avisa con el nombre de la shell
     (`install.tty_login_unsupported`) en vez de omitirlo en silencio.
   - Desinstalar retira `~/.config/xdg-desktop-portal/sway-portals.conf` si es un archivo normal
     idéntico a `config/sway-portals.conf` y el enlace `app` es de esta copia o no existe
@@ -27,10 +28,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   - `is-arch`, `installer-arch`, la siembra de `default_apps.py` y la instalación de `mise`
     también ejecutan Python con `-I`; `shell/modules/startmenu/default_apps.py`
     cambia su ruta de importación en consecuencia.
-  - Las unidades `sway-bar.service` de las versiones antiguas (rutas `%E/sway-bar/app`) se
-    reconocen como propias (`LEGACY_UNIT` en `lib/swayshell/units.py`, con sus SHA-256) y se
-    retiran sin dejar dos barras; las editadas conservan su copia `.swayshell.bak`. Las pruebas
-    usan ya el contenido real de esas unidades.
+  - Las unidades `sway-bar.service` que instalaban las copias anteriores al cambio de nombre
+    (rutas `%E/sway-bar/app`) se reconocen como propias (`LEGACY_UNIT` en
+    `lib/swayshell/units.py`, con sus SHA-256) y se retiran sin dejar dos barras; las editadas
+    conservan su copia `.swayshell.bak`. Las pruebas usan ya el contenido real de esas unidades.
   - `bootstrap.sh` rechaza ejecutarse como root en el idioma del sistema (antes solo en español);
     se añade una prueba para `en@*` en ambos scripts (la regla ya lo cubría).
 
