@@ -1065,6 +1065,52 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(launcher.read_text(), "[Desktop Entry]\nName=Mine\n")
         self.assertEqual(thumbnailer.read_text(), "[Thumbnailer Entry]\nExec=/usr/bin/mine %i %o\n")
         self.assertEqual(associations.read_bytes(), before)
+        # Keeping them is never silent.
+        self.assertTrue(self.said("startmenu.exe_launcher_kept", result.stderr, path=launcher), result.stderr)
+        self.assertTrue(self.said("startmenu.exe_thumbnailer_kept", result.stderr, path=thumbnailer), result.stderr)
+
+    def test_uninstall_dry_run_is_silent_when_there_is_nothing_of_ours_to_remove(self):
+        self.write_sway_config(b"# Sway config\n")
+        self.assertEqual(self.install("--uninstall").returncode, 0)
+        result = self.install("--uninstall", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.said("install.dry_uninstall_exe", result.stdout), result.stdout)
+        # Neither does a launcher or thumbnailer that is not ours, nor lists without our entry.
+        launcher, thumbnailer, associations, opt_out = self.exe_registration()
+        launcher.write_text("[Desktop Entry]\nName=Mine\n")
+        thumbnailer.write_text("[Thumbnailer Entry]\nExec=/usr/bin/mine %i %o\n")
+        associations.write_text("[Default Applications]\ntext/plain=editor.desktop;\n")
+        result = self.install("--uninstall", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.said("install.dry_uninstall_exe", result.stdout), result.stdout)
+
+    def test_uninstall_keeps_a_thumbnailer_of_another_copy_with_a_notice(self):
+        self.write_sway_config(b"# Sway config\n")
+        self.assertEqual(self.install().returncode, 0)
+        launcher, thumbnailer, associations, opt_out = self.exe_registration()
+        ours = thumbnailer.read_bytes()
+        other = ours.replace(str(ROOT).encode(), b"/opt/other copy")
+        self.assertNotEqual(other, ours)
+        thumbnailer.write_bytes(other)
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(launcher.exists())  # The launcher is still ours.
+        self.assertEqual(thumbnailer.read_bytes(), other)
+        self.assertTrue(self.said("startmenu.exe_thumbnailer_kept", result.stderr, path=thumbnailer), result.stderr)
+
+    def test_uninstall_still_removes_the_windows_program_handler_when_foot_fails(self):
+        self.write_sway_config(b"# Sway config\n")
+        stub, fragment = self.make_foot()
+        stub.write_bytes(stub_ini(str(fragment)).encode() + b"font=Hack\n")
+        launcher, thumbnailer, associations, opt_out = self.exe_registration()
+        stub.chmod(0)  # grep cannot read it: the include cannot be dropped.
+        self.addCleanup(stub.chmod, 0o600)
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertTrue(self.said("install.foot_edit_failed", result.stderr, path=stub.parent), result.stderr)
+        self.assertFalse(self.said("install.uninstalled", result.stdout), result.stdout)
+        self.assertFalse(launcher.exists())
+        self.assertFalse(thumbnailer.exists())
 
     def test_uninstall_dry_run_announces_the_copy_of_a_linked_unit(self):
         self.write_sway_config(b"# Sway config\n")

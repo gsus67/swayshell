@@ -87,6 +87,10 @@ def registered():
 
 
 def setup(enable):
+    """Create or remove our registration; one with other content (another copy or path, or edited) is never touched.
+
+    That case raises ValueError, and so does anything that is not a regular file.
+    """
     from local_files import absolute_directory, atomic_write, regular_file
 
     with absolute_directory(registration_directory(), create=enable) as parent:

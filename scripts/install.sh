@@ -1184,7 +1184,12 @@ if $uninstall; then
         if owns_foot_theme || owns_foot_stub || foot_include_present; then
             message install.dry_uninstall_foot "path=$config_home/foot"
         fi
-        message install.dry_uninstall_exe
+        # Status 3: nothing of ours is registered. Any other status, even a failure, keeps the notice.
+        exe_status=0
+        "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" uninstall --check || exe_status=$?
+        if (( exe_status != 3 )); then
+            message install.dry_uninstall_exe
+        fi
         exit 0
     fi
     # Both units depend on the app link removed below: when it is ours, edited or linked ones are
@@ -1217,6 +1222,7 @@ if $uninstall; then
     if owns_link "$keys" "$root/scripts/sway-keys.sh"; then rm -- "$keys"; fi
     if owns_link "$app" "$root"; then rm -- "$app"; fi
     foot_removed=false
+    foot_failed=false
     if owns_foot_theme; then
         rm -- "$foot_theme"
         foot_removed=true
@@ -1233,7 +1239,9 @@ if $uninstall; then
             # The user's own foot.ini keeps everything but the include of the theme.
             message install.foot_kept "path=$config_home/foot"
         elif (( foot_status > 1 )); then
-            fail install.foot_edit_failed "path=$config_home/foot"
+            # Not final yet: the Windows-program step below still has to run.
+            message install.foot_edit_failed "path=$config_home/foot" >&2
+            foot_failed=true
         fi
     fi
     if $foot_removed; then
@@ -1242,6 +1250,7 @@ if $uninstall; then
     if ! "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" uninstall; then
         message install.exe_handler_remove_failed >&2
     fi
+    if $foot_failed; then exit 1; fi
     message install.uninstalled
     exit 0
 fi

@@ -18,8 +18,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   generador que son de swayshell, y solo nuestra entrada de cada tipo en `mimeapps.list`,
   sin tocar las de otras aplicaciones, un archivo del mismo nombre que cambiaste o
   sustituiste, ni la marca de «desactivado». Si algo no se puede retirar, avisa sin
-  detener la desinstalación. Nuevas pruebas con perfil aislado cubren el controlador y
-  el instalador, y `docs/INSTALACION.md` lo describe.
+  detener la desinstalación. Cuando conserva un lanzador que no es nuestro o que
+  cambiaste, o un generador de miniaturas de otra copia o ruta (o modificado), lo avisa
+  con la ruta del archivo en lugar de callarlo; si el lanzador ya está retirado y falla
+  la actualización de la base de datos, igualmente quita el script heredado, y también
+  el lanzador heredado de `~/.local/share` cuando es nuestro aunque su script ya no
+  exista. `--dry-run` solo anuncia el paso si hay algo que quitar
+  (`exe_handler.py uninstall --check`), y un fallo al editar `foot.ini` ya no impide
+  retirar el controlador (la desinstalación termina con error después). Nuevas pruebas
+  con perfil aislado cubren el controlador y el instalador, y `docs/INSTALACION.md` lo
+  describe.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del

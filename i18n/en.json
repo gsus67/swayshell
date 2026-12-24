@@ -1020,6 +1020,8 @@
   "startmenu.exe_path": "Select a Windows program (.exe or .msi)",
   "startmenu.exe_warning": "The program will have access to your files. Open only files you trust.",
   "startmenu.exe_open_failed": "Could not open the file. Use an existing .exe or .msi file and check the Proton installation.",
+  "startmenu.exe_launcher_kept": "Kept {path}: it is not the swayshell Windows-program launcher or you changed it, and its entries in the default applications are left alone too. Delete it yourself if you no longer need it.",
+  "startmenu.exe_thumbnailer_kept": "Kept {path}: it is not the thumbnailer of this copy of swayshell (it belongs to another copy or path, you changed it, or it is not a regular file). Delete it yourself if you no longer need it.",
   "startmenu.exe_search_limit": "Reached the limit of {limit} programs under {path}; the list may be incomplete.",
   "startmenu.exe_search_timeout": "The scan of {path} stopped after {seconds} seconds.",
   "startmenu.exe_search_pause": "Press Enter to close.",

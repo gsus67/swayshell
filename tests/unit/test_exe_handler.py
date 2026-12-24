@@ -1,6 +1,9 @@
+from contextlib import redirect_stderr
+import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -515,9 +518,12 @@ class ExeHandlerTests(unittest.TestCase):
         launcher.write_text("[Desktop Entry]\nName=Mine\n")
         thumbnailer = exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION
         thumbnailer.write_text("[Thumbnailer Entry]\nExec=/usr/bin/mine %i %o\n")
-        with patch.object(exe_handler, "xdg", return_value="") as xdg:
+        with patch.object(exe_handler, "xdg", return_value="") as xdg, redirect_stderr(io.StringIO()) as errors:
             self.assertEqual(exe_handler.main(["uninstall"]), 0)
         xdg.assert_not_called()
+        self.assertTrue(self.said("startmenu.exe_launcher_kept", errors.getvalue(), path=launcher), errors.getvalue())
+        self.assertTrue(self.said("startmenu.exe_thumbnailer_kept", errors.getvalue(), path=thumbnailer),
+                        errors.getvalue())
         self.assertEqual(launcher.read_text(), "[Desktop Entry]\nName=Mine\n")
         self.assertEqual(thumbnailer.read_text(), "[Thumbnailer Entry]\nExec=/usr/bin/mine %i %o\n")
         self.assertEqual(config.read_text(), before)
@@ -529,6 +535,158 @@ class ExeHandlerTests(unittest.TestCase):
             self.assertEqual(exe_handler.main(["uninstall"]), 1)
         self.assertFalse(exe_thumbnail.registered())
         self.notify.assert_not_called()
+
+    def uninstall(self):
+        """Run uninstall with the refresh tools mocked: (status, what it told the user)."""
+        with patch.object(exe_handler, "xdg", return_value=""), redirect_stderr(io.StringIO()) as errors:
+            return exe_handler.main(["uninstall"]), errors.getvalue()
+
+    def said(self, key, output, **fields):
+        """Whether the output carries the message, in whichever language the host uses."""
+        catalogs = (json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+                    for language in ("es", "en"))
+        return any(catalog[key].format(**fields) in output.splitlines() for catalog in catalogs)
+
+    def test_uninstall_says_when_it_keeps_a_changed_launcher_or_a_thumbnailer_of_another_copy(self):
+        # Paths with spaces reach the notices whole.
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root / "user data")}):
+            config, marker = self.registered_profile()
+            before = config.read_text()
+            launcher = exe_handler.desktop_path()
+            launcher.write_text("[Desktop Entry]\nName=Mine\n")
+            thumbnailer = exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION
+            ours = thumbnailer.read_bytes()
+            other = ours.replace(b"exe_thumbnail.py", b"other copy/exe_thumbnail.py")
+            self.assertNotEqual(other, ours)
+            thumbnailer.write_bytes(other)
+            status, errors = self.uninstall()
+            self.assertEqual(status, 0, errors)
+            self.assertTrue(self.said("startmenu.exe_launcher_kept", errors, path=launcher), errors)
+            self.assertTrue(self.said("startmenu.exe_thumbnailer_kept", errors, path=thumbnailer), errors)
+            self.assertIn("user data", errors)
+            self.assertEqual(thumbnailer.read_bytes(), other)
+            self.assertEqual(launcher.read_text(), "[Desktop Entry]\nName=Mine\n")
+            self.assertEqual(config.read_text(), before)
+            # The same files in a second run keep telling it; nothing else is said.
+            self.assertEqual(self.uninstall(), (0, errors))
+
+    def test_uninstall_keeps_a_changed_launcher_and_its_lists_but_removes_our_thumbnailer(self):
+        config, marker = self.registered_profile()
+        before = config.read_text()
+        launcher = exe_handler.desktop_path()
+        launcher.write_text("[Desktop Entry]\nName=Mine\n")
+        thumbnailer = exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION
+        status, errors = self.uninstall()
+        self.assertEqual(status, 0, errors)
+        self.assertTrue(self.said("startmenu.exe_launcher_kept", errors, path=launcher), errors)
+        self.assertFalse(self.said("startmenu.exe_thumbnailer_kept", errors, path=thumbnailer), errors)
+        self.assertFalse(thumbnailer.exists())
+        self.assertEqual(launcher.read_text(), "[Desktop Entry]\nName=Mine\n")
+        self.assertEqual(config.read_text(), before)
+
+    def test_uninstall_is_silent_when_everything_it_finds_is_ours(self):
+        self.registered_profile()
+        status, errors = self.uninstall()
+        self.assertEqual((status, errors), (0, ""))
+
+    def test_uninstall_removes_a_stale_entry_without_a_launcher(self):
+        config = self.root / "config/mimeapps.list"
+        config.parent.mkdir()
+        config.write_text(f"[Default Applications]\n{exe_handler.MIME_TYPES[0]}={exe_handler.DESKTOP_ID};mine.desktop;\n"
+                          "text/plain=editor.desktop;\n")
+        self.assertEqual(exe_handler.main(["uninstall", "--check"]), 0)
+        status, errors = self.uninstall()
+        self.assertEqual((status, errors), (0, ""))
+        self.assertEqual(config.read_text(), f"[Default Applications]\n{exe_handler.MIME_TYPES[0]}=mine.desktop;\n"
+                                             "text/plain=editor.desktop;\n")
+        self.assertEqual(exe_handler.main(["uninstall", "--check"]), exe_handler.NOTHING_TO_REMOVE)
+
+    def legacy_pair(self, *, script=True, desktop=True, entry=None):
+        old = self.root / ".local/share/swayshell/swayshell-run-exe.sh"
+        launcher = self.root / ".local/share/applications" / exe_handler.DESKTOP_ID
+        for path in (old, launcher):
+            path.parent.mkdir(parents=True, exist_ok=True)
+        if script:
+            old.write_bytes(exe_handler.SCRIPT_MARKER + b"exit 0\n")
+        if desktop:
+            launcher.write_bytes(entry if entry is not None else
+                                 exe_handler.DESKTOP_MARKER + f'Type=Application\nExec="{old}" %f\n'.encode())
+        return old, launcher
+
+    def test_uninstall_removes_the_old_copy_even_if_the_refresh_fails_after_the_launcher_is_gone(self):
+        self.registered_profile()
+        old, old_launcher = self.legacy_pair()
+
+        def xdg(args, env, *, required=False):
+            if required:
+                raise subprocess.CalledProcessError(1, args[0])
+            return ""
+
+        with patch.object(exe_handler, "xdg", side_effect=xdg):
+            self.assertEqual(exe_handler.main(["uninstall"]), 1)
+        self.assertFalse(exe_handler.desktop_path().exists())
+        self.assertFalse(os.path.lexists(old))
+        self.assertFalse(os.path.lexists(old_launcher))
+        self.assertFalse(exe_thumbnail.registered())
+
+    def test_uninstall_removes_an_old_launcher_whose_script_is_gone_and_keeps_other_files(self):
+        foreign = b"[Desktop Entry]\nName=Mine\nExec=swayshell-run-exe.sh %f\n"
+        unrelated = exe_handler.DESKTOP_MARKER + b"Type=Application\nExec=/usr/bin/true\n"
+        for name, entry, kept in (("ours", None, False), ("foreign", foreign, True), ("unrelated", unrelated, True)):
+            with self.subTest(launcher=name):
+                old, launcher = self.legacy_pair(script=False, entry=entry)
+                self.assertEqual(self.uninstall(), (0, ""))
+                self.assertEqual(os.path.lexists(launcher), kept)
+                self.assertFalse(os.path.lexists(old))
+                launcher.unlink(missing_ok=True)
+        # A script that is not ours keeps even our launcher: it would be left without its script.
+        old, launcher = self.legacy_pair()
+        old.write_bytes(b"#!/bin/sh\nexit 0\n")
+        self.assertEqual(self.uninstall(), (0, ""))
+        self.assertTrue(old.exists() and launcher.exists())
+
+    def test_check_tells_whether_uninstall_would_remove_something_and_changes_nothing(self):
+        def reset():
+            for child in self.root.iterdir():
+                shutil.rmtree(child) if child.is_dir() else child.unlink()
+
+        def lists():
+            config = self.root / "config/mimeapps.list"
+            config.parent.mkdir(parents=True, exist_ok=True)
+            config.write_text(f"[Default Applications]\n{exe_handler.MIME_TYPES[0]}={exe_handler.DESKTOP_ID};\n")
+
+        def foreign():
+            launcher = exe_handler.desktop_path()
+            launcher.parent.mkdir(parents=True)
+            launcher.write_text("[Desktop Entry]\nName=Mine\n")
+            thumbnailer = exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION
+            thumbnailer.parent.mkdir(parents=True)
+            thumbnailer.write_text("[Thumbnailer Entry]\nExec=/usr/bin/mine %i %o\n")
+            (self.root / "config").mkdir()
+            (self.root / "config/mimeapps.list").write_text("[Default Applications]\ntext/plain=editor.desktop;\n")
+
+        scenarios = (
+            ("nothing", lambda: None, exe_handler.NOTHING_TO_REMOVE),
+            ("foreign files", foreign, exe_handler.NOTHING_TO_REMOVE),
+            ("launcher", lambda: exe_handler.write_file(
+                exe_handler.desktop_path(), exe_handler.desktop_entry(), 0o644, replace=False), 0),
+            ("thumbnailer", lambda: exe_thumbnail.setup(True), 0),
+            ("entry in the lists", lists, 0),
+            ("old script", lambda: self.legacy_pair(desktop=False), 0),
+            ("old launcher without script", lambda: self.legacy_pair(script=False), 0),
+        )
+        for name, build, expected in scenarios:
+            with self.subTest(case=name):
+                reset()
+                build()
+                before = sorted((str(path), path.read_bytes()) for path in self.root.rglob("*") if path.is_file())
+                with patch.object(exe_handler, "xdg") as xdg, redirect_stderr(io.StringIO()) as errors:
+                    self.assertEqual(exe_handler.main(["uninstall", "--check"]), expected)
+                xdg.assert_not_called()
+                self.assertEqual(errors.getvalue(), "")
+                self.notify.assert_not_called()
+                self.assertEqual(sorted((str(path), path.read_bytes())
+                                        for path in self.root.rglob("*") if path.is_file()), before)
 
     def test_game_shortcut_exposes_embedded_icon_and_window_class_to_existing_catalog(self):
         target = self.root / 'game $test % "quoted".exe'

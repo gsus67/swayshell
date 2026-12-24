@@ -1020,6 +1020,8 @@
   "startmenu.exe_path": "Elige un programa de Windows (.exe o .msi)",
   "startmenu.exe_warning": "El programa tendrá acceso a tus archivos. Abre solo archivos de confianza.",
   "startmenu.exe_open_failed": "No se pudo abrir el archivo. Usa un archivo .exe o .msi que exista y revisa la instalación de Proton.",
+  "startmenu.exe_launcher_kept": "Se conserva {path}: no es el lanzador de programas de Windows de swayshell o lo cambiaste, y sus entradas en las aplicaciones predeterminadas tampoco se tocan. Bórralo tú si ya no lo necesitas.",
+  "startmenu.exe_thumbnailer_kept": "Se conserva {path}: no es el generador de miniaturas de esta copia de swayshell (es de otra copia o ruta, lo cambiaste o no es un archivo normal). Bórralo tú si ya no lo necesitas.",
   "startmenu.exe_search_limit": "Se alcanzó el límite de {limit} programas de {path}; la lista puede estar incompleta.",
   "startmenu.exe_search_timeout": "El rastreo de {path} se detuvo tras {seconds} segundos.",
   "startmenu.exe_search_pause": "Pulsa Intro para cerrar.",
