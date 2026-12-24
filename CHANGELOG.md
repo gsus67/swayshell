@@ -59,6 +59,65 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   de seguridad usa `Theme.muted` opaco (antes un `muted` al 30 %), y las etiquetas de los espacios
   de trabajo vacíos y de los módulos inactivos del editor de la barra ya no se desvanecen (0,45 y
   0,60 de opacidad bajaban el texto de 4,5:1): se distinguen por la tinta `Theme.muted`.
+- **Volver a ejecutar `bootstrap.sh` ya no pasa una instalación estable a `main` (#377).**
+  Sobre una copia Git, el bootstrap avanzaba siempre a `origin/main` e ignoraba
+  `updateChannel` (y el canal `stable` por defecto), de modo que una instalación en un
+  release publicado, o la adoptada por `install.sh` desde un clon de versión, acababa en
+  desarrollo. Ahora lee el canal con las mismas reglas que `swayshellctl update`: en
+  `stable` avanza solo hasta el `vX.Y.Z` publicado más alto (comparado como números; solo
+  cuentan los tags exactos `vX.Y.Z` sin ceros iniciales: `v1.2.3-rc1` o `v01.2.3` se
+  descartan), deja intacta una copia que ya va por delante y se detiene si la historia local
+  se ha desviado o no hay releases; en `main` sigue avanzando por avance rápido a `main`
+  (con la misma distinción de fallos de Git que en `stable`), y un canal inválido se rechaza
+  antes de tocar la copia. Una copia superficial (`--depth 1`) que no avanza por avance
+  rápido ya no se da por «por delante» sin más: el bootstrap trae la historia de `main` y
+  del release (solo en ese caso) y comprueba que el release está en la historia de la copia;
+  si `main` se reescribió y el release se publicó sobre la nueva historia, se detiene como
+  desviada. `--dry-run` lee y valida el canal y nombra canal y destino (y qué pasa con una
+  copia por delante o desviada), sin consultar la red. El release se trae a una referencia
+  privada (`refs/swayshell/release`), forzada: un release reescrito se sustituye y un tag
+  local del mismo nombre no se sobrescribe. Un fallo de Git al comprobar el avance rápido, o
+  al comparar una copia completa con el release, se indica como fallo, no como desviación;
+  en `main` igual: solo el estado 1 de `git merge-base --is-ancestor` es una desviación, y
+  cualquier otro (como el 128 de un error fatal) se indica como fallo de Git al comparar la
+  copia con `main`. Si no se puede traer `main` del origen, se detiene con un mensaje y no
+  se toca la copia. A diferencia de `swayshellctl update`, que descarta los tags que no
+  apuntan a un commit y toma el más alto del resto, el bootstrap toma el más alto y, si no
+  es un commit, se detiene: es lo más seguro, porque nunca se conforma con un release
+  anterior al publicado. Nuevas pruebas, con perfil aislado y Git real contra un origen
+  local, cubren ambos canales, el orden numérico, la copia por delante (superficial o
+  completa), la desviación (también la superficial), la ausencia de releases,
+  `XDG_CONFIG_HOME`, el canal inválido, el release reescrito, el tag que no es un commit, el
+  fallo de la consulta de releases, el fallo al traer `main`, los fallos de Git al comparar
+  (en ambos canales, distinguidos de la desviación), el tag local intacto y `--dry-run` (con
+  y sin canal válido, sin tocar la red).
+- **Desinstalar desde una copia ya no retira las unidades ni los bloques de otra, y avisa de un `foot.ini` enlazado cuyo `include=` quedaría sin tema (#378).**
+  `scripts/install.sh --uninstall` retiraba `swayshell.service` y `swayshell-polkit.service`
+  si coincidían con las publicadas, aunque el enlace `~/.config/swayshell/app` apuntara a
+  otra copia del repositorio, y quitaba además los bloques de autoarranque de Sway y de
+  login. Ahora, si `app` existe y no es un enlace a esta copia (otra copia, un archivo o
+  directorio normal o un enlace roto), conserva las unidades y los bloques, y con ellos los
+  enlaces `~/.local/bin/swayshellctl` y `~/.local/bin/swayshell-keys` que esos bloques llaman
+  y el tema de Foot (`swayshell-theme.ini`, `foot.ini` y su línea `include=`), que antes se
+  borraban. El aviso (también en `--dry-run`, con textos es/en) dice por qué y cómo terminar:
+  desinstalar desde la copia a la que apunta `app` o, si ya no existe, borrar `app` y repetir
+  `--uninstall`; el aviso de las unidades recupera además el motivo de que tengan cambios
+  tuyos o sean un enlace. Pruebas con un perfil aislado instalan una copia, sustituyen `app`
+  por un enlace a otra copia, un archivo normal, un directorio o un enlace roto, y
+  comprueban en cada caso, con y sin `--dry-run`, que unidades, bloques, enlaces y Foot
+  quedan intactos; otra prueba borra el enlace roto y comprueba que la segunda desinstalación
+  lo retira todo. Un `foot.ini` que sea un enlace simbólico (por ejemplo a tus dotfiles)
+  nunca se borra ni se edita. Si el tema ya no existe y el enlace, legible, conserva su
+  línea `include=`, se avisa por la salida de error (`install.foot_link_include`) para que
+  la quites a mano. No hay aviso si el enlace está roto o no se puede leer, no contiene esa
+  línea o el tema se conserva. El `--dry-run` no muestra ese aviso: anuncia foot con un
+  texto general. Si un `foot.ini` no se puede editar, la desinstalación falla y se
+  conservan él y el tema de foot, para que su `include=` no apunte a un tema borrado.
+  Antes ya se ha retirado lo que corresponde de las unidades, los bloques de Sway y del
+  perfil de inicio y los enlaces `app`, `cli` y `keys`: corrige el problema y repite
+  `--uninstall`. Una prueba hace la desinstalación completa en un perfil aislado, primero
+  con la edición fallando y luego con éxito.
+
 - **La actualización con Git ignora los atributos y las exclusiones del usuario (#376).** El
   Git de la actualización del menú no fijaba `core.attributesFile` ni `core.excludesFile` y
   conservaba `XDG_CONFIG_HOME`, de modo que un `~/.config/git/attributes` con `eol=crlf`
