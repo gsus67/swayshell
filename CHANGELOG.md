@@ -16,18 +16,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   paneles y los menús, en todos los temas y al instante: los menús de Eleven y Crystal, la paleta de
   búsqueda y los paneles de la barra crecen con él (hasta el tamaño de la pantalla) y las teselas y
   filas de esos dos menús se dimensionan desde la altura real de la línea. La altura de la barra no
-  cambia. El mismo valor fija el `text-scaling-factor` de GTK con `scripts/gtk-appearance.py` (quinto
-  argumento, validado antes de cualquier efecto), pero solo mientras `config.json` declara
-  `textScale` (la primera vez que se cambia): sin él no se toca el ajuste de `gsettings` del usuario.
-  Las aplicaciones Qt y la ventana de autenticación de Polkit (proceso aparte) conservan su tamaño.
-  «Por defecto» lo restaura. Desinstalar no toca `gsettings`: el factor se queda como estaba (véase
-  `docs/TEMAS.md` para llevarlo a 1.00 o al valor del sistema, no al que había antes). Los paneles de
-  Bluetooth, procesador, gráfica, memoria, temperatura y pantalla, la vista de tareas y los campos de
-  texto se dimensionan con `Theme.scaled()`, y las terminales flotantes temáticas usan
-  `Theme.bodyFontSize` (de 13 a 20 píxeles); el porcentaje de batería de la barra de Eleven y
-  Crystal sigue a la altura de la barra y no crece. Un `resolved.json` anterior sin
-  `textScale` se regenera y uno con un valor no válido usa 100 con un aviso, sin
-  descartar el resto. No añade sondeos al arrancar.
+  cambia. El mismo valor fija el `text-scaling-factor` de GTK con `scripts/gtk-appearance.py`
+  (quinto argumento, validado antes de cualquier efecto), pero solo mientras `config.json` declara
+  `textScale` (la primera vez que se cambia): sin él no se toca el ajuste de `gsettings` del
+  usuario. Las aplicaciones Qt y la ventana de autenticación de Polkit (proceso aparte) conservan su
+  tamaño. «Por defecto» lo restaura. Desinstalar no toca `gsettings`: el factor se queda como estaba
+  (véase `docs/TEMAS.md` para llevarlo a 1.00 o al valor del sistema, no al que había antes). Los
+  paneles de Bluetooth, procesador, gráfica, memoria, temperatura y pantalla, la vista de tareas y
+  los campos de texto se dimensionan con `Theme.scaled()`, y las terminales flotantes temáticas usan
+  `Theme.bodyFontSize` (de 13 a 20 píxeles); el porcentaje de batería de la barra de Eleven y Crystal
+  sigue a la altura de la barra y no crece. Un `resolved.json` anterior sin `textScale` se regenera
+  y uno con un valor no válido usa 100 con un aviso, sin descartar el resto. No añade sondeos al
+  arrancar.
 - **La sesión se bloquea antes de suspender, hibernar o cerrar la tapa (#406).** El listener
   gestionado de `swayidle` solo atendía `lock` (la orden de bloqueo de logind) y la inactividad:
   al suspender, hibernar o cerrar la tapa el equipo dormía con la sesión abierta y al despertar

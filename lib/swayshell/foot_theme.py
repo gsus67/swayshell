@@ -6,7 +6,8 @@ with the window-manager shortcut follows the active theme. The family is the
 one configured in config.json (appearance font) when set, then the theme's,
 like shell/core/Theme.qml does with `configuredFont` first. The size is
 pixelsize=14, one point over the Theme.bodyFontSize (13 at 100 %) that the
-themed terminals and the interface text use.
+themed terminals and the interface text use. foot does not follow textScale:
+it stays at 14.
 
 foot only reads its configuration at startup: terminals that are already open
 keep their colors until they are restarted. A user's own foot.ini is never
@@ -74,7 +75,7 @@ def theme_ini(palette):
 
     The font family falls back to the default one when the theme leaves it
     empty or names the proportional "sans-serif", and the size stays at
-    pixelsize=14 at 100 % (see the module docstring).
+    pixelsize=14 whatever the text scale is (see the module docstring).
     """
     font = palette.get("font") or DEFAULT_FONT
     if font == "sans-serif":
