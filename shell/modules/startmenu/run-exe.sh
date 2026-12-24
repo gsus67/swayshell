@@ -22,8 +22,11 @@ notify_failure() {
         *) body=$2 ;;
     esac
     # The notification server shows plain text (bodyMarkupSupported: false), so
-    # there is no HTML escaping. notify-send does interpret backslash escapes in
-    # the body (\n, \\), so each backslash is doubled: the user sees it once.
+    # there is no HTML escaping. The file name is untrusted: control characters
+    # (a newline, an escape) become U+FFFD, as display_name does in cleanup.py.
+    # notify-send does interpret backslash escapes in the body (\n, \\), so each
+    # backslash is doubled: the user sees it once.
+    body=${body//[[:cntrl:]]/�}
     body=${body//\\/\\\\}
     notify-send -- 'swayshell · Proton' "$body" || :
 }

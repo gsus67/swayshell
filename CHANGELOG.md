@@ -13,11 +13,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (#403).** El servidor de notificaciones muestra texto plano (`bodyMarkupSupported: false`), pero
   `notify_failure` de `run-exe.sh` y `report` de `cleanup.py` escapaban el cuerpo como HTML: un
   nombre como `Tom & Jerry` salía como `Tom &amp; Jerry`. Ahora el cuerpo se envía sin entidades
-  HTML; es lo único que cambia. Las barras invertidas se siguen duplicando a propósito, porque
-  `notify-send` interpreta las secuencias con barra invertida (`\n`, `\\`) y así el usuario las ve
-  una sola vez (en `cleanup.py` se duplican ahora al llamar al notificador, no en la salida
-  estándar). La limpieza sigue sustituyendo los caracteres de control de los nombres
-  (`display_name`). Las pruebas que fijaban el comportamiento erróneo
+  HTML. `notify-send` interpreta las secuencias con barra invertida (`\n`, `\\`), así que las
+  barras se duplican para que el usuario las vea una sola vez: `run-exe.sh` ya lo hacía y lo sigue
+  haciendo; `cleanup.py` no lo hacía (un nombre con `\n` salía como salto de línea en el aviso) y
+  ahora las duplica solo al llamar al notificador, no en la salida estándar. Además `run-exe.sh`
+  sustituye los caracteres de control del nombre por `�` antes de avisar (como `display_name` en
+  la limpieza), y la captura de pantalla de `scripts/sway-keys.sh` duplica las barras de la ruta
+  que muestra. Las pruebas que fijaban el comportamiento erróneo
   (`test_startmenu_maintenance.py`, `test_startmenu_cleanup.py`) ahora exigen texto sin entidades
   y con las barras invertidas duplicadas.
 

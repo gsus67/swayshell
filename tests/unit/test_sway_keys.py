@@ -61,6 +61,18 @@ class SwayKeysTests(unittest.TestCase):
             self.assertIn(f"notify <{file}>\n", log)
         self.assertEqual(files[0].parent.stat().st_mode & 0o777, 0o700)
 
+    def test_notification_doubles_backslashes_in_the_path(self):
+        # notify-send interprets backslash escapes, so each one is doubled.
+        self.home = self.home.parent / "a\\nb\\\\c"
+        self.home.mkdir()
+        self.env["HOME"] = str(self.home)
+        self.env["XDG_CONFIG_HOME"] = str(self.home / ".config")
+        result = self.run_helper("full")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        file = self.captures()[0]
+        self.assertIn(f"grim <{file}>\n", self.log.read_text())
+        self.assertIn("notify <" + str(file).replace("\\", "\\\\") + ">\n", self.log.read_text())
+
     def test_region_passes_geometry_as_one_argument(self):
         result = self.run_helper("region")
         self.assertEqual(result.returncode, 0, result.stderr)

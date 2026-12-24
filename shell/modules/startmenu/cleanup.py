@@ -714,7 +714,9 @@ def report(result, failed=False):
     print(body, flush=True)
     if available(NOTIFY):
         try:
-            subprocess.run((NOTIFY, "--", t("startmenu.cleanup"), body.replace("\\", "\\\\")),  # noqa: S603 - fixed notifier; plain text, no HTML; backslashes doubled because notify-send interprets them as escapes
+            # Fixed notifier, plain text (no HTML). notify-send interprets backslash
+            # escapes, so each backslash is doubled and the user sees it once.
+            subprocess.run((NOTIFY, "--", t("startmenu.cleanup"), body.replace("\\", "\\\\")),  # noqa: S603
                            check=False, timeout=5)
         except (OSError, subprocess.SubprocessError):
             pass

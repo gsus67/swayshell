@@ -3911,6 +3911,16 @@ class ExeLauncherTests(unittest.TestCase):
         self.assertNotIn("&amp;", argv[2])
         self.assertNotIn("&lt;", argv[2])
 
+    def test_failure_notification_replaces_control_characters_in_the_name(self):
+        target = self.home / "a\nb\x1b[31mc\td.exe"
+        target.touch()
+        self.env["EXE_STATUS"] = "23"
+        self.assertEqual(self.launch(target), 23)
+        body = os.fsdecode(self.notification.read_bytes()).split("\0")[:-1][2]
+        self.assertIn("a�b�[31mc�d.exe (exit 23)", body)
+        self.assertEqual(body.count("\n"), 0)
+        self.assertNotIn("\x1b", body)
+
     def test_runner_rejects_relative_paths_symlinked_files_and_symlinked_parents(self):
         target = self.home / "real.exe"
         target.touch()
