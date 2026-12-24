@@ -1,6 +1,25 @@
 #!/usr/bin/env bash
+# Without Python the catalogs cannot be loaded: the system language picks between the
+# Spanish and English texts written in this file.
+# system_language prints "en" or "es" from the first of LC_ALL, LC_MESSAGES and LANG that has a value.
+system_language() {
+    case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
+        en|en[_-]*|en.*|en@*) printf 'en\n' ;;
+        *) printf 'es\n' ;;
+    esac
+}
+
+# pick SPANISH ENGLISH [ARGUMENT...] prints one of them as a printf format.
+pick() {
+    local format=$1
+    if [[ $(system_language) == en ]]; then format=$2; fi
+    shift 2
+    # shellcheck disable=SC2059 # both formats are literals from this file
+    printf -- "$format" "$@"
+}
+
 if (( EUID == 0 )); then
-    printf 'Ejecuta el instalador con tu usuario.\n' >&2
+    pick 'Ejecuta el instalador con tu usuario.\n' 'Run the installer as your own user.\n' >&2
     exit 1
 fi
 
@@ -20,37 +39,36 @@ message() {
     if [[ -z $translator ]]; then
         # These messages are needed before Python can load the catalogs.
         case $1 in
-            install.missing_dependencies) printf 'Faltan dependencias obligatorias: %s\n' "${2#*=}" ;;
-            install.required_prompt) printf '¿Instalar las dependencias obligatorias? [S/n]\n' ;;
+            install.missing_dependencies)
+                pick 'Faltan dependencias obligatorias: %s.\n' 'Missing required dependencies: %s.\n' "${2#*=}" ;;
+            install.required_prompt)
+                pick '¿Instalar las dependencias obligatorias? [S/n]\n' 'Install the required dependencies? [Y/n]\n' ;;
             install.ui_dependencies_prompt)
-                printf 'La ventana del instalador necesita estos programas: %s. ¿Instalarlos ahora? [S/n]\n' "${2#*=}" ;;
-            install.package_command) printf 'Comando de instalación:\n' ;;
-            install.package_terminal_title) printf 'Instalar · swayshell\n' ;;
-            install.package_manager_missing) printf 'Instala las dependencias desde los repositorios oficiales del sistema.\n' ;;
+                pick 'La ventana del instalador necesita estos programas: %s. ¿Instalarlos ahora? [S/n]\n' \
+                    'The installer window needs these programs: %s. Install them now? [Y/n]\n' "${2#*=}" ;;
+            install.package_command) pick 'Comando de instalación:\n' 'Package installation command:\n' ;;
+            install.package_terminal_title) pick 'Instalar · swayshell\n' 'Install · swayshell\n' ;;
+            install.package_manager_missing)
+                pick 'No hay un gestor de paquetes compatible disponible con sudo. Instala las dependencias desde los repositorios oficiales del sistema.\n' \
+                    'No supported package manager is available with sudo. Install the dependencies from your system'\''s official repositories.\n' ;;
             install.invalid_home)
-                case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
-                    en|en[_-]*|en.*) printf 'HOME must be an absolute path other than /.\n' ;;
-                    *) printf 'HOME debe ser una ruta absoluta distinta de /.\n' ;;
-                esac
-                ;;
+                pick 'HOME debe ser una ruta absoluta distinta de /.\n' 'HOME must be an absolute path other than /.\n' ;;
             install.fedora_key_missing)
-                case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
-                    en|en[_-]*|en.*) printf 'The Fedora package signature key was not found. Check the fedora-gpg-keys package.\n' ;;
-                    *) printf 'No se encontró la clave de firma de los paquetes de Fedora. Comprueba el paquete fedora-gpg-keys.\n' ;;
-                esac
-                ;;
+                pick 'No se encontró la clave de firma de los paquetes de Fedora. Comprueba el paquete fedora-gpg-keys.\n' \
+                    'The Fedora package signature key was not found. Check the fedora-gpg-keys package.\n' ;;
             install.package_terminal_missing)
-                case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
-                    en|en[_-]*|en.*)
-                        printf 'Package installation requires an interactive terminal or a Sway session with foot.\n' ;;
-                    *)
-                        printf 'La instalación de paquetes requiere una terminal interactiva o una sesión de Sway con foot.\n' ;;
-                esac
-                ;;
-            install.required_unavailable|install.python_required)
-                printf 'Se necesita Python 3.11 o posterior. Consulta docs/INSTALACION.md.\n' ;;
-            install.unknown_option) printf 'Opción desconocida: %s\n' "${2#*=}" ;;
-            install.usage) printf 'Uso: %s [--yes] [--dry-run] [--uninstall] [--keep-original-bar] [--no-reload]\n' "${2#*=}" ;;
+                pick 'La instalación de paquetes requiere una terminal interactiva o una sesión de Sway con foot.\n' \
+                    'Package installation requires an interactive terminal or a Sway session with foot.\n' ;;
+            install.required_unavailable)
+                pick 'Instala las dependencias obligatorias antes de continuar. Consulta docs/INSTALACION.md.\n' \
+                    'Install the required dependencies before continuing. See docs/INSTALACION.md.\n' ;;
+            install.python_required)
+                pick 'Se necesita Python 3.11 o posterior. Consulta docs/INSTALACION.md.\n' \
+                    'Python 3.11 or later is required. See docs/INSTALACION.md.\n' ;;
+            install.unknown_option) pick 'Opción desconocida: %s\n' 'Unknown option: %s\n' "${2#*=}" ;;
+            install.usage)
+                pick 'Uso: %s [--yes] [--uninstall] [--dry-run] [--keep-original-bar] [--no-reload]\n' \
+                    'Usage: %s [--yes] [--uninstall] [--dry-run] [--keep-original-bar] [--no-reload]\n' "${2#*=}" ;;
         esac
         return
     fi
@@ -61,12 +79,12 @@ sys.path.insert(0, sys.argv[1])
 from swayshell.config import configured_language
 from swayshell.i18n import t, using_language
 
-with using_language(configured_language()):
-    fields = dict(arg.split("=", 1) for arg in sys.argv[3:])
+with using_language(configured_language(fallback=sys.argv[2])):
+    fields = dict(arg.split("=", 1) for arg in sys.argv[4:])
     if "reason_key" in fields:
         fields["reason"] = t(fields.pop("reason_key"))
-    print(t(sys.argv[2], **fields))
-' "$root/lib" "$@"
+    print(t(sys.argv[3], **fields))
+' "$root/lib" "$(system_language)" "$@"
 }
 
 fail() {
@@ -114,7 +132,7 @@ done
 check_destinations() {
     if [[ ${HOME:-} != /* || ${HOME:-} =~ ^/+$ ]]; then fail install.invalid_home; fi
     [[ -n $translator ]] || return 0
-    "$translator" -I -B - "$root/lib" <<'DESTINATIONS'
+    "$translator" -I -B - "$root/lib" "$(system_language)" <<'DESTINATIONS'
 import os
 import sys
 from pathlib import Path
@@ -124,7 +142,7 @@ from swayshell.config import configured_language
 from swayshell.i18n import t, using_language
 
 def translated(key, **fields):
-    with using_language(configured_language()):
+    with using_language(configured_language(fallback=sys.argv[2])):
         return t(key, **fields)
 home = Path(os.environ.get("HOME", ""))
 if not home.is_absolute() or home.resolve() == Path("/"):
@@ -840,15 +858,13 @@ else
     fi
     if ! $dry_run; then
         seed_language=$("$translator" -I -B -c '
-import os
-import re
 import sys
 
 sys.path.insert(0, sys.argv[1])
 from swayshell.config import configured_language
 
-print(configured_language(fallback=re.split(r"[_@.-]", os.environ.get("LANG", ""), maxsplit=1)[0]))
-' "$root/lib")
+print(configured_language(fallback=sys.argv[2]))
+' "$root/lib" "$(system_language)")
     fi
     if $gui; then seed_language=$ui_lang; fi
     if ! available mise; then
@@ -1332,15 +1348,63 @@ fi
 # needs nothing here. A clone made earlier at a release tag (`--branch vX.Y.Z`) is
 # detached, which neither the menu update nor scripts/bootstrap.sh accept: in the
 # official source copy, give it a local main that tracks origin. Files are untouched.
+# Same isolation as scripts/bootstrap.sh and the menu update (OPTIONS in
+# lib/swayshell/shell_update.py): no user attributes, ignore files, hooks or fsmonitor.
 release_git() {
     env -i PATH="$PATH" HOME="$HOME" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-        GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 "$git_bin" -c core.hooksPath=/dev/null -C "$root" "$@"
+        GIT_ATTR_NOSYSTEM=1 GIT_OPTIONAL_LOCKS=0 GIT_NO_REPLACE_OBJECTS=1 GIT_TERMINAL_PROMPT=0 \
+        "$git_bin" -c core.filemode=true -c core.autocrlf=false -c core.eol=lf -c core.ignorecase=false \
+        -c core.symlinks=true -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+        -c core.attributesFile=/dev/null -c core.excludesFile=/dev/null -c protocol.allow=never \
+        -C "$root" "$@"
+}
+# Only the settings the menu update accepts (CONFIG_KEYS and BRANCH_KEY in
+# lib/swayshell/shell_update.py, same list as scripts/bootstrap.sh) may be in .git/config, and
+# neither commondir, info/grafts nor info/attributes (Git cannot be told to skip it) may exist.
+release_config_supported() {
+    local config=$root/.git/config key keys
+    [[ -f $config && ! -L $config && ! -e $root/.git/commondir && ! -L $root/.git/commondir &&
+        ! -e $root/.git/info/grafts && ! -L $root/.git/info/grafts &&
+        ! -e $root/.git/info/attributes && ! -L $root/.git/info/attributes ]] || return 1
+    keys=$(release_git config --file "$config" --no-includes --name-only --list 2>/dev/null) || return 1
+    while IFS= read -r key; do
+        case $key in
+            ''|core.repositoryformatversion|core.bare|core.logallrefupdates|core.precomposeunicode|\
+            core.filemode|core.autocrlf|core.eol|core.ignorecase|core.symlinks|core.safecrlf|\
+            core.hookspath|core.fsmonitor|extensions.objectformat|extensions.refstorage|\
+            remote.origin.url|remote.origin.fetch|user.name|user.email|pull.ff|pull.rebase|\
+            branch.?*.remote|branch.?*.merge|branch.?*.rebase) ;;
+            *) return 1 ;;
+        esac
+    done <<< "$keys"
+}
+# Reads .git/HEAD raw, before any Git command or the settings check. Returns 0 when nothing
+# needs adopting (HEAD names a branch, or there is no regular HEAD file), 1 when HEAD is
+# detached and 2 when it cannot be read or is empty (the caller warns). The reftable backend always
+# writes a placeholder symbolic HEAD, so it cannot tell and is left to Git (1).
+release_on_branch() {
+    local head=$root/.git/HEAD line=
+    [[ -f $head && ! -L $head ]] || return 0
+    # The group keeps the shell's own, untranslated redirection error out of the output.
+    { IFS= read -r line < "$head"; } 2>/dev/null || [[ -n $line ]] || return 2
+    [[ $line == ref:* && $line != 'ref: refs/heads/.invalid' ]] || return 1
 }
 adopt_release_clone() {
-    local git_bin home_real
+    local git_bin home_real on_branch=0
     home_real=$(cd -- "$HOME" && pwd -P) || return 0
     [[ $root == "$home_real/.local/share/swayshell-src" && -d $root/.git && ! -L $root/.git ]] || return 0
     git_bin=$(type -P git) || return 0
+    release_on_branch || on_branch=$?
+    if (( on_branch == 2 )); then
+        message install.release_head_unreadable "path=$root" >&2
+        return 0
+    fi
+    (( on_branch == 1 )) || return 0
+    # Before any other Git command: the local settings are only read raw, never acted on.
+    if ! release_config_supported; then
+        message install.release_config_unsupported "path=$root" >&2
+        return 0
+    fi
     release_git symbolic-ref -q HEAD >/dev/null 2>&1 && return 0
     release_git show-ref --verify --quiet refs/heads/main && return 0
     release_git describe --tags --exact-match --match 'v*' HEAD >/dev/null 2>&1 || return 0

@@ -51,6 +51,7 @@ Singleton {
         "tool-handbrake": "Hb", "tool-ffmpeg": "ff",
         "windows-vm": "❖\uFE0E", "terminal": ">_", "text-editor": "✎", "video": "▶\uFE0E", "font": "Aa",
         "notifications": "🔔\uFE0E", "notifications-off": "🔕\uFE0E",
+        "orientation-0": "▭", "orientation-90": "↷\uFE0E", "orientation-180": "⇅\uFE0E", "orientation-270": "↶\uFE0E",
         "system-menu": "◈"
     })
     // Nerd Fonts v3 (stable) codepoints, written as escapes so they stay auditable:
@@ -90,6 +91,7 @@ Singleton {
         "tool-handbrake": "\uF0EC", "tool-ffmpeg": "\uF1C8",
         "windows-vm": "\uDB81\uDDB3", "terminal": "\uDB80\uDD8D", "text-editor": "\uF15C", "video": "\uF03D", "font": "\uF031",
         "notifications": "\uF0F3", "notifications-off": "\uF1F6",
+        "orientation-0": "\uF2D0", "orientation-90": "\uF01E", "orientation-180": "\uF0DC", "orientation-270": "\uF0E2",
         "system-menu": "◈"
     })
 

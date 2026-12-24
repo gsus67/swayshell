@@ -136,6 +136,16 @@ class SaveTests(unittest.TestCase):
                 self.assertEqual(self.entries(), [PANEL.replace("BOE 0x0BCA 0x00000000", name)])
                 self.path.unlink()
 
+    def test_adaptive_sync_is_saved_only_when_sway_states_it(self):
+        for state, suffix in (("enabled", " adaptive_sync on"), ("disabled", " adaptive_sync off"), (None, "")):
+            with self.subTest(state=state):
+                outputs = copy.deepcopy([OUTPUTS[0]])
+                if state:
+                    outputs[0]["adaptive_sync_status"] = state
+                self.assertEqual(self.save(outputs)[0], 0)
+                self.assertEqual(self.entries(), [PANEL + suffix])
+                self.path.unlink()
+
     def test_a_custom_mode_is_saved_as_custom(self):
         outputs = copy.deepcopy([OUTPUTS[0]])
         outputs[0]["current_mode"] = {"width": 1600, "height": 900, "refresh": 60000}

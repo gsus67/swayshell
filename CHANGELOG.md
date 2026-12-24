@@ -36,6 +36,103 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `--uninstall`. Una prueba hace la desinstalación completa en un perfil aislado, primero
   con la edición fallando y luego con éxito.
 
+- **La actualización con Git ignora los atributos y las exclusiones del usuario (#376).** El
+  Git de la actualización del menú no fijaba `core.attributesFile` ni `core.excludesFile` y
+  conservaba `XDG_CONFIG_HOME`, de modo que un `~/.config/git/attributes` con `eol=crlf`
+  reescribía los scripts con CRLF al actualizar. Ahora ambos apuntan a `/dev/null`. El
+  instalador (`scripts/install.sh`), al adoptar una copia hecha en una etiqueta de versión,
+  aísla también Git (sin atributos, exclusiones, `fsmonitor` ni objetos de reemplazo) y, como
+  `scripts/bootstrap.sh`, solo acepta en `.git/config` los mismos ajustes que la actualización
+  del menú (`CONFIG_KEYS` y `BRANCH_KEY` de `lib/swayshell/shell_update.py`, p. ej.
+  `user.email`, `branch.<x>.merge` o `extensions.refstorage`, que ya no dan un aviso falso;
+  `core.filemode`, `core.autocrlf`, `core.eol`, `core.ignorecase`, `core.symlinks`,
+  `core.hooksPath` y `core.fsmonitor` se anulan con `-c`), sin `commondir`, `info/grafts` ni
+  `info/attributes`. Lee `.git/HEAD` en bruto y no hace nada, ni avisa, si la copia ya está en
+  una rama (el respaldo `reftable` escribe siempre un `HEAD` simbólico de relleno,
+  `refs/heads/.invalid`, que no indica nada: en ese caso decide Git); si no, lo comprueba antes
+  de ejecutar ningún otro comando de Git y, si no se cumple, avisa (con un mensaje propio, que
+  no manda ejecutar Git a mano) y no toca la copia. Si `.git/HEAD` existe pero no se puede
+  leer o está vacío, avisa con un mensaje traducido en lugar de dejar pasar el error del
+  shell. Nuevas pruebas, con un perfil aislado, comprueban la actualización con atributos
+  CRLF, el aislamiento de Git en el instalador y en `scripts/bootstrap.sh` (todas las
+  anulaciones `-c` en cada llamada), que ambas listas coinciden con la de Python y que cada
+  clave tiene su caso de aceptación (la de `core.hooksPath` en el instalador y la de
+  `core.fsmonitor` en el bootstrap solo afirman que el gancho no se ejecuta después de
+  comprobar que Git sin aislar sí lo ejecuta con esos mismos comandos), el rechazo de
+  ajustes locales como `core.sshCommand` también en el bootstrap, la adopción de una copia
+  con `reftable`, el `HEAD` de relleno y el `HEAD` ilegible o vacío, y que un archivo
+  ignorado solo por el `ignore` del usuario sigue contando como cambio. Git no permite
+  ignorar `.git/info/attributes` de la propia copia, que podría reescribir los scripts
+  (`eol`, `ident`): la actualización del menú, el instalador y `scripts/bootstrap.sh` se
+  niegan si existe, aunque esté vacío (con pruebas de que el bootstrap falla sin tocar la
+  copia). `.git/info/exclude` no hace falta aislarlo: la comprobación del árbol ya cuenta
+  como sucio cualquier archivo ignorado (salvo cachés de Python) y la fusión usa
+  `--no-overwrite-ignore`.
+- **El instalador habla español o inglés también sin Python (#375).** Sin Python 3.11 el
+  instalador no puede cargar los catálogos y casi todos sus mensajes (dependencias que faltan,
+  preguntas de instalación, uso, opción desconocida, Python necesario) salían solo en español, y
+  el aviso de ejecución como root no se traducía nunca. Ahora todos esos textos se ofrecen en
+  español e inglés según el idioma del sistema (`LC_ALL`, `LC_MESSAGES` o `LANG`, en ese orden de
+  prioridad; `LANGUAGE` se ignora), con una única función `pick` en lugar de repetir la
+  comprobación en cada mensaje. Con Python 3.11, los mensajes del instalador y el primer idioma
+  que ofrece la ventana del instalador (y con él el primer idioma guardado) siguen ahora el mismo
+  idioma del sistema, con la misma prioridad `LC_ALL`, `LC_MESSAGES`, `LANG`, de modo que no
+  cambian de idioma cuando Python pasa a estar disponible. Esto aplica si `config.json` no existe
+  o no fija `es` ni `en`; el `lang` de `config.json` del usuario sigue mandando. Nuevas
+  pruebas, con perfil aislado, comprueban el idioma de los mensajes del instalador sin Python en
+  el `PATH`, ese mismo idioma con Python y sin `config.json`, y la negativa a ejecutarse como root
+  (esta última ejecuta solo el bloque de `scripts/install.sh` que la contiene, sin tocar el
+  `PATH`); otra compara cada texto escrito en `scripts/install.sh` con su clave de `i18n/es.json`
+  e `i18n/en.json`, también sin tocar el `PATH`, de modo que un texto que se desvíe del catálogo
+  hace fallar la suite.
+- **Se instala solo el RPM que se verificó (#381).** `dnf5` volvía a abrir por ruta, tras
+  pedir la contraseña, el RPM que el programa había comprobado en un directorio del usuario,
+  y `localpkg_gpgcheck` está apagado por defecto: un archivo cambiado en ese intervalo se
+  instalaba sin comprobar. Ahora los RPM de ChatGPT y de umu-launcher se copian como root a un
+  directorio temporal propiedad de root, se comprueba allí su SHA-256 (en ChatGPT, el que el
+  programa calculó y mostró antes de confirmar; en umu-launcher, la huella fijada en el programa)
+  y solo entonces los abre `dnf5`; si el archivo cambió, no se instala. La copia se hace en
+  flujo, calculando la huella a la vez, sin leer el archivo entero en memoria. Un fallo de
+  disco (lleno, error de entrada/salida) sale con un mensaje traducido y no con una traza como
+  root; un corte de terminal, una terminación o Ctrl-C mientras se copia borran el directorio, y
+  una vez que `dnf5` está instalando ni el script ni el menú lo matan: esperan a que termine
+  (Ctrl-C y el corte de terminal también llegan a `dnf5` directamente, y lo que haga entonces
+  depende de `dnf5` y de `rpm`). Por la misma razón, Ctrl-C con `sudo` en marcha ya no lo mata
+  con SIGKILL (dejando el script de root huérfano): el programa espera a que termine y avisa de
+  la interrupción, sin traza. Todo fallo de verificación (enlace, FIFO, tamaño, archivo que no
+  abre, huella distinta) sale con el mismo mensaje de que el archivo cambió, uno por producto
+  (ChatGPT o umu-launcher), y solo un error de disco tiene otro mensaje. El flujo de ChatGPT
+  enseña el comando que se ejecuta como root antes de pedir confirmación. Lo que corre como
+  root pasa a ser, además de `dnf5`, un script mínimo de Python en línea
+  (`sudo -- /usr/bin/python3 -I -c …`): se ve en el comando que se revisa, y una regla de
+  `sudoers` que solo permita `dnf5` ya no basta. El RPM de ChatGPT se instala
+  además con `--setopt=localpkg_gpgcheck=True`, de modo que `dnf5` sigue comprobando la firma
+  del archivo que abre, y con los repositorios oficiales (`--repo=`) y `--exclude=kernel,kernel-*`
+  de #380. El script no se fía de nada que controle el usuario: abre el origen
+  sin seguir un enlace en el propio archivo, exige un archivo regular de hasta 10 MiB (umu) o
+  512 MiB (ChatGPT) (una FIFO o un dispositivo no lo bloquean ni llenan el disco), crea el
+  directorio en `/var/tmp` sin mirar `TMPDIR` y le da a `dnf5` un entorno limpio (`PATH` fijo,
+  y solo `LANG`, `LANGUAGE`, `LC_*` y `TERM`).
+  Las pruebas comprueban los parámetros de `dnf5` y ejecutan la copia y la comprobación con un
+  archivo válido, otro sustituido, un enlace, una FIFO y uno demasiado grande, y que `dnf5`
+  recibe el entorno limpio y no una variable inyectada. Una señal que llega durante la limpieza
+  del directorio, tras salir de la copia por un archivo distinto, ya no lo deja en `/var/tmp`.
+- **Pantallas: pestañas «Uso diario» y «Ajustes» en el panel (#214).** El panel de Pantallas y teclado se
+  divide en dos pestañas, manejables con el teclado: «Uso diario» (distribución de teclado, lienzo e
+  «Identificar») y «Ajustes», con lo del monitor elegido: encender o apagar (nunca el último encendido, lo
+  rechaza también el CLI), orientación con un icono por ángulo, resolución y frecuencia (solo los modos que
+  anuncia Sway; la frecuencia, si la resolución en uso tiene varias), escala y sincronización adaptable (VRR).
+  El botón de la sincronización adaptable está siempre visible, pero solo se puede pulsar si Sway informa de
+  su estado; si no, o si al probarla la pantalla sigue sin activarla con todo lo demás como se pidió, queda
+  desactivado, se explica y no hay error ni cambio falso (cualquier otro fallo, de otra pantalla o de otro
+  campo, sí es un error y no la marca). Esa pantalla se vuelve a probar al reconectarla o al reiniciar la
+  shell, y el aviso de la cuenta atrás dice a qué estado se vuelve. Encender una pantalla le busca sitio sin
+  pisar a las demás, y no mueve las otras ni cierra sus huecos (una activa sin imagen cuenta como recién
+  encendida). Todo cambio que pueda dejar una pantalla sin imagen conserva la cuenta atrás de 15 s, la
+  vuelta atrás y el guardado. El CLI añade `vrr NOMBRE on|off`
+  (con `{"ok": true, "unsupported": true}` si no se admite), el campo `vrr` de `status` y de `apply`, y guarda
+  `adaptive_sync` solo si Sway lo informa; `enable`, `disable` y `vrr` aceptan el monitor mostrado. Textos nuevos
+  en es y en, iconos de orientación nuevos y pruebas del CLI y del panel.
 - **Discos: no se sobrescriben los cambios de `/etc/fstab` hechos mientras se espera la
   confirmación (#379).** `/etc/fstab` se leía antes de confirmar y no se volvía a comparar
   antes de instalar la versión preparada, de modo que un cambio hecho durante la espera se
