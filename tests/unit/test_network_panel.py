@@ -762,10 +762,11 @@ class NetworkServiceTests(unittest.TestCase):
             environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                            "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
             environment.pop("WAYLAND_DISPLAY", None)
-            # The probe bounds itself (it waits while the panel keeps building, 60 s at most): this is only
-            # the ceiling above that, for a probe that dies without ending.
+            # The probe bounds itself (it waits while the panel keeps building, 60 s of clock at most):
+            # this is only the ceiling above that, with room for the start and the end of the process,
+            # for a probe that dies without ending.
             result = run_in_group(
-                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment, timeout=70,
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment, timeout=100,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -1397,8 +1398,6 @@ import qs.modules.network as Network
 
 ShellRoot {
     id: probe
-    // What the join form says the moment the service falls idle after the attempt failed.
-    property string statusWhenIdle: ""
     TestNetwork { id: service; moduleEnabled: true }
     Window {
         visible: true
@@ -1406,15 +1405,6 @@ ShellRoot {
         height: 900
         TestEvent { id: events }
         Network.WifiTab { id: tab; width: 420; network: service }
-    }
-    // Read at the fall itself: the form clears its «busy» notice from a Timer that has not run yet.
-    Connections {
-        target: service
-        function onBusyChanged(): void {
-            if (!service.busy && !service.joining && service.errorKey === "network.join_wrong_password"
-                    && statusWhenIdle === "")
-                statusWhenIdle = one("wifiJoinStatus").text;
-        }
     }
     function findAll(item, name, found) {
         if (item.objectName === name) found.push(item);
@@ -1511,8 +1501,9 @@ ShellRoot {
                 require(!service.joining && one("wifiJoinStatus").text === notice, "and it says so too");
                 service.task = "";
                 // The service is free again but the form has not heard yet (its Timer has not run): the
-                // notice is still up when this attempt is accepted, so it is sent now, not by a key
-                // (a key lets the event loop run first).
+                // notice is still up when this attempt is accepted, so it is sent now by the button's
+                // clicked(), not by a key (a key lets the event loop run first). Enter in the field is
+                // covered by step 2 (Key_Enter) and by JOIN_BUSY_PROBE (Key_Return).
                 require(one("wifiJoinStatus").text === notice, "the notice outlives the busy service for an instant");
                 one("wifiJoinConnect").clicked();
                 require(service.joiningSsid === "Casa ñ" && input.text === "", "joining, field cleared");
@@ -1579,6 +1570,17 @@ ShellRoot {
             waitTicks = 0;
         }
     }
+    // What the join form says the moment the service falls idle after the attempt failed.
+    property string statusWhenIdle: ""
+    // Read at the fall itself: the form clears its «busy» notice from a Timer that has not run yet.
+    Connections {
+        target: service
+        function onBusyChanged(): void {
+            if (!service.busy && !service.joining && service.errorKey === "network.join_wrong_password"
+                    && statusWhenIdle === "")
+                statusWhenIdle = one("wifiJoinStatus").text;
+        }
+    }
 }
 """
 
@@ -1623,11 +1625,18 @@ JOIN_BUSY_PROBE = JOIN_PROBE.split("    Timer {\n")[0] + """    Timer {
         interval: 40
         property bool sent: false
         property int waitTicks: 0
+        property int totalTicks: 0
+        property string lastTask: ""
         property int busyTicks: 0
         property int settleTicks: 0
 
         onTriggered: {
-            if (++waitTicks > 250) {
+            // See JOIN_PROBE: only a service that stops moving ends the wait.
+            if (service.task !== lastTask) {
+                lastTask = service.task;
+                waitTicks = 0;
+            }
+            if (++waitTicks > 250 || ++totalTicks > 1500) {
                 console.error("Join probe timed out", sent, service.task, service.errorKey);
                 Qt.exit(1);
                 return;
@@ -1824,7 +1833,7 @@ ShellRoot {
         repeat: true
         interval: 40
         property int waitTicks: 0
-        property int totalTicks: 0
+        property double started: Date.now()
         property int loaded: -1
 
         onTriggered: {
@@ -1832,13 +1841,14 @@ ShellRoot {
             const rows = root.findAll(panel, item => item.objectName === "newNetwork", []);
             const body = root.findAll(panel, item => item.flickableDirection !== undefined, [])[0];
             // The panel takes longer to load on a loaded machine: it is waited for while it keeps
-            // building (a new row is progress) and only a load that stops, or the total, is an error.
+            // building (a new row is progress) and only a load that stops, or the total (60 s by the
+            // clock, not by ticks, which a loaded machine stretches), is an error.
             if (rows.length !== loaded) {
                 loaded = rows.length;
                 waitTicks = 0;
             }
             if (rows.length !== 30 || !body || !(body.height > 0)) {
-                if (++waitTicks > 250 || ++totalTicks > 1500)
+                if (++waitTicks > 250 || Date.now() - started > 60000)
                     root.require(false, "the panel did not load: " + rows.length + " rows");
                 return;
             }

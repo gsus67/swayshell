@@ -27,15 +27,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `progress`, de modo que el límite se cuenta desde el último avance (cada `nmcli` registrado) y
   solo se agota ante una ejecución detenida (tope: seis veces el plazo); si se agota, el error
   indica el tiempo transcurrido de verdad y no el plazo. Los temporizadores fijos de las sondas de
-  panel y de unión (9 s o 5 s desde el arranque) cuentan ahora ticks desde el último avance (un
-  cambio de tarea del servicio, una fila nueva) con un tope total, y sus procesos de Python se
-  detienen por el último `nmcli` registrado o por un tope superior al de la sonda.
+  panel y de unión (9 s desde el arranque) cuentan ahora ticks desde el último avance (un cambio de
+  tarea del servicio, una fila nueva) con un tope total (el de la sonda del panel, medido con el
+  reloj: 60 s), y sus procesos de Python se detienen por el último `nmcli` registrado o por un tope
+  superior al de la sonda. La de 5 s (servicio sin `nmcli`) cuenta los ticks en que el servicio
+  sigue ocupado, no desde el arranque.
   Mismo origen en otras tres pruebas de red (#421): la sonda del servicio de red y la de IPv4
   (`test_processes_receive_credentials_on_stdin_and_apply_only_edited_ipv4` acababa con «Network
   test timed out at step 9 active», e `test_ipv4_saved_updates_form_immediately_and_errors_recover`
   igual) tenían 5 s en total para unas treinta ejecuciones de `nmcli`, y el subproceso 10 s: ahora el
   plazo (10 s) se cuenta desde el último avance del servicio y el del subproceso (20 s) desde el
-  último `nmcli` registrado, con topes de 60 s y 120 s. Y las sondas de unión pulsaban Intro con el
+  último `nmcli` registrado, con topes de 1500 ticks (60 s como mínimo) y 120 s. Y las sondas de unión pulsaban Intro con el
   servicio libre pero con la lectura IPv4 del perfil guardado aún pendiente: el temporizador del
   formulario IPv4 (250 ms) la lanzaba entre dos teclas, porque cada evento de teclado deja correr el
   bucle de eventos, y el Intro solo recibía el aviso «ocupado» (`test_the_join_form_keeps_the_notices_that_name_a_temporary_profile`,
