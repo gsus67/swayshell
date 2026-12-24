@@ -121,12 +121,18 @@ jobs:
           # esta exento: escribe la palabra con corchetes y asi no se encuentra a si mismo.
           matches=""
           for file in "${files[@]}"; do
-            hits=$(LC_ALL=C tr '\0' '\001' < "$file" | LC_ALL=C grep -naiE -H --label="$file" 'o[m]archy' || true)
+            # Solo un trozo acotado (40 caracteres a cada lado) de cada coincidencia, con el nombre
+            # del archivo y todo lo no imprimible escapado (cat -v): un binario sin saltos de
+            # linea no vuelca cientos de KB ni bytes de control en el registro del CI.
+            label="${file//[![:print:]]/?}"
+            hits=$(LC_ALL=C tr '\0' '\001' < "$file" \
+              | LC_ALL=C grep -naioE -H --label="$label" '.{0,40}o[m]archy.{0,40}' \
+              | LC_ALL=C sed 's/\x01/<NUL>/g' | LC_ALL=C cat -vT || true)
             matches+="${hits:+$hits$'\n'}"
           done
           if [[ -n "$matches" ]]; then
             echo "ERROR: termino prohibido detectado en el repositorio:" >&2
-            printf '%s' "${matches//$'\001'/<NUL>}" >&2
+            printf '%s' "$matches" >&2
             failed=1
           fi
 
@@ -217,7 +223,9 @@ jobs:
               if [[ -z "${allowed[$file]:-}" || ! "$token" =~ ^(${allowed[$file]})$ ]]; then
                 unexpected+=("$file:$line: ${token//$'\001'/<NUL>}")
               elif [[ -n "${allowed_line[$file]:-}" ]]; then
-                text=$(sed -n "${line}p" -- "$file")
+                # Con los NUL ya cambiados por \001: bash descarta los NUL de $(...) y la linea
+                # dejaria de ser la original.
+                text=$(LC_ALL=C tr '\0' '\001' < "$file" | LC_ALL=C sed -n "${line}p")
                 if [[ ! "$text" =~ ${allowed_line[$file]} ]]; then
                   unexpected+=("$file:$line: $token")
                 fi

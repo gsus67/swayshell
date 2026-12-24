@@ -18,7 +18,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   archivo ilegible hace fallar el paso. Las excepciones de `test_startmenu_packages.py`,
   `test_docs_match_code.py`, `test_shell_ui.py`, `test_speed_test.py`, `Panel.qml` y la línea de
   i18n pasan de alternativas combinables a un literal por cada coincidencia real (por ejemplo, la
-  coma final obligatoria en i18n), y `tests/unit/test_forbidden_words_job.py` cubre cada caso.
+  coma final obligatoria en i18n), y `tests/unit/test_forbidden_words_job.py` cubre cada caso. La
+  línea exacta también cuenta los NUL (un NUL al inicio de la línea de i18n ya no la deja pasar), y
+  el registro del CI lleva solo un trozo acotado de cada coincidencia del nombre del otro sistema
+  (40 caracteres a cada lado), con los caracteres no imprimibles escapados.
 
 - **Excepciones de `forbidden-words` por coincidencia (#428).** El control de `security.yml` ya no
   exceptúa archivos enteros: cada archivo de la lista declara la expresión de las únicas

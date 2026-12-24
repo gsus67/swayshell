@@ -52,7 +52,9 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   `allowed_line` para ese archivo. Ningún archivo queda exento, tampoco el
   workflow, donde las palabras se escriben con corchetes. Los archivos con
   bytes NUL se revisan igual que el resto (cada NUL cuenta como un carácter
-  más del token, de modo que ni oculta una palabra ni la corta). La búsqueda
+  más del token y de la línea exacta, de modo que ni oculta una palabra ni la
+  corta). Del nombre del otro sistema, el registro solo muestra un trozo
+  acotado (40 caracteres a cada lado) con lo no imprimible escapado. La búsqueda
   del nombre del otro sistema se aplica a todos los archivos, imágenes
   incluidas. Las imágenes (`png`, `jpg`, `jpeg`, `gif`, `webp`, `ico`) cuyos
   primeros bytes son la firma de su formato (en `webp`, `RIFF` y `WEBP`) solo

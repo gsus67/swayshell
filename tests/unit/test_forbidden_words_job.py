@@ -217,6 +217,39 @@ class ForbiddenWordsJobTest(unittest.TestCase):
                 self.assertIn(f"./docs/MODULOS.md:2: {FONT}{tail.replace(chr(0), '<NUL>')}", result.stderr)
                 self.assertNotIn("./docs/MODULOS.md:1:", result.stderr)
 
+    def test_nul_counts_as_a_character_in_an_exact_line(self):
+        # La linea de i18n debe ser exacta: un NUL al inicio, en medio o al final no la
+        # deja pasar (bash descarta los NUL de $(...), asi que se comprueba con \001).
+        key, val = f'"network.dns_{WORD_A}":', f'"{WORD_A.capitalize()}",'
+        line = f"  {key} {val}"
+        for name in ("i18n/en.json", "i18n/es.json"):
+            ok = run_check({name: f"{{\n{line}\n}}\n".encode()})
+            self.assertEqual(0, ok.returncode, f"{name}: {ok.stderr}")
+            for bad in (f"\0{line}", f" \0 {line[2:]}", f"  {key}\0 {val}", f"{line}\0"):
+                with self.subTest(name=name, line=bad):
+                    result = run_check({name: f"{{\n{bad}\n}}\n".encode()})
+                    self.assertEqual(1, result.returncode, result.stderr)
+                    self.assertIn(f"./{name}:2: ", result.stderr)
+
+    def test_log_output_is_bounded_and_escaped(self):
+        # Un binario de cientos de KB sin saltos de linea y con bytes de control: el registro
+        # solo lleva un trozo acotado de cada coincidencia, con lo no imprimible escapado.
+        blob = b"\x1b[31m\x07\x00\xff" * 50_000 + OTHER_SYSTEM.encode() + b"\x1b]0;x\x07\x00\xe9" * 50_000
+        result = run_check({"datos.bin": blob})
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn("./datos.bin:1:", result.stderr)
+        self.assertLess(len(result.stderr), 1000, len(result.stderr))
+        for char in result.stderr:
+            self.assertTrue(char == "\n" or " " <= char <= "~", repr(char))
+        self.assertIn("<NUL>", result.stderr)
+        self.assertIn("^[", result.stderr)
+        self.assertIn("M-", result.stderr)
+
+    def test_control_characters_in_a_file_name_are_escaped_in_the_log(self):
+        result = run_check({"a\x1b[2Jb.md": f"{OTHER_SYSTEM}\n".encode()})
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertNotIn("\x1b", result.stderr)
+
     def test_nul_in_a_file_without_watched_words_passes(self):
         result = run_check({"docs/NOTAS.md": b"uno\0dos\n", "datos.bin": bytes(range(256))})
         self.assertEqual(0, result.returncode, result.stderr)
