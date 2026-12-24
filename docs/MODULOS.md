@@ -957,8 +957,21 @@ El panel lee el estado al abrirse y vuelve a leerlo cuando Sway emite un evento
 fabricante y modelo como texto plano; modo y escala si están encendidas, o
 «Apagada») y ofrece pasar a la siguiente distribución de teclado, ciclar la
 escala (1, 1.2, 1.5 y 2), ciclar los modos que anuncia cada pantalla, girarla
-(0°, 90°, 180° o 270°) y, con dos o más encendidas, colocarla a la izquierda, a
-la derecha, encima o debajo de las demás. El panel mide como mucho 520 px de
+(0°, 90°, 180° o 270°). Solo muestra los ajustes del monitor elegido: el que se
+agarra en el lienzo o el que se pulsa en la fila de botones numerados
+(«1: eDP-1»), que también alcanza las pantallas apagadas. Con dos o más
+encendidas, el lienzo dibuja cada una como un rectángulo a escala de su tamaño
+lógico (con escala y giro ya aplicados), que enseña solo su número (el mismo que
+«Identificar»; el nombre va en la fila de botones y en el nombre accesible). Se coloca
+arrastrándolo con el ratón, o con las flechas del teclado cuando el lienzo tiene
+el foco: un contorno con el color de acento muestra dónde quedará al soltar. La
+geometría (`Geometry.js`, funciones puras con pruebas) lo imanta a los lados de
+las demás sin huecos ni solapes, lo alinea con sus bordes y su centro, y no deja
+que una pantalla que estaba unida quede aislada; cada movimiento pasa por la
+misma confirmación con cuenta atrás de 15 s que el resto de cambios. El botón
+«Identificar» muestra durante 3 s un número grande en cada pantalla, el del
+rectángulo de ese monitor, con `shell/core/IdentifyWindows.qml`, que el panel
+carga solo mientras se pide; no lee nada nuevo. El panel mide como mucho 520 px de
 alto; si no cabe, se desplaza, y muestra la pregunta de confirmación y lo que
 tenga el foco del teclado.
 
@@ -976,36 +989,38 @@ ni rotación (`""` o `null`). Las salidas que no son de escritorio (visores) se
 omiten.
 
 Además de `status` y `layout-next`, el CLI cambia las pantallas en vivo (el
-panel usa `scale`, `mode`, `place`, `rotate`, `apply` para deshacer y, si se cierra
+panel usa `scale`, `mode`, `move`, `rotate`, `apply` para deshacer y, si se cierra
 entretanto, `restore` para deshacer o `apply-save` para deshacer y guardar):
 
 | Orden | Efecto |
 |---|---|
 | `mode NOMBRE WxH@Hz` | Modo, entre los que anuncia la pantalla. |
 | `scale NOMBRE N` | Escala de 0,5 a 4 con dos decimales como máximo. |
-| `position NOMBRE X Y` | Posición absoluta en el escritorio, con números enteros. |
+| `position NOMBRE X Y` | Posición absoluta de esa sola pantalla en el escritorio, con números enteros, sin tocar las demás. |
+| `move NOMBRE X Y` | Lleva la pantalla a `X Y` y deja todas las encendidas sin huecos y empezando en `0 0`: la relación entre ellas solo se conserva si la posición pedida no deja huecos; si los deja, se cierran. La usa el lienzo del panel. |
 | `transform NOMBRE VALOR` | `normal`, `90`, `180`, `270`, `flipped`, `flipped-90`, `flipped-180` o `flipped-270`. |
 | `enable NOMBRE` / `disable NOMBRE` | Enciende o apaga la pantalla. |
-| `place NOMBRE LADO` | `left`, `right`, `above` o `below`: la lleva a ese extremo del escritorio. |
 | `rotate NOMBRE GRADOS` | `0`, `90`, `180` o `270`, conservando el volteo que tenga. |
 | `apply JSON` | Aplica una disposición completa. |
 | `restore JSON` | Como `apply`, pero omite las pantallas ausentes o apagadas y aplica el resto. |
 | `apply-save JSON` | Aplica como `restore` y, solo si se cumple, guarda como `save`. Si una pantalla presente ya no anuncia el modo pedido, aplica el resto, no guarda y responde `display.error_unreverted`. |
 
-`mode`, `scale`, `place` y `rotate` admiten un último argumento opcional con el
+`mode`, `scale`, `position`, `move` y `rotate` admiten un último argumento opcional con el
 monitor que se mostraba, tal como lo da `status`
 (`{"make":"…","model":"…","serial":"…"}`, con los tres campos). El panel lo manda
 siempre: si en el conector hay ya otro monitor, la orden responde
 `display.error_unknown_output` y no cambia nada.
 
-Sway solo admite posiciones `X Y` absolutas, así que `place` y `rotate` las
+Sway solo admite posiciones `X Y` absolutas, así que `move` y `rotate` las
 calculan con el tamaño lógico de las pantallas encendidas y fijan la posición de
-todas: sin huecos y empezando en `0 0`. `place` alinea la pantalla por arriba (a
-los lados) o por la izquierda (encima y debajo) con la que ocupaba ese extremo, y
-necesita otra encendida (`display.error_no_neighbor`). Si la pantalla ya está más
-allá de todas por ese lado y pegada a una, no ordena nada y responde
-`{"ok": true, "unchanged": true}`. Antes de colocarla, las demás que queden
-sueltas sin ella se vuelven a unir entre sí.
+todas: sin huecos y empezando en `0 0` (Xwayland puede fallar con coordenadas
+negativas, y un monitor llevado a la izquierda o encima de los demás las
+produciría). `move` conserva la relación entre las pantallas, y solo desplaza
+el conjunto, cuando la posición pedida no deja huecos; si los deja (por ejemplo,
+`move DP-2 3000 0` con DP-1 en `0 0` y 1920 de ancho), los cierra y DP-2 queda en
+`1920 0`. Si ya está todo donde se pide, no ordena nada y responde
+`{"ok": true, "unchanged": true}`. Toda la disposición se aplica y se
+comprueba como un solo cambio: si algo falla, vuelven todas las pantallas.
 
 Cuando `scale`, `mode` o `rotate` cambian el tamaño lógico de una pantalla y hay
 otra encendida, se fija también la posición de todas: cada vecina se vuelve a pegar
@@ -1118,7 +1133,7 @@ distinguen.
 
 Esos tres datos viajan con cada cambio y con la orden de reponer, y la CLI los
 compara con lo que hay en el conector, por si el panel no llegó a releerlo:
-`mode`, `scale`, `place` y `rotate` no cambian nada, `restore` y `apply-save`
+`mode`, `scale`, `position`, `move` y `rotate` no cambian nada, `restore` y `apply-save`
 omiten esa pantalla y reponen el resto, y `apply` rechaza la orden entera. Al
 guardar, la línea del monitor anterior se conserva si estaba guardada por marca,
 modelo y número de serie; la guardada por conector pasa a describir el monitor que
