@@ -15,10 +15,11 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 sys.path.insert(0, str(ROOT / "lib"))
 
-from swayshell import selinux as se
-from swayshell import selinux_alerts as sa
 from tests.unit import fake_accounts
 from tests.unit.fake_accounts import FakeAccounts
+
+from swayshell import selinux as se
+from swayshell import selinux_alerts as sa
 
 _accounts_patch = None
 

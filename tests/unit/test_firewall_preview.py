@@ -5,11 +5,11 @@ capturing runner stands in for pkexec and gdbus.
 """
 
 import json
-from pathlib import Path
 import shlex
 import sys
 import unittest
-from unittest.mock import Mock, patch
+from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -17,9 +17,10 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 sys.path.insert(0, str(ROOT / "lib"))
 
+from tests.unit.firewall_cli_loader import load_firewall_cli
+
 from swayshell import firewall as fw
 from swayshell import firewalld_dbus as dbus
-from tests.unit.firewall_cli_loader import load_firewall_cli
 
 PKEXEC = "/usr/bin/pkexec"
 UFW = "/usr/sbin/ufw"

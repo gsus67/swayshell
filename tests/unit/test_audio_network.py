@@ -1,12 +1,12 @@
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -16,11 +16,12 @@ NODE = shutil.which("node")
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
 
+from tests.unit.probe_process import run_in_group
+from tests.unit.qml_source import deferred_handler
+
 from swayshell.config import validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
-from tests.unit.probe_process import run_in_group
-from tests.unit.qml_source import deferred_handler
 
 
 @unittest.skipUnless(NODE, "node requerido para probar los modelos JavaScript usados por QML")

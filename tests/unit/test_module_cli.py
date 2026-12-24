@@ -1,9 +1,6 @@
 """Unit tests for swayshellctl module commands and the taskbar example."""
-from contextlib import chdir, redirect_stdout
-from io import StringIO
 import json
 import os
-from pathlib import Path
 import re
 import runpy
 import shutil
@@ -12,8 +9,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import chdir, redirect_stdout
+from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -24,7 +23,11 @@ GLOBALS = CLI["main"].__globals__
 from swayshell.config import ConfigError, load_json
 from swayshell.i18n import using_language
 from swayshell.manifest import (
-    authorize_module, discover, install_module_tree, module_fingerprint, validate_module_source,
+    authorize_module,
+    discover,
+    install_module_tree,
+    module_fingerprint,
+    validate_module_source,
 )
 
 

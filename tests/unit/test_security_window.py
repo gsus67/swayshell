@@ -2,13 +2,13 @@
 
 import json
 import os
-from pathlib import Path
 import re
 import runpy
 import shutil
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -7397,7 +7397,7 @@ ShellRoot {
 
     def test_the_service_names_every_uncertain_key_of_the_helper(self):
         service = (CORE / "FirewallService.qml").read_text(encoding="utf-8")
-        declared = re.search(r"readonly property var uncertainKeys: \[(.*?)\]", service, re.S)
+        declared = re.search(r"readonly property var uncertainKeys: \[(.*?)\]", service, re.DOTALL)
         self.assertIsNotNone(declared)
         self.assertEqual(set(re.findall(r'"([^"]+)"', declared.group(1))), set(self.KEYS))
         self.assertIn("uncertainKeys.includes(parsed.messageKey)", service)

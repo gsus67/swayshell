@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.qml_source import bare, block_end, code, deferred_handler
+
 SHELL = ROOT / "shell"
 NODE = shutil.which("node")
 
@@ -132,7 +133,7 @@ class DeferredCallTests(unittest.TestCase):
         self.assertEqual(len(names), PROCESS_LIFETIME["shell.qml"])
         for name in names:
             with self.subTest(function=name):
-                body = re.search(rf"^    function {name}\([^)]*\) \{{$(.*?)^    \}}$", shell, re.M | re.S)
+                body = re.search(rf"^    function {name}\([^)]*\) \{{$(.*?)^    \}}$", shell, re.MULTILINE | re.DOTALL)
                 self.assertIsNotNone(body)
                 self.assertEqual(len(re.findall(r"\bcallLater\b", body.group(1))), 1)
 
@@ -195,7 +196,7 @@ class DeferredCallTests(unittest.TestCase):
 
     @unittest.skipUnless(NODE, "node requerido para ejecutar la función de la captura")
     def test_an_image_grabbed_for_a_drag_checks_that_the_drag_still_exists(self):
-        found = re.search(r"\.grabToImage\((result => \{.*?\})\);", code(SHELL / "core/BarDrag.qml"), re.S)
+        found = re.search(r"\.grabToImage\((result => \{.*?\})\);", code(SHELL / "core/BarDrag.qml"), re.DOTALL)
         self.assertIsNotNone(found)
         callback = found.group(1)
         unguarded = callback.replace("drag?.", "drag.")

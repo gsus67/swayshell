@@ -1,14 +1,13 @@
 """The package check behind `requires`: rpm on Fedora, pacman with Arch names on Arch."""
 
-from contextlib import redirect_stdout
-from io import StringIO
-from pathlib import Path
 import runpy
 import subprocess
 import sys
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))

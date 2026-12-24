@@ -1,10 +1,7 @@
 """Battery module: compact panel, power profiles, icon states, and show-percent setting."""
 
-from contextlib import redirect_stderr, redirect_stdout
-from io import StringIO
 import json
 import os
-from pathlib import Path
 import re
 import runpy
 import shutil
@@ -12,8 +9,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 BATTERY_DIR = ROOT / "shell/modules/battery"
@@ -22,12 +21,11 @@ QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
+from tests.unit.probe_process import run_in_group
 
 from swayshell.config import ConfigError, validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
-from tests.unit.probe_process import run_in_group
-
 
 CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
 GLOBALS = CLI["publish"].__globals__

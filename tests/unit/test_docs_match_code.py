@@ -1,17 +1,18 @@
 """Documentation claims that must keep matching the code (issue #412)."""
 
 import json
-from pathlib import Path
 import re
 import shlex
 import sys
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "lib"))
-from tests.unit import profile_env  # noqa: F401,E402 - throwaway profile
-from swayshell import units  # noqa: E402
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
+from swayshell import units
 
 
 def read(path):

@@ -1,14 +1,14 @@
-from contextlib import redirect_stderr
-from io import StringIO
 import json
 import os
-from pathlib import Path
 import runpy
 import shlex
 import signal
 import sys
-from tempfile import TemporaryDirectory
 import unittest
+from contextlib import redirect_stderr
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,8 +17,15 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 sys.path.insert(0, str(ROOT / "lib"))
 
-from swayshell.sway_config import BEGIN, END, ConfigBusy, config_lock, preserved_wallpaper_lines
 from swayshell import wallpapers as bg
+from swayshell.sway_config import (
+    BEGIN,
+    END,
+    ConfigBusy,
+    config_lock,
+    preserved_wallpaper_lines,
+)
+
 from shell.modules.startmenu import wallpapers as wallpaper_cli
 
 

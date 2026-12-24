@@ -1,6 +1,5 @@
 import json
 import os
-from pathlib import Path
 import pty
 import re
 import runpy
@@ -12,19 +11,19 @@ import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit.profile_env import isolated_environment
 
 sys.path.insert(0, str(ROOT / "lib"))
-from swayshell import shell_update
-from swayshell.foot_theme import stub_ini, theme_ini
-
 from tests.unit.probe_process import popen_in_group, run_in_group
 from tests.unit.test_install_ownership import OLD_BAR_UNITS
+
+from swayshell import shell_update
+from swayshell.foot_theme import stub_ini, theme_ini
 
 # Executables of the base system the installer already requires (systemd, coreutils, util-linux,
 # PAM, bash), so they need no package of their own.
@@ -3071,7 +3070,7 @@ class InstallTests(unittest.TestCase):
     @staticmethod
     def package_maps():
         text = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
-        bodies = [body for body in re.findall(r"packages=\((.*?)\)\n", text, re.S) if body]
+        bodies = [body for body in re.findall(r"packages=\((.*?)\)\n", text, re.DOTALL) if body]
         return [dict(re.findall(r"\[([\w-]+)\]=([\w+.-]+)", body)) for body in bodies]
 
     # Maintainer tools that never run on the user's session, so they need no package on the installer maps.

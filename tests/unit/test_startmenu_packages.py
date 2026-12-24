@@ -1,9 +1,7 @@
-from contextlib import chdir
 import hashlib
 import io
 import json
 import os
-from pathlib import Path
 import runpy
 import shutil
 import signal
@@ -15,10 +13,12 @@ import sys
 import tarfile
 import tempfile
 import time
-from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
 import zlib
+from contextlib import chdir
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))

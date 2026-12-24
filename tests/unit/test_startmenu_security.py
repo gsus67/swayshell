@@ -1,17 +1,17 @@
 """SDDM opt-in tests: temporary files and injected runners only."""
 
-from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
-from pathlib import Path
 import pwd
 import shutil
 import subprocess
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,8 +19,9 @@ sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
-import security
 from tests.unit.probe_process import run_in_group
+
+import security
 
 
 class SecurityTests(unittest.TestCase):

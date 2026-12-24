@@ -1,14 +1,8 @@
 """Módulo display: manifiesto, parsers puros, validación de argumentos y CLI con ejecutor inyectado."""
 
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
-from functools import partial
-from importlib.util import module_from_spec, spec_from_file_location
-from io import StringIO
 import itertools
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import signal
@@ -20,8 +14,13 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from functools import partial
+from importlib.util import module_from_spec, spec_from_file_location
+from io import StringIO
+from pathlib import Path
 from unittest.mock import Mock, patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE_DIR = ROOT / "shell/modules/display"
@@ -29,10 +28,10 @@ QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
-
-from swayshell.manifest import validate_manifest
 from tests.unit.probe_process import ending_groups_on_stop, lock_within, run_in_group
 from tests.unit.qml_source import deferred_handler
+
+from swayshell.manifest import validate_manifest
 
 _SPEC = spec_from_file_location("display_cli", MODULE_DIR / "display_cli.py")
 CLI = module_from_spec(_SPEC)
@@ -273,7 +272,7 @@ class ManifestTests(unittest.TestCase):
         panel = (MODULE_DIR / "Panel.qml").read_text()
         self.assertNotRegex(panel, r"\b(?:ListView|ScrollView)\b|\{\s*\.\.\.")
         self.assertIn("ScriptProcess", panel)
-        for text in re.findall(r"^\s*Text\s*\{(.*?)^\s*\}\s*$", panel, re.M | re.S):
+        for text in re.findall(r"^\s*Text\s*\{(.*?)^\s*\}\s*$", panel, re.MULTILINE | re.DOTALL):
             self.assertIn("textFormat: Text.PlainText", text)
         self.assertIn('"display"', (ROOT / "shell/core/PanelHost.qml").read_text())
 

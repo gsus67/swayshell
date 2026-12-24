@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
+# isort: split
 from tests import ci_shards
 
 SCRIPT = ROOT / "tests" / "ci_shards.py"
@@ -267,13 +268,13 @@ class CommandLineTest(unittest.TestCase):
 
     def test_the_script_runs_as_the_workflow_runs_it(self):
         # El workflow lo lanza como `python3 -B tests/ci_shards.py SHARD TOTAL` y espera una línea por módulo.
-        done = subprocess.run(  # noqa: S603 - this interpreter, fixed script, no shell
+        done = subprocess.run(
             [sys.executable, "-B", "tests/ci_shards.py", "2", "3"],
             cwd=ROOT, capture_output=True, text=True, timeout=60, check=False,
         )
         self.assertEqual((done.returncode, done.stderr), (0, ""))
         self.assertEqual(done.stdout.splitlines(), ci_shards.assign(ci_shards.discover(), 3)[1])
-        failed = subprocess.run(  # noqa: S603 - this interpreter, fixed script, no shell
+        failed = subprocess.run(
             [sys.executable, "-B", "tests/ci_shards.py", "500", "500"],
             cwd=ROOT, capture_output=True, text=True, timeout=60, check=False,
         )

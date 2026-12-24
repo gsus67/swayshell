@@ -1,6 +1,5 @@
 import json
 import os
-from pathlib import Path
 import re
 import runpy
 import shutil
@@ -8,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -16,11 +15,21 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
-from swayshell.config import (
-    ConfigError, DEFAULT_THEME, THEME_MAX_BYTES, discover_themes, find_theme_path,
-    load_json, load_theme, load_theme_strict, valid_theme_name, validate_config, validate_theme,
-)
 from tests.unit.probe_process import run_in_group
+
+from swayshell.config import (
+    DEFAULT_THEME,
+    THEME_MAX_BYTES,
+    ConfigError,
+    discover_themes,
+    find_theme_path,
+    load_json,
+    load_theme,
+    load_theme_strict,
+    valid_theme_name,
+    validate_config,
+    validate_theme,
+)
 
 
 class ThemeTests(unittest.TestCase):
@@ -2428,7 +2437,7 @@ ShellRoot {
         pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown
         seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan
         teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen
-    """.split())
+    """.split())  # noqa: SIM905 - keep the multi-line literal, easier to review than one huge list
     NUMBER_LITERAL = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
     QUOTED_NAME = re.compile(r"""(["'])([A-Za-z]+)\1""")
 

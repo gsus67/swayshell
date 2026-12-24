@@ -1,5 +1,4 @@
 import io
-from pathlib import Path
 import os
 import runpy
 import shutil
@@ -8,9 +7,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
 import zlib
-
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))

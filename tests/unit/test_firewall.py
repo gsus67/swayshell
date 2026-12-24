@@ -4,15 +4,14 @@ import io
 import json
 import os
 import re
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from pathlib import Path
 from unittest.mock import Mock, patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -21,11 +20,12 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
 
-from swayshell import firewall as fw
-from swayshell.i18n import t, using_language
 from tests.unit.firewall_cli_loader import load_firewall_cli
 from tests.unit.probe_process import run_in_group
 from tests.unit.ufw_guard import forbid_host_ufw_reads
+
+from swayshell import firewall as fw
+from swayshell.i18n import t, using_language
 
 
 def setUpModule():
@@ -1726,8 +1726,8 @@ class FirewallParsingTests(unittest.TestCase):
 
     def test_entries_that_differ_past_the_cut_are_still_different(self):
         long = "a" * 3000
-        runtime = "public (default)\n  target: default\n  services: {0}b {0}c\n  new-key: {0}b\n".format(long)
-        permanent = "public\n  target: default\n  services: {0}b {0}d\n  new-key: {0}d\n".format(long)
+        runtime = f"public (default)\n  target: default\n  services: {long}b {long}c\n  new-key: {long}b\n"
+        permanent = f"public\n  target: default\n  services: {long}b {long}d\n  new-key: {long}d\n"
         payload = {"active": True, "rulesLoaded": True, "ruleZones": ["public"], "rules":
                    fw._firewalld_zone_rules("public", runtime.splitlines(), "/nonexistent")}
         fw._read_permanent(payload, {"firewall_cmd": "/usr/bin/firewall-cmd"},
@@ -2192,7 +2192,7 @@ class FirewallBootStateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory) / "conf").write_bytes(conf.encode("utf-8"))
             (Path(directory) / "default").write_bytes(default.encode("utf-8"))
-            done = subprocess.run(  # noqa: S603 - fixed /bin/sh and script; sources a constant case of the test
+            done = subprocess.run(
                 ["/bin/sh", "-c", 'set -e; . ./default; . ./conf; printf %s "$ENABLED"'],
                 capture_output=True, env={}, cwd=directory, timeout=10, check=False)
         return done.returncode == 0 and done.stdout in (b"yes", b"YES")

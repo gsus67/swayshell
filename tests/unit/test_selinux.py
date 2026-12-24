@@ -5,7 +5,6 @@ import io
 import itertools
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import stat
@@ -15,8 +14,8 @@ import tempfile
 import time
 import types
 import unittest
+from pathlib import Path
 from unittest.mock import patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -24,11 +23,12 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 sys.path.insert(0, str(ROOT / "lib"))
 
-from swayshell import selinux as se
-from swayshell import selinux_preflight as preflight
 from tests.unit import fake_accounts
 from tests.unit.fake_accounts import FakeAccounts
 from tests.unit.probe_process import popen_in_group
+
+from swayshell import selinux as se
+from swayshell import selinux_preflight as preflight
 
 BINARIES = {"sestatus": "/usr/sbin/sestatus", "getenforce": "/usr/sbin/getenforce",
             "getsebool": "/usr/sbin/getsebool"}
@@ -2283,7 +2283,7 @@ class AccountHomeTests(unittest.TestCase):
                 self.assertEqual(accounts.homes_below(os.path.join(base, "no-existe")), [])
                 # What disappears on the first level is refused through the rule too: never accepted.
                 database = types.SimpleNamespace(
-                    getpwall=lambda: [], getpwnam=lambda name: (_ for _ in ()).throw(KeyError(name)),
+                    getpwall=list, getpwnam=lambda name: (_ for _ in ()).throw(KeyError(name)),
                     getpwuid=lambda value: (_ for _ in ()).throw(KeyError(value)))
                 snapshot = se.AccountsSnapshot(accounts)
                 # The rule must be a valid one (a base strictly below an allowed root) to reach the
@@ -3527,13 +3527,13 @@ class ReadOnlyContextTests(NoIOTestCase):
                 ("", f"{BASE} verified.\n"), (LABEL_EXPECTED + "\nextra\n", f"{BASE} verified.\n"),
                 ("not a context\n", f"{BASE} verified.\n"), ("system_u:object_r\n", f"{BASE} verified.\n"),
                 (LABEL_EXPECTED + "\n", ""), (LABEL_EXPECTED + "\n", f"{BASE} verified.\nsecond line\n"),
-                (LABEL_EXPECTED + "\n", f"/srv/other verified.\n"),
+                (LABEL_EXPECTED + "\n", "/srv/other verified.\n"),
                 (LABEL_EXPECTED + "\n", f"{BASE} verified. and more\n"),
                 (LABEL_EXPECTED + "\n", f"{BASE} has context {LABEL_ACTUAL} should be {LABEL_EXPECTED}\n"),
                 (LABEL_EXPECTED + "\n", f"{BASE} has context bad context, should be {LABEL_EXPECTED}\n"),
                 (LABEL_EXPECTED + "\n", f"{BASE} has context {LABEL_ACTUAL}, should be nonsense\n"),
                 (LABEL_EXPECTED + "\n", f"actual context unknown: , should be {LABEL_EXPECTED}\n"),
-                (LABEL_EXPECTED + "\n", f"actual context unknown: boom, should be nonsense\n"),
+                (LABEL_EXPECTED + "\n", "actual context unknown: boom, should be nonsense\n"),
                 (LABEL_EXPECTED + "\n", "something unexpected\n")):
             with self.subTest(expected=expected, verification=verification), self.assertRaises(se.SelinuxError) as raised:
                 se.check_label(BASE, binaries=LABEL_BINARIES, run=label_answers(verification, expected), **USER)

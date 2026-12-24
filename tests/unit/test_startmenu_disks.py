@@ -3,18 +3,18 @@
 import io
 import json
 import os
-from pathlib import Path
 import re
 import runpy
 import shlex
 import shutil
-import sys
 import subprocess
+import sys
 import tempfile
 import unittest
+import warnings
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
-import warnings
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -22,8 +22,8 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 MODULE = ROOT / "shell/modules/startmenu"
 sys.path.insert(0, str(MODULE))
-import disks
 import disk_actions
+import disks
 from swayshell import ownership
 from swayshell.i18n import using_language
 
@@ -51,7 +51,7 @@ class FakeRunner:
         self.verify_ok = verify_ok
         self.mount_ok = mount_ok
 
-    def __call__(self, args, check=False, input=None, **kwargs):  # noqa: A002
+    def __call__(self, args, check=False, input=None, **kwargs):
         self.calls.append(list(args))
         argv = args[2:] if args[0] == "/usr/bin/sudo" else list(args)
         tool = argv[0].rsplit("/", 1)[-1]

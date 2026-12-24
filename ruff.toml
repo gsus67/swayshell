@@ -1,3 +1,18 @@
+[lint]
+# La CI ejecuta `ruff check --select S` y exige E402 y E731; se activan aquí para que RUF100 no marque como
+# «no usados» los `noqa` de esas reglas (S603, S108, etc.), que sí son necesarios.
+extend-select = ["S", "E402", "E731"]
+
+# Las ayudas de las pruebas (`tests`) no importan código del proyecto y van en su propia sección, justo tras la
+# biblioteca estándar. El perfil desechable (`from tests.unit import profile_env`) debe cargarse antes que el
+# código del proyecto: ruff clasifica esa importación por el módulo `tests.unit`, así que la sección abarca todo
+# `tests` y `profile_env` queda primero por orden alfabético.
+[lint.isort]
+section-order = ["future", "standard-library", "ayudas-de-pruebas", "third-party", "first-party", "local-folder"]
+
+[lint.isort.sections]
+ayudas-de-pruebas = ["tests"]
+
 # Una prueba carga su perfil desechable antes de importar código del proyecto (ver CONTRIBUTING.md), así que
 # sus importaciones llegan después de `sys.path.insert` y de otras sentencias: E402 no aplica a las pruebas.
 [lint.per-file-ignores]

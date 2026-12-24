@@ -1,11 +1,11 @@
 """Simulated system-bus replies: no live daemon, authentication or writes."""
 
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -15,7 +15,6 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 sys.path.insert(0, str(ROOT / "lib"))
 from swayshell import firewall as fw
 from swayshell import firewalld_dbus as dbus
-
 
 # getZoneSettings2 always carries these; firewalld leaves the empty lists out of the reply.
 BASE_SETTINGS = {"target": "default", "masquerade": False, "forward": False,

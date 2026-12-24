@@ -1,16 +1,15 @@
 """Bluetooth search and pairing helper, with a simulated BlueZ: no bus, no radio."""
 
-from contextlib import redirect_stdout
 import io
 import json
 import os
-from pathlib import Path
 import runpy
 import sys
-from types import ModuleType, SimpleNamespace
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
 from unittest import mock
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))

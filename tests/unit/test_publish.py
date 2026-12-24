@@ -1,6 +1,5 @@
 import json
 import os
-from pathlib import Path
 import runpy
 import signal
 import sys
@@ -8,6 +7,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -84,9 +84,8 @@ class PublishTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True), patch.dict(
             GLOBALS, revision=lambda *args: None, service_active=lambda: False,
             atomic_json=failing_write,
-        ):
-            with self.assertRaises(OSError):
-                self.apply()
+        ), self.assertRaises(OSError):
+            self.apply()
         self.assertEqual(self.state.read_bytes(), before)
         self.assertEqual(load_json(self.config), {"version": 1})
 
@@ -167,9 +166,8 @@ class PublishTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True), patch.dict(
             GLOBALS, revision=lambda *args: None, service_active=lambda: False,
             atomic_json=write_then_fail,
-        ):
-            with self.assertRaises(OSError):
-                self.apply()
+        ), self.assertRaises(OSError):
+            self.apply()
         self.assertEqual(load_json(self.state)["revision"], "old")
         self.assertEqual(load_json(self.config), {"version": 1})
 

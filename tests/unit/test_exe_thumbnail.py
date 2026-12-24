@@ -1,8 +1,5 @@
-from contextlib import redirect_stdout
 import hashlib
-from io import StringIO
 import os
-from pathlib import Path
 import runpy
 import stat
 import struct
@@ -10,9 +7,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 import zlib
-
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))

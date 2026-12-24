@@ -1,8 +1,8 @@
 import configparser
-from pathlib import Path
 import re
 import sys
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -17,7 +17,7 @@ PACKAGES = (
 class PortalTests(unittest.TestCase):
     def test_fedora_maps_every_portal_keyring_and_emoji_package(self):
         script = (ROOT / "scripts/install.sh").read_text()
-        fedora = re.search(r"packages=\(\[quickshell\](.*?)\)", script, re.S).group(1)
+        fedora = re.search(r"packages=\(\[quickshell\](.*?)\)", script, re.DOTALL).group(1)
         emoji = re.search(r"\[([^\]]*noto-color-emoji-fonts)\]", fedora).group(1)
         packages = (*PACKAGES, emoji)
         for package in packages:

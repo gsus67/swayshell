@@ -1,10 +1,10 @@
 import json
 import os
-from pathlib import Path
 import stat
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -325,6 +325,7 @@ class CoreTests(unittest.TestCase):
 
     def test_atomic_write_syncs_parent_directory(self):
         from unittest.mock import patch
+
         from swayshell import config
 
         synced_directory = []

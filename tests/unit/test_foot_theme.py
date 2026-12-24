@@ -2,13 +2,13 @@
 
 import json
 import os
-from pathlib import Path
 import runpy
 import stat
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -16,7 +16,14 @@ sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 sys.path.insert(0, str(ROOT / "lib"))
-from swayshell.foot_theme import apply_foot_theme, foot_colors, ink, stub_ini, theme_ini, write_new
+from swayshell.foot_theme import (
+    apply_foot_theme,
+    foot_colors,
+    ink,
+    stub_ini,
+    theme_ini,
+    write_new,
+)
 from swayshell.i18n import t
 
 PALETTE = dict(base="#202020", surface="#2d2d2d", text="#ffffff", muted="#a1a1a1",
@@ -78,8 +85,8 @@ class FootThemeTests(unittest.TestCase):
             "background": "202020", "foreground": "ffffff",
             "selection-foreground": "ffffff", "selection-background": "4c1d95",
             **{f"regular{index}": value for index, value in enumerate(regular)},
-            **{"bright0": "a1a1a1",
-               **{f"bright{index}": value for index, value in enumerate(regular) if index}},
+            "bright0": "a1a1a1",
+               **{f"bright{index}": value for index, value in enumerate(regular) if index},
         }
         for name, value in expected.items():
             with self.subTest(name=name):

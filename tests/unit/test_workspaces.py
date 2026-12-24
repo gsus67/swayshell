@@ -1,13 +1,12 @@
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 NODE = shutil.which("node")
@@ -227,7 +226,7 @@ class WorkspaceTests(unittest.TestCase):
 
     def click(self, screen, existing=False):
         source = (ROOT / "shell/core/WorkspaceService.qml").read_text(encoding="utf-8")
-        handler = re.search(r"function activate\([^\n]+\{(.*?)^    \}", source, re.S | re.M)
+        handler = re.search(r"function activate\([^\n]+\{(.*?)^    \}", source, re.DOTALL | re.MULTILINE)
         self.assertIsNotNone(handler)
         result = subprocess.run(  # noqa: S603 - resolved node, local QML handler in isolated context
             [NODE, "-e", """

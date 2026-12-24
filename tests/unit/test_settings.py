@@ -1619,9 +1619,8 @@ class SettingsTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(validate_config({"textScale": value})["textScale"], value)
         for value in ("130", True, False, 120, 130.0, 1.15, None, 0, 151, [], {}):
-            with self.subTest(value=value):
-                with self.assertRaises(ConfigError):
-                    validate_config({"textScale": value})
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                validate_config({"textScale": value})
 
     def test_a_config_json_with_an_invalid_text_scale_is_rejected_by_apply_and_keeps_the_runtime(self):
         self.assertEqual(self.run_cli("appearance", "textScale", "130")[0], 0, self.err.getvalue())

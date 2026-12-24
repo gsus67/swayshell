@@ -26,12 +26,25 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "lib"))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
+# isort: split
+from tests.unit import fake_accounts
+from tests.unit.test_selinux import (
+    ALERT_BINARIES,
+    BASE,
+    FILE_RULES,
+    GETENFORCE,
+    GETSEBOOL,
+    HTTPD,
+    PATTERN,
+    POLICY_FILES,
+    SYSTEMD_RUN,
+    USER,
+    done,
+    readers,
+)
+
 from swayshell import privileged_unit
 from swayshell import selinux as se
-from tests.unit.test_selinux import (
-    ALERT_BINARIES, BASE, FILE_RULES, GETENFORCE, GETSEBOOL, HTTPD, PATTERN, POLICY_FILES, SYSTEMD_RUN, USER,
-    done, readers)
-from tests.unit import fake_accounts
 
 _accounts_patch = None
 

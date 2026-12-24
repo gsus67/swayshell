@@ -9,15 +9,15 @@ import importlib.util
 import io
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
-from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,8 +29,7 @@ from tests.unit.probe_process import run_in_group
 
 import security
 from swayshell import firewall as fw
-from swayshell import firewalld_dbus
-from swayshell import privileged_unit
+from swayshell import firewalld_dbus, privileged_unit
 from swayshell import selinux as se
 
 SYSTEMD_RUN = "/usr/bin/systemd-run"

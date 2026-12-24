@@ -944,6 +944,8 @@ APPROVED_PROCESS_REFERENCES = {
 }
 # Whitelist of every program path the Python code may write, in any string. Adding one is a reviewed change.
 APPROVED_PROGRAM_PATHS = frozenset(
+    # SIM905 would rewrite the split() literal into one huge list; the forbidden-words job
+    # (.github/workflows/security.yml) only admits the multi-line literal form, so keep it.
     [f"/usr/bin/{name}" for name in """
         audacity bash blender brave brave-browser brave-browser-beta brave-browser-nightly brave-browser-stable brightnessctl
         btop bwrap chromium chromium-browser cp curl ddcutil dnf dnf5 env fastfetch ffmpeg find findmnt firewall-cmd flatpak foot
@@ -952,7 +954,7 @@ APPROVED_PROGRAM_PATHS = frozenset(
         make makepkg matchpathcon mise mkdir mount mv nmcli node notify-send npm nvim obs paccache pacman pacman-conf pactl paru
         pip3 pkexec podman python3 restorecon rg rm rmdir rpm sdl-freerdp sdl-freerdp3 sealert semanage sestatus setenforce setsebool ss stat sudo sudoedit swaymsg systemctl systemd-run
         thunar timedatectl top udevadm udisksctl ufw umu-run update-desktop-database wg wrestool xdg-mime xdg-open
-        xdg-settings xdg-terminal-exec xfconf-query xfreerdp xfreerdp3 yay""".split()]
+        xdg-settings xdg-terminal-exec xfconf-query xfreerdp xfreerdp3 yay""".split()]  # noqa: SIM905
     + [f"/usr/sbin/{name}" for name in ("firewall-cmd", "getenforce", "getsebool", "matchpathcon", "restorecon", "semanage", "sestatus", "setenforce", "setsebool", "ss", "sshd", "ufw")]
     + [f"/bin/{name}" for name in ("firewall-cmd", "gdbus", "systemctl", "ufw")]
     + [f"/sbin/{name}" for name in ("firewall-cmd", "ufw")]

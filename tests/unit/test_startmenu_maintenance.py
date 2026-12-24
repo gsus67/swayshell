@@ -1,10 +1,8 @@
-from contextlib import contextmanager
 import hashlib
 import importlib.util
 import io
 import json
 import os
-from pathlib import Path
 import pty
 import re
 import runpy
@@ -19,8 +17,10 @@ import tempfile
 import textwrap
 import threading
 import time
-from types import SimpleNamespace
 import unittest
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1915,7 +1915,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 # TMPDIR points at the user's directory and FOO and LD_LIBRARY_PATH are injected: root must
                 # use neither, and the locale and the terminal type must reach dnf5. A wide-open umask
                 # must not leave the copy readable by others either.
-                result = REAL_RUN(  # noqa: S603 - this interpreter and the script under test
+                result = REAL_RUN(
                     [sys.executable, "-I", "-c", script, source, expected, str(case_limit), changed, failed, *fake],
                     capture_output=True, text=True, check=False, timeout=15, preexec_fn=lambda: os.umask(0),
                     env={**os.environ, "TMPDIR": str(directory), "FOO": "injected",
@@ -2013,7 +2013,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 # in the middle of the copy, with the private directory and the copy already there.
                 interrupted = self.root_rpm_script(script, base).replace(
                     "private.write(chunk)", f"private.write(chunk); os.kill(os.getpid(), {int(number)})")
-                result = REAL_RUN(  # noqa: S603 - this interpreter and the script under test
+                result = REAL_RUN(
                     [sys.executable, "-I", "-c", interrupted, str(source), digest, "1000", "changed", "failed",
                      sys.executable, "-c", FAKE_DNF5_RECORD, str(record)],
                     capture_output=True, text=True, check=False, timeout=15)
@@ -2041,7 +2041,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                         "tempfile.TemporaryDirectory.cleanup = lambda self, *a, **k: "
                         f"(os.kill(os.getpid(), {int(number)}), original_cleanup(self, *a, **k))[1]\n"
                         "def swallow():")
-                    result = REAL_RUN(  # noqa: S603 - this interpreter and the script under test
+                    result = REAL_RUN(
                         [sys.executable, "-I", "-c", patched, str(source), digest, limit, "changed", "failed",
                          sys.executable, "-c", FAKE_DNF5_RECORD, str(record)],
                         capture_output=True, text=True, check=False, timeout=15)
@@ -2074,7 +2074,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                         "            finally:\n                swallow()\n",
                         f"            finally:\n                os.kill(os.getpid(), {int(number)})\n"
                         "                swallow()\n")
-                    result = REAL_RUN(  # noqa: S603 - this interpreter and the script under test
+                    result = REAL_RUN(
                         [sys.executable, "-I", "-c", patched, str(source), digest, "1000", "changed", "failed",
                          sys.executable, "-c", FAKE_DNF5_RECORD, str(record)],
                         capture_output=True, text=True, check=False, timeout=15)
@@ -2103,7 +2103,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     "tempfile.mkdtemp = lambda *a, **k: (lambda path: (os.kill(os.getpid(), "
                     f"{int(number)}), path)[1])(original_mkdtemp(*a, **k))\n"
                     "def swallow():")
-                result = REAL_RUN(  # noqa: S603 - this interpreter and the script under test
+                result = REAL_RUN(
                     [sys.executable, "-I", "-c", patched, str(source), digest, "1000", "changed", "failed",
                      sys.executable, "-c", FAKE_DNF5_RECORD, str(record)],
                     capture_output=True, text=True, check=False, timeout=15)
@@ -2121,7 +2121,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             # The base directory cannot be written to (as with a full or failing disk): OSError from root.
             for base in (Path(root) / "missing", source):
                 with self.subTest(base=base.name):
-                    result = REAL_RUN(  # noqa: S603 - this interpreter and the script under test
+                    result = REAL_RUN(
                         [sys.executable, "-I", "-c", self.root_rpm_script(script, base), str(source),
                          hashlib.sha256(payload).hexdigest(), "1000", "changed", "failed", sys.executable, "-c", "pass"],
                         capture_output=True, text=True, check=False, timeout=15)

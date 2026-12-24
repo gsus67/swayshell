@@ -16,9 +16,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
-from tests.unit.probe_process import (STOP_SIGNALS, end_group, group_running, lock_within, popen_in_group,
-                                      probe_clock, read_line, read_until_closed, reap, run_in_group,
-                                      with_probe_clock)
+from tests.unit.probe_process import (
+    STOP_SIGNALS,
+    end_group,
+    group_running,
+    lock_within,
+    popen_in_group,
+    probe_clock,
+    read_line,
+    read_until_closed,
+    reap,
+    run_in_group,
+    with_probe_clock,
+)
 
 QS = shutil.which("quickshell") or shutil.which("qs")
 

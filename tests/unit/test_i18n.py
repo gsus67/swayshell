@@ -1,7 +1,6 @@
 import ast
 import json
 import os
-from pathlib import Path
 import re
 import select
 import shutil
@@ -9,8 +8,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
@@ -18,12 +17,13 @@ sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 sys.path.insert(0, str(ROOT / "lib"))
+from tests.unit.probe_process import run_in_group
+
 from swayshell.config import configured_language, default_settings, validate_config
 from swayshell.i18n import LANGUAGES, confirm, system_language, t, using_language
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
 from swayshell.system_information import fastfetch_config
-from tests.unit.probe_process import run_in_group
 
 
 class I18nTests(unittest.TestCase):

@@ -5,12 +5,12 @@ import copy
 import io
 import json
 import os
-from pathlib import Path
 import runpy
 import subprocess
 import sys
-from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]

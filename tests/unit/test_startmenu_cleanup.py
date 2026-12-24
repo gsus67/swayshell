@@ -2,14 +2,13 @@ import contextlib
 import importlib.util
 import io
 import os
-from pathlib import Path
 import stat
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))

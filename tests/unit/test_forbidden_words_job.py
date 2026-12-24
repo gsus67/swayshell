@@ -62,7 +62,7 @@ class ForbiddenWordsJobTest(unittest.TestCase):
         self.assertIn(f"./README.md:1: {FONT}", result.stderr)
 
     def test_the_repository_passes_its_own_check(self):
-        listed = subprocess.run(  # noqa: S603 - fixed git, no user input
+        listed = subprocess.run(
             ["/usr/bin/git", "ls-files", "-z"], cwd=ROOT, capture_output=True,
             text=True, timeout=60, check=True).stdout.split("\0")
         with tempfile.TemporaryDirectory(prefix="sws-forbidden-") as tmp:
