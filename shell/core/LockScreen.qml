@@ -89,6 +89,8 @@ Scope {
     signal lockRequested()
     signal lockRejected()
     signal fallbackFailed(string messageKey)
+    // El respaldo (swaylock) terminó con la sesión bloqueada: quien necesite saberlo no espera a `secure`.
+    signal fallbackLocked()
     signal clearInputsRequested()
     signal refocusRequested()
 
@@ -250,6 +252,8 @@ Scope {
     function finishFallback(failure: string): void {
         const lastResort = nativeLastResort;
         nativeLastResort = false;
+        if (!failure)
+            fallbackLocked();
         // Ya bloqueada por otro intento: el fallo del respaldo no deja nada pendiente.
         if (!failure || sessionLock.locked)
             return;
