@@ -674,10 +674,12 @@ ShellRoot {
     // until the zoom has reached its target. After 1500 ms of wall-clock time
     // (Date.now(), not timer ticks, which a loaded machine also delays) it
     // reads the state anyway, so a zoom that never settles fails the assertions
-    // before the 15 s timeout of probe() instead of hanging the run. Steps
-    // without animation settle at once, so only "bottom" and "left" animate
-    // (4 phases): the worst case is 4 x 1500 ms = 6 s, below that timeout; the
-    // margin is for loaded machines.
+    // instead of hanging the run.
+    // Only "bottom" and "left" animate (crystal theme with panel animation on),
+    // 2 steps x 2 phases, so 4 phases wait for the animation; steps without
+    // animation settle on the first tick. The wait limits add up to
+    // 4 x 1500 ms = 6 s, well below probe()'s 15 s timeout, leaving margin for
+    // startup and delayed timer ticks on loaded machines.
     property double phaseStart: 0
     // Same target as the zoom binding in shell/modules/tasks/Dock.qml:37.
     function settled() {
