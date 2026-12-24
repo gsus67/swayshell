@@ -61,7 +61,9 @@ COPIES = {
 }
 
 # A copy that appears after the shell started (an arrangement applied from the terminal) and one that undo
-# removes: the shell reads the copy again when swayshellctl publishes resolved.json, as it does after both.
+# removes. Undo publishes resolved.json first and deletes the copy afterwards (swayshellctl), so that is the
+# order here. The shell notices both through the copy's own watcher, which also sees the file created or
+# deleted, because it watches the directory; publishing resolved.json plays no part in it.
 LIVE = '''
 import QtQuick
 import Quickshell
@@ -92,8 +94,8 @@ ShellRoot {
                 () => { lateFile.setText(JSON.stringify({version: 1, modules: {network: {}, bluetooth: {enabled: false}}}));
                         published.setText(JSON.stringify({step: 1})); },
                 () => { root.seen.created = { late: late.turnedOff, gone: gone.turnedOff }; },
-                () => { undo.running = true; },
-                () => { published.setText(JSON.stringify({step: 2})); },
+                () => { published.setText(JSON.stringify({step: 2})); undo.running = true; },
+                () => { },
                 () => { root.seen.undone = { late: late.turnedOff, gone: gone.turnedOff }; }
             ];
             steps[step]();

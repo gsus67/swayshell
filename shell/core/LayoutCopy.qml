@@ -7,9 +7,17 @@ import Quickshell.Io
 // did: those it names are the ones it touched. Modules cannot import Quickshell; this adapter reads it for
 // them, and does it on a change of the file, never by running anything.
 //
-// It accepts what `swayshellctl` accepts, except for one thing it cannot see: the CLI ignores a copy that is
-// a symbolic link (has_undo_copy), and a FileView follows links, so a link in the state directory is read
-// here. The state directory is the user's own, so nothing is crossed by that; it is only a difference.
+// It is more lenient than `swayshellctl`, which only keeps and undoes a copy that passes its whole check
+// (read_arrangement_snapshot, has_undo_copy). Here only the version and the shape of `modules` are checked. The CLI also
+// rejects: a version that is not an integer (`1.0` passes in JS), top-level keys other than version, bar,
+// layout, modules and dock, entries with keys outside section, order and enabled, copies nested too deeply,
+// and a file that is not a regular one or is a symbolic link (a FileView follows links). Those copies are
+// never written by the CLI, and the state directory is the user's own, so nothing is crossed by reading
+// one; it is only a difference.
+//
+// A change of the file is noticed by its own watcher, which also sees the file being created or deleted
+// after startup, because it watches the directory. If the directory does not exist at startup, nothing
+// is noticed until the shell restarts.
 FileView {
     id: copy
 
@@ -45,17 +53,6 @@ FileView {
     }
 
     readonly property string directory: (base.startsWith("/") ? base : Theme.home + "/.local/state") + "/swayshell/"
-
-    // An arrangement keeps its undo copy and then publishes the resolved configuration: a copy made after the
-    // shell started has nothing to watch yet, so the copy is read again when that file changes. Nothing is
-    // read from it here, so it is not loaded at startup either.
-    readonly property FileView published: FileView {
-        path: copy.directory + "resolved.json"
-        preload: false
-        watchChanges: true
-        printErrors: false
-        onFileChanged: copy.reload()
-    }
 
     path: directory + name + ".json"
     printErrors: false

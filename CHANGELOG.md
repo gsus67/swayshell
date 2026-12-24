@@ -36,9 +36,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   y la expone como `services.layoutOff`: un módulo suelto que el usuario apagó antes de aplicar la
   disposición (por ejemplo la batería) ya no reaparece como icono; la copia solo guarda su estado
   entonces, así que uno reactivado después y vuelto a apagar sí se muestra. Solo se acepta una copia
-  de versión 1 con `modules` como objeto, y se lee de nuevo cuando la disposición publica
-  `resolved.json`, de modo que una copia creada o deshecha tras arrancar se nota sin reiniciar. El audio se sigue mostrando aunque no haya
-  dispositivo cuando lo apagó la disposición o lo lleva el botón. Los widgets de Ajustes
+  de versión 1 con `modules` como objeto; el adaptador es más permisivo que `swayshellctl`, que
+  además rechaza otras claves, versiones no enteras y copias demasiado anidadas o que no son un
+  archivo regular. La copia se vigila a sí misma (un `FileView` con `watchChanges`, que también ve
+  el archivo creado o borrado tras arrancar porque vigila el directorio), de modo que una copia
+  creada o deshecha después se nota sin reiniciar; si el directorio de estado no existe al arrancar,
+  no se nota hasta reiniciar el shell. El audio se sigue mostrando aunque no haya dispositivo
+  cuando lo apagó la disposición o lo lleva el botón. Los widgets de Ajustes
   rápidos, brillo, luz nocturna, energía y reloj, y también los de CPU, memoria, GPU,
   temperatura y VPN, leen sus servicios con `services?.X`, de modo que un servicio ausente (aún
   sin cargar o mientras el widget se destruye) no los rompe. Pruebas en `test_quicksettings.py`,
