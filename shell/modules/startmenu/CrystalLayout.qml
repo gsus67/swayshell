@@ -11,10 +11,20 @@ FocusScope {
     required property var controller
     property var focusedControl: null
     readonly property alias energyMenu: powerMenu
-    readonly property int tileHeight: 92
-    readonly property int columns: Math.max(1, Math.min(6, Math.floor(width / 100)))
+    FontMetrics { id: bodyMetrics; font.family: Theme.fontFamily; font.pixelSize: Theme.bodyFontSize }
+    FontMetrics { id: labelMetrics; font.family: Theme.fontFamily; font.pixelSize: Theme.labelFontSize }
+    readonly property int bodyLine: Math.ceil(bodyMetrics.lineSpacing)
+    readonly property int labelLine: Math.ceil(labelMetrics.lineSpacing)
+    // The tiles and rows grow with the text: padding, icon, gap and the two lines of a name (the sizes
+    // at 100 % are the minimum).
+    readonly property int tileHeight: Math.max(92, 2 * 8 + 36 + 6 + 2 * bodyLine)
+    readonly property int recentTileHeight: Math.max(72, 2 * 8 + 28 + 6 + 2 * bodyLine)
+    readonly property int categoryTileHeight: Math.max(60, 2 * 2 + 24 + 6 + 2 * labelLine)
+    readonly property int headerHeight: Math.max(28, labelLine + 8)
+    readonly property int columns: Math.max(1, Math.min(6, Math.floor(width / Theme.scaled(100))))
     // Three rows of pinned apps, or two where the screen is too short for them.
-    readonly property int pinnedRows: height >= 3 * tileHeight + 180 + footer.height ? 3 : 2
+    readonly property int pinnedRows: height >= 3 * tileHeight + headerHeight + recentTileHeight + 80 + footer.height
+        ? 3 : 2
     readonly property int pageSize: columns * pinnedRows
     readonly property int pageCount: Math.max(1, Math.ceil(controller.elevenPinned.length / pageSize))
     property int pinnedPage: 0
@@ -136,7 +146,7 @@ FocusScope {
             spacing: 8
             Item {
                 width: parent.width
-                height: 28
+                height: layout.headerHeight
                 Text {
                     anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter }
                     text: I18n.t("startmenu.pinned")
@@ -262,7 +272,7 @@ FocusScope {
                     ElevenTile {
                         required property var modelData
                         width: sections.width / layout.columns
-                        height: 72
+                        height: layout.recentTileHeight
                         iconSize: 28
                         tileRadius: Theme.controlRadius
                         namePrefix: "crystal-recent-"
@@ -299,20 +309,22 @@ FocusScope {
     // The strip stays in place when the sections above need to scroll.
     Item {
         id: footer
+        objectName: "crystalFooter"
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
         height: categoryGrid.height + 5
         Rectangle { width: parent.width; height: 1; color: Theme.panelOutline }
         Grid {
             id: categoryGrid
+            objectName: "crystalStrip"
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-            columns: Math.max(1, Math.min(categories.count + 1, Math.floor(width / 66)))
+            columns: Math.max(1, Math.min(categories.count + 1, Math.floor(width / Theme.scaled(66))))
             Repeater {
                 id: categories
                 model: layout.controller.categories.filter(entry => entry.id !== "energy")
                 ElevenTile {
                     required property var modelData
                     width: categoryGrid.width / categoryGrid.columns
-                    height: 60
+                    height: layout.categoryTileHeight
                     padding: 2
                     iconSize: 24
                     fontSize: Theme.labelFontSize
@@ -327,7 +339,7 @@ FocusScope {
                 id: powerButton
                 objectName: "crystalPower"
                 width: categoryGrid.width / categoryGrid.columns
-                height: 60
+                height: layout.categoryTileHeight
                 padding: 2
                 focusPolicy: Qt.StrongFocus
                 onActiveFocusChanged: if (activeFocus) layout.focusedControl = powerButton

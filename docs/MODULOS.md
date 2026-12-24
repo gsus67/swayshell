@@ -421,7 +421,8 @@ barra. Puedes ocultarlo con su propio interruptor y recuperarlo con
   desactivados. Si falta un paquete requerido o hay un error de configuración,
   la fila muestra el motivo aunque el interruptor esté activo.
 - **Pantalla** elige tras cuánto tiempo de inactividad se apaga la pantalla, o
-  que no se apague nunca.
+  que no se apague nunca, y el tamaño del texto de la interfaz (100 %, 115 %,
+  130 % o 150 %; véase `docs/TEMAS.md`, «Tamaño del texto»).
 - **Zona horaria** permite buscar en la lista de `timedatectl list-timezones`.
   La confirmación y la autenticación se hacen en el mismo terminal flotante
   que usa Actualizar → Zona horaria en el menú de inicio.

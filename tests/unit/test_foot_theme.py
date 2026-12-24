@@ -58,6 +58,19 @@ class FootThemeTests(unittest.TestCase):
             with self.subTest(palette=palette):
                 self.assertIn("font=JetBrainsMono Nerd Font:pixelsize=14\n", theme_ini(palette))
 
+    def test_theme_ini_keeps_the_font_size_whatever_the_text_scale(self):
+        for scale in (100, 115, 130, 150):
+            with self.subTest(textScale=scale):
+                ini = theme_ini(dict(PALETTE, textScale=scale))
+                self.assertIn("font=JetBrainsMono Nerd Font:pixelsize=14\n", ini)
+                self.assertEqual(ini.count("pixelsize="), 1)
+
+    def test_apply_keeps_the_font_size_when_the_palette_carries_a_text_scale(self):
+        self.assertEqual(apply_foot_theme(self.config_dir, dict(PALETTE, textScale=150)), ("written", True))
+        fragment = (self.foot_dir / "swayshell-theme.ini").read_text()
+        self.assertIn("font=JetBrainsMono Nerd Font:pixelsize=14\n", fragment)
+        self.assertEqual(fragment.count("pixelsize="), 1)
+
     def test_theme_ini_maps_the_sixteen_ansi_colors_from_the_palette(self):
         ini = theme_ini(PALETTE)
         regular = ("202020", "e81123", "4c1d95", "ffb900", "4c1d95", "4c1d95", "4c1d95", "ffffff")
@@ -225,6 +238,17 @@ class FootThemeTests(unittest.TestCase):
         result = self.run_autostart("--colors-only")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("font=DejaVu Sans Mono:pixelsize=14\n", fragment.read_text())
+
+    def test_autostart_keeps_the_foot_font_size_when_config_declares_a_text_scale(self):
+        self.config_dir.mkdir()
+        # The custom font proves config.json validated with textScale=150 instead of falling back to defaults.
+        (self.config_dir / "config.json").write_text(
+            json.dumps({"version": 1, "textScale": 150, "font": "DejaVu Sans Mono"}))
+        result = self.run_autostart("--colors-only")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        fragment = (self.foot_dir / "swayshell-theme.ini").read_text()
+        self.assertIn("font=DejaVu Sans Mono:pixelsize=14\n", fragment)
+        self.assertEqual(fragment.count("pixelsize="), 1)
 
     def test_explicit_path_leaves_the_real_foot_alone(self):
         target = self.root / "other" / "config"

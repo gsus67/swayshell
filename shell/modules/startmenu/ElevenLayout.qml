@@ -9,8 +9,19 @@ FocusScope {
     required property var controller
     property var focusedControl: null
     readonly property alias energyMenu: powerMenu
-    readonly property int columns: Math.max(1, Math.min(6, Math.floor(width / 88)))
-    readonly property int recommendationColumns: width < 300 ? 1 : 2
+    FontMetrics { id: bodyMetrics; font.family: Theme.fontFamily; font.pixelSize: Theme.bodyFontSize }
+    FontMetrics { id: labelMetrics; font.family: Theme.fontFamily; font.pixelSize: Theme.labelFontSize }
+    readonly property int bodyLine: Math.ceil(bodyMetrics.lineSpacing)
+    readonly property int labelLine: Math.ceil(labelMetrics.lineSpacing)
+    // The tiles and rows grow with the text: padding, icon, gap and the two lines of a name, a name with its
+    // subtitle, or a row's label (the sizes at 100 % are the minimum).
+    readonly property int tileHeight: Math.max(86, 2 * 8 + 32 + 6 + 2 * bodyLine)
+    readonly property int recommendedTileHeight: Math.max(56, 2 * 8 + bodyLine + labelLine)
+    readonly property int categoryTileHeight: Math.max(48, 2 * 8 + bodyLine)
+    readonly property int rowHeight: Math.max(32, bodyLine + 8)
+    readonly property int profileHeight: Math.max(40, bodyLine + 8)
+    readonly property int columns: Math.max(1, Math.min(6, Math.floor(width / Theme.scaled(88))))
+    readonly property int recommendationColumns: width < Theme.scaled(300) ? 1 : 2
     // Pinned apps fill three rows per page; the rest are a page away.
     readonly property int pinnedRows: 3
     readonly property int pageSize: columns * pinnedRows
@@ -134,7 +145,7 @@ FocusScope {
             spacing: 12
             Item {
                 width: parent.width
-                height: 32
+                height: layout.rowHeight
                 Text {
                     anchors { left: parent.left; verticalCenter: parent.verticalCenter }
                     text: I18n.t("startmenu.pinned")
@@ -171,7 +182,7 @@ FocusScope {
                 id: pinnedGrid
                 width: parent.width
                 // Every page keeps three rows so the sections below do not move.
-                height: layout.pageCount > 1 ? layout.pinnedRows * 86 : implicitHeight
+                height: layout.pageCount > 1 ? layout.pinnedRows * layout.tileHeight : implicitHeight
                 columns: layout.columns
                 Repeater {
                     id: pinned
@@ -180,7 +191,7 @@ FocusScope {
                     ElevenTile {
                         required property var modelData
                         width: sections.width / layout.columns
-                        height: 86
+                        height: layout.tileHeight
                         entry: modelData
                         controller: layout.controller
                         onFocused: control => layout.rememberFocus(control)
@@ -263,7 +274,7 @@ FocusScope {
                     ElevenTile {
                         required property var modelData
                         width: sections.width / layout.recommendationColumns
-                        height: 56
+                        height: layout.recommendedTileHeight
                         compact: true
                         entry: modelData
                         subtitle: layout.controller.applications.recentIds.includes(modelData.id)
@@ -287,7 +298,7 @@ FocusScope {
             Button {
                 id: moreOptions
                 objectName: "elevenMoreOptions"
-                height: 32
+                height: layout.rowHeight
                 focusPolicy: Qt.StrongFocus
                 Accessible.name: I18n.t("startmenu.more_options")
                 Accessible.description: I18n.t("startmenu.categories")
@@ -323,7 +334,7 @@ FocusScope {
                     ElevenTile {
                         required property var modelData
                         width: sections.width / 2
-                        height: 48
+                        height: layout.categoryTileHeight
                         compact: true
                         entry: modelData
                         controller: layout.controller
@@ -347,14 +358,14 @@ FocusScope {
     Rectangle {
         id: footer
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        height: 52
+        height: layout.profileHeight + 12
         color: Theme.surfaceGlass
         radius: 6
         Button {
             id: profile
             objectName: "elevenProfile"
             anchors { left: parent.left; verticalCenter: parent.verticalCenter; leftMargin: 12 }
-            height: 40
+            height: layout.profileHeight
             focusPolicy: Qt.StrongFocus
             onActiveFocusChanged: if (activeFocus) layout.focusedControl = profile
             onClicked: layout.controller.setPage("system")
@@ -389,7 +400,7 @@ FocusScope {
             id: powerButton
             objectName: "elevenPower"
             anchors { right: parent.right; verticalCenter: parent.verticalCenter; rightMargin: 8 }
-            width: 44; height: 40
+            width: 44; height: layout.profileHeight
             focusPolicy: Qt.StrongFocus
             onActiveFocusChanged: if (activeFocus) layout.focusedControl = powerButton
             onClicked: { layout.controller.checkPower(); powerMenu.popup(); }

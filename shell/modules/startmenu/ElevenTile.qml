@@ -57,11 +57,14 @@ Button {
             inkSize: tile.compact ? 22 : tile.iconSize - 4
         }
         Text {
+            id: nameText
+            // Name over subtitle, both centred as a block: each keeps its own line height as the text grows.
+            readonly property bool stacked: tile.compact && tile.subtitle !== ""
             x: tile.compact ? 44 : 0
-            y: tile.compact ? 0 : tile.iconSize + 6
+            y: !tile.compact ? tile.iconSize + 6
+                : stacked ? Math.max(0, (parent.height - implicitHeight - subtitleText.implicitHeight) / 2) : 0
             width: parent.width - x
-            height: !tile.compact ? Math.max(0, parent.height - y)
-                : tile.subtitle ? parent.height / 2 : parent.height
+            height: !tile.compact ? Math.max(0, parent.height - y) : stacked ? implicitHeight : parent.height
             text: Theme.plainText(tile.entry.label, Theme.menuTextLimit)
             textFormat: Text.PlainText
             color: Theme.text
@@ -74,10 +77,11 @@ Button {
             wrapMode: tile.compact ? Text.NoWrap : Text.Wrap
         }
         Text {
+            id: subtitleText
             x: 44
-            y: parent.height / 2
+            y: nameText.y + nameText.height
             width: parent.width - x
-            height: parent.height / 2
+            height: implicitHeight
             visible: tile.compact && tile.subtitle !== ""
             text: Theme.plainText(tile.subtitle, Theme.menuTextLimit)
             textFormat: Text.PlainText

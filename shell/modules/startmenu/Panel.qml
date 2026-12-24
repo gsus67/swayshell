@@ -718,10 +718,12 @@ FocusScope {
     readonly property real rowSpacing: Theme.menuRowSpacing * rowScale
     readonly property real dividerHeight: Theme.menuDividerHeight * rowScale
 
-    implicitWidth: Math.min(searchPalette ? 640 : Theme.crystal ? 720 : elevenLayout ? 640 : Theme.menuWidth,
-        screen?.width ?? Theme.menuWidth)
-    implicitHeight: Math.min(maxHeight,
-        searchPalette ? 440 : Theme.crystal ? 600 : elevenLayout ? 720 : Math.max(Theme.menuMinHeight, Theme.menuHeight))
+    // The fixed sizes of the Eleven and Crystal menus and of the palette grow with the interface text size,
+    // up to the screen (the other menu is already sized from the body font).
+    implicitWidth: Math.min(searchPalette ? Theme.scaled(640) : Theme.crystal ? Theme.scaled(720)
+        : elevenLayout ? Theme.scaled(640) : Theme.menuWidth, screen?.width ?? Theme.menuWidth)
+    implicitHeight: Math.min(maxHeight, searchPalette ? Theme.scaled(440) : Theme.crystal ? Theme.scaled(600)
+        : elevenLayout ? Theme.scaled(720) : Math.max(Theme.menuMinHeight, Theme.menuHeight))
 
     Component.onCompleted: {
         configuration.reload();

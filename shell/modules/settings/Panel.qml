@@ -165,6 +165,37 @@ Item {
                 Layout.fillWidth: true
                 text: I18n.t("settings.screen_off_note")
             }
+            Notice {
+                Layout.fillWidth: true
+                text: I18n.t("settings.text_size")
+            }
+            Flow {
+                Layout.fillWidth: true
+                spacing: Theme.menuRowSpacing
+
+                Repeater {
+                    model: [100, 115, 130, 150]
+
+                    delegate: IconButton {
+                        required property var modelData
+                        readonly property int percent: modelData
+                        width: Math.max(implicitWidth, Theme.menuRowHeight * 2)
+                        label: I18n.t(percent === 100 ? "settings.text_size_default" : "settings.text_size_percent",
+                            {percent: percent})
+                        highlighted: (snapshot.data?.textScale ?? 100) === percent
+                        checkable: true
+                        checked: highlighted
+                        groupChoice: true
+                        interactive: !snapshot.busy && !!snapshot.writer && !snapshot.failed
+                        onClicked: if (interactive)
+                            snapshot.writer.save("textScale", String(percent))
+                    }
+                }
+            }
+            Notice {
+                Layout.fillWidth: true
+                text: I18n.t("settings.text_size_note")
+            }
         }
     }
 

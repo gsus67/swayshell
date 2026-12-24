@@ -71,6 +71,15 @@ class AppearanceValidationTests(unittest.TestCase):
                 with self.subTest(key=key, value=value):
                     self.assertEqual(invalid_appearance(key, value), expected)
 
+    def test_text_scale_accepts_only_the_four_percentages_and_is_stored_as_a_number(self):
+        for value in ("100", "115", "130", "150"):
+            with self.subTest(value=value):
+                self.assertIsNone(invalid_appearance("textScale", value))
+                self.assertEqual(change_appearance({}, [("textScale", value)])["textScale"], int(value))
+        for value in ("", "99", "120", "1.3", "150%", 130, None):
+            with self.subTest(value=value):
+                self.assertIn("100", invalid_appearance("textScale", value))
+
     def test_background_color_accepts_auto_black_or_six_digit_hex(self):
         expected = t("cli.expected_color")
         for value in ("auto", "black", "#aabbcc", "#AABBCC", "#012345"):

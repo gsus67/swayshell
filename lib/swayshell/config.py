@@ -39,7 +39,7 @@ PALETTE_COLOR_KEYS = ("base", "surface", "text", "muted", "accent", "warning", "
 APPEARANCE_KEYS = ("panelMode", "accent", "theme", "theme.source", "style", "background.mode",
                    "background.color", "background.transparency", "panels.background.mode",
                    "panels.background.transparency", "panels.startMenuPosition", "panels.animation", "groups", "iconFont", "font",
-                   "position", "taskbarGrouping", "dock.enabled", "dock.position", "dock.autohide")
+                   "textScale", "position", "taskbarGrouping", "dock.enabled", "dock.position", "dock.autohide")
 BAR_POSITIONS = ("top", "right", "bottom", "left")
 PANEL_MODES = ("dark", "light")
 BACKGROUND_MODES = ("solid", "glass", "transparent")
@@ -51,6 +51,8 @@ THEME_WALLPAPER_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]{0,63}\.(?:png|jpe?g)")
 MAX_ORDER = 2147483647
 SCREEN_OFF_CHOICES = (0, 1, 5, 10, 15, 30)
 DEFAULT_SCREEN_OFF = 10
+# Interface text size in percent of the base size; 100 is the default.
+TEXT_SCALE_CHOICES = (100, 115, 130, 150)
 LOCK_BACKENDS = ("swaylock", "quickshell")
 DEFAULT_LOCK_BACKEND = "swaylock"
 LOG = logging.getLogger(__name__)
@@ -558,6 +560,7 @@ APPEARANCE_CHOICES = {
     "dock.enabled": ("true", "false"),
     "dock.autohide": ("true", "false"),
     "panels.animation": ("true", "false"),
+    "textScale": tuple(str(choice) for choice in TEXT_SCALE_CHOICES),
     "taskbarGrouping": ("combined", "independent"),
     "style": ("auto", *THEME_BAR_STYLES),
     "theme.source": THEME_SOURCES,
@@ -620,6 +623,8 @@ def change_appearance(raw, fields, *, named_accents=None):
             changed.setdefault("dock", {})[key.split(".")[1]] = value if key == "dock.position" else value == "true"
         elif key == "font":
             changed[key] = value
+        elif key == "textScale":
+            changed[key] = int(value)
         elif key.startswith("background."):
             bar["background"] = {**bar.get("background", {}), key.split(".")[1]: value}
         elif key == "groups":
@@ -675,7 +680,7 @@ def retire_bar_modules(data):
 
 def validate_config(data, defaults=None, *, named_accents=None):
     data = retire_bar_modules(data)
-    data = object_fields(data, {"version", "lang", "theme", "bar", "panels", "font", "layout", "modules", "idle", "lock", "updateChannel", "dock", "firstSteps"},
+    data = object_fields(data, {"version", "lang", "theme", "bar", "panels", "font", "textScale", "layout", "modules", "idle", "lock", "updateChannel", "dock", "firstSteps"},
                          "config")
     if type(data.get("version", 1)) is not int or data.get("version", 1) != 1:
         raise ConfigError(t("config.version"))
@@ -802,6 +807,14 @@ def validate_config(data, defaults=None, *, named_accents=None):
     font = data.get("font", defaults.get("font", ""))
     if not isinstance(font, str) or not ICON_FONT_PATTERN.fullmatch(font):
         raise ConfigError(t("config.font"))
+    # Absent from the result while neither config.json nor the defaults declare it (so a validated
+    # configuration validates again): the text scaling factor of GTK in the user's session is then
+    # left alone and the text of swayshell stays at 100 %.
+    declared_text_scale = "textScale" in data
+    text_scale = data["textScale"] if declared_text_scale else defaults.get("textScale")
+    if (declared_text_scale or text_scale is not None) \
+            and (type(text_scale) is not int or text_scale not in TEXT_SCALE_CHOICES):
+        raise ConfigError(t("config.text_scale"))
     if "groups" in bar:
         bar["groups"] = bar_groups(bar["groups"])
         if section_layout:
@@ -855,6 +868,7 @@ def validate_config(data, defaults=None, *, named_accents=None):
     return {"version": 1, "lang": lang, "theme": theme, "bar": bar, "updateChannel": update_channel,
             "panels": {"background": panel_background, "startMenuPosition": start_menu_position,
                        "animation": panel_animation}, "font": font,
+            **({} if text_scale is None else {"textScale": text_scale}),
             "layout": layout, "modules": modules, "idle": {"screenOff": screen_off}, "lock": {"backend": backend},
             "dock": dock}
 

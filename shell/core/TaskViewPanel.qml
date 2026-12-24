@@ -29,8 +29,8 @@ Item {
     }
 
     readonly property int gap: Math.max(8, Theme.spacing)
-    readonly property int tileWidth: 168
-    readonly property int tileHeight: 96
+    readonly property int tileWidth: Theme.scaled(168)
+    readonly property int tileHeight: Theme.scaled(96)
     readonly property int columns: Math.max(1, Math.floor((flick.width + gap) / (tileWidth + gap)))
 
     implicitWidth: Math.min(4 * tileWidth + 5 * gap, (screen?.width ?? 1280) - 64)
