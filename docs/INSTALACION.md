@@ -609,8 +609,10 @@ hubieras hecho a cada unidad; bórralas si no las necesitas.
 La instalación crea `~/.config/xdg-desktop-portal/sway-portals.conf` (la
 configuración de portales para Sway). La desinstalación lo borra solo si es un
 archivo normal idéntico byte a byte a `config/sway-portals.conf` de este
-repositorio y el enlace `app` apunta a él; si lo editaste, lo sustituiste por
-un enlace o la instalación es de otra copia, lo conserva y lo avisa con su ruta.
+repositorio y el enlace `app` no apunta a otra copia (es de este repositorio o
+no existe); si lo editaste o lo sustituiste por un enlace, lo conserva y lo
+avisa con su ruta, y si `app` existe y apunta a otra copia, lo conserva sin
+avisar de los portales.
 La carpeta `xdg-desktop-portal` no se borra, y la previsualización indica si
 quitaría el archivo o lo conservaría.
 

@@ -20,6 +20,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
     (`install.log_header`) y, pasado 1 MiB, el registro anterior pasa a `install.log.1`.
   - `edit_sway`, `edit_login` y la recarga de Sway usan el `python3` validado (≥ 3.11) y no el
     primero del `PATH`.
+  - `is-arch`, `installer-arch`, la siembra de `default_apps.py` y la instalación de `mise`
+    también ejecutan Python con `-I`; `shell/modules/startmenu/default_apps.py` (líneas 13-16)
+    cambia su ruta de importación en consecuencia.
   - Las unidades `sway-bar.service` de las versiones antiguas (rutas `%E/sway-bar/app`) se
     reconocen como propias (`LEGACY_UNIT` en `lib/swayshell/units.py`, con sus SHA-256) y se
     retiran sin dejar dos barras; las editadas conservan su copia `.swayshell.bak`. Las pruebas
