@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import stat
 import subprocess
 import sys
@@ -160,6 +161,19 @@ class FootThemeTests(unittest.TestCase):
         fragment = self.foot_dir / "swayshell-theme.ini"
         self.assertTrue(fragment.is_absolute())
         self.assertEqual(stub_ini(fragment).splitlines()[2], f"include={fragment}")
+
+    def test_theme_warning_uses_the_system_language_when_the_configured_one_is_invalid(self):
+        sway_palette = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))["sway_palette"]
+        self.config_dir.mkdir()
+        for lang, locale, fragment in (("fr", "en_US.UTF-8", "Invalid theme"), (5, "en_US.UTF-8", "Invalid theme"),
+                                       ("fr", "es_ES.UTF-8", "inválido"), (None, "es_ES.UTF-8", "inválido"),
+                                       ("es", "en_US.UTF-8", "inválido"), ("en", "es_ES.UTF-8", "Invalid theme")):
+            with self.subTest(lang=lang, locale=locale):
+                (self.config_dir / "config.json").write_text(json.dumps({"lang": lang, "theme": "no-such-theme"}))
+                env = {"LC_ALL": "", "LC_MESSAGES": "", "LANG": locale}
+                with patch.dict(os.environ, env), self.assertLogs("swayshell.config", "WARNING") as logs:
+                    sway_palette(self.config_dir)
+                self.assertTrue(any(fragment in line for line in logs.output), logs.output)
 
     def test_colors_only_writes_the_foot_theme(self):
         result = self.run_autostart("--colors-only")

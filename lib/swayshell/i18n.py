@@ -5,6 +5,7 @@ from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from functools import cache
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -20,6 +21,17 @@ _placeholder = re.compile(r"\{([a-zA-Z_][a-zA-Z_0-9]*)\}")
 
 def normalize_language(lang):
     return lang if isinstance(lang, str) and lang in LANGUAGES else DEFAULT_LANGUAGE
+
+
+def system_language():
+    """The language scripts/install.sh picks: first of LC_ALL, LC_MESSAGES, LANG with a value; en only for en, en_*, en-*, en.*, en@*."""
+    value = next((os.environ[name] for name in ("LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(name)), "")
+    return "en" if re.fullmatch(r"en(?:[_.@-].*)?", value, re.DOTALL) else DEFAULT_LANGUAGE
+
+
+def language_or_system(lang):
+    """`lang` if it is es or en; anything else (absent, invalid) is the system's language."""
+    return lang if isinstance(lang, str) and lang in LANGUAGES else system_language()
 
 
 @cache

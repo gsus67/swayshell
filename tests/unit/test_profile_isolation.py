@@ -225,6 +225,34 @@ class ProfileIsolationTests(unittest.TestCase):
         self.assertEqual(os.listdir(scratch), [])
         self.assert_untouched()
 
+    def test_a_run_does_not_inherit_the_language_of_the_caller(self):
+        # With no `lang` in config.json the programs use the language of the system (#397): an inherited
+        # en_US would turn the Spanish messages the tests expect into English.
+        code = ("import json, os, sys, tests.unit; sys.path.insert(0, 'lib'); "
+                "from swayshell.i18n import system_language; "
+                "print(json.dumps({**{name: os.environ.get(name) for name in "
+                "('LANG', 'LC_ALL', 'LC_MESSAGES', 'LANGUAGE')}, 'language': system_language()}))")
+
+        def child(environment):
+            result = subprocess.run(  # noqa: S603 - this interpreter, fixed code
+                [sys.executable, "-c", code],
+                cwd=ROOT, env=environment, capture_output=True, text=True, check=True, timeout=30)
+            return json.loads(result.stdout)
+
+        scratch = self.enterContext(tempfile.TemporaryDirectory())
+        english = {"LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8", "LC_MESSAGES": "en_GB.UTF-8", "LANGUAGE": "en"}
+        base = {**os.environ, "TMPDIR": scratch, "HOME": str(self.canary / "HOME"), **english}
+        base.pop(PROFILE_MARKER, None)
+        self.assertEqual(child(base), {"LANG": "C.UTF-8", "LC_ALL": None, "LC_MESSAGES": None, "LANGUAGE": None,
+                                       "language": "es"})
+        # A child of the run keeps what its test chose for it.
+        with tempfile.TemporaryDirectory(prefix=PROFILE_PREFIX) as running:
+            kept = child({**base, "HOME": running, PROFILE_MARKER: running})
+            self.assertEqual({name: kept[name] for name in english}, english)
+            self.assertEqual(kept["language"], "en")
+        self.assertEqual(os.listdir(scratch), [])
+        self.assert_untouched()
+
     def test_a_run_ended_by_a_termination_signal_removes_its_profile(self):
         # The default action of SIGTERM, SIGHUP and SIGQUIT skips atexit: a timeout would leave the profile in
         # TMPDIR. PR_SET_DUMPABLE off: dying from SIGQUIT must not leave a core dump behind.

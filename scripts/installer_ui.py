@@ -75,12 +75,6 @@ def module_enabled(manifest, overrides, bundled):
     return manifest.get("defaultEnabled") is True
 
 
-def system_language():
-    """The language code of the first of LC_ALL, LC_MESSAGES and LANG with a value, as install.sh does."""
-    value = next((os.environ[name] for name in ("LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(name)), "")
-    return re.split(r"[_@.-]", value, maxsplit=1)[0]
-
-
 def build_catalog(config_dir, optional=(), tty_login=False, required=()):
     """What the window offers: everything read-only from the current configuration."""
     bundled = read_object(ROOT / "config/config.default.json")
@@ -107,7 +101,7 @@ def build_catalog(config_dir, optional=(), tty_login=False, required=()):
     # Informative only: these are installed when the user presses Install, so the window shows them first.
     needed = [{"id": key, "name": name} for key, name in (spec.split("|", 1) for spec in required if "|" in spec)]
     return {
-        "lang": configured_language(Path(config_dir), fallback=system_language()),
+        "lang": configured_language(Path(config_dir)),
         "theme": canonical_theme_name(name) if isinstance(name, str) else "",
         "themes": themes, "modules": modules, "optional": packages,
         "required": needed, "ttyLogin": bool(tty_login),

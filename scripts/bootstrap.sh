@@ -11,7 +11,7 @@ origin=https://github.com/gsus67/swayshell.git
 
 say() {
     case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
-        en|en[_-]*|en.*) printf '%s' "$2" ;;
+        en|en[_-]*|en.*|en@*) printf '%s' "$2" ;;
         *) printf '%s' "$1" ;;
     esac
 }

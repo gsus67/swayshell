@@ -199,7 +199,10 @@ class InstallerPackagesTests(unittest.TestCase):
         for extension, verifier in (("minisig", "minisign"), ("asc", "gpg")):
             signature = self.release_assets / ("SHA256SUMS." + extension)
             signature.touch()
-            for language, message in (("es", "Firma publicada: falta"), ("en", "Published signature:")):
+            # The installer's rule: English only for en, en_*, en-*, en.* and en@*.
+            for language, message in (("es", "Firma publicada: falta"), ("en", "Published signature:"),
+                                      ("en@euro", "Published signature:"), ("en-GB", "Published signature:"),
+                                      ("en.UTF-8", "Published signature:"), ("fr_FR", "Firma publicada: falta")):
                 with self.subTest(extension=extension, language=language):
                     self.env["LANG"] = language
                     result = self.bootstrap("--yes")
@@ -1775,13 +1778,26 @@ class InstallerPackagesTests(unittest.TestCase):
         for settings, locale, expected in (('{"lang":"en"}', "es_ES.UTF-8", "en"),
                                             ('{"lang":"es"}', "en_US.UTF-8", "es"),
                                             ("{}", "en_US.UTF-8", "en"),
-                                            ("{}", "fr_FR.UTF-8", "es")):
+                                            ("{}", "fr_FR.UTF-8", "es"),
+                                            # A damaged file fixes no language: the system's decides, and the
+                                            # installer neither repairs nor replaces it.
+                                            (b"{broken", "en_US.UTF-8", "en"),
+                                            (b"{broken", "fr_FR.UTF-8", "es"),
+                                            (b"\xff\xfe", "en_US.UTF-8", "en"),
+                                            (b"[]", "en_US.UTF-8", "en"),
+                                            (b'{"lang": "es", "lang": "es"}', "en_US.UTF-8", "en"),
+                                            (b'{"lang": "es", "x": 1e999}', "en_US.UTF-8", "en"),
+                                            (b'{"lang": "fr"}', "en_US.UTF-8", "en"),
+                                            # Valid JSON that fixes a language keeps it, whatever else is wrong.
+                                            (b'{"lang": "es", "bar": 5}', "en_US.UTF-8", "es")):
             with self.subTest(settings=settings, locale=locale):
                 self.log.unlink(missing_ok=True)
-                config.write_text(settings)
+                config.write_bytes(settings if isinstance(settings, bytes) else settings.encode())
                 self.env["LANG"] = locale
                 result = self.install()
                 self.assertEqual(result.returncode, 0, result.stderr)
+                if isinstance(settings, bytes):
+                    self.assertEqual(config.read_bytes(), settings)
                 self.assertEqual(self.log.read_text().splitlines(),
                                  ["seed", expected, "editor", "seed", expected, "images",
                                   "seed", expected, "video"])

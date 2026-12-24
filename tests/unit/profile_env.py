@@ -31,6 +31,11 @@ QT_WITHOUT_DISPLAY = {"QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "g
 # Where mise keeps its tools and settings, with the XDG variable and HOME folder each one defaults to.
 MISE_DIRECTORIES = (("MISE_DATA_DIR", "XDG_DATA_HOME", ".local/share"),
                     ("MISE_CONFIG_DIR", "XDG_CONFIG_HOME", ".config"))
+# The language of a run (#397): with no `lang` in config.json the programs use the one of the system (LC_ALL, then
+# LC_MESSAGES, then LANG), so an inherited en_US would turn the Spanish messages the tests expect into English.
+# These are dropped and LANG is fixed to a locale that is not English; a test that checks another language sets it.
+LANGUAGE_VARIABLES = ("LANGUAGE", "LC_ALL", "LC_MESSAGES")
+TEST_LOCALE = "C.UTF-8"
 # The throwaway HOME of a run: how its folder is named, and the variable that tells its children about it.
 PROFILE_PREFIX = "sws-"
 PROFILE_MARKER = "SWAYSHELL_TEST_PROFILE"
@@ -188,13 +193,19 @@ def isolate_run():
     that made it does (a forked child inherits those hooks: on exit or on a signal it still ends, but it
     leaves the profile in place for the process that made it). SIGKILL cannot be
     answered, nor can a crash of the process itself (SIGSEGV, or SIGABRT raised by C code): those leave it.
+
+    The run that makes the profile also fixes the language (`LANGUAGE_VARIABLES`, `TEST_LOCALE`, #397).
     """
     home = inherited_profile()
-    if home is None:
+    fresh = home is None
+    if fresh:
         home = tempfile.mkdtemp(prefix=PROFILE_PREFIX)
         atexit.register(remove_own_profile, home, os.getpid())
         remove_profile_on_termination(home)
     environment = isolated_environment(home)
+    if fresh:  # A child of the run keeps the language its test chose for it.
+        environment = {name: value for name, value in environment.items() if name not in LANGUAGE_VARIABLES}
+        environment["LANG"] = TEST_LOCALE
     environment[PROFILE_MARKER] = home
     os.environ.clear()
     os.environ.update(environment)

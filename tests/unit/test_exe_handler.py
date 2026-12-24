@@ -104,11 +104,35 @@ class ExeHandlerTests(unittest.TestCase):
             (None, {"LANG": "es_ES.UTF-8"}, spanish),
             (None, {"LANG": "es_ES.UTF-8", "LC_MESSAGES": "en_US.UTF-8"}, english),
             (None, {"LC_MESSAGES": "en_US.UTF-8", "LC_ALL": "es_ES.UTF-8"}, spanish),
-            (None, {}, english),
+            (None, {}, spanish),
+            # The installer's rule: English only for en, en_*, en-*, en.* and en@*.
+            (None, {"LANG": "fr_FR.UTF-8"}, spanish),
+            (None, {"LANG": "english"}, spanish),
+            (None, {"LANG": "en-GB"}, english),
+            (None, {"LANG": "en@euro"}, english),
         ):
             with self.subTest(configured=configured, locale=locale), patch.dict(os.environ, locale), \
                     patch.object(exe_handler, "xdg") as xdg:
                 config.write_text(json.dumps({"lang": configured} if configured else {}))
+                NOTIFY_FAILURE()
+                self.assertEqual(xdg.call_args.args[0],
+                                 ["/usr/bin/notify-send", "--", "swayshell · Proton", body])
+
+    def test_handler_notification_with_damaged_config_follows_the_installer_rule(self):
+        english = "Could not open the file. Use an existing .exe or .msi file and check the Proton installation."
+        spanish = ("No se pudo abrir el archivo. Usa un archivo .exe o .msi que exista "
+                   "y revisa la instalación de Proton.")
+        config = self.root / "config/swayshell/config.json"
+        config.parent.mkdir(parents=True)
+        for content, locale, body in (
+            (b"{broken", "en_US.UTF-8", english), (b"\xff\xfe", "fr_FR.UTF-8", spanish),
+            (b"[]", "en_US.UTF-8", english), (b'{"lang": "fr"}', "en_US.UTF-8", english),
+            (b'{"a": 1, "a": 2}', "en_US.UTF-8", english), (b'{"x": 1e999}', "es_ES.UTF-8", spanish),
+            (b'{"lang": "en", "bar": 5}', "es_ES.UTF-8", english),
+        ):
+            with self.subTest(content=content, locale=locale), patch.dict(os.environ, {"LANG": locale}), \
+                    patch.object(exe_handler, "xdg") as xdg:
+                config.write_bytes(content)
                 NOTIFY_FAILURE()
                 self.assertEqual(xdg.call_args.args[0],
                                  ["/usr/bin/notify-send", "--", "swayshell · Proton", body])

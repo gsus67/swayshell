@@ -444,8 +444,7 @@ def game_entry(path):
 
 
 def translated(key, **fields):
-    locale = os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or ""
-    with using_language(configured_language(fallback="es" if locale.startswith("es") else "en")):
+    with using_language(configured_language()):
         return t(key, **fields)
 
 
