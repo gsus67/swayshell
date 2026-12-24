@@ -197,6 +197,157 @@ ShellRoot {
                  if line.split("qml: ", 1)[-1].startswith(("STATE ", "FINISHED "))]
         self.assertEqual(lines, ["FINISHED -1", "STATE [false,false,false,false]"], output)
 
+    @staticmethod
+    def slow_probe_runner(interval=100):
+        # LocalRunner whose existence probe sleeps while `slow` is set (and whose deadline is `interval` ms).
+        source = (ROOT / "shell/core/LocalRunner.qml").read_text(encoding="utf-8")
+        for old, new in (("interval: 1500", f"interval: {interval}"),
+                         ('command: ["/usr/bin/test", "-x", runner.executable]',
+                          'command: runner.slow ? ["/usr/bin/sleep", "3"] : ["/usr/bin/test", "-x", runner.executable]'),
+                         ("    property bool declared: false\n", "    property bool declared: false\n    property bool slow: true\n")):
+            if old not in source:
+                raise AssertionError(old)
+            source = source.replace(old, new, 1)
+        return source
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_probe_that_decides_nothing_tells_those_who_only_wait_for_checked(self):
+        # A caller that only calls check() and waits for `checked` (GammaProbe, KeybindingsService,
+        # NightlightService) must hear that the probe ended without an answer, or its wait never ends.
+        def prepare(root):
+            (root / "mock").mkdir()
+            (root / "mock" / "LocalRunner.qml").write_text(self.slow_probe_runner())
+
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock"
+ShellRoot {
+    property int ended: 0
+    LocalRunner {
+        id: runner
+        executable: "/usr/bin/true"
+        onProbeEnded: { ended++; console.log("ENDED " + ended); }
+        onCheckedChanged: console.log("CHECKED " + checked)
+    }
+    property int phase: 0
+    Timer {
+        interval: 600; running: true; repeat: true
+        onTriggered: {
+            console.log("STATE " + JSON.stringify([runner.checked, runner.exists, runner.missing, runner.busy]));
+            if (phase++ === 0) {
+                runner.slow = false;
+                runner.check();
+            } else Qt.quit();
+        }
+    }
+    Component.onCompleted: runner.check()
+}
+''', prepare)
+        lines = [line.split("qml: ", 1)[1] for line in output.splitlines()
+                 if line.split("qml: ", 1)[-1].startswith(("STATE ", "ENDED ", "CHECKED "))]
+        # One ending for the lapsed probe (the exit that follows the signal does not report it again),
+        # nothing decided; then the next check() asks again and finds the tool without a second ending.
+        self.assertEqual(lines[:2], ["ENDED 1", "STATE [false,false,false,false]"], output)
+        self.assertEqual(lines[2:], ["CHECKED true", "STATE [true,true,false,false]"], output)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_probe_ended_by_a_signal_also_tells_those_who_wait_for_checked(self):
+        def prepare(root):
+            (root / "mock").mkdir()
+            source = (ROOT / "shell/core/LocalRunner.qml").read_text(encoding="utf-8")
+            old = 'command: ["/usr/bin/test", "-x", runner.executable]'
+            self.assertIn(old, source)
+            (root / "mock" / "LocalRunner.qml").write_text(
+                source.replace(old, 'command: ["/usr/bin/sh", "-c", "kill -9 $$"]', 1))
+
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock"
+ShellRoot {
+    LocalRunner {
+        id: runner
+        executable: "/usr/bin/true"
+        onProbeEnded: console.log("ENDED")
+    }
+    Timer {
+        interval: 700; running: true
+        onTriggered: {
+            console.log("STATE " + JSON.stringify([runner.checked, runner.exists, runner.missing, runner.busy]));
+            Qt.quit();
+        }
+    }
+    Component.onCompleted: runner.check()
+}
+''', prepare)
+        lines = [line.split("qml: ", 1)[1] for line in output.splitlines()
+                 if line.split("qml: ", 1)[-1].startswith(("STATE ", "ENDED"))]
+        self.assertEqual(lines, ["ENDED", "STATE [false,false,false,false]"], output)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_run_asked_while_the_killed_probe_is_closing_gets_a_new_probe(self):
+        # After the deadline's signal 9 the probe is still `running` until it exits. A run() in that gap
+        # waits for a new probe instead of ending with finished(-1) without having checked anything.
+        def prepare(root):
+            (root / "mock").mkdir()
+            (root / "mock" / "LocalRunner.qml").write_text(self.slow_probe_runner())
+
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock"
+ShellRoot {
+    LocalRunner {
+        id: runner
+        executable: "/usr/bin/true"
+        onProbeEnded: { runner.slow = false; console.log("RUN " + runner.run([])); }
+        onFinished: (code, data) => console.log("FINISHED " + code)
+    }
+    Timer {
+        interval: 900; running: true
+        onTriggered: {
+            console.log("STATE " + JSON.stringify([runner.checked, runner.exists, runner.missing, runner.busy]));
+            Qt.quit();
+        }
+    }
+    Component.onCompleted: runner.check()
+}
+''', prepare)
+        lines = [line.split("qml: ", 1)[1] for line in output.splitlines()
+                 if line.split("qml: ", 1)[-1].startswith(("STATE ", "RUN ", "FINISHED "))]
+        self.assertEqual(lines, ["RUN true", "FINISHED 0", "STATE [true,true,false,false]"], output)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_gamma_probe_stops_waiting_when_its_check_is_too_slow(self):
+        # QuickSettings disables the Night Light controls while GammaProbe is busy: a check that
+        # outlasts its deadline must not leave `waiting` set until the panel is reopened.
+        def prepare(root):
+            (root / "mock").mkdir()
+            (root / "mock" / "LocalRunner.qml").write_text(self.slow_probe_runner())
+            gamma = (ROOT / "shell/modules/quicksettings/GammaProbe.qml").read_text(encoding="utf-8")
+            self.assertIn("import qs.core\n", gamma)  # LocalRunner comes from the mock directory here
+            (root / "mock" / "GammaProbe.qml").write_text(gamma.replace("import qs.core\n", "", 1))
+
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock"
+ShellRoot {
+    GammaProbe { id: gamma }
+    Timer {
+        interval: 700; running: true
+        onTriggered: {
+            console.log("STATE " + JSON.stringify([gamma.busy, gamma.waiting, gamma.supported]));
+            Qt.quit();
+        }
+    }
+}
+''', prepare)
+        lines = [line.split("qml: ", 1)[1] for line in output.splitlines()
+                 if line.split("qml: ", 1)[-1].startswith("STATE ")]
+        self.assertEqual(lines, ["STATE [false,false,true]"], output)
+
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_the_sway_reload_outlives_the_page_that_asked_for_it(self):
         def prepare(root):

@@ -73,6 +73,22 @@ class ShellSourceTests(unittest.TestCase):
             if "onCheckedChanged" in source:
                 self.assertRegex(source, r"\bcheck\(\)", str(path.relative_to(ROOT)))
 
+    def test_consumers_that_wait_for_checked_also_hear_that_the_check_decided_nothing(self):
+        # A check that outlasts its deadline (or is ended by a signal) leaves `checked` false for good:
+        # whoever keeps a wait flag until `checked` changes must drop it on probeEnded.
+        runner = strip_qml_comments((ROOT / "shell/core/LocalRunner.qml").read_text(encoding="utf-8"))
+        self.assertRegex(runner, r"signal probeEnded\(\)")
+        self.assertEqual(len(re.findall(r"\bprobeEnded\(\)", runner)), 2)  # the signal and its one emission
+        for path, flag in (("shell/modules/quicksettings/GammaProbe.qml", r"probe\.waiting\s*=\s*false"),
+                           ("shell/core/KeybindingsService.qml", r"service\.waitingForReader\s*=\s*false"),
+                           ("shell/core/NightlightService.qml", r"startPending\s*=\s*false")):
+            source = strip_qml_comments((ROOT / path).read_text(encoding="utf-8"))
+            self.assertRegex(source, r"onProbeEnded\s*:", path)
+            self.assertRegex(source, flag, path)
+        keys = strip_qml_comments((ROOT / "shell/core/KeybindingsService.qml").read_text(encoding="utf-8"))
+        handler = re.search(r"onProbeEnded\s*:.*?\n        \}", keys, re.S).group(0)
+        self.assertIn('service.message("about.keys.unavailable")', handler)
+
     def test_services_look_for_nothing_and_start_nothing_at_startup(self):
         # Regla 2: ni `test -x`, ni bluetoothctl, ni brightnessctl, ni sondeo periódico al arrancar.
         def source_of(path):

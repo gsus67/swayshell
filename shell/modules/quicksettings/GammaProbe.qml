@@ -34,6 +34,9 @@ Item {
         executable: "/usr/bin/python3"
         timeoutMs: 2500
         onCheckedChanged: if (checked && probe.waiting) probe.refresh()
+        // A check that decided nothing (too slow, or ended by a signal) must not leave the controls
+        // waiting: `supported` stays as it was and the next opening asks again.
+        onProbeEnded: probe.waiting = false
         onFinished: code => probe.supported = code === 0
     }
 }

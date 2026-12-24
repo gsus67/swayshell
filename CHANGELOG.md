@@ -19,6 +19,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   próxima comprobación vuelve a preguntar. Los iconos de aviso con ruta local se codifican por
   partes (`encodeURIComponent`), así que una ruta con `#` o `?` ya no se lee como fragmento o
   consulta y el icono carga. Con pruebas que fallan sin el arreglo.
+  Además, una comprobación vencida (o matada con una señal) emite `probeEnded()`: antes, quien solo
+  llamaba a `check()` y esperaba `checked` se quedaba colgado, con el sondeo de gamma bloqueando el
+  interruptor y el control de Luz nocturna hasta reabrir el panel, los atajos sin mostrar «no
+  disponible» y el interruptor de Luz nocturna sin hacer nada. Ahora esas esperas terminan (los
+  atajos avisan y el interruptor vuelve a preguntar al pulsarlo), una orden pedida mientras la
+  comprobación vencida aún se cierra espera una comprobación nueva en vez de terminar sin haber
+  comprobado nada, y el servicio de perfiles de energía vuelve a comprobar su herramienta al abrir
+  el panel.
 
 - **El botón único de Eleven y CrystalShell ya no pierde el Bluetooth ni el volumen (#398).** Con
   esos temas la disposición apaga los módulos sueltos `bluetooth` y `audio`, pero el botón de
