@@ -103,8 +103,9 @@ Item {
             return;
         }
         pendingSleep = action;
+        // One limit for both paths: a helper that hangs or never reports must not keep the menu blocked.
+        lockWait.restart();
         if (lockScreen) {
-            lockWait.restart();
             lockScreen.lock();
         } else {
             background.run("lock", []);
@@ -127,7 +128,7 @@ Item {
     // Double-click guard. A Timer counts elapsed time, so a clock set back cannot stretch it.
     Timer { id: guard; interval: 400 }
     Timer { id: expiry; interval: 5000; onTriggered: service.cancel() }
-    // How long the native lock may take (tools check, then the swaylock fallback) before giving up.
+    // How long the lock may take (native: tools check, then the swaylock fallback; otherwise the helper) before giving up.
     Timer { id: lockWait; interval: 15000; onTriggered: service.lockUnconfirmed("power.lock_before_sleep_failed") }
     Core.WallpaperService {
         id: background

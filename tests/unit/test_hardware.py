@@ -1087,11 +1087,12 @@ QtObject {
     property string lockReason: ""
     property bool probeLock: true
     property string reply: ""
+    property bool silent: false
     readonly property bool running: false
     signal finished(string action, string message)
     function run(action, args) {
         console.log("BACKGROUND_LOCK");
-        finished(action, reply);
+        if (!silent) finished(action, reply);
     }
 }
 ''')
@@ -1153,7 +1154,11 @@ ShellRoot {
         // without a native lock screen: the helper that locks must report success first
         () => { power.execute("suspend"); console.log("HELPER_FAILED", !power.busy, power.messageKey);
                 power.wallpapers.reply = ""; power.arm("suspend"); },
-        () => { power.execute("suspend"); console.log("HELPER_OK", !power.busy); Qt.quit(); }
+        () => { power.execute("suspend"); console.log("HELPER_OK", !power.busy);
+                power.wallpapers.silent = true; power.arm("suspend"); },
+        // without a native lock screen and a helper that never reports: the timeout also applies
+        () => { power.execute("suspend"); console.log("HELPER_HANGS", power.busy); },
+        () => { console.log("HELPER_TIMEOUT", !power.busy, power.messageKey); Qt.quit(); }
     ]
     Timer {
         interval: 450; running: true; repeat: true
@@ -1171,8 +1176,10 @@ ShellRoot {
         self.assertIn("TIMEOUT true power.lock_before_sleep_failed", output)
         self.assertIn("HELPER_FAILED true common.operation_failed", output)
         self.assertIn("HELPER_OK true", output)
+        self.assertIn("HELPER_HANGS true", output)
+        self.assertIn("HELPER_TIMEOUT true power.lock_before_sleep_failed", output)
         self.assertEqual(output.count("LOCK_CALLED"), 4)
-        self.assertEqual(output.count("BACKGROUND_LOCK"), 2)
+        self.assertEqual(output.count("BACKGROUND_LOCK"), 3)
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_bluetooth_queries_and_allowlisted_actions(self):
