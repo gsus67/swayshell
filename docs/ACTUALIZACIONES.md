@@ -37,8 +37,13 @@ Volver a ejecutar `scripts/bootstrap.sh` sobre una copia Git respeta el mismo
 ajuste (también sin configuración, que es `stable`): en `stable` avanza por
 avance rápido solo hasta el release publicado más alto y no pasa a `main`; si la
 copia ya está por delante de él, la deja como está y sigue con el instalador; si
-la historia local se ha desviado, se detiene. En `main` sigue avanzando a `main`.
-Un valor de `updateChannel` inválido lo detiene antes de tocar la copia. El
+la historia local se ha desviado, se detiene. Una copia superficial (`--depth 1`)
+oculta su propia historia: si no avanza por avance rápido, el bootstrap trae la
+historia completa de `main` y del release para comprobarlo (solo en ese caso) y
+solo da la copia por delante si el release está en su historia; si `main` se
+reescribió, se detiene como desviada. En `main` sigue avanzando a `main`.
+Un valor de `updateChannel` inválido lo detiene antes de tocar la copia, también con
+`--dry-run`, que además indica el canal y el destino sin consultar la red. El
 bootstrap no ejecuta `apply` ni `restart` ni guarda punto de recuperación: eso lo
 hace `swayshellctl update`.
 

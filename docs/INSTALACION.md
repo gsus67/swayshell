@@ -335,7 +335,8 @@ la lista de cambios. Un fallo o una cancelación devuelve un código distinto de
 Para automatizar la instalación, pasa `--yes`. Para previsualizar el bootstrap
 sin actualizar ni descargar la copia, pasa `--dry-run`: sin copia Git,
 `bash scripts/bootstrap.sh --release vX.Y.Z --dry-run`; con una copia Git,
-`bash scripts/bootstrap.sh --dry-run`.
+`bash scripts/bootstrap.sh --dry-run` (lee y valida `updateChannel` e indica el
+canal y el destino, sin consultar la red).
 Desde una copia local, `scripts/install.sh --dry-run` muestra los paquetes
 faltantes y los cambios de configuración previstos.
 

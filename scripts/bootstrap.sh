@@ -231,14 +231,26 @@ update_stable() {
     done <<< "$tags"
     [[ -n $release ]] || fail 'No hay tags estables vX.Y.Z publicados. No se ha actualizado.' \
         'No stable vX.Y.Z tags are published. Nothing was updated.'
-    source_git fetch --no-tags --no-recurse-submodules "$origin" "refs/tags/$release"
-    target=$(source_git rev-parse --verify --quiet 'FETCH_HEAD^{commit}') ||
+    # Named and forced: a rewritten release is replaced, and the next fetch knows what is already here.
+    source_git fetch --no-tags --no-recurse-submodules "$origin" "+refs/tags/$release:refs/tags/$release"
+    target=$(source_git rev-parse --verify --quiet "refs/tags/$release^{commit}") ||
         fail "El tag $release no es un commit." "The $release tag is not a commit."
     if source_git merge-base --is-ancestor HEAD "$target"; then
         source_git merge --ff-only --no-overwrite-ignore "$target"
-    elif source_git merge-base --is-ancestor "$target" HEAD ||
-        [[ $(source_git rev-parse --is-shallow-repository) == true ]]; then
-        # A shallow copy hides the history that would show it; only a main copy is ever ahead.
+        return
+    fi
+    if [[ $(source_git rev-parse --is-shallow-repository) == true ]]; then
+        # A shallow copy hides its own history, so it cannot tell "ahead" from "diverged". Complete it from
+        # main and the release: that reaches HEAD only if HEAD is part of the published history. After a
+        # rewritten main, HEAD stays shallow, the walk below finds nothing and it fails as diverged.
+        # No cheaper check exists: the server cannot see what the copy hides, so a shallow copy that is
+        # not a plain fast-forward needs this history (the release ref above avoids sending it twice).
+        source_git fetch --unshallow --no-tags --no-recurse-submodules "$origin" \
+            refs/heads/main "+refs/tags/$release:refs/tags/$release" ||
+            fail 'No se pudo traer la historia publicada para comparar la copia.' \
+                'Could not fetch the published history to compare the checkout.'
+    fi
+    if source_git merge-base --is-ancestor "$target" HEAD; then
         say $'Ya estás por delante del último release estable; la copia no cambia. Para seguir el desarrollo, usa updateChannel main.\n' \
             $'You are already ahead of the latest stable release; the checkout is unchanged. To follow development, use updateChannel main.\n' >&2
     else
@@ -296,12 +308,19 @@ main() {
             [[ $git_bin == /* ]] || git_bin=$PWD/$git_bin
             check_source
         fi
+        # Read it before fetching: a bad setting must not fall through to main. A dry run reads and
+        # validates it too, so it names where the update would go (it reads the file; it does not query).
+        channel=$(update_channel)
         if $dry_run; then
-            say $'Se actualizaría la copia Git existente.\n' $'The existing Git checkout would be updated.\n'
+            if [[ $channel == stable ]]; then
+                say "Se actualizaría la copia Git existente en $source por avance rápido hasta el release estable publicado más alto (canal stable), sin pasar a main."$'\n' \
+                    "The existing Git checkout at $source would be fast-forwarded to the highest published stable release (stable channel), never to main."$'\n'
+            else
+                say "Se actualizaría la copia Git existente en $source por avance rápido hasta main de $origin (canal main)."$'\n' \
+                    "The existing Git checkout at $source would be fast-forwarded to main of $origin (main channel)."$'\n'
+            fi
             return
         fi
-        # Read it before fetching: a bad setting must not fall through to main.
-        channel=$(update_channel)
         if [[ $channel == stable ]]; then
             update_stable
         else

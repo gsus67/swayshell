@@ -837,13 +837,33 @@ class InstallerPackagesTests(unittest.TestCase):
                 shutil.rmtree(self.source, ignore_errors=True)
                 shutil.rmtree(self.home / "upstream", ignore_errors=True)
                 self.log.unlink(missing_ok=True)
-                commits = self.real_upstream(("one", ("v0.0.1",)), ("dev", ()))
+                commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ()), ("dev", ()))
                 self.real_checkout(depth=depth)
                 result = self.bootstrap("--yes")
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(self.head(), commits[1])
+                self.assertEqual(self.head(), commits[2])
                 self.assertIn("por delante del último release estable", result.stderr)
                 self.assertEqual(self.log.read_text(), "dev <--yes>\n")
+
+    def test_stable_refuses_a_shallow_checkout_that_diverged_from_the_release(self):
+        # A depth-1 copy of main whose origin then rewrote main and published v0.0.2 on the new history:
+        # the copy hides why it cannot fast-forward, but it is not ahead of anything.
+        self.real_upstream(("one", ("v0.0.1",)), ("dev", ()))
+        self.real_checkout()
+        old = self.head()
+        shutil.rmtree(self.home / "upstream")
+        commits = self.real_upstream(("fresh", ("v0.0.2",)), ("fresh-dev", ()))
+        self.assertNotIn(old, commits)
+        for language, message, ahead in (("es", "avance rápido al último release", "por delante"),
+                                         ("en", "fast-forwarded to the latest release", "already ahead")):
+            with self.subTest(language=language):
+                self.env["LANG"] = language
+                result = self.bootstrap("--yes")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertNotIn(ahead, result.stderr)
+                self.assertEqual(self.head(), old)
+                self.assertFalse(self.log.exists())
 
     def test_stable_refuses_a_complete_checkout_that_diverged_from_the_release(self):
         commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ("v0.0.2",)))
@@ -890,12 +910,39 @@ class InstallerPackagesTests(unittest.TestCase):
     def test_dry_run_changes_nothing_for_either_channel(self):
         commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ("v0.0.2",)), ("dev", ()))
         self.real_checkout("v0.0.1")
-        for content in ('{"updateChannel": "stable"}', '{"updateChannel": "main"}'):
-            self.set_channel(content)
-            result = self.bootstrap("--dry-run")
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(self.head(), commits[0])
-            self.assertFalse(self.log.exists())
+        cases = (
+            (None, "es", "canal stable", "sin pasar a main"),
+            ('{"updateChannel": "stable"}', "en", "stable channel", "never to main"),
+            ('{"updateChannel": "main"}', "es", "canal main", "hasta main"),
+            ('{"updateChannel": "main"}', "en", "main channel", "to main of"),
+        )
+        for content, language, channel, destination in cases:
+            with self.subTest(config=content, language=language):
+                if content is not None:
+                    self.set_channel(content)
+                self.env["LANG"] = language
+                result = self.bootstrap("--dry-run")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(str(self.source), result.stdout)
+                self.assertIn(channel, result.stdout)
+                self.assertIn(destination, result.stdout)
+                self.assertEqual(self.head(), commits[0])
+                self.assertFalse(self.log.exists())
+
+    def test_dry_run_rejects_an_invalid_channel_like_a_real_run(self):
+        commits = self.real_upstream(("one", ("v0.0.1",)), ("dev", ()))
+        self.real_checkout("v0.0.1")
+        for content in ('{"updateChannel": "beta"}', "not json"):
+            for language, message in (("es", "canal válido"), ("en", "valid channel")):
+                with self.subTest(config=content, language=language):
+                    self.set_channel(content)
+                    self.env["LANG"] = language
+                    result = self.bootstrap("--dry-run")
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(message, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(self.head(), commits[0])
+                    self.assertFalse(self.log.exists())
 
     def test_optionals_are_declined_without_tty_and_installation_continues(self):
         for name in ("quickshell", "sway", "foot", "git", "brave-browser"):
