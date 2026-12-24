@@ -1134,8 +1134,12 @@ class InstallTests(unittest.TestCase):
         self.assertFalse(agent.exists())
         self.assertFalse(unit.exists())
 
-    def assert_uninstall_keeps_what_a_foreign_app_owns(self, replace, still_there):
-        """Uninstalling with `app` replaced by something that is not our link changes nothing."""
+    def assert_uninstall_keeps_what_a_foreign_app_owns(self, replace, still_there, own_foot_ini=False):
+        """Uninstalling with `app` replaced by something that is not our link changes nothing.
+
+        With `own_foot_ini` the foot.ini is the user's own: their settings plus the include of the
+        theme, which would be dropped (leaving the rest) if the copy were ours.
+        """
         profile = self.home / ".bash_profile"
         keys = self.home / ".local/bin/swayshell-keys"
         app = self.config_dir / "app"
@@ -1146,7 +1150,10 @@ class InstallTests(unittest.TestCase):
             self.assertTrue(unit.is_file(), unit)
         # The theme and the stub of Foot are the generated ones: they would go if the copy were ours.
         stub, fragment = self.make_foot()
-        stub.write_bytes(stub_ini(str(fragment)).encode())
+        if own_foot_ini:
+            stub.write_bytes(b"[main]\nfont=Hack\n" + f"include={fragment}\n".encode() + b"pad=2x2\n")
+        else:
+            stub.write_bytes(stub_ini(str(fragment)).encode())
         app.unlink()
         replace(app)
         files = (*units, self.sway_config, profile, stub, fragment)
@@ -1184,6 +1191,16 @@ class InstallTests(unittest.TestCase):
 
         self.assert_uninstall_keeps_what_a_foreign_app_owns(lambda app: app.symlink_to(other), still_there)
 
+    def test_uninstall_from_another_copy_keeps_an_own_foot_ini_with_its_include(self):
+        other = self.home / "other-checkout"
+        other.mkdir()
+
+        def still_there(app):
+            self.assertEqual(os.readlink(app), str(other))
+
+        self.assert_uninstall_keeps_what_a_foreign_app_owns(
+            lambda app: app.symlink_to(other), still_there, own_foot_ini=True)
+
     def test_uninstall_keeps_everything_when_app_is_a_plain_file(self):
         def still_there(app):
             self.assertFalse(app.is_symlink())
@@ -1213,12 +1230,19 @@ class InstallTests(unittest.TestCase):
         result = self.install_with_login_answer(b"\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         app = self.config_dir / "app"
+        keys = self.home / ".local/bin/swayshell-keys"
+        stub, fragment = self.make_foot()
+        stub.write_bytes(stub_ini(str(fragment)).encode())
+        self.assertTrue(keys.is_symlink())
         app.unlink()
         app.symlink_to(self.home / "gone-checkout")
         result = self.install("--uninstall")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.said("install.blocks_kept", result.stderr, app=app), result.stderr)
         self.assertTrue((self.unit_dir / "swayshell.service").is_file())
+        self.assertTrue(keys.is_symlink())
+        self.assertTrue(stub.is_file())
+        self.assertTrue(fragment.is_file())
         app.unlink()
         result = self.install("--uninstall")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1226,6 +1250,9 @@ class InstallTests(unittest.TestCase):
         self.assertFalse((self.unit_dir / "swayshell.service").exists())
         self.assertFalse((self.unit_dir / "swayshell-polkit.service").exists())
         self.assertFalse(self.cli_link.is_symlink())
+        self.assertFalse(keys.is_symlink())
+        self.assertFalse(stub.exists())
+        self.assertFalse(fragment.exists())
         # The installer created the profile, so --uninstall deletes it whole.
         self.assertFalse(profile.exists())
 
