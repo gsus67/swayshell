@@ -1156,6 +1156,7 @@
   "startmenu.transparency": "Transparency level",
   "startmenu.transparency_level": "Transparency: {percent}%",
   "startmenu.transparency_auto": "Use default transparency",
+  "startmenu.transparency_unavailable": "These colors do not allow transparency: the text would stop being readable over the desktop.",
   "startmenu.shell_font": "Interface font",
   "startmenu.opt_transparent": "Transparent",
   "startmenu.opt_glass": "Glass",

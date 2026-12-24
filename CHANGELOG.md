@@ -9,6 +9,56 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Contraste del editor de la barra y de los botones de la barra (#150).** Un módulo del editor
+  de la disposición de la barra bajo el ratón o con el foco se pinta con el acento sólido y su
+  tinta propia (antes `muted` o `text` sobre el acento translúcido, de 1:1 a 3:1). Un botón de
+  la barra con el ratón o el foco conserva su tinta de estado (aviso, crítico, urgente, acento)
+  o la atenuada donde esta mantiene 4,5:1 sobre su relleno (`muted` daba 3,55:1 en Eleven y
+  3,9:1 en Cielo oscuro incluso con la barra opaca); donde no, escribe con el primer plano de la
+  barra y dibuja bajo el texto una marca cuya forma distingue el estado sin depender del color:
+  línea simple (aviso, urgente), doble (crítico) o un punto (acento de un estado vivo, como el
+  túnel VPN activo). La tinta atenuada y el acento fijo del botón de inicio y del menú del
+  sistema no llevan marca, porque una línea se leería como énfasis; bajo el ratón su texto toma
+  la tinta normal de la barra si la suya no se lee. Una tinta transparente, la del glifo que
+  oculta Ajustes rápidos con sus iconos de estado, sigue transparente. El módulo del editor con
+  el foco dibuja además un borde con su tinta, para distinguirlo del ratón. La documentación
+  separa las cifras de **Auto** de la barra (40 % y 70 %) y de los paneles (20 % y 28 %).
+- **Contraste de los temas y de las pantallas de seguridad (#150).** Una revisión midió
+  contrastes por debajo de los umbrales (4,5:1 texto, 3:1 no texto). El tema `cielo` oscuro
+  usaba `#e81123` (crítico), `#0078d4` (acento) y los acentos con nombre naranja `#f7630c` y
+  púrpura `#b146c2`, todos bajo 4,5:1 sobre sus fondos: pasan a `#ff6b6b`, `#3b9eea`,
+  `#f96f1c` y `#d070e0` (el claro no cambia). Las tintas de estado se afinan (`statusGood` y
+  `statusWarn` más oscuras sobre fondo claro, `statusBad` más pálida sobre fondo oscuro y
+  más oscura sobre claro) para leerse a 4,5:1 también sobre el cristal de CrystalShell con un
+  escritorio negro o blanco detrás. El estado del cortafuegos usa `statusGood`/`statusWarn`
+  (antes acento y crítico; «sin regla explícita» ya no se pinta de rojo) y todos los avisos de
+  Cortafuegos y SELinux usan `statusWarn` en lugar de mezclarlo con `Theme.warning`. Las
+  tarjetas de SELinux mientras se consulta ya no bajan la opacidad de todo, texto incluido:
+  solo se atenúa su fondo y una nota lo indica («Leyendo el estado de SELinux…» en el
+  resumen, «Leyendo los booleanos de SELinux…» en Booleanos, que la muestra también sobre la
+  lista anterior). El borde de las tarjetas de seguridad pasa de un `muted`
+  casi transparente (1,05–2,29:1) a `Theme.muted` opaco (≥3:1 en todos los temas), sin
+  cambiar el estilo. La prueba de contraste cubre ahora todos los `themes/*.json`, claro y
+  oscuro, acento automático y con nombre, el borde de las tarjetas, las tintas de estado y
+  el cristal de CrystalShell en el peor caso (escritorio negro o blanco), con los umbrales
+  4,5 (texto) y 3 (no texto). Además, la transparencia de los paneles (máximos fijos: cristal 25 %,
+  transparente 32 %) ya no puede bajar el texto de 4,5:1 sobre un escritorio blanco o negro en ningún tema, en
+  claro ni en oscuro: `Theme.transparencyLimit` aplica el tope que cada tema aguanta
+  (`Theme.glassContrastLimit`, que comprueba tintas, acentos y el texto de los rellenos de acento
+  sobre el panel, una tarjeta y un relleno interno), así que el deslizador de Paneles y el
+  porcentaje guardado se recortan a él. La barra tiene su propio tope (`Theme.barContrastLimit`:
+  tintas, acentos, el relleno de acento con su texto y el resalte al pasar el ratón), de modo que
+  también cumple 4,5:1 sin depender del desenfoque. En los temas incluidos el tope queda entre
+  el 2 y el 12 % en los paneles y entre el 2 y el 24 % en la barra, por debajo de los máximos
+  fijos (cristal 25 %/80 %, transparente 32 %/100 %), que por eso no se alcanzan y dejan
+  cristal y transparente con el mismo tope; el 16 % automático de CrystalShell y el 40 %/70 %
+  de la barra se recortan igual. Si el tope de un tema es 0, el
+  deslizador de Apariencia queda desactivado y la nota nueva `startmenu.transparency_unavailable`
+  (es y en) explica por qué. La prueba recorre todos los temas, claro y oscuro, y comprueba ambos
+  topes contra una comprobación independiente. La línea que separa la barra lateral de la ventana
+  de seguridad usa `Theme.muted` opaco (antes un `muted` al 30 %), y las etiquetas de los espacios
+  de trabajo vacíos y de los módulos inactivos del editor de la barra ya no se desvanecen (0,45 y
+  0,60 de opacidad bajaban el texto de 4,5:1): se distinguen por la tinta `Theme.muted`.
 - **Volver a ejecutar `bootstrap.sh` ya no pasa una instalación estable a `main` (#377).**
   Sobre una copia Git, el bootstrap avanzaba siempre a `origin/main` e ignoraba
   `updateChannel` (y el canal `stable` por defecto), de modo que una instalación en un

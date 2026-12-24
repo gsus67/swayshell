@@ -317,8 +317,9 @@ prueba por separado.
   SELinux activo figura siempre «Esta interfaz no permite desactivarlo». Solo usa los
   colores de estado de `Theme` y no hay ningún botón que escriba: el único control
   vuelve a leer el estado y está desactivado mientras se lee o el proceso auxiliar sigue
-  vivo. Mientras se vuelve a leer sobre un estado ya mostrado, la tarjeta se atenúa y
-  aparece «Leyendo el estado de SELinux…» (el estado puede estar desfasado).
+  vivo. Mientras se vuelve a leer sobre un estado ya mostrado, solo se atenúa el fondo
+  de la tarjeta (el texto conserva todo su contraste) y aparece «Leyendo el estado de
+  SELinux…» (el estado puede estar desfasado).
 - Un control desactivado solo por ahora (`IconButton` con `interactive: false`) conserva
   el foco y el rol de botón y expone «No disponible ahora» como descripción accesible;
   las etiquetas que nunca son un control (reloj de la barra, aviso del módulo) usan

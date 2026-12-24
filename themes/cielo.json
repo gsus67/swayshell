@@ -4,9 +4,9 @@
   "surface": "#2d2d2d",
   "text": "#ffffff",
   "muted": "#a1a1a1",
-  "accent": "#0078d4",
+  "accent": "#3b9eea",
   "warning": "#ffb900",
-  "critical": "#e81123",
+  "critical": "#ff6b6b",
   "radius": 8,
   "spacing": 8,
   "font": "JetBrainsMono Nerd Font",
@@ -30,8 +30,8 @@
   "namedAccents": {
     "blue": ["#4cc2ff", "#0067c0"],
     "green": ["#6ccb5f", "#0f7b0f"],
-    "orange": ["#f7630c", "#b44000"],
+    "orange": ["#f96f1c", "#b44000"],
     "pink": ["#f468a2", "#c30052"],
-    "purple": ["#b146c2", "#744da9"]
+    "purple": ["#d070e0", "#744da9"]
   }
 }

@@ -12,5 +12,6 @@ BarModule {
     icon: Icons.batteryIcon(available ? monitor.percent : 0, plugged, primary ? (primary.status || "") : "")
     text: available ? monitor.percent + "%" : ""
     contentColor: critical ? Theme.critical : Theme.barForeground
+    stateKind: critical ? "critical" : ""
     tooltip: I18n.t("battery.open")
 }
