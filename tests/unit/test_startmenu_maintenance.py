@@ -3954,11 +3954,13 @@ class ExeLauncherTests(unittest.TestCase):
         self.assertEqual(len(list(self.cache.glob("launch-*.log"))), 32)
         self.assertIn(b"umu-run is missing.", self.notification.read_bytes())
 
-    def assert_notifications(self, language):
+    def assert_notifications(self, language, *, python_fails=False):
         """Run every failure path and compare the body of each notification."""
         shutil.rmtree(self.cache, ignore_errors=True)
         for tool in self.bin.iterdir():
             tool.unlink()
+        if python_fails:
+            self.stub("python3", "exit 1\n")  # The launcher then picks the language in shell.
         self.stub("umu-run", 'exit 23\n')
         self.stub("notify-send", 'printf "%s\\0" "$@" > "$EXE_NOTIFY"\n')
         self.env.update(PATH=f"{self.bin}:/usr/bin", XDG_CACHE_HOME=str(self.cache.parent))
@@ -3993,7 +3995,8 @@ class ExeLauncherTests(unittest.TestCase):
             library.symlink_to(MODULE.parents[2] / "lib", target_is_directory=True)
         (self.bin / "umu-run").unlink()
         self.isolate_launcher_path()
-        (self.bin / "python3").symlink_to("/usr/bin/python3")
+        if not python_fails:
+            (self.bin / "python3").symlink_to("/usr/bin/python3")
         run(target, 127)
         missing = (self.cache / "latest.log").resolve()
 
@@ -4044,6 +4047,21 @@ class ExeLauncherTests(unittest.TestCase):
                 config.write_bytes(content)
                 self.env.update(LC_ALL="", LC_MESSAGES="", LANG=locale)
                 self.assert_notifications(language)
+
+    def test_notifications_fall_back_to_the_shell_rule_when_python_fails(self):
+        config = self.home / ".config/swayshell/config.json"
+        config.parent.mkdir(parents=True)
+        # The installer's rule for the locale, with no config.json and with a damaged one.
+        for content, locale, language in (
+            (None, "en_US.UTF-8", "en"), (None, "fr_FR.UTF-8", "es"), (None, "es_ES.UTF-8", "es"),
+            (b"{broken", "en_US.UTF-8", "en"), (b"{broken", "fr_FR.UTF-8", "es"),
+        ):
+            with self.subTest(content=content, locale=locale):
+                config.unlink(missing_ok=True)
+                if content is not None:
+                    config.write_bytes(content)
+                self.env.update(LC_ALL="", LC_MESSAGES="", LANG=locale)
+                self.assert_notifications(language, python_fails=True)
 
     @unittest.skipUnless(shutil.which("shellcheck"), "ShellCheck is unavailable")
     def test_launcher_passes_shellcheck(self):

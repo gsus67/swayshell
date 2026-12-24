@@ -21,7 +21,7 @@ from swayshell.config import (
     load_theme, palette_overrides, valid_theme_name, validate_config, xdg_dir,
 )
 from swayshell.foot_theme import apply_foot_theme
-from swayshell.i18n import LANGUAGES, argparse_messages, t, using_language
+from swayshell.i18n import LANGUAGES, argparse_messages, language_or_system, t, using_language
 from swayshell.outputs_config import FILE_NAME as OUTPUTS_FILE
 from swayshell.sway_reload import INTERRUPTED, blocks, check_reload, deferred_stop
 from swayshell.sway_config import (
@@ -118,7 +118,7 @@ def sway_palette(config_dir):
     selected_name = default_name
     lang = defaults["lang"]
     if isinstance(raw, dict):
-        lang = raw.get("lang", lang)
+        lang = language_or_system(raw.get("lang"))
         raw_theme = raw.get("theme")
         if isinstance(raw_theme, dict) and isinstance(raw_theme.get("name"), str):
             selected_name = raw_theme["name"]

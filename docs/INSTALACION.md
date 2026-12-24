@@ -239,14 +239,14 @@ como si no fijara idioma:
   errores incluidos, en `X`, que es el idioma que el instalador le pasa con el
   elegido en la ventana.
 
-La shell en ejecución sigue la misma regla cuando `config.json` no existe o es un
-objeto válido sin `lang`: al escribir `resolved.json` (`swayshellctl apply`) se
-guarda el idioma del sistema, no el `es` de `config/config.default.json`, que ya no
-decide. Un `lang` inválido en `config.json` (por ejemplo `fr`) cuenta igual que si
-faltara: también da el idioma del sistema, no `es`, tanto al validar como al
-resolver la configuración. Se calcula solo al aplicar la configuración, leyendo las variables de
-entorno; no hay sondeos al arrancar. Para fijar un idioma, `swayshellctl set lang es`
-o `swayshellctl set lang en`.
+La shell en ejecución sigue la misma regla cuando `config.json` no existe o es
+un objeto válido sin `lang`: al escribir `resolved.json` (`swayshellctl apply`)
+se guarda el idioma del sistema, no el `es` de `config/config.default.json`, que
+ya no decide. Un `lang` inválido en `config.json` (por ejemplo `fr`) cuenta
+igual que si faltara: también da el idioma del sistema, no `es`, tanto al
+validar como al resolver la configuración. Se calcula solo al aplicar la
+configuración, leyendo las variables de entorno; no hay sondeos al arrancar.
+Para fijar un idioma, `swayshellctl set lang es` o `swayshellctl set lang en`.
 
 El instalador incluye siempre `bubblewrap` (`bwrap`) e `icoutils` (`icotool` y
 `wrestool`) en la confirmación general de dependencias. Se usan para extraer

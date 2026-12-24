@@ -271,6 +271,9 @@ def valid_runtime(path, modules_dir):
             return False
         if not {"panels", "font", "dock"} <= data.keys():
             return False
+        # validate_config accepts a missing or invalid lang now: a published one must be es or en to be kept.
+        if data.get("lang") not in LANGUAGES:
+            return False
         bar = data["bar"]
         if not {"height", "margin", "position"} <= bar.keys():
             raise ConfigError(t("cli.runtime_fields"))

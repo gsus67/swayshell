@@ -9,6 +9,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Las pruebas ya no dependen del idioma heredado del entorno (#402).** Con la regla de idioma
+  del sistema (#397), `test_swayshellctl_lock_invokes_ipc_and_reports_error_when_unavailable`
+  fallaba si quien las lanzaba tenía `LANG=en_US.UTF-8` (esperaba «No se pudo bloquear» y salía
+  «Could not lock the session.»). Esa prueba fija ahora `LC_ALL=es_ES.UTF-8`, y la ejecución de
+  las pruebas (`isolate_run` en `tests/unit/profile_env.py`) quita `LC_ALL`, `LC_MESSAGES` y
+  `LANGUAGE` heredados y fija `LANG=C.UTF-8`, de modo que ninguna otra prueba que arranque
+  programas sin `config.json` dependa del idioma de quien las ejecuta; los procesos hijos de la
+  ejecución conservan el idioma que cada prueba les da. Cubierto por
+  `test_a_run_does_not_inherit_the_language_of_the_caller`; explicado en `CONTRIBUTING.md`.
 - **Una sola regla de idioma cuando `config.json` falta, no se puede leer o está dañado (#397,
   #400).** Antes cada pieza decidía por su cuenta: el instalador usaba el idioma del sistema,
   pero `swayshellctl`, `sway-barctl`, las herramientas de la shell y el modo seguro usaban
