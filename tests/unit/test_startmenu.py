@@ -2180,6 +2180,9 @@ ShellRoot {
         running: true
         property int phase: 0
         property int ticks: 0
+        property int lastPhase: -1
+        property double startedAt: 0
+        property double phaseSince: 0
         property int actionIndex: 1
         property double nextAt: 0
         property bool verifying: false
@@ -2218,9 +2221,28 @@ ShellRoot {
 
         function verify() {
             const panel = host.panelItem;
-            if (++ticks > 450)
-                throw new Error("timed out, menu " + host.isOpen + ", catalog " + catalog.visible
-                    + " (" + catalog.catalog + ", " + catalog.entries.length + " entries, " + catalog.message + ")");
+            // The limits are in time, not in ticks (#418): a tick lasts at least 35 ms but as long as the probe
+            // work in it, so a count of ticks measured how fast this computer spawns the helpers of each reopening
+            // (apps.py, the maintenance probe), not whether a condition ever arrives. A phase that does not move
+            // in 30 s waits for something that never comes (the slowest legitimate wait, apps.py, has a 5 s deadline); the
+            // whole run gets less than the 120 s of the outer timeout, so that the failure is this one, with its
+            // state, and not a bare kill.
+            const now = Date.now();
+            if (++ticks === 1)
+                startedAt = now;
+            if (phase !== lastPhase) {
+                lastPhase = phase;
+                phaseSince = now;
+            }
+            if (now - phaseSince > 30000 || now - startedAt > 100000) {
+                const shown = host.panelItem;
+                throw new Error("timed out after " + (now - startedAt) + " ms and " + ticks + " ticks, "
+                    + (now - phaseSince) + " ms in this phase; menu " + host.isOpen + ", catalog " + catalog.visible
+                    + " (" + catalog.catalog + ", " + catalog.entries.length + " entries, " + catalog.message + "), "
+                    + "maintenance loading " + shown?.testMaintenance.loading
+                    + ", applications loading " + shown?.apps.loading + " loaded " + shown?.apps.loaded
+                    + " failed " + shown?.apps.failed);
+            }
             // Catalog rows offer nothing until apps.py has answered once.
             if (host.isOpen && panel && panel.apps.loading && !panel.apps.loaded)
                 return;

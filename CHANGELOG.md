@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Prueba del menú Inicio estable bajo carga (#418).** `tests/unit/test_startmenu.py` limitaba la
+  espera por número de vueltas del temporizador, y con el equipo cargado fallaba sin que hubiera un
+  error. Ahora limita por tiempo (30 s sin cambiar de fase y 100 s en total) y el mensaje de fallo
+  indica el estado de carga de mantenimiento y aplicaciones.
+
 - **Las pruebas ya no dependen del idioma heredado del entorno (#402).** Con la regla de idioma
   del sistema (#397), `test_swayshellctl_lock_invokes_ipc_and_reports_error_when_unavailable`
   fallaba si quien las lanzaba tenía `LANG=en_US.UTF-8` (esperaba «No se pudo bloquear» y salía
