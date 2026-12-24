@@ -1058,10 +1058,16 @@ installed_unit() {
     [[ -f $1 || -L $1 ]]
 }
 
+app_elsewhere() {
+    # The app link exists and is not ours: another checkout is installed there.
+    exists "$app" && ! owns_link "$app" "$root"
+}
+
 removable_unit() {
-    # Uninstalling always takes an unedited shipped unit. An edited or linked one only when the
-    # app link it depends on is ours: otherwise it belongs to another checkout or to the user.
-    { [[ -f $2 ]] && ! edited_unit "$1" "$2"; } || owns_link "$app" "$root"
+    # Uninstalling takes an unedited shipped unit unless another checkout owns the app link it
+    # depends on. An edited or linked one only when that link is ours: otherwise it belongs to
+    # another checkout or to the user.
+    { [[ -f $2 ]] && ! edited_unit "$1" "$2" && ! app_elsewhere; } || owns_link "$app" "$root"
 }
 
 warn_dropins() {
@@ -1165,19 +1171,29 @@ if $uninstall; then
     if [[ ! $legacy_sway_config -ef $sway_config && $legacy_sway_config != "$sway_config" ]]; then
         sway_configs+=("$legacy_sway_config")
     fi
-    for path in "${sway_configs[@]}"; do
-        edit_sway "$path" --uninstall --dry-run
-    done
+    # The autostart and login blocks start the app behind the link: with another checkout there,
+    # they are its blocks and stay.
+    blocks_kept=false
+    if app_elsewhere; then blocks_kept=true; fi
     login_profiles=("$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"
                     "${ZDOTDIR:-$HOME}/.zprofile")
     if [[ -n ${ZDOTDIR:-} && $ZDOTDIR != "$HOME" ]]; then login_profiles+=("$HOME/.zprofile"); fi
-    for path in "${login_profiles[@]}"; do
-        if exists "$path"; then edit_login "$path" --uninstall --dry-run; fi
-    done
-    if $dry_run; then
+    if ! $blocks_kept; then
         for path in "${sway_configs[@]}"; do
-            message install.dry_uninstall_sway "path=$path"
+            edit_sway "$path" --uninstall --dry-run
         done
+        for path in "${login_profiles[@]}"; do
+            if exists "$path"; then edit_login "$path" --uninstall --dry-run; fi
+        done
+    fi
+    if $dry_run; then
+        if $blocks_kept; then
+            message install.dry_blocks_kept "app=$app"
+        else
+            for path in "${sway_configs[@]}"; do
+                message install.dry_uninstall_sway "path=$path"
+            done
+        fi
         preview_unit "$polkit_unit" "$polkit_unit_path"
         preview_unit "$unit" "$unit_path"
         message install.dry_uninstall_links "app=$app" "cli=$cli"
@@ -1205,12 +1221,16 @@ if $uninstall; then
             message install.unit_kept "unit=$unit_path" "app=$app" >&2
         fi
     fi
-    for path in "${sway_configs[@]}"; do
-        edit_sway "$path" --uninstall
-    done
-    for path in "${login_profiles[@]}"; do
-        if exists "$path"; then edit_login "$path" --uninstall; fi
-    done
+    if $blocks_kept; then
+        message install.blocks_kept "app=$app" >&2
+    else
+        for path in "${sway_configs[@]}"; do
+            edit_sway "$path" --uninstall
+        done
+        for path in "${login_profiles[@]}"; do
+            if exists "$path"; then edit_login "$path" --uninstall; fi
+        done
+    fi
     if $main_retired; then remove_unit "$unit" "$unit_path"; fi
     if owns_link "$cli" "$root/bin/swayshellctl"; then rm -- "$cli"; fi
     if owns_link "$keys" "$root/scripts/sway-keys.sh"; then rm -- "$keys"; fi

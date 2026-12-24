@@ -483,14 +483,17 @@ scripts/install.sh --uninstall --dry-run
 scripts/install.sh --uninstall
 ```
 
-La desinstalación retira los bloques de autoarranque y de login en `tty1`,
-restaura las directivas comentadas y deshabilita, detiene y elimina las unidades
-`swayshell.service` y `swayshell-polkit.service` que reconoce como publicadas
-por el proyecto. Si las modificaste o las sustituiste por un enlace, también las
-quita cuando el enlace `~/.config/swayshell/app` apunta a este repositorio,
-porque dependen de él; antes guarda una copia y avisa de su ruta (de un enlace
-se copia el enlace y su destino no se toca). Si ese enlace no existe o apunta a
-otro sitio, las conserva sin deshabilitarlas ni detenerlas y lo avisa. Si no
+Si el enlace `~/.config/swayshell/app` apunta a otra copia del repositorio (o es
+otro archivo), la instalación es de esa copia: desinstalar desde esta no retira
+sus bloques de autoarranque y de login, ni sus unidades, ni toca sus enlaces, y
+lo avisa. Si no, la desinstalación retira los bloques de autoarranque y de login
+en `tty1`, restaura las directivas comentadas y deshabilita, detiene y elimina
+las unidades `swayshell.service` y `swayshell-polkit.service` que reconoce como
+publicadas por el proyecto. Si las modificaste o las sustituiste por un enlace,
+también las quita cuando el enlace `app` apunta a este repositorio, porque
+dependen de él; antes guarda una copia y avisa de su ruta (de un enlace se copia
+el enlace y su destino no se toca). Si ese enlace no existe o apunta a otro
+sitio, las conserva sin deshabilitarlas ni detenerlas y lo avisa. Si no
 puede deshabilitar una unidad, se detiene con un error, salvo que sea un enlace
 roto o una unidad enmascarada con un enlace; al reintentarlo no repite una copia
 idéntica. La previsualización indica las unidades que quitaría, las que

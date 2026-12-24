@@ -9,6 +9,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Desinstalar desde una copia ya no retira las unidades ni los bloques de otra (#378).**
+  `scripts/install.sh --uninstall` retiraba `swayshell.service` y `swayshell-polkit.service`
+  si coincidían con las publicadas, aunque el enlace `~/.config/swayshell/app` apuntara a
+  otra copia del repositorio, y quitaba además los bloques de autoarranque de Sway y de
+  login. Ahora, si ese enlace existe y no es de esta copia, conserva las unidades y los
+  bloques y lo avisa (también en `--dry-run`, con textos es/en). Nuevas pruebas con un perfil
+  aislado instalan una copia, apuntan `app` a otra y comprueban que nada se retira.
+
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del

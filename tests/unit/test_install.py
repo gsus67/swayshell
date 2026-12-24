@@ -1122,7 +1122,7 @@ class InstallTests(unittest.TestCase):
                         self.assertEqual(list(self.unit_dir.glob("*.bak*")), [])
                     self.assertEqual(app.is_symlink(), destination is not None)
 
-    def test_uninstall_removes_shipped_units_even_when_the_app_link_is_not_ours(self):
+    def test_uninstall_removes_shipped_units_when_no_app_link_exists(self):
         self.write_sway_config(b"# Sway config\n")
         self.unit_dir.mkdir(parents=True)
         agent = self.unit_dir / "swayshell-polkit.service"
@@ -1133,6 +1133,38 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(agent.exists())
         self.assertFalse(unit.exists())
+
+    def test_uninstall_from_another_copy_keeps_units_blocks_and_links_of_the_installed_one(self):
+        profile = self.home / ".bash_profile"
+        result = self.install_with_login_answer(b"\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        units = [self.unit_dir / name for name in ("swayshell-polkit.service", "swayshell.service")]
+        for unit in units:
+            self.assertTrue(unit.is_file(), unit)
+        # The installed copy is another checkout: the app link points there.
+        other = self.home / "other-checkout"
+        other.mkdir()
+        app = self.config_dir / "app"
+        app.unlink()
+        app.symlink_to(other)
+        before = {path: path.read_bytes() for path in (*units, self.sway_config, profile)}
+        self.assertIn(b"exec sway", before[profile])
+        for args, key, stream in ((("--uninstall", "--dry-run"), "install.dry_blocks_kept", "stdout"),
+                                  (("--uninstall",), "install.blocks_kept", "stderr")):
+            with self.subTest(args=args):
+                self.log.unlink(missing_ok=True)
+                result = self.install(*args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                output = getattr(result, stream)
+                self.assertTrue(self.said(key, output, app=app), output)
+                unit_key = "install.dry_unit_kept" if "--dry-run" in args else "install.unit_kept"
+                for unit in units:
+                    self.assertTrue(self.said(unit_key, output, unit=unit, app=app), output)
+                self.assertEqual({path: path.read_bytes() for path in before}, before)
+                calls = self.log.read_text().splitlines() if self.log.exists() else []
+                self.assertEqual([call for call in calls if "disable" in call or " stop " in call], [])
+                self.assertEqual(list(self.unit_dir.glob("*.bak*")), [])
+                self.assertEqual(os.readlink(app), str(other))
 
     def test_uninstall_retries_do_not_repeat_identical_copies(self):
         self.write_sway_config(b"# Sway config\n")
