@@ -1,9 +1,9 @@
 import fcntl
 import itertools
 import os
+import shutil
 import signal
 import socket
-import shutil
 import subprocess
 import sys
 import tempfile
