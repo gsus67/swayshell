@@ -118,8 +118,11 @@ Column {
             return;
         }
         errorKey = "";
-        if (network.joinNetwork(ssid, security, password))
+        if (network.joinNetwork(ssid, security, password)) {
             password = "";
+            // The earlier «busy» notice is answered: it must not outlive this attempt and hide its error.
+            deferred = false;
+        }
     }
 
     Keys.onEscapePressed: dismiss(true)

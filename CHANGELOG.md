@@ -29,6 +29,45 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
     usan ya el contenido real de esas unidades.
   - `bootstrap.sh` rechaza ejecutarse como root en el idioma del sistema (antes solo en español);
     se añade una prueba para `en@*` en ambos scripts (la regla ya lo cubría).
+
+- **El aviso «ocupado» del formulario de unión a una red Wi-Fi ya no oculta el error del intento
+  que lo contesta (#421).** Si pulsabas Intro con el servicio de red ocupado, el formulario decía
+  que estaba ocupado; si volvías a enviar justo cuando quedaba libre y la unión fallaba (contraseña
+  errónea, por ejemplo), `WifiJoinForm.qml` seguía mostrando el aviso antiguo en lugar del error
+  hasta que el servicio quedaba libre otra vez. El aviso se retira ahora al aceptarse el envío. La
+  prueba de unión comprueba el texto del estado en el instante en que el servicio queda libre tras el
+  fallo, antes de que el temporizador del formulario pudiera retirar el aviso.
+
+- **Las pruebas de red (unión a una red Wi-Fi, servicio de red e IPv4) ya no fallan según la
+  carga de la máquina (#421).**
+  `test_joining_a_new_network_by_keyboard_sends_the_password_only_on_stdin` juzgaba en el tick
+  siguiente que el aviso «ocupado» del formulario había desaparecido, pero el formulario lo retira
+  desde un `Timer` de intervalo 0 y solo cuando el servicio queda libre: con carga el tick de la sonda
+  (40 ms) llegaba antes. La sonda espera ahora a esa condición. Además, las esperas eran de tiempo
+  fijo (por paso en la sonda y 20 s en total en Python) aunque cada ejecución de `nmcli` tarda más
+  con carga: la sonda reinicia su espera con cada tarea del servicio y `run_in_group` acepta
+  `progress`, de modo que el límite se cuenta desde el último avance (cada `nmcli` registrado) y
+  solo se agota ante una ejecución detenida (tope: seis veces el plazo); si se agota, el error
+  indica el tiempo transcurrido de verdad y no el plazo. Los temporizadores fijos de las sondas de
+  panel y de unión (9 s desde el arranque) cuentan ahora ticks desde el último avance (un cambio de
+  tarea del servicio, una fila nueva) con un tope total (el de la sonda del panel, medido con el
+  reloj: 60 s), y sus procesos de Python se detienen por el último `nmcli` registrado o por un tope
+  superior al de la sonda. La de 5 s (servicio sin `nmcli`) cuenta los ticks en que el servicio
+  sigue ocupado, no desde el arranque, y informa tras más de 125 ticks (5 s como mínimo, el
+  margen de antes), muy por debajo de su plazo de 15 s.
+  Mismo origen en otras tres pruebas de red (#421): la sonda del servicio de red y la de IPv4
+  (`test_processes_receive_credentials_on_stdin_and_apply_only_edited_ipv4` acababa con «Network
+  test timed out at step 9 active», e `test_ipv4_saved_updates_form_immediately_and_errors_recover`
+  igual) tenían 5 s en total para unas treinta ejecuciones de `nmcli`, y el subproceso 10 s: ahora el
+  plazo (10 s) se cuenta desde el último avance del servicio y el del subproceso (20 s) desde el
+  último `nmcli` registrado, con topes de 1500 ticks (60 s como mínimo) y 120 s. Y las sondas de
+  unión pulsaban Intro con el servicio libre pero con la lectura IPv4 del perfil guardado aún
+  pendiente: el temporizador del formulario IPv4 (250 ms) la lanzaba entre dos teclas, porque cada
+  evento de teclado deja correr el bucle de eventos, y el Intro solo recibía el aviso «ocupado»
+  (`test_the_join_form_keeps_the_notices_that_name_a_temporary_profile`, «Error: joining»). Las
+  teclas se envían ahora cuando esa lectura ha terminado. En este último caso no hay defecto del
+  producto: el servicio avisa de que está ocupado, como debe.
+
 - **Con Eleven o CrystalShell y el Bluetooth suelto activado se llega a los dispositivos desde
   Ajustes rápidos (#404).** La tira de estado oculta el botón suelto de Bluetooth, pero el panel
   solo mostraba la lista de dispositivos y el emparejamiento con el módulo suelto apagado
@@ -2101,7 +2140,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   la cabecera (o Intro y Espacio) pliega o despliega el grupo, y cada grupo
   tiene un botón para borrarlo entero. Las ventanas emergentes no cambian.
 
-
 - **Desbordamiento de la barra**: cualquier módulo puede moverse a la flecha de
   la bandeja y volver a su sitio, desde el editor de la barra o con
   `swayshellctl overflow add|remove|list` (se guarda en `bar.overflow`). Dentro
@@ -2131,7 +2169,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   microsegundos; y se corrige el texto de profundidad de la búsqueda de
   `exe-icons` (carpeta de partida más dos niveles de subcarpetas).
 
-
 - **Instalador gráfico**: en una sesión Wayland, `scripts/install.sh` abre una
   ventana centrada que pregunta idioma, tema, módulos y paquetes opcionales y
   muestra el avance, el registro y los errores. La contraseña de `sudo` se sigue
@@ -2157,7 +2194,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - Corregida la prueba del anfitrión de paneles, que fallaba con
   `entrance is not defined` porque su doble de `PanelWindow` no incluía la
   animación de entrada. El shell no cambia.
-
 
 - En la barra de tareas y el Dock, un botón con **varias ventanas de la misma
   aplicación** alterna entre ellas con clics repetidos, y el **clic central abre
