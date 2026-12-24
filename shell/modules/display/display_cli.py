@@ -88,9 +88,12 @@ BUS_PATTERN = re.compile(r"\d{1,3}", re.ASCII)
 PERCENT_PATTERN = re.compile(r"\d{1,3}", re.ASCII)
 DETECT_BUS = re.compile(r"^\s+I2C bus:\s+/dev/i2c-(\d{1,3})\s*$", re.M | re.ASCII)
 DETECT_CONNECTOR = re.compile(r"^\s+DRM[_ ]connector:\s+card\d+-([A-Za-z0-9._:-]{1,40})\s*$", re.M | re.ASCII)
-BRIGHTNESS_VCP = re.compile(r"VCP 10 C (\d{1,5}) (\d{1,5})", re.ASCII)
-# Respuesta de `ddcutil getvcp 10` cuando el monitor no tiene ese control (sale con código distinto de 0).
-UNSUPPORTED_VCP = re.compile(r"VCP 10 ERR|Unsupported feature code", re.ASCII)
+# Lectura de `ddcutil getvcp 10` sin --brief:
+# «VCP code 0x10 (Brightness): current value = 30, max value = 100».
+BRIGHTNESS_VCP = re.compile(r"current value =\s*(\d{1,5}),\s*max value =\s*(\d{1,5})", re.ASCII)
+# Respuesta de `getvcp 10` cuando el monitor no tiene ese control (sale con código distinto de 0).
+# Con --brief ddcutil escribe «VCP 10 ERR» ante cualquier error, no solo ante este: no se usa.
+UNSUPPORTED_VCP = re.compile(r"Unsupported feature code", re.ASCII)
 NAME_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,40}")
 MODE_PATTERN = re.compile(r"\d{3,5}x\d{3,5}(@\d{1,3}(\.\d{1,3})?Hz)?", re.ASCII)
 SCALE_PATTERN = re.compile(r"(0|[1-9]\d?)(\.\d{1,2})?", re.ASCII)
@@ -1256,7 +1259,8 @@ def rescue(executor):
 def default_tool(argv, timeout=TIMEOUT_SECONDS):
     """Ejecuta una herramienta de brillo sin shell y con plazo; su salida, o None si falla.
 
-    Un fallo cuenta como respuesta solo si es la de un monitor sin control de brillo (`UNSUPPORTED_VCP`).
+    Un fallo cuenta como respuesta solo en `getvcp 10` y si es la de un monitor sin control de brillo
+    (`UNSUPPORTED_VCP`): cualquier otra orden que salga con error, como `setvcp`, falla.
     """
     try:
         result = subprocess.run(  # noqa: S603 - absolute path, validated argument list, no shell
@@ -1270,7 +1274,8 @@ def default_tool(argv, timeout=TIMEOUT_SECONDS):
     text = result.stdout.decode("utf-8", "replace")
     if result.returncode != 0:
         failure = text + result.stderr.decode("utf-8", "replace")
-        return failure if UNSUPPORTED_VCP.search(failure) else None
+        unsupported = argv[-2:] == ["getvcp", "10"] and UNSUPPORTED_VCP.search(failure)
+        return failure if unsupported else None
     return text
 
 
@@ -1388,7 +1393,7 @@ def bus_openable(bus, dev_dir=None):
 
 def parse_vcp(text):
     """(actual, máximo) del brillo en la respuesta de `getvcp`, o None si no es una lectura válida."""
-    match = BRIGHTNESS_VCP.fullmatch(text.strip()) if text else None
+    match = BRIGHTNESS_VCP.search(text) if text else None
     if match is None or int(match.group(2)) <= 0 or int(match.group(1)) > int(match.group(2)):
         return None
     return int(match.group(1)), int(match.group(2))
@@ -1396,7 +1401,7 @@ def parse_vcp(text):
 
 def vcp_text(tool, bus):
     """Respuesta de `ddcutil getvcp` del brillo en un bus, o None si el programa falla o agota el plazo."""
-    return tool([DDCUTIL, "--bus", bus, "getvcp", "10", "--brief"], TIMEOUT_SECONDS)
+    return tool([DDCUTIL, "--bus", bus, "getvcp", "10"], TIMEOUT_SECONDS)
 
 
 def read_vcp(tool, bus):
@@ -1484,7 +1489,8 @@ def read_brightness(executor, tool):
             reading = parse_vcp(text)
             if reading is not None:
                 entry.update(state="ok", percent=round(reading[0] / reading[1] * 100), ref=bus)
-            elif text is None:
+            elif text is None or not UNSUPPORTED_VCP.search(text):
+                # Solo «Unsupported feature code» es un monitor sin control: lo demás es un error.
                 entry["state"] = "error"
     return {"ok": True, "brightness": entries}
 

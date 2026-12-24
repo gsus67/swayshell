@@ -2915,11 +2915,17 @@ Display 2
 """
 
 
+def vcp_text(current, maximum):
+    """Lo que `ddcutil getvcp 10` (sin --brief) escribe para el brillo."""
+    return (f"VCP code 0x10 (Brightness                    ): "
+            f"current value = {current:5d}, max value = {maximum:5d}\n")
+
+
 class FakeTools:
     """Sustituye a brightnessctl y ddcutil: registra los argv y responde con lo que se le da."""
 
-    def __init__(self, backlight="intel_backlight,backlight,400,40%,1000\n", detect=DETECT, vcp="VCP 10 C 30 100\n",
-                 set_ok=True):
+    def __init__(self, backlight="intel_backlight,backlight,400,40%,1000\n", detect=DETECT,
+                 vcp=vcp_text(30, 100), set_ok=True):
         self.calls = []
         self.backlight, self.detect, self.vcp, self.set_ok = backlight, detect, vcp, set_ok
 
@@ -2965,7 +2971,7 @@ class BrightnessTests(unittest.TestCase):
         self.assertEqual(tools.argvs, [
             [CLI.BRIGHTNESSCTL, "--machine-readable", "--class=backlight", "info"],
             [CLI.DDCUTIL, "detect"],
-            [CLI.DDCUTIL, "--bus", "5", "getvcp", "10", "--brief"],
+            [CLI.DDCUTIL, "--bus", "5", "getvcp", "10"],
         ])
         self.assertTrue(all(isinstance(timeout, int) and 0 < timeout <= 20 for _, timeout in tools.calls))
 
@@ -3027,10 +3033,21 @@ class BrightnessTests(unittest.TestCase):
     def test_a_missing_brightnessctl_or_an_unmatched_monitor_is_unsupported_or_missing(self):
         _, result = run_brightness(["brightness"], FakeTools(), present=(CLI.DDCUTIL,))
         self.assertEqual([entry["state"] for entry in result["brightness"]], ["missing", "ok"])
-        for tools in (FakeTools(detect=""), FakeTools(vcp="garbage"), FakeTools(vcp="VCP 10 C 300 100")):
-            with self.subTest(vcp=tools.vcp, detect=tools.detect[:5]):
-                _, result = run_brightness(["brightness"], tools)
-                self.assertEqual(result["brightness"][1]["state"], "unsupported")
+        _, result = run_brightness(["brightness"], FakeTools(detect=""))
+        self.assertEqual(result["brightness"][1]["state"], "unsupported")
+
+    def test_a_response_that_is_not_a_valid_reading_is_an_error_and_not_unsupported(self):
+        for vcp in ("garbage", vcp_text(300, 100), vcp_text(0, 0), "VCP 10 ERR\n"):
+            with self.subTest(vcp=vcp):
+                _, result = run_brightness(["brightness"], FakeTools(vcp=vcp))
+                self.assertEqual(result["brightness"][1]["state"], "error")
+
+    def test_the_getvcp_reading_gives_the_current_and_maximum_values(self):
+        self.assertEqual(CLI.parse_vcp(vcp_text(30, 100)), (30, 100))
+        self.assertEqual(CLI.parse_vcp("VCP code 0x10: current value = 7, max value = 9"), (7, 9))
+        for text in (None, "", "VCP 10 C 30 100", "VCP 10 ERR", "current value = 5, max value = 0"):
+            with self.subTest(text=text):
+                self.assertIsNone(CLI.parse_vcp(text))
 
     def test_detect_output_only_gives_valid_displays_by_connector(self):
         self.assertEqual(CLI.parse_detect(DETECT), {"HDMI-A-1": "5", "DP-1": "7"})
@@ -3052,17 +3069,17 @@ class BrightnessTests(unittest.TestCase):
                                         "intel_backlight", "--min-value=1", "set", "25%"]])
 
     def test_setting_an_external_monitor_scales_to_its_maximum(self):
-        tools = FakeTools(vcp="VCP 10 C 30 200")
+        tools = FakeTools(vcp=vcp_text(30, 200))
         code, result = run_brightness(["brightness-set", "ddc", "5", "50"], tools)
         self.assertEqual((code, result), (0, {"ok": True, "percent": 50}))
-        self.assertEqual(tools.argvs, [[CLI.DDCUTIL, "--bus", "5", "getvcp", "10", "--brief"],
+        self.assertEqual(tools.argvs, [[CLI.DDCUTIL, "--bus", "5", "getvcp", "10"],
                                        [CLI.DDCUTIL, "--bus", "5", "setvcp", "10", "100"]])
 
     def test_the_lowest_percentage_never_writes_zero_to_a_monitor_with_a_small_maximum(self):
         for maximum, percent, wanted, shown in ((30, "1", "1", 3), (10, "4", "1", 10), (100, "1", "1", 1),
                                                 (200, "1", "2", 1), (49, "1", "1", 2)):
             with self.subTest(maximum=maximum, percent=percent):
-                tools = FakeTools(vcp=f"VCP 10 C 5 {maximum}")
+                tools = FakeTools(vcp=vcp_text(5, maximum))
                 code, result = run_brightness(["brightness-set", "ddc", "5", percent], tools)
                 self.assertEqual((code, result), (0, {"ok": True, "percent": shown}))
                 self.assertEqual(tools.argvs[-1], [CLI.DDCUTIL, "--bus", "5", "setvcp", "10", wanted])
@@ -3124,9 +3141,10 @@ class BrightnessTests(unittest.TestCase):
         # brightnessctl falla en el portátil.
         _, result = run_brightness(["brightness"], FakeTools(backlight=None))
         self.assertEqual([entry["state"] for entry in result["brightness"]], ["error", "ok"])
-        # Una respuesta que sí llega pero no es una lectura sigue siendo «unsupported».
+        # Una respuesta que sí llega pero no es una lectura: «unsupported» en el portátil; en el monitor
+        # solo «Unsupported feature code» lo es (el resto, un error).
         _, result = run_brightness(["brightness"], FakeTools(vcp="garbage", backlight="garbage"))
-        self.assertEqual([entry["state"] for entry in result["brightness"]], ["unsupported", "unsupported"])
+        self.assertEqual([entry["state"] for entry in result["brightness"]], ["unsupported", "error"])
 
     def test_a_panel_without_any_backlight_in_sysfs_is_unsupported_without_running_brightnessctl(self):
         # brightnessctl sale con código 1 sin dispositivos: no debe quedar en «error».
@@ -3147,7 +3165,8 @@ class BrightnessTests(unittest.TestCase):
             self.assertTrue(CLI.backlight_present(root / "full"))
 
     def test_a_monitor_that_reports_no_brightness_feature_is_unsupported_and_not_an_error(self):
-        for vcp in ("VCP 10 ERR\n", "Unsupported feature code\n"):
+        for vcp in ("VCP code 0x10 (Brightness): Unsupported feature code\n",
+                    "Unsupported feature code\n"):
             with self.subTest(vcp=vcp):
                 _, result = run_brightness(["brightness"], FakeTools(vcp=vcp))
                 self.assertEqual(result["brightness"][1]["state"], "unsupported")
@@ -3317,9 +3336,17 @@ class BrightnessTests(unittest.TestCase):
             script.chmod(0o700)
             self.assertEqual(CLI.default_tool([str(script), "fine"], 5), "ok\n")
             self.assertIsNone(CLI.default_tool([str(script), "fail"], 5))
-            # El monitor sin control de brillo responde con error: se conserva la respuesta.
-            self.assertEqual(CLI.default_tool([str(script), "nofeature"], 5), "VCP 10 ERR\n")
-            self.assertEqual(CLI.default_tool([str(script), "nofeature_err"], 5), "Unsupported feature code\n")
+            # El monitor sin control de brillo responde con error a `getvcp 10`: se conserva la respuesta.
+            getvcp = ["getvcp", "10"]
+            self.assertEqual(CLI.default_tool([str(script), "nofeature_err", *getvcp], 5),
+                             "Unsupported feature code\n")
+            # Cualquier otro fallo de `getvcp` (también el «VCP 10 ERR» de --brief) no es una respuesta...
+            self.assertIsNone(CLI.default_tool([str(script), "nofeature", *getvcp], 5))
+            self.assertIsNone(CLI.default_tool([str(script), "fail", *getvcp], 5))
+            # ... ni lo es ninguna salida con error de otra orden: `setvcp` que falla no cuenta como escrito.
+            for argv in (["setvcp", "10", "5"], ["detect"], []):
+                with self.subTest(argv=argv):
+                    self.assertIsNone(CLI.default_tool([str(script), "nofeature_err", *argv], 5))
             started = time.monotonic()
             self.assertIsNone(CLI.default_tool([str(script), "hang"], 1))
             self.assertLess(time.monotonic() - started, 10)

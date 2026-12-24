@@ -28,8 +28,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   correcta no repite la lectura (incluye `ddcutil detect`, hasta 20 s): se muestra el porcentaje
   que devuelve la escritura. Un fallo de lectura se dice como tal en vez de culpar al monitor
   (también si fallan `ddcutil detect`, `getvcp` o `brightnessctl`: estado `error`), salvo que
-  `getvcp` responda que el monitor no tiene control de brillo o que no haya ninguna
-  retroiluminación en `/sys/class/backlight` (`unsupported`); el fallo de una escritura sale solo
+  `getvcp 10` responda `Unsupported feature code` (cualquier otra respuesta es `error`, y una
+  escritura `setvcp` que sale con error siempre falla) o que no haya ninguna retroiluminación
+  en `/sys/class/backlight` (`unsupported`); el fallo de una escritura sale solo
   bajo su monitor y un bus denegado de un monitor concreto sale como acceso denegado; la clase
   PCI de vídeo sigue la regla `udev` de `ddcutil` (`0x03*` en cualquier ancestro).
 - **Con Eleven o CrystalShell y el Bluetooth suelto activado se llega a los dispositivos desde
