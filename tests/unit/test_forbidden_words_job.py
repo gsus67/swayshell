@@ -240,7 +240,7 @@ class ForbiddenWordsJobTest(unittest.TestCase):
             with self.subTest(tail=tail):
                 result = run_check({"docs/MODULOS.md": f"sudo dnf install {FONT}\n{FONT}{tail}\n".encode()})
                 self.assertEqual(1, result.returncode, result.stderr)
-                self.assertIn(f"./docs/MODULOS.md:2: {FONT}{tail.replace(chr(0), '<NUL>')}", result.stderr)
+                self.assertIn(f"./docs/MODULOS.md:2: {FONT}{tail.replace(chr(0), '<NUL|^A>')}", result.stderr)
                 self.assertNotIn("./docs/MODULOS.md:1:", result.stderr)
 
     def test_nul_counts_as_a_character_in_an_exact_line(self):
@@ -267,9 +267,17 @@ class ForbiddenWordsJobTest(unittest.TestCase):
         self.assertLess(len(result.stderr), 1000, len(result.stderr))
         for char in result.stderr:
             self.assertTrue(char == "\n" or " " <= char <= "~", repr(char))
-        self.assertIn("<NUL>", result.stderr)
+        self.assertIn("<NUL|^A>", result.stderr)
         self.assertIn("^[", result.stderr)
         self.assertIn("M-", result.stderr)
+
+    def test_a_real_x01_byte_is_not_shown_as_a_false_nul(self):
+        # El paso cambia NUL por \001, asi que ambos bytes salen con la misma marca <NUL|^A>,
+        # que dice que puede ser cualquiera de los dos; nunca un "<NUL>" que afirme un NUL.
+        result = run_check({"datos.bin": b"a\x01" + OTHER_SYSTEM.encode() + b"\n"})
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn("a<NUL|^A>" + OTHER_SYSTEM, result.stderr)
+        self.assertNotIn("<NUL>", result.stderr)
 
     def assert_log_is_clean(self, result, limit):
         self.assertEqual(1, result.returncode, result.stderr)
@@ -288,7 +296,7 @@ class ForbiddenWordsJobTest(unittest.TestCase):
                 result = run_check({name: blob})
                 self.assert_log_is_clean(result, 1000)
                 self.assertIn(f"{name}:1:", result.stderr.replace("./", ""))
-                self.assertIn("<NUL>", result.stderr)
+                self.assertIn("<NUL|^A>", result.stderr)
                 self.assertIn("^[", result.stderr)
 
     def test_many_repetitions_show_five_per_file_and_a_summary_in_both_checks(self):
@@ -319,8 +327,8 @@ class ForbiddenWordsJobTest(unittest.TestCase):
         self.assertEqual(5, result.stderr.count("./datos.bin:"), result.stderr)
 
     def test_a_long_path_keeps_its_line_number_and_the_match_in_both_checks(self):
-        # La etiqueta (archivo:linea) nunca se pierde: solo se acota el trozo de la coincidencia,
-        # tambien con rutas de unos 195 caracteres o mas largas que el limite de la etiqueta.
+        # El numero de linea y el separador se conservan siempre (el nombre se corta a 200 bytes),
+        # tambien con rutas de unos 195 caracteres o mas largas que ese limite.
         for total in (195, 197, 250):
             directory = "/".join("d" * 60 for _ in range(3))
             name = f"{directory}/{'f' * (total - len(directory) - 4)}.md"
@@ -357,6 +365,19 @@ class ForbiddenWordsJobTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="sws-forbidden-bin-") as tmp:
             fake = Path(tmp) / "tr"
             fake.write_text("#!/usr/bin/bash\nexit 1\n", encoding="utf-8")
+            fake.chmod(0o755)
+            env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"}
+            result = run_check({"docs/NOTAS.md": "limpio\n"}, env=env)
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn("no se pudo leer o revisar", result.stderr)
+
+    def test_failed_nul_count_fails_the_step(self):
+        # El recuento sin NUL (tr -d '\0') es la unica llamada a tr con -d: un tr falso que
+        # solo falla con -d deja pasar la lectura y el escaneo, y debe hacer fallar el paso.
+        script = '#!/usr/bin/bash\nfor a in "$@"; do [[ "$a" == -d ]] && exit 1; done\nexec /usr/bin/tr "$@"\n'
+        with tempfile.TemporaryDirectory(prefix="sws-forbidden-bin-") as tmp:
+            fake = Path(tmp) / "tr"
+            fake.write_text(script, encoding="utf-8")
             fake.chmod(0o755)
             env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"}
             result = run_check({"docs/NOTAS.md": "limpio\n"}, env=env)

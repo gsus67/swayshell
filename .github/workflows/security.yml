@@ -98,8 +98,9 @@ jobs:
           }
           # Formato de todo lo que se imprime (nombres y fragmentos): con una expresion como
           # argumento se queda solo con el primer trozo de 40 caracteres a cada lado de la
-          # palabra; sin ella, acota cada linea a 200 bytes. Los NUL (\001) salen como <NUL> y lo
-          # no imprimible escapado (cat -vT): ni un fragmento largo ni bytes de control en el
+          # palabra; sin ella, acota cada linea a 200 bytes. Los NUL ya vienen cambiados por \001,
+          # asi que un NUL y un \001 real son indistinguibles: ambos salen como <NUL|^A>. Lo no
+          # imprimible sale escapado (cat -vT): ni un fragmento largo ni bytes de control en el
           # registro. Esto acota cada fragmento; el numero de apariciones por archivo lo acota
           # max_hits mas abajo.
           # Es deliberado que el registro sea solo ASCII: cat -vT escapa tambien los bytes >= 0x80,
@@ -110,7 +111,7 @@ jobs:
               LC_ALL=C grep -aioE ".{0,40}($1).{0,40}" | LC_ALL=C sed -n 1p
             else
               LC_ALL=C cut -b1-200
-            fi | LC_ALL=C sed 's/\x01/<NUL>/g' | LC_ALL=C cat -vT
+            fi | LC_ALL=C sed 's/\x01/<NUL|^A>/g' | LC_ALL=C cat -vT
           }
           # Unico saneado de nombres de archivo para el registro: lo no imprimible pasa a '?' y el
           # resultado por fmt_log, de modo que el nombre sale en el mismo ASCII que el resto.
@@ -173,10 +174,11 @@ jobs:
           max_hits=5
           for file in "${files[@]}"; do
             # Como mucho max_hits apariciones por archivo, cada una como "archivo:linea:trozo".
-            # log_name sanea el nombre y lo corta a 200 bytes; la etiqueta archivo:linea nunca se
-            # recorta al acotar: solo se acota el trozo de la coincidencia (40 caracteres a cada lado, lo no imprimible escapado
-            # por fmt_log). Un binario sin saltos de linea o con miles de apariciones no vuelca
-            # cientos de KB ni bytes de control en el registro del CI.
+            # log_name sanea el nombre y lo corta a 200 bytes; el numero de linea y el separador
+            # se conservan siempre. Del trozo de la coincidencia solo se muestran 40 caracteres a
+            # cada lado, con lo no imprimible escapado por fmt_log. Un binario sin saltos de
+            # linea o con miles de apariciones no vuelca cientos de KB ni bytes de control en
+            # el registro del CI.
             label=$(log_name "$file")
             found=$(scan_file "$file" grep -naioE '.{0,40}o[m]archy.{0,40}') || exit 1
             shown=0

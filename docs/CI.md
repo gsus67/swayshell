@@ -61,11 +61,12 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   una línea `... y N mas` con las restantes (el paso falla igual, aunque no se
   muestren todas). Cada aparición lleva su etiqueta `archivo:línea`, con el
   nombre saneado en ambas comprobaciones por una única función y cortado a 200
-  bytes (lo que nunca se recorta es la etiqueta `archivo:línea` al acotar el
-  trozo), y solo un trozo acotado de la coincidencia (40 caracteres a cada lado), con lo no imprimible escapado (`cat -vT`: los bytes de
-  control salen como `^X` y también los bytes ≥ 0x80, así que el UTF-8
-  imprimible sale en notación `M-`, por ejemplo `ñá` como `M-CM-1M-CM-!`; el
-  registro es solo ASCII a propósito). La búsqueda
+  bytes (lo que se conserva siempre es el número de línea y el separador), y
+  solo un trozo acotado de la coincidencia (40 caracteres a cada lado), con lo
+  no imprimible escapado (`cat -vT`: los bytes de control salen como `^X` y
+  también los bytes ≥ 0x80, así que el UTF-8 imprimible sale en notación `M-`,
+  por ejemplo `ñá` como `M-CM-1M-CM-!`; el registro es solo ASCII a propósito).
+  Un NUL y un byte `\001` real salen igual, como `<NUL|^A>`. La búsqueda
   del nombre del otro sistema se aplica a todos los archivos, imágenes
   incluidas. Solo tres fondos de pantalla
   (`assets/wallpapers/swayshell-aurora-acantilado.jpeg`,
