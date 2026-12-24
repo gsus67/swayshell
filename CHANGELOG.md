@@ -9,6 +9,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **ChatGPT: la instalación del RPM se limita a los repositorios oficiales y excluye el
+  kernel (#380).** El `sudo dnf5 install` del RPM de ChatGPT no restringía `--repo=` ni
+  llevaba `--exclude=kernel,kernel-*` (la instalación de umu sí), así que sus dependencias
+  podían resolverse desde cualquier repositorio habilitado y arrastrar el kernel. Ahora
+  usa `dnf_install_context()`, añade ambas opciones y `--` antes de la ruta, y rechaza la
+  instalación si los repositorios oficiales cambian tras la confirmación. Esa comprobación
+  se hace también antes de descargar el RPM (hasta 512 MiB): si no hay ningún repositorio
+  oficial de Fedora, muestra un aviso específico (es/en) y no descarga ni instala; si
+  cambian tras la confirmación, el aviso también dice ese motivo. Nuevas
+  pruebas que lo fijan y actualización de `docs/STARTMENU.md`.
 - **Pantallas: se colocan arrastrando sus rectángulos en un lienzo (#214).** El panel de Pantallas y teclado
   sustituye los botones Izquierda, Derecha, Encima y Debajo por un lienzo donde cada monitor encendido es un
   rectángulo a escala de su tamaño lógico (escala y giro incluidos) que enseña solo el número de la pantalla,
