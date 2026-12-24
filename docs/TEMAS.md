@@ -281,7 +281,12 @@ salvo que la última línea queda terminada en salto de línea si venía sin él
 (se avisa con «Se conserva tu …/foot.ini con tus ajustes; solo se ha quitado
 la línea `include=` del tema de foot»); un `foot.ini` tuyo que nunca llevó el
 `include` no se toca. Si no se puede editar el archivo, se informa por la
-salida de error y la desinstalación termina con error, sin tocarlo.
+salida de error y la desinstalación termina con error, sin tocarlo. Un
+`foot.ini` que es un enlace simbólico (por ejemplo a tus dotfiles) nunca se
+toca, ni se borra ni se edita: si tras retirar el tema conserva su línea
+`include=`, esa línea queda apuntando a un archivo que ya no existe y se avisa
+por la salida de error («Tu …/foot.ini es un enlace simbólico y no se ha
+tocado…») para que la quites a mano.
 
 ## Tema `eleven`
 

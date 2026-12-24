@@ -961,6 +961,15 @@ foot_include_present() {
     grep -aFxq -- "include=$foot_theme" "$foot_stub"
 }
 
+foot_link_keeps_include() {
+    # A foot.ini that is a link (dotfiles, say) is never edited, so its include=
+    # line survives the removal of the theme it points to. Only a link that is
+    # readable and still holds the line, with the theme gone, is worth a warning.
+    [[ -L $foot_stub ]] || return 1
+    [[ ! -e $foot_theme && ! -L $foot_theme ]] || return 1
+    grep -aFxq -- "include=$foot_theme" "$foot_stub" 2>/dev/null
+}
+
 drop_foot_include() {
     # A foot.ini with the user's own settings is kept whole: only the include
     # line of the generated fragment goes away. grep -a reads the file as text
@@ -1259,6 +1268,9 @@ if $uninstall; then
                 message install.foot_kept "path=$config_home/foot"
             elif (( foot_status > 1 )); then
                 fail install.foot_edit_failed "path=$config_home/foot"
+            fi
+            if foot_link_keeps_include; then
+                message install.foot_link_include "path=$foot_stub" >&2
             fi
         fi
         if $foot_removed; then

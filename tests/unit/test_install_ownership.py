@@ -102,7 +102,7 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
         self.assertEqual(stub_literals.count("\n"), 1)
         functions = stub_literals + "\n" + "\n".join(self.function(name) for name in (
             "fail", "exists", "stub_body", "owns_foot_theme", "owns_foot_stub", "foot_include_present",
-            "drop_foot_include",
+            "foot_link_keeps_include", "drop_foot_include",
         ))
         # The slice stops before the `fi` that closes the enclosing `if ! $blocks_kept` of install.sh.
         branch = self.source[self.source.index("        foot_removed=false"):self.source.index("    fi\n    message install.uninstalled")]
@@ -127,6 +127,7 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
         for content, kept, expected in cases:
             with self.subTest(content=content):
                 self.fragment.write_bytes(b"[main]\nfont=Theme\n")
+                stub.unlink(missing_ok=True)
                 stub.write_bytes(content)
                 stub.chmod(0o640)
                 result = self.run_shell(script)
@@ -151,29 +152,53 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
                         b"[main]\nfont=Custom\n" + f"include={self.fragment}\n".encode()):
             with self.subTest(content=content):
                 target.write_bytes(content)
+                stub.unlink(missing_ok=True)
                 stub.symlink_to(target)
                 result = self.run_shell(script)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertTrue(stub.is_symlink())
                 self.assertEqual(Path(os.readlink(stub)), target)
                 self.assertEqual(target.read_bytes(), content)
-                self.assertNotIn("install.foot_", result.stdout + result.stderr)
+                # The theme is gone, so the include= line that stays dangles: the user is told.
+                self.assertIn("install.foot_link_include", result.stderr)
+                self.assertNotIn("install.foot_link_include", result.stdout)
+                self.assertNotIn("install.foot_removed", result.stdout)
+                self.assertNotIn("install.foot_kept", result.stdout)
+                self.assertNotIn("install.foot_edit_failed", result.stderr)
                 self.assertEqual([path.name for path in stub.parent.glob(".foot.ini.*")], [])
-                stub.unlink()
 
-    @unittest.skipIf(os.geteuid() == 0, "root ignores directory permissions, so the copy would succeed")
-    def test_uninstall_reports_foot_stub_that_cannot_be_edited(self):
+    def test_uninstall_does_not_warn_about_foot_stub_symlink_without_dangling_include(self):
         script = self.uninstall_script()
+        stub = self.fragment.parent / "foot.ini"
+        target = self.directory / "dotfiles-foot.ini"
+        own = b"[main]\nfont=Custom\n"
+        include = f"include={self.fragment}\n".encode()
+        # No include line, or a customized theme that is kept and so still exists.
+        for content, theme in ((own, False), (own + include, True)):
+            with self.subTest(content=content, theme=theme):
+                target.write_bytes(content)
+                stub.unlink(missing_ok=True)
+                stub.symlink_to(target)
+                self.fragment.unlink(missing_ok=True)
+                if theme:
+                    self.fragment.write_bytes(own)
+                result = self.run_shell(script)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(stub.is_symlink())
+                self.assertEqual(target.read_bytes(), content)
+                self.assertNotIn("install.foot_link_include", result.stdout + result.stderr)
+
+    def test_uninstall_reports_foot_stub_that_cannot_be_edited(self):
+        # mktemp fails whatever the permissions (root included): the temporary copy is never created.
+        script = "mktemp() { return 1; }\n" + self.uninstall_script()
         stub = self.fragment.parent / "foot.ini"
         content = b"[main]\nfont=Custom\n" + f"include={self.fragment}\n".encode()
         stub.write_bytes(content)
-        # A directory nobody can write to: the temporary copy cannot be created.
-        stub.parent.chmod(0o500)
-        self.addCleanup(stub.parent.chmod, 0o700)
         result = self.run_shell(script)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(stub.read_bytes(), content)
         self.assertIn("install.foot_edit_failed", result.stderr)
+        self.assertEqual([path.name for path in stub.parent.glob(".foot.ini.*")], [])
 
     def test_uninstall_preserves_customized_theme_even_with_generated_marker(self):
         palette = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))["sway_palette"](self.config)
