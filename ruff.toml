@@ -7,9 +7,11 @@ extend-select = ["S", "E402", "E731"]
 # Las ayudas de las pruebas (`tests`) no importan código del proyecto y van en su propia sección, justo tras la
 # biblioteca estándar. El perfil desechable (`from tests.unit import profile_env`) debe cargarse antes que el
 # código del proyecto: ruff clasifica esa importación por el módulo `tests.unit`, así que la sección abarca todo
-# `tests` y se coloca antes que el código del proyecto. Dentro de la sección el orden es alfabético
-# (`from tests import ci_shards` iría antes que `tests.unit.profile_env`), por eso `profile_env` va seguido de
-# `# isort: split` cuando hay otras importaciones de `tests` (ver CONTRIBUTING.md).
+# `tests` y se coloca antes que el código del proyecto. Dentro de la sección, ruff pone `import …` antes que
+# `from … import …` y ordena por módulo: `# isort: split` tras `profile_env` solo hace falta cuando otra
+# importación de `tests` quedaría delante (`import tests`, `from tests import ci_shards` o
+# `from tests.unit import fake_accounts`, que se fusionaría en orden alfabético; ver CONTRIBUTING.md).
+# Las de la forma `from tests.unit.<módulo> import …` ya van detrás.
 [lint.isort]
 section-order = ["future", "standard-library", "ayudas-de-pruebas", "third-party", "first-party", "local-folder"]
 
