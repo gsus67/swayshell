@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell")
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
-from tests.unit.probe_process import run_in_group
+from tests.unit.probe_process import probe_clock, run_in_group
 
 
 class CrystalLayoutTests(unittest.TestCase):
@@ -34,7 +34,9 @@ class CrystalLayoutTests(unittest.TestCase):
                     f"[Desktop Entry]\nType=Application\nName=Probe {name}\nExec=/usr/bin/true\n", encoding="utf-8")
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": str(root / "config"),
-                   "XDG_STATE_HOME": str(root / "state"), "XDG_DATA_HOME": str(root / "data")}
+                   "XDG_STATE_HOME": str(root / "state"), "XDG_DATA_HOME": str(root / "data"),
+                   # The probe counts its 7 s from the launch of qs, not from its first tick (#436).
+                   **probe_clock(7, 15)}
             env.pop("WAYLAND_DISPLAY", None)
             result = run_in_group(
                 [QS, "-p", str(session / "shell.qml"), "--no-color"],
@@ -119,7 +121,9 @@ ShellRoot {
         return 3 * view.tileHeight + view.headerHeight + view.recentTileHeight + 80 + footer.height;
     }
     // Three rows where the measured height allows them and two otherwise: with a taller font the same
-    // screen holds two.
+    // screen holds two. Comparing pinnedRows === expectedRows(view) only checks coherence: both come from the
+    // same measured heights, so it does not prove that the rule itself (three rows or two) is right; that is
+    // what fitRows, with its fixed 3 and 2, and the explicit row counts of the checks below do.
     function expectedRows(view) {
         return view.height >= root.rowsNeeded(view) ? 3 : 2;
     }
@@ -193,9 +197,15 @@ ShellRoot {
     Timer {
         running: true; interval: 100; repeat: true
         property int phase: 0
-        property int ticks: 0
+        // In time from the launch of qs, not in ticks (#436); the test hands over both.
+        readonly property double launchedAt: Number(Quickshell.env("PROBE_LAUNCHED_AT"))
+        readonly property double limit: Number(Quickshell.env("PROBE_LIMIT_MS"))
         onTriggered: {
-            if (++ticks > 70) { console.error("CRYSTAL_TIMEOUT", phase); Qt.exit(1); return; }
+            if (Date.now() - launchedAt > limit) {
+                console.error("CRYSTAL_TIMEOUT", phase, "after", Date.now() - launchedAt, "ms");
+                Qt.exit(1);
+                return;
+            }
             // keys.* spins the event loop: stop so this handler is not re-entered midway.
             running = false;
             try {
