@@ -2940,8 +2940,9 @@ class FakeTools:
 
 
 def run_brightness(argv, tools, sway=None, i2c="ok", present=(CLI.BRIGHTNESSCTL, CLI.DDCUTIL), owned=None,
-                   openable=lambda bus: True, video=lambda sys_dir, name: True):
+                   openable=lambda bus: True, video=lambda sys_dir, name: True, backlights=True):
     with patch.object(CLI, "i2c_state", return_value=i2c), \
+            patch.object(CLI, "backlight_present", return_value=backlights), \
             patch.object(CLI, "bus_openable", side_effect=openable), \
             patch.object(CLI, "video_bus", side_effect=video), \
             patch.object(CLI, "backlight_connectors", return_value=owned or {}), \
@@ -3127,6 +3128,37 @@ class BrightnessTests(unittest.TestCase):
         _, result = run_brightness(["brightness"], FakeTools(vcp="garbage", backlight="garbage"))
         self.assertEqual([entry["state"] for entry in result["brightness"]], ["unsupported", "unsupported"])
 
+    def test_a_panel_without_any_backlight_in_sysfs_is_unsupported_without_running_brightnessctl(self):
+        # brightnessctl sale con código 1 sin dispositivos: no debe quedar en «error».
+        tools = FakeTools(backlight=None)
+        _, result = run_brightness(["brightness"], tools, sway=FakeSway(outputs=OUTPUTS[:1]), backlights=False)
+        self.assertEqual(result["brightness"], [
+            {"name": "eDP-1", "kind": "backlight", "state": "unsupported", "percent": None, "ref": ""}])
+        self.assertEqual(tools.argvs, [])
+
+    def test_backlight_present_only_checks_that_sysfs_lists_a_device(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "empty").mkdir()
+            (root / "full").mkdir()
+            (root / "full" / "intel_backlight").mkdir()
+            self.assertFalse(CLI.backlight_present(root / "empty"))
+            self.assertFalse(CLI.backlight_present(root / "none"))
+            self.assertTrue(CLI.backlight_present(root / "full"))
+
+    def test_a_monitor_that_reports_no_brightness_feature_is_unsupported_and_not_an_error(self):
+        for vcp in ("VCP 10 ERR\n", "Unsupported feature code\n"):
+            with self.subTest(vcp=vcp):
+                _, result = run_brightness(["brightness"], FakeTools(vcp=vcp))
+                self.assertEqual(result["brightness"][1]["state"], "unsupported")
+
+    def test_a_monitor_on_a_non_video_bus_is_unsupported_without_running_getvcp(self):
+        tools = FakeTools()
+        _, result = run_brightness(["brightness"], tools, video=lambda sys_dir, name: name != "i2c-5")
+        self.assertEqual(result["brightness"][1],
+                         {"name": "HDMI-A-1", "kind": "ddc", "state": "unsupported", "percent": None, "ref": ""})
+        self.assertNotIn("getvcp", [part for argv in tools.argvs for part in argv])
+
     def test_the_panel_shows_the_error_state_with_the_read_error_text(self):
         panel = (MODULE_DIR / "Panel.qml").read_text()
         self.assertRegex(panel, r'error:\s*I18n\.t\("display\.brightness_read_error"\)')
@@ -3278,10 +3310,16 @@ class BrightnessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             script = Path(folder) / "tool"
             script.write_text("#!/bin/sh\nif [ \"$1\" = hang ]; then exec sleep 30; fi\n"
-                              "if [ \"$1\" = fail ]; then exit 3; fi\necho ok\n", encoding="utf-8")
+                              "if [ \"$1\" = fail ]; then exit 3; fi\n"
+                              "if [ \"$1\" = nofeature ]; then echo 'VCP 10 ERR'; exit 1; fi\n"
+                              "if [ \"$1\" = nofeature_err ]; then echo 'Unsupported feature code' >&2; exit 1; fi\n"
+                              "echo ok\n", encoding="utf-8")
             script.chmod(0o700)
             self.assertEqual(CLI.default_tool([str(script), "fine"], 5), "ok\n")
             self.assertIsNone(CLI.default_tool([str(script), "fail"], 5))
+            # El monitor sin control de brillo responde con error: se conserva la respuesta.
+            self.assertEqual(CLI.default_tool([str(script), "nofeature"], 5), "VCP 10 ERR\n")
+            self.assertEqual(CLI.default_tool([str(script), "nofeature_err"], 5), "Unsupported feature code\n")
             started = time.monotonic()
             self.assertIsNone(CLI.default_tool([str(script), "hang"], 1))
             self.assertLess(time.monotonic() - started, 10)

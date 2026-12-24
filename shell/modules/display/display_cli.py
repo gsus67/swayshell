@@ -89,6 +89,8 @@ PERCENT_PATTERN = re.compile(r"\d{1,3}", re.ASCII)
 DETECT_BUS = re.compile(r"^\s+I2C bus:\s+/dev/i2c-(\d{1,3})\s*$", re.M | re.ASCII)
 DETECT_CONNECTOR = re.compile(r"^\s+DRM[_ ]connector:\s+card\d+-([A-Za-z0-9._:-]{1,40})\s*$", re.M | re.ASCII)
 BRIGHTNESS_VCP = re.compile(r"VCP 10 C (\d{1,5}) (\d{1,5})", re.ASCII)
+# Respuesta de `ddcutil getvcp 10` cuando el monitor no tiene ese control (sale con código distinto de 0).
+UNSUPPORTED_VCP = re.compile(r"VCP 10 ERR|Unsupported feature code", re.ASCII)
 NAME_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,40}")
 MODE_PATTERN = re.compile(r"\d{3,5}x\d{3,5}(@\d{1,3}(\.\d{1,3})?Hz)?", re.ASCII)
 SCALE_PATTERN = re.compile(r"(0|[1-9]\d?)(\.\d{1,2})?", re.ASCII)
@@ -1252,17 +1254,24 @@ def rescue(executor):
 
 
 def default_tool(argv, timeout=TIMEOUT_SECONDS):
-    """Ejecuta una herramienta de brillo sin shell y con plazo; su salida, o None si falla."""
+    """Ejecuta una herramienta de brillo sin shell y con plazo; su salida, o None si falla.
+
+    Un fallo cuenta como respuesta solo si es la de un monitor sin control de brillo (`UNSUPPORTED_VCP`).
+    """
     try:
         result = subprocess.run(  # noqa: S603 - absolute path, validated argument list, no shell
-            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             timeout=timeout, check=False,
         )
     except (OSError, subprocess.SubprocessError):
         return None
-    if result.returncode != 0 or len(result.stdout) > MAX_OUTPUT_BYTES:
+    if len(result.stdout) > MAX_OUTPUT_BYTES or len(result.stderr) > MAX_OUTPUT_BYTES:
         return None
-    return result.stdout.decode("utf-8", "replace")
+    text = result.stdout.decode("utf-8", "replace")
+    if result.returncode != 0:
+        failure = text + result.stderr.decode("utf-8", "replace")
+        return failure if UNSUPPORTED_VCP.search(failure) else None
+    return text
 
 
 def installed(path):
@@ -1327,6 +1336,15 @@ def backlight_connectors(sys_dir=None):
         if match and valid_device(name):
             found.setdefault(match.group(1), name)
     return found
+
+
+def backlight_present(sys_dir=None):
+    """Si el núcleo ofrece alguna retroiluminación: sin ninguna, brightnessctl sale con error."""
+    sys_dir = BACKLIGHT_SYS_DIR if sys_dir is None else Path(sys_dir)
+    try:
+        return next(sys_dir.iterdir(), None) is not None
+    except OSError:
+        return False
 
 
 def valid_device(name):
@@ -1403,8 +1421,11 @@ def read_backlights(internal, tool):
     ligada a un conector, vale la predeterminada de brightnessctl. Si alguna está ligada (aunque sea a otro
     conector) o hay varios paneles, el que no tiene la suya queda sin control: la predeterminada podría ser
     la de otro panel, y dos paneles no pueden compartir el mismo dispositivo. Si brightnessctl falla o agota
-    el plazo, el panel queda en «error»; si responde algo que no es una lectura, en «unsupported».
+    el plazo, el panel queda en «error»; si responde algo que no es una lectura, en «unsupported». Sin
+    ninguna retroiluminación en sysfs no se ejecuta brightnessctl: los paneles quedan en «unsupported».
     """
+    if not backlight_present():
+        return
     owned = backlight_connectors()
     for entry in internal:
         device = owned.get(entry["name"])
@@ -1454,6 +1475,8 @@ def read_brightness(executor, tool):
             continue
         bus = buses.get(entry["name"], unusable.get(entry["name"]))
         # i2c_state solo mira si algún bus de vídeo se abre: el de este monitor puede estar denegado.
+        if bus is not None and not video_bus(I2C_SYS_DIR, f"i2c-{bus}"):
+            continue
         if bus is not None and not bus_openable(bus):
             entry["state"] = "denied"
         elif entry["name"] in buses:
@@ -1487,8 +1510,8 @@ def set_brightness(kind, ref, value, tool):
     if reason is not None:
         raise DisplayError({"missing": ERROR_BRIGHTNESS_MISSING, "denied": ERROR_BRIGHTNESS_DENIED}
                            .get(reason, ERROR_BRIGHTNESS))
-    # Solo un bus de la tarjeta de vídeo: con acceso a todos los /dev/i2c-* (grupo i2c), ddcutil escribiría
-    # en cualquier bus SMBus.
+    # Solo un bus de la tarjeta de vídeo: con acceso a todos los /dev/i2c-*, ddcutil escribiría en cualquier
+    # bus SMBus.
     if not video_bus(I2C_SYS_DIR, f"i2c-{ref}"):
         raise DisplayError(ERROR_BRIGHTNESS)
     if not bus_openable(ref):

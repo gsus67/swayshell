@@ -26,11 +26,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   solo vale con un único panel y ninguna retroiluminación ligada a un conector)
   y cambiar un monitor por otro en el mismo conector vuelve a leer el brillo. Una escritura
   correcta no repite la lectura (incluye `ddcutil detect`, hasta 20 s): se muestra el porcentaje
-  que devuelve la escritura. Un fallo de lectura se dice como tal en vez de culpar al monitor (también si
-  fallan `ddcutil detect`, `getvcp` o `brightnessctl`: estado `error`), el
-  fallo de una escritura sale solo bajo su monitor y un bus denegado de un monitor concreto sale
-  como acceso denegado; la clase PCI de vídeo sigue la regla `udev` de `ddcutil` (`0x03*` en
-  cualquier ancestro).
+  que devuelve la escritura. Un fallo de lectura se dice como tal en vez de culpar al monitor
+  (también si fallan `ddcutil detect`, `getvcp` o `brightnessctl`: estado `error`), salvo que
+  `getvcp` responda que el monitor no tiene control de brillo o que no haya ninguna
+  retroiluminación en `/sys/class/backlight` (`unsupported`); el fallo de una escritura sale solo
+  bajo su monitor y un bus denegado de un monitor concreto sale como acceso denegado; la clase
+  PCI de vídeo sigue la regla `udev` de `ddcutil` (`0x03*` en cualquier ancestro).
 - **Avisos residentes, comprobación lenta de ejecutables e iconos con `#` o `?` (#410).** Pulsar
   una acción de un aviso residente (un reproductor con sus controles, por ejemplo) lo cerraba, al
   revés de lo que dice la especificación: ahora el aviso residente se queda hasta que lo cierras tú
