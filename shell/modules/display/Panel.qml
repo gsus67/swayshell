@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import qs.core
 import qs.ui
+import "Geometry.js" as Geometry
 
 Item {
     id: panel
@@ -54,6 +55,24 @@ Item {
     // Avisos del último guardado.
     property var notices: []
     readonly property bool arrangeable: outputs.filter(output => output.active).length > 1
+    // El monitor cuyos ajustes se muestran: el último elegido, o el primero encendido. Mientras se
+    // pregunta por un cambio, el de la pregunta; si ese monitor se desconectó, el panel no se queda
+    // sin ajustes ni sin teclado: vale el elegido hasta que vuelva.
+    property string selectedName: ""
+    readonly property string chosen: pending !== null && outputs.some(output => output.name === pending.name) ? pending.name
+        : outputs.some(output => output.name === selectedName) ? selectedName
+        : (outputs.find(output => output.active) ?? outputs[0])?.name ?? ""
+    // Los monitores encendidos con su sitio y tamaño lógicos, y el número con el que se les
+    // identifica: su posición en la lista.
+    readonly property var placed: outputs.map((output, index) => ({
+        name: output.name, make: output.make, model: output.model, serial: output.serial,
+        number: index + 1, active: output.active, x: output.x, y: output.y,
+        width: output.width, height: output.height
+    })).filter(item => item.active && item.x !== null && item.width > 0 && item.height > 0)
+    // Se están numerando las pantallas.
+    property bool identifying: false
+    // Un monitor desconectado deja de estar elegido: al volver no le quita el sitio al que se usa.
+    onOutputsChanged: if (!outputs.some(output => output.name === selectedName)) selectedName = ""
     readonly property int revertSeconds: 15
     property int revertLeft: 0
     readonly property bool confirming: pending !== null && !displaced && revertCountdown.running
@@ -98,7 +117,12 @@ Item {
         scroll.contentY = Math.max(0, Math.min(scroll.contentY, top), bottom - scroll.height);
     }
 
+    // Tras releer: devuelve el teclado a donde estaba y lo deja a la vista. Se hace en el mismo
+    // disparo sin demora, ya con los controles nuevos creados y los viejos ocultos.
     function revealFocus(): void {
+        const mark = outsideMark;
+        outsideMark = null;
+        returnFocus(mark);
         for (let item = focusedItem; item; item = item.parent) {
             if (item === contents) {
                 reveal(focusedItem, focusedItem);
@@ -124,7 +148,11 @@ Item {
         }
     }
 
+    // El teclado está en un control del panel que se ve: un control oculto conserva el foco de Qt,
+    // pero el teclado ya no está donde nadie lo ve.
     function focusInside(): bool {
+        if (panel.Window.activeFocusItem && !panel.Window.activeFocusItem.visible)
+            return false;
         for (let item = panel.Window.activeFocusItem; item; item = item.parent) {
             if (item === contents)
                 return true;
@@ -138,6 +166,35 @@ Item {
         for (let index = 0; control === undefined && index < rows.count; index++)
             control = rows.controls(rows.itemAt(index))[0];
         (control ?? rows.controls(contents)[0] ?? panel).forceActiveFocus(reason);
+    }
+
+    // Dónde estaba el teclado antes de releer, si fuera de las filas de ajustes; lo consume revealFocus().
+    property var outsideMark: null
+
+    // Los controles con el teclado que no son de las filas de ajustes: el lienzo, el botón de
+    // identificar y los de elegir monitor. Al releer se recrean o se ocultan, y el teclado puede
+    // quedarse en uno que ya no se ve. Devuelve {control, name, reason} o null.
+    function outsideFocus(): var {
+        const outside = ["displayCanvas", "displayIdentify", "displayChoose"];
+        for (let item = panel.Window.activeFocusItem; item && item !== contents; item = item.parent) {
+            if (outside.includes(item.objectName))
+                return {control: item.objectName, name: item.modelData?.name ?? "",
+                        reason: item.focusReason ?? Qt.OtherFocusReason};
+        }
+        return null;
+    }
+
+    // Tras releer, el teclado vuelve al mismo control (el de la misma pantalla, si hay varios); si
+    // ya no existe, a otro del mismo tipo y, si tampoco, a la primera fila.
+    function returnFocus(mark: var): void {
+        if (mark === null || focusInside())
+            return;
+        const found = rows.controls(contents).filter(control => control.objectName === mark.control);
+        const control = found.find(candidate => (candidate.modelData?.name ?? "") === mark.name) ?? found[0];
+        if (control)
+            control.forceActiveFocus(mark.reason);
+        else
+            focusRows(mark.reason);
     }
 
     function errorKey(key: string): string {
@@ -397,15 +454,38 @@ Item {
         return ["90", "180", "270"].includes(value) ? value : "0";
     }
 
-    // `action` es "place" o "rotate": el CLI calcula las posiciones de todas las pantallas.
-    function arrange(action: string, output: var, value: string): void {
-        if (busy || unsettled || (action === "rotate" && value === angle(output.transform)))
+    // El CLI calcula las posiciones de todas las pantallas encendidas tras el giro.
+    function rotate(output: var, value: string): void {
+        if (busy || unsettled || value === angle(output.transform))
             return;
         defer();
         confirmed = snapshot();
-        pending = Object.assign(identity(output), {
-            control: (action === "rotate" ? "displayAngle" : "displaySide") + value, layout: true});
-        apply([action, output.name, value, shown(output)]);
+        pending = Object.assign(identity(output), {control: "displayAngle" + value, layout: true});
+        apply(["rotate", output.name, value, shown(output)]);
+    }
+
+    // Lleva el monitor a (x, y) de la disposición lógica: con el ratón o con las flechas. El CLI
+    // deja además toda la disposición sin huecos y desde 0 0 (sin coordenadas negativas): todo en
+    // una orden y una confirmación, y al deshacerla vuelven todas las pantallas (`confirmed` las
+    // recoge todas).
+    function moveTo(output: var, x: int, y: int): void {
+        if (busy || unsettled || !output.active || (x === output.x && y === output.y))
+            return;
+        defer();
+        confirmed = snapshot();
+        pending = Object.assign(identity(output), {control: "displayCanvas", layout: true});
+        apply(["move", output.name, String(x), String(y), shown(output)]);
+    }
+
+    // Las flechas llevan el monitor elegido al siguiente sitio que encaja con los demás. Una
+    // pantalla apagada no está en el lienzo: no tiene sitio que mover.
+    function nudge(direction: string): void {
+        const output = outputs.find(item => item.name === chosen);
+        if (output === undefined || !placed.some(item => item.name === chosen))
+            return;
+        const spot = Geometry.step(placed, chosen, direction);
+        if (spot !== null)
+            moveTo(output, spot.x, spot.y);
     }
 
     // Orden que repone lo confirmado en las pantallas que sigan encendidas, o null.
@@ -603,8 +683,13 @@ Item {
                 if (code !== 0 || result.ok !== true)
                     throw new Error(result.error ?? "");
                 // Sin cambios no se recrean las filas: un evento no debe quitar el foco.
-                if (JSON.stringify(result.outputs) !== JSON.stringify(panel.outputs))
+                if (JSON.stringify(result.outputs) !== JSON.stringify(panel.outputs)) {
+                    // Al reasignar se recrean o se ocultan controles: se anota dónde estaba el teclado.
+                    panel.outsideMark = panel.outsideFocus();
                     panel.outputs = result.outputs;
+                    if (panel.outsideMark !== null)
+                        revealFocusLater.start();
+                }
                 panel.checkAsked();
                 panel.keyboard = result.keyboard;
                 panel.readError = "";
@@ -702,6 +787,24 @@ Item {
     ScriptProcess {
         id: reverter
         script: "modules/display/display_cli.py"
+    }
+
+    // Las ventanas de los números solo existen mientras se identifica: sin una pantalla Wayland
+    // (pruebas, sesión sin compositor) el panel se carga igual.
+    Loader {
+        id: identify
+        objectName: "displayIdentifyWindows"
+        active: panel.identifying
+        source: Qt.resolvedUrl("../../core/IdentifyWindows.qml")
+        onLoaded: {
+            item.outputs = Qt.binding(() => panel.outputs);
+            item.open = true;
+        }
+    }
+
+    Connections {
+        target: identify.item
+        function onFinished() { panel.identifying = false; }
     }
 
     StableFlickable {
@@ -887,9 +990,244 @@ Item {
             Accessible.name: text
         }
 
+        Grid {
+            id: choices
+            width: parent.width
+            visible: panel.outputs.length > 1
+            columns: 2
+            spacing: Math.round(Theme.spacing / 4)
+
+            Repeater {
+                model: panel.outputs
+
+                IconButton {
+                    required property var modelData
+                    required property int index
+                    objectName: "displayChoose"
+                    ignoreAutoRepeat: true
+                    width: (choices.width - choices.spacing) / 2
+                    elideLabel: true
+                    label: I18n.t("display.monitor_label", {number: index + 1, name: modelData.name})
+                    description: I18n.t("display.choose_monitor", {name: modelData.name})
+                    highlighted: modelData.name === panel.chosen
+                    checkable: true
+                    checked: highlighted
+                    groupChoice: true
+                    interactive: panel.pending === null
+                    onClicked: panel.selectedName = modelData.name
+                }
+            }
+        }
+
+        Text {
+            width: parent.width
+            visible: panel.arrangeable
+            text: I18n.t("display.position")
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            color: Theme.muted
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.labelFontSize
+            Accessible.role: Accessible.Heading
+            Accessible.name: text
+        }
+
+        Item {
+            id: canvas
+            objectName: "displayCanvas"
+            width: parent.width
+            height: Math.round(width / 2)
+            visible: panel.arrangeable
+            activeFocusOnTab: true
+            readonly property bool interactive: !panel.busy && !panel.unsettled
+            readonly property var view: Geometry.fit(panel.placed, width, height)
+            // Arrastre en curso: {name, free, spot}, con el sitio bajo el puntero y el que encaja.
+            property var dragging: null
+
+            Accessible.role: Accessible.Grouping
+            Accessible.name: I18n.t("display.canvas_name", {name: panel.chosen})
+            Accessible.description: I18n.t("display.canvas_hint")
+            Accessible.focusable: true
+
+            // Una tecla del lienzo; devuelve si la atiende (las flechas sin modificadores).
+            function key(code: int, modifiers: int, repeated: bool): bool {
+                const direction = ["left", "right", "up", "down"][
+                    [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down].indexOf(code)];
+                if (direction === undefined || modifiers !== Qt.NoModifier)
+                    return false;
+                if (!repeated && interactive)
+                    panel.nudge(direction);
+                return true;
+            }
+
+            Keys.onPressed: event => event.accepted = canvas.key(event.key, event.modifiers, event.isAutoRepeat)
+
+            Rectangle {
+                anchors.fill: parent
+                color: Theme.base
+                radius: Theme.radius
+                border.width: Theme.borderWidth
+                border.color: canvas.activeFocus ? Theme.accent : Theme.surface
+            }
+
+            Repeater {
+                model: panel.placed
+
+                Rectangle {
+                    id: tile
+                    required property var modelData
+                    readonly property bool dragged: canvas.dragging !== null && canvas.dragging.name === modelData.name
+                    readonly property bool picked: modelData.name === panel.chosen
+                    x: Math.round(((dragged ? canvas.dragging.free.x : modelData.x) - canvas.view.left) * canvas.view.scale)
+                    y: Math.round(((dragged ? canvas.dragging.free.y : modelData.y) - canvas.view.top) * canvas.view.scale)
+                    width: Math.max(1, Math.round(modelData.width * canvas.view.scale))
+                    height: Math.max(1, Math.round(modelData.height * canvas.view.scale))
+                    z: dragged ? 2 : 0
+                    opacity: dragged ? 0.7 : 1
+                    color: Theme.surface
+                    radius: Math.round(Theme.radius / 2)
+                    border.width: picked ? 2 * Theme.borderWidth : Theme.borderWidth
+                    border.color: picked ? Theme.accent : Theme.muted
+
+                    // Solo el número, el mismo que enseña Identificar; el nombre completo va en Accessible.name.
+                    // El tamaño sigue al rectángulo y se ajusta para que no se corte ni se salga.
+                    clip: true
+
+                    Text {
+                        anchors.fill: parent
+                        anchors.margins: tile.border.width
+                        text: String(tile.modelData.number)
+                        textFormat: Text.PlainText
+                        fontSizeMode: Text.Fit
+                        minimumPixelSize: 1
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        color: Theme.text
+                        font.family: Theme.fontFamily
+                        font.bold: true
+                        font.pixelSize: Math.max(1, Math.round(Math.min(tile.width, tile.height) * 0.6))
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: I18n.t("display.monitor_label", {number: tile.modelData.number, name: tile.modelData.name})
+                    }
+                }
+            }
+
+            // Dónde quedaría el monitor si se soltara ahora.
+            Rectangle {
+                visible: canvas.dragging !== null
+                x: canvas.dragging === null ? 0
+                    : Math.round((canvas.dragging.spot.x - canvas.view.left) * canvas.view.scale)
+                y: canvas.dragging === null ? 0
+                    : Math.round((canvas.dragging.spot.y - canvas.view.top) * canvas.view.scale)
+                width: Math.max(1, Math.round((canvas.dragging?.width ?? 0) * canvas.view.scale))
+                height: Math.max(1, Math.round((canvas.dragging?.height ?? 0) * canvas.view.scale))
+                z: 1
+                color: Theme.clear
+                border.width: 2 * Theme.borderWidth
+                border.color: Theme.accent
+            }
+
+            MouseArea {
+                id: pointer
+                objectName: "displayPointer"
+                anchors.fill: parent
+                enabled: canvas.interactive
+                preventStealing: true
+                // Qué monitor se agarró y a qué distancia de su esquina.
+                property var grab: null
+
+                function logical(mouse: var): var {
+                    return {x: mouse.x / canvas.view.scale + canvas.view.left,
+                            y: mouse.y / canvas.view.scale + canvas.view.top};
+                }
+
+                function release(): void {
+                    grab = null;
+                    canvas.dragging = null;
+                }
+
+                // El agarrado, tal como está ahora en lo leído: undefined si se desconectó o si en
+                // su conector hay ya otro monitor.
+                function grabbed(): var {
+                    return panel.placed.find(item => grab !== null && panel.sameMonitor(item, grab));
+                }
+
+                // El contorno que queda con la pantalla agarrada con su esquina en `free`, sobre la
+                // disposición de ahora; si el monitor ya no está, se suelta el arrastre.
+                function aim(free: var): void {
+                    const item = grabbed();
+                    if (item === undefined) {
+                        release();
+                        return;
+                    }
+                    const near = Math.max(1, Math.round(10 / canvas.view.scale));
+                    canvas.dragging = {name: item.name, width: item.width, height: item.height, free: free,
+                                       spot: Geometry.target(panel.placed, item.name, free.x, free.y, near)};
+                }
+
+                // Los tres tiempos del arrastre, con el punto en píxeles del lienzo.
+                function take(mouse: var): void {
+                    canvas.forceActiveFocus(Qt.MouseFocusReason);
+                    const at = logical(mouse);
+                    const hit = panel.placed.slice().reverse().find(item => at.x >= item.x && at.x < item.x + item.width
+                        && at.y >= item.y && at.y < item.y + item.height);
+                    if (hit === undefined)
+                        return;
+                    panel.selectedName = hit.name;
+                    grab = {name: hit.name, make: hit.make, model: hit.model, serial: hit.serial,
+                            dx: at.x - hit.x, dy: at.y - hit.y};
+                }
+
+                function follow(mouse: var): void {
+                    if (grab === null)
+                        return;
+                    const at = logical(mouse);
+                    aim({x: Math.round(at.x - grab.dx), y: Math.round(at.y - grab.dy)});
+                }
+
+                function finish(): void {
+                    const dropped = canvas.dragging;
+                    const output = grab === null ? undefined
+                        : panel.outputs.find(item => item.active && panel.sameMonitor(item, grab));
+                    release();
+                    if (output !== undefined && dropped !== null)
+                        panel.moveTo(output, dropped.spot.x, dropped.spot.y);
+                }
+
+                onPressed: mouse => take(mouse)
+                onPositionChanged: mouse => follow(mouse)
+                onReleased: finish()
+                onCanceled: release()
+
+                // Una lectura nueva durante el arrastre (otra pantalla se va o llega, o cambia de
+                // tamaño): el contorno se recalcula con ella, y si la agarrada ya no está, se suelta.
+                Connections {
+                    target: panel
+                    function onPlacedChanged() {
+                        if (pointer.grab !== null && pointer.grabbed() === undefined)
+                            pointer.release();
+                        else if (pointer.grab !== null && canvas.dragging !== null)
+                            pointer.aim(canvas.dragging.free);
+                    }
+                }
+            }
+        }
+
+        IconButton {
+            objectName: "displayIdentify"
+            width: parent.width
+            visible: panel.outputs.length > 1
+            elideLabel: true
+            ignoreAutoRepeat: true
+            label: I18n.t("display.identify")
+            description: I18n.t("display.identify_description")
+            onClicked: panel.identifying = true
+        }
+
         RefocusRepeater {
             id: rows
-            model: panel.outputs
+            // Solo los ajustes del monitor elegido.
+            model: panel.outputs.filter(output => output.name === panel.chosen)
             // La pantalla que tenía el foco, o su pregunta, se ha desconectado.
             onRebuilt: (lost, reason) => {
                 if (lost && !panel.focusInside())
@@ -919,7 +1257,9 @@ Item {
                 function giveBackFocus(control: string): void {
                     for (let item = panel.focusedItem; item; item = item.parent) {
                         if (item === buttons) {
-                            rows.controls(entry).find(found => found.objectName === control)?.forceActiveFocus();
+                            // El lienzo no es de la fila: lo movido con él se devuelve a él.
+                            (control === "displayCanvas" ? canvas
+                                : rows.controls(entry).find(found => found.objectName === control))?.forceActiveFocus();
                             return;
                         }
                     }
@@ -1013,49 +1353,7 @@ Item {
                             checked: highlighted
                             groupChoice: true
                             interactive: !panel.busy && !panel.unsettled
-                            onClicked: panel.arrange("rotate", entry.modelData, modelData)
-                        }
-                    }
-                }
-
-                Text {
-                    width: parent.width
-                    visible: entry.modelData.active && panel.arrangeable
-                    text: I18n.t("display.position")
-                    textFormat: Text.PlainText
-                    elide: Text.ElideRight
-                    color: Theme.muted
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.labelFontSize
-                    Accessible.role: Accessible.StaticText
-                    Accessible.name: text
-                }
-
-                Grid {
-                    id: sides
-                    width: parent.width
-                    visible: entry.modelData.active && panel.arrangeable
-                    columns: 2
-                    spacing: Math.round(Theme.spacing / 4)
-
-                    Repeater {
-                        model: [
-                            {side: "left", text: I18n.t("display.place_left")},
-                            {side: "right", text: I18n.t("display.place_right")},
-                            {side: "above", text: I18n.t("display.place_above")},
-                            {side: "below", text: I18n.t("display.place_below")}
-                        ]
-
-                        IconButton {
-                            required property var modelData
-                            objectName: "displaySide" + modelData.side
-                            ignoreAutoRepeat: true
-                            width: (sides.width - sides.spacing) / 2
-                            elideLabel: true
-                            label: modelData.text
-                            description: I18n.t("display.place_of", {name: entry.modelData.name, place: modelData.text})
-                            interactive: !panel.busy && !panel.unsettled
-                            onClicked: panel.arrange("place", entry.modelData, modelData.side)
+                            onClicked: panel.rotate(entry.modelData, modelData)
                         }
                     }
                 }
