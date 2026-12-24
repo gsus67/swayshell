@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Excepciones de `forbidden-words` por coincidencia (#428).** El control de `security.yml` ya no
+  exceptúa archivos enteros: cada archivo de la lista declara la expresión de las únicas
+  coincidencias legítimas (nombres de paquetes de fuentes y de navegadores, URL de instaladores
+  oficiales, servidores de DNS y de la prueba de velocidad) y cualquier otra palabra vigilada
+  falla, también en esos archivos. `tests/unit/test_forbidden_words_job.py` ejecuta el script del
+  CI sobre árboles temporales y comprueba que una palabra nueva en un archivo exceptuado falla.
+
 - **Siete fallos del instalador (#411).**
   - El acceso por consola en `tty1` ya no se ofrece cuando `login_profile()` está vacío (fish,
     tcsh, nu…): el instalador no pasa `--tty-login` a la ventana y, en modo terminal con entrada

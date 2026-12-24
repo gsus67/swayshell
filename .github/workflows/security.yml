@@ -73,50 +73,51 @@ jobs:
             failed=1
           fi
 
-          # Lista explicita y minima de archivos con usos permitidos.
-          allowlist=(
-            './.github/workflows/security.yml'
-            './.github/workflows/osv.yml'
-            './AGENTS.md'
-            './docs/INSTALACION.md'
-            './docs/MODULOS.md'
-            './docs/STARTMENU.md'
-            './i18n/en.json'
-            './i18n/es.json'
-            './scripts/install.sh'
-            './shell/icons/CREDITS'
-            './shell/icons/licenses/BSD-3-Clause-chromium.txt'
-            './shell/core/SpeedModel.js'
-            './shell/core/SwayKeys.js'
-            './shell/modules/network/Panel.qml'
-            './shell/modules/startmenu/cleanup.py'
-            './shell/modules/startmenu/maintenance.py'
-            './tests/unit/test_docs_match_code.py'
-            './tests/unit/test_install.py'
-            './tests/unit/test_install_packages.py'
-            './tests/unit/test_project_rules.py'
-            './tests/unit/test_shell_ui.py'
-            './tests/unit/test_speed_test.py'
-            './tests/unit/test_startmenu_maintenance.py'
-            './tests/unit/test_startmenu_packages.py'
+          # Excepciones por archivo Y por coincidencia: cada archivo lista la expresion regular
+          # completa de las unicas palabras (con su contexto) que puede contener. Cualquier otra
+          # aparicion de las palabras vigiladas falla, tambien en los archivos de la lista.
+          chrome='(/usr/bin/)?google-chrome(-(stable|beta|unstable))?'
+          fonts='google-noto-(color-emoji|sans-symbols-2)-fonts'
+          agy='https://antigravity\.google(/cli/install\.sh|/)?'
+          dns='network\.dns_(cloudflare|google)'
+          speed='https://speed\.cloudflare\.com(/(__(down|up))?)?'
+          declare -A allowed=(
+            ['./.github/workflows/osv.yml']='google/osv-scanner-action/\.github/workflows/osv-scanner-reusable\.yml@[0-9a-f]{40}'
+            ['./AGENTS.md']="$agy"
+            ['./docs/INSTALACION.md']="$fonts"
+            ['./docs/MODULOS.md']="$fonts"
+            ['./docs/STARTMENU.md']="$agy"
+            ['./i18n/en.json']="$dns|Cloudflare|Google"
+            ['./i18n/es.json']="$dns|Cloudflare|Google"
+            ['./scripts/install.sh']="$chrome|$fonts(:Noto)?"
+            ['./shell/icons/CREDITS']="$agy"
+            ['./shell/icons/licenses/BSD-3-Clause-chromium.txt']='Google'
+            ['./shell/core/SpeedModel.js']="$speed"
+            ['./shell/core/SwayKeys.js']="$chrome"
+            ['./shell/modules/network/Panel.qml']="$dns"
+            ['./shell/modules/startmenu/cleanup.py']="$chrome"
+            ['./shell/modules/startmenu/maintenance.py']="$agy|$chrome"
+            ['./tests/unit/test_docs_match_code.py']="$fonts"
+            ['./tests/unit/test_install.py']="$chrome"
+            ['./tests/unit/test_install_packages.py']="$fonts"
+            ['./tests/unit/test_project_rules.py']="$agy|$chrome"
+            ['./tests/unit/test_shell_ui.py']="$dns"
+            ['./tests/unit/test_speed_test.py']="$speed|\.cloudflare"
+            ['./tests/unit/test_startmenu_maintenance.py']="$agy"
+            ['./tests/unit/test_startmenu_packages.py']="$chrome"
           )
-          declare -A allowed=()
-          for path in "${allowlist[@]}"; do
-            allowed["$path"]=1
-          done
 
           unexpected=()
-          while IFS= read -r file; do
-            if [[ -z "${allowed[$file]:-}" ]]; then
-              unexpected+=("$file")
+          while IFS=: read -r file token; do
+            if [[ -z "${allowed[$file]:-}" || ! "$token" =~ ^(${allowed[$file]})$ ]]; then
+              unexpected+=("$file: $token")
             fi
-          done < <(grep -rlIiE 'cloudflare|google' --exclude-dir=.git . || true)
+          done < <(grep -rIioE '[[:alnum:]._/:@-]*(cloudflare|google)[[:alnum:]._/:@-]*' \
+            --exclude-dir=.git . | grep -v '^\./\.github/workflows/security\.yml:' || true)
 
           if (( ${#unexpected[@]} > 0 )); then
             echo "ERROR: apariciones no permitidas fuera de la lista de excepciones:" >&2
-            for file in "${unexpected[@]}"; do
-              grep -niHE 'cloudflare|google' -- "$file" >&2 || true
-            done
+            printf '%s\n' "${unexpected[@]}" >&2
             failed=1
           fi
 
