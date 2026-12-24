@@ -4455,6 +4455,15 @@ ShellRoot {
         listing.forgetPermissive();
         check("pf_outside_forget", armedOutside && !listingView.readConfirming && !openCard.visible
             && forgotten(listing, listingView));
+
+        // The return to enforcing reads the summary again when its confirmation closes: the list read
+        // before is forgotten first, as with Actualizar, so it never sits next to the new summary.
+        okSummary(enforcing);
+        answer(enforcing, goodText);
+        const listedBefore = enforcing.permissiveStatus === "ok" && rows(enforcingView).length === 2;
+        enforcing.lastAction = {action: "set-enforcing", fields: {operation: "enforcing"}, revert: null};
+        enforcing.afterAction();
+        check("pa_after_enforcing", listedBefore && enforcing.loading && forgotten(enforcing, enforcingView));
     }
 
     // What needs the real processes to start, to be stopped and to end (the helper sleeps).
@@ -4475,10 +4484,15 @@ ShellRoot {
             check("pc_read_waits", closing.loadPermissive() === false && !closing.permissiveLoading
                 && !closing.permissiveStarting);
             closing.clearPermissivePreview();
+            // The button does not look active while the stopped read's process is still alive.
+            check("pc_button_inactive", closingView.permissiveRunning
+                && !named(closingView, "selinuxPermissiveLoad").interactive);
             named(closingView, "selinuxPermissiveLoad").clicked();
             check("pc_button_waits", !closingView.readConfirming && !closing.permissivePreviewLoading);
             stage = 2;
         } else if (stage === 2 && !closing.permissiveRunning) {
+            check("pc_button_active", !closingView.permissiveRunning
+                && named(closingView, "selinuxPermissiveLoad").interactive);
             check("pc_old_end_ignored", forgotten(closing, closingView));
             check("pc_again", closing.requestPermissivePreview() === true && closing.permissivePreviewLoading);
             closing.clearPermissivePreview();

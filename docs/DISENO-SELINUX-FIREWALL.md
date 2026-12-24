@@ -1318,7 +1318,7 @@ textual `\uFE0E`.
   - `SelinuxSummaryView.qml`: pantalla de resumen de estado de solo lectura,
     salvo `[Volver a Enforcing]` y la lectura explícita (con vista previa,
     confirmación y autorización) de los dominios permisivos, que se olvida al
-    cerrar, al pulsar Actualizar y cada vez que se vuelve a leer el resumen.
+    cerrar, al pulsar Actualizar, al volver a Enforcing y cada vez que se vuelve a leer el resumen.
   - `SelinuxBooleansView.qml`: buscador, filtros por categoría e interruptores de booleanos.
   - `SelinuxContextsView.qml`: sub-pestañas Archivos y Puertos + comprobador de ruta.
   - `SelinuxAlertsView.qml`: lista de avisos de `setroubleshoot`, detalles desplegables y soluciones sugeridas.

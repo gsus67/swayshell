@@ -54,6 +54,8 @@ Item {
     readonly property bool canRead: status === "ok" && mode !== "disabled"
     readonly property string permissiveStatus: selinux ? selinux.permissiveStatus : ""
     readonly property bool permissiveReading: Boolean(selinux && selinux.permissiveLoading)
+    // The process of a stopped read has not ended yet: the service does not preview another until it has.
+    readonly property bool permissiveRunning: Boolean(selinux && selinux.permissiveRunning)
     readonly property var permissiveDomains: permissiveStatus === "ok" ? selinux.permissiveDomains : []
     readonly property bool hasPermissive: permissiveDomains.length > 0
     readonly property string permissiveText: {
@@ -585,7 +587,7 @@ Item {
                     objectName: "selinuxPermissiveLoad"
                     label: I18n.t("selinux.permissive_load")
                     interactive: !view.busy && !view.confirming && !view.readConfirming
-                        && !view.permissiveReading
+                        && !view.permissiveReading && !view.permissiveRunning
                     color: Theme.surfaceGlass
                     onClicked: if (interactive) view.armPermissive()
                 }
