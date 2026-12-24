@@ -208,7 +208,7 @@ Item {
         required property bool input
 
         readonly property var node: audio ? (input ? audio.source : audio.sink) : null
-        readonly property bool ready: !!(node && node.ready && node.audio)
+        readonly property bool ready: !!(node?.audio) && (input ? audio.sourceReady : audio.sinkReady) === true
         readonly property var choices: audio ? (input ? (audio.inputs ?? []) : (audio.outputs ?? [])) : []
         readonly property string volumeIcon: Icons.glyph(input
             ? (ready && !node.audio.muted ? "microphone" : "microphone-muted")

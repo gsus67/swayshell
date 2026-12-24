@@ -398,7 +398,7 @@ class AudioBindingTests(unittest.TestCase):
                 const widget = {services: {audio: service}, I18n, text: ''};
                 const widgetScope = vm.createContext(widget);
                 const source = bind('modules/audio/Widget.qml', widget, widgetScope);
-                for (const name of ['available', 'icon', 'text', 'showText']) {
+                for (const name of ['available', 'icon', 'tooltip', 'text', 'showText']) {
                     const binding = source.match(new RegExp('^    ' + name + ': (.*)$', 'm'));
                     if (binding || (name !== 'text' && name !== 'showText')) {
                         Object.defineProperty(widget, name, {get: () => vm.runInContext(binding[1], widgetScope)});
@@ -446,14 +446,72 @@ class AudioBindingTests(unittest.TestCase):
             const pending = widget.text;
             sink.audio = {volume: 1, muted: false}; sink.ready = true;
             panel.input = false;
+            // The dummy output is no output: the icon, the tooltip, the percentage and the panel say so.
             const ready = {text: widget.text, icon: widget.icon, outputs: service.outputs.length,
-                           panelDetail: panel.detail};
+                           panelDetail: panel.detail, sinkReady: service.sinkReady, percentage: service.percentage,
+                           noDevice: widget.tooltip === widget.I18n.t('audio.no_device')};
             sink.audio.muted = true;
             const muted = widget.icon;
             pipewire.defaultAudioSink = null; pipewire.nodes.values = [];
             result = {pending, ready, muted, removed: widget.text, available: widget.available};
-        """), {"pending": "", "ready": {"text": "", "icon": "audio-high", "outputs": 1, "panelDetail": "100%"},
-               "muted": "audio-muted", "removed": "", "available": True})
+        """), {"pending": "", "ready": {"text": "", "icon": "audio-unavailable", "outputs": 0, "panelDetail": "",
+                                        "sinkReady": False, "percentage": 0, "noDevice": True},
+               "muted": "audio-unavailable", "removed": "", "available": True})
+
+    def test_a_real_output_is_ready_and_the_dummy_microphone_is_not(self):
+        self.assertEqual(self.scenario("""
+            pipewire.ready = true;
+            const sink = {ready: true, audio: {volume: 1, muted: false}, type: nodeTypes.AudioSink, isSink: true,
+                          isStream: false, name: 'alsa_output.pci', description: 'Altavoces'};
+            const dummy = {ready: true, audio: {volume: 0.5, muted: false}, type: nodeTypes.AudioSource,
+                           isSink: false, isStream: false, name: 'auto_null', description: 'Dummy Output'};
+            pipewire.defaultAudioSink = sink; pipewire.defaultAudioSource = dummy;
+            pipewire.nodes.values = [sink, dummy];
+            panel.input = true;
+            result = {sinkReady: service.sinkReady, icon: service.icon, sourceReady: service.sourceReady,
+                      inputIcon: service.inputIcon, inputPercentage: service.inputPercentage,
+                      panelDetail: panel.detail};
+        """), {"sinkReady": True, "icon": "audio-high", "sourceReady": False, "inputIcon": "microphone-muted",
+               "inputPercentage": 0, "panelDetail": ""})
+
+    def test_the_dummy_devices_are_no_choice_and_no_gesture_acts_on_them(self):
+        self.assertEqual(self.scenario("""
+            pipewire.ready = true;
+            const node = (name, type, isSink, volume) => ({name, type, isSink, isStream: false, ready: true,
+                                                            audio: {volume, muted: false}});
+            const real = node('alsa_output.pci', nodeTypes.AudioSink, true, 0.5);
+            const dummy = node('auto_null', nodeTypes.AudioSink, true, 0.5);
+            const dummyInput = node('auto_null', nodeTypes.AudioSource, false, 0.5);
+            const mic = node('alsa_input.pci', nodeTypes.AudioSource, false, 0.5);
+            pipewire.nodes.values = [real, dummy, dummyInput, mic];
+            pipewire.defaultAudioSink = dummy; pipewire.defaultAudioSource = dummyInput;
+            panel.input = false;
+            const outputs = panel.choices.map(n => n.name);
+            panel.input = true;
+            const inputs = panel.choices.map(n => n.name);
+            // The middle click and the wheel of the loose module and of the single button.
+            service.toggleMute(service.sink);
+            service.adjust(120);
+            service.adjust(-120);
+            service.setVolume(dummy, 1);
+            service.toggleMute(dummyInput);
+            service.select(dummy, false);
+            service.select(dummyInput, true);
+            const untouched = {muted: dummy.audio.muted, volume: dummy.audio.volume,
+                               inputMuted: dummyInput.audio.muted, inputVolume: dummyInput.audio.volume,
+                               preferred: pipewire.preferredDefaultAudioSink,
+                               preferredInput: pipewire.preferredDefaultAudioSource,
+                               tracked: service.tracked.map(n => n.name)};
+            // A real output keeps answering to them.
+            pipewire.defaultAudioSink = real;
+            service.toggleMute(service.sink);
+            service.adjust(120);
+            result = {outputs, inputs, untouched, realMuted: real.audio.muted, realVolume: real.audio.volume};
+        """), {"outputs": ["alsa_output.pci"], "inputs": ["alsa_input.pci"],
+               "untouched": {"muted": False, "volume": 0.5, "inputMuted": False, "inputVolume": 0.5,
+                             "preferred": None, "preferredInput": None,
+                             "tracked": ["alsa_output.pci", "auto_null", "auto_null", "alsa_input.pci"]},
+               "realMuted": True, "realVolume": 0.55})
 
     def test_no_sources_omits_the_input_volume_label(self):
         self.assertEqual(self.scenario("""

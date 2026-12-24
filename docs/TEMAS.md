@@ -523,15 +523,17 @@ Con el teclado:
 - **Espacio** o **Intro** accionan el mosaico;
 - **Escape** cierra el panel.
 
-El botón de la barra reúne los iconos de red, volumen y batería disponibles; la
-batería baja sin cargador se marca en rojo. Si no hay ninguno de los tres,
+El botón de la barra reúne los iconos de red, Bluetooth, volumen y batería
+disponibles, en ese orden, con la misma condición que su módulo suelto (el de
+volumen sigue ahí sin dispositivo de salida, con el icono de salida ausente); la
+batería baja sin cargador se marca en rojo. Si no hay ninguno de los cuatro,
 muestra el icono genérico. **No molestar** no tiene módulo propio: está en
 su mosaico y en el centro de notificaciones.
 
 #### Sin iconos repetidos
 
 Con Eleven o CrystalShell, mientras este botón está en la barra, los módulos
-sueltos `network`, `audio` y `battery` cuyo icono ya muestra no aparecen, sin
+sueltos `network`, `bluetooth`, `audio` y `battery` cuyo icono ya muestra no aparecen, sin
 huecos. No se cambia la configuración: al elegir otro tema, o si quitas
 `quicksettings`, vuelven a la barra al momento. Se decide en cada pantalla, según
 cómo quedaría la barra con esos módulos ya ocultos: si el botón no cabría en ella
@@ -643,8 +645,8 @@ mosaicos, sin cambiar la distribución interna de los demás paneles.
   los paneles siguen a la barra. Si fijas un porcentaje, manda el tuyo, también
   recortado a ese tope.
 - El botón de Inicio usa el color de acento y mide al menos 40 px de ancho.
-- Ajustes rápidos muestra en un solo botón los iconos de red, volumen y batería
-  disponibles; si no hay ninguno, conserva su icono general. Los módulos sueltos
+- Ajustes rápidos muestra en un solo botón los iconos de red, Bluetooth, volumen y
+  batería disponibles; si no hay ninguno, conserva su icono general. Los módulos sueltos
   con esos iconos no se repiten a su lado (ver
   [Sin iconos repetidos](#sin-iconos-repetidos)).
 - El panel de Ajustes rápidos muestra los mismos seis

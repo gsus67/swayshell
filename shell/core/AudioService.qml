@@ -12,11 +12,14 @@ Scope {
     // Loading this service establishes module availability. Server sync/defaults
     // describe device state, and must never hide the widget during startup/hotplug.
     readonly property bool available: true
-    readonly property bool sinkReady: !!(sink && sink.ready && sink.audio)
-    readonly property bool sourceReady: !!(source && source.ready && source.audio)
+    // PipeWire's dummy device "auto_null" stands in when there is no real one: it is no audio, so it is
+    // never ready, never offered as a choice and no gesture acts on it.
+    readonly property bool sinkReady: !!(sink && sink.ready && sink.audio && !isDummy(sink))
+    readonly property bool sourceReady: !!(source && source.ready && source.audio && !isDummy(source))
+    // Every audio node, the dummy one included, so that all of them are tracked.
     readonly property var audioNodes: Pipewire.nodes.values.filter(node => (node.type & PwNodeType.Audio) && !node.isStream)
-    readonly property var outputs: audioNodes.filter(node => node.isSink)
-    readonly property var inputs: audioNodes.filter(node => !node.isSink)
+    readonly property var outputs: audioNodes.filter(node => node.isSink && !isDummy(node))
+    readonly property var inputs: audioNodes.filter(node => !node.isSink && !isDummy(node))
     readonly property var streams: Pipewire.nodes.values.filter(node => node.isStream
         && (node.type & PwNodeType.AudioOutStream) === PwNodeType.AudioOutStream)
     readonly property int percentage: sinkReady ? Levels.percent(sink.audio.volume) : 0
@@ -30,18 +33,22 @@ Scope {
         objects: audio.audioNodes.concat(audio.streams)
     }
 
+    function isDummy(node: var): bool {
+        return !!node && node.name === "auto_null";
+    }
+
     function setVolume(node: var, value: real): void {
-        if (node && node.ready && node.audio)
+        if (node && node.ready && node.audio && !isDummy(node))
             node.audio.volume = Levels.clamp(value, node.isStream ? streamMaxVolume : 1);
     }
 
     function toggleMute(node: var): void {
-        if (node && node.ready && node.audio)
+        if (node && node.ready && node.audio && !isDummy(node))
             node.audio.muted = !node.audio.muted;
     }
 
     function adjust(direction: real): void {
-        if (sink && sink.ready && sink.audio && direction !== 0)
+        if (sinkReady && direction !== 0)
             setVolume(sink, Levels.step(sink.audio.volume, direction));
     }
 
