@@ -549,9 +549,9 @@ Se quita de todas las que existan, no solo de la que usó la instalación: cada
 `XDG_CURRENT_DESKTOP` (`sway` si no está definida), en minúsculas y en su orden;
 se ignoran los que no son válidos (solo letras ASCII (a-z, A-Z), cifras, `_` y
 `-`, y sin empezar por `_` ni `-`). Una lista que es un enlace, una carpeta u otro
-archivo que no es normal no se edita y hace que la desinstalación termine con
-error, pero las demás listas se limpian igualmente; el lanzador y las copias
-antiguas se conservan entonces.
+archivo que no es normal no se edita: este paso falla y lo avisa por el error
+estándar, pero la desinstalación continúa y termina bien. Las demás listas se
+limpian igualmente; el lanzador y las copias antiguas se conservan entonces.
 
 El lanzador es de swayshell si el archivo empieza por `[Desktop Entry]` seguido
 de la línea `X-Swayshell-RunExe=true`. Si no la lleva (lo sustituiste o lo

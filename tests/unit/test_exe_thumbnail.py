@@ -129,9 +129,9 @@ class ExeThumbnailTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 exe_thumbnail.removable()
         exe_thumbnail.setup(True)
-        with patch.object(exe_thumbnail, "registration", side_effect=ValueError("Invalid thumbnailer path")):
-            with self.assertRaises(ValueError):
-                exe_thumbnail.removable()
+        with patch.object(exe_thumbnail, "registration", side_effect=ValueError("Invalid thumbnailer path")), \
+                self.assertRaises(ValueError):
+            exe_thumbnail.removable()
         path = exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION
         path.write_text("[Thumbnailer Entry]\nExec=/usr/bin/mine %i %o\n")
         with self.assertRaises(exe_thumbnail.Conflict):

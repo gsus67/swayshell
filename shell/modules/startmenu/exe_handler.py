@@ -47,7 +47,8 @@ def legacy_copies(env):
     ~/.local/share; later versions copied it under XDG_DATA_HOME without using it.
     A foreign script keeps its launcher. A foreign launcher under ~/.local/share, when that is
     not the data home, keeps the script only if it names swayshell-run-exe.sh; otherwise the
-    script is yielded (and deleted) alone.
+    script is yielded (and deleted) alone. If that launcher is a link, not a regular file or
+    cannot be read, the script is kept too, even when the launcher does not name it.
     """
     data = user_path("XDG_DATA_HOME", ".local/share")
     for share in dict.fromkeys((data, Path.home() / ".local/share")):
