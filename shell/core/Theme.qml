@@ -289,8 +289,10 @@ Singleton {
     readonly property string rowStyle: shape.rowStyle
     readonly property int spacing: livePalette.spacing ?? palette.spacing ?? selectedTheme.spacing ?? bundled.spacing ?? 8
     readonly property string fontFamily: configuredFont || livePalette.font || palette.font || selectedTheme.font || "JetBrainsMono Nerd Font"
-    readonly property int bodyFontSize: 13
-    readonly property int labelFontSize: 11
+    // Interface text size in percent (appearance textScale); the panels are sized from the body font.
+    property int textScale: 100
+    readonly property int bodyFontSize: Math.round(13 * textScale / 100)
+    readonly property int labelFontSize: Math.round(11 * textScale / 100)
     readonly property int glyphMeasureSize: 64
     readonly property int rowHeight: 28
     // With a notification centre the clock panel also holds the history.

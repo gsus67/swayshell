@@ -1551,6 +1551,18 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(self.config()["font"], "")
         self.assertEqual(self.config()["bar"]["iconFont"], "")
 
+    def test_text_scale_is_saved_published_listed_and_restored_to_the_default(self):
+        runtime = self.root / "state/swayshell/resolved.json"
+        self.assertEqual(self.run_cli("appearance", "textScale", "130")[0], 0, self.err.getvalue())
+        self.assertEqual(self.config()["textScale"], 130)
+        self.assertEqual(json.loads(runtime.read_text())["textScale"], 130)
+        self.assertEqual(json.loads(self.run_cli("list", "--settings")[1])["textScale"], 130)
+        self.assertNotEqual(self.run_cli("appearance", "textScale", "120")[0], 0)
+        self.assertEqual(self.config()["textScale"], 130)
+        self.assertEqual(self.run_cli("appearance", "textScale", "100")[0], 0, self.err.getvalue())
+        self.assertEqual(json.loads(runtime.read_text())["textScale"], 100)
+        self.assertEqual(json.loads(self.run_cli("list", "--settings")[1])["textScale"], 100)
+
     def test_existing_theme_ids_are_resolved_on_read(self):
         config = self.root / "config/swayshell/config.json"
         config.parent.mkdir(parents=True)
@@ -1570,7 +1582,7 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(self.run_cli("appearance", "theme", "cielo")[0], 0)
         runtime = self.root / "state/swayshell/resolved.json"
         state = json.loads(runtime.read_text())
-        del state["panels"], state["font"]
+        del state["panels"], state["font"], state["textScale"]
         state["theme"]["font"] = "Old Font"
         runtime.write_text(json.dumps(state))
         self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0, self.err.getvalue())

@@ -191,6 +191,9 @@ ShellRoot {
             accent: "#" + String(Theme.accent).slice(-6),
             accent_text: "#" + String(Theme.accentText).slice(-6)
         }) : ""
+        // GTK's text-scaling-factor follows the interface text size.
+        readonly property string textScale: root.loadedRevision ? (Theme.textScale / 100).toFixed(2) : ""
+        onTextScaleChanged: gtkRefresh.restart()
         onModeChanged: gtkRefresh.restart()
         onWindowOpacityChanged: gtkRefresh.restart()
         onPaletteChanged: gtkRefresh.restart()
@@ -220,7 +223,7 @@ ShellRoot {
                 "--expand-environment=no", "-p", "NoNewPrivileges=yes",
                 ...envArgs,
                 "--", "/usr/bin/python3", "-B", Quickshell.shellPath("../scripts/gtk-appearance.py"),
-                "theme", gtkTheme.palette, gtkTheme.mode, gtkTheme.windowOpacity];
+                "theme", gtkTheme.palette, gtkTheme.mode, gtkTheme.windowOpacity, gtkTheme.textScale];
             gtkTheme.running = true;
         }
     }
@@ -273,6 +276,7 @@ ShellRoot {
                 Theme.iconSet = candidate.bar.iconSet;
                 Theme.configuredIconFont = candidate.bar.iconFont;
                 Theme.configuredFont = candidate.font;
+                Theme.textScale = candidate.textScale;
                 Theme.barOpacity = candidate.bar.opacity;
                 Theme.panelOpacity = candidate.bar.panelOpacity;
                 Theme.barColor = candidate.bar.color;

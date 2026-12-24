@@ -93,6 +93,7 @@ def _resolve(config, modules, errors, theme, installed, lang):
     return {
         "version": 1, "lang": lang, "theme": theme, "bar": config["bar"],
         "panels": config["panels"], "font": config["font"],
+        "textScale": config["textScale"],
         "idle": config["idle"], "dock": config["dock"],
         "layout": layout, "modules": active,
     }, ordered_report

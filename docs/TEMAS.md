@@ -217,6 +217,23 @@ swayshellctl appearance panels.animation false   # o true
 Una versión anterior rechaza este campo: borra `panels.animation` de
 `config.json` antes de volver atrás.
 
+## Tamaño del texto
+
+Ajustes → Pantalla → «Tamaño del texto de la interfaz» (o `swayshellctl
+appearance textScale 130`) escala el texto de swayshell al 100 % (por defecto),
+115 %, 130 % o 150 %. Los paneles y los menús se dimensionan desde el texto,
+así que crecen con él; la altura de la barra no cambia (se ajusta con
+`bar.height`) y el texto de la barra sigue a esa altura. El cambio se aplica al
+instante, sin reiniciar, en todos los temas, y «Por defecto» (`100`) lo
+restaura.
+
+Con el mismo valor se fija el factor de texto de las aplicaciones GTK
+(`text-scaling-factor` de `org.gnome.desktop.interface`, con el mismo mecanismo
+que el tema GTK). No hay un mecanismo equivalente para las aplicaciones Qt: las
+aplicaciones Qt conservan su tamaño. No se añade ninguna comprobación al
+arrancar. Se guarda en `textScale` (entero; una versión anterior rechaza este
+campo: bórralo de `config.json` antes de volver atrás).
+
 ## Vista de tareas
 
 Solo en `eleven` y `crystalshell`, `swayshellctl task-view` (o **Super+Tab**, si

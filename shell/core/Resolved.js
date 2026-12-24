@@ -342,6 +342,7 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
         && (panelBackground.mode === "auto" || backgroundMode(panelBackground.mode))
         && validBackgroundTransparency(panelBackground);
     const font = own(candidate, "font") ? candidate.font : "";
+    const textScale = own(candidate, "textScale") ? candidate.textScale : 100;
     const modeValid = ["auto", "dark", "light"].includes(panelMode);
     const themeAccents = object(candidate.theme) && object(candidate.theme.namedAccents)
         ? candidate.theme.namedAccents : {};
@@ -354,6 +355,7 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
         || (iconSet !== "unicode" && iconSet !== "nerd" && iconSet !== "auto")
         || !fontName(iconFont)
         || !fontName(font)
+        || ![100, 115, 130, 150].includes(textScale)
         || !["plano", "gotas", "islands", "flat"].includes(style)
         || typeof source !== "string"
         || typeof themeName !== "string"
@@ -416,7 +418,7 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
         version: 1, revision: candidate.revision, theme: candidate.theme, lang: language(candidate.lang),
         themeSource: hasThemeSource ? (source === "builtin" ? source : "swayshell") : undefined,
         themeName: hasThemeName ? (validThemeName(themeName) ? themeName : "cielo") : undefined,
-        panels: validPanels ? panels : {background: {mode: "auto"}}, font: font,
+        panels: validPanels ? panels : {background: {mode: "auto"}}, font: font, textScale: textScale,
         dock: dockState(candidate.dock),
         bar: {
             position: bar.position, height: bar.height, margin: bar.margin,

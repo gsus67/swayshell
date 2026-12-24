@@ -31,7 +31,7 @@ class ResolvedTests(unittest.TestCase):
 
     def candidate(self):
         return {"version": 1, "revision": "new", "theme": {}, "lang": "es",
-                "panels": {"background": {"mode": "auto"}}, "font": "",
+                "panels": {"background": {"mode": "auto"}}, "font": "", "textScale": 100,
                 "dock": {"enabled": False, "position": "bottom", "autohide": False},
                 "bar": {"position": "top", "height": 26, "margin": 4, "look": "swayshell", "style": "islands",
                         "opacity": 1, "panelOpacity": 1, "color": "", "iconSet": "unicode", "iconFont": "",
@@ -119,6 +119,16 @@ class ResolvedTests(unittest.TestCase):
         self.assertEqual(self.sanitize(value), value)
         self.assertIsNone(self.sanitize({**value, "font": "<b>Bad</b>"}))
         self.assertIsNone(self.sanitize({**value, "panels": {"background": {"mode": "blur"}}}))
+
+    def test_text_scale_defaults_to_one_hundred_and_accepts_only_the_choices(self):
+        value = self.candidate()
+        del value["textScale"]
+        self.assertEqual(self.sanitize(value)["textScale"], 100)
+        for scale in (100, 115, 130, 150):
+            self.assertEqual(self.sanitize({**value, "textScale": scale})["textScale"], scale)
+        for bad in (0, 99, 120, 151, "130", 1.15, None, True):
+            with self.subTest(scale=bad):
+                self.assertIsNone(self.sanitize({**value, "textScale": bad}))
 
     def test_panel_animation_survives_and_requires_a_boolean(self):
         value = self.candidate()
