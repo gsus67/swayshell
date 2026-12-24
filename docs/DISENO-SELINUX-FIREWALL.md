@@ -133,8 +133,8 @@ explícitamente** cualquier patrón incompatible con swayshell y Fedora:
 
 ### 2.0 Convivencia con el cortafuegos y navegación
 
-La ventana actual `FirewallWindow.qml` (cuyo título ya es `SwayShell Security`)
-evoluciona hacia **`SecurityWindow.qml`**, una ventana unificada con dos áreas
+La ventana anterior `FirewallWindow.qml` (cuyo título ya era `SwayShell Security`)
+evolucionó hacia **`SecurityWindow.qml`**, una ventana unificada con dos áreas
 hermanas —**SELinux** y **Cortafuegos**— accesibles desde:
 
 - **Inicio -> Sistema -> Seguridad**:
@@ -863,8 +863,8 @@ los métodos retirados.
 
 Todas las mutaciones de SELinux y Cortafuegos usan el mismo componente
 compartido (`CommandConfirmationCard.qml`), anclado en la parte superior del
-área visible (haciendo `scroller.contentY = 0` al abrirse, igual que ya hace
-`FirewallWindow.qml`):
+área visible (haciendo `scroller.contentY = 0` al abrirse, igual que ya hacía
+la ventana anterior, `FirewallWindow.qml`):
 
 ```text
 +---------------------------------------------------------------+
@@ -1230,7 +1230,7 @@ textual `\uFE0E`.
     métodos de parada y que `set-enabled off` se rechaza.
 
 #### Capa QML (`shell/ui/` y `shell/core/`)
-- **Nuevos componentes reutilizables en `shell/ui/`** (registrados en `shell/ui/qmldir`):
+- **Nuevos componentes reutilizables** (los tres están en `shell/core/` y se registran en `shell/core/qmldir`; en `shell/ui/qmldir` solo se añadió `SecurityPage.qml`):
   - `SecurityCard.qml`: tarjeta estándar (`Card` + `SectionHeading` extraídos de `FirewallView.qml`).
   - `CommandConfirmationCard.qml`: tarjeta universal de confirmación con resumen llano, caja de vista previa exacta seleccionable (`argv` con `pkexec` y botón **Copiar**, o llamada D-Bus sin **Copiar**, según 3.1), selector de alcance opcional (`Hasta reiniciar` / `Permanente`) y `ConfirmationButtons`.
   - `MissingPackageCard.qml`: tarjeta uniforme para herramientas oficiales ausentes (`policycoreutils-python-utils`, `setroubleshoot-server`, `firewalld`) con comando `sudo dnf install ...` y botón **Abrir terminal**.
@@ -1243,7 +1243,7 @@ textual `\uFE0E`.
   - `SelinuxAlertsView.qml`: lista de avisos de `setroubleshoot`, detalles desplegables y soluciones sugeridas.
 - **Modificaciones en archivos existentes**:
   - `shell/core/FirewallView.qml`: adoptar `SecurityCard`, `CommandConfirmationCard` y `MissingPackageCard`; mantener la vista sin interruptor ni confirmación de apagado (`firewalld` y `ufw`); aceptar `prefillPort(port, protocol)` desde SELinux.
-  - `shell/core/FirewallWindow.qml`: delegar en `SecurityWindow.qml` (o sustituirse manteniendo la propiedad `services.firewall` y el IPC `swayshell open firewall`).
+  - `shell/core/FirewallWindow.qml` (ya no existe): la sustituyen `SecurityWindow.qml` y `SecurityWindowBody.qml`, que mantienen el IPC `swayshell open firewall`.
   - `shell/core/Icons.qml`: añadir `shield`, `port` y `copy`.
   - `shell/shell.qml`: instanciar `SecurityWindow`, añadir IPC `open("selinux")` y `open("security")`, cerrar la ventana en `sessionLockScreen.onLockRequested`.
   - `shell/modules/startmenu/Panel.qml`: añadir entrada `SELinux` junto a `Cortafuegos` en `pages.security` con palabras clave de búsqueda (`SELinux booleans contextos alertas setroubleshoot`).
