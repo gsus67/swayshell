@@ -1,6 +1,8 @@
 import fcntl
 import itertools
 import os
+import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -15,7 +17,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import (STOP_SIGNALS, end_group, group_running, lock_within, popen_in_group,
-                                      probe_clock, read_line, read_until_closed, reap, run_in_group)
+                                      probe_clock, read_line, read_until_closed, reap, run_in_group,
+                                      with_probe_clock)
+
+QS = shutil.which("quickshell") or shutil.which("qs")
 
 # Keeps creating files in the given directory, for longer than any leader below stays;
 # bounded so a failing test cannot leave it forever.
@@ -292,3 +297,91 @@ class ProbeProcessTests(unittest.TestCase):
             with self.subTest(limit=limit, timeout=timeout), self.assertRaises(ValueError):
                 probe_clock(limit, timeout)
         probe_clock(14.5, 15)
+
+    def test_the_probe_clock_goes_in_once_with_the_name_of_each_probe(self):
+        tail = "    onTriggered: { if (clockMissing()) return; }\n}\n"
+        source = "Timer {\n    running: true\n    // PROBE_CLOCK\n" + tail
+        for name in ("CATALOGUE", "STARTMENU", "WINDOWS2"):
+            with self.subTest(name=name):
+                result = with_probe_clock(source, name)
+                self.assertNotIn("// PROBE_CLOCK", result)
+                self.assertNotIn("@NAME@", result)
+                self.assertEqual(result.count(f'console.error("{name}_NOCLOCK", '), 1)
+                self.assertEqual(result.count("function clockMissing()"), 1)
+                self.assertTrue(result.startswith("Timer {\n    running: true\n"))
+                self.assertTrue(result.endswith(tail))
+
+    def test_the_probe_clock_takes_the_indentation_of_its_mark(self):
+        for indent in ("", "    ", "\t\t", "            "):
+            with self.subTest(indent=indent):
+                result = with_probe_clock(f"{indent}// PROBE_CLOCK\n{indent}if (clockMissing()) return;\n", "DEEP")
+                lines = result.split("\n")[:-2]
+                self.assertTrue(lines and all(line.startswith(indent) for line in lines))
+                self.assertIn(f"\n{indent}function clockMissing() {{\n{indent}    if (isFinite", result)
+                self.assertTrue(result.endswith(f"{indent}}}\n{indent}if (clockMissing()) return;\n"))
+
+    def test_the_probe_clock_refuses_a_probe_without_exactly_one_place_for_it(self):
+        mark = "// PROBE_CLOCK"
+        for source in ("Timer {}\n", f"{mark}\n{mark}\n", f"x {mark}\n", f"{mark} later\n"):
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                with_probe_clock(source, "GUIDE")
+        for name in ("", "guide", "GUIDE_X", "GUIDE\n", "1GUIDE", "GUIDE}"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                with_probe_clock(f"{mark}\nif (clockMissing()) return;\n", name)
+
+    def test_the_probe_clock_refuses_a_probe_that_never_asks_for_it(self):
+        # The clock without the call leaves launchedAt NaN: no time is ever past the limit, the probe has none.
+        mark = "// PROBE_CLOCK"
+        for source in (f"Timer {{\n    {mark}\n    onTriggered: {{ Qt.exit(0); }}\n}}\n",
+                       f"{mark}\nonTriggered: {{ if (clockMissing) return; }}\n",
+                       # Named only in comments: not a call.
+                       f"{mark}\nonTriggered: {{ // if (clockMissing()) return;\n Qt.exit(0); }}\n",
+                       f"{mark}\nonTriggered: {{ /* if (clockMissing()) return; */ Qt.exit(0); }}\n"):
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                with_probe_clock(source, "GUIDE")
+        self.assertIn("clockMissing()", with_probe_clock(f"{mark}\nif (clockMissing()) return;\n", "GUIDE"))
+
+    def test_the_clock_of_the_probes_is_written_only_in_probe_process(self):
+        # Neither the check nor its message may be copied back into a probe (#441).
+        for path in sorted([*(ROOT / "tests").rglob("*.py"), *(ROOT / "tests").rglob("*.qml")]):
+            if path.name in ("probe_process.py", "test_probe_process.py"):
+                continue
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                # The old name of the launch time (#441): launchedAt is the only one left.
+                self.assertNotIn("startedAt", text)
+                # Only the variables of the clock: other PROBE_ ones (PROBE_REOPEN...) are not the clock's.
+                for variable in ("PROBE_LAUNCHED_AT", "PROBE_LIMIT_MS"):
+                    self.assertNotIn(f'Quickshell.env("{variable}")', text)
+                # What emits the marker (a QML console call), not a test that looks for it in the output.
+                self.assertIsNone(re.search(r"console\.\w+\(\s*[\"']\w*_NOCLOCK", text))
+                self.assertNotIn("isFinite(launchedAt)", text)
+
+    @unittest.skipUnless(QS, "Quickshell requerido")
+    def test_a_probe_without_its_clock_reports_its_name_and_ends_the_same_way(self):
+        shell = (
+            "import QtQuick\nimport Quickshell\nShellRoot {\n    Timer {\n"
+            "        running: true; interval: 20; repeat: true\n        // PROBE_CLOCK\n"
+            "        onTriggered: {\n            if (clockMissing())\n                return;\n"
+            '            console.log("CLOCKED", launchedAt > 0, limit);\n            Qt.exit(0);\n        }\n    }\n}\n')
+        cases = (("ONE", {}), ("TWO", {"PROBE_LAUNCHED_AT": "abc", "PROBE_LIMIT_MS": "5000"}),
+                 ("THREE", {"PROBE_LAUNCHED_AT": "1", "PROBE_LIMIT_MS": "0"}), ("FOUR", probe_clock(5, 10)))
+        for name, clock in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                (Path(directory) / "shell.qml").write_text(with_probe_clock(shell, name), encoding="utf-8")
+                env = {key: value for key, value in os.environ.items()
+                       if key not in ("PROBE_LAUNCHED_AT", "PROBE_LIMIT_MS", "WAYLAND_DISPLAY")}
+                env.update({"QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                            "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory,
+                            "XDG_STATE_HOME": directory, "XDG_DATA_HOME": directory, **clock})
+                result = run_in_group([QS, "-p", str(Path(directory) / "shell.qml"), "--no-color"], timeout=20, env=env)
+                output = result.stdout + result.stderr
+                if name == "FOUR":
+                    self.assertEqual(result.returncode, 0, output)
+                    self.assertIn("CLOCKED true 5000", output)
+                    self.assertNotIn("NOCLOCK", output)
+                else:
+                    self.assertEqual(result.returncode, 1, output)
+                    self.assertIn(f"{name}_NOCLOCK", output)
+                    self.assertIn("PROBE_LAUNCHED_AT and PROBE_LIMIT_MS are required", output)
+                    self.assertNotIn("CLOCKED", output)

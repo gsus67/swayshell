@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell")
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
-from tests.unit.probe_process import probe_clock, run_in_group
+from tests.unit.probe_process import probe_clock, run_in_group, with_probe_clock
 
 
 class CrystalLayoutTests(unittest.TestCase):
@@ -52,7 +52,7 @@ class CrystalLayoutTests(unittest.TestCase):
             self.assertNotIn("ReferenceError", output)
 
 
-PROBE = r'''
+PROBE = with_probe_clock(r'''
 import QtQuick
 import QtTest
 import Quickshell
@@ -201,16 +201,10 @@ ShellRoot {
     Timer {
         running: true; interval: 100; repeat: true
         property int phase: 0
-        // In time from the launch of qs, not in ticks (#436); the test hands over both.
-        readonly property double launchedAt: Number(Quickshell.env("PROBE_LAUNCHED_AT"))
-        readonly property double limit: Number(Quickshell.env("PROBE_LIMIT_MS"))
+        // PROBE_CLOCK
         onTriggered: {
-            // Without its clock the probe would have no limit of its own: fail at once (#436).
-            if (!(isFinite(launchedAt) && limit > 0)) {
-                console.error("CRYSTAL_NOCLOCK", "PROBE_LAUNCHED_AT and PROBE_LIMIT_MS are required");
-                Qt.exit(1);
+            if (clockMissing())
                 return;
-            }
             if (Date.now() - launchedAt > limit) {
                 console.error("CRYSTAL_TIMEOUT", phase, "after", Date.now() - launchedAt, "ms");
                 Qt.exit(1);
@@ -430,4 +424,4 @@ ShellRoot {
         }
     }
 }
-'''
+''', "CRYSTAL")
