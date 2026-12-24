@@ -472,9 +472,20 @@ el modo efectivo de la barra.
 
 `bar.background.transparency` y `panels.background.transparency` guardan
 porcentajes independientes en `config.json`. Admiten un entero de 0 a 100
-o `"auto"`. En modo cristal, Auto equivale al 40 % (16 % con el tema
-`crystalshell`) y el máximo aplicado es 80 %. En modo transparente, Auto equivale al 70 % y el fondo puede llegar al
-100 % de transparencia. El modo sólido conserva los fondos opacos. El ajuste
+o `"auto"`. En la barra, Auto pide el 40 % en modo cristal y el 70 % en modo
+transparente; en los paneles, el 20 % y el 28 %. Con el tema `crystalshell`,
+Auto pide el 16 % en cristal, tanto en la barra como en los paneles. El nivel
+pedido se recorta, tanto en la barra como en los paneles, según el tema y su
+modo claro u oscuro, hasta donde el texto y los acentos conservan un contraste
+de 4,5:1 sobre un fondo blanco o negro, sin contar con ningún desenfoque. En los
+temas incluidos ese tope queda entre el 2 y el 12 % en los paneles y entre el 2
+y el 24 % en la barra. Los máximos fijos del código (25 % y 32 % en los
+paneles, 80 % y 100 % en la barra, para cristal y transparente) quedan por
+encima de todos esos topes y no se alcanzan, de modo que cristal y transparente
+permiten el mismo máximo: solo cambia el nivel que pide Auto. El deslizador
+refleja ese tope y, si el tema no admite ninguna transparencia, queda
+desactivado con una nota que lo explica. El modo sólido conserva los fondos
+opacos. El ajuste
 afecta a fondos de barra, paneles, tarjetas y botones. El texto, los iconos
 y los bordes conservan su opacidad. En los paneles de brillo, Bluetooth,
 red, audio, CPU, GPU y memoria, los controles usan un relleno más tenue
@@ -527,6 +538,28 @@ Además admite `iconSize` (0, el predeterminado, usa la medida del tema),
 `detail` (segunda línea bajo la etiqueta; la letra se limita al 40 % de la
 altura de los controles de la barra) y `externalSurface` (el fondo lo pinta
 quien usa el control y la tinta sigue siendo la normal).
+
+Un control `compact` bajo el puntero o con el foco se pinta sobre el relleno
+`barHover`. Conserva allí su tinta de estado (aviso, crítico, urgente o acento)
+o la atenuada (`muted`, que no es un estado) si esta mantiene 4,5:1 sobre ese
+relleno, sobre un fondo negro y sobre uno blanco (`Theme.barHoverFits`). Si no,
+usa la tinta normal de la barra, que siempre lo cumple, y dibuja bajo el texto
+una marca cuya forma distingue el estado sin depender del color: línea simple
+para aviso y urgente (que toma la tinta de aviso), línea doble para crítico y un
+punto para el acento de un estado vivo (el túnel activo de `vpn`). La forma no
+se deduce del color: cada módulo fija junto a su tinta el estado que significa
+(`stateKind`: `warning`, `critical` o `accent`; vacío si no hay estado). Ni la
+tinta atenuada (`muted`) ni el acento fijo que solo identifica el botón de
+inicio y el menú del sistema son un estado: no llevan marca, y bajo el puntero o
+el foco el texto toma la tinta normal de la barra si su tinta no se lee sobre
+ese relleno. Una tinta transparente (`Theme.clear`, la del glifo genérico que
+oculta Ajustes rápidos al mostrar sus iconos de estado) no tiene nada que leer:
+se conserva transparente bajo el puntero y el foco. Cada línea de la marca mide
+1 px de grosor y el punto 3×3 px; queda dentro del botón y bajo el texto y el
+icono (pegada al borde inferior en la barra más baja). En los controles de
+panel, un chip con relleno de acento (el editor de la disposición de la barra)
+dibuja el foco con un borde del color de su tinta (`focusRing`), para
+distinguirlo del puntero.
 
 Después de editar `config.json`, ejecuta `swayshellctl apply`: el cambio se
 publica en `resolved.json` y se aplica en caliente. Los cambios de disposición
@@ -720,7 +753,11 @@ ejecuta `bin/swayshellctl apply`.
   `zenpower` en `/sys/class/hwmon/*/temp*_input`. Descarta lecturas no
   numéricas, cero, negativas o mayores de 150 °C. El panel muestra cada
   sensor. A partir de 75 °C usa `Theme.warning` y de 90 °C `Theme.critical`
-  (`warning` si el tema no define `critical`). Usa los colores del tema.
+  (si el tema no define `critical`, este toma el color del texto del tema).
+  Usa los colores del tema. Bajo
+  el puntero o el foco conserva ese color si mantiene 4,5:1 sobre el relleno
+  que toma el control; si no, usa la tinta normal y dibuja bajo el texto una
+  línea simple (aviso) o doble (crítico).
 
 Las lecturas proc/sysfs usan `FileView`, sin procesos. El descubrimiento con
 `FolderListModel` sigue los enlaces a directorios de `/sys/class/hwmon`:
@@ -1789,6 +1826,27 @@ Los únicos imports de swayshell permitidos para un módulo son `qs.core` y
 (descripción accesible) y `visualState` (`active` o `warning`). Opcionalmente
 `iconSource` (imagen local que sustituye al glifo cuando ya ha cargado; hasta entonces se ve el glifo) e `iconTone`
 (`dark` o `light`, para teñir una imagen monocroma con el color del indicador).
+`contentColor` fija la tinta del texto y del icono (por defecto, la de la
+barra). Hay dos excepciones. Con `visualState` `warning` la tinta es la de
+aviso, sea cual sea `contentColor`. Con `active` en el aspecto `catppuccin`, el
+relleno es de acento, con su propia tinta y texto en negrita. En el aspecto
+`swayshell`, el predeterminado, `active` no cambia nada: sus controles son
+planos y solo los espacios de trabajo marcan el activo, con un cuadrado.
+Si un módulo usa `contentColor` para señalar un estado (por ejemplo
+`Theme.warning` o `Theme.critical`), debe fijar junto a ella `stateKind`:
+`warning`, `critical` o `accent` (un estado vivo). Vacío, el valor por defecto,
+significa que no hay estado. Bajo el puntero o el foco, donde la tinta no se
+lee sobre el relleno que toma el control, el texto, el glifo y la imagen con
+`iconTone` toman la tinta normal de la barra. El estado se muestra entonces con
+una marca bajo ellos: una línea (`stateKind` `warning`), dos (`critical`) o un
+punto (`accent`). Solo un módulo con panel (`hasPanel`) tiene puntero y foco.
+Sin panel no entra con el tabulador, no responde al puntero y no hay marca ni
+cambio de tinta. `visualState` `warning` no necesita `stateKind`: usa la tinta
+de aviso y la marca de una línea, como `stateKind` `warning`. Con `active` en
+`catppuccin` no fijes `stateKind`: el relleno de acento sustituye la tinta del
+estado y no hay marca, tampoco bajo el puntero o el foco. Sin `stateKind` ni
+`visualState` `warning` no hay marca: la tinta se sustituye por la normal de la
+barra donde no se lee, sin distinguir el estado.
 También ofrece `barPosition` (`top`, `bottom`, `left` o `right`), útil para
 abrir menús alejándose de la barra, y `detailText`, una segunda línea que
 acompaña a `text` en barras horizontales cuando el widget muestra texto.

@@ -284,10 +284,8 @@ class ShellSourceTests(unittest.TestCase):
 
         # What may keep an opacity of its own, and why.
         allowed = {
-            # An absent workspace is only less prominent: it is always usable (no `interactive`).
-            "shell/modules/workspaces/Widget.qml": 1,
-            # Not usable yet is as dim as any unavailable button; a module that is not active is less prominent.
-            "shell/modules/startmenu/BarLayoutEditor.qml": 1,
+            # An absent workspace or a module that is not active is told apart by its muted ink, never
+            # by a faded label (it would fall under 4.5:1); not usable yet dims through `interactive`.
             # Busy keeps `interactive` true to answer with the notice, so the button cannot dim it.
             "shell/ui/WifiJoinForm.qml": 1,
         }
@@ -310,7 +308,40 @@ class ShellSourceTests(unittest.TestCase):
                                         [part.strip() for part in interactive.split("&&")])
         self.assertEqual(seen, allowed)
         editor = strip_qml_comments((ROOT / "shell/modules/startmenu/BarLayoutEditor.qml").read_text(encoding="utf-8"))
-        self.assertRegex(editor, r'opacity:\s*!editor\.ready\s*\?\s*Theme\.disabledControlOpacity')
+        self.assertRegex(editor, r'interactive:\s*editor\.ready\b')
+        self.assertRegex(editor, r'color:\s*hovered \|\| activeFocus \? Theme\.accent : Theme\.panelBackground')
+        self.assertRegex(editor, r'contentColor:\s*hovered \|\| activeFocus \? Theme\.accentText\s*'
+                                 r':\s*editor\.modules\?\.\[modelData\]\?\.status === "active"'
+                                 r'\s*\?\s*Theme\.text\s*:\s*Theme\.muted')
+        # The chip's fill is the accent under the pointer and the focus, so the focus ring is its own ink.
+        self.assertRegex(editor, r'focusRing:\s*Theme\.accentText')
+        # A bar control under the pointer or the focus sits on barHover, where only the foreground always keeps
+        # 4.5:1: the state ink stays where it reads (barHoverInk) and, where it gives way, a line marks the state.
+        button = strip_qml_comments((ROOT / "shell/ui/IconButton.qml").read_text(encoding="utf-8"))
+        self.assertRegex(button, r'onBarHover:\s*compact && !accentFilled && !externalSurface'
+                                 r' && \(hovered \|\| activeFocus\)')
+        self.assertRegex(button, r'stateInk:\s*urgent \? Theme\.warning : contentColor')
+        self.assertRegex(button, r':\s*button\.onBarHover \? Theme\.barHoverInk\(button\.stateInk\)\s*'
+                                 r':\s*button\.stateInk')
+        self.assertRegex(button, r'stateMarked:\s*onBarHover && !showWorkspaceMarker && stateShape !== ""'
+                                 r'\s*&& !Theme\.barHoverFits\(stateInk\)\s*readonly')
+        # The form comes from the kind the owner sets, never from comparing colors: single (warning and urgent, which
+        # takes the warning ink), double (critical), dot (accent) and none otherwise. The offscreen probe in test_bar_modules_theme loads it
+        # and checks what is drawn.
+        self.assertRegex(button, r'property string stateKind:\s*""')
+        self.assertRegex(button, r'stateShape:\s*urgent \? "single" : stateKind === "critical" \? "double"\s*'
+                                 r':\s*stateKind === "warning" \? "single" : stateKind === "accent" \? "dot" : ""')
+        self.assertNotIn("colorEqual", button)
+        # The fixed accent that only identifies the start menu and the system menu is no state.
+        for module in ("startmenu", "systemmenu"):
+            widget = strip_qml_comments((ROOT / f"shell/modules/{module}/Widget.qml").read_text(encoding="utf-8"))
+            self.assertNotIn("stateKind", widget)
+        self.assertRegex(button, r'objectName: "stateMark"[^\n]*(?:\n[^\n]*)*?visible: button\.stateMarked')
+        self.assertEqual(button.count("color: Theme.barForeground\n            visible: button.stateShape"), 2)
+        self.assertRegex(button, r'border\.color:\s*focusRing')
+        self.assertRegex(button, r'property color focusRing:\s*Theme\.accent')
+        workspaces = strip_qml_comments((ROOT / "shell/modules/workspaces/Widget.qml").read_text(encoding="utf-8"))
+        self.assertRegex(workspaces, r'contentColor:\s*inUse\s*\?\s*Theme\.barForeground\s*:\s*Theme\.muted')
 
     def test_selected_choices_declare_themselves_checked_so_they_stay_full(self):
         # #366: the option chosen is not usable only because it is the current one, and must not dim.
@@ -733,7 +764,7 @@ ShellRoot {
         const caption = part(inactive, "caption");
         const urgentCaption = part(urgent, "caption");
         return {flat: Theme.flatBar, bar: Theme.barBackground.a, status: status.width,
-            barColor: Theme.barBackground.toString(),
+            barColor: Theme.barBackground.toString(), barLimit: Theme.barContrastLimit,
             barContrast: (Theme.luminance(Theme.barBackground) + 0.05) / (Theme.luminance(Theme.barForeground) + 0.05),
             clock: clock.color.a, font: Theme.barFontFamily,
             mark: [marker.visible, marker.width, marker.height, marker.color.toString()],
@@ -787,7 +818,8 @@ ShellRoot {
             self.assertEqual((sway_look["bar"], sway_look["status"], sway_look["clock"]), (0, 21, 0))
             self.assertEqual(sway_look["font"], "JetBrainsMono Nerd Font")
             self.assertEqual(sway_look["mark"], [True, 10, 10, "#445566"])
-            self.assertAlmostEqual(sway_look["inactive"], 0.60)
+            # An inactive workspace label is never faded: a faded ink would fall under the 4.5:1 of the bar.
+            self.assertEqual(sway_look["inactive"], 1)
             self.assertEqual(sway_look["defaultInk"], catppuccin["defaultInk"])
             self.assertEqual(sway_look["urgentInk"], "#faaa11")
             self.assertFalse(sway_look["urgentMarker"])
@@ -807,9 +839,17 @@ ShellRoot {
             self.assertGreaterEqual(light_sway_look["barContrast"], 4.5)
             self.assertTrue(light_flat["flat"])
             self.assertFalse(light_gotas["flat"])
-            self.assertEqual(light_flat["barColor"], "#4df8fafc")
-            self.assertEqual(light_gotas["barColor"], "#99f8fafc")
-            self.assertEqual((light_black["barColor"], light_black["defaultInk"]), ("#4d000000", "#ffffff"))
+            # The asked level (70 % transparent, 40 % glass) is cut to the contrast limit of the bar. Qt writes a
+            # fully opaque color as #rrggbb and any other as #aarrggbb.
+            def bar_color(state, asked, rgb):
+                opaque = 100 - min(asked, state["barLimit"])
+                alpha = (opaque * 255 * 2 + 100) // 200
+                return f"#{rgb}" if alpha == 255 else f"#{alpha:02x}{rgb}"
+
+            self.assertEqual(light_flat["barColor"], bar_color(light_flat, 70, "f8fafc"))
+            self.assertEqual(light_gotas["barColor"], bar_color(light_gotas, 40, "f8fafc"))
+            self.assertEqual((light_black["barColor"], light_black["defaultInk"]),
+                             (bar_color(light_black, 70, "000000"), "#ffffff"))
 
     def test_unavailable_buttons_look_unavailable_but_labels_do_not(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1640,6 +1680,7 @@ ShellRoot {
             const nerdFont = Icons.findNerdFont("missing", ["Symbols Nerd Font Mono"]);
             const chosen = Icons.findNerdFont("CaskaydiaMono NF", ["CaskaydiaMono NF", "Symbols Nerd Font Mono"]);
             console.log("RESULT " + JSON.stringify({unicode, noFont, nerdFont, chosen, opaque, half,
+                panelLimit: Theme.glassContrastLimit,
                 labels: visibleItems(panel).filter(item => typeof item.label === "string").map(item => item.label),
                 height: panel.implicitHeight, hasWifi: network.hasWifi,
                 metrics: metrics.map(item => ({key: item.labelKey, value: item.value, opacity: item.opacity}))}));
@@ -1672,7 +1713,9 @@ ShellRoot {
             self.assertEqual(actual["nerdFont"], "Symbols Nerd Font Mono")
             self.assertEqual(actual["chosen"], "CaskaydiaMono NF")
             self.assertAlmostEqual(actual["opaque"], 1)
-            self.assertAlmostEqual(actual["half"], 0.75, places=4)
+            # The 50 % asked is cut to the glass cap (25 %) and to the limit the colors keep readable without blur.
+            self.assertTrue(0 <= actual["panelLimit"] <= 32)
+            self.assertAlmostEqual(actual["half"], 1 - min(25, actual["panelLimit"]) / 100, places=4)
             self.assertFalse(actual["hasWifi"])
             messages = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
             dns_labels = [label for key, label in messages.items() if key.startswith("network.dns_")]

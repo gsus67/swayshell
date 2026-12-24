@@ -568,19 +568,19 @@ Item {
                 objectName: "selinuxAlertsWarning"
                 visible: key !== ""
                 text: key !== "" ? I18n.t(key) : ""
-                color: Theme.warning
+                color: Theme.statusWarn
             }
             Note {
                 objectName: "selinuxAlertsPreviewError"
                 visible: view.previewError !== ""
                 text: view.previewError !== "" ? I18n.t(view.previewError) : ""
-                color: Theme.warning
+                color: Theme.statusWarn
             }
             Note {
                 objectName: "selinuxAlertsReadBusy"
                 visible: view.readBusy
                 text: I18n.t("selinux.alerts_read_busy")
-                color: Theme.warning
+                color: Theme.statusWarn
             }
             Note {
                 visible: Boolean(view.pendingConfirmation) && view.pendingConfirmation.kind !== "read"
@@ -617,7 +617,7 @@ Item {
                     objectName: "selinuxAlertsPartialNote"
                     visible: view.outcome.partial && !view.outcome.applying
                     text: I18n.t("selinux.ctx_partial_note")
-                    color: Theme.warning
+                    color: Theme.statusWarn
                 }
                 Note {
                     objectName: "selinuxAlertsPortsNote"
@@ -682,14 +682,14 @@ Item {
             objectName: "selinuxAlertsTerminalFailed"
             visible: view.status === "missing" && Boolean(view.installTerminal && view.installTerminal.failed)
             text: I18n.t("selinux.alerts_terminal_failed")
-            color: Theme.warning
+            color: Theme.statusWarn
         }
 
         Note {
             objectName: "selinuxAlertsTerminalInterrupted"
             visible: view.status === "missing" && Boolean(view.installTerminal && view.installTerminal.interrupted)
             text: I18n.t("selinux.alerts_terminal_interrupted")
-            color: Theme.warning
+            color: Theme.statusWarn
         }
 
         Note {
@@ -697,7 +697,7 @@ Item {
             visible: view.loading || view.status === "error"
             text: view.loading ? I18n.t("selinux.alerts_reading")
                 : view.status === "error" ? I18n.t(view.selinux.alertsMessageKey) : ""
-            color: view.loading ? Theme.muted : Theme.warning
+            color: view.loading ? Theme.muted : Theme.statusWarn
         }
 
         Flow {
