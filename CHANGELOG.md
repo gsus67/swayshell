@@ -25,6 +25,23 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (con `{"ok": true, "unsupported": true}` si no se admite), el campo `vrr` de `status` y de `apply`, y guarda
   `adaptive_sync` solo si Sway lo informa; `enable`, `disable` y `vrr` aceptan el monitor mostrado. Textos nuevos
   en es y en, iconos de orientación nuevos y pruebas del CLI y del panel.
+- **Discos: «Reparar iconos y miniaturas» no ejecuta nada con `sudo` antes de confirmar
+  (#383).** La consulta `sudo semanage fcontext -l -C -n` se lanzaba antes de preguntar,
+  así que `sudo` pedía la contraseña y ejecutaba un comando con privilegios sin que el
+  usuario hubiera aceptado. Ahora el terminal muestra los tres comandos, pide la
+  confirmación y solo entonces lanza la consulta (tras volver a comprobar el disco);
+  si hay conflicto o falla, se detiene sin cambiar nada. Las pruebas comprueban que
+  cancelar, o un disco que cambia durante la pregunta, no ejecutan ninguna orden.
+- **ChatGPT: la instalación del RPM se limita a los repositorios oficiales y excluye el
+  kernel (#380).** El `sudo dnf5 install` del RPM de ChatGPT no restringía `--repo=` ni
+  llevaba `--exclude=kernel,kernel-*` (la instalación de umu sí), así que sus dependencias
+  podían resolverse desde cualquier repositorio habilitado y arrastrar el kernel. Ahora
+  usa `dnf_install_context()`, añade ambas opciones y `--` antes de la ruta, y rechaza la
+  instalación si los repositorios oficiales cambian tras la confirmación. Esa comprobación
+  se hace también antes de descargar el RPM (hasta 512 MiB): si no hay ningún repositorio
+  oficial de Fedora, muestra un aviso específico (es/en) y no descarga ni instala; si
+  cambian tras la confirmación, el aviso también dice ese motivo. Nuevas
+  pruebas que lo fijan y actualización de `docs/STARTMENU.md`.
 - **Pantallas: se colocan arrastrando sus rectángulos en un lienzo (#214).** El panel de Pantallas y teclado
   sustituye los botones Izquierda, Derecha, Encima y Debajo por un lienzo donde cada monitor encendido es un
   rectángulo a escala de su tamaño lógico (escala y giro incluidos) que enseña solo el número de la pantalla,
