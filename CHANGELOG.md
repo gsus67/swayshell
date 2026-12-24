@@ -9,6 +9,20 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Límites por tiempo en todas las sondas del menú Inicio y notas de documentación (#436, #433,
+  #434).** Las cinco sondas de `tests/unit/test_startmenu.py` que limitaban la espera por vueltas
+  ahora la limitan por tiempo (75 s), y esos 75 s, como los 100 s de la prueba del teclado, se
+  cuentan desde el arranque de `qs` y no desde la primera vuelta; cada límite interno queda por
+  debajo del tiempo máximo exterior de su prueba (90 s y 120 s), así que el fallo conserva el estado.
+  La sonda Crystal de `tests/unit/test_startmenu_crystal.py` pasa de 70 vueltas a 7 s desde el
+  arranque de `qs`, con límite exterior de 15 s. El límite y el tiempo máximo de cada prueba son
+  constantes compartidas (`PROBE_LIMIT`, `PROBE_TIMEOUT`); si a una sonda le falta
+  `PROBE_LAUNCHED_AT` o `PROBE_LIMIT_MS`, sale con `Qt.exit(1)` y un mensaje en vez de quedarse sin
+  límite, y `probe_clock` tiene pruebas en `tests/unit/test_probe_process.py`.
+  `tests/unit/test_startmenu_crystal.py` aclara que `pinnedRows === expectedRows(view)` solo
+  comprueba coherencia, `docs/STARTMENU.md` dice que las fuentes y tamaños mayores «pueden reducirlas
+  a dos» y `docs/DISENO-SELINUX-FIREWALL.md` vuelve a partir a 80 columnas un párrafo de 81.
+
 - **Excepciones de `forbidden-words` por coincidencia (#428).** El control de `security.yml` ya no
   exceptúa archivos enteros: cada archivo de la lista declara la expresión de las únicas
   coincidencias legítimas (por ejemplo, nombres de paquetes, la acción de análisis fijada por SHA,

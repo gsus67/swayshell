@@ -196,6 +196,17 @@ def popen_in_group(args, **options):
             signal.raise_signal(pending[0])
 
 
+def probe_clock(limit, timeout):
+    """The environment with which a probe counts its own time limit from the launch of qs (#436).
+
+    The probes read PROBE_LAUNCHED_AT and PROBE_LIMIT_MS, so that the time qs takes to start counts against
+    the limit as it does against the outer timeout of the test. The limit must stay below that timeout, or the
+    run is killed bare instead of failing with the state the probe reports."""
+    if limit >= timeout:
+        raise ValueError("the limit of a probe must be reached before the timeout of its test")
+    return {"PROBE_LAUNCHED_AT": str(int(time.time() * 1000)), "PROBE_LIMIT_MS": str(int(limit * 1000))}
+
+
 def run_in_group(args, timeout, progress=None, ceiling=None, **options):
     """Capture a command's text in its own session; nothing left in its process group outlives the call.
 
