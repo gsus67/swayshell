@@ -2015,6 +2015,34 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 self.assertFalse(record.exists(), "dnf5 ran on a copy that was never verified")
                 self.assertEqual(list(base.iterdir()), [])
 
+    def test_root_rpm_script_removes_its_directory_when_a_signal_arrives_during_cleanup(self):
+        script = self.helper["install_umu_rpm"].__globals__["RPM_INSTALL_SCRIPT"]
+        payload = b"umu rpm"
+        self.assertEqual(script.count("def swallow():"), 1)
+        # A file that is not what was verified (wrong digest) and one over the limit leave the copy phase
+        # with an exit; a signal raised by the cleanup itself must not interrupt removing the directory.
+        for name, digest, limit in (("digest", "0" * 64, "1000"), ("size", hashlib.sha256(payload).hexdigest(), "3")):
+            for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+                with self.subTest(case=name, signal=number.name), tempfile.TemporaryDirectory() as root, \
+                        tempfile.TemporaryDirectory() as user:
+                    base, user = Path(root), Path(user)
+                    source, record = user / "package.rpm", user / "record"
+                    source.write_bytes(payload)
+                    patched = self.root_rpm_script(script, base).replace(
+                        "def swallow():",
+                        "original_cleanup = tempfile.TemporaryDirectory.cleanup\n"
+                        "tempfile.TemporaryDirectory.cleanup = lambda self, *a, **k: "
+                        f"(os.kill(os.getpid(), {int(number)}), original_cleanup(self, *a, **k))[1]\n"
+                        "def swallow():")
+                    result = REAL_RUN(  # noqa: S603 - this interpreter and the script under test
+                        [sys.executable, "-I", "-c", patched, str(source), digest, limit, "changed", "failed",
+                         sys.executable, "-c", FAKE_DNF5_RECORD, str(record)],
+                        capture_output=True, text=True, check=False, timeout=15)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stderr, "changed\n")
+                    self.assertFalse(record.exists(), "dnf5 ran on a copy that was never verified")
+                    self.assertEqual(list(base.iterdir()), [])
+
     def test_root_rpm_script_reports_an_io_failure_without_a_traceback(self):
         script = self.helper["install_umu_rpm"].__globals__["RPM_INSTALL_SCRIPT"]
         payload = b"umu rpm"

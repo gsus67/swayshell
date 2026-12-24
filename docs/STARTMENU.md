@@ -1028,15 +1028,15 @@ npm, el terminal muestra el comando completo y pregunta antes de ejecutarlo.
   origen: en un RPM firmado no se comprueba qué clave concreta lo firmó; revisa
   lo que muestra el terminal antes de confirmar, también el comando que se
   ejecutará como root, que se imprime antes de pedir confirmación. Tras pedir la
-  contraseña, el SHA-256 se comprueba de nuevo como root: un script mínimo de Python en línea
-  (`sudo -- /usr/bin/python3 -I -c …`, visible en el comando que se revisa) abre
-  el archivo sin seguir un enlace en el propio archivo, rechaza lo que no sea un
-  archivo regular o pase de 512 MiB, lo copia en flujo (calculando la huella a
-  la vez, sin leerlo entero en memoria) a un directorio nuevo de `/var/tmp`
-  propiedad de root (ignora `TMPDIR`) y solo si la huella coincide con la
-  mostrada lo instala `dnf5 --no-plugins --setopt=localpkg_gpgcheck=True` con
-  un entorno limpio, de modo que `dnf5` también vuelva a comprobar la firma de
-  esa copia. Como lo que corre como root es ahora Python además de `dnf5`, una
+  contraseña, el SHA-256 se comprueba de nuevo como root: un script mínimo de
+  Python en línea (`sudo -- /usr/bin/python3 -I -c …`, visible en el comando
+  que se revisa) abre el archivo sin seguir un enlace en el propio archivo,
+  rechaza lo que no sea un archivo regular o pase de 512 MiB, lo copia en flujo
+  (calculando la huella a la vez, sin leerlo entero en memoria) a un directorio
+  nuevo de `/var/tmp` propiedad de root (ignora `TMPDIR`) y solo si la huella
+  coincide con la mostrada lo instala
+  `dnf5 --no-plugins --setopt=localpkg_gpgcheck=True` con un entorno limpio, de
+  modo que `dnf5` también vuelva a comprobar la firma de esa copia. Como lo que corre como root es ahora Python además de `dnf5`, una
   regla de `sudoers` que solo permita `dnf5` ya no vale. Si el archivo cambió,
   no instala. La descarga se elimina al terminar. La opción aparece en sistemas y
   arquitecturas compatibles. [ChatGPT para
@@ -1275,9 +1275,11 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   `TMPDIR`) calculando la huella a la vez y solo entonces, si coincide, lo abre
   `dnf5`, con un entorno limpio (`PATH` fijo, y solo `LANG`, `LANGUAGE`, `LC_*`
   y `TERM`). Si no coincide, no se instala. Un error de disco sale con un
-  mensaje, y un corte, una terminación o Ctrl-C no matan a `dnf5` a mitad de su
-  transacción: con Ctrl-C el terminal tampoco mata a `sudo`, sino que espera a que
-  el comando termine y avisa de la interrupción, sin traza. Lo que corre como root es ahora
+  mensaje. Una vez que `dnf5` instala, ni el script ni el menú lo matan: esperan
+  a que termine su transacción (Ctrl-C y el corte de terminal también llegan a
+  `dnf5` directamente, y lo que haga entonces depende de `dnf5` y de `rpm`). Con
+  Ctrl-C el terminal tampoco mata a `sudo`, sino que espera a que el comando
+  termine y avisa de la interrupción, sin traza. Lo que corre como root es ahora
   Python además de `dnf5`: una regla de `sudoers` que solo permita `dnf5` ya no
   vale.
 - **Sistema → Predeterminadas → Abrir .exe y .msi con Proton por defecto**

@@ -831,13 +831,21 @@ def verified_umu_asset(filename, digest):
 # FIFO or a device would block it or fill the disk) and is streamed in chunks, never whole in memory, into a
 # directory that root creates in a fixed place (TMPDIR is ignored) while its SHA-256 is computed; dnf5 gets
 # a clean environment (fixed PATH, locale variables and TERM kept) and only that copy. A hangup, a
-# termination or Ctrl-C while copying removes the directory and leaves quietly; once dnf5 runs they are
-# swallowed here (a handler, not SIG_IGN, which dnf5 would inherit) and the script waits for dnf5 to end its
-# transaction instead of killing it half way. No backslash: the script is a normal string.
+# termination or Ctrl-C while copying removes the directory and leaves quietly; once the copy phase ends,
+# however it ends (also with an exit for a file that is not what was verified), they are swallowed here (a
+# handler, not SIG_IGN, which dnf5 would inherit) so that one arriving during the cleanup cannot leave the
+# directory behind. Once dnf5 runs, the script waits for it to end its transaction (neither the script nor
+# the menu kills it; Ctrl-C and a hangup also reach dnf5 directly, and what it does is up to dnf5 and rpm).
+# No backslash: the script is a normal string.
 RPM_INSTALL_SCRIPT = """import hashlib, os, signal, stat, subprocess, sys, tempfile
 source, digest, limit, changed, failed, *command = sys.argv[1:]
 limit = int(limit)
 signals = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
+def swallow():
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, signals)
+    for number in signals:
+        signal.signal(number, lambda number, frame: None)
+    signal.pthread_sigmask(signal.SIG_SETMASK, before)
 for number in signals:
     signal.signal(number, lambda number, frame: sys.exit(128 + number))
 try:
@@ -855,17 +863,18 @@ try:
             copy = os.path.join(directory, "package.rpm")
             total = 0
             hasher = hashlib.sha256()
-            with open(os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400), "wb") as private:
-                while chunk := original.read(min(1048576, limit + 1 - total)):
-                    total += len(chunk)
-                    if total > limit:
-                        sys.exit(changed)
-                    hasher.update(chunk)
-                    private.write(chunk)
-            if hasher.hexdigest() != digest:
-                sys.exit(changed)
-            for number in signals:
-                signal.signal(number, lambda number, frame: None)
+            try:
+                with open(os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400), "wb") as private:
+                    while chunk := original.read(min(1048576, limit + 1 - total)):
+                        total += len(chunk)
+                        if total > limit:
+                            sys.exit(changed)
+                        hasher.update(chunk)
+                        private.write(chunk)
+                if hasher.hexdigest() != digest:
+                    sys.exit(changed)
+            finally:
+                swallow()
             status = subprocess.Popen([*command, copy], env=environment).wait()
             sys.exit(128 - status if status < 0 else status)
 except OSError:

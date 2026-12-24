@@ -19,14 +19,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   flujo, calculando la huella a la vez, sin leer el archivo entero en memoria. Un fallo de
   disco (lleno, error de entrada/salida) sale con un mensaje traducido y no con una traza como
   root; un corte de terminal, una terminación o Ctrl-C mientras se copia borran el directorio, y
-  una vez que `dnf5` está instalando se esperan a que termine su transacción en lugar de
-  matarlo a medias; por la misma razón, Ctrl-C con `sudo` en marcha ya no lo mata con
-  SIGKILL (dejando el script de root huérfano): el programa espera a que termine y avisa de la
-  interrupción, sin traza. Cada fallo de verificación (enlace, FIFO, tamaño, archivo que no abre,
-  huella distinta) da un mensaje específico en vez de hablar siempre de la huella, y el flujo de
-  ChatGPT enseña el comando que se ejecuta como root antes de pedir confirmación. Lo que corre como root pasa a ser, además de `dnf5`, un script mínimo de
-  Python en línea (`sudo -- /usr/bin/python3 -I -c …`): se ve en el comando que se revisa, y
-  una regla de `sudoers` que solo permita `dnf5` ya no basta. El RPM de ChatGPT se instala
+  una vez que `dnf5` está instalando ni el script ni el menú lo matan: esperan a que termine
+  (Ctrl-C y el corte de terminal también llegan a `dnf5` directamente, y lo que haga entonces
+  depende de `dnf5` y de `rpm`). Por la misma razón, Ctrl-C con `sudo` en marcha ya no lo mata
+  con SIGKILL (dejando el script de root huérfano): el programa espera a que termine y avisa de
+  la interrupción, sin traza. Todo fallo de verificación (enlace, FIFO, tamaño, archivo que no
+  abre, huella distinta) sale con el mismo mensaje de que el archivo cambió, uno por producto
+  (ChatGPT o umu-launcher), y solo un error de disco tiene otro mensaje. El flujo de ChatGPT
+  enseña el comando que se ejecuta como root antes de pedir confirmación. Lo que corre como
+  root pasa a ser, además de `dnf5`, un script mínimo de Python en línea
+  (`sudo -- /usr/bin/python3 -I -c …`): se ve en el comando que se revisa, y una regla de
+  `sudoers` que solo permita `dnf5` ya no basta. El RPM de ChatGPT se instala
   además con `--setopt=localpkg_gpgcheck=True`, de modo que `dnf5` sigue comprobando la firma
   del archivo que abre. El script no se fía de nada que controle el usuario: abre el origen
   sin seguir un enlace en el propio archivo, exige un archivo regular de hasta 10 MiB (umu) o
@@ -35,7 +38,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   y solo `LANG`, `LANGUAGE`, `LC_*` y `TERM`).
   Las pruebas comprueban los parámetros de `dnf5` y ejecutan la copia y la comprobación con un
   archivo válido, otro sustituido, un enlace, una FIFO y uno demasiado grande, y que `dnf5`
-  recibe el entorno limpio y no una variable inyectada.
+  recibe el entorno limpio y no una variable inyectada. Una señal que llega durante la limpieza
+  del directorio, tras salir de la copia por un archivo distinto, ya no lo deja en `/var/tmp`.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del
