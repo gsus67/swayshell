@@ -670,7 +670,7 @@ derecha y abre su propio panel al hacer clic:
 ```sh
 bin/swayshellctl enable gpu
 bin/swayshellctl enable temperature
-bin/swayshellctl disable cpu         # los dos primeros se quitan igual
+bin/swayshellctl disable cpu         # memory se quita igual
 ```
 
 Los cuatro aceptan `interval`: segundos enteros entre 1 y 10, con defecto 2.
