@@ -46,9 +46,19 @@ Rectangle {
     readonly property int textSize: detail === "" ? labelFontSize
         : Math.min(labelFontSize, Math.floor(Theme.controlHeight * 0.4))
     readonly property bool hovered: hover.hovered
-    // A bar control under the pointer or the focus sits on barHover. Only the bar foreground keeps 4.5:1
-    // there (Theme.barFits); the muted, accent and warning inks do not, so they give way while it shows.
+    // Border of the keyboard focus on a panel control. A control whose fill is already the accent
+    // (a chip under the pointer) sets a ring that stands out from that fill, so focus is told from the pointer.
+    property color focusRing: Theme.accent
+    // The ink of the control's state when nothing is under it: urgent (warning) or the one its owner sets
+    // (muted, warning, critical, accent).
+    readonly property color stateInk: urgent ? Theme.warning : contentColor
+    // A bar control under the pointer or the focus sits on barHover. Only the bar foreground always keeps 4.5:1
+    // there (Theme.barFits); a state ink keeps its color where it reads on that fill (Theme.barHoverFits).
     readonly property bool onBarHover: compact && !accentFilled && !externalSurface && (hovered || activeFocus)
+    // Where the state ink does not read on barHover, the caption takes the foreground and the state shows
+    // as a line under it, so it does not depend on color: the state is never lost under the pointer or the focus.
+    readonly property bool stateMarked: onBarHover && !showWorkspaceMarker && !Theme.barHoverFits(stateInk)
+        && !Qt.colorEqual(stateInk, Theme.barForeground)
     readonly property bool flatControl: compact && Theme.swayLook
     readonly property bool showWorkspaceMarker: workspaceIndicator && highlighted && flatControl && !urgent
     readonly property bool hasImage: leadingImage.status === Image.Ready
@@ -70,7 +80,7 @@ Rectangle {
             : compact ? Theme.barAccentFill : Theme.controlFill(button, true))
         : hovered || activeFocus ? (compact ? Theme.barHover : Theme.controlFill(button)) : Theme.clear
     border.width: !compact && activeFocus ? Theme.borderWidth : 0
-    border.color: Theme.accent
+    border.color: focusRing
     // A control that is only unavailable for now (interactive false) keeps its place in the
     // tab order, its focus and its Button role, so the keyboard and a screen reader do not lose
     // it while it waits; the description says it is unavailable. staticDisplay marks the
@@ -146,8 +156,8 @@ Rectangle {
                 elide: button.elideLabel ? Text.ElideRight : Text.ElideNone
                 color: button.accentFilled
                     ? (button.compact ? Theme.accentText : Theme.controlAccentText(button))
-                    : button.onBarHover ? Theme.barForeground
-                    : button.urgent ? Theme.warning : button.contentColor
+                    : button.onBarHover ? Theme.barHoverInk(button.stateInk)
+                    : button.stateInk
                 opacity: button.showWorkspaceMarker ? 0 : 1
                 font.family: button.compact ? Theme.barFontFamily : Theme.fontFamily
                 font.pixelSize: button.textSize
@@ -171,6 +181,19 @@ Rectangle {
                 verticalAlignment: Text.AlignVCenter
             }
         }
+    }
+
+    // The state mark under the caption while the state ink gives way to the foreground (stateMarked).
+    // It stays after captionRow: the workspace marker is child 0 and the caption row child 1 for the probes.
+    Rectangle {
+        objectName: "stateMark"
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Math.max(1, Math.floor((button.height - captionRow.height) / 4))
+        width: captionRow.width * button.iconScale
+        height: Math.max(1, Theme.borderWidth)
+        color: Theme.barForeground
+        visible: button.stateMarked
     }
 
     HoverHandler {

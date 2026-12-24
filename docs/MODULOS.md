@@ -540,6 +540,15 @@ Además admite `iconSize` (0, el predeterminado, usa la medida del tema),
 altura de los controles de la barra) y `externalSurface` (el fondo lo pinta
 quien usa el control y la tinta sigue siendo la normal).
 
+Un control `compact` bajo el puntero o con el foco se pinta sobre el relleno
+`barHover`. Conserva allí la tinta de su estado (aviso, crítico, urgente,
+atenuado o acento) si esta mantiene 4,5:1 sobre ese relleno, sobre un fondo
+negro y sobre uno blanco (`Theme.barHoverFits`). Si no, usa la tinta normal de
+la barra, que siempre lo cumple, y dibuja una línea bajo el texto: el estado no
+depende solo del color. En los controles de panel, un chip con relleno de
+acento (el editor de la disposición de la barra) dibuja el foco con un borde
+del color de su tinta (`focusRing`), para distinguirlo del puntero.
+
 Después de editar `config.json`, ejecuta `swayshellctl apply`: el cambio se
 publica en `resolved.json` y se aplica en caliente. Los cambios de disposición
 cierran el panel abierto. La CLI valida `bar.look` y `bar.style` antes de publicar.
@@ -732,7 +741,9 @@ ejecuta `bin/swayshellctl apply`.
   `zenpower` en `/sys/class/hwmon/*/temp*_input`. Descarta lecturas no
   numéricas, cero, negativas o mayores de 150 °C. El panel muestra cada
   sensor. A partir de 75 °C usa `Theme.warning` y de 90 °C `Theme.critical`
-  (`warning` si el tema no define `critical`). Usa los colores del tema.
+  (`warning` si el tema no define `critical`). Usa los colores del tema. Bajo
+  el puntero o el foco conserva ese color si mantiene 4,5:1 sobre el relleno
+  de la barra; si no, usa la tinta normal y subraya el texto.
 
 Las lecturas proc/sysfs usan `FileView`, sin procesos. El descubrimiento con
 `FolderListModel` sigue los enlaces a directorios de `/sys/class/hwmon`:

@@ -1472,12 +1472,17 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
                         self.assertGreaterEqual(self.channels_contrast(self.ink_on(fill), fill),
                                                 self.TEXT_CONTRAST)
 
-    def test_bar_layout_chips_keep_4_5_to_1_idle_under_the_pointer_and_focused(self):
+    def test_bar_layout_chips_ink_keeps_4_5_to_1_on_the_opaque_card_and_on_the_accent_fill(self):
         # BarLayoutEditor chips: idle they write text (active module) or muted (not active) over the panel,
         # inside a card; under the pointer or the focus they take the solid accent and accentText. Neither
         # text nor muted keeps 4.5:1 over an accent fill, so the ink must be the one the accent brings.
+        # This measures the opaque panel and card and the solid accent fill. The translucent panel (idle
+        # chip over panelBackground and the card) is measured by test_panel_transparency_limit_keeps_every_
+        # theme_readable, which checks text and muted over the panel and the card at every level up to the limit.
+        # Focus on a chip with the accent fill is told from the pointer by a ring in the chip's own ink.
         editor = (ROOT / "shell/modules/startmenu/BarLayoutEditor.qml").read_text(encoding="utf-8")
         self.assertIn("color: hovered || activeFocus ? Theme.accent : Theme.panelBackground", editor)
+        self.assertIn("focusRing: Theme.accentText", editor)
         self.assertIn("contentColor: hovered || activeFocus ? Theme.accentText", editor)
         self.assertIn("readonly property color accentText: contrastingInk(accent)",
                       (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8"))
@@ -1495,6 +1500,12 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
                     with self.subTest(case=label, state="hover and focus", accent=accent):
                         self.assertGreaterEqual(self.channels_contrast(self.ink_on(fill), fill),
                                                 self.TEXT_CONTRAST)
+                    with self.subTest(case=label, state="focus ring", accent=accent):
+                        # The ring (accentText) is a non-text mark over the accent fill: it must show as
+                        # its own edge (3:1), unlike the accent ring that melted into the fill.
+                        self.assertGreaterEqual(self.channels_contrast(self.ink_on(fill), fill),
+                                                self.NON_TEXT_CONTRAST)
+                        self.assertNotEqual(self.ink_on(fill), fill)
 
     def test_security_card_border_is_visible_on_every_theme(self):
         # SecurityCard paints a solid `Theme.muted` border: it must stand out (3:1) from the card and the window.
@@ -1744,6 +1755,113 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
                 # The limit is not needlessly low: one more percent breaks a contrast (100 is the widest level).
                 if limit < 100:
                     self.assertNotEqual(self.bar_failures(palette, accents, limit + 1), [])
+
+    def bar_limit_percent(self, palette, accents):
+        """The widest bar transparency (percent) at which bar_failures finds nothing (what Theme.barLimit gives)."""
+        limit = 0
+        while limit < 100 and not self.bar_failures(palette, accents, limit + 1):
+            limit += 1
+        return limit
+
+    def hover_fill(self, palette, percent, behind):
+        """The channels of Theme.barHover over a bar `percent` % transparent on a desktop of grey `behind`."""
+        alpha = 1 - percent / 100
+        bar = self.blend(self.channels(palette["base"]), alpha, [behind] * 3)
+        return self.blend(self.channels(palette["text"]), 0.15 * alpha, bar)
+
+    @unittest.skipUnless(shutil.which("node"), "node requerido para evaluar la tinta bajo el puntero")
+    def test_bar_state_ink_under_the_pointer_stays_only_where_it_reads_and_is_marked_otherwise(self):
+        # A compact bar control under the pointer or the focus sits on barHover. Its state ink (urgent and
+        # warning, critical, muted, the accent) is kept only where it keeps 4.5:1 there, on a black and on a
+        # white desktop (Theme.barHoverFits); everywhere else the caption takes the foreground, which always
+        # reads, and IconButton draws the state mark (stateMarked). Independent of Theme: the contrast is
+        # computed here from the palette, and the QML functions are evaluated and compared with it.
+        theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
+        functions = "\n".join(self.qml_function(theme, name) for name in (
+            "luminance", "contrast", "mixOver", "barHoverFits", "barHoverInk"))
+        percents = (0, 12, 24, 50, 100)
+        cases = [(f"{name} {mode}", palette, accents) for name in self.bundled_theme_names()
+                 for mode, palette, accents in self.theme_palettes(name)]
+        request = [{"base": self.channels(palette["base"]), "text": self.channels(palette["text"]),
+                    "inks": {**{key: self.channels(palette[key]) for key in ("muted", "warning", "critical", "text")},
+                             **{f"accent {accent}": self.channels(value) for accent, value in accents.items()}}}
+                   for _label, palette, accents in cases]
+        result = subprocess.run(  # noqa: S603 - resolved node, fixed local expression evaluator
+            [shutil.which("node"), "-e", """
+                const fs = require('fs');
+                const vm = require('vm');
+                const {functions, cases, percents} = JSON.parse(fs.readFileSync(0, 'utf8'));
+                const color = ([r, g, b]) => ({r, g, b, a: 1});
+                console.log(JSON.stringify(cases.map(item => percents.map(percent => {
+                    const ctx = vm.createContext({
+                        Qt: {rgba: (r, g, b, a) => ({r, g, b, a})}, black: color([0, 0, 0]), white: color([1, 1, 1]),
+                        barTint: color(item.base), barForeground: color(item.text), barAlpha: 1 - percent / 100,
+                    });
+                    vm.runInContext(functions, ctx);
+                    ctx.inks = Object.fromEntries(Object.entries(item.inks).map(([key, value]) => [key, color(value)]));
+                    return vm.runInContext(`Object.fromEntries(Object.entries(inks).map(([key, ink]) => {
+                        const kept = barHoverInk(ink);
+                        return [key, [barHoverFits(ink), kept.r, kept.g, kept.b]];
+                    }))`, ctx);
+                }))));
+            """],
+            input=json.dumps({"functions": functions, "cases": request, "percents": percents}),
+            text=True, capture_output=True, check=True, timeout=60,
+        )
+        evaluated = json.loads(result.stdout)
+        self.assertEqual(len(evaluated), len(cases))
+        for (label, palette, accents), by_percent in zip(cases, evaluated):
+            foreground = self.channels(palette["text"])
+            limit = self.bar_limit_percent(palette, accents)
+            for percent, inks in zip(percents, by_percent):
+                for key, (fits, *kept) in inks.items():
+                    ink = (self.channels(palette[key]) if key in palette
+                           else self.channels(accents[key.removeprefix("accent ")]))
+                    with self.subTest(case=label, percent=percent, ink=key):
+                        expected = all(
+                            self.channels_contrast(ink, self.hover_fill(palette, percent, behind)) >= self.TEXT_CONTRAST
+                            for behind in (0.0, 1.0))
+                        self.assertEqual(fits, expected)
+                        # Kept where it reads; the foreground, which the bar guarantees, where it does not.
+                        self.assertEqual([round(value, 6) for value in kept],
+                                         [round(value, 6) for value in (ink if expected else foreground)])
+                # The foreground reads on every level the bar allows (it is what the control falls back on).
+                if percent <= limit:
+                    with self.subTest(case=label, percent=percent, ink="foreground fallback"):
+                        self.assertTrue(inks["text"][0])
+
+    def test_icon_button_marks_the_state_that_the_hover_fill_would_hide(self):
+        # urgent and warning (and every other state ink) under the pointer: kept or marked, never lost.
+        source = re.sub(r"//[^\n]*", "", (ROOT / "shell/ui/IconButton.qml").read_text(encoding="utf-8"))
+        self.assertRegex(source, r"stateInk:\s*urgent \? Theme\.warning : contentColor")
+        self.assertRegex(source, r"button\.onBarHover \? Theme\.barHoverInk\(button\.stateInk\)\s*:\s*button\.stateInk")
+        self.assertRegex(source, r"stateMarked:\s*onBarHover && !showWorkspaceMarker && !Theme\.barHoverFits\(stateInk\)")
+        # The mark is the foreground, the one ink the bar keeps at 4.5:1 over barHover (3:1 is enough for a line).
+        self.assertRegex(source, r'objectName: "stateMark"[^}]*color: Theme\.barForeground[^}]*visible: button\.stateMarked')
+        for path, state in (("temperature", "Theme.warning"), ("temperature", "Theme.critical"),
+                            ("battery", "Theme.critical"), ("vpn", "Theme.warning"), ("vpn", "Theme.barAccent"),
+                            ("workspaces", "Theme.muted")):
+            with self.subTest(module=path, state=state):
+                widget = (ROOT / "shell/modules" / path / "Widget.qml").read_text(encoding="utf-8")
+                self.assertIn(state, widget)
+
+    def test_eleven_taskbar_marks_over_the_hover_fill_keep_3_to_1(self):
+        # tasks/Widget.qml paints the indicator of a window (muted, the accent when active, warning when urgent)
+        # over barHover, on Eleven's taskbar surface under the pointer or the focus. They are non-text marks:
+        # 3:1 over that fill, on a black and on a white desktop, at every bar level the interface allows
+        # (the comment in Theme.barFits states it).
+        tasks = (ROOT / "shell/modules/tasks/Widget.qml").read_text(encoding="utf-8")
+        self.assertIn("color: button.urgent ? Theme.warning : button.highlighted ? Theme.barAccent : Theme.muted", tasks)
+        self.assertIn("visible: Theme.eleven", tasks)
+        for mode, palette, accents in self.theme_palettes("eleven"):
+            marks = {"muted": self.channels(palette["muted"]), "warning": self.channels(palette["warning"]),
+                     **{f"accent {name}": self.channels(value) for name, value in accents.items()}}
+            for percent in range(self.bar_limit_percent(palette, accents) + 1):
+                for behind in (0.0, 1.0):
+                    fill = self.hover_fill(palette, percent, behind)
+                    for key, ink in marks.items():
+                        with self.subTest(mode=mode, percent=percent, desktop=behind, mark=key):
+                            self.assertGreaterEqual(self.channels_contrast(ink, fill), self.NON_TEXT_CONTRAST)
 
     def test_crystalshell_bar_defaults_do_not_move_the_bar(self):
         with tempfile.TemporaryDirectory() as directory:

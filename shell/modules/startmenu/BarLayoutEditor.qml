@@ -319,6 +319,9 @@ FocusScope {
                                                             // and its own ink (accentText): neither text nor muted keeps 4.5:1
                                                             // over the accent, and accentGlass shows the card through it.
                                                             color: hovered || activeFocus ? Theme.accent : Theme.panelBackground
+                                                            // The focus ring is the chip's own ink: the default accent ring
+                                                            // would vanish into the accent fill and look like the pointer.
+                                                            focusRing: Theme.accentText
                                                             // Not usable yet: the button dims itself through `interactive`;
                                                             // a module that is not active is only less prominent, by its
                                                             // muted ink (a faded label would fall under 4.5:1).

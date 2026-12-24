@@ -211,9 +211,12 @@ Singleton {
                 if (contrast(ink, bar) < 4.5)
                     return false;
             }
-            // barHover is the foreground at 15% of the bar alpha. The foreground is the only ink a bar control
-            // paints over it (IconButton.onBarHover): muted, the accents, warning and critical lose 4.5:1 there
-            // (Eleven's muted gives 3.55:1 on it even on an opaque bar), so none of them is ever drawn on it.
+            // barHover is the foreground at 15% of the bar alpha. Only the foreground is guaranteed 4.5:1 there.
+            // Muted, the accents, warning and critical may lose it (Eleven's muted gives 3.55:1 on it even on an
+            // opaque bar), so a bar control writes them over barHover only where barHoverFits says they read
+            // (IconButton.stateInk), and marks its state with a line otherwise. The Eleven taskbar draws muted,
+            // the accent and warning as non-text marks over that fill (tasks/Widget.qml): these keep 3:1
+            // (tests/unit/test_theme.py), not the 4.5:1 of text.
             if (contrast(barForeground, mixOver(barForeground, 0.15 * alpha, bar)) < 4.5)
                 return false;
             // barAccentFill carries accentText (the ink the fill gets from contrastingInk).
@@ -223,6 +226,23 @@ Singleton {
             }
         }
         return true;
+    }
+
+    // Whether this ink keeps 4.5:1 over barHover (the fill of a bar control under the pointer or the focus), on
+    // a black and on a white desktop. Only the bar foreground always does (barFits); the others depend on the theme.
+    function barHoverFits(ink: color): bool {
+        for (const desktop of [black, white]) {
+            const bar = mixOver(barTint, barAlpha, desktop);
+            if (contrast(ink, mixOver(barForeground, 0.15 * barAlpha, bar)) < 4.5)
+                return false;
+        }
+        return true;
+    }
+
+    // The ink a bar control keeps for its state under the pointer or the focus: its own where it reads on
+    // barHover, the foreground (which always does) where it does not.
+    function barHoverInk(ink: color): color {
+        return barHoverFits(ink) ? ink : barForeground;
     }
 
     function transparencyPercent(mode, value, legacyOpacity = 1, panel = false) {
