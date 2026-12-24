@@ -1232,8 +1232,12 @@ if $uninstall; then
         fi
         # Status 0: something of ours would be removed. 3: nothing of ours is registered. Any other
         # status is a failure to check, which the real run would meet too: it must not claim a removal.
-        exe_status=0
-        "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" uninstall --check || exe_status=$?
+        # With the app of another copy the launcher and the lists name that copy: they stay with it.
+        exe_status=3
+        if ! $blocks_kept; then
+            exe_status=0
+            "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" uninstall --check || exe_status=$?
+        fi
         if (( exe_status == 0 )); then
             message install.dry_uninstall_exe
         elif (( exe_status != 3 )); then
@@ -1279,8 +1283,9 @@ if $uninstall; then
         if owns_link "$app" "$root"; then rm -- "$app"; fi
         foot_removed=false
         # The foot.ini is dealt with before the generated theme goes: when it cannot be
-        # edited the uninstall fails here and the theme stays, so the include= line that
-        # remains in the foot.ini never points to a theme that is gone.
+        # edited the uninstall fails at the end, after the Windows-program step, and the theme
+        # stays, so the include= line that remains in the foot.ini never points to a theme that
+        # is gone.
         theme_ours=false
         if owns_foot_theme; then
             theme_ours=true
@@ -1315,7 +1320,9 @@ if $uninstall; then
             message install.foot_removed "path=$config_home/foot"
         fi
     fi
-    if ! "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" uninstall; then
+    # The launcher is recognised by its mark and its Exec names the copy that installed it, so
+    # with the app of another copy it and its entries in the lists stay with that copy.
+    if ! $blocks_kept && ! "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" uninstall; then
         message install.exe_handler_remove_failed >&2
     fi
     if $foot_failed; then exit 1; fi

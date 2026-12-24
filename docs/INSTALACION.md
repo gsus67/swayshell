@@ -512,7 +512,10 @@ instalación se trata como de otra copia: desinstalar desde esta no retira sus
 bloques de autoarranque y de login, ni sus unidades, ni los enlaces
 `~/.local/bin/swayshellctl` y `~/.local/bin/swayshell-keys` que esos bloques
 llaman, ni el tema de Foot (`swayshell-theme.ini`, el `foot.ini` generado y la
-línea `include=` de un `foot.ini` propio), ni toca el enlace `app`, y lo avisa
+línea `include=` de un `foot.ini` propio), ni el controlador de programas de
+Windows (el lanzador `swayshell-run-exe.desktop` nombra el script de la copia
+que lo instaló, y sus entradas de las aplicaciones predeterminadas son de esa
+copia; con `--dry-run` tampoco lo anuncia), ni toca el enlace `app`, y lo avisa
 con la forma de terminar: desinstalar desde la copia a la que apunta `app` o,
 si esa copia ya no existe (enlace roto), borrar `app` y repetir `--uninstall`.
 

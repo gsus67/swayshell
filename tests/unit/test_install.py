@@ -1460,9 +1460,12 @@ class InstallTests(unittest.TestCase):
             stub.write_bytes(b"[main]\nfont=Hack\n" + f"include={fragment}\n".encode() + b"pad=2x2\n")
         else:
             stub.write_bytes(stub_ini(str(fragment)).encode())
+        # The Windows-program handler of that copy: its launcher names the script of the copy that
+        # installed it and the lists hold its entries, so uninstalling from this one leaves them.
+        exe_files = self.exe_registration()
         app.unlink()
         replace(app)
-        files = (*units, self.sway_config, profile, stub, fragment)
+        files = (*units, self.sway_config, profile, stub, fragment, *exe_files)
         before = {path: path.read_bytes() for path in files}
         links = {link: os.readlink(link) for link in (self.cli_link, keys)}
         self.assertIn(b"exec sway", before[profile])
@@ -1478,6 +1481,11 @@ class InstallTests(unittest.TestCase):
                 for unit in units:
                     self.assertTrue(self.said(unit_key, output, unit=unit, app=app), output)
                 self.assertEqual({path: path.read_bytes() for path in before}, before)
+                # Nor is the Windows-program handler announced, removed or reported as failed.
+                for exe_key in ("install.dry_uninstall_exe", "install.dry_uninstall_exe_unchecked",
+                                "install.exe_handler_remove_failed"):
+                    for stream_text in (result.stdout, result.stderr):
+                        self.assertFalse(self.said(exe_key, stream_text), stream_text)
                 # Nothing about Foot or the links is announced, changed or removed.
                 for stream_text in (result.stdout, result.stderr):
                     self.assertNotIn(str(stub.parent), stream_text)
@@ -1540,11 +1548,14 @@ class InstallTests(unittest.TestCase):
         stub, fragment = self.make_foot()
         stub.write_bytes(stub_ini(str(fragment)).encode())
         self.assertTrue(keys.is_symlink())
+        launcher, _, associations, _ = self.exe_registration()
         app.unlink()
         app.symlink_to(self.home / "gone-checkout")
         result = self.install("--uninstall")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.said("install.blocks_kept", result.stderr, app=app), result.stderr)
+        self.assertTrue(launcher.is_file())
+        self.assertIn(b"swayshell-run-exe.desktop", associations.read_bytes())
         self.assertTrue((self.unit_dir / "swayshell.service").is_file())
         self.assertTrue(keys.is_symlink())
         self.assertTrue(stub.is_file())
@@ -1553,6 +1564,9 @@ class InstallTests(unittest.TestCase):
         result = self.install("--uninstall")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.said("install.blocks_kept", result.stderr, app=app), result.stderr)
+        # Once `app` is gone the repeated run is the one of the copy and retires its handler too.
+        self.assertFalse(launcher.exists())
+        self.assertNotIn(b"swayshell-run-exe.desktop", associations.read_bytes())
         self.assertFalse((self.unit_dir / "swayshell.service").exists())
         self.assertFalse((self.unit_dir / "swayshell-polkit.service").exists())
         self.assertFalse(self.cli_link.is_symlink())

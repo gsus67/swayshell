@@ -27,9 +27,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   normal no se edita: el paso falla y lo avisa, pero la desinstalación continúa
   y termina bien, y las demás se limpian. No toca la marca de «desactivado». Si
   la carpeta de datos o la ruta de esta copia no es válida, avisa de que no
-  pudo comprobar el generador y no lo quita; si la carpeta de configuración es un enlace, no es
-  una carpeta o no se puede abrir, no toca el lanzador, la lista ni las copias
-  antiguas, pero intenta quitar el generador. Si falla
+  pudo comprobar el generador y no lo quita; si la carpeta de configuración
+  es un enlace, no es una carpeta o no se puede abrir, no toca el lanzador,
+  la lista ni las copias antiguas, pero intenta quitar el generador. Si falla
   `update-desktop-database` tras borrar el lanzador, quita igualmente las copias
   antiguas. Cuando no puede completar el paso avisa de que no pudo retirarlo del
   todo, y la desinstalación continúa sin terminar con error por ello.
@@ -37,7 +37,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (`exe_handler.py uninstall --check`); si no puede comprobarlo, porque la
   desinstalación real también fallaría, avisa de ello en lugar de prometer una
   retirada. Un fallo al editar `foot.ini` no impide retirar el controlador (la
-  desinstalación termina con error después). Nuevas pruebas con perfil aislado
+  desinstalación termina con error después). Si `~/.config/swayshell/app`
+  apunta a otra copia (o es un archivo, un directorio o un enlace roto), el
+  paso se omite, también en `--check` y `--dry-run`: el lanzador nombra el
+  script de la copia que lo instaló y sus entradas de las listas son de esa
+  copia, que sigue instalada. Nuevas pruebas con perfil aislado
   cubren el controlador y el instalador, y `docs/INSTALACION.md` lo describe.
 - **Desinstalar desde una copia ya no retira las unidades ni los bloques de otra, y avisa de un `foot.ini` enlazado cuyo `include=` quedaría sin tema (#378).**
   `scripts/install.sh --uninstall` retiraba `swayshell.service` y `swayshell-polkit.service`
