@@ -64,8 +64,15 @@ Item {
     function read(force: bool, confirming = false): void {
         wanted = true;
         const command = source();
-        if (command === null || !command.exists || busy)
+        if (command === null || busy)
             return;
+        if (!command.exists) {
+            // A check that decided nothing (too slow) leaves the tool unchecked: ask again now that a
+            // panel wants the reading; onCheckedChanged reads once it answers.
+            if (!command.checked)
+                command.check();
+            return;
+        }
         if (!force && retryWait.running)
             return;
         stage = confirming ? "confirm" : "list";
@@ -195,6 +202,8 @@ Item {
             executable: "/usr/bin/powerprofilesctl"
             Component.onCompleted: check()
             onCheckedChanged: if (checked && exists) service.refresh(true)
+            // A check that decided nothing (too slow) is an ended reading: the panel says so.
+            onProbeEnded: service.failPoll()
             onFinished: (code, data) => service.finished(code, data)
         }
     }
@@ -207,6 +216,7 @@ Item {
             executable: "/usr/bin/busctl"
             Component.onCompleted: check()
             onCheckedChanged: if (checked && exists) service.refresh(true)
+            onProbeEnded: service.failPoll()
             onFinished: (code, data) => service.finished(code, data)
         }
     }

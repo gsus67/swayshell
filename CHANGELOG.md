@@ -31,6 +31,42 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   «Error: joining»). Las teclas se envían ahora cuando esa lectura ha terminado. No hay defecto del
   producto: el servicio avisa de que está ocupado, como debe.
 
+- **Avisos residentes, comprobación lenta de ejecutables e iconos con `#` o `?` (#410).** Pulsar
+  una acción de un aviso residente (un reproductor con sus controles, por ejemplo) lo cerraba, al
+  revés de lo que dice la especificación: ahora el aviso residente se queda hasta que lo cierras tú
+  o la aplicación, y los no residentes los sigue cerrando Quickshell al ejecutar la acción. Si
+  `test -x` tardaba más de 1,5 s (el sistema cargado), `LocalRunner` daba el ejecutable por ausente
+  para siempre y el servicio de energía perdía Suspender, Reiniciar, Apagar e Hibernar hasta
+  reiniciar el shell: ahora un plazo vencido termina la orden con error sin decidir nada y la
+  próxima comprobación vuelve a preguntar. Los iconos de aviso con ruta local se codifican por
+  partes (`encodeURIComponent`), así que una ruta con `#` o `?` ya no se lee como fragmento o
+  consulta y el icono carga. Con pruebas que fallan sin el arreglo.
+  Además, una comprobación vencida (o matada con una señal) emite `probeEnded()`: antes, quien solo
+  llamaba a `check()` y esperaba `checked` se quedaba colgado, con el sondeo de gamma bloqueando el
+  interruptor y el control de Luz nocturna hasta reabrir el panel, los atajos sin mostrar «no
+  disponible» y el interruptor de Luz nocturna sin hacer nada. Ahora esas esperas terminan (los
+  atajos avisan y el interruptor vuelve a preguntar al pulsarlo), una orden pedida mientras la
+  comprobación vencida aún se cierra espera una comprobación nueva en vez de terminar sin haber
+  comprobado nada (igual que un `check()` suelto en ese hueco, que antes no hacía nada y dejaba
+  colgado a quien solo esperaba `checked`), y el servicio de perfiles de energía vuelve a
+  comprobar su herramienta al abrir el panel y, si esa comprobación vence con el panel abierto,
+  lo dice («no disponible») en vez de dejar los botones desactivados sin mensaje.
+- **La sesión se bloquea antes de suspender, hibernar o cerrar la tapa (#406).** El listener
+  gestionado de `swayidle` solo atendía `lock` (la orden de bloqueo de logind) y la inactividad:
+  al suspender, hibernar o cerrar la tapa el equipo dormía con la sesión abierta y al despertar
+  quedaba al descubierto. Ahora lleva `before-sleep` con el mismo comando de bloqueo; con `-w`,
+  `swayidle` mantiene el inhibidor de retraso de logind hasta que `swayshellctl lock` retorna,
+  que solo ocurre con la sesión ya bloqueada. Límite: logind no espera más de
+  `InhibitDelayMaxSec` (5 s por defecto; no se toca la configuración del sistema), y el bloqueo
+  puede tardar más (hasta 12 s por IPC, 3 s de confirmación y luego swaylock); pasado ese plazo
+  logind duerme sin esperar. Las líneas anteriores, sin `before-sleep`, se reconocen como propias
+  y se reescriben al instalar o actualizar, al aplicar un fondo y al refrescar el listener
+  (`swayshellctl set screen-off`); en los tres casos se detiene el `swayidle` en marcha y se
+  lanza el nuevo en la sesión. Un listener de `swayidle` del usuario se respeta y debe añadir
+  `before-sleep` por su cuenta (documentado en `docs/DISENO.md` y `docs/STARTMENU.md`).
+  Suspender e Hibernar del menú de energía ya no dependen de ese listener (`swayidle` es
+  opcional): bloquean primero, esperan a que la sesión conste bloqueada y, si no se confirma en
+  15 s, no duermen el equipo y lo avisan. No añade sondeos.
 - **Las notificaciones del lanzador .exe y de la limpieza del menú ya no muestran entidades HTML
   (#403).** El servidor de notificaciones muestra texto plano (`bodyMarkupSupported: false`), pero
   `notify_failure` de `run-exe.sh` y `report` de `cleanup.py` escapaban el cuerpo como HTML: un
