@@ -74,64 +74,74 @@ jobs:
           fi
 
           # Excepciones por archivo Y por coincidencia: cada archivo lista la expresion regular
-          # completa de los unicos tokens (tal como aparecen hoy) que puede contener. Cualquier
+          # completa de los unicos tokens que puede contener, con su puntuacion exacta. Cualquier
           # otra aparicion de las palabras vigiladas falla, tambien en los archivos de la lista y
           # en este mismo workflow, donde las palabras se escriben con corchetes (como arriba).
-          # El token es la cadena contigua con esas palabras, con sus comillas dobles si las hay y
-          # con la clave JSON delante ("clave": "valor"): asi "Goo[g]le Drive" no encaja.
+          # El token es la secuencia maxima SIN ESPACIOS que contiene la palabra: nada de lo que
+          # la rodea la corta (ni ; , ' ( ) [ ] ni una barra o un porcentaje), asi que
+          # "https://host.permitido/;v=2" o "https://host.permitido%2F@otro.host" son otro token y
+          # no encajan. Si lo permitido necesita espacios (pares clave/valor), el token solo se
+          # acepta ademas en la linea exacta de allowed_line.
           g='goo[g]le'
           cf='cloud[f]lare'
+          bt='`'
           chrome="${g}-chrome(-(stable|beta|unstable))?"
           fonts="${g}-noto-(color-emoji|sans-symbols-2)-fonts"
           agy_cli="https://antigravity\.${g}/cli/install\.sh"
+          agy_root="https://antigravity\.${g}/"
           dns="network\.dns_(${cf}|${g})"
-          dns_i18n="\"network\.dns_${cf}\": \"Cloud[f]lare\"|\"network\.dns_${g}\": \"Goo[g]le\""
-          speed_js="\"https://speed\.${cf}\.com\""
-          # En test_speed_test.py la expresion regular de la prueba lleva barras invertidas
-          # literales: "[\]" es una barra invertida en una expresion regular extendida.
-          speed_re="\"https://speed[\][.]${cf}[\][.]com/__down[\][?]bytes=[\]d[+]\""
-          speed_test="\"https://speed\.${cf}\.com/(__down\?bytes=[0-9]*|__up)?\"|${speed_re}"
+          # i18n: clave y valor son dos tokens; la linea completa se exige en allowed_line.
+          dns_i18n="\"${dns}\":|\"(Cloud[f]lare|Goo[g]le)\",?"
+          speed_js="\"https://speed\.${cf}\.com\";"
+          # Direcciones de test_speed_test.py, cada una con la puntuacion con que aparece hoy.
+          speed_url="\"https://speed\.${cf}\.com(/|/__up|/__down\?bytes=[0-9]*)\""
+          # La expresion regular de la prueba lleva barras invertidas literales: "[\]" es una
+          # barra invertida en una expresion regular extendida.
+          speed_re="re\.fullmatch\(r\"https://speed[\][.]${cf}[\][.]com/__down[\][?]bytes=[\]d[+]\","
+          speed_test="${speed_url}|${speed_url}:|\[${speed_url}\]:|self\.assertEqual\((lat|first|down|final_down)\.count\(${speed_url}\),|arg\.startswith\(${speed_url}\)\]|urls\[0\]\.startswith\(${speed_url}\):|${speed_re}"
           declare -A allowed=(
             ['./.github/workflows/osv.yml']="${g}/osv-scanner-action/\.github/workflows/osv-scanner-reusable\.yml@[0-9a-f]{40}"
-            ['./AGENTS.md']="$agy_cli"
-            ['./docs/INSTALACION.md']="$fonts"
+            ['./AGENTS.md']="${bt}${agy_cli}${bt}"
+            ['./docs/INSTALACION.md']="${bt}${fonts}${bt}"
             ['./docs/MODULOS.md']="$fonts"
-            ['./docs/STARTMENU.md']="$agy_cli"
+            ['./docs/STARTMENU.md']="${bt}${agy_cli}${bt},"
             ['./i18n/en.json']="$dns_i18n"
             ['./i18n/es.json']="$dns_i18n"
-            ['./scripts/install.sh']="${chrome}|=?${g}-noto-color-emoji-fonts(:Noto)?|=${g}-noto-sans-symbols-2-fonts"
-            ['./shell/icons/CREDITS']="https://antigravity\.${g}/"
+            ['./scripts/install.sh']="${chrome}|\[${g}-noto-color-emoji-fonts\]=${g}-noto-color-emoji-fonts|\[symbols-font\]=${g}-noto-sans-symbols-2-fonts|'${g}-noto-color-emoji-fonts:Noto|xdg-desktop-portal[|]xdg-desktop-portal-wlr[|]xdg-desktop-portal-gtk[|]gnome-keyring[|]libsecret[|]${g}-noto-color-emoji-fonts\)"
+            ['./shell/icons/CREDITS']="$agy_root"
             ['./shell/icons/licenses/BSD-3-Clause-chromium.txt']='Goo[g]le'
             ['./shell/core/SpeedModel.js']="$speed_js"
-            ['./shell/core/SwayKeys.js']="\"${g}-chrome-stable\""
-            ['./shell/modules/network/Panel.qml']="\"$dns\""
-            ['./shell/modules/startmenu/cleanup.py']="\"${g}-chrome\""
-            ['./shell/modules/startmenu/maintenance.py']="\"${agy_cli}\"|\"antigravity\": \"https://antigravity\.${g}/\"|\"/usr/bin/${chrome}\""
-            ['./tests/unit/test_docs_match_code.py']="\"$fonts\""
-            ['./tests/unit/test_install.py']="\"$chrome\""
-            ['./tests/unit/test_install_packages.py']="${g}-noto-sans-symbols-2-fonts"
-            ['./tests/unit/test_project_rules.py']="${chrome}|${agy_cli}|\"${agy_cli}\""
-            ['./tests/unit/test_shell_ui.py']="\"$dns\""
+            ['./shell/core/SwayKeys.js']="\"${g}-chrome-stable\":"
+            ['./shell/modules/network/Panel.qml']="\"${dns}\"\},"
+            ['./shell/modules/startmenu/cleanup.py']="\"${g}-chrome\":"
+            ['./shell/modules/startmenu/maintenance.py']="\"${agy_cli}\"\),|\"${agy_root}\",|\"/usr/bin/${chrome}\","
+            ['./tests/unit/test_docs_match_code.py']="\"${fonts}\"(\}\)|,)"
+            ['./tests/unit/test_install.py']="\"${chrome}\","
+            ['./tests/unit/test_install_packages.py']="<${g}-noto-sans-symbols-2-fonts>\",|${g}-noto-sans-symbols-2-fonts\)"
+            ['./tests/unit/test_project_rules.py']="${chrome}|\"${agy_cli}\"\),|${bt}${agy_cli}${bt}"
+            ['./tests/unit/test_shell_ui.py']="\[\"${dns}\",|\"${dns}\"\]\.map\(key"
             ['./tests/unit/test_speed_test.py']="$speed_test"
-            ['./tests/unit/test_startmenu_maintenance.py']="\"antigravity\": \"${agy_cli}\""
-            ['./tests/unit/test_startmenu_packages.py']="\"/usr/bin/${g}-chrome(-stable)?\""
+            ['./tests/unit/test_startmenu_maintenance.py']="\"${agy_cli}\","
+            ['./tests/unit/test_startmenu_packages.py']="\"/usr/bin/${chrome}\",|\"/usr/bin/${g}-chrome\"\},|\(\"/usr/bin/${g}-chrome-stable\","
           )
 
-          # Archivos cuya coincidencia solo se admite en una linea exacta, no basta el token. En la
-          # licencia de Chromium la palabra solo es valida en la clausula de no respaldo ("Neither
-          # the name of ... LLC nor the names of its"), no en un aviso de copyright ni en otra
-          # frase: la linea completa de la coincidencia debe ser exactamente esa clausula.
+          # Archivos cuya coincidencia solo se admite en una linea exacta, no basta el token:
+          # la linea completa debe encajar con la expresion (cualquier otro texto en la misma
+          # linea, aunque el token sea valido, falla). En la licencia de Chromium la palabra solo
+          # es valida en la clausula de no respaldo ("Neither the name of ... LLC nor the names of
+          # its"), no en un aviso de copyright ni en otra frase. En i18n, la clave y su valor solo
+          # valen juntos, en su propia linea: un "Goo[g]le" suelto en otra clave falla.
+          i18n_line="^  \"network\.dns_${cf}\": \"Cloud[f]lare\",?\$|^  \"network\.dns_${g}\": \"Goo[g]le\",?\$"
           declare -A allowed_line=(
+            ['./i18n/en.json']="$i18n_line"
+            ['./i18n/es.json']="$i18n_line"
             ['./shell/icons/licenses/BSD-3-Clause-chromium.txt']='^//    \* Neither the name of Goo[g]le LLC nor the names of its$'
           )
 
-          # Caracteres que pueden formar parte de una URL o ruta: ninguno corta el token, para que
-          # "https://host.permitido%2F@otro.host" no pase por tener un prefijo permitido. La barra
-          # invertida (\-) tambien es parte de la clase: el token de test_speed_test.py lleva
-          # barras invertidas literales (speed[\][.]...) y, sin ella, el token se cortaria ahi y
-          # el resto quedaria fuera de la coincidencia.
-          cls='[[:alnum:]._/:@%?#=+~&!*$\-]'
-          pat="(\"[[:alnum:]._]+\": )?\"?${cls}*(${cf}|${g})${cls}*\"?"
+          # El token es toda la secuencia sin espacios (incluida su puntuacion) que contiene la
+          # palabra vigilada: [^[:space:]]* a cada lado, sin lista de caracteres que pueda dejar
+          # huecos.
+          pat="[^[:space:]]*(${cf}|${g})[^[:space:]]*"
 
           # grep -Z separa el archivo de "linea:coincidencia" con un NUL: la linea se separa en el
           # primer ':' y no se pierden los ':' del token.

@@ -36,6 +36,19 @@ validan cada cambio y algunos ejecutan revisiones semanales:
 - `security.yml`: detección de secretos con Gitleaks, reglas de seguridad de
   Python con Ruff (`--select S`), revisión de scripts shell con ShellCheck y
   control de términos prohibidos en el árbol.
+
+  Para declarar una excepción de las palabras vigiladas, añade una entrada al
+  mapa `allowed` del paso «Check forbidden terms»: la ruta del archivo y la
+  expresión regular completa de los únicos tokens que puede contener. El token
+  es la secuencia máxima sin espacios que contiene la palabra, con su
+  puntuación exacta (comillas, comas, paréntesis, corchetes, `;`): una URL
+  permitida con algo pegado, como `…/;v=2`, es otro token y falla. Si lo
+  permitido necesita espacios (un par clave/valor de i18n, una frase de la
+  licencia), el token solo se acepta además en la línea exacta que declara
+  `allowed_line` para ese archivo. Ningún archivo queda exento, tampoco el
+  workflow, donde las palabras se escriben con corchetes. Lo comprueba
+  `tests/unit/test_forbidden_words_job.py`, que ejecuta el script del
+  workflow sobre árboles de prueba y sobre el propio repositorio.
 - `osv.yml`: análisis de vulnerabilidades conocidas en dependencias mediante
   OSV-Scanner.
 - `codeql.yml`: análisis estático de seguridad sobre el código Python con CodeQL.

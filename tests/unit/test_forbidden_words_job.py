@@ -129,6 +129,37 @@ class ForbiddenWordsJobTest(unittest.TestCase):
                 self.assertEqual(1, result.returncode, result.stderr)
                 self.assertIn(f"./shell/core/SpeedModel.js:2: {speed}{tail}", result.stderr)
 
+    def test_any_punctuation_glued_to_an_allowed_url_fails(self):
+        # El token es la secuencia maxima sin espacios: ni ; , ' ( ) [ ] ni nada pegado a una
+        # direccion permitida la corta para dejar pasar lo que sigue.
+        cases = {
+            "shell/icons/CREDITS": (f"https://antigravity.{WORD_A}/", "  antigravity.svg -> {}\n"),
+            "docs/STARTMENU.md": (f"https://antigravity.{WORD_A}/cli/install.sh", "`{}`,\n"),
+            "shell/modules/startmenu/maintenance.py": (
+                f"https://antigravity.{WORD_A}/", '    "antigravity": "{}",\n'),
+        }
+        for name, (url, template) in cases.items():
+            ok = run_check({name: template.format(url)})
+            self.assertEqual(0, ok.returncode, f"{name}: {ok.stderr}")
+            for char in ";,'()[]":
+                for token in (f"{url}{char}", f"{char}{url}", f"{url}{char}v=2",
+                              f"{url}{char}https://otro.host/"):
+                    with self.subTest(name=name, token=token):
+                        result = run_check({name: template.format(url) + f"x {token}\n"})
+                        self.assertEqual(1, result.returncode, result.stderr)
+                        self.assertIn(f"./{name}:2: {token}\n", result.stderr)
+                        self.assertNotIn(f"./{name}:1:", result.stderr)
+
+    def test_punctuation_changes_which_token_is_allowed(self):
+        # Cada excepcion es el token exacto con su puntuacion: sin la coma o con otra, falla.
+        for name, text in (("docs/STARTMENU.md", f"`https://antigravity.{WORD_A}/cli/install.sh`"),
+                           ("shell/core/SwayKeys.js", f'"{WORD_A}-chrome-stable"'),
+                           ("tests/unit/test_install.py", f'"{WORD_A}-chrome"')):
+            with self.subTest(name=name):
+                result = run_check({name: f"{text}\n"})
+                self.assertEqual(1, result.returncode, result.stderr)
+                self.assertIn(f"./{name}:1: {text}\n", result.stderr)
+
     def test_trailing_colon_is_kept_in_the_token(self):
         result = run_check({"docs/MODULOS.md": f"sudo dnf install {FONT}\n{FONT}:\n"})
         self.assertEqual(1, result.returncode, result.stderr)
