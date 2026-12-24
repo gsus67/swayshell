@@ -509,18 +509,29 @@ scripts/install.sh --uninstall --dry-run
 scripts/install.sh --uninstall
 ```
 
-La desinstalación retira los bloques de autoarranque y de login en `tty1`,
-restaura las directivas comentadas y deshabilita, detiene y elimina las unidades
-`swayshell.service` y `swayshell-polkit.service` que reconoce como publicadas
-por el proyecto. Si las modificaste o las sustituiste por un enlace, también las
-quita cuando el enlace `~/.config/swayshell/app` apunta a este repositorio,
-porque dependen de él; antes guarda una copia y avisa de su ruta (de un enlace
-se copia el enlace y su destino no se toca). Si ese enlace no existe o apunta a
-otro sitio, las conserva sin deshabilitarlas ni detenerlas y lo avisa. Si no
-puede deshabilitar una unidad, se detiene con un error, salvo que sea un enlace
-roto o una unidad enmascarada con un enlace; al reintentarlo no repite una copia
-idéntica. La previsualización indica las unidades que quitaría, las que
-conservaría, las copias que guardaría y, si ya existe una idéntica, su ruta.
+Si `~/.config/swayshell/app` existe y no es un enlace a este repositorio (apunta
+a otra copia, es un archivo o directorio normal o es un enlace roto), la
+instalación se trata como de otra copia: desinstalar desde esta no retira sus
+bloques de autoarranque y de login, ni sus unidades, ni los enlaces
+`~/.local/bin/swayshellctl` y `~/.local/bin/swayshell-keys` que esos bloques
+llaman, ni el tema de Foot (`swayshell-theme.ini`, el `foot.ini` generado y la
+línea `include=` de un `foot.ini` propio), ni toca el enlace `app`, y lo avisa
+con la forma de terminar: desinstalar desde la copia a la que apunta `app` o,
+si esa copia ya no existe (enlace roto), borrar `app` y repetir `--uninstall`.
+
+Si no, la desinstalación retira los bloques de autoarranque y de login
+en `tty1`, restaura las directivas comentadas y deshabilita, detiene y elimina
+las unidades `swayshell.service` y `swayshell-polkit.service` que reconoce como
+publicadas por el proyecto. Si las modificaste o las sustituiste por un enlace,
+también las quita cuando el enlace `app` apunta a este repositorio, porque
+dependen de él; antes guarda una copia y avisa de su ruta (de un enlace se copia
+el enlace y su destino no se toca). Si ese enlace no existe, las conserva sin
+deshabilitarlas ni detenerlas y lo avisa (una unidad modificada o enlazada se
+quita a mano). Si no puede deshabilitar una unidad, se detiene con un error,
+salvo que sea un enlace roto o una unidad enmascarada con un enlace; al
+reintentarlo no repite una copia idéntica. La previsualización indica las
+unidades que quitaría, las que conservaría, las copias que guardaría y, si ya
+existe una idéntica, su ruta.
 Los ajustes adicionales de `swayshell.service.d/` o
 `swayshell-polkit.service.d/` (los que crea `systemctl --user edit`) no se
 borran: si quitas la unidad, la desinstalación avisa de su ruta.
