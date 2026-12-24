@@ -409,8 +409,16 @@ class PackageMenuTests(unittest.TestCase):
         digest = hashlib.sha256(payload).hexdigest()
         file_name = "umu-launcher-1.4.4.fc44.x86_64.rpm"
         official_url = f"https://github.com/Open-Wine-Components/umu-launcher/releases/download/1.4.4/{file_name}"
-        install = ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", "--repo=fedora,updates",
-                   "--exclude=kernel,kernel-*", "--assumeyes", "install", "--"]
+        # dnf5 reopens the package by path after sudo, so root copies it into a private directory, checks
+        # the SHA-256 of the copy and only then runs dnf5 on it (see RPM_INSTALL_SCRIPT).
+        install = ["/usr/bin/sudo", "--", "/usr/bin/python3", "-I", "-c", self.functions["RPM_INSTALL_SCRIPT"]]
+
+        def install_tail():
+            # Resolved while the menu runs, so the messages use the language it selected.
+            return [str(self.functions["UMU_RPM_MAX_BYTES"]), self.functions["t"]("startmenu.umu_rpm_changed"),
+                    self.functions["t"]("startmenu.rpm_copy_failed"), "/usr/bin/dnf5", "--no-plugins",
+                    "--repo=fedora,updates", "--exclude=kernel,kernel-*", "--assumeyes", "install", "--"]
+
         cases = (
             ("verified", 0, payload, "x86_64", "yes", 0, 1, "Downloaded from the project's official releases"),
             ("bad hash", 0, b"altered", "x86_64", "", 1, 0, "SHA-256 does not match"),
@@ -448,7 +456,7 @@ class PackageMenuTests(unittest.TestCase):
                         self.assertEqual(os.pread(fd, len(payload), 0), payload)
                         return SimpleNamespace(returncode=0, stdout=f"umu-launcher\n1.4.4\n1.20260725.fc44\n{rpm_arch}\n")
                     self.assertTrue(confirmed)
-                    self.assertEqual(args, [*install, str(rpm)])
+                    self.assertEqual(args, [*install, str(rpm), digest, *install_tail()])
                     self.assertEqual(rpm.read_bytes(), payload)
                     installed = True
                     return SimpleNamespace(returncode=0)
