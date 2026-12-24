@@ -201,12 +201,24 @@ class BarModulesThemeTests(unittest.TestCase):
             self.assertEqual(marked.get(name, set()), set(), name)
         # The kind, not the color, decides the form: the same ink gives two shapes and two inks give one.
         by_case = {(s["name"], s["theme"], s["variant"]): s for s in samples}
-        for (name, theme, variant), sample in by_case.items():
-            if name == "critical kind on the warning ink":
+        for theme, variant in sorted({(s["theme"], s["variant"]) for s in samples}):
+            with self.subTest(theme=theme, variant=variant):
                 warning = by_case[("warning", theme, variant)]
-                self.assertEqual(sample["ink"], warning["ink"])
-                self.assertEqual((warning["shape"], sample["shape"]), ("single", "double"))
-                self.assertEqual(sample["shape"], by_case[("critical", theme, variant)]["shape"])
+                critical = by_case[("critical", theme, variant)]
+                accent = by_case[("accent", theme, variant)]
+                muted = by_case[("muted", theme, variant)]
+                critical_on_warning = by_case[("critical kind on the warning ink", theme, variant)]
+                accent_on_muted = by_case[("accent kind on the muted ink", theme, variant)]
+                # The same ink gives two forms: the kind decides, not the color.
+                self.assertEqual(critical_on_warning["ink"], warning["ink"])
+                self.assertNotEqual(critical_on_warning["shape"], warning["shape"])
+                self.assertEqual(accent_on_muted["ink"], muted["ink"])
+                self.assertNotEqual(accent_on_muted["shape"], muted["shape"])
+                # Two inks give one form.
+                self.assertNotEqual(critical_on_warning["ink"], critical["ink"])
+                self.assertEqual(critical_on_warning["shape"], critical["shape"])
+                self.assertNotEqual(accent_on_muted["ink"], accent["ink"])
+                self.assertEqual(accent_on_muted["shape"], accent["shape"])
 
 
 MARK_PROBE = """

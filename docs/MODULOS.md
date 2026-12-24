@@ -1806,12 +1806,17 @@ Los únicos imports de swayshell permitidos para un módulo son `qs.core` y
 `iconSource` (imagen local que sustituye al glifo cuando ya ha cargado; hasta entonces se ve el glifo) e `iconTone`
 (`dark` o `light`, para teñir una imagen monocroma con el color del indicador).
 `contentColor` fija la tinta del texto y del icono (por defecto, la de la
-barra). Si un módulo la usa para señalar un estado (por ejemplo `Theme.warning`
-o `Theme.critical`), debe fijar junto a ella `stateKind`: `warning`, `critical`
-o `accent` (un estado vivo); vacío, el valor por defecto, significa que no hay
-estado. Sin `stateKind` no hay marca y, bajo el puntero o el foco, la tinta se
-sustituye por la normal de la barra donde no se lee sobre ese relleno, sin
-distinguir el estado.
+barra), salvo con `visualState` `warning` (tinta de aviso, sea cual sea
+`contentColor`) o `active` (relleno de acento con su propia tinta). Si un módulo
+la usa para señalar un estado (por ejemplo `Theme.warning` o `Theme.critical`),
+debe fijar junto a ella `stateKind`: `warning`, `critical` o `accent` (un estado
+vivo); vacío, el valor por defecto, significa que no hay estado. Bajo el puntero
+o el foco, donde la tinta no se lee sobre ese relleno, el texto y el icono toman
+la tinta normal de la barra y el estado se muestra con una marca bajo ellos:
+una línea (`warning`), dos (`critical`) o un punto (`accent`). `visualState`
+`warning` no necesita `stateKind`: su tinta de aviso lleva la marca de dos
+líneas. Sin `stateKind` ni `visualState` `warning` no hay marca: la tinta se
+sustituye por la normal de la barra donde no se lee, sin distinguir el estado.
 También ofrece `barPosition` (`top`, `bottom`, `left` o `right`), útil para
 abrir menús alejándose de la barra, y `detailText`, una segunda línea que
 acompaña a `text` en barras horizontales cuando el widget muestra texto.
