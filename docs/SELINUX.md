@@ -184,7 +184,11 @@ Tres detalles de ejecución:
   argv envuelto se lanza con `COMMAND_ENV` más esas dos variables, tomadas del mismo
   entorno que las `--setenv` y únicamente si existen y no están vacías (no se inventa
   ninguna). Las lecturas (`sestatus`, `getenforce`, `getsebool`) y el argv sin envolver
-  siguen con el entorno mínimo `LC_ALL=C`, `LANG=C`.
+  siguen con el entorno mínimo `LC_ALL=C`, `LANG=C`. La unidad fija además el idioma con
+  `--setenv=LC_ALL=C`, `--setenv=LANG=C` y `--setenv=LANGUAGE=` (vacío): `gettext` (`semanage`
+  es Python) lee `LANGUAGE` antes que `LC_ALL` y `pkexec` lo conserva, así que sin vaciarlo la
+  salida llegaría en el idioma de la sesión y los analizadores, que solo entienden los
+  encabezados en inglés, la rechazarían.
 - **Tiempo agotado.** Al vencer el límite se mata el proceso (si no se puede, por
   `PermissionError` o porque ya terminó, no se propaga ningún error y la espera tiene un
   tope). El resultado es `selinux.timeout` con `command` y `previousValue`, y su mensaje
@@ -910,6 +914,10 @@ interfaz no añade ni quita nunca un dominio permisivo.
   permisivos.
 - Plazo de 75 s en el asistente y 105 s en la interfaz (`permissiveTimeoutMs`); la vista
   previa tiene 30 s. Cerrar la ventana termina las dos (`stopReads`).
+- La lista leída no se conserva: se olvida (con su lectura, su vista previa y la tarjeta de
+  confirmación abierta) al cerrar la ventana, al pulsar Actualizar y cada vez que el resumen se
+  vuelve a leer (`open selinux` con la ventana ya abierta o al elegir la página). Leerla otra
+  vez pide de nuevo la autorización.
 - No pasa por el asistente de terminal. Pruebas: `tests/unit/test_selinux_permissive.py`.
 
 ### Plazos de la interfaz

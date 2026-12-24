@@ -80,6 +80,17 @@ Item {
             cancelRead();
     }
 
+    // Whoever forgets the permissive domains (the window when it opens again on this page, a reload)
+    // also drops the preview of their read: its confirmation would be left on screen without a command.
+    Connections {
+        target: view.selinux
+        ignoreUnknownSignals: true
+
+        function onPermissiveForgotten(): void {
+            view.cancelRead();
+        }
+    }
+
     Keys.forwardTo: confirming ? [confirmationCard.focusedButton]
         : readConfirming ? [readCard.focusedButton] : []
     Keys.onEscapePressed: event => {

@@ -1093,7 +1093,7 @@ class BooleanBackendTests(unittest.TestCase):
                 self.assertEqual(result["command"], shlex.join(validated))
                 for flag in ("--user", "--wait", "--pipe", "--collect", "--expand-environment=no",
                              "--setenv=WAYLAND_DISPLAY=wayland-1", "--setenv=SWAYSOCK=/run/user/1000/sway-ipc.sock",
-                             "--setenv=LC_ALL=C"):
+                             "--setenv=LC_ALL=C", "--setenv=LANG=C", "--setenv=LANGUAGE="):
                     self.assertIn(flag, wrapped[:separator])
                 self.assertFalse([part for part in wrapped[:separator] if "OTHER" in part])
                 # Only the wrapped command carries the environment; the read keeps the minimal one.

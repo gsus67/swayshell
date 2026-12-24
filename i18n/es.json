@@ -2242,7 +2242,7 @@
   "selinux.enforcing_applying": "Volviendo al modo «enforcing»…",
   "selinux.permissive_read_failed": "No se pudieron leer los dominios permisivos. Puede que no se concediera la autorización o que no se entendiera la salida.",
   "selinux.permissive_title": "Dominios permisivos",
-  "selinux.permissive_note": "Un dominio permisivo solo registra las infracciones de la política y no bloquea nada, aunque SELinux esté en modo Enforcing. Leer la lista necesita autorización, que el sistema pide una vez; no se cambia nada.",
+  "selinux.permissive_note": "Un dominio permisivo solo registra las infracciones de la política y no bloquea nada, aunque SELinux esté en modo Enforcing. Leer la lista necesita autorización, que el sistema pide en cada comprobación; no se cambia nada.",
   "selinux.permissive_load": "Comprobar dominios permisivos (autorización)",
   "selinux.permissive_confirm": "Se leerá la lista de dominios permisivos. Se ejecutará exactamente este comando; no cambia nada.",
   "selinux.permissive_not_read": "Aún no se han comprobado los dominios permisivos.",

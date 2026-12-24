@@ -105,6 +105,18 @@ class ListPermissiveTests(unittest.TestCase):
                                   "domains": DOMAINS})
         self.assertEqual(json.loads(json.dumps(result)), result)
 
+    def test_the_unit_that_carries_the_read_fixes_the_language_of_semanage(self):
+        # gettext reads LANGUAGE before LC_ALL and pkexec keeps it: it is emptied in the unit too.
+        run = Scripted(done(OUTPUT))
+        wrapped = {**BINARIES, "systemd_run": "/usr/bin/systemd-run"}
+        result = se.list_permissive(binaries=wrapped, run=run, env={}, **USER)
+        self.assertEqual(result["domains"], DOMAINS)
+        call = run.calls[0]
+        separator = call.index("--")
+        self.assertEqual(call[separator + 1:], COMMAND)
+        for flag in ("--setenv=LC_ALL=C", "--setenv=LANG=C", "--setenv=LANGUAGE="):
+            self.assertIn(flag, call[:separator])
+
     def test_a_read_that_found_none_is_ok_with_an_empty_list(self):
         result = se.list_permissive(binaries=BINARIES, run=Scripted(done("")), **USER)
         self.assertEqual(result, {"ok": True, "messageKey": "", "command": shlex.join(COMMAND), "domains": []})
@@ -116,6 +128,7 @@ class ListPermissiveTests(unittest.TestCase):
                              (done("", returncode=126), "selinux.permissive_read_failed"),
                              (done(OUTPUT, returncode=1), "selinux.permissive_read_failed"),
                              (done("", returncode=-1, os_error=True), "selinux.permissive_read_failed"),
+                             (done("", returncode=-1, interrupted=True), "selinux.permissive_read_failed"),
                              (done("garbage\n"), "selinux.permissive_read_failed")):
             with self.subTest(key=key, outcome=outcome):
                 result = se.list_permissive(binaries=BINARIES, run=Scripted(outcome), **USER)
@@ -203,9 +216,16 @@ class PermissiveInterfaceTests(unittest.TestCase):
             start = service.index(function)
             guard = service[start:service.index("return false;", start)]
             self.assertIn("permissiveRunning", guard, function)
-        # The window forgets the list when it closes and the page when it is reloaded.
+        # The window forgets the list when it closes and when it reads the summary again; the page when
+        # it is reloaded, and a page forgotten from outside closes the confirmation of the read.
         window = self.read("shell/core/SecurityWindow.qml")
-        self.assertEqual(window.count("selinux.forgetPermissive()"), 1)
+        self.assertEqual(window.count("selinux.forgetPermissive()"), 2)
+        refresh = window[window.index("function refresh()"):window.index("function selectPage")]
+        self.assertLess(refresh.index("selinux.forgetPermissive()"), refresh.index("service.refresh()"))
+        self.assertIn('page === "selinux"', refresh)
+        self.assertIn("signal permissiveForgotten()", service)
+        self.assertIn("permissiveForgotten();", service[service.index("function forgetPermissive()"):])
+        self.assertIn("function onPermissiveForgotten()", self.read("shell/core/SelinuxSummaryView.qml"))
         view = self.read("shell/core/SelinuxSummaryView.qml")
         start = view.index("function reload()")
         self.assertLess(view.index("selinux.forgetPermissive()", start), view.index("selinux.refresh()", start))

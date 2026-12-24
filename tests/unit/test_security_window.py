@@ -523,6 +523,22 @@ ShellRoot {
         fakePackageTerminal.running = false;
         results.packageTerminalBack = win.surfaceVisible === true;
 
+        // 12b. Reading the summary again (`open selinux` on the open window, or selecting its page) forgets the
+        // permissive domains read before, so they never sit next to a newer summary. The other pages keep
+        // them out of it.
+        win.openOn(null, "selinux");
+        const forgotOpen = fakeSelinux.forgot;
+        const refreshOpen = fakeSelinux.refreshes;
+        win.openOn(null, "selinux");
+        const reopened = fakeSelinux.forgot === forgotOpen + 1 && fakeSelinux.refreshes === refreshOpen + 1;
+        win.selectPage("booleans");
+        win.selectPage("firewall");
+        win.selectPage("contexts");
+        win.selectPage("alerts");
+        const otherPages = fakeSelinux.forgot === forgotOpen + 1;
+        win.selectPage("selinux");
+        results.refreshForgetsPermissive = reopened && otherPages && fakeSelinux.forgot === forgotOpen + 2;
+
         // 13. Closing ends the reads still running, and only those.
         results.closeKeptNothing = is([fakeSelinux.stopped, fakeContexts.stopped], [[], []]);
         fakeSelinux.loading = true;
@@ -4429,6 +4445,16 @@ ShellRoot {
         check("pr_can_reload", reload.interactive);
         reload.clicked();
         check("pr_reload", reloaded.loading && forgotten(reloaded, reloadedView));
+
+        // Whoever else forgets the domains (the window reading the summary again) also closes the
+        // confirmation of their read: it is not left open over a preview that no longer exists.
+        okSummary(listing);
+        named(listingView, "selinuxPermissiveLoad").clicked();
+        const openCard = named(listingView, "selinuxPermissiveConfirmation");
+        const armedOutside = listingView.readConfirming && listing.permissivePreviewLoading && openCard.visible;
+        listing.forgetPermissive();
+        check("pf_outside_forget", armedOutside && !listingView.readConfirming && !openCard.visible
+            && forgotten(listing, listingView));
     }
 
     // What needs the real processes to start, to be stopped and to end (the helper sleeps).

@@ -16,7 +16,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   de Polkit (nunca al arrancar ni de forma periódica). Si hay alguno, avisa de forma clara y
   los lista indicando si vienen de la política o son personalizados; si la salida no se puede
   leer o el comando falla, dice «no se pudo leer» y nunca «ninguno». Solo lee: no añade ni quita
-  ningún dominio permisivo. Textos en español e inglés.
+  ningún dominio permisivo. La lectura vacía también `LANGUAGE` en la unidad de `systemd-run`
+  (`gettext` lo lee antes que `LC_ALL` y `pkexec` lo conserva), para que `semanage` responda
+  siempre con los encabezados en inglés que entiende el analizador. La lista se olvida al cerrar,
+  al actualizar y cada vez que el resumen se vuelve a leer. Textos en español e inglés.
 - **`ruff check tests/unit` queda limpio, con `ruff.toml` (#435).** `ruff.toml` activa E402 y E731 junto a `S`
   (la CI sigue ejecutando solo `ruff check --select S .`) para que RUF100 no marque como «no usados» los
   `noqa` que ya lleva el código, no aplica E402 a `tests/` y ordena las importaciones con una sección

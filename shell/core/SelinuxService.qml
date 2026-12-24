@@ -183,6 +183,9 @@ Scope {
     signal portRulesTouched()
     // The preview of a fix of a port was dropped because the lists of the contexts page changed.
     signal portFixPreviewDropped()
+    // The permissive domains, their read and their preview were dropped: a page showing the
+    // confirmation of that read closes it.
+    signal permissiveForgotten()
 
     // The permissive domains (the list of the policy tools): a read only, and an explicit one. Reading the
     // policy store needs authorization, so nothing runs until the summary page asks for the exact
@@ -881,6 +884,7 @@ Scope {
         permissiveDomains = [];
         permissiveMessageKey = "";
         permissiveCommand = "";
+        permissiveForgotten();
     }
 
     function failPermissive(key: string): void {

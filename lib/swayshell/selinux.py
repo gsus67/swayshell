@@ -1144,7 +1144,9 @@ def wrap_privileged(argv, binaries, env=None, *, timeout):
     """`argv` carried inside a transient user unit when `systemd-run` is known; otherwise unchanged.
 
     Transport only: everything after `--` is the validated argv, untouched. `--expand-environment=no`
-    keeps systemd from interpreting any `%` or `$` in it.
+    keeps systemd from interpreting any `%` or `$` in it. The language is fixed with `LC_ALL=C`,
+    `LANG=C` and an empty `LANGUAGE`: gettext (semanage is Python) reads `LANGUAGE` before `LC_ALL`
+    and pkexec keeps it, so the English headers the parsers expect need it emptied too.
     """
     systemd_run = binaries.get("systemd_run") if isinstance(binaries, dict) else ""
     if not (isinstance(systemd_run, str) and systemd_run in SYSTEMD_RUN_PATHS):
@@ -1153,7 +1155,7 @@ def wrap_privileged(argv, binaries, env=None, *, timeout):
     session = ["".join(("--setenv=", key, "=", source[key])) for key in SESSION_ENV_KEYS if source.get(key)]
     return [systemd_run, "--user", "--pipe", "--quiet", "--collect", "--wait", "--expand-environment=no",
             "-p", "Type=exec", *privileged_unit.unit_flags(timeout), *session, "--setenv=LC_ALL=C",
-            "--setenv=LANG=C", "--", *argv]
+            "--setenv=LANG=C", "--setenv=LANGUAGE=", "--", *argv]
 
 
 def _launch(argv, timeout, binaries, env, run, discard=False):
