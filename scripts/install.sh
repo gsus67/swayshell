@@ -325,7 +325,7 @@ detect_package_manager() {
             [findmnt]=util-linux [lsblk]=util-linux [mount]=util-linux
             [udisksctl]=udisks2 [xdg-open]=xdg-utils
             [qrencode]=qrencode [wl-copy]=wl-clipboard [lspci]=pciutils [fwupdmgr]=fwupd
-            [firewall-cmd]=firewalld [ss]=iproute [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl
+            [firewall-cmd]=firewalld [ss]=iproute [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl [ddcutil]=ddcutil
             [systemd-run]=systemd [pkexec]=polkit [udevadm]=systemd-udev [nmcli]=NetworkManager [curl]=curl [ping]=iputils
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [pactl]=pulseaudio-utils [swaylock]=swaylock
             [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
@@ -370,7 +370,7 @@ detect_package_manager() {
             [findmnt]=util-linux [lsblk]=util-linux [mount]=util-linux
             [udisksctl]=udisks2 [xdg-open]=xdg-utils
             [qrencode]=qrencode [wl-copy]=wl-clipboard [lspci]=pciutils [fwupdmgr]=fwupd
-            [firewall-cmd]=firewalld [ss]=iproute2 [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl
+            [firewall-cmd]=firewalld [ss]=iproute2 [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl [ddcutil]=ddcutil
             [systemd-run]=systemd [pkexec]=polkit [udevadm]=systemd [nmcli]=networkmanager [curl]=curl [ping]=iputils
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [pactl]=libpulse [swaylock]=swaylock
             [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
@@ -542,7 +542,7 @@ collect_optionals() {
     collect_optional firmware fwupdmgr:fwupd
     collect_optional power powerprofilesctl:power-profiles-daemon
     collect_optional windows_vm podman:Podman
-    collect_optional brightness brightnessctl
+    collect_optional brightness brightnessctl ddcutil
     collect_optional audio pipewire:PipeWire wpctl:WirePlumber pactl
     collect_optional privileges pkexec:polkit udevadm:udev
     collect_optional lock swaylock swayidle pgrep:procps-ng

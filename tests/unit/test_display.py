@@ -431,6 +431,18 @@ def store(state):
 with (fixture / "lock").open("w") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     state = json.loads((fixture / "state.json").read_text())
+    if args == ["brightness"]:
+        # El brillo no es de la disposición: ni consume el guion ni consta como escritura.
+        with (fixture / "brightness.log").open("a") as log:
+            log.write("read\\n")
+        print(json.dumps({"ok": True, "brightness": state.get("brightness", [])}))
+        sys.exit(0)
+    if args[:1] == ["brightness-set"]:
+        failure = state.get("brightness_error")
+        with (fixture / "writes.log").open("a") as log:
+            log.write(json.dumps(args) + "\\n")
+        print(json.dumps({"ok": False, "error": failure} if failure else {"ok": True, "percent": int(args[3])}))
+        sys.exit(1 if failure else 0)
     if args == ["status"]:
         with (fixture / "reads.log").open("a") as log:
             log.write("status\\n")
@@ -649,6 +661,7 @@ ShellRoot {
             if (verb === "calm" && panel.identifying) return;
             if (verb === "layout" && panel.keyboard?.active !== value) return;
             if (verb === "serial" && panel.outputs[1]?.serial !== value) return;
+            if (verb === "lit" && panel.brightness.length === 0) return;
             if (verb === "wait" && ++driver.waited < Number(value)) return;
             driver.waited = 0;
             if (verb === "ready") {
@@ -796,6 +809,20 @@ ShellRoot {
             else if (verb === "next") panel.apply(["layout-next"]);
             // La segunda pantalla ya anuncia como mucho esos modos.
             else if (verb === "modes" && panel.outputs[1]?.modes.length > Number(value)) return;
+            // «lit» espera a la lectura del brillo; «bright» dice cómo se ve su control en la pestaña de
+            // ajustes del monitor elegido; «slide:N» lo mueve a N y lo suelta.
+            else if (verb === "lit") {}
+            else if (verb === "bright") {
+                const slider = find(panel, "displayBrightness");
+                console.info("DISPLAY_BRIGHT " + (slider ? slider.enabled + " " + slider.value : "none") + " | "
+                    + (find(panel, "displayBrightnessNote")?.text || "-") + " | "
+                    + (find(panel, "displayBrightnessError")?.text || "-"));
+            }
+            else if (verb === "slide") {
+                const slider = find(panel, "displayBrightness");
+                slider.value = Number(value);
+                slider.commit();
+            }
             else if (verb === "close") loader.active = false;
             driver.steps.shift();
             since = Date.now();
@@ -1140,7 +1167,8 @@ class PanelRestoreTests(unittest.TestCase):
             # Queda primero el fallo del sondeo; este otro se informa aparte al acabar la prueba.
             self.addCleanup(self.fail, f"Además: {error}")
 
-    def run_panel(self, plan, steps, react=None, driver=DRIVER, view="Panel.qml", files=None, more=(), fields=None):
+    def run_panel(self, plan, steps, react=None, driver=DRIVER, view="Panel.qml", files=None, more=(), fields=None,
+                  extra=None):
         """`files` sustituye archivos del módulo (nombre: texto) o los añade; `more`, pantallas
         además de las dos de siempre, como (nombre, modos, x); `fields`, campos de más que lee
         cada pantalla (nombre: campos)."""
@@ -1189,7 +1217,7 @@ class PanelRestoreTests(unittest.TestCase):
                                               ("HDMI-A-1", ["b1", "b2"], 1920), *more)]
             for output in outputs:
                 output.update((fields or {}).get(output["name"], {}))
-            state = {"plan": plan, "outputs": outputs}
+            state = {"plan": plan, "outputs": outputs, **(extra or {})}
             (root / "state.json").write_text(json.dumps(state), encoding="utf-8")
             log = root / "writes.log"
             log.touch()
@@ -1217,6 +1245,8 @@ class PanelRestoreTests(unittest.TestCase):
             finally:
                 self.settle(root, sway, failed)
             self.reads = len(reads.read_text().splitlines())
+            self.brightness_reads = len((root / "brightness.log").read_text().splitlines()) \
+                if (root / "brightness.log").exists() else 0
             self.subscriptions = sway.subscriptions
             self.requests = sway.requests
             return [json.loads(line) for line in log.read_text().splitlines()], output
@@ -1226,6 +1256,51 @@ class PanelRestoreTests(unittest.TestCase):
         writes, _ = self.run_panel([], ["idle", "wait:25", "close"])
         self.assertEqual((writes, self.reads), ([], 1))
         self.assertIn("output", self.subscriptions)
+
+    LAPTOP = {"name": "eDP-1", "kind": "backlight", "state": "ok", "percent": 40, "ref": "intel_backlight"}
+
+    def bright(self, output):
+        """Lo que mostró cada «bright»: (activado y valor, nota, error)."""
+        return [tuple(part.strip() for part in line.split(" | ")) for line in self.logged(output, "DISPLAY_BRIGHT")]
+
+    @staticmethod
+    def texts(key, **values):
+        """El texto de la clave en cada idioma del catálogo."""
+        return {json.loads((ROOT / "i18n" / f"{lang}.json").read_text(encoding="utf-8"))[key].format(**values)
+                for lang in ("es", "en")}
+
+    def test_brightness_is_read_once_on_open_and_a_laptop_slider_writes_the_device(self):
+        writes, output = self.run_panel(
+            [], ["idle", "lit", "tab:1", "bright", "slide:25", "writes:1", "wait:5", "bright", "wait:25", "close"],
+            extra={"brightness": [self.LAPTOP]})
+        self.assertEqual(writes, [["brightness-set", "backlight", "intel_backlight", "25"]])
+        self.assertEqual(self.bright(output), [("true 40", "-", "-"), ("true 25", "-", "-")])
+        self.assertEqual(self.brightness_reads, 1)
+
+    def test_an_external_monitor_without_access_shows_the_control_disabled_with_the_reason(self):
+        external = {"name": "HDMI-A-1", "kind": "ddc", "state": "denied", "percent": None, "ref": ""}
+        writes, output = self.run_panel(
+            [], ["idle", "lit", "choose:1", "tab:1", "bright", "slide:50", "wait:10", "close"],
+            extra={"brightness": [self.LAPTOP, external]})
+        [(slider, note, error)] = self.bright(output)
+        self.assertEqual((writes, slider, error), ([], "false 1", "-"))
+        self.assertIn(note, self.texts("display.brightness_denied"))
+
+    def test_a_missing_tool_names_it_and_an_unanswered_monitor_says_it_has_no_control(self):
+        absent = {"name": "HDMI-A-1", "kind": "ddc", "state": "missing", "percent": None, "ref": ""}
+        _, output = self.run_panel(
+            [], ["idle", "lit", "choose:1", "tab:1", "bright", "close"], extra={"brightness": [self.LAPTOP, absent]})
+        self.assertIn(self.bright(output)[0][1], self.texts("display.brightness_missing", tool="ddcutil"))
+        _, output = self.run_panel([], ["idle", "wait:25", "choose:1", "tab:1", "bright", "close"])
+        self.assertIn(self.bright(output)[0][1], self.texts("display.brightness_unsupported"))
+
+    def test_a_refused_write_shows_the_error_and_restores_the_reading(self):
+        _, output = self.run_panel(
+            [], ["idle", "lit", "tab:1", "slide:25", "writes:1", "wait:5", "bright", "close"],
+            extra={"brightness": [self.LAPTOP], "brightness_error": "display.error_brightness_denied"})
+        [(slider, note, error)] = self.bright(output)
+        self.assertEqual((slider, note), ("true 40", "-"))
+        self.assertIn(error, self.texts("display.error_brightness_denied"))
 
     def announce(self, kind, change, update, until):
         """Con el panel ya en reposo, cambia el estado y anuncia un evento.
@@ -2651,6 +2726,194 @@ def screen(name, x=0, y=0, width=1920, height=1080, transform="normal", active=T
     return {"name": name, "active": active, "scale": scale, "transform": transform,
             "modes": modes, "current_mode": modes[0],
             "rect": {"x": x, "y": y, "width": width, "height": height}}
+
+
+DETECT = """Display 1
+   I2C bus:  /dev/i2c-5
+   DRM_connector:           card1-HDMI-A-1
+   Monitor:                 DEL:DELL U2720Q:ABC
+
+Invalid display
+   I2C bus:  /dev/i2c-9
+   DRM_connector:           card1-DP-2
+
+Display 2
+   I2C bus:  /dev/i2c-7
+   DRM connector:           card1-DP-1
+"""
+
+
+class FakeTools:
+    """Sustituye a brightnessctl y ddcutil: registra los argv y responde con lo que se le da."""
+
+    def __init__(self, backlight="intel_backlight,backlight,400,40%,1000\n", detect=DETECT, vcp="VCP 10 C 30 100\n",
+                 set_ok=True):
+        self.calls = []
+        self.backlight, self.detect, self.vcp, self.set_ok = backlight, detect, vcp, set_ok
+
+    def __call__(self, argv, timeout):
+        self.calls.append((list(argv), timeout))
+        if argv[0] == CLI.BRIGHTNESSCTL:
+            return self.backlight if "set" not in argv else (
+                "intel_backlight,backlight,250,25%,1000\n" if self.set_ok else None)
+        if argv[1:] == ["detect"]:
+            return self.detect
+        if "setvcp" in argv:
+            return "" if self.set_ok else None
+        return self.vcp
+
+    @property
+    def argvs(self):
+        return [argv for argv, _ in self.calls]
+
+
+def run_brightness(argv, tools, sway=None, i2c="ok", present=(CLI.BRIGHTNESSCTL, CLI.DDCUTIL)):
+    with patch.object(CLI, "i2c_state", return_value=i2c), \
+            patch.object(CLI, "installed", side_effect=lambda path: path in present):
+        out = StringIO()
+        with patch.object(CLI.os, "geteuid", return_value=1000):
+            code = CLI.main(argv, executor=sway or FakeSway(), stdout=out, tool=tools)
+        return code, json.loads(out.getvalue())
+
+
+class BrightnessTests(unittest.TestCase):
+    def test_a_laptop_and_an_external_monitor_report_their_percentages_and_references(self):
+        tools = FakeTools()
+        code, result = run_brightness(["brightness"], tools)
+        self.assertEqual((code, result["ok"]), (0, True))
+        self.assertEqual(result["brightness"], [
+            {"name": "eDP-1", "kind": "backlight", "state": "ok", "percent": 40, "ref": "intel_backlight"},
+            {"name": "HDMI-A-1", "kind": "ddc", "state": "ok", "percent": 30, "ref": "5"},
+        ])
+        self.assertEqual(tools.argvs, [
+            [CLI.BRIGHTNESSCTL, "--machine-readable", "--class=backlight", "info"],
+            [CLI.DDCUTIL, "detect"],
+            [CLI.DDCUTIL, "--bus", "5", "getvcp", "10", "--brief"],
+        ])
+        self.assertTrue(all(isinstance(timeout, int) and 0 < timeout <= 20 for _, timeout in tools.calls))
+
+    def test_ddcutil_does_not_run_without_external_monitors(self):
+        only_laptop = FakeSway(outputs=OUTPUTS[:1])
+        tools = FakeTools()
+        run_brightness(["brightness"], tools, sway=only_laptop)
+        self.assertEqual([argv[0] for argv in tools.argvs], [CLI.BRIGHTNESSCTL])
+
+    def test_off_outputs_have_no_brightness(self):
+        _, result = run_brightness(["brightness"], FakeTools())
+        self.assertEqual([entry["name"] for entry in result["brightness"]], ["eDP-1", "HDMI-A-1"])
+
+    def test_the_reason_for_a_disabled_control_is_reported_without_running_ddcutil(self):
+        for kwargs, state in (({"i2c": "denied"}, "denied"), ({"i2c": "none"}, "no_bus"),
+                              ({"present": (CLI.BRIGHTNESSCTL,)}, "missing")):
+            with self.subTest(state=state):
+                tools = FakeTools()
+                _, result = run_brightness(["brightness"], tools, **kwargs)
+                self.assertEqual(result["brightness"][1]["state"], state)
+                self.assertEqual(result["brightness"][1]["percent"], None)
+                self.assertEqual(result["brightness"][0]["state"], "ok")
+                self.assertNotIn(CLI.DDCUTIL, [argv[0] for argv in tools.argvs])
+
+    def test_a_missing_brightnessctl_or_an_unmatched_monitor_is_unsupported_or_missing(self):
+        _, result = run_brightness(["brightness"], FakeTools(), present=(CLI.DDCUTIL,))
+        self.assertEqual([entry["state"] for entry in result["brightness"]], ["missing", "ok"])
+        for tools in (FakeTools(detect=""), FakeTools(vcp="garbage"), FakeTools(vcp="VCP 10 C 300 100")):
+            with self.subTest(vcp=tools.vcp, detect=tools.detect[:5]):
+                _, result = run_brightness(["brightness"], tools)
+                self.assertEqual(result["brightness"][1]["state"], "unsupported")
+
+    def test_detect_output_only_gives_valid_displays_by_connector(self):
+        self.assertEqual(CLI.parse_detect(DETECT), {"HDMI-A-1": "5", "DP-1": "7"})
+        self.assertEqual(CLI.parse_detect(None), {})
+        self.assertEqual(CLI.parse_detect("Display 1\n   I2C bus:  /dev/i2c-5; reboot\n"), {})
+
+    def test_backlight_output_is_validated(self):
+        self.assertEqual(CLI.parse_backlight("a,backlight,1,1%,3\n"), {"device": "a", "percent": 33})
+        for text in (None, "", "a,backlight,1,1%", "a,leds,1,1%,3", "../x,backlight,1,1%,3", "a,backlight,5,1%,3",
+                     "a,backlight,x,1%,3", "a,backlight,1,1%,0"):
+            with self.subTest(text=text):
+                self.assertIsNone(CLI.parse_backlight(text))
+
+    def test_setting_the_laptop_runs_brightnessctl_with_separate_arguments(self):
+        tools = FakeTools()
+        code, result = run_brightness(["brightness-set", "backlight", "intel_backlight", "25"], tools)
+        self.assertEqual((code, result), (0, {"ok": True, "percent": 25}))
+        self.assertEqual(tools.argvs, [[CLI.BRIGHTNESSCTL, "--machine-readable", "--class=backlight", "--device",
+                                        "intel_backlight", "--min-value=1", "set", "25%"]])
+
+    def test_setting_an_external_monitor_scales_to_its_maximum(self):
+        tools = FakeTools(vcp="VCP 10 C 30 200")
+        code, result = run_brightness(["brightness-set", "ddc", "5", "50"], tools)
+        self.assertEqual((code, result), (0, {"ok": True, "percent": 50}))
+        self.assertEqual(tools.argvs, [[CLI.DDCUTIL, "--bus", "5", "getvcp", "10", "--brief"],
+                                       [CLI.DDCUTIL, "--bus", "5", "setvcp", "10", "100"]])
+
+    def test_invalid_brightness_arguments_never_reach_a_program(self):
+        cases = [
+            ["brightness-set", "backlight", "intel_backlight", "0"],
+            ["brightness-set", "backlight", "intel_backlight", "101"],
+            ["brightness-set", "backlight", "intel_backlight", "5%"],
+            ["brightness-set", "backlight", "intel_backlight", "-5"],
+            ["brightness-set", "backlight", "../x", "50"],
+            ["brightness-set", "backlight", "a b", "50"],
+            ["brightness-set", "backlight", "-d", "50"],
+            ["brightness-set", "ddc", "5;reboot", "50"],
+            ["brightness-set", "ddc", "", "50"],
+            ["brightness-set", "ddc", "1000", "50"],
+            ["brightness-set", "other", "5", "50"],
+            ["brightness-set", "ddc", "5"],
+            ["brightness", "extra"],
+        ]
+        for argv in cases:
+            with self.subTest(argv=argv):
+                tools = FakeTools()
+                code, result = run_brightness(argv, tools)
+                self.assertEqual((code, result), (1, {"ok": False, "error": "display.error_usage"}))
+                self.assertEqual(tools.calls, [])
+
+    def test_failures_are_reported_with_their_own_key(self):
+        cases = [
+            (["brightness-set", "backlight", "x", "50"], {"present": (CLI.DDCUTIL,)}, {},
+             "display.error_brightness_missing"),
+            (["brightness-set", "ddc", "5", "50"], {"present": (CLI.BRIGHTNESSCTL,)}, {},
+             "display.error_brightness_missing"),
+            (["brightness-set", "ddc", "5", "50"], {"i2c": "denied"}, {}, "display.error_brightness_denied"),
+            (["brightness-set", "ddc", "5", "50"], {"i2c": "none"}, {}, "display.error_brightness"),
+            (["brightness-set", "ddc", "5", "50"], {}, {"set_ok": False}, "display.error_brightness"),
+            (["brightness-set", "ddc", "5", "50"], {}, {"vcp": ""}, "display.error_brightness"),
+            (["brightness-set", "backlight", "x", "50"], {}, {"set_ok": False}, "display.error_brightness"),
+        ]
+        for argv, options, tool_options, key in cases:
+            with self.subTest(argv=argv, key=key, options=options):
+                code, result = run_brightness(argv, FakeTools(**tool_options), **options)
+                self.assertEqual((code, result), (1, {"ok": False, "error": key}))
+
+    def test_brightness_refuses_to_run_as_root(self):
+        with patch.object(CLI.os, "geteuid", return_value=0):
+            out = StringIO()
+            tools = FakeTools()
+            code = CLI.main(["brightness"], executor=FakeSway(), stdout=out, tool=tools)
+        self.assertEqual((code, json.loads(out.getvalue())["error"]), (1, "display.error_root"))
+        self.assertEqual(tools.calls, [])
+
+    def test_the_real_tool_runner_returns_none_on_failure_and_on_timeout(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / "tool"
+            script.write_text("#!/bin/sh\nif [ \"$1\" = hang ]; then exec sleep 30; fi\n"
+                              "if [ \"$1\" = fail ]; then exit 3; fi\necho ok\n", encoding="utf-8")
+            script.chmod(0o700)
+            self.assertEqual(CLI.default_tool([str(script), "fine"], 5), "ok\n")
+            self.assertIsNone(CLI.default_tool([str(script), "fail"], 5))
+            started = time.monotonic()
+            self.assertIsNone(CLI.default_tool([str(script), "hang"], 1))
+            self.assertLess(time.monotonic() - started, 10)
+        self.assertIsNone(CLI.default_tool(["/nonexistent/tool"], 1))
+
+    def test_the_brightness_commands_are_documented(self):
+        docs = (ROOT / "docs/MODULOS.md").read_text(encoding="utf-8")
+        section = docs.split("### Pantallas y teclado", 1)[1].split("\n### ", 1)[0]
+        for name in ("brightness", "brightness-set"):
+            with self.subTest(name=name):
+                self.assertIn(f"| `{name}", section)
 
 
 class ArrangeTests(unittest.TestCase):

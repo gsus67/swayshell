@@ -2943,7 +2943,7 @@ class InstallTests(unittest.TestCase):
         result = self.install("--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
         for name in ("qrencode + wl-clipboard", "NetworkManager + curl + iputils", "pciutils",
-                     "fwupd", "power-profiles-daemon", "brightnessctl", "polkit + udev"):
+                     "fwupd", "power-profiles-daemon", "brightnessctl + ddcutil", "polkit + udev"):
             self.assertIn(f"  - {name}.", result.stderr)
         self.assertNotIn("Comando de instalación", result.stderr)
         self.assertNotIn("[S/n]", result.stderr)

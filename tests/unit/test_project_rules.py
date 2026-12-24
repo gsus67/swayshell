@@ -945,8 +945,8 @@ APPROVED_PROCESS_REFERENCES = {
 # Whitelist of every program path the Python code may write, in any string. Adding one is a reviewed change.
 APPROVED_PROGRAM_PATHS = frozenset(
     [f"/usr/bin/{name}" for name in """
-        audacity bash blender brave brave-browser brave-browser-beta brave-browser-nightly brave-browser-stable btop
-        bwrap chromium chromium-browser cp curl dnf dnf5 env fastfetch ffmpeg find findmnt firewall-cmd flatpak foot
+        audacity bash blender brave brave-browser brave-browser-beta brave-browser-nightly brave-browser-stable brightnessctl
+        btop bwrap chromium chromium-browser cp curl ddcutil dnf dnf5 env fastfetch ffmpeg find findmnt firewall-cmd flatpak foot
         fwupdmgr fzf gcc gdbus getenforce getsebool gh ghb gimp gio git google-chrome google-chrome-beta google-chrome-stable
         google-chrome-unstable gsettings icotool inkscape install journalctl jq kdenlive krita lsblk lspci lutris
         make makepkg matchpathcon mise mkdir mount mv nmcli node notify-send npm nvim obs paccache pacman pacman-conf pactl paru

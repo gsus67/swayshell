@@ -80,8 +80,25 @@ Item {
     })).filter(item => item.active && item.x !== null && item.width > 0 && item.height > 0)
     // Se están numerando las pantallas.
     property bool identifying: false
+    // Brillo de las pantallas encendidas, {name, kind, state, percent, ref}. Se lee al abrir el panel
+    // y solo cuando cambian las pantallas encendidas, no con cada aviso de Sway: DDC/CI es lento.
+    property var brightness: []
+    // Clave del último fallo al cambiar el brillo.
+    property string brightnessError: ""
+    property string brightnessSeen: ""
+    property bool brightnessAgain: false
+    // Cambio pedido mientras se escribía otro: {item, percent}.
+    property var brightnessNext: null
     // Un monitor desconectado deja de estar elegido: al volver no le quita el sitio al que se usa.
-    onOutputsChanged: if (!outputs.some(output => output.name === selectedName)) selectedName = ""
+    onOutputsChanged: {
+        if (!outputs.some(output => output.name === selectedName))
+            selectedName = "";
+        const seen = outputs.filter(output => output.active).map(output => output.name).join(" ");
+        if (seen !== brightnessSeen) {
+            brightnessSeen = seen;
+            readBrightness();
+        }
+    }
     readonly property int revertSeconds: 15
     property int revertLeft: 0
     readonly property bool confirming: pending !== null && !displaced && revertCountdown.running
@@ -215,6 +232,44 @@ Item {
             recheck = true;
         else
             probe.running = true;
+    }
+
+    function readBrightness(): void {
+        brightnessError = "";
+        if (brightnessProbe.running)
+            brightnessAgain = true;
+        else
+            brightnessProbe.running = true;
+    }
+
+    function brightnessOf(output: var): var {
+        return brightness.find(item => item.name === output.name) ?? null;
+    }
+
+    function setBrightness(item: var, percent: int): void {
+        if (item === null || item.state !== "ok" || percent === item.percent)
+            return;
+        if (brightnessWriter.running) {
+            brightnessNext = {item: item, percent: percent};
+            return;
+        }
+        brightnessError = "";
+        brightnessWriter.target = item.name;
+        brightnessWriter.arguments = ["brightness-set", item.kind, item.ref, String(percent)];
+        brightnessWriter.running = true;
+    }
+
+    // Por qué un monitor no tiene el control activo (la herramienta que falta según su tipo).
+    function brightnessNote(reading: var): string {
+        if (reading === null)
+            return I18n.t(brightnessProbe.running ? "display.brightness_reading" : "display.brightness_unsupported");
+        const tool = reading.kind === "backlight" ? "brightnessctl" : "ddcutil";
+        return ({
+            missing: I18n.t("display.brightness_missing", {tool: tool}),
+            denied: I18n.t("display.brightness_denied"),
+            no_bus: I18n.t("display.brightness_no_bus"),
+            unsupported: I18n.t("display.brightness_unsupported")
+        })[reading.state] ?? "";
     }
 
     function apply(args: var): void {
@@ -928,6 +983,50 @@ Item {
         script: "modules/display/display_cli.py"
     }
 
+    ScriptProcess {
+        id: brightnessProbe
+        script: "modules/display/display_cli.py"
+        arguments: ["brightness"]
+        onExited: code => {
+            try {
+                const result = JSON.parse(brightnessProbe.text);
+                if (code !== 0 || result.ok !== true)
+                    throw new Error("");
+                panel.brightness = result.brightness;
+            } catch (failure) {
+                panel.brightness = [];
+            }
+            if (panel.brightnessAgain) {
+                panel.brightnessAgain = false;
+                panel.readBrightness();
+            }
+        }
+    }
+
+    ScriptProcess {
+        id: brightnessWriter
+        script: "modules/display/display_cli.py"
+        property string target: ""
+        onExited: code => {
+            try {
+                const result = JSON.parse(brightnessWriter.text);
+                if (code === 0 && result.ok === true) {
+                    panel.brightness = panel.brightness.map(item => item.name === brightnessWriter.target
+                        ? Object.assign({}, item, {percent: result.percent}) : item);
+                } else {
+                    const key = String(result.error ?? "");
+                    panel.brightnessError = key.startsWith("display.error_brightness") ? key : "display.error_brightness";
+                }
+            } catch (failure) {
+                panel.brightnessError = "display.error_brightness";
+            }
+            const next = panel.brightnessNext;
+            panel.brightnessNext = null;
+            if (next !== null)
+                panel.setBrightness(panel.brightnessOf(next.item), next.percent);
+        }
+    }
+
     // Las ventanas de los números solo existen mientras se identifica: sin una pantalla Wayland
     // (pruebas, sesión sin compositor) el panel se carga igual.
     Loader {
@@ -1471,6 +1570,72 @@ Item {
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
                     color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                Caption { visible: entry.settings; text: I18n.t("display.brightness") }
+
+                // Portátil: brightnessctl. Externos: DDC/CI con ddcutil. Sin acceso o sin herramienta,
+                // el control queda desactivado y la nota dice por qué.
+                ThemedSlider {
+                    id: brightnessSlider
+                    objectName: "displayBrightness"
+                    readonly property var reading: panel.brightnessOf(entry.modelData)
+                    width: parent.width
+                    height: implicitHeight
+                    visible: entry.settings
+                    from: 1
+                    to: 100
+                    stepSize: 1
+                    live: false
+                    enabled: reading?.state === "ok"
+                    value: reading?.percent ?? from
+                    Accessible.name: I18n.t("display.brightness_change", {name: entry.modelData.name})
+
+                    // Tras escribir, o si se rechaza, vuelve a mostrar lo leído.
+                    function syncReading(): void {
+                        value = Qt.binding(() => reading?.percent ?? from);
+                    }
+
+                    function commit(): void {
+                        if (enabled)
+                            panel.setBrightness(reading, Math.round(value));
+                    }
+
+                    onMoved: if (!pressed) commit()
+                    onPressedChanged: if (!pressed) commit()
+
+                    Connections {
+                        target: brightnessWriter
+                        function onExited() { brightnessSlider.syncReading(); }
+                    }
+                }
+
+                Text {
+                    objectName: "displayBrightnessNote"
+                    width: parent.width
+                    visible: entry.settings && brightnessSlider.reading?.state !== "ok"
+                    text: panel.brightnessNote(brightnessSlider.reading)
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                Text {
+                    objectName: "displayBrightnessError"
+                    width: parent.width
+                    visible: entry.settings && panel.brightnessError !== ""
+                    text: panel.brightnessError === "" ? "" : I18n.t(panel.brightnessError)
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.critical
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.bodyFontSize
                     Accessible.role: Accessible.StaticText

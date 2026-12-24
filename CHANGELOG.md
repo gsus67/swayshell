@@ -9,6 +9,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El panel de pantallas ajusta el brillo de cada monitor (#214).** Cada monitor activo tiene un
+  control de brillo en sus ajustes. El portátil usa `brightnessctl` y los monitores externos usan
+  DDC/CI con `ddcutil` (repositorios de Fedora), sin root ni cambios de grupos: si el usuario no
+  puede abrir `/dev/i2c-*`, falta una herramienta, el monitor no admite DDC/CI o no se encuentra su
+  bus, el control queda desactivado y dice la razón, sin intentar elevar permisos. El brillo se
+  consulta al abrir el panel y cuando cambia el conjunto de monitores activos, nunca al arrancar.
+  Los subcomandos `brightness` y `brightness-set` de `display_cli.py` lanzan los programas sin
+  shell, con tiempo máximo y con el dispositivo, el bus y el porcentaje validados. `ddcutil` se
+  ofrece como paquete opcional en el instalador (Fedora y Arch).
+
 - **El botón único de Eleven y CrystalShell ya no pierde el Bluetooth ni el volumen (#398).** Con
   esos temas la disposición apaga los módulos sueltos `bluetooth` y `audio`, pero el botón de
   Ajustes rápidos solo dibujaba red, volumen y batería: el Bluetooth desaparecía de la barra y el

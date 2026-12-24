@@ -3,7 +3,8 @@
 
 Subcomandos: status, layout-next, mode NAME WxH@Hz, scale NAME N, position NAME X Y,
 transform NAME VALOR, enable NAME, disable NAME, vrr NAME on|off, move NAME X Y,
-rotate NAME 0|90|180|270, apply JSON, apply-save JSON, restore JSON, save, rescue.
+rotate NAME 0|90|180|270, apply JSON, apply-save JSON, restore JSON, save, rescue,
+brightness, brightness-set backlight|ddc REF PERCENT.
 `vrr` (sincronización adaptable) responde "unsupported" si la salida no la admite; no es un error.
 Si falla otra cosa (otra pantalla, el modo o una lectura), sí lo es. `enable` busca sitio a la pantalla
 para que no pise a otra.
@@ -21,6 +22,10 @@ estado anterior. Nunca se apaga la última pantalla con imagen. Los cambios son 
 solo `save` y `apply-save` (que repone como `restore` y, si se cumple, guarda) escriben un
 archivo: el bloque gestionado de outputs.conf.
 `rescue` enciende las pantallas si la configuración ha dejado apagadas todas.
+`brightness` lee el brillo de las pantallas encendidas: la interna (eDP, LVDS, DSI) con brightnessctl y las
+externas por DDC/CI con ddcutil, sin root ni cambios de grupos: si el usuario no puede abrir los buses
+i2c, lo dice (`state`) y no intenta elevar. Solo se ejecuta al abrir el panel, nunca al arrancar.
+`brightness-set` recibe el `kind` y el `ref` (dispositivo o bus i2c) que dio `brightness`.
 Salida: un objeto JSON con "ok" y, si falla, una clave de error de I18n ("warnings" es
 la lista de claves de los avisos sobre algo que sí se ha hecho).
 """
@@ -45,6 +50,8 @@ from swayshell.sway_config import (  # noqa: E402
 )
 
 SWAYMSG = "/usr/bin/swaymsg"
+BRIGHTNESSCTL = "/usr/bin/brightnessctl"
+DDCUTIL = "/usr/bin/ddcutil"
 TIMEOUT_SECONDS = 5
 MAX_OUTPUT_BYTES = 1 << 20
 # La configuración principal y sus includes que `save` llega a revisar.
@@ -61,6 +68,16 @@ SETTLE_SECONDS = 0.1
 VERIFY_ATTEMPTS = 5
 VERIFY_DELAY_SECONDS = 0.2
 
+# La detección de ddcutil recorre todos los buses: tarda más que una lectura.
+DETECT_TIMEOUT_SECONDS = 20
+MAX_I2C_BUSES = 64
+INTERNAL_PATTERN = re.compile(r"(eDP|LVDS|DSI)-\d{1,3}", re.ASCII)
+DEVICE_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", re.ASCII)
+BUS_PATTERN = re.compile(r"\d{1,3}", re.ASCII)
+PERCENT_PATTERN = re.compile(r"\d{1,3}", re.ASCII)
+DETECT_BUS = re.compile(r"^\s+I2C bus:\s+/dev/i2c-(\d{1,3})\s*$", re.M | re.ASCII)
+DETECT_CONNECTOR = re.compile(r"^\s+DRM[_ ]connector:\s+card\d+-([A-Za-z0-9._:-]{1,40})\s*$", re.M | re.ASCII)
+BRIGHTNESS_VCP = re.compile(r"VCP 10 C (\d{1,5}) (\d{1,5})", re.ASCII)
 NAME_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,40}")
 MODE_PATTERN = re.compile(r"\d{3,5}x\d{3,5}(@\d{1,3}(\.\d{1,3})?Hz)?", re.ASCII)
 SCALE_PATTERN = re.compile(r"(0|[1-9]\d?)(\.\d{1,2})?", re.ASCII)
@@ -103,6 +120,9 @@ ERROR_CONFIG_INVALID = "display.error_config_invalid"
 ERROR_UNCHECKED = "display.error_unchecked"
 ERROR_RESTORE_FILE = "display.error_restore_file"
 ERROR_UNREVERTED = "display.error_unreverted"
+ERROR_BRIGHTNESS = "display.error_brightness"
+ERROR_BRIGHTNESS_MISSING = "display.error_brightness_missing"
+ERROR_BRIGHTNESS_DENIED = "display.error_brightness_denied"
 WARN_USER_OUTPUTS = "display.warn_user_outputs"
 WARN_UNCHECKED = "display.warn_unchecked"
 
@@ -1220,6 +1240,144 @@ def rescue(executor):
     return {"ok": True}
 
 
+def default_tool(argv, timeout=TIMEOUT_SECONDS):
+    """Ejecuta una herramienta de brillo sin shell y con plazo; su salida, o None si falla."""
+    try:
+        result = subprocess.run(  # noqa: S603 - absolute path, validated argument list, no shell
+            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=timeout, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0 or len(result.stdout) > MAX_OUTPUT_BYTES:
+        return None
+    return result.stdout.decode("utf-8", "replace")
+
+
+def installed(path):
+    return os.access(path, os.X_OK)
+
+
+def i2c_state():
+    """«ok» si el usuario puede abrir algún bus i2c; «none» si no hay ninguno; «denied» si no puede.
+
+    Solo mira permisos de /dev: no ejecuta nada ni intenta elevar.
+    """
+    buses = sorted(Path("/dev").glob("i2c-[0-9]*"))[:MAX_I2C_BUSES]
+    if not buses:
+        return "none"
+    return "ok" if any(os.access(bus, os.R_OK | os.W_OK) for bus in buses) else "denied"
+
+
+def valid_device(name):
+    return DEVICE_PATTERN.fullmatch(name) is not None and ".." not in name
+
+
+def parse_backlight(text):
+    """Porcentaje de «dispositivo,clase,actual,%,máximo» (brightnessctl --machine-readable), o None."""
+    fields = text.strip().split(",") if isinstance(text, str) else []
+    if len(fields) != 5 or fields[1] != "backlight" or not valid_device(fields[0]):
+        return None
+    if not all(fields[index].isascii() and fields[index].isdecimal() for index in (2, 4)):
+        return None
+    current, maximum = int(fields[2]), int(fields[4])
+    if maximum <= 0 or current > maximum:
+        return None
+    return {"device": fields[0], "percent": round(current / maximum * 100)}
+
+
+def parse_detect(text):
+    """Bus i2c de cada conector que `ddcutil detect` da por válido: {conector: bus}."""
+    buses = {}
+    for block in re.split(r"^(?=\S)", text if isinstance(text, str) else "", flags=re.M):
+        if not re.match(r"Display \d{1,3}\s*$", block.split("\n", 1)[0]):
+            continue
+        bus, connector = DETECT_BUS.search(block), DETECT_CONNECTOR.search(block)
+        if bus and connector:
+            buses.setdefault(connector.group(1), bus.group(1))
+    return buses
+
+
+def read_vcp(tool, bus):
+    """(actual, máximo) del brillo por DDC/CI en un bus, o None si el monitor no responde."""
+    text = tool([DDCUTIL, "--bus", bus, "getvcp", "10", "--brief"], TIMEOUT_SECONDS)
+    match = BRIGHTNESS_VCP.fullmatch(text.strip()) if text else None
+    if match is None or int(match.group(2)) <= 0 or int(match.group(1)) > int(match.group(2)):
+        return None
+    return int(match.group(1)), int(match.group(2))
+
+
+def ddc_unavailable():
+    """Por qué no se puede usar DDC/CI sin más, o None: «missing», «denied» o «no_bus»."""
+    if not installed(DDCUTIL):
+        return "missing"
+    return {"none": "no_bus", "denied": "denied"}.get(i2c_state())
+
+
+def read_brightness(executor, tool):
+    """Brillo de cada pantalla encendida: la interna con brightnessctl y las externas por DDC/CI."""
+    entries, external = [], []
+    backlight = None
+    for output in parse_outputs(query(executor, "get_outputs")):
+        if not output["active"]:
+            continue
+        entry = {"name": output["name"], "kind": "ddc", "state": "unsupported", "percent": None, "ref": ""}
+        entries.append(entry)
+        if not INTERNAL_PATTERN.fullmatch(output["name"]):
+            external.append(entry)
+            continue
+        entry["kind"] = "backlight"
+        if not installed(BRIGHTNESSCTL):
+            entry["state"] = "missing"
+            continue
+        if backlight is None:
+            backlight = parse_backlight(tool(
+                [BRIGHTNESSCTL, "--machine-readable", "--class=backlight", "info"], TIMEOUT_SECONDS)) or {}
+        if backlight:
+            entry.update(state="ok", percent=backlight["percent"], ref=backlight["device"])
+    # Sin pantallas externas no se ejecuta ddcutil.
+    reason = ddc_unavailable() if external else None
+    buses = parse_detect(tool([DDCUTIL, "detect"], DETECT_TIMEOUT_SECONDS)) if external and reason is None else {}
+    for entry in external:
+        if reason is not None:
+            entry["state"] = reason
+        elif entry["name"] in buses:
+            reading = read_vcp(tool, buses[entry["name"]])
+            if reading is not None:
+                entry.update(state="ok", percent=round(reading[0] / reading[1] * 100), ref=buses[entry["name"]])
+    return {"ok": True, "brightness": entries}
+
+
+def set_brightness(kind, ref, value, tool):
+    """Fija el brillo (1-100) de una retroiluminación o de un bus i2c y devuelve el valor real."""
+    if kind not in ("backlight", "ddc") or PERCENT_PATTERN.fullmatch(value) is None or not 1 <= int(value) <= 100:
+        raise DisplayError(ERROR_USAGE)
+    percent = int(value)
+    if kind == "backlight":
+        if not valid_device(ref):
+            raise DisplayError(ERROR_USAGE)
+        if not installed(BRIGHTNESSCTL):
+            raise DisplayError(ERROR_BRIGHTNESS_MISSING)
+        reading = parse_backlight(tool([BRIGHTNESSCTL, "--machine-readable", "--class=backlight", "--device", ref,
+                                        "--min-value=1", "set", f"{percent}%"], TIMEOUT_SECONDS))
+        if reading is None:
+            raise DisplayError(ERROR_BRIGHTNESS)
+        return {"ok": True, "percent": reading["percent"]}
+    if BUS_PATTERN.fullmatch(ref) is None:
+        raise DisplayError(ERROR_USAGE)
+    reason = ddc_unavailable()
+    if reason is not None:
+        raise DisplayError({"missing": ERROR_BRIGHTNESS_MISSING, "denied": ERROR_BRIGHTNESS_DENIED}
+                           .get(reason, ERROR_BRIGHTNESS))
+    reading = read_vcp(tool, ref)
+    if reading is None:
+        raise DisplayError(ERROR_BRIGHTNESS)
+    wanted = round(percent * reading[1] / 100)
+    if tool([DDCUTIL, "--bus", ref, "setvcp", "10", str(wanted)], TIMEOUT_SECONDS) is None:
+        raise DisplayError(ERROR_BRIGHTNESS)
+    return {"ok": True, "percent": round(wanted / reading[1] * 100)}
+
+
 # Subcomandos de una sola pantalla y su número de argumentos.
 ARGUMENTS = {"mode": 2, "scale": 2, "position": 3, "transform": 2, "enable": 1, "disable": 1, "vrr": 2}
 # Las del panel: admiten además, al final, el monitor que se mostraba.
@@ -1228,7 +1386,7 @@ IDENTIFIED = frozenset(("mode", "scale", "position", "move", "rotate", "enable",
 ARRANGEMENTS = {"move": 3, "rotate": 2}
 
 
-def run(argv, executor=default_executor):
+def run(argv, executor=default_executor, tool=default_tool):
     """Despacha un subcomando y devuelve el objeto JSON de respuesta."""
     if os.geteuid() == 0:
         raise DisplayError(ERROR_ROOT)
@@ -1238,6 +1396,10 @@ def run(argv, executor=default_executor):
     if action == "layout-next" and not args:
         command(executor, "input", "type:keyboard", "xkb_switch_layout", "next")
         return {"ok": True}
+    if action == "brightness" and not args:
+        return read_brightness(executor, tool)
+    if action == "brightness-set" and len(args) == 3:
+        return set_brightness(*args, tool)
     identity = {}
     if action in IDENTIFIED and len(args) == {**ARGUMENTS, **ARRANGEMENTS}[action] + 1:
         identity, args = parse_identity(args[-1]), args[:-1]
@@ -1274,10 +1436,10 @@ def run(argv, executor=default_executor):
     raise DisplayError(ERROR_USAGE)
 
 
-def main(argv=None, executor=default_executor, stdout=None):
+def main(argv=None, executor=default_executor, stdout=None, tool=default_tool):
     stdout = stdout or sys.stdout
     try:
-        result, code = run(sys.argv[1:] if argv is None else argv, executor), 0
+        result, code = run(sys.argv[1:] if argv is None else argv, executor, tool), 0
     except DisplayError as error:
         result, code = {"ok": False, "error": error.key}, 1
     stdout.write(json.dumps(result, ensure_ascii=False) + "\n")
