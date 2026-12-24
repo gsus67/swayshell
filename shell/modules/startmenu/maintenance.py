@@ -2694,6 +2694,11 @@ RPM_SIGNATURE_OK = re.compile(r"^\S.*: (?:\S+ )*signatures OK$", re.MULTILINE)
 
 
 def install_chatgpt_rpm(args, target):
+    # Antes de descargar hasta 512 MiB: sin repositorios oficiales no hay instalación posible.
+    context = dnf_install_context()
+    if context is None:
+        print(t("startmenu.ai_no_official_repos"))
+        return 1
     with tempfile.TemporaryDirectory(prefix="swayshell-ai-") as directory:
         path = Path(directory) / target.rsplit("/", 1)[-1]
         with path.open("x+b") as package:
@@ -2740,7 +2745,8 @@ def install_chatgpt_rpm(args, target):
             # check the SHA-256 there, so that only the verified bytes are installed.
             command = [SUDO, "--", "/usr/bin/python3", "-I", "-c", RPM_INSTALL_SCRIPT, str(path), digest,
                        str(CHATGPT_RPM_MAX_BYTES), t("startmenu.ai_rpm_changed"), t("startmenu.rpm_copy_failed"),
-                       DNF5, *DNF_OPTIONS, "--setopt=localpkg_gpgcheck=True", "install", "--"]
+                       DNF5, *DNF_OPTIONS, f"--repo={','.join(context[1])}", "--exclude=kernel,kernel-*",
+                       "--setopt=localpkg_gpgcheck=True", "install", "--"]
             print(t("startmenu.ai_package_install"))
             print(t("startmenu.terminal_command", command=shlex.join(command)))
             if not confirm_ai_install("chatgpt"):
@@ -2749,6 +2755,9 @@ def install_chatgpt_rpm(args, target):
             if (not stat.S_ISREG(current.st_mode) or not os.path.samestat(verified, current)
                     or verified.st_ctime_ns != current.st_ctime_ns):
                 print(t("startmenu.maintenance_exec_failed"))
+                return 1
+            if dnf_install_context() != context:
+                print(t("startmenu.ai_repos_changed"))
                 return 1
             with interrupt_held():
                 return subprocess.run(command, check=False).returncode  # noqa: S603 - confirmed, checked by root
