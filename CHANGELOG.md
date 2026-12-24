@@ -14,10 +14,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   al suspender, hibernar o cerrar la tapa el equipo dormía con la sesión abierta y al despertar
   quedaba al descubierto. Ahora lleva `before-sleep` con el mismo comando de bloqueo; con `-w`,
   `swayidle` mantiene el inhibidor de retraso de logind hasta que `swayshellctl lock` retorna,
-  que solo ocurre con la sesión ya bloqueada. Las líneas anteriores, sin `before-sleep`, se
-  reconocen como propias, se reescriben y su proceso en marcha se detiene al refrescar el
-  listener. Un listener de `swayidle` del usuario se respeta y debe añadir `before-sleep` por su
-  cuenta (documentado en `docs/DISENO.md` y `docs/STARTMENU.md`). No añade sondeos.
+  que solo ocurre con la sesión ya bloqueada. Límite: logind no espera más de
+  `InhibitDelayMaxSec` (5 s por defecto; no se toca la configuración del sistema), y el bloqueo
+  puede tardar más (hasta 12 s por IPC, 3 s de confirmación y luego swaylock); pasado ese plazo
+  logind duerme sin esperar. Las líneas anteriores, sin `before-sleep`, se reconocen como propias
+  y se reescriben al instalar o actualizar, al aplicar un fondo y al refrescar el listener
+  (`swayshellctl set screen-off`); en los tres casos se detiene el `swayidle` en marcha y se
+  lanza el nuevo en la sesión. Un listener de `swayidle` del usuario se respeta y debe añadir
+  `before-sleep` por su cuenta (documentado en `docs/DISENO.md` y `docs/STARTMENU.md`).
+  Suspender e Hibernar del menú de energía ya no dependen de ese listener (`swayidle` es
+  opcional): bloquean primero, esperan a que la sesión conste bloqueada y, si no se confirma en
+  15 s, no duermen el equipo y lo avisan. No añade sondeos.
 
 - **El botón único de Eleven y CrystalShell ya no pierde el Bluetooth ni el volumen (#398).** Con
   esos temas la disposición apaga los módulos sueltos `bluetooth` y `audio`, pero el botón de

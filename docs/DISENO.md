@@ -207,10 +207,18 @@ listener invoca el mismo comando y respeta la selección en cada bloqueo.
 El listener gestionado lleva además `before-sleep` con ese comando: logind avisa
 (`PrepareForSleep`) antes de suspender, hibernar o cerrar la tapa y, con `-w`,
 `swayidle` mantiene el inhibidor de retraso hasta que el comando termina, es decir,
-hasta que la sesión está bloqueada (`swayshellctl lock` solo retorna entonces). Las
-líneas escritas por versiones anteriores, sin `before-sleep`, se reconocen como
-propias y se migran al refrescar el listener; un listener de `swayidle` del
-usuario se respeta tal cual y es él quien debe añadir `before-sleep`.
+hasta que la sesión está bloqueada (`swayshellctl lock` solo retorna entonces). El
+límite: logind no espera más de `InhibitDelayMaxSec` (5 s por defecto; swayshell no
+toca la configuración del sistema) y el bloqueo puede tardar más (hasta 12 s por
+IPC, 3 s de confirmación y luego el respaldo con swaylock): pasado ese plazo logind
+duerme el equipo sin esperar. Las líneas escritas por versiones anteriores, sin
+`before-sleep`, se reconocen como propias y se migran al instalar o actualizar, al
+aplicar un fondo y al refrescar el listener (el `swayidle` en marcha se relanza); un
+listener de `swayidle` del usuario se respeta tal cual y es él quien debe añadir
+`before-sleep`. Sin `swayidle` (es opcional) no hay listener: Suspender y Hibernar
+del menú de energía bloquean primero, esperan a que la sesión conste bloqueada y,
+si no lo consigue en 15 s, no duermen el equipo y lo avisan; suspender con la tapa
+o con `systemctl` no queda cubierto sin ese listener.
 Los ejecutables se resuelven a rutas absolutas y se ejecutan con listas de
 argumentos, sin construir órdenes de shell con el ajuste de usuario.
 

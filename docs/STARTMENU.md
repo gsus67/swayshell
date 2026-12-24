@@ -605,8 +605,13 @@ Si falta tanto el shell como la alternativa, selecciona la fila atenuada para
 ver el motivo. Fondos y el instalador gestionan el listener de `swayidle` que
 arranca con Sway e invoca `swayshellctl lock` ante las solicitudes de bloqueo de
 logind y antes de suspender, hibernar o cerrar la tapa (`before-sleep`): logind
-espera a que la sesión esté bloqueada antes de dormir el equipo. Si usas tu
-propio listener de `swayidle`, añádele `before-sleep` con tu comando de bloqueo.
+espera a que la sesión esté bloqueada antes de dormir el equipo, con el límite de
+`InhibitDelayMaxSec` (5 s por defecto): si el bloqueo tarda más, logind duerme sin
+esperar. Si usas tu propio listener de `swayidle`, añádele `before-sleep` con tu
+comando de bloqueo. Suspender e Hibernar de este menú no dependen del listener
+(es opcional, y puede faltar `swayidle`): bloquean la sesión primero y solo duermen
+el equipo cuando consta bloqueada; si en 15 s no se confirma, no lo duermen y lo
+avisan.
 Las demás acciones muestran Confirmar y Cancelar dentro del menú.
 Cancelar recibe el foco inicial. Con Tab o las flechas puedes seleccionar
 Confirmar y pulsar Intro. También puedes hacer clic en Confirmar. La
