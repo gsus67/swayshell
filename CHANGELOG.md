@@ -30,7 +30,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   la quites a mano, y no hay aviso si el enlace está roto o no se puede leer, no contiene
   esa línea o el tema se conserva; el `--dry-run` también lo anuncia. Además, `foot.ini` se
   trata antes de borrar el tema generado: si no se puede editar, la desinstalación falla y el
-  tema se conserva, de modo que su `include=` nunca queda apuntando a un tema ya borrado. Las
+  tema se conserva, de modo que su `include=` nunca queda apuntando a un tema ya borrado; para
+  entonces el resto de la desinstalación ya se ha hecho (unidades, bloques de Sway y del
+  perfil de inicio y enlaces `app`, `cli` y `keys`) y basta repetir `--uninstall`. Las
   pruebas cubren esos casos.
 
 - **Discos: no se sobrescriben los cambios de `/etc/fstab` hechos mientras se espera la

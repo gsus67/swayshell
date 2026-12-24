@@ -257,8 +257,7 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
                 self.assertEqual([path.name for path in stub.parent.glob(".foot.ini.*")], [])
 
     def test_uninstall_preserves_customized_theme_even_with_generated_marker(self):
-        palette = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))["sway_palette"](self.config)
-        generated = theme_ini(palette).encode()
+        generated = self.generated_theme()
         script = self.uninstall_script()
         for content in (generated, b"[main]\nfont=Custom\n", generated + b"# custom\n",
                         generated.replace(b"alpha=1.0", b"alpha=0.7")):
