@@ -1453,8 +1453,10 @@ class InstallerPackagesTests(unittest.TestCase):
     def test_the_pactl_package_has_its_name_in_each_distribution(self):
         (self.bin / "pactl").unlink()
         (self.bin / "python3").unlink()
-        # The installer asks the maintenance module which system this is: the stub answers for it.
-        self.stub("python3", "if [[ $3 == is-arch || $3 == installer-arch ]]; then [[ $SYSTEM == arch ]]; exit; fi\n"
+        # The installer asks the maintenance module which system this is: the stub answers for it. The
+        # question is the last argument, whatever options (-I, -B) the installer puts before the script.
+        self.stub("python3", "last=${@: -1}\n"
+                             "if [[ $last == is-arch || $last == installer-arch ]]; then [[ $SYSTEM == arch ]]; exit; fi\n"
                              f'exec {shlex.quote(sys.executable)} "$@"\n')
         for system, manager, package, other in (
                 ("fedora", "/usr/bin/dnf", "pulseaudio-utils", "libpulse"),
@@ -1483,7 +1485,8 @@ class InstallerPackagesTests(unittest.TestCase):
             self.stub(name)
         self.stub_fonts("Cascadia Mono NF", "Noto Sans Symbols 2")
         (self.bin / "python3").unlink()
-        self.stub("python3", "if [[ $3 == is-arch || $3 == installer-arch ]]; then [[ $SYSTEM == arch ]]; exit; fi\n"
+        self.stub("python3", "last=${@: -1}\n"
+                             "if [[ $last == is-arch || $last == installer-arch ]]; then [[ $SYSTEM == arch ]]; exit; fi\n"
                              f'exec {shlex.quote(sys.executable)} "$@"\n')
         self.env["SYSTEM"] = system
         if system == "arch":
@@ -1770,8 +1773,9 @@ class InstallerPackagesTests(unittest.TestCase):
                      "mousepad", "imv", "mpv", "xdg-mime"):
             self.stub(name)
         (self.bin / "python3").unlink()
-        self.stub("python3", 'if [[ $2 == */default_apps.py ]]; then\n'
-                  '  shift 2; printf "%s\\n" "$@" >> "$LOG"; exit 0\nfi\n'
+        # The installer runs it as `python3 -I -B default_apps.py seed LANGUAGE ROLE`.
+        self.stub("python3", 'if [[ $1 == -I && $2 == -B && $3 == */default_apps.py ]]; then\n'
+                  '  shift 3; printf "%s\\n" "$@" >> "$LOG"; exit 0\nfi\n'
                   f'exec {shlex.quote(sys.executable)} "$@"\n')
         config = self.home / ".config/swayshell/config.json"
         config.parent.mkdir(parents=True)

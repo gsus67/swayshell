@@ -328,6 +328,10 @@ La comunicación es por archivos (`state.json`, `answers.json`) en un directorio
 privado bajo `XDG_RUNTIME_DIR`, que se borra al terminar; no hay sockets ni red.
 La salida queda además en
 `${XDG_STATE_HOME:-$HOME/.local/state}/swayshell/install.log` (permisos 0600).
+El registro no se trunca: cada instalación añade al final una cabecera con la
+fecha y su salida, así que conservas la de las ejecuciones anteriores. Si pasa
+de 1 MiB, la siguiente ejecución lo mueve a `install.log.1` (sustituye al que
+hubiera) y empieza uno nuevo; si `install.log` es un enlace, no se sigue.
 `swayshellctl installer-preview` abre la ventana con datos de demostración.
 
 ### Backend de bloqueo
@@ -511,6 +515,12 @@ dash y ksh. En `tty1`, si no hay una sesión Wayland ni X11, exporta
 `XDG_CURRENT_DESKTOP=sway` y ejecuta `exec sway`. La opción usa la consola
 del sistema y prescinde de un gestor gráfico.
 
+Solo se ofrece si tu shell de entrada es Bash, Zsh, sh, dash o ksh. Con otra
+(fish, tcsh, nu…) el instalador no sabe en qué perfil escribir: la ventana
+gráfica no muestra la opción y, en la terminal, lo dice con un aviso que nombra
+tu shell y sigue sin tocar ningún perfil. En ese caso, añade tú el arranque de
+Sway al archivo de entrada de tu shell.
+
 ### Migrar desde `include /etc/sway/config`
 
 Si tu configuración dependía de esa inclusión, revisa `/etc/sway/config` y
@@ -530,7 +540,10 @@ para actualizar los enlaces, recargar las unidades y reiniciar el servicio.
   incluidos los enlaces de módulos. Si el `config.json` antiguo apunta a un
   destino inexistente, corrige el enlace y vuelve a ejecutar el instalador.
 - El instalador retira `sway-bar.service`. Si la habías editado, o es un enlace
-  roto, guarda antes una copia en `sway-bar.service.swayshell.bak`. Si detecta
+  roto, guarda antes una copia en `sway-bar.service.swayshell.bak`. Reconoce
+  también las unidades que publicaron las versiones antiguas de `sway-bar`
+  (rutas `%E/sway-bar/app`): si siguen intactas, las retira sin copia; si las
+  editaste, guarda la copia como en los demás casos. Si detecta
   `sway-bar.service.d/`, avisa y conserva los archivos. Revisa qué ajustes
   necesitas trasladar con `systemctl --user edit swayshell.service`.
 - El cambio de destino IPC de `swaybar` a `swayshell` es incompatible.
@@ -603,6 +616,17 @@ estado y las copias de seguridad. Entre ellas pueden quedar
 si migraste desde `sway-bar`, `sway-bar.service.swayshell.bak` (con un sufijo
 añadido si ya existía una distinta) en `~/.config/systemd/user`, con los cambios que
 hubieras hecho a cada unidad; bórralas si no las necesitas.
+
+La instalación crea `~/.config/xdg-desktop-portal/sway-portals.conf` (la
+configuración de portales para Sway). La desinstalación lo borra solo si es un
+archivo normal idéntico byte a byte a `config/sway-portals.conf` de este
+repositorio y el enlace `app` no apunta a otra copia (es de este repositorio o
+no existe); si lo editaste o lo sustituiste por un enlace, lo conserva y lo
+avisa con su ruta. Si `app` existe y no es el enlace de este repositorio (otra
+copia, un archivo o directorio normal o un enlace roto), lo conserva y lo
+incluye en el aviso general de lo que se conserva, sin su ruta.
+La carpeta `xdg-desktop-portal` no se borra, y la previsualización indica si
+quitaría el archivo o lo conservaría.
 
 La desinstalación no toca `gsettings`: si cambiaste el tamaño del texto (Ajustes →
 Pantalla), el `text-scaling-factor` de GTK que fijó swayshell se queda como estaba.

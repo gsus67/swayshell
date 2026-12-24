@@ -9,6 +9,32 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Siete fallos del instalador (#411).**
+  - El acceso por consola en `tty1` ya no se ofrece cuando `login_profile()` está vacío (fish,
+    tcsh, nu…): el instalador no pasa `--tty-login` a la ventana y, en modo terminal con entrada
+    interactiva y sin gestor de pantalla, avisa con el nombre de la shell
+    (`install.tty_login_unsupported`) en vez de omitirlo en silencio.
+  - Desinstalar retira `~/.config/xdg-desktop-portal/sway-portals.conf` si es un archivo normal
+    idéntico a `config/sway-portals.conf` y el enlace `app` es de esta copia o no existe
+    (`install.portal_removed`; en la previsualización, `install.dry_uninstall_portal`). Con `app`
+    de esta copia o sin `app`, un archivo editado o enlazado se conserva y se avisa
+    (`install.portal_kept` / `install.dry_portal_kept`). Si `app` existe y no es el enlace de esta
+    copia (otra copia, un archivo o directorio normal o un enlace roto), se conserva y entra en
+    `install.blocks_kept` / `install.dry_blocks_kept`.
+  - `install.log` ya no se trunca: cada ejecución añade una cabecera con la fecha
+    (`install.log_header`) y, pasado 1 MiB, el registro anterior pasa a `install.log.1`.
+  - `edit_sway`, `edit_login` y la recarga de Sway usan el `python3` validado (≥ 3.11) y no el
+    primero del `PATH`.
+  - `is-arch`, `installer-arch`, la siembra de `default_apps.py` y la instalación de `mise`
+    también ejecutan Python con `-I`; `shell/modules/startmenu/default_apps.py`
+    cambia su ruta de importación en consecuencia.
+  - Las unidades `sway-bar.service` que instalaban las copias anteriores al cambio de nombre
+    (rutas `%E/sway-bar/app`) se reconocen como propias (`LEGACY_UNIT` en
+    `lib/swayshell/units.py`, con sus SHA-256) y se retiran sin dejar dos barras; las editadas
+    conservan su copia `.swayshell.bak`. Las pruebas usan ya el contenido real de esas unidades.
+  - `bootstrap.sh` rechaza ejecutarse como root en el idioma del sistema (antes solo en español);
+    se añade una prueba para `en@*` en ambos scripts (la regla ya lo cubría).
+
 - **El panel de pantallas ajusta el brillo de cada monitor (#214).** Cada monitor activo tiene un
   control de brillo en sus ajustes. El portátil usa `brightnessctl` y los monitores externos usan
   DDC/CI con `ddcutil` (repositorios de Fedora), sin root ni cambios de grupos: si el usuario no

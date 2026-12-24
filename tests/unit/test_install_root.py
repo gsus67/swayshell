@@ -43,6 +43,35 @@ class InstallRootTests(unittest.TestCase):
                         self.assertEqual(result.stdout, "")
                         self.assertFalse(marker.exists(), "a PATH executable ran before rejection")
 
+    def test_root_rejection_speaks_the_system_language_in_both_scripts(self):
+        # The same rule in both scripts, modifiers such as en@quot included.
+        spanish = {"install.sh": "Ejecuta el instalador con tu usuario.\n",
+                   "bootstrap.sh": "Ejecuta el bootstrap con tu usuario.\n"}
+        english = {"install.sh": "Run the installer as your own user.\n",
+                   "bootstrap.sh": "Run the bootstrap as your own user.\n"}
+        for name in spanish:
+            source = re.sub(r"\bEUID\b", "0", (ROOT / "scripts" / name).read_text(encoding="utf-8"))
+            for variables, expected in (
+                ({}, spanish), ({"LANG": "en"}, english), ({"LANG": "en_US.UTF-8"}, english),
+                ({"LANG": "en@quot"}, english), ({"LANG": "en_GB@euro"}, english),
+                ({"LC_ALL": "en@quot", "LANG": "es_ES.UTF-8"}, english),
+                ({"LC_MESSAGES": "es_ES.UTF-8", "LANG": "en_US.UTF-8"}, spanish),
+                ({"LANG": "fr_FR.UTF-8"}, spanish),
+            ):
+                with self.subTest(script=name, variables=variables), tempfile.TemporaryDirectory() as temporary:
+                    result = subprocess.run(  # noqa: S603 - fixed Bash and repository script
+                        ["/bin/bash", "--noprofile", "--norc", "-c", source, name],
+                        env={"PATH": temporary, "HOME": temporary, **variables},
+                        cwd=temporary, capture_output=True, text=True, check=False, timeout=5,
+                    )
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    # Bash itself warns, before the script runs, when LC_ALL names a locale that the host
+                    # has not generated (en@quot): that line is the host's, the script's message follows.
+                    stderr = "".join(line for line in result.stderr.splitlines(keepends=True)
+                                     if not line.startswith("/bin/bash: warning: setlocale: "))
+                    self.assertEqual(stderr, expected[name])
+                    self.assertEqual(result.stdout, "")
+
 
 if __name__ == "__main__":
     unittest.main()

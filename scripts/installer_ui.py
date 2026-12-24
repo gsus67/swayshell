@@ -10,6 +10,7 @@ import re
 import select
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,8 @@ from swayshell.config import (
 from swayshell.i18n import LANGUAGES, t
 
 QML = ROOT / "shell/installer/installer.qml"
+# install.log grows with every run; past this size the next run starts a new one (the old is kept as .1).
+LOG_LIMIT = 1 << 20
 STEPS = ("assistant", "dependencies", "optional", "files", "service")
 # Modules the shell cannot be used without; they are not offered as optional.
 ESSENTIAL_MODULES = ("settings", "workspaces")
@@ -161,18 +164,43 @@ def wait_answers(directory, catalog, alive, timeout):
         time.sleep(0.1)
 
 
-def open_log(log_path):
-    """The private log file, or None if it cannot be used: the installation does not depend on it."""
+def rotate_log(log_path):
+    """Move a log past LOG_LIMIT to install.log.1, replacing the older one; never follows a link."""
     try:
-        descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        info = os.lstat(log_path)
+        if stat.S_ISREG(info.st_mode) and info.st_size > LOG_LIMIT:
+            os.replace(log_path, f"{log_path}.1")
+    except OSError:
+        pass  # Missing, or nothing that can be moved: the log is then used as it is.
+
+
+def open_log(log_path):
+    """The private log file, or None if it cannot be used: the installation does not depend on it.
+
+    A run adds to what earlier runs wrote, behind a header of its own, so the log of a failed or
+    interrupted installation is still there after the retry.
+    """
+    rotate_log(log_path)
+    try:
+        descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
     except OSError:
         return None  # A link, a read-only disk...
     try:
         os.fchmod(descriptor, 0o600)  # An existing log may have had other permissions.
-        return os.fdopen(descriptor, "wb")
+        # Blank line first when an earlier run left something behind.
+        separator = "\n" if os.fstat(descriptor).st_size else ""
+        stream = os.fdopen(descriptor, "ab")
     except OSError:
         os.close(descriptor)
         return None
+    try:
+        header = separator + t("install.log_header", date=time.strftime("%Y-%m-%d %H:%M:%S")) + "\n"
+        stream.write(header.encode("utf-8"))
+        stream.flush()
+    except (OSError, ValueError):
+        stream.close()
+        return None
+    return stream
 
 
 def relay(directory, log_path, source=0, output=1):

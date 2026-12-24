@@ -448,7 +448,7 @@ class ShippedUnitTests(unittest.TestCase):
             return subprocess.run(  # noqa: S603 - absolute Git, fixed arguments on this checkout
                 ["/usr/bin/git", "-C", str(ROOT), *args], capture_output=True, check=False, timeout=60)
 
-        for name in units.UNITS:
+        for name in (*units.UNITS, units.LEGACY_UNIT):
             # A shallow clone only sees part of the history; what it sees must still be listed.
             for commit in git("log", "--format=%H", "--", f"systemd/{name}").stdout.decode().split():
                 blob = git("show", f"{commit}:systemd/{name}")

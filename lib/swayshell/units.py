@@ -18,6 +18,9 @@ from swayshell.manifest import plain_text
 
 
 MAIN_UNIT = "swayshell.service"
+# The unit of the project before the rename (86c46fac, f5274728): no release shipped it, but a checkout
+# of those days installed it. The installer retires it (see scripts/install.sh); it is not refreshed.
+LEGACY_UNIT = "sway-bar.service"
 # The agent goes first: the main unit starts after it.
 UNITS = ("swayshell-polkit.service", MAIN_UNIT)
 SYSTEMCTL_TIMEOUT = 30
@@ -39,6 +42,10 @@ SHIPPED = {
         "9475ea8e72e0e2c9b261a4e5957ab054e1ddbca4d6a5d73c4be953e9b9b82f51",
         "af072f18f61f39a470fb95b50267fefdf13fb560e355f046f56d0432151e99ea",
         "5aba269c2eee749bf0c395189e77a48a9d47482886612eff57b5cdccf83463a2",
+    }),
+    LEGACY_UNIT: frozenset({
+        "a66fd35cf038e9ca1baed52e531e0db7e8bf5a773af8b7571dd2cb88ba6f1c12",
+        "60ce8b21248cd9db01f283b689ef17bc17f67dde7aa216faa2c58a190464305b",
     }),
 }
 

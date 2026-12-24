@@ -10,9 +10,10 @@ import subprocess
 import sys
 import tempfile
 
-from apps import discover
-
+# In isolated mode (-I) the script folder is not on the path: add what is imported below.
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from apps import discover
 from swayshell.config import ConfigError, atomic_bytes, xdg_dir
 from swayshell.i18n import t, using_language
 
