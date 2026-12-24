@@ -1079,6 +1079,46 @@ class InstallerPackagesTests(unittest.TestCase):
                     self.assertEqual(self.head(), commits[0])
                     self.assertFalse(self.log.exists())
 
+    def test_main_distinguishes_a_diverged_copy_from_a_git_failure(self):
+        self.real_upstream(("one", ("v0.0.1",)), ("dev", ()))
+        self.set_channel('{"updateChannel": "main"}')
+        for depth in (True, False):
+            shutil.rmtree(self.source, ignore_errors=True)
+            self.real_checkout("v0.0.1", depth=depth)
+            (self.source / "local").write_text("local commit\n", encoding="utf-8")
+            self.real_git("-C", str(self.source), "add", "local")
+            self.real_git("-C", str(self.source), "commit", "-q", "-m", "local")
+            local = self.head()
+            # A real divergence (status 1) keeps its own message...
+            self.guard_git("")
+            for language, message in (("es", "no se puede actualizar por avance rápido"),
+                                      ("en", "cannot be fast-forwarded")):
+                with self.subTest(case="diverged", shallow=depth, language=language):
+                    self.env["LANG"] = language
+                    result = self.bootstrap("--yes")
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(message, result.stderr)
+                    self.assertNotIn("Git falló", result.stderr)
+                    self.assertNotIn("Git failed", result.stderr)
+                    self.assertEqual(self.head(), local)
+                    self.assertFalse(self.log.exists())
+            # ...and a fatal Git error (status 128) is reported as a Git failure, not as a divergence.
+            self.guard_git('args=("$@")\nfor index in "${!args[@]}"; do\n'
+                           '  if [[ ${args[index]} == --is-ancestor ]]; then\n'
+                           '    echo "fatal: injected" >&2; exit 128; fi\n'
+                           'done\n')
+            for language, message in (("es", "Git falló al comparar la copia con main"),
+                                      ("en", "Git failed while comparing the checkout with main")):
+                with self.subTest(case="failure", shallow=depth, language=language):
+                    self.env["LANG"] = language
+                    result = self.bootstrap("--yes")
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(message, result.stderr)
+                    self.assertNotIn("avance rápido", result.stderr)
+                    self.assertNotIn("fast-forwarded", result.stderr)
+                    self.assertEqual(self.head(), local)
+                    self.assertFalse(self.log.exists())
+
     def test_dry_run_rejects_an_invalid_channel_like_a_real_run(self):
         commits = self.real_upstream(("one", ("v0.0.1",)), ("dev", ()))
         self.real_checkout("v0.0.1")

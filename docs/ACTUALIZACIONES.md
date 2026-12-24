@@ -46,7 +46,9 @@ release se indica como fallo, no como desviación. Al elegir el release, a difer
 de `swayshellctl update` (que descarta los tags que no apuntan a un commit y toma el
 más alto del resto), el bootstrap toma el más alto y, si no es un commit, se detiene:
 es deliberado y más seguro, porque nunca se conforma con un release anterior al
-publicado. En `main` sigue avanzando a `main`.
+publicado. En `main` avanza por avance rápido a `main`; si la rama local se ha
+desviado se detiene, y un fallo de Git al comparar la copia con `main` (por
+ejemplo, un objeto dañado) se indica como fallo, no como desviación.
 Un valor de `updateChannel` inválido lo detiene antes de tocar la copia, también con
 `--dry-run`, que además indica el canal y el destino sin consultar la red. El
 bootstrap no ejecuta `apply` ni `restart` ni guarda punto de recuperación: eso lo

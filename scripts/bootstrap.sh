@@ -277,6 +277,21 @@ update_stable() {
     fi
 }
 
+# The main channel: fast-forward to main of the origin.
+update_main() {
+    local status
+    source_git fetch --no-tags --no-recurse-submodules "$origin" refs/heads/main
+    # 0: fast-forward; 1: not an ancestor (diverged); anything else (128 is Git's status for any fatal
+    # error, such as a damaged object) is a Git failure, not a divergence.
+    status=0
+    source_git merge-base --is-ancestor HEAD FETCH_HEAD || status=$?
+    (( status == 0 || status == 1 )) || fail 'Git falló al comparar la copia con main.' \
+        'Git failed while comparing the checkout with main.'
+    (( status == 0 )) || fail 'La rama local no se puede actualizar por avance rápido al origin.' \
+        'The local branch cannot be fast-forwarded to origin.'
+    source_git merge --ff-only --no-overwrite-ignore FETCH_HEAD
+}
+
 main() {
     local yes=false dry_run=false source git_bin argument updating=false channel
     local release=${SWAYSHELL_RELEASE:-} base archive digest extra name actual
@@ -342,11 +357,7 @@ main() {
         if [[ $channel == stable ]]; then
             update_stable
         else
-            source_git fetch --no-tags --no-recurse-submodules "$origin" refs/heads/main
-            source_git merge-base --is-ancestor HEAD FETCH_HEAD ||
-                fail 'La rama local no se puede actualizar por avance rápido al origin.' \
-                    'The local branch cannot be fast-forwarded to origin.'
-            source_git merge --ff-only --no-overwrite-ignore FETCH_HEAD
+            update_main
         fi
         run_installer
         return
