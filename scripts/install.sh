@@ -79,12 +79,12 @@ sys.path.insert(0, sys.argv[1])
 from swayshell.config import configured_language
 from swayshell.i18n import t, using_language
 
-with using_language(configured_language(fallback=sys.argv[2])):
-    fields = dict(arg.split("=", 1) for arg in sys.argv[4:])
+with using_language(configured_language()):
+    fields = dict(arg.split("=", 1) for arg in sys.argv[3:])
     if "reason_key" in fields:
         fields["reason"] = t(fields.pop("reason_key"))
-    print(t(sys.argv[3], **fields))
-' "$root/lib" "$(system_language)" "$@"
+    print(t(sys.argv[2], **fields))
+' "$root/lib" "$@"
 }
 
 fail() {
@@ -132,7 +132,7 @@ done
 check_destinations() {
     if [[ ${HOME:-} != /* || ${HOME:-} =~ ^/+$ ]]; then fail install.invalid_home; fi
     [[ -n $translator ]] || return 0
-    "$translator" -I -B - "$root/lib" "$(system_language)" <<'DESTINATIONS'
+    "$translator" -I -B - "$root/lib" <<'DESTINATIONS'
 import os
 import sys
 from pathlib import Path
@@ -142,7 +142,7 @@ from swayshell.config import configured_language
 from swayshell.i18n import t, using_language
 
 def translated(key, **fields):
-    with using_language(configured_language(fallback=sys.argv[2])):
+    with using_language(configured_language()):
         return t(key, **fields)
 home = Path(os.environ.get("HOME", ""))
 if not home.is_absolute() or home.resolve() == Path("/"):
@@ -864,8 +864,8 @@ import sys
 sys.path.insert(0, sys.argv[1])
 from swayshell.config import configured_language
 
-print(configured_language(fallback=sys.argv[2]))
-' "$root/lib" "$(system_language)")
+print(configured_language())
+' "$root/lib")
     fi
     if $gui; then seed_language=$ui_lang; fi
     if ! available mise; then
