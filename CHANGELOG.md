@@ -16,9 +16,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   - Desinstalar retira `~/.config/xdg-desktop-portal/sway-portals.conf` si es un archivo normal
     idéntico a `config/sway-portals.conf` (y el enlace `app` es de esta copia o no existe); si no,
     lo conserva y lo avisa (`install.portal_removed`, `install.portal_kept`,
-    `install.dry_uninstall_portal`); si `app` existe y no es el enlace de esta copia (otra copia, un
-    archivo o directorio normal o un enlace roto), lo incluye en `install.blocks_kept` /
-    `install.dry_blocks_kept`.
+    `install.dry_portal_kept`, `install.dry_uninstall_portal`); si `app` existe y no es el enlace
+    de esta copia (otra copia, un archivo o directorio normal o un enlace roto), lo incluye en
+    `install.blocks_kept` / `install.dry_blocks_kept`.
   - `install.log` ya no se trunca: cada ejecución añade una cabecera con la fecha
     (`install.log_header`) y, pasado 1 MiB, el registro anterior pasa a `install.log.1`.
   - `edit_sway`, `edit_login` y la recarga de Sway usan el `python3` validado (≥ 3.11) y no el

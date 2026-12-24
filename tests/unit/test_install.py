@@ -612,7 +612,8 @@ class InstallTests(unittest.TestCase):
                 before = (path.is_symlink(), path.read_bytes())
                 dry = self.install("--uninstall", "--dry-run")
                 self.assertEqual(dry.returncode, 0, dry.stderr)
-                self.assertTrue(self.said("install.portal_kept", dry.stderr, path=path), dry.stderr)
+                self.assertTrue(self.said("install.dry_portal_kept", dry.stderr, path=path), dry.stderr)
+                self.assertFalse(self.said("install.portal_kept", dry.stderr, path=path), dry.stderr)
                 self.assertFalse(self.said("install.dry_uninstall_portal", dry.stdout, path=path), dry.stdout)
                 result = self.install("--uninstall")
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -1698,7 +1699,7 @@ class InstallTests(unittest.TestCase):
                         self.assertFalse(self.said(exe_key, stream_text), stream_text)
                 # Nor the portal configuration: it is neither removed nor announced as kept.
                 for portal_key in ("install.dry_uninstall_portal", "install.portal_removed",
-                                   "install.portal_kept"):
+                                   "install.portal_kept", "install.dry_portal_kept"):
                     for stream_text in (result.stdout, result.stderr):
                         self.assertFalse(self.said(portal_key, stream_text, path=portal), stream_text)
                 # Nothing about Foot or the links is announced, changed or removed.
