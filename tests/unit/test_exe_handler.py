@@ -584,6 +584,60 @@ class ExeHandlerTests(unittest.TestCase):
         self.assertEqual(launcher.read_text(), "[Desktop Entry]\nName=Mine\n")
         self.assertEqual(config.read_text(), before)
 
+    def occupy(self, path, kind):
+        """Put something that is not a regular file at path: a link to a file, a dangling link or a folder."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if kind == "folder":
+            path.mkdir()
+            (path / "inside").write_text("mine")
+        elif kind == "link":
+            target = self.root / "somewhere else"
+            target.write_text("mine")
+            path.symlink_to(target)
+        else:
+            path.symlink_to(self.root / "missing")
+
+    def test_uninstall_keeps_links_and_folders_in_place_of_the_launcher_or_thumbnailer_with_a_notice(self):
+        # Each case must agree: --check finds nothing to remove, and the real run keeps it, says so and succeeds.
+        thumbnailer = exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION
+        for which, path, key in (("launcher", exe_handler.desktop_path(), "startmenu.exe_launcher_kept"),
+                                 ("thumbnailer", thumbnailer, "startmenu.exe_thumbnailer_kept")):
+            for kind in ("folder", "link", "dangling link"):
+                with self.subTest(which=which, kind=kind):
+                    for child in self.root.iterdir():
+                        shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
+                    config = self.root / "config/mimeapps.list"
+                    if which == "launcher":  # Its entries stay with it.
+                        config.parent.mkdir()
+                        config.write_text(
+                            f"[Default Applications]\n{exe_handler.MIME_TYPES[0]}={exe_handler.DESKTOP_ID};\n")
+                    self.occupy(path, kind)
+                    mode = os.lstat(path).st_mode
+                    before = config.read_bytes() if config.exists() else None
+                    with redirect_stderr(io.StringIO()) as checked:
+                        self.assertEqual(exe_handler.main(["uninstall", "--check"]), exe_handler.NOTHING_TO_REMOVE)
+                    self.assertEqual(checked.getvalue(), "")
+                    status, errors = self.uninstall()
+                    self.assertEqual(status, 0, errors)
+                    self.assertTrue(self.said(key, errors, path=path), errors)
+                    self.assertEqual(os.lstat(path).st_mode, mode)
+                    self.assertEqual(config.read_bytes() if config.exists() else None, before)
+                    self.notify.assert_not_called()
+
+    def test_check_fails_like_uninstall_when_the_thumbnailer_folder_cannot_be_read(self):
+        # A link in place of the thumbnailers folder makes both fail; neither may claim there is nothing to do.
+        folder = exe_thumbnail.registration_directory()
+        folder.parent.mkdir(parents=True)
+        (self.root / "elsewhere").mkdir()
+        folder.symlink_to(self.root / "elsewhere")
+        with redirect_stderr(io.StringIO()) as errors:
+            check = exe_handler.main(["uninstall", "--check"])
+        self.assertNotIn(check, (0, exe_handler.NOTHING_TO_REMOVE))
+        self.assertEqual(errors.getvalue(), "")
+        with patch.object(exe_handler, "xdg", return_value=""):
+            self.assertEqual(exe_handler.main(["uninstall"]), 1)
+        self.notify.assert_not_called()
+
     def test_uninstall_is_silent_when_everything_it_finds_is_ours(self):
         self.registered_profile()
         status, errors = self.uninstall()

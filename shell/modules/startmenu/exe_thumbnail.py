@@ -86,23 +86,53 @@ def registered():
         return False
 
 
-def setup(enable):
-    """Create or remove our registration; one with other content (another copy or path, or edited) is never touched.
+def ours(parent):
+    """Whether the registration in the open directory is ours; False if there is none.
 
-    That case raises ValueError, and so does anything that is not a regular file.
+    A link, a directory or any other file that is not a regular one, and a regular file with
+    other content (another copy or path, or edited), raise ValueError. It only reads.
     """
-    from local_files import absolute_directory, atomic_write, regular_file
+    from local_files import regular_file
+
+    try:
+        if not stat.S_ISREG(os.stat(REGISTRATION, dir_fd=parent, follow_symlinks=False).st_mode):
+            raise ValueError("Conflicting thumbnailer")
+        with regular_file(parent, REGISTRATION) as source:
+            if source.read(4096) != registration():
+                raise ValueError("Conflicting thumbnailer")
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def removable():
+    """Whether setup(False) would remove our registration; it only reads and fails like setup(False).
+
+    A registration that is not ours is kept, so it is not removable.
+    """
+    from local_files import absolute_directory
+
+    try:
+        with absolute_directory(registration_directory()) as parent:
+            return ours(parent)
+    except (FileNotFoundError, ValueError):
+        return False
+
+
+def setup(enable):
+    """Create or remove our registration; one that is not ours is never touched.
+
+    That case raises ValueError: other content (another copy or path, or edited) and anything
+    that is not a regular file, such as a link or a directory.
+    """
+    from local_files import absolute_directory, atomic_write
 
     with absolute_directory(registration_directory(), create=enable) as parent:
-        try:
-            with regular_file(parent, REGISTRATION) as source:
-                if source.read(4096) != registration():
-                    raise ValueError("Conflicting thumbnailer")
+        if ours(parent):
             if not enable:
                 os.unlink(REGISTRATION, dir_fd=parent)
-        except FileNotFoundError:
-            if enable:
-                atomic_write(parent, REGISTRATION, registration())
+        elif enable:
+            atomic_write(parent, REGISTRATION, registration())
 
 
 def png_size(data):

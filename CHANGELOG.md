@@ -20,11 +20,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   sustituiste, ni la marca de «desactivado». Si algo no se puede retirar, avisa sin
   detener la desinstalación. Cuando conserva un lanzador que no es nuestro o que
   cambiaste, o un generador de miniaturas de otra copia o ruta (o modificado), lo avisa
-  con la ruta del archivo en lugar de callarlo; si el lanzador ya está retirado y falla
+  con la ruta del archivo en lugar de callarlo, y lo mismo si el lanzador o el generador
+  es un enlace, una carpeta u otro archivo que no es normal (antes el generador así
+  hacía fallar la desinstalación sin avisar y el lanzador no se avisaba); si el lanzador ya está retirado y falla
   la actualización de la base de datos, igualmente quita el script heredado, y también
   el lanzador heredado de `~/.local/share` cuando es nuestro aunque su script ya no
-  exista. `--dry-run` solo anuncia el paso si hay algo que quitar
-  (`exe_handler.py uninstall --check`), y un fallo al editar `foot.ini` ya no impide
+  exista. `--dry-run` solo anuncia el paso si hay algo que quitar o si la desinstalación
+  real fallaría al comprobarlo (`exe_handler.py uninstall --check`), y un fallo al editar `foot.ini` ya no impide
   retirar el controlador (la desinstalación termina con error después). Nuevas pruebas
   con perfil aislado cubren el controlador y el instalador, y `docs/INSTALACION.md` lo
   describe.

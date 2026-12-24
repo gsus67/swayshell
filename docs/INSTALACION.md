@@ -519,16 +519,17 @@ cada tipo conservan su lugar y su orden. También retira el script y el lanzador
 dejaron versiones antiguas en `~/.local/share` cuando son inequívocamente de swayshell
 (con su marca), aunque el script ya no esté. Se reconoce el lanzador por la marca
 `X-Swayshell-RunExe=true` al principio del archivo. Un lanzador que ya no la lleva (lo
-sustituiste o lo modificaste) se conserva tal cual, y con él tampoco se toca la lista de
-aplicaciones predeterminadas. El generador de miniaturas solo se quita si su contenido es
-exactamente el de esta copia de swayshell: el de otra copia o ruta, o uno que modificaste,
-se conserva. En ambos casos la desinstalación termina con éxito, pero lo avisa por el
+sustituiste o lo modificaste), o que es un enlace, una carpeta u otro archivo que no es
+normal, se conserva tal cual, y con él tampoco se toca la lista de aplicaciones
+predeterminadas. El generador de miniaturas solo se quita si es un archivo normal con
+exactamente el contenido de esta copia de swayshell: el de otra copia o ruta, uno que
+modificaste, un enlace o una carpeta se conservan. En ambos casos la desinstalación termina con éxito, pero lo avisa por el
 error estándar con la ruta del archivo que conserva, para que lo borres tú si no lo
 necesitas. Si lo habías desactivado desde el menú, la marca
 `~/.config/swayshell/exe-handler-opt-out` se mantiene como elección tuya. Los
 accesos directos de juegos (`swayshell-exe-*.desktop`) que crea el controlador al
 abrir un `.exe` no se borran. La previsualización con `--dry-run` lo anuncia solo si
-hay algo que quitar y no cambia nada. Si falla la edición de `foot.ini`, este paso se
+hay algo que quitar, o si la desinstalación real fallaría al comprobarlo, y no cambia nada. Si falla la edición de `foot.ini`, este paso se
 ejecuta igualmente y la desinstalación termina después con error.
 
 La máquina virtual de Windows no se toca: el instalador no ejecuta Podman, así

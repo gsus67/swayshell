@@ -5,6 +5,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -106,9 +107,15 @@ def desktop_entry():
 
 
 def managed_file(path, marker):
-    if not os.path.lexists(path):
+    """True if the file is ours, False if there is none; FileExistsError for anything else.
+
+    A link, a directory or any other file that is not a regular one is not ours either.
+    """
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
         return False
-    if existing_config(path, limit=len(marker)) != marker:
+    if not stat.S_ISREG(mode) or existing_config(path, limit=len(marker)) != marker:
         raise FileExistsError(path)
     return True
 
@@ -320,9 +327,11 @@ def uninstall():
 
 def removable(env):
     """Whether uninstall() would remove something; it only reads."""
-    from exe_thumbnail import registered as thumbnailer_registered
+    from exe_thumbnail import removable as thumbnailer_removable
 
-    if thumbnailer_registered():
+    # Like uninstall(): what is not ours is kept (nothing to remove), and an error that would
+    # make uninstall() fail is raised too, so that the caller never reports "nothing to do".
+    if thumbnailer_removable():
         return True
     try:
         if managed_file(desktop_path(), DESKTOP_MARKER):

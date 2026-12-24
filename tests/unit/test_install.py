@@ -1017,12 +1017,10 @@ class InstallTests(unittest.TestCase):
         for path in (launcher, thumbnailer):
             path.parent.mkdir(parents=True, exist_ok=True)
         launcher.write_bytes(b"[Desktop Entry]\nX-Swayshell-RunExe=true\nType=Application\n")
-        sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
-        try:
+        # Neither the module nor the search path may outlive this block: other tests import their own copy.
+        with patch.dict(sys.modules), patch.object(sys, "path", [str(ROOT / "shell/modules/startmenu"), *sys.path]):
             import exe_thumbnail
             thumbnailer.write_bytes(exe_thumbnail.registration())
-        finally:
-            sys.path.remove(str(ROOT / "shell/modules/startmenu"))
         associations = self.config_home / "mimeapps.list"
         associations.write_text("[Default Applications]\napplication/x-msdownload=swayshell-run-exe.desktop;mine.desktop;\n"
                                "application/x-msi=swayshell-run-exe.desktop;\ntext/plain=editor.desktop;\n")
@@ -1069,6 +1067,29 @@ class InstallTests(unittest.TestCase):
         self.assertTrue(self.said("startmenu.exe_launcher_kept", result.stderr, path=launcher), result.stderr)
         self.assertTrue(self.said("startmenu.exe_thumbnailer_kept", result.stderr, path=thumbnailer), result.stderr)
 
+    def test_uninstall_keeps_a_link_or_a_folder_in_place_of_the_windows_program_files_and_does_not_announce(self):
+        self.write_sway_config(b"# Sway config\n")
+        self.assertEqual(self.install().returncode, 0)
+        launcher, thumbnailer, associations, opt_out = self.exe_registration()
+        thumbnailer.unlink()
+        associations.unlink()
+        # The launcher is a link to a file and the thumbnailer a folder: neither is ours to remove.
+        launcher.unlink()
+        target = self.home / "mine.desktop"
+        target.write_text("[Desktop Entry]\nX-Swayshell-RunExe=true\n")
+        launcher.symlink_to(target)
+        thumbnailer.mkdir()
+        (thumbnailer / "inside").write_text("mine")
+        dry = self.install("--uninstall", "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertFalse(self.said("install.dry_uninstall_exe", dry.stdout), dry.stdout)
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(launcher.is_symlink() and target.exists())
+        self.assertTrue((thumbnailer / "inside").exists())
+        self.assertTrue(self.said("startmenu.exe_launcher_kept", result.stderr, path=launcher), result.stderr)
+        self.assertTrue(self.said("startmenu.exe_thumbnailer_kept", result.stderr, path=thumbnailer), result.stderr)
+
     def test_uninstall_dry_run_is_silent_when_there_is_nothing_of_ours_to_remove(self):
         self.write_sway_config(b"# Sway config\n")
         self.assertEqual(self.install("--uninstall").returncode, 0)
@@ -1098,6 +1119,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(thumbnailer.read_bytes(), other)
         self.assertTrue(self.said("startmenu.exe_thumbnailer_kept", result.stderr, path=thumbnailer), result.stderr)
 
+    @unittest.skipIf(os.getuid() == 0, "root puede leer pese a los permisos del archivo")
     def test_uninstall_still_removes_the_windows_program_handler_when_foot_fails(self):
         self.write_sway_config(b"# Sway config\n")
         stub, fragment = self.make_foot()
