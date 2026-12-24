@@ -1066,7 +1066,7 @@ deshacer y guardar):
 | `apply JSON` | Aplica una disposición completa. |
 | `restore JSON` | Como `apply`, pero omite las pantallas ausentes o apagadas y aplica el resto. |
 | `apply-save JSON` | Aplica como `restore` y, solo si se cumple, guarda como `save`. Si una pantalla presente ya no anuncia el modo pedido, aplica el resto, no guarda y responde `display.error_unreverted`. |
-| `scenes` | Escenas guardadas: `{"ok": true, "scenes": [{"name", "missing"}]}`, por orden alfabético. `missing` es verdadero si falta alguno de sus monitores encendidos y `null` si no se pudo consultar a Sway (la lista y el borrado siguen funcionando sin él). |
+| `scenes` | Escenas guardadas: `{"ok": true, "scenes": [{"name", "missing", "lit"}]}`, por orden alfabético. `missing` es verdadero si falta alguno de sus monitores encendidos y `null` si no se pudo consultar a Sway (la lista y el borrado siguen funcionando sin él). `lit` son los monitores (`name` con el conector de ahora, `make`, `model`, `serial`) que la escena deja encendidos, y también `null` sin Sway: el panel pregunta por uno de ellos y no recupera la escena sin esa lista. |
 | `scene-save NOMBRE` | Guarda la disposición actual (monitores encendidos y apagados, con modo, escala, giro, posición y sincronización adaptable) con ese nombre; si existía, la sustituye. Como `save`, no guarda si una pantalla encendida no da imagen (`display.error_no_image`). |
 | `scene-delete NOMBRE` | Borra la escena; si no existe, responde `display.error_scene_unknown`. |
 | `scene-apply NOMBRE` | Aplica la escena con la misma validación, comprobación y vuelta atrás que `apply`, solo en las pantallas que difieren; un monitor encendido que no es de la escena se apaga (así no queda encima de otro); si ya está todo igual responde `{"ok": true, "unchanged": true}`. Si falta algún monitor encendido de la escena responde `display.error_scene_missing` sin ordenar nada. |
@@ -1285,8 +1285,8 @@ letra o un dígito («हिन्दी»; nunca al principio ni tras un espaci
 es una ruta ni lleva «_». Se normaliza a NFC antes de validarlo y compararlo, de
 modo que «Café» escrito con la tilde combinada o suelta es la misma escena (un archivo con
 un nombre sin normalizar se rechaza). El archivo se lee de forma estricta: si no es válido
-(JSON mal formado, claves repetidas, valores fuera de rango, una escena sin ninguna
-pantalla encendida, un enlace simbólico), todas las órdenes responden
+(JSON mal formado, claves repetidas, valores fuera de rango, una pantalla sin `active`
+booleano, una escena sin ninguna pantalla encendida, un enlace simbólico), todas las órdenes responden
 `display.error_scenes_file` y no lo tocan. Un modo que la pantalla no anuncia no
 se guarda.
 
@@ -1300,7 +1300,9 @@ falla, se repone lo anterior. El panel (pestaña de uso diario) tiene una secci�
 «Escenas», plegada al abrir: al desplegarla lista las escenas y deja guardar la
 actual con un nombre, recuperar una (con la misma pregunta con cuenta atrás de 15 s
 y vuelta atrás que el resto de cambios de disposición, y con el guardado de
-`outputs.conf` si se conserva) y borrarla. Borrar pide confirmación («¿Borrar la escena…?»)
+`outputs.conf` si se conserva) y borrarla. La pregunta de la cuenta atrás va por un monitor que la
+escena deja encendido, no por uno que apague. El campo del nombre no limita la longitud: el CLI
+cuenta los 40 caracteres (puntos de código tras NFC) y su error se muestra. Borrar pide confirmación («¿Borrar la escena…?»)
 y guardar con un nombre que ya existe pregunta antes de sustituirla. Solo las lee al
 desplegar la sección, cada vez que cambia lo leído de las pantallas con ella desplegada
 y tras guardar o borrar: al abrir el panel no lanza ninguna orden más. Si la lectura

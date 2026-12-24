@@ -30,8 +30,10 @@ la escena, no ordena nada, y si ya está tal cual, responde `unchanged`. Una esc
 entera: un monitor encendido que no figura en ella (conectado después de guardarla) se apaga, para que no
 quede encima de otro. `scene-save` con un nombre que ya existe lo sustituye (el panel pide confirmación
 antes). El nombre se normaliza a NFC (la misma «é» compuesta o descompuesta es la misma escena).
-`scenes` lista los nombres sin depender de Sway: si no se pueden leer las pantallas, `missing` es null
-(se desconoce) y la escena se puede aplicar o borrar igualmente.
+`scenes` lista los nombres sin depender de Sway: si no se pueden leer las pantallas, `missing` y `lit`
+(los monitores que la escena deja encendidos) son null (se desconocen) y la escena se puede aplicar o
+borrar igualmente desde la línea de órdenes. `scene-apply` lee la escena con el cerrojo de pantallas ya
+tomado: un `scene-save` o `scene-delete` simultáneo no deja aplicar una versión vieja o borrada.
 `brightness` lee el brillo de las pantallas encendidas: la interna (eDP, LVDS, DSI) con brightnessctl y las
 externas por DDC/CI con ddcutil, sin root ni cambios de grupos: si el usuario no puede abrir los buses
 i2c de una tarjeta de vídeo, lo dice (`state`) y no intenta elevar. Cada panel interno usa la
@@ -1313,7 +1315,7 @@ def scenes_path():
 
 
 def valid_scene(entries):
-    """Escena del archivo: pantallas completas y con clave, de las que alguna se enciende."""
+    """Escena del archivo: pantallas completas, con clave y con `active` booleano, de las que alguna se enciende."""
     if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_OUTPUTS:
         return False
     keys = set()
@@ -1321,12 +1323,12 @@ def valid_scene(entries):
         key = entry.get("key") if isinstance(entry, dict) else None
         if (not isinstance(key, str) or not key.isprintable() or key in keys
                 or not 0 < len(key.encode()) <= outputs_config.MAX_IDENTIFIER
-                or not set(IDENTITY_KEYS).issubset(entry)):
+                or not set(IDENTITY_KEYS).issubset(entry) or not isinstance(entry.get("active"), bool)):
             return False
         keys.add(key)
         validate_entry({name: value for name, value in entry.items() if name != "key"})
     return len({entry["name"] for entry in entries}) == len(entries) and any(
-        entry.get("active") is not False for entry in entries)
+        entry["active"] for entry in entries)
 
 
 def read_scenes(path):
@@ -1389,7 +1391,7 @@ def scene_match(scene, outputs, keys):
     for saved in scene:
         output = found.get(saved["key"])
         if output is None or not same_monitor(saved, output):
-            missing += saved.get("active") is not False
+            missing += saved["active"]
             continue
         entries.append({**{key: value for key, value in saved.items() if key != "key"}, "name": output["name"]})
     return entries, missing
@@ -1411,10 +1413,12 @@ def scene_changes(entries, outputs):
 
 
 def list_scenes(executor):
-    """Las escenas guardadas, y si a cada una le falta algún monitor encendido.
+    """Las escenas guardadas, si a cada una le falta algún monitor encendido y cuáles deja encendidos.
 
-    Los nombres salen del archivo, no de Sway: si no se pueden leer las pantallas, `missing` es None
-    (se desconoce) y la escena se puede borrar y aplicar igualmente (aplicar vuelve a comprobarlo).
+    Los nombres salen del archivo, no de Sway: si no se pueden leer las pantallas, `missing` y `lit` son
+    None (se desconocen) y la escena se puede borrar y aplicar igualmente (aplicar vuelve a comprobarlo).
+    `lit` son los monitores de la escena que quedan encendidos, con su conector de ahora: el panel
+    pregunta por uno de ellos y no por uno que la escena apague.
     """
     scenes = read_scenes(scenes_path())
     if not scenes:
@@ -1423,9 +1427,15 @@ def list_scenes(executor):
         outputs, _, _, keys = scene_context(executor)
     except DisplayError:
         outputs = None
-    return {"ok": True, "scenes": [
-        {"name": name, "missing": None if outputs is None else scene_match(scenes[name], outputs, keys)[1] > 0}
-        for name in sorted(scenes, key=lambda text: (text.casefold(), text))]}
+    listed = []
+    for name in sorted(scenes, key=lambda text: (text.casefold(), text)):
+        item = {"name": name, "missing": None, "lit": None}
+        if outputs is not None:
+            found, missing = scene_match(scenes[name], outputs, keys)
+            item["missing"] = missing > 0
+            item["lit"] = [{key: entry[key] for key in ("name", *IDENTITY_KEYS)} for entry in found if entry["active"]]
+        listed.append(item)
+    return {"ok": True, "scenes": listed}
 
 
 def save_scene(executor, name):
@@ -1462,13 +1472,15 @@ def apply_scene(executor, name):
     un monitor encendido que no figura en ella se apaga (sin orden, podría quedar encima de otro).
     """
     name = validate_scene_name(name)
-    scene = read_scenes(scenes_path()).get(name)
-    if scene is None:
-        raise DisplayError(ERROR_SCENE_UNKNOWN)
 
     def entries(outputs, data):
-        # Sobre la misma lectura con la que se planifica, hecha bajo el cerrojo: un monitor
-        # conectado entre dos lecturas no se quedaría sin apagar.
+        # Se llama con el cerrojo ya tomado: la escena se lee aquí, no antes, para que un scene-save o
+        # un scene-delete simultáneo no deje aplicar una versión vieja o ya borrada. Las pantallas son
+        # las de la misma lectura con la que se planifica: un monitor conectado entre dos lecturas no
+        # se quedaría sin apagar.
+        scene = read_scenes(scenes_path()).get(name)
+        if scene is None:
+            raise DisplayError(ERROR_SCENE_UNKNOWN)
         found, missing = scene_match(scene, outputs, connector_keys(data, outputs))
         if missing:
             raise DisplayError(ERROR_SCENE_MISSING)

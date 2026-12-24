@@ -199,7 +199,7 @@
   "display.error_invalid_name": "Nombre de pantalla no válido.",
   "display.error_invalid_position": "Posición no válida. Usa números enteros.",
   "display.error_invalid_scale": "Escala no válida. Usa un valor de 0,5 a 4 con dos decimales como máximo.",
-  "display.error_invalid_scene": "Nombre de escena no válido. Usa hasta 40 letras, dígitos, espacios o . ( ) + -, empezando por letra o dígito.",
+  "display.error_invalid_scene": "Nombre de escena no válido. Usa hasta 40 caracteres: letras, dígitos, espacios o . ( ) + -, empezando por letra o dígito; las marcas combinantes solo van tras una letra o un dígito.",
   "display.error_invalid_transform": "Rotación no válida.",
   "display.error_last_output": "No se puede apagar la única pantalla encendida.",
   "display.error_no_image": "No se guardó: alguna pantalla encendida no da imagen.",

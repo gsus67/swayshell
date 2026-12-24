@@ -370,15 +370,25 @@ Item {
         });
     }
 
+    // Un monitor que la escena deja encendido (el que la lista da por su conector de ahora y su marca,
+    // modelo y serie), mejor si ya lo está: la pregunta de la cuenta atrás va por él y no por uno que
+    // la escena apague. Sin la lista de los que deja encendidos (lectura fallida) no se sabe cuál.
+    function sceneAnchor(scene: var): var {
+        if (!Array.isArray(scene.lit))
+            return undefined;
+        const kept = outputs.filter(output => scene.lit.some(saved => sameMonitor(output, saved)));
+        return kept.find(output => output.active) ?? kept[0];
+    }
+
     // Recupera una escena con la misma cuenta atrás y vuelta atrás que los demás cambios de la
     // disposición. El CLI comprueba que estén todos sus monitores y que quede alguno encendido.
     function applyScene(scene: var): void {
-        const lit = outputs.find(output => output.active);
-        if (busy || unsettled || scene.missing || lit === undefined)
+        const kept = sceneAnchor(scene);
+        if (busy || unsettled || scene.missing !== false || kept === undefined)
             return;
         defer();
         confirmed = sceneSnapshot();
-        pending = Object.assign(identity(lit), {control: "displayScene", scene: scene.name, layout: true});
+        pending = Object.assign(identity(kept), {control: "displayScene", scene: scene.name, layout: true});
         apply(["scene-apply", scene.name]);
     }
 
@@ -1742,7 +1752,8 @@ Item {
                         elideLabel: true
                         label: scene.modelData.name
                         description: I18n.t("display.scene_apply", {name: scene.modelData.name})
-                        interactive: !panel.busy && !panel.unsettled && scene.modelData.missing !== true
+                        interactive: !panel.busy && !panel.unsettled && scene.modelData.missing === false
+                                     && panel.sceneAnchor(scene.modelData) !== undefined
                         onClicked: panel.applyScene(scene.modelData)
                     }
 
@@ -1816,7 +1827,8 @@ Item {
                 text: panel.sceneName
                 placeholder: I18n.t("display.scene_name")
                 description: I18n.t("display.scene_name")
-                maximumLength: 40
+                // Sin tope de longitud en el campo: contaría unidades UTF-16 y el CLI cuenta puntos de código
+                // tras NFC. La longitud y los caracteres los juzga el CLI, y su error se muestra.
                 onEdited: value => {
                     panel.sceneName = value;
                     // Otro nombre: la pregunta de sustituir era por el anterior.

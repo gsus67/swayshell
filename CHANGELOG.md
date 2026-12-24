@@ -21,7 +21,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   «sin escenas» y mientras dure no se puede guardar (no se sabría si el nombre existe); la lista y el
   borrado funcionan aunque falle Sway; los nombres se normalizan a NFC y admiten marcas combinantes tras una
   letra o un dígito («हिन्दी»); y la lista no se recrea si no cambia, y si se recrea con la pregunta de
-  borrar abierta el teclado vuelve a ella, para no perder el foco. Con pruebas en
+  borrar abierta el teclado vuelve a ella, para no perder el foco. `scene-apply` lee la escena con el
+  cerrojo de pantallas ya tomado (un `scene-save` o `scene-delete` simultáneo no aplica una versión vieja
+  o borrada); la cuenta atrás pregunta por un monitor que la escena deja encendido (`lit` en `scenes`); el
+  nombre se valida solo en el CLI (40 puntos de código tras NFC, sin límite de unidades UTF-16 en el
+  campo); y cada pantalla del archivo exige `active` booleano. Con pruebas en
   `tests/unit/test_display_scenes.py`.
 - **`ruff check tests/unit` queda limpio, con `ruff.toml` (#435).** `ruff.toml` activa E402 y E731 junto a `S`
   (la CI sigue ejecutando solo `ruff check --select S .`) para que RUF100 no marque como «no usados» los
