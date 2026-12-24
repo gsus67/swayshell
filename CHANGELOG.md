@@ -17,7 +17,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   botón, como ya hacía con la red. `docs/TEMAS.md` deja de decir que `enable <módulo>` devuelve el
   botón a la barra mientras el botón de Ajustes rápidos lo sustituye, y recoge la lista de
   Bluetooth entre lo que el panel ofrece. Pruebas en `test_quicksettings.py`.
-
 - **La tira de iconos de Ajustes rápidos aparece también con otros temas cuando el botón sustituye
   a módulos (#405).** Con la disposición Eleven o Crystal aplicada desde la terminal sobre otro
   tema (`cielo`, `retro-terminal`…), los módulos sueltos `network`, `bluetooth` y `audio` quedan
@@ -34,8 +33,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   barra quitaba y devolvía módulos sin parar. Para distinguir lo que apagó la disposición de lo
   que apagó el usuario, el shell lee la copia que la disposición guarda para deshacerse
   (`eleven-layout.json` o `crystal-layout.json`) con el nuevo adaptador `core/LayoutCopy.qml`
-  y la expone como `services.layoutOff`: un módulo suelto que el usuario apagó a propósito (por
-  ejemplo la batería) ya no reaparece como icono. El audio se sigue mostrando aunque no haya
+  y la expone como `services.layoutOff`: un módulo suelto que el usuario apagó antes de aplicar la
+  disposición (por ejemplo la batería) ya no reaparece como icono; la copia solo guarda su estado
+  entonces, así que uno reactivado después y vuelto a apagar sí se muestra. Solo se acepta una copia
+  de versión 1 con `modules` como objeto, y se lee de nuevo cuando la disposición publica
+  `resolved.json`, de modo que una copia creada o deshecha tras arrancar se nota sin reiniciar. El audio se sigue mostrando aunque no haya
   dispositivo cuando lo apagó la disposición o lo lleva el botón. Los widgets de Ajustes
   rápidos, brillo, luz nocturna, energía y reloj, y también los de CPU, memoria, GPU,
   temperatura y VPN, leen sus servicios con `services?.X`, de modo que un servicio ausente (aún

@@ -557,8 +557,10 @@ la flecha de la bandeja, no se oculta nada.
   conserva su estado (red, Bluetooth y volumen) en lugar de quedarse con el icono
   genérico. Para saber qué apagó la disposición, el shell lee la copia que esta guarda
   para deshacerla (`eleven-layout.json` o `crystal-layout.json` en
-  `~/.local/state/swayshell/`): un módulo suelto que apagaste tú a propósito (por
-  ejemplo la batería) no reaparece como icono, ni siquiera con otro tema. Un módulo
+  `~/.local/state/swayshell/`): un módulo suelto que apagaste tú antes de aplicar la
+  disposición (por ejemplo la batería) no reaparece como icono, ni siquiera con otro
+  tema. La copia solo guarda su estado en ese momento: uno que reactivas después y
+  vuelves a apagar sí se muestra, como uno que apagó la disposición. Un módulo
   suelto que sigue encendido conserva su botón y no se repite aquí. Con el módulo
   apagado por la disposición pero sin nada que mostrar (sin servicio de red, sin
   adaptador Bluetooth, sin servicio de audio), tampoco se declara y vuelve el icono

@@ -26,6 +26,8 @@ ShellRoot {
     LayoutCopy { id: broken; name: "broken" }
     LayoutCopy { id: shape; name: "shape" }
     LayoutCopy { id: empty; name: "empty" }
+    LayoutCopy { id: unversioned; name: "unversioned" }
+    LayoutCopy { id: future; name: "future" }
 
     Timer {
         interval: 600
@@ -34,7 +36,9 @@ ShellRoot {
             console.log("RESULT " + JSON.stringify({
                 applied: applied.turnedOff, kept: kept.turnedOff, missing: missing.turnedOff,
                 broken: broken.turnedOff, shape: shape.turnedOff, empty: empty.turnedOff,
-                direct: applied.parse('{"modules": {"audio": {}}}'), nonsense: applied.parse("null")}));
+                unversioned: unversioned.turnedOff, future: future.turnedOff,
+                direct: applied.parse('{"version": 1, "modules": {"audio": {}}}'),
+                noVersion: applied.parse('{"modules": {"audio": {}}}'), nonsense: applied.parse("null")}));
             Qt.quit();
         }
     }
@@ -51,7 +55,57 @@ COPIES = {
     "kept": {"version": 1, "modules": {"battery": {"section": "left"}, "network": {"order": 2}}},
     "shape": {"version": 1, "modules": ["network", "audio"]},
     "empty": {"version": 1, "modules": {}},
+    # The CLI only keeps and undoes a copy of version 1 (swayshellctl's own check): any other says nothing.
+    "unversioned": {"modules": {"network": {}, "audio": {}}},
+    "future": {"version": 2, "modules": {"network": {}, "audio": {}}},
 }
+
+# A copy that appears after the shell started (an arrangement applied from the terminal) and one that undo
+# removes: the shell reads the copy again when swayshellctl publishes resolved.json, as it does after both.
+LIVE = '''
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.core
+
+ShellRoot {
+    id: root
+
+    readonly property string directory: Quickshell.env("XDG_STATE_HOME") + "/swayshell/"
+    property var seen: ({})
+
+    LayoutCopy { id: late; name: "late" }
+    LayoutCopy { id: gone; name: "gone" }
+
+    FileView { id: lateFile; path: root.directory + "late.json"; printErrors: false }
+    FileView { id: published; path: root.directory + "resolved.json"; printErrors: false }
+    Process { id: undo; command: ["/usr/bin/rm", "-f", root.directory + "gone.json"] }
+
+    Timer {
+        interval: 500
+        running: true
+        repeat: true
+        property int step: 0
+        onTriggered: {
+            const steps = [
+                () => { root.seen.before = { late: late.turnedOff, gone: gone.turnedOff }; },
+                () => { lateFile.setText(JSON.stringify({version: 1, modules: {network: {}, bluetooth: {enabled: false}}}));
+                        published.setText(JSON.stringify({step: 1})); },
+                () => { root.seen.created = { late: late.turnedOff, gone: gone.turnedOff }; },
+                () => { undo.running = true; },
+                () => { published.setText(JSON.stringify({step: 2})); },
+                () => { root.seen.undone = { late: late.turnedOff, gone: gone.turnedOff }; }
+            ];
+            steps[step]();
+            step++;
+            if (step === steps.length) {
+                console.log("RESULT " + JSON.stringify(root.seen));
+                Qt.quit();
+            }
+        }
+    }
+}
+'''
 
 
 class LayoutCopyTests(unittest.TestCase):
@@ -86,8 +140,44 @@ class LayoutCopyTests(unittest.TestCase):
         self.assertEqual(found["kept"], ["network"])
         for name in ("missing", "broken", "shape", "empty"):
             self.assertEqual(found[name], [], name)
+        for name in ("unversioned", "future"):
+            self.assertEqual(found[name], [], name)
         self.assertEqual(found["direct"], ["audio"])
+        self.assertEqual(found["noVersion"], [])
         self.assertEqual(found["nonsense"], [])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_copy_made_after_startup_is_read_and_one_undone_is_forgotten(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "shell"
+            root.mkdir()
+            for name in ("core", "ui"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            (root.parent / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (root.parent / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (root / "shell.qml").write_text(LIVE, encoding="utf-8")
+            state = Path(directory) / "swayshell"
+            state.mkdir()
+            # Only the copy that undo removes is there when the shell starts; resolved.json is not.
+            (state / "gone.json").write_text(json.dumps(
+                {"version": 1, "modules": {"audio": {}, "battery": {"enabled": True}}}), encoding="utf-8")
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = run_in_group([QS, "-p", str(root / "shell.qml"), "--no-color"], env=env, timeout=30)
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        # Only what precedes the RESULT line is checked: Qt.quit() tears the engine down after it.
+        checked = result.stdout.split("RESULT ", 1)[0] + result.stderr
+        for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign"):
+            self.assertNotIn(error, checked)
+        payload = next((line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line), None)
+        self.assertIsNotNone(payload, output)
+        found = json.loads(payload)
+        self.assertEqual(found["before"], {"late": [], "gone": ["audio", "battery"]})
+        self.assertEqual(found["created"], {"late": ["network"], "gone": ["audio", "battery"]})
+        self.assertEqual(found["undone"], {"late": ["network"], "gone": []})
 
     def test_the_shell_hands_the_button_what_the_layout_turned_off(self):
         shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")

@@ -290,7 +290,9 @@ ShellRoot {
         # the one of the warning, not of the module, and it would look like a fault of the module's layout.
         # All the steps run before the RESULT line; the warnings Qt prints after it come from the engine being
         # torn down by Qt.quit(), so only what precedes it is checked (the whole output if there is no line).
-        checked = output.split("RESULT ", 1)[0]
+        # stderr is checked whole: it is a separate stream, so splitting the joined text would leave whatever qs
+        # writes there after the RESULT line unchecked.
+        checked = result.stdout.split("RESULT ", 1)[0] + result.stderr
         for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign",
                       "is not a type", "Error loading", "Error al cargar"):
             self.assertNotIn(error, checked)
