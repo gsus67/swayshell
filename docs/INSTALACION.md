@@ -552,7 +552,9 @@ hubieras hecho a cada unidad; bórralas si no las necesitas.
 La desinstalación también retira el controlador de programas de Windows. Es el
 último paso, antes del aviso final: si uno anterior detiene la desinstalación,
 el controlador no se retira. Si solo falla la edición de `foot.ini`, sí se
-retira y la desinstalación termina después con error.
+retira y la desinstalación termina después con error. La excepción es que
+`~/.config/swayshell/app` no sea un enlace a esta copia: entonces no se retira
+(véase arriba, sobre desinstalar desde otra copia).
 
 En la carpeta de datos (`XDG_DATA_HOME` si es una ruta absoluta; si no,
 `~/.local/share`) quita el lanzador `applications/swayshell-run-exe.desktop` y

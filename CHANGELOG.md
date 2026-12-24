@@ -29,20 +29,20 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   la carpeta de datos o la ruta de esta copia no es válida, avisa de que no
   pudo comprobar el generador y no lo quita; si la carpeta de configuración
   es un enlace, no es una carpeta o no se puede abrir, no toca el lanzador,
-  la lista ni las copias antiguas, pero intenta quitar el generador. Si falla
-  `update-desktop-database` tras borrar el lanzador, quita igualmente las copias
-  antiguas. Cuando no puede completar el paso avisa de que no pudo retirarlo del
-  todo, y la desinstalación continúa sin terminar con error por ello.
-  `--dry-run` solo anuncia el paso si hay algo que quitar
+  la lista ni las copias antiguas, pero intenta quitar el generador. Si
+  falla `update-desktop-database` tras borrar el lanzador, quita igualmente
+  las copias antiguas. Cuando no puede completar el paso avisa de que no
+  pudo retirarlo del todo, y la desinstalación continúa sin terminar con
+  error por ello. `--dry-run` solo anuncia el paso si hay algo que quitar
   (`exe_handler.py uninstall --check`); si no puede comprobarlo, porque la
   desinstalación real también fallaría, avisa de ello en lugar de prometer una
-  retirada. Un fallo al editar `foot.ini` no impide retirar el controlador (la
-  desinstalación termina con error después). Si `~/.config/swayshell/app`
-  apunta a otra copia (o es un archivo, un directorio o un enlace roto), el
-  paso se omite, también en `--check` y `--dry-run`: el lanzador nombra el
-  script de la copia que lo instaló y sus entradas de las listas son de esa
-  copia, que sigue instalada. Nuevas pruebas con perfil aislado
-  cubren el controlador y el instalador, y `docs/INSTALACION.md` lo describe.
+  retirada. Un fallo al editar `foot.ini` no impide retirar el controlador
+  (la desinstalación termina con error después). Si `~/.config/swayshell/app`
+  apunta a otra copia (o es un archivo, un directorio o un enlace roto), el paso
+  se omite, también en `--check` y `--dry-run`: el lanzador nombra el script
+  de la copia que lo instaló y sus entradas de las listas son de esa copia,
+  que sigue instalada. Nuevas pruebas con perfil aislado cubren el controlador
+  y el instalador, y `docs/INSTALACION.md` lo describe.
 - **Contraste del editor de la barra y de los botones de la barra (#150).** Un módulo del editor
   de la disposición de la barra bajo el ratón o con el foco se pinta con el acento sólido y su
   tinta propia (antes `muted` o `text` sobre el acento translúcido, de 1:1 a 3:1). Un botón de
