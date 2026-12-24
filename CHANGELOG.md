@@ -11,11 +11,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 - **`AGENTS.md` describe ahora qué comandos eleva el código de verdad (#396).** La regla 1
   decía que el RPM se instala «con `sudo dnf5`», pero el mantenimiento ejecuta
-  `sudo -- python3 -I -c` con un programa fijo que, ya como root, comprueba el SHA-256 y es quien
-  ejecuta `dnf5`. Un párrafo nuevo, fuera del texto aprobado de la regla 1 (que no cambia), lista
-  las tres vías de elevación (`sudo`, `pkexec` y las llamadas D-Bus que Polkit autoriza), los
-  comandos principales de las dos primeras y los que solo existen en Arch (regla 8), y aclara que el
-  RPM no se instala con `sudo dnf5` directamente. Solo describe lo que el código ya hacía: no añade
+  `/usr/bin/sudo -- /usr/bin/python3 -I -c` con un programa fijo que, ya como root, comprueba el SHA-256 y es quien
+  ejecuta `dnf5`. Un párrafo corto, fuera del texto aprobado de la regla 1 (que no cambia), enuncia
+  el principio (el shell corre como usuario; solo se eleva un comando concreto tras una acción del
+  usuario, nunca al arrancar) y las tres vías (`sudo`, `pkexec` y las peticiones que Polkit
+  autoriza), con ejemplos declarados como tales y no como lista completa. Solo describe lo que el código ya hacía: no añade
   ni permite ninguna elevación. **Pendiente de aprobación:** la frase de la regla 1(e) («con
   `sudo dnf5`») sigue sin cambiar, así que `AGENTS.md` aún se contradice en ese punto hasta que se
   apruebe reformularla (p. ej. «`dnf5` ejecutado como root por un programa fijo lanzado con
