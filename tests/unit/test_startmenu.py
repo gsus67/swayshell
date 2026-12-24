@@ -202,6 +202,25 @@ class ProportionTests(unittest.TestCase):
         self.assertNotIn('update: "development"', panel_source)
         self.assertEqual(icons_source.count('"tools":'), 2)
 
+    def test_transparency_slider_follows_the_contrast_limit_and_says_when_it_is_off(self):
+        # The slider spans 0 to the limit the theme keeps readable (Theme.transparencyLimit), never a fixed
+        # maximum; at 0 it is disabled and both the note and the accessible description say why.
+        panel_source = (MODULE / "Panel.qml").read_text(encoding="utf-8")
+        slider = panel_source[panel_source.index('objectName: "transparencySlider"'):]
+        slider = slider[:slider.index('objectName: "transparencyUnavailable"')]
+        self.assertIn("to: Theme.transparencyLimit(transparency.mode, !transparency.forBar)", slider)
+        self.assertIn("enabled: to > 0", slider)
+        self.assertIn('Accessible.description: to > 0 ? "" : I18n.t("startmenu.transparency_unavailable")', slider)
+        self.assertNotRegex(slider, r"\bto:\s*\d")
+        note = panel_source[panel_source.index('objectName: "transparencyUnavailable"'):]
+        note = note[:note.index("}")]
+        self.assertIn("visible: transparencySlider.to === 0", note)
+        self.assertIn('text: I18n.t("startmenu.transparency_unavailable")', note)
+        # The note exists in both languages.
+        for language in ("es", "en"):
+            messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            self.assertTrue(messages.get("startmenu.transparency_unavailable"), language)
+
     def test_ssh_server_entry_shows_the_state_and_needs_sudo(self):
         panel_source = (MODULE / "Panel.qml").read_text(encoding="utf-8")
         self.assertIn('item("ssh-server", "startmenu.ssh_server", "locked",', panel_source)
@@ -1216,7 +1235,9 @@ class DesktopEntryTests(unittest.TestCase):
         core = session / "core"
         shutil.copytree(ROOT / "shell/core", core)
         theme = core / "Theme.qml"
-        theme.write_text(theme.read_text().replace('tone("muted", text)', '"#e6000000"'))
+        # A muted color with alpha (the exports drop it). It reads on the panel in each mode (black on the light
+        # one, white on the dark one): an unreadable fixture would leave the glass limit at 0 and the slider off.
+        theme.write_text(theme.read_text().replace('tone("muted", text)', 'light ? "#e6000000" : "#e6ffffff"'))
         (session / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
         self.desktop(user, "first.desktop", "Name=Editor\nGenericName=Texto\nExec=/usr/bin/true\n")
         probe = self.root / "probe.py"
@@ -2874,13 +2895,23 @@ ShellRoot {
                     === I18n.t("startmenu.panel_background_glass"), "Missing panel mode descriptions");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "glass"));
                 panel.back();
-                root.require(transparency.visible && transparency.to === 25 && transparency.value === 20,
-                    "Glass panels need a 25% limit and a 20% default");
+                // Without blur the glass is cut to what the theme keeps readable (Theme.glassContrastLimit).
+                const panelLimit = Theme.transparencyLimit("glass", true);
+                const panelDefault = Math.min(20, panelLimit);
+                root.require(panelLimit >= 1 && panelLimit <= 25, "Glass panels need a limit of 1 to 25%");
+                root.require(transparency.visible && transparency.to === panelLimit && transparency.value === panelDefault,
+                    "Glass panels need their limit (25% at most) and a 20% default cut to it");
+                root.require(transparency.enabled && !root.findButton(panel, "transparencyUnavailable", "objectName").visible,
+                    "A panel with a limit shows no unavailable note");
+                // The fixed maxima (25% glass, 32% transparent) lie above every theme limit: both modes share it.
+                root.require(Theme.transparencyLimit("transparent", true) === panelLimit,
+                    "Glass and transparent panels must share the contrast limit");
                 host.press(Qt.Key_Tab);
-                host.press(Qt.Key_Right);
-                root.require(Theme.panelTransparency === 21, "The panel slider did not save a keyboard change");
+                host.press(Qt.Key_Left);
+                root.require(Theme.panelTransparency === panelDefault - 1,
+                    "The panel slider did not save a keyboard change");
                 host.click(autoTransparency, autoTransparency.width / 2, autoTransparency.height / 2);
-                root.require(Theme.panelTransparency === "auto" && transparency.value === 20,
+                root.require(Theme.panelTransparency === "auto" && transparency.value === panelDefault,
                     "Auto did not restore the default glass transparency");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "panel-mode"));
                 panel.activate(panel.menuEntries.find(entry => entry.id === "light"));
@@ -2897,8 +2928,9 @@ ShellRoot {
                 host.press(Qt.Key_Down);
                 host.press(Qt.Key_Return);
                 root.require(Theme.accentChoice === "blue" && appearance.writes.join(",") ===
-                    "position:right,panels.background.mode:glass,panels.background.transparency:21,"
-                    + "panels.background.transparency:auto,panelMode:light,accent:blue", "appearance arguments changed");
+                    "position:right,panels.background.mode:glass,panels.background.transparency:"
+                    + (panelDefault - 1) + ",panels.background.transparency:auto,panelMode:light,accent:blue",
+                    "appearance arguments changed");
                 const blue = root.findButton(panel, panel.menuEntries[1].label);
                 root.require(blue?.selected && blue.detail === "✓", "appearance update changed the selection");
                 const accentInput = root.findButton(panel, "menuSearch", "objectName");
@@ -2914,12 +2946,30 @@ ShellRoot {
                 root.require(panel.pages.modules.some(entry => entry.id === "groups")
                     && !panel.pages.appearance.some(entry => entry.id === "modules" || entry.id === "groups"),
                     "Group editor must be reached from Modules");
+                // The pale custom accent just saved cannot be read as ink over the light bar, so it would leave no glass
+                // to slide (limit 0); the theme's own accent leaves some.
+                Theme.accentChoice = "auto";
                 Theme.background = {mode: "transparent", color: "auto"};
-                root.require(transparency.visible && transparency.to === 100 && transparency.value === 70,
-                    "Transparent bar needs a 100% limit and a 70% default");
+                // The bar has no blur either: its limit (100% at most) is what Theme.barContrastLimit keeps readable.
+                const barLimit = Theme.transparencyLimit("transparent", false);
+                root.require(barLimit >= 1 && barLimit <= 100, "A transparent bar needs a limit of 1 to 100%");
+                root.require(transparency.visible && transparency.to === barLimit
+                    && transparency.value === Math.min(70, barLimit),
+                    "Transparent bar needs its limit (100% at most) and a 70% default cut to it");
                 host.click(transparency, transparency.width - 1, transparency.height / 2);
-                root.require(Theme.background.transparency === 100 && Theme.panelTransparency === "auto",
-                    "The bar slider must save independently and reach 100%");
+                root.require(Theme.background.transparency === barLimit && Theme.panelTransparency === "auto",
+                    "The bar slider must save independently and reach its limit");
+                // Colors that allow no glass leave a limit of 0: the slider is off and the page says why.
+                Theme.background = {mode: "transparent", color: "#808080"};
+                const unavailable = root.findButton(panel, "transparencyUnavailable", "objectName");
+                root.require(transparency.to === 0 && !transparency.enabled && transparency.value === 0,
+                    "A bar color that allows no transparency must switch the slider off");
+                root.require(unavailable.visible && unavailable.text === I18n.t("startmenu.transparency_unavailable"),
+                    "A slider that is off must say why");
+                Theme.background = {mode: "transparent", color: "auto", transparency: barLimit};
+                root.require(transparency.enabled && !unavailable.visible, "The note must go with the limit");
+                root.require(Theme.transparencyLimit("glass", false) === barLimit,
+                    "Glass and transparent bars must share the contrast limit");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "style"));
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") === "auto,plano,gotas", "style list missing");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "gotas"));

@@ -32,7 +32,6 @@ Rectangle {
     // Bar-sized control (height derived from bar.height); panels keep the roomy 28 px size.
     property bool compact: false
     property bool workspaceIndicator: false
-    property bool workspaceOccupied: false
     // The owner paints the background, so the ink stays the normal one.
     property bool externalSurface: false
     // Zero keeps the theme's icon size.
@@ -47,6 +46,29 @@ Rectangle {
     readonly property int textSize: detail === "" ? labelFontSize
         : Math.min(labelFontSize, Math.floor(Theme.controlHeight * 0.4))
     readonly property bool hovered: hover.hovered
+    // Border of the keyboard focus on a panel control. A control whose fill is already the accent
+    // (a chip under the pointer) sets a ring that stands out from that fill, so focus is told from the pointer.
+    property color focusRing: Theme.accent
+    // The state the owner means with its ink, set next to it: "warning", "critical" or "accent" (a live state
+    // such as an active tunnel). Empty is no state: the plain foreground, the muted ink and a fixed accent that
+    // only identifies the control (start menu, system menu). It is never deduced from the color.
+    property string stateKind: ""
+    // The ink of the control's state when nothing is under it: urgent (warning) or the one its owner sets.
+    readonly property color stateInk: urgent ? Theme.warning : contentColor
+    // A bar control under the pointer or the focus sits on barHover. Only the bar foreground always keeps 4.5:1
+    // there (Theme.barFits); a state ink keeps its color where it reads on that fill (Theme.barHoverFits).
+    readonly property bool onBarHover: compact && !accentFilled && !externalSurface && (hovered || activeFocus)
+    // The form of the mark that tells the state without color: a single line (warning, and urgent, which
+    // takes the warning ink), a double line (critical) or a dot (accent). The form follows the ink shown, so
+    // urgent over a critical kind is a single line. No state has none: the muted ink is no state (a line
+    // would read as emphasis) and under the pointer its caption simply takes the foreground.
+    readonly property string stateShape: urgent ? "single" : stateKind === "critical" ? "double"
+        : stateKind === "warning" ? "single" : stateKind === "accent" ? "dot" : ""
+    // Where the state ink does not read on barHover, the caption takes the foreground and the state shows
+    // as that mark under it, so it does not depend on color: the pointer and the focus never hide the state
+    // (a control that is unavailable is dimmed on purpose, see opacity).
+    readonly property bool stateMarked: onBarHover && !showWorkspaceMarker && stateShape !== ""
+        && !Theme.barHoverFits(stateInk)
     readonly property bool flatControl: compact && Theme.swayLook
     readonly property bool showWorkspaceMarker: workspaceIndicator && highlighted && flatControl && !urgent
     readonly property bool hasImage: leadingImage.status === Image.Ready
@@ -68,7 +90,7 @@ Rectangle {
             : compact ? Theme.barAccentFill : Theme.controlFill(button, true))
         : hovered || activeFocus ? (compact ? Theme.barHover : Theme.controlFill(button)) : Theme.clear
     border.width: !compact && activeFocus ? Theme.borderWidth : 0
-    border.color: Theme.accent
+    border.color: focusRing
     // A control that is only unavailable for now (interactive false) keeps its place in the
     // tab order, its focus and its Button role, so the keyboard and a screen reader do not lose
     // it while it waits; the description says it is unavailable. staticDisplay marks the
@@ -97,6 +119,7 @@ Rectangle {
 
     Row {
         id: captionRow
+        objectName: "captionRow"
         anchors.centerIn: parent
         scale: button.iconScale
         spacing: button.hasIcon && button.label ? (button.compact ? Theme.barPadding / 2 : Theme.spacing / 2) : 0
@@ -144,10 +167,9 @@ Rectangle {
                 elide: button.elideLabel ? Text.ElideRight : Text.ElideNone
                 color: button.accentFilled
                     ? (button.compact ? Theme.accentText : Theme.controlAccentText(button))
-                    : button.urgent ? Theme.warning : button.contentColor
-                opacity: button.showWorkspaceMarker ? 0
-                    : button.workspaceIndicator && !button.workspaceOccupied && !button.urgent
-                        ? Theme.workspaceInactiveOpacity : 1
+                    : button.onBarHover ? Theme.barHoverInk(button.stateInk)
+                    : button.stateInk
+                opacity: button.showWorkspaceMarker ? 0 : 1
                 font.family: button.compact ? Theme.barFontFamily : Theme.fontFamily
                 font.pixelSize: button.textSize
                 font.bold: button.highlighted && !button.flatControl && !button.externalSurface
@@ -169,6 +191,41 @@ Rectangle {
                 height: Math.min(implicitHeight, Math.floor(Theme.controlHeight / 2))
                 verticalAlignment: Text.AlignVCenter
             }
+        }
+    }
+
+    // The state mark under the caption while the state ink gives way to the foreground (stateMarked).
+    // It stays after captionRow: the workspace marker is child 0 and the caption row child 1 for the probes.
+    Item {
+        id: stateMark
+        objectName: "stateMark"
+        // One pixel whatever the theme's border: the mark is 3 px tall at most and fits under the content of the
+        // shortest bar (a user theme may ask for borders up to 3 px).
+        readonly property int line: 1
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        // Centered in the room under the content, and flush with the bottom where there is none (the shortest
+        // bar): the text and the icon keep what they paint, the mark never leaves the button.
+        anchors.bottomMargin: Math.max(0, Math.floor(((button.height - captionRow.height * button.iconScale) / 2
+            - height) / 2))
+        width: button.stateShape === "dot" ? 2 * line + 1 : captionRow.width * button.iconScale
+        height: 2 * line + 1
+        visible: button.stateMarked
+
+        Rectangle {
+            objectName: "markUpper"
+            width: parent.width
+            height: button.stateShape === "dot" ? parent.height : stateMark.line
+            color: Theme.barForeground
+            visible: button.stateShape !== "single"
+        }
+        Rectangle {
+            objectName: "markLower"
+            y: parent.height - height
+            width: parent.width
+            height: stateMark.line
+            color: Theme.barForeground
+            visible: button.stateShape === "single" || button.stateShape === "double"
         }
     }
 

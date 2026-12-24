@@ -353,7 +353,8 @@ FocusScope {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 width: Theme.borderWidth
-                color: Qt.alpha(Theme.muted, 0.3)
+                // Opaque like the card borders (SecurityCard): a see-through muted line fell below 3:1.
+                color: Theme.muted
             }
         }
 

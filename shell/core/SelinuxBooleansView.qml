@@ -55,7 +55,7 @@ Item {
     readonly property string confirmationText: pendingConfirmation
         ? I18n.t("selinux.confirm_set", {name: Theme.plainText(pendingConfirmation.name, 128), value: valueText}) : ""
     readonly property string listMessage: {
-        if (!selinux || status === "" || (reading && all.length === 0))
+        if (!selinux || status === "" || reading)
             return I18n.t("selinux.booleans_loading");
         if (status === "disabled")
             return I18n.t("selinux.booleans_disabled");
@@ -353,7 +353,7 @@ Item {
                 text: key !== "" ? I18n.t(key) : ""
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
-                color: Theme.warning
+                color: Theme.statusWarn
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.labelFontSize
                 Accessible.role: Accessible.StaticText
@@ -375,7 +375,7 @@ Item {
                 text: view.selinux ? I18n.t(view.selinux.previewMessageKey || "selinux.read_failed") : ""
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
-                color: Theme.warning
+                color: Theme.statusWarn
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.labelFontSize
             }
@@ -444,8 +444,8 @@ Item {
             objectName: "selinuxBooleansCard"
             width: parent.width
             implicitHeight: listColumn.implicitHeight + 2 * Theme.spacing
-            // The list on show may be stale while a new read runs: the card dims.
-            opacity: view.reading && view.all.length > 0 ? Theme.disabledControlOpacity : 1
+            // The list on show may be stale while a new read runs: only the fill dims (never the text) and the note says so.
+            color: view.reading && view.all.length > 0 ? Qt.alpha(Theme.surface, Theme.panelAlpha * Theme.disabledControlOpacity) : Theme.surfaceGlass
 
             Column {
                 id: listColumn
@@ -502,7 +502,7 @@ Item {
                     text: view.listMessage
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    color: view.status === "error" || view.status === "unavailable" ? Theme.warning : Theme.muted
+                    color: view.status === "error" || view.status === "unavailable" ? Theme.statusWarn : Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.bodyFontSize
                     Accessible.role: Accessible.StaticText

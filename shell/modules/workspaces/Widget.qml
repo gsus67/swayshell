@@ -58,7 +58,6 @@ BarModule {
 
             compact: true
             workspaceIndicator: true
-            workspaceOccupied: inUse
             width: widget.vertical ? buttonColumn.width : implicitWidth
             height: widget.vertical ? implicitHeight : buttonRow.height
             elideLabel: widget.vertical
@@ -68,8 +67,9 @@ BarModule {
             highlighted: workspace !== null && workspace.active
             urgent: workspace !== null && workspace.urgent
             border.width: highlighted && urgent && flatControl ? Theme.borderWidth : 0
+            // An empty workspace is told apart by the muted ink, never by fading the label: a faded ink
+            // would fall under the 4.5:1 that the bar keeps for Theme.muted.
             contentColor: inUse ? Theme.barForeground : Theme.muted
-            opacity: inUse || urgent ? 1 : Theme.workspaceAbsentOpacity
             onClicked: if (!widget.suppressClick)
                 widget.services?.workspaces?.activate(modelData, widget.screen.name)
         }

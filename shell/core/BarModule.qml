@@ -25,6 +25,8 @@ Item {
     property string barPosition: "top"
     property string tooltip: ""
     property color contentColor: Theme.barForeground
+    // What the ink means (IconButton.stateKind): "warning", "critical", "accent" or "" (no state).
+    property string stateKind: ""
     property bool suppressClick: false
     property string visualState: ""
     property bool hasPanel: false
@@ -51,6 +53,7 @@ Item {
         elideLabel: module.vertical
         detail: module.showText && !module.vertical ? module.detailText : ""
         contentColor: module.contentColor
+        stateKind: module.stateKind
         description: module.tooltip
         interactive: module.hasPanel
         staticDisplay: !module.hasPanel

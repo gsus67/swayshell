@@ -2222,7 +2222,8 @@ FocusScope {
                     anchors { left: parent.left; right: autoTransparency.left; verticalCenter: parent.verticalCenter }
                     anchors.leftMargin: Theme.menuRowInset
                     text: I18n.t("startmenu.transparency_level", {
-                        percent: Math.round(transparencySlider.position * transparencySlider.to)
+                        percent: transparencySlider.to > 0
+                            ? Math.round(transparencySlider.position * transparencySlider.to) : 0
                     })
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
@@ -2254,12 +2255,29 @@ FocusScope {
                 stepSize: 1
                 value: transparency.currentPercentage
                 live: false
+                // With a limit of 0 the colors in use allow no glass: the slider stays off, it never spans 0 to 0.
+                enabled: to > 0
                 Accessible.name: I18n.t("startmenu.transparency")
+                Accessible.description: to > 0 ? "" : I18n.t("startmenu.transparency_unavailable")
                 onPressedChanged: if (!pressed) transparency.save(String(value))
                 onMoved: if (!pressed) transparency.save(String(value))
                 KeyNavigation.backtab: search
                 KeyNavigation.tab: autoTransparency
                 Keys.onEscapePressed: event => { event.accepted = panel.handleKey(event); }
+            }
+
+            Text {
+                objectName: "transparencyUnavailable"
+                width: parent.width
+                leftPadding: Theme.menuRowInset
+                rightPadding: Theme.menuRowInset
+                visible: transparencySlider.to === 0
+                text: I18n.t("startmenu.transparency_unavailable")
+                textFormat: Text.PlainText
+                wrapMode: Text.WordWrap
+                color: Theme.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.labelFontSize
             }
         }
 

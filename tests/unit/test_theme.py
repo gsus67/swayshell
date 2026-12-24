@@ -284,12 +284,13 @@ ShellRoot {
                 Theme.barStyle = "gotas";
                 Theme.background = {mode: "glass", color: "auto"};
                 console.log("GLASS " + JSON.stringify([Theme.barBackground.toString(), Theme.flatBar,
-                                                       Theme.barRadius, Theme.barFontFamily, Theme.accent.toString()]));
+                                                       Theme.barRadius, Theme.barFontFamily, Theme.accent.toString(),
+                                                       Theme.barBackground.a, Theme.barContrastLimit]));
                 Theme.barStyle = "plano";
                 Theme.background = {mode: "solid", color: "black"};
                 console.log("SOLID " + JSON.stringify([Theme.barBackground.toString(), Theme.flatBar, Theme.barBorderWidth]));
                 Theme.background = {mode: "transparent", color: "#112233"};
-                console.log("CLEAR " + Theme.barBackground.a);
+                console.log("CLEAR " + JSON.stringify([Theme.barBackground.a, Theme.barContrastLimit]));
                 editor.setText("broken JSON");
                 step = 2;
             } else if (step === 2 && Theme.base.toString() === "#e6000000") {
@@ -332,9 +333,18 @@ ShellRoot {
                     if f"{label} " in line:
                         outputs[label] = line.split(f"{label} ", 1)[1]
             self.assertEqual(set(outputs), {"GLASS", "SOLID", "CLEAR", "FALLBACK", "INVALID", "LOCAL", "BUILTIN"}, output)
-            self.assertEqual(json.loads(outputs["GLASS"]), ["#99234567", False, 13, "DejaVu Sans", "#aabbcc"])
+            # The bar keeps only the glass its colors can read through (Theme.barContrastLimit, tested apart):
+            # the default levels (40 % glass, 70 % transparent) are cut to that limit.
+            glass = json.loads(outputs["GLASS"])
+            self.assertEqual(glass[1:5], [False, 13, "DejaVu Sans", "#aabbcc"])
+            # Qt writes #RRGGBB for a fully opaque color and #AARRGGBB otherwise: the color is the base either way.
+            self.assertEqual(glass[0][-6:], "234567")
+            self.assertTrue(0 <= glass[6] <= 100)
+            self.assertAlmostEqual(glass[5], 1 - min(40, glass[6]) / 100, places=3)
             self.assertEqual(json.loads(outputs["SOLID"]), ["#000000", True, 0])
-            self.assertAlmostEqual(float(outputs["CLEAR"]), 0.3, places=3)
+            clear_alpha, clear_limit = json.loads(outputs["CLEAR"])
+            self.assertTrue(0 <= clear_limit <= 100)
+            self.assertAlmostEqual(clear_alpha, 1 - min(70, clear_limit) / 100, places=3)
             self.assertEqual((outputs["FALLBACK"], outputs["LOCAL"]), ("#a6e3a1", "#765432"))
             self.assertEqual(outputs["INVALID"], outputs["BUILTIN"])
 
@@ -452,7 +462,8 @@ ShellRoot {
                 const Qt = {rgba: (r, g, b, a) => ({r, g, b, a})};
                 const results = cases.map(({mode, level, legacy, crystal = false}) => {
                     const ctx = vm.createContext({Qt, ...colors, effectivePanelBackgroundMode: mode,
-                                                  panelTransparency: level, panelOpacity: legacy, crystal});
+                                                  panelTransparency: level, panelOpacity: legacy, crystal,
+                                                  glassContrastLimit: 100, barContrastLimit: 100});
                     vm.runInContext(functions, ctx);
                     ctx.panelAlpha = vm.runInContext(alpha, ctx);
                     return Object.values(expressions).map(expression => vm.runInContext(expression, ctx));
@@ -545,7 +556,8 @@ ShellRoot {
             stripColor: flatBackground.color.toString(),
             stripAlpha: flatBackground.color.a,
             islandColor: island.color.toString(),
-            islandAlpha: island.color.a
+            islandAlpha: island.color.a,
+            limit: Theme.barContrastLimit
         };
     }
 
@@ -598,14 +610,26 @@ ShellRoot {
             for state in states[1:4]:
                 self.assertIs(state["stripVisible"], False)
             self.assertEqual(states[1]["islandColor"], "#224466")
-            self.assertEqual(states[2]["islandColor"], "#99224466")
-            self.assertAlmostEqual(states[3]["islandAlpha"], 0.3, places=3)
+            # Without blur the bar keeps only the glass its colors can read through (Theme.barContrastLimit,
+            # proven apart): the level a mode asks for (40 % glass, 70 % transparent) is cut to that limit.
+            # Qt writes #RRGGBB when the alpha is 1 and #AARRGGBB otherwise, so the color and the alpha are
+            # checked apart.
+            for state in states[2:]:
+                self.assertTrue(0 <= state["limit"] <= 100)
+
+            def alpha(state, asked):
+                return 1 - min(asked, state["limit"]) / 100
+
+            self.assertEqual(states[2]["islandColor"][-6:], "224466")
+            self.assertAlmostEqual(states[2]["islandAlpha"], alpha(states[2], 40), places=3)
+            self.assertAlmostEqual(states[3]["islandAlpha"], alpha(states[3], 70), places=3)
             # plano + glass / transparent black
             self.assertIs(states[4]["stripVisible"], True)
-            self.assertEqual(states[4]["stripColor"], "#99000000")
+            self.assertEqual(states[4]["stripColor"][-6:], "000000")
+            self.assertAlmostEqual(states[4]["stripAlpha"], alpha(states[4], 40), places=3)
             self.assertEqual(states[4]["islandAlpha"], 0)
             self.assertIs(states[5]["stripVisible"], True)
-            self.assertAlmostEqual(states[5]["stripAlpha"], 0.3, places=3)
+            self.assertAlmostEqual(states[5]["stripAlpha"], alpha(states[5], 70), places=3)
             self.assertEqual(states[5]["islandAlpha"], 0)
 
     @unittest.skipUnless(QS, "quickshell requerido para probar el fondo translúcido de los paneles")
@@ -641,6 +665,8 @@ ShellRoot {
         return {
             panelAlpha: Theme.panelAlpha,
             barAlpha: Theme.barBackground.a,
+            panelLimit: Theme.glassContrastLimit,
+            barLimit: Theme.barContrastLimit,
             ink: String(Theme.text),
             r: panelSurface.color.r,
             g: panelSurface.color.g,
@@ -704,18 +730,24 @@ ShellRoot {
                 self.assertNotIn(error, output)
             states = json.loads(next(line.split("PANEL_STATES ", 1)[1]
                                      for line in output.splitlines() if "PANEL_STATES " in line))
+            # The alpha each mode asks for. Without blur the glass is cut to what the colors keep readable
+            # (Theme.glassContrastLimit for the panels, Theme.barContrastLimit for the bar; both are proven
+            # apart): the level asked for (100 - alpha, in percent) never goes past that limit.
             expected = (1, 1, 1, 1, 0.8, 0.75, 0.72, 0.68, 1, 1, 0.75, 0.68,
                         1, 0.72, 0.8, 0.8, 0.72)
             self.assertEqual(len(states), len(expected))
-            for index, (state, alpha) in enumerate(zip(states, expected)):
-                with self.subTest(index=index, alpha=alpha):
+            for index, (state, asked) in enumerate(zip(states, expected)):
+                self.assertTrue(0 <= state["panelLimit"] <= 32 and 0 <= state["barLimit"] <= 100)
+                alpha = 1 - min(round((1 - asked) * 100), state["panelLimit"]) / 100
+                with self.subTest(index=index, asked=asked, limit=state["panelLimit"]):
                     self.assertAlmostEqual(state["panelAlpha"], alpha, places=6)
                     self.assertAlmostEqual(state["a"], alpha, places=3)
                     self.assertAlmostEqual(state["r"], state["baseR"], places=3)
                     self.assertAlmostEqual(state["g"], state["baseG"], places=3)
                     self.assertAlmostEqual(state["b"], state["baseB"], places=3)
-            for state, bar_alpha in zip(states[12:15], (0.3, 1, 0.6)):
-                self.assertAlmostEqual(state["barAlpha"], bar_alpha, places=3)
+            for state, asked in zip(states[12:15], (0.3, 1, 0.6)):
+                self.assertAlmostEqual(state["barAlpha"],
+                                       1 - min(round((1 - asked) * 100), state["barLimit"]) / 100, places=3)
             for state in states[15:]:
                 self.assertEqual(state["ink"], "#1b1b1b")
 
@@ -791,6 +823,8 @@ ShellRoot {
             barBtnA: barSelected.color.a,
             barA: Theme.barBackground.a,
             panelA: Theme.panelBackground.a,
+            panelLimit: Theme.glassContrastLimit,
+            barLimit: Theme.barContrastLimit,
             barForeground: foreground(barSelected),
             panelForeground: foreground(panelSelected),
             fieldBorderAlpha: field.border.color.a,
@@ -861,19 +895,33 @@ ShellRoot {
                 self.assertEqual(state["panelForeground"], [1] * 6)
                 self.assertEqual(state["fieldBorderAlpha"], 1)
                 self.assertEqual(state["cardBorder"], 1)
-            self.assertEqual((clear_bar["barA"], clear_bar["barBtnA"]), (0, 0))
-            self.assertAlmostEqual(clear_bar["panelA"], 0.75, places=3)
+            # A level asked for (100 %) is cut to the limit of what the colors keep readable without blur:
+            # the panels to Theme.glassContrastLimit (25 % glass at most, 32 % transparent), the bar to
+            # Theme.barContrastLimit (100 % transparent at most). Both limits are proven apart.
+            for state in (clear_bar, clear_panels):
+                self.assertTrue(0 <= state["panelLimit"] <= 32 and 0 <= state["barLimit"] <= 100)
+            bar_alpha = 1 - clear_bar["barLimit"] / 100
+            self.assertAlmostEqual(clear_bar["barA"], bar_alpha, places=3)
+            self.assertAlmostEqual(clear_bar["barBtnA"], bar_alpha, places=3)
+            glass_alpha = 1 - min(25, clear_bar["panelLimit"]) / 100
+            self.assertAlmostEqual(clear_bar["panelA"], glass_alpha, places=3)
             for fill in ("fieldA", "panelBtnA", "cardFill", "switchFill"):
-                self.assertAlmostEqual(clear_bar[fill], 0.75, places=3)
+                self.assertAlmostEqual(clear_bar[fill], glass_alpha, places=3)
             self.assertEqual((clear_panels["barA"], clear_panels["barBtnA"]), (1, 1))
+            transparent_alpha = 1 - min(32, clear_panels["panelLimit"]) / 100
             for fill in ("panelA", "fieldA", "panelBtnA", "cardFill", "switchFill"):
-                self.assertAlmostEqual(clear_panels[fill], 0.68, places=3)
+                self.assertAlmostEqual(clear_panels[fill], transparent_alpha, places=3)
             states = json.loads(next(line.split("GLASS_STATES ", 1)[1]
                                      for line in output.splitlines() if "GLASS_STATES " in line))
+            # What each mode asks for, before the contrast limits cut it (see above).
             expected = (1, 1, 0.8, 0.72, 1, 0.8, 0.72)
+            expected_bar = (1, 1, 0.6, 0.3, 1, 0.6, 0.3)
             self.assertEqual(len(states), len(expected))
-            for index, (state, alpha) in enumerate(zip(states, expected)):
-                with self.subTest(index=index, alpha=alpha):
+            for index, (state, asked) in enumerate(zip(states, expected)):
+                self.assertTrue(0 <= state["panelLimit"] <= 32 and 0 <= state["barLimit"] <= 100)
+                alpha = 1 - min(round((1 - asked) * 100), state["panelLimit"]) / 100
+                bar_alpha = 1 - min(round((1 - expected_bar[index]) * 100), state["barLimit"]) / 100
+                with self.subTest(index=index, asked=asked, limits=(state["panelLimit"], state["barLimit"])):
                     self.assertAlmostEqual(state["surfaceA"], alpha, places=3)
                     self.assertAlmostEqual(state["fieldA"], alpha, places=3)
                     self.assertAlmostEqual(state["surfaceR"], state["rawSurfaceR"], places=3)
@@ -884,7 +932,7 @@ ShellRoot {
                     self.assertAlmostEqual(state["accentR"], state["rawAccentR"], places=3)
                     self.assertAlmostEqual(state["accentG"], state["rawAccentG"], places=3)
                     self.assertAlmostEqual(state["accentB"], state["rawAccentB"], places=3)
-                    self.assertAlmostEqual(state["barBtnA"], (1, 1, 0.6, 0.3, 1, 0.6, 0.3)[index], places=3)
+                    self.assertAlmostEqual(state["barBtnA"], bar_alpha, places=3)
 
     def test_all_shell_theme_members_exist(self):
         theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
@@ -1164,9 +1212,9 @@ ShellRoot {
         self.assertEqual(cielo["surface"], "#2d2d2d")
         self.assertEqual(cielo["text"], "#ffffff")
         self.assertEqual(cielo["muted"], "#a1a1a1")
-        self.assertEqual(cielo["accent"], "#0078d4")
+        self.assertEqual(cielo["accent"], "#3b9eea")
         self.assertEqual(cielo["warning"], "#ffb900")
-        self.assertEqual(cielo["critical"], "#e81123")
+        self.assertEqual(cielo["critical"], "#ff6b6b")
         self.assertEqual((cielo["radius"], cielo["spacing"]), (8, 8))
         self.assertEqual((cielo["font"], cielo["iconFont"]), ("JetBrainsMono Nerd Font", ""))
         self.assertEqual(cielo["shape"], {
@@ -1340,24 +1388,143 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
         self.assertEqual(json.loads(result.stdout),
                          ["JetBrainsMono Nerd Font:pixelsize=13", "DejaVu Sans Mono:pixelsize=13"])
 
-    def test_eleven_theme_text_contrast_is_readable(self):
-        def luminance(color):
-            channels = (int(color[index:index + 2], 16) / 255 for index in (1, 3, 5))
-            linear = (value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
-                      for value in channels)
-            red, green, blue = linear
-            return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+    # Contrast of every bundled theme (#150): WCAG 4.5:1 for text, 3:1 for what is not text (fills, borders).
+    TEXT_CONTRAST = 4.5
+    NON_TEXT_CONTRAST = 3.0
+    INK_KEYS = ("text", "muted", "warning", "critical")
+    # Same rule as Theme.contrastingInk: black over a fill lighter than this luminance, white otherwise.
+    INK_LUMINANCE_PIVOT = 0.179
 
-        def contrast(first, second):
-            lighter, darker = sorted((luminance(first), luminance(second)), reverse=True)
-            return (lighter + 0.05) / (darker + 0.05)
+    @classmethod
+    def bundled_theme_names(cls):
+        return sorted(path.stem for path in (ROOT / "themes").glob("*.json"))
 
-        eleven = load_theme_strict("eleven")
-        for label, palette in (("main", eleven), ("light", eleven["light"])):
-            for key in ("text", "muted", "accent", "warning", "critical"):
+    @classmethod
+    def theme_palettes(cls, name):
+        """Yield (mode, palette, accents) for one theme: dark then light, automatic accent plus every named one.
+
+        A named accent is a [dark, light] pair, so index 0 belongs to dark mode and 1 to light mode.
+        """
+        theme = load_json(ROOT / "themes" / f"{name}.json")
+        for index, mode in enumerate(("dark", "light")):
+            palette = theme if mode == "dark" else theme["light"]
+            accents = {"auto": palette["accent"]}
+            accents.update({accent: pair[index] for accent, pair in theme.get("namedAccents", {}).items()})
+            yield mode, palette, accents
+
+    @staticmethod
+    def channels(color):
+        # Like Theme.contrast, only r, g and b count: "#aarrggbb" keeps its last six digits.
+        return [int(color[-6:][index:index + 2], 16) / 255 for index in (0, 2, 4)]
+
+    @staticmethod
+    def channels_luminance(channels):
+        red, green, blue = (value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+                            for value in channels)
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+    @classmethod
+    def channels_contrast(cls, first, second):
+        lighter, darker = sorted((cls.channels_luminance(first), cls.channels_luminance(second)), reverse=True)
+        return (lighter + 0.05) / (darker + 0.05)
+
+    @classmethod
+    def ink_on(cls, fill):
+        """Return the channels of Theme.contrastingInk(fill)."""
+        return [0.0] * 3 if cls.channels_luminance(fill) > cls.INK_LUMINANCE_PIVOT else [1.0] * 3
+
+    @staticmethod
+    def blend(top, alpha, below):
+        return [alpha * front + (1 - alpha) * back for front, back in zip(top, below)]
+
+    def assert_palette_contrast(self, label, palette, accents, surfaces, status_surface):
+        """Check one palette against its backgrounds; `surfaces` maps a name to the channels the ink sits on.
+
+        `surfaces` holds "base" (the window) and "surface" (a card), solid or already blended with a desktop.
+        `status_surface` is the opaque surface the status tokens pick their ink against (Theme.qml does the same).
+        """
+        inks = {key: palette[key] for key in self.INK_KEYS}
+        inks.update({f"accent {name}": value for name, value in accents.items()})
+        for key, ink in inks.items():
+            for background, channels in surfaces.items():
+                with self.subTest(case=label, text=key, background=background):
+                    self.assertGreaterEqual(self.channels_contrast(self.channels(ink), channels), self.TEXT_CONTRAST)
+        for name, inks_by_mode in self.status_inks().items():
+            ink = self.channels(self.status_pick(inks_by_mode, self.solid_rgb(status_surface)))
+            for background, channels in surfaces.items():
+                with self.subTest(case=label, status=name, background=background):
+                    self.assertGreaterEqual(self.channels_contrast(ink, channels), self.TEXT_CONTRAST)
+
+    def test_every_theme_text_contrast_is_readable(self):
+        names = self.bundled_theme_names()
+        self.assertGreaterEqual(len(names), 4)
+        for name in names:
+            for mode, palette, accents in self.theme_palettes(name):
+                label = f"{name} {mode}"
+                base, surface = self.channels(palette["base"]), self.channels(palette["surface"])
+                self.assert_palette_contrast(label, palette, accents, {"base": base, "surface": surface},
+                                             palette["surface"])
+                for accent, value in accents.items():
+                    fill = self.channels(value)
+                    with self.subTest(case=label, accent=accent, check="fill against the card"):
+                        self.assertGreaterEqual(self.channels_contrast(fill, surface), self.NON_TEXT_CONTRAST)
+                    with self.subTest(case=label, accent=accent, check="text over the accent"):
+                        self.assertGreaterEqual(self.channels_contrast(self.ink_on(fill), fill),
+                                                self.TEXT_CONTRAST)
+
+    def test_bar_layout_chips_ink_keeps_4_5_to_1_on_the_opaque_card_and_on_the_accent_fill(self):
+        # BarLayoutEditor chips: idle they write text (active module) or muted (not active) over the panel,
+        # inside a card; under the pointer or the focus they take the solid accent and accentText. Neither
+        # text nor muted keeps 4.5:1 over an accent fill, so the ink must be the one the accent brings.
+        # This measures the opaque panel and card and the solid accent fill. The translucent panel (idle
+        # chip over panelBackground and the card) is measured by test_panel_transparency_limit_keeps_every_
+        # theme_readable, which checks text and muted over the panel and the card at every level up to the limit.
+        # Focus on a chip with the accent fill is told from the pointer by a ring in the chip's own ink.
+        editor = (ROOT / "shell/modules/startmenu/BarLayoutEditor.qml").read_text(encoding="utf-8")
+        self.assertIn("color: hovered || activeFocus ? Theme.accent : Theme.panelBackground", editor)
+        self.assertIn("focusRing: Theme.accentText", editor)
+        self.assertIn("contentColor: hovered || activeFocus ? Theme.accentText", editor)
+        self.assertIn("readonly property color accentText: contrastingInk(accent)",
+                      (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8"))
+        for name in self.bundled_theme_names():
+            for mode, palette, accents in self.theme_palettes(name):
+                label = f"{name} {mode}"
                 for background in ("base", "surface"):
-                    with self.subTest(palette=label, color=key, background=background):
-                        self.assertGreaterEqual(contrast(palette[key], palette[background]), 4.5)
+                    for key in ("text", "muted"):
+                        with self.subTest(case=label, state="idle", ink=key, background=background):
+                            self.assertGreaterEqual(self.channels_contrast(
+                                self.channels(palette[key]), self.channels(palette[background])),
+                                self.TEXT_CONTRAST)
+                for accent, value in accents.items():
+                    fill = self.channels(value)
+                    with self.subTest(case=label, state="hover and focus", accent=accent):
+                        # The focus ring (accentText) is a non-text mark over the same fill and needs only 3:1,
+                        # which the 4.5:1 of its text already holds: it shows as its own edge, unlike the
+                        # accent ring that melted into the fill.
+                        self.assertGreaterEqual(self.channels_contrast(self.ink_on(fill), fill),
+                                                self.TEXT_CONTRAST)
+
+    def test_security_card_border_is_visible_on_every_theme(self):
+        # SecurityCard paints a solid `Theme.muted` border: it must stand out (3:1) from the card and the window.
+        card = (ROOT / "shell/core/SecurityCard.qml").read_text(encoding="utf-8")
+        self.assertRegex(card, r"(?m)^\s*border\.color: Theme\.muted\s*$")
+        self.assertNotRegex(card, r"border\.color:[^\n]*(?:Qt\.alpha|Qt\.rgba|Qt\.darker|Qt\.lighter)")
+        for name in self.bundled_theme_names():
+            for mode, palette, _accents in self.theme_palettes(name):
+                for background in ("base", "surface"):
+                    with self.subTest(theme=name, mode=mode, background=background):
+                        self.assertGreaterEqual(
+                            self.channels_contrast(self.channels(palette["muted"]),
+                                                   self.channels(palette[background])),
+                            self.NON_TEXT_CONTRAST)
+
+    def test_security_views_use_status_tokens_for_state(self):
+        # One meaning, one token (#150): the Security views never mix Theme.warning with Theme.statusWarn.
+        for name in ("FirewallView", "SelinuxSummaryView", "SelinuxBooleansView", "SelinuxAlertsView",
+                     "SelinuxContextsView"):
+            source = (ROOT / f"shell/core/{name}.qml").read_text(encoding="utf-8")
+            with self.subTest(view=name):
+                self.assertNotIn("Theme.warning", source)
 
     def test_crystalshell_theme_validates_and_matches_spec(self):
         crystal = load_theme_strict("crystalshell")
@@ -1386,29 +1553,8 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
             "yellow": ["#f0c36a", "#654700"],
         })
 
-    def test_crystalshell_theme_text_contrast_is_readable(self):
-        def luminance(color):
-            channels = (int(color[index:index + 2], 16) / 255 for index in (1, 3, 5))
-            linear = (value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
-                      for value in channels)
-            red, green, blue = linear
-            return 0.2126 * red + 0.7152 * green + 0.0722 * blue
-
-        def contrast(first, second):
-            lighter, darker = sorted((luminance(first), luminance(second)), reverse=True)
-            return (lighter + 0.05) / (darker + 0.05)
-
-        crystal = load_theme_strict("crystalshell")
-        for index, (label, palette) in enumerate((("dark", crystal), ("light", crystal["light"]))):
-            inks = {key: palette[key] for key in ("text", "muted", "accent", "warning", "critical")}
-            inks.update({f"accent_{name}": pair[index] for name, pair in crystal["namedAccents"].items()})
-            for key, ink in inks.items():
-                for background in ("base", "surface"):
-                    with self.subTest(palette=label, color=key, background=background):
-                        self.assertGreaterEqual(contrast(ink, palette[background]), 4.5)
-
     @unittest.skipUnless(shutil.which("node"), "node requerido para evaluar el alfa de los fondos")
-    def test_crystalshell_glass_is_readable_over_white_and_black(self):
+    def test_crystalshell_glass_levels_are_thinner_by_default(self):
         theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
         limit = re.search(r"function transparencyLimit\(mode: string, panel: bool\): int (\{[^}]+\})", theme)
         percent = re.search(r"(function transparencyPercent\([^}]+\})", theme)
@@ -1420,7 +1566,9 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
                 const vm = require('vm');
                 const functions = require('fs').readFileSync(0, 'utf8');
                 const percent = (crystal, ...args) => {
-                    const ctx = vm.createContext({crystal});
+                    // The contrast caps of the theme (glassContrastLimit, barContrastLimit) are tested apart: here
+                    // they are out of the way.
+                    const ctx = vm.createContext({crystal, glassContrastLimit: 100, barContrastLimit: 100});
                     vm.runInContext(functions, ctx);
                     return ctx.transparencyPercent(...args);
                 };
@@ -1436,26 +1584,306 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
         # Crystal lowers only the automatic value; an explicit one is kept.
         self.assertEqual(levels, {"bar": 16, "unset": 16, "panel": 16, "chosen": 40, "others": [40, 20]})
 
-        def rgb(color):
-            return [int(color[index:index + 2], 16) / 255 for index in (1, 3, 5)]
+    @staticmethod
+    def qml_function(source, name):
+        """Return one Theme.qml function as plain JavaScript (type annotations dropped)."""
+        header = re.search(rf"function {name}\(([^)]*)\)(?:: \w+)? \{{", source)
+        end, depth = header.end(), 1
+        while depth:
+            depth += {"{": 1, "}": -1}.get(source[end], 0)
+            end += 1
+        params = re.sub(r": \w+", "", header[1])
+        return f"function {name}({params}) {{{source[header.end():end]}"
 
-        def luminance(channels):
-            red, green, blue = (value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
-                                for value in channels)
-            return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+    def glass_failures(self, palette, accents, status, percent):
+        """List the inks that drop under 4.5:1 on a panel `percent` % transparent, on a black or a white desktop.
 
-        crystal = load_theme_strict("crystalshell")
-        alpha = 1 - levels["bar"] / 100
-        for index, (label, palette) in enumerate((("dark", crystal), ("light", crystal["light"]))):
-            inks = {key: palette[key] for key in ("text", "muted", "accent", "warning", "critical")}
-            inks.update({f"accent_{name}": pair[index] for name, pair in crystal["namedAccents"].items()})
-            # No blur: the desktop behind the glass can be anything between white and black.
-            for behind in (0, 1):
-                fill = luminance([alpha * channel + (1 - alpha) * behind for channel in rgb(palette["base"])])
-                for key, ink in inks.items():
-                    with self.subTest(palette=label, color=key, behind=behind):
-                        lighter, darker = sorted((luminance(rgb(ink)), fill), reverse=True)
-                        self.assertGreaterEqual((lighter + 0.05) / (darker + 0.05), 4.5)
+        Independent of Theme.glassFits: it checks the panel (panelBackground), a card (surfaceGlass), an inset
+        fill (panelInsetSurface, at panelInsetAlpha = alpha^4) and the ink of the accent fills.
+        """
+        alpha = 1 - percent / 100
+        inset_alpha = alpha ** 4
+        base, surface = self.channels(palette["base"]), self.channels(palette["surface"])
+        inks = {key: self.channels(palette[key]) for key in self.INK_KEYS}
+        inks.update({f"accent {name}": self.channels(value) for name, value in accents.items()})
+        inks.update(status)
+        failures = []
+        for behind in (0.0, 1.0):
+            panel = self.blend(base, alpha, [behind] * 3)
+            backgrounds = {"panel": panel, "card": self.blend(surface, alpha, panel),
+                           "inset": self.blend(surface, inset_alpha, panel)}
+            for key, ink in inks.items():
+                for background, channels in backgrounds.items():
+                    if self.channels_contrast(ink, channels) < self.TEXT_CONTRAST:
+                        failures.append(f"{key} on the {background}, desktop {behind}")
+            for name, value in accents.items():
+                fill = self.channels(value)
+                if self.channels_contrast(self.ink_on(fill), self.blend(fill, alpha, panel)) < self.TEXT_CONTRAST:
+                    failures.append(f"text over accentGlass {name}, desktop {behind}")
+                inset_ink = self.ink_on(self.blend(fill, inset_alpha, base))
+                if self.channels_contrast(inset_ink, self.blend(fill, inset_alpha, panel)) < self.TEXT_CONTRAST:
+                    failures.append(f"text over panelInsetAccent {name}, desktop {behind}")
+        return failures
+
+    @unittest.skipUnless(shutil.which("node"), "node requerido para evaluar el límite de transparencia")
+    def test_panel_transparency_limit_keeps_every_theme_readable(self):
+        # The panel has no blur, so the desktop shows through: whatever level the interface lets the user pick
+        # (Theme.transparencyLimit) keeps 4.5:1 on every bundled theme, in dark and light, over black or white.
+        theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
+        self.assertRegex(theme, r"Math\.min\(panel \? glassContrastLimit : barContrastLimit,")
+        functions = "\n".join(self.qml_function(theme, name) for name in (
+            "luminance", "contrast", "contrastingInk", "mixOver", "glassFits", "glassLimit"))
+        cases = []
+        for name in self.bundled_theme_names():
+            for mode, palette, accents in self.theme_palettes(name):
+                # Theme.status* pick their ink against the opaque surface, whatever the glass.
+                status = {token: self.channels(self.status_pick(inks, self.solid_rgb(palette["surface"])))
+                          for token, inks in self.status_inks().items()}
+                cases.append((f"{name} {mode}", palette, accents, status))
+        result = subprocess.run(  # noqa: S603 - resolved node, fixed local expression evaluator
+            [shutil.which("node"), "-e", """
+                const fs = require('fs');
+                const vm = require('vm');
+                const {functions, cases} = JSON.parse(fs.readFileSync(0, 'utf8'));
+                const color = ([r, g, b]) => ({r, g, b, a: 1});
+                console.log(JSON.stringify(cases.map(item => {
+                    const ctx = vm.createContext({
+                        Qt: {rgba: (r, g, b, a) => ({r, g, b, a})}, black: color([0, 0, 0]), white: color([1, 1, 1]),
+                        glassAccents: item.accents.map(color),
+                        ...Object.fromEntries(Object.entries(item.colors).map(([key, value]) => [key, color(value)])),
+                    });
+                    vm.runInContext(functions, ctx);
+                    return vm.runInContext('glassLimit()', ctx);
+                })));
+            """],
+            input=json.dumps({"functions": functions, "cases": [
+                {"accents": [self.channels(value) for value in accents.values()],
+                 "colors": {**{key: self.channels(palette[key]) for key in ("base", "surface", *self.INK_KEYS)},
+                            **status}}
+                for _label, palette, accents, status in cases]}),
+            text=True, capture_output=True, check=True, timeout=60,
+        )
+        limits = json.loads(result.stdout)
+        self.assertEqual(len(limits), len(cases))
+        # docs/MODULOS.md, docs/STARTMENU.md, docs/TEMAS.md and CHANGELOG.md state this range for the bundled
+        # themes; it stays under the fixed maxima (25 % glass, 32 % transparent), so both modes share the limit.
+        self.assertEqual((min(limits), max(limits)), (2, 12))
+        for limit, (label, palette, accents, status) in zip(limits, cases):
+            with self.subTest(case=label, limit=limit):
+                self.assertTrue(0 <= limit <= 32)
+                for percent in range(limit + 1):
+                    self.assertEqual(self.glass_failures(palette, accents, status, percent), [],
+                                     f"{percent} % is under the limit")
+                # The limit is not needlessly low: one more percent breaks a contrast (32 is the widest level).
+                if limit < 32:
+                    self.assertNotEqual(self.glass_failures(palette, accents, status, limit + 1), [])
+
+    def bar_failures(self, palette, accents, percent):
+        """List the inks that drop under 4.5:1 on a bar `percent` % transparent, on a black or a white desktop.
+
+        Independent of Theme.barFits. The bar tints with `base` (background color "auto") and writes with
+        `text` (Theme.barForeground; a bundled theme keeps 4.5:1 between them, so it is never swapped).
+        """
+        alpha = 1 - percent / 100
+        tint, foreground = self.channels(palette["base"]), self.channels(palette["text"])
+        inks = {key: self.channels(palette[key]) for key in self.INK_KEYS}
+        inks.update({f"accent {name}": self.channels(value) for name, value in accents.items()})
+        failures = []
+        for behind in (0.0, 1.0):
+            bar = self.blend(tint, alpha, [behind] * 3)
+            for key, ink in inks.items():
+                if self.channels_contrast(ink, bar) < self.TEXT_CONTRAST:
+                    failures.append(f"{key} on the bar, desktop {behind}")
+            # Theme.barHover: the foreground at 15 % of the bar alpha.
+            if self.channels_contrast(foreground, self.blend(foreground, 0.15 * alpha, bar)) < self.TEXT_CONTRAST:
+                failures.append(f"text on the hover fill, desktop {behind}")
+            for name, value in accents.items():
+                fill = self.channels(value)
+                over = self.blend(fill, alpha, [behind] * 3)
+                if self.channels_contrast(self.ink_on(fill), over) < self.TEXT_CONTRAST:
+                    failures.append(f"text over barAccentFill {name}, desktop {behind}")
+        return failures
+
+    @unittest.skipUnless(shutil.which("node"), "node requerido para evaluar el límite de transparencia")
+    def test_bar_transparency_limit_keeps_every_theme_readable(self):
+        # The bar has no blur either: whatever level the interface lets the user pick (Theme.transparencyLimit)
+        # keeps 4.5:1 on every bundled theme, in dark and light, over a black or a white desktop.
+        theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
+        functions = "\n".join(self.qml_function(theme, name) for name in (
+            "luminance", "contrast", "contrastingInk", "mixOver", "barFits", "barLimit"))
+        cases = [(f"{name} {mode}", palette, accents) for name in self.bundled_theme_names()
+                 for mode, palette, accents in self.theme_palettes(name)]
+        result = subprocess.run(  # noqa: S603 - resolved node, fixed local expression evaluator
+            [shutil.which("node"), "-e", """
+                const fs = require('fs');
+                const vm = require('vm');
+                const {functions, cases} = JSON.parse(fs.readFileSync(0, 'utf8'));
+                const color = ([r, g, b]) => ({r, g, b, a: 1});
+                console.log(JSON.stringify(cases.map(item => {
+                    const ctx = vm.createContext({
+                        Qt: {rgba: (r, g, b, a) => ({r, g, b, a})}, black: color([0, 0, 0]), white: color([1, 1, 1]),
+                        barTint: color(item.base), barForeground: color(item.text), muted: color(item.muted),
+                        warning: color(item.warning), critical: color(item.critical),
+                        glassAccents: item.accents.map(color),
+                    });
+                    vm.runInContext(functions, ctx);
+                    return vm.runInContext('barLimit()', ctx);
+                })));
+            """],
+            input=json.dumps({"functions": functions, "cases": [
+                {"accents": [self.channels(value) for value in accents.values()],
+                 **{key: self.channels(palette[key]) for key in ("base", *self.INK_KEYS)}}
+                for _label, palette, accents in cases]}),
+            text=True, capture_output=True, check=True, timeout=60,
+        )
+        limits = json.loads(result.stdout)
+        self.assertEqual(len(limits), len(cases))
+        # The documented range for the bundled themes (see the panel test); it stays under the fixed maxima
+        # (80 % glass, 100 % transparent), so both modes share the limit.
+        self.assertEqual((min(limits), max(limits)), (2, 24))
+        for limit, (label, palette, accents) in zip(limits, cases):
+            with self.subTest(case=label, limit=limit):
+                self.assertTrue(0 <= limit <= 100)
+                # 0 % is the opaque bar; it also keeps the foreground over its own hover fill (the only ink
+                # IconButton paints there), which test_every_theme_text_contrast_is_readable does not measure.
+                for percent in range(limit + 1):
+                    self.assertEqual(self.bar_failures(palette, accents, percent), [],
+                                     f"{percent} % is under the limit")
+                # The limit is not needlessly low: one more percent breaks a contrast (100 is the widest level).
+                if limit < 100:
+                    self.assertNotEqual(self.bar_failures(palette, accents, limit + 1), [])
+
+    def bar_limit_percent(self, palette, accents):
+        """The widest bar transparency (percent) at which bar_failures finds nothing (what Theme.barLimit gives)."""
+        limit = 0
+        while limit < 100 and not self.bar_failures(palette, accents, limit + 1):
+            limit += 1
+        return limit
+
+    def hover_fill(self, palette, percent, behind):
+        """The channels of Theme.barHover over a bar `percent` % transparent on a desktop of grey `behind`."""
+        alpha = 1 - percent / 100
+        bar = self.blend(self.channels(palette["base"]), alpha, [behind] * 3)
+        return self.blend(self.channels(palette["text"]), 0.15 * alpha, bar)
+
+    @unittest.skipUnless(shutil.which("node"), "node requerido para evaluar la tinta bajo el puntero")
+    def test_bar_state_ink_under_the_pointer_stays_only_where_it_reads_and_is_marked_otherwise(self):
+        # A compact bar control under the pointer or the focus sits on barHover. Its state ink (urgent and
+        # warning, critical, muted, the accent) is kept only where it keeps 4.5:1 there, on a black and on a
+        # white desktop (Theme.barHoverFits); everywhere else the caption takes the foreground, which always
+        # reads, and IconButton draws the state mark (stateMarked). Independent of Theme: the contrast is
+        # computed here from the palette, and the QML functions are evaluated and compared with it.
+        theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
+        functions = "\n".join(self.qml_function(theme, name) for name in (
+            "luminance", "contrast", "mixOver", "barHoverFits", "barHoverInk"))
+        percents = (0, 12, 24, 50, 100)
+        cases = [(f"{name} {mode}", palette, accents) for name in self.bundled_theme_names()
+                 for mode, palette, accents in self.theme_palettes(name)]
+        request = [{"base": self.channels(palette["base"]), "text": self.channels(palette["text"]),
+                    "inks": {**{key: self.channels(palette[key]) for key in ("muted", "warning", "critical", "text")},
+                             **{f"accent {accent}": self.channels(value) for accent, value in accents.items()},
+                             # Theme.clear: the ink a module gives the glyph it hides. It has no opacity.
+                             "clear": [0.0, 0.0, 0.0]}}
+                   for _label, palette, accents in cases]
+        result = subprocess.run(  # noqa: S603 - resolved node, fixed local expression evaluator
+            [shutil.which("node"), "-e", """
+                const fs = require('fs');
+                const vm = require('vm');
+                const {functions, cases, percents} = JSON.parse(fs.readFileSync(0, 'utf8'));
+                const color = ([r, g, b], a = 1) => ({r, g, b, a});
+                console.log(JSON.stringify(cases.map(item => percents.map(percent => {
+                    const ctx = vm.createContext({
+                        Qt: {rgba: (r, g, b, a) => ({r, g, b, a})}, black: color([0, 0, 0]), white: color([1, 1, 1]),
+                        barTint: color(item.base), barForeground: color(item.text), barAlpha: 1 - percent / 100,
+                    });
+                    vm.runInContext(functions, ctx);
+                    ctx.inks = Object.fromEntries(Object.entries(item.inks).map(
+                        ([key, value]) => [key, color(value, key === 'clear' ? 0 : 1)]));
+                    return vm.runInContext(`Object.fromEntries(Object.entries(inks).map(([key, ink]) => {
+                        const kept = barHoverInk(ink);
+                        return [key, [barHoverFits(ink), kept.r, kept.g, kept.b, kept.a]];
+                    }))`, ctx);
+                }))));
+            """],
+            input=json.dumps({"functions": functions, "cases": request, "percents": percents}),
+            text=True, capture_output=True, check=True, timeout=60,
+        )
+        evaluated = json.loads(result.stdout)
+        self.assertEqual(len(evaluated), len(cases))
+        for (label, palette, accents), by_percent in zip(cases, evaluated):
+            foreground = self.channels(palette["text"])
+            limit = self.bar_limit_percent(palette, accents)
+            for percent, inks in zip(percents, by_percent):
+                for key, (fits, *kept) in inks.items():
+                    alpha = kept.pop()
+                    if key == "clear":
+                        # No opacity, nothing to read: it fits and stays transparent, never the foreground.
+                        with self.subTest(case=label, percent=percent, ink=key):
+                            self.assertTrue(fits)
+                            self.assertEqual(alpha, 0)
+                            self.assertEqual([round(value, 6) for value in kept], [0.0, 0.0, 0.0])
+                        continue
+                    ink = (self.channels(palette[key]) if key in palette
+                           else self.channels(accents[key.removeprefix("accent ")]))
+                    with self.subTest(case=label, percent=percent, ink=key):
+                        expected = all(
+                            self.channels_contrast(ink, self.hover_fill(palette, percent, behind)) >= self.TEXT_CONTRAST
+                            for behind in (0.0, 1.0))
+                        self.assertEqual(fits, expected)
+                        # Kept where it reads; the foreground, which the bar guarantees, where it does not.
+                        self.assertEqual([round(value, 6) for value in kept],
+                                         [round(value, 6) for value in (ink if expected else foreground)])
+                # The foreground reads on every level the bar allows (it is what the control falls back on).
+                if percent <= limit:
+                    with self.subTest(case=label, percent=percent, ink="foreground fallback"):
+                        self.assertTrue(inks["text"][0])
+
+    def test_icon_button_marks_the_state_that_the_hover_fill_would_hide(self):
+        # urgent and warning (and every other state ink) under the pointer: kept or marked, never lost.
+        source = re.sub(r"//[^\n]*", "", (ROOT / "shell/ui/IconButton.qml").read_text(encoding="utf-8"))
+        self.assertRegex(source, r"stateInk:\s*urgent \? Theme\.warning : contentColor")
+        self.assertRegex(source, r"button\.onBarHover \? Theme\.barHoverInk\(button\.stateInk\)\s*:\s*button\.stateInk")
+        self.assertRegex(source, r"stateMarked:\s*onBarHover && !showWorkspaceMarker && stateShape !== \"\"\s*"
+                                 r"&& !Theme\.barHoverFits\(stateInk\)")
+        # The mark is the foreground, the one ink the bar keeps at 4.5:1 over barHover (3:1 is enough for a line),
+        # and its form (double, single, dot; none for muted) tells the state without color.
+        self.assertRegex(source, r'objectName: "stateMark"[\s\S]*?visible: button\.stateMarked[\s\S]*?'
+                                 r'color: Theme\.barForeground')
+        # Each module hands its state ink and its kind to the button (BarModule passes them on to IconButton,
+        # whose stateInk the caption follows and whose stateKind gives the form of the mark); the offscreen probe
+        # in test_bar_modules_theme loads temperature, battery, vpn and both menus and checks what is drawn.
+        module = re.sub(r"//[^\n]*", "", (ROOT / "shell/core/BarModule.qml").read_text(encoding="utf-8"))
+        self.assertRegex(module, r"contentColor:\s*module\.contentColor")
+        self.assertRegex(module, r"stateKind:\s*module\.stateKind")
+        for path, state, kind in (("temperature", "Theme.warning", "warning"), ("temperature", "Theme.critical", "critical"),
+                                  ("battery", "Theme.critical", "critical"), ("vpn", "Theme.warning", "warning"),
+                                  ("vpn", "Theme.barAccent", "accent")):
+            with self.subTest(module=path, state=state):
+                widget = re.sub(r"//[^\n]*", "", (ROOT / "shell/modules" / path / "Widget.qml").read_text(encoding="utf-8"))
+                self.assertRegex(widget, r"contentColor:[^;{}]*?" + re.escape(state))
+                self.assertRegex(widget, r"stateKind:[^;{}]*?\"" + kind + "\"")
+        # The muted ink of the workspaces is no state.
+        workspaces = (ROOT / "shell/modules/workspaces/Widget.qml").read_text(encoding="utf-8")
+        self.assertRegex(workspaces, r"contentColor:[^;{}]*?Theme\.muted")
+        self.assertNotIn("stateKind", workspaces)
+
+    def test_eleven_taskbar_marks_over_the_hover_fill_keep_3_to_1(self):
+        # tasks/Widget.qml paints the indicator of a window (muted, the accent when active, warning when urgent)
+        # over barHover, on Eleven's taskbar surface under the pointer or the focus. They are non-text marks:
+        # 3:1 over that fill, on a black and on a white desktop, at every bar level the interface allows
+        # (the comment in Theme.barFits states it).
+        tasks = (ROOT / "shell/modules/tasks/Widget.qml").read_text(encoding="utf-8")
+        self.assertIn("color: button.urgent ? Theme.warning : button.highlighted ? Theme.barAccent : Theme.muted", tasks)
+        self.assertIn("visible: Theme.eleven", tasks)
+        for mode, palette, accents in self.theme_palettes("eleven"):
+            marks = {"muted": self.channels(palette["muted"]), "warning": self.channels(palette["warning"]),
+                     **{f"accent {name}": self.channels(value) for name, value in accents.items()}}
+            for percent in range(self.bar_limit_percent(palette, accents) + 1):
+                for behind in (0.0, 1.0):
+                    fill = self.hover_fill(palette, percent, behind)
+                    for key, ink in marks.items():
+                        with self.subTest(mode=mode, percent=percent, desktop=behind, mark=key):
+                            self.assertGreaterEqual(self.channels_contrast(ink, fill), self.NON_TEXT_CONTRAST)
 
     def test_crystalshell_bar_defaults_do_not_move_the_bar(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1734,7 +2162,7 @@ ShellRoot {
             self.assertEqual(json.loads(config.read_text())["theme"], {"name": "cielo"})
             state = json.loads(runtime.read_text())
             self.assertEqual(state["themeName"], "cielo")
-            self.assertEqual(state["theme"]["accent"], "#0078d4")
+            self.assertEqual(state["theme"]["accent"], "#3b9eea")
             self.assertEqual(state["theme"]["shape"]["switch"], "pill")
 
             # Listing now marks cielo active.
@@ -1793,7 +2221,7 @@ ShellRoot {
 
             const cielo = clean(context.parseTheme(fs.readFileSync(cieloPath, 'utf8')));
             assert.equal(cielo.base, '#202020');
-            assert.equal(cielo.accent, '#0078d4');
+            assert.equal(cielo.accent, '#3b9eea');
             assert.equal(cielo.font, 'JetBrainsMono Nerd Font');
             assert.equal(cielo.iconFont, '');
             assert.deepEqual(cielo.shape, {switch: 'pill', controlRadius: 4, panelRadius: 8, borderWidth: 1, rowStyle: 'card'});
@@ -1897,7 +2325,7 @@ ShellRoot {
             data = json.loads(next(line.split("CIELO ", 1)[1]
                                    for line in output.splitlines() if "CIELO " in line))
             self.assertEqual(data["dark"], {
-                "base": "#202020", "surface": "#2d2d2d", "accent": "#0078d4", "font": "JetBrainsMono Nerd Font",
+                "base": "#202020", "surface": "#2d2d2d", "accent": "#3b9eea", "font": "JetBrainsMono Nerd Font",
                 "switchShape": "pill", "controlRadius": 4, "panelRadius": 8, "rowStyle": "card",
             })
             self.assertEqual(data["light"], {"base": "#f3f3f3", "accent": "#0067c0"})

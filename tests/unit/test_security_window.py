@@ -1207,19 +1207,22 @@ ShellRoot {
     }
 
     function startAll() {
-        // 6. A read over a state that is already shown: the indicator and the dimmed card appear.
+        // 6. A read over a state that is already shown: the indicator appears and the card fill dims, never its text.
         stale.applyOutput(0, 0, JSON.stringify({ok: true, status: "ok", mode: "enforcing", policy: "targeted",
                                                   configMode: "enforcing", messageKey: ""}));
         const card = named(staleView, "selinuxSummaryCard");
         const message = named(staleView, "selinuxMessage");
         const reload = named(staleView, "selinuxReload");
-        check("stale_idle", stale.status === "ok" && !message.visible && card.opacity === 1 && reload.interactive);
+        check("stale_idle", stale.status === "ok" && !message.visible && card.opacity === 1
+            && Qt.colorEqual(card.color, Theme.surfaceGlass) && reload.interactive);
         stale.loading = true;
         check("stale_loading", stale.status === "ok" && message.visible
-            && message.text === I18n.t("selinux.loading") && card.opacity === Theme.disabledControlOpacity
+            && message.text === I18n.t("selinux.loading") && card.opacity === 1
+            && Math.abs(card.color.a - Theme.panelAlpha * Theme.disabledControlOpacity) < 0.001
             && !reload.interactive);
         stale.loading = false;
-        check("stale_done", !message.visible && card.opacity === 1 && reload.interactive);
+        check("stale_done", !message.visible && card.opacity === 1
+            && Qt.colorEqual(card.color, Theme.surfaceGlass) && reload.interactive);
 
         // 5c. A second refresh while the first runs starts nothing (one process, one line in the file).
         const first = twice.refresh();
@@ -1540,6 +1543,22 @@ ShellRoot {
         svc.applyBooleansOutput(0, 0, listOutput([[net, "on"], ["ssh_keysign", "on"], ["secure_mode_insmod", "off"],
                                                    ["container_manage_cgroup", "on"], ["zzz_other", "off"]]));
         check("list_after", row(net).switchChecked === true && row(net).switchInteractive && !svc.booleansLoading);
+        // A new read over the list on show: only the card fill dims (never the text, so the opacity stays 1)
+        // and the note says so; once it ends the card goes back to the full panel glass.
+        const listCard = named(view, "selinuxBooleansCard");
+        check("stale_card_idle", listCard.opacity === 1 && Qt.colorEqual(listCard.color, Theme.surfaceGlass)
+            && !shown(view, "selinuxBooleansMessage"));
+        svc.booleansLoading = true;
+        check("stale_card_reading", view.all.length > 0 && listCard.opacity === 1
+            && Math.abs(listCard.color.a - Theme.panelAlpha * Theme.disabledControlOpacity) < 0.001
+            && Math.abs(listCard.color.r - Theme.surface.r) < 0.001 && Math.abs(listCard.color.g - Theme.surface.g) < 0.001
+            && Math.abs(listCard.color.b - Theme.surface.b) < 0.001
+            && shown(view, "selinuxBooleansMessage")
+            && named(view, "selinuxBooleansMessage").text === I18n.t("selinux.booleans_loading")
+            && row(net) !== null && row(net).opacity === 1);
+        svc.booleansLoading = false;
+        check("stale_card_done", listCard.opacity === 1 && Qt.colorEqual(listCard.color, Theme.surfaceGlass)
+            && !shown(view, "selinuxBooleansMessage"));
         // The way back arms the opposite change over the same duration.
         view.revertApplied();
         check("revert", view.confirming && view.pendingConfirmation.name === net
@@ -7313,6 +7332,25 @@ class SecurityWindowSourceTests(unittest.TestCase):
         lock = shell[shell.index("onLockRequested:"):]
         self.assertIn("securityWindow.close();", lock[:lock.index("}")])
         self.assertIn("if (sessionLockScreen.locked)\n                return;", shell)
+
+    def test_sidebar_divider_and_dimmed_cards_keep_their_contrast(self):
+        # The line between the sidebar and the page is a border like the card borders: the opaque muted ink
+        # (3:1 or more), never a see-through one (Qt.alpha(Theme.muted, 0.3) fell to about 1.1:1).
+        body = self.read("shell/core/SecurityWindowBody.qml")
+        divider = re.search(r"anchors\.bottom: parent\.bottom\s+width: Theme\.borderWidth\s+([^}]*)\}", body)
+        self.assertIsNotNone(divider)
+        self.assertRegex(divider[1], r"(?m)^\s*color: Theme\.muted$")
+        for path in sorted((ROOT / "shell/core").glob("*.qml")):
+            if path.name.startswith(("Security", "Selinux", "Firewall", "CommandConfirmation", "MissingPackage")):
+                self.assertNotRegex(path.read_text(encoding="utf-8"), r"Qt\.alpha\(\s*Theme\.(?:muted|text)\b", path.name)
+        # While a card is read again only its fill dims (surface at panel alpha times the disabled opacity), never
+        # the text: the cards never fade through `opacity`.
+        for name, condition in (("SelinuxSummaryView.qml", "view.reading && view.loaded"),
+                                ("SelinuxBooleansView.qml", "view.reading && view.all.length > 0")):
+            source = self.read("shell/core/" + name)
+            self.assertIn(f"color: {condition} ? Qt.alpha(Theme.surface, Theme.panelAlpha * "
+                          "Theme.disabledControlOpacity) : Theme.surfaceGlass", source, name)
+            self.assertNotRegex(source, r"opacity:\s*view\.reading", name)
 
     def test_start_menu_opens_the_selinux_page(self):
         panel = self.read("shell/modules/startmenu/Panel.qml")

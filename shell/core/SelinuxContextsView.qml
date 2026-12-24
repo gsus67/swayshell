@@ -375,7 +375,7 @@ Item {
         text: field.description
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
-        color: Theme.warning
+        color: Theme.statusWarn
         font.family: Theme.fontFamily
         font.pixelSize: Theme.labelFontSize
         Accessible.role: Accessible.StaticText
@@ -509,7 +509,7 @@ Item {
                 text: view.contexts ? I18n.t(view.contexts.previewMessageKey || "selinux.read_failed") : ""
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
-                color: Theme.warning
+                color: Theme.statusWarn
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.labelFontSize
             }
@@ -523,7 +523,7 @@ Item {
             text: I18n.t("selinux.ctx_working")
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
-            color: Theme.warning
+            color: Theme.statusWarn
             font.family: Theme.fontFamily
             font.pixelSize: Theme.bodyFontSize
             Accessible.role: Accessible.StaticText
@@ -567,7 +567,7 @@ Item {
                     text: I18n.t("selinux.ctx_partial_note")
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    color: Theme.warning
+                    color: Theme.statusWarn
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.labelFontSize
                     Accessible.role: Accessible.StaticText

@@ -315,12 +315,19 @@ FocusScope {
                                                                     {module: Theme.plainText(editor.moduleName(modelData), 20)})
                                                                 : Theme.plainText(editor.moduleName(modelData), 20)
                                                             description: I18n.t("bar_layout.options", {module: editor.moduleName(modelData)})
-                                                            color: hovered || activeFocus ? Theme.accentGlass : Theme.panelBackground
-                                                            // Not usable yet: as dim as any unavailable button; a module
-                                                            // that is not active is only less prominent.
-                                                            opacity: !editor.ready ? Theme.disabledControlOpacity
-                                                                : editor.modules?.[modelData]?.status === "active" ? 1
-                                                                : Theme.workspaceInactiveOpacity
+                                                            // Under the pointer or the focus the chip takes the solid accent
+                                                            // and its own ink (accentText): neither text nor muted keeps 4.5:1
+                                                            // over the accent, and accentGlass shows the card through it.
+                                                            color: hovered || activeFocus ? Theme.accent : Theme.panelBackground
+                                                            // The focus ring is the chip's own ink: the default accent ring
+                                                            // would vanish into the accent fill and look like the pointer.
+                                                            focusRing: Theme.accentText
+                                                            // Not usable yet: the button dims itself through `interactive`;
+                                                            // a module that is not active is only less prominent, by its
+                                                            // muted ink (a faded label would fall under 4.5:1).
+                                                            contentColor: hovered || activeFocus ? Theme.accentText
+                                                                : editor.modules?.[modelData]?.status === "active"
+                                                                ? Theme.text : Theme.muted
                                                             interactive: editor.ready
                                                             onClicked: editor.selectedModule = modelData
                                                         }

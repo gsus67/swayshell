@@ -27,6 +27,15 @@ class WorkspaceAppearanceTests(unittest.TestCase):
         self.assertIn("workspace?.occupied", widget)
         self.assertIn("Theme.barForeground", widget)
         self.assertIn("Theme.muted", widget)
+        # No theme opacity fades the label of an empty workspace or of a module chip (4.5:1 contrast).
+        theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
+        self.assertNotRegex(theme, r"workspace(?:Inactive|Absent)Opacity")
+        self.assertNotRegex(widget, r"(?m)^\s*opacity:")
+        icon_button = (ROOT / "shell/ui/IconButton.qml").read_text(encoding="utf-8")
+        self.assertIn("opacity: button.showWorkspaceMarker ? 0 : 1", icon_button)
+        editor = (ROOT / "shell/modules/startmenu/BarLayoutEditor.qml").read_text(encoding="utf-8")
+        self.assertNotRegex(editor, r"workspace(?:Inactive|Absent)Opacity")
+        self.assertRegex(editor, r'status === "active"\s+\? Theme\.text : Theme\.muted')
         self.assertIn("Theme.plainText(modelData.label, 16)", widget)
 
     @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
@@ -152,7 +161,8 @@ ShellRoot {
                 for button in (empty, absent):
                     self.assertEqual(button["ink"], state["muted"])
                     self.assertNotEqual(button["ink"], occupied["ink"])
-                    self.assertLess(button["opacity"], occupied["opacity"])
+                    # Told apart by the muted ink alone: Theme.muted keeps 4.5:1 on the bar, a faded one would not.
+                    self.assertEqual(button["opacity"], 1)
                 self.assertTrue(active["accented"])
                 self.assertEqual(active["accent"], state["accent"])
                 self.assertFalse(occupied["accented"])
