@@ -9,6 +9,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La guía de instalación dice qué idioma se usa con un `config.json` dañado (#397).**
+  `docs/INSTALACION.md` solo cubría el archivo ausente. Ahora describe el comportamiento real,
+  sin cambiar código: el instalador (mensajes, ventana y siembra de las aplicaciones
+  predeterminadas) trata un `config.json` ilegible como si no fijara idioma y usa el del sistema
+  (inglés solo si `LC_ALL`, `LC_MESSAGES` o `LANG` empiezan por `en` según la regla del
+  instalador, español en los demás casos); la shell usa el `lang` del `resolved.json` vigente o,
+  en modo seguro, español; `swayshellctl` y las herramientas que no pasan otra regla usan español;
+  y las notificaciones de captura, del lanzador y del manejador de `.exe` usan español solo si el
+  idioma del sistema empieza por `es` e inglés en los demás casos. También documenta que la
+  elección de idioma, tema y módulos de la ventana no se aplica con el archivo dañado.
+
 - **El botón único de Eleven y CrystalShell ya no pierde el Bluetooth ni el volumen (#398).** Con
   esos temas la disposición apaga los módulos sueltos `bluetooth` y `audio`, pero el botón de
   Ajustes rápidos solo dibujaba red, volumen y batería: el Bluetooth desaparecía de la barra y el
