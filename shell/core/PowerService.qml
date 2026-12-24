@@ -10,7 +10,9 @@ Item {
     readonly property alias wallpapers: background
     readonly property string lockReason: lockScreen ? "" : background.lockReason
     readonly property bool available: I3.socketPath !== "" || can("lock") || systemctl.exists || can("hibernate")
-    readonly property bool busy: runners.some(runner => runner.busy) || background.running
+    readonly property bool busy: runners.some(runner => runner.busy) || background.running || pendingSleep !== ""
+    // Suspend or hibernate waiting for the session lock to be confirmed.
+    property string pendingSleep: ""
     property string messageKey: ""
     readonly property string message: Core.I18n.t(messageKey)
     property string armedAction: ""
@@ -79,26 +81,81 @@ Item {
                 background.run("lock", []);
             return;
         }
+        // Suspending or hibernating must never leave the session open (#406): this menu does not
+        // depend on a swayidle `before-sleep` listener (it is optional and may be the user's own),
+        // so it locks first and only sleeps once the lock is confirmed.
+        if (action === "suspend" || action === "hibernate") {
+            sleepAfterLock(action);
+            return;
+        }
+        launch(action);
+    }
+    function launch(action): void {
         const command = Model.powerCommand(action);
         if (!runnerFor(command).run(command.slice(1))) messageKey = "common.start_failed";
+    }
+    // The native lock screen is confirmed when the compositor reports it secure or the swaylock
+    // fallback finished; without a native lock screen, when `swayshellctl lock`'s helper returned
+    // (it only returns with the session locked). Anything else, a timeout included, does not sleep.
+    function sleepAfterLock(action): void {
+        if (lockScreen?.secure) {
+            launch(action);
+            return;
+        }
+        pendingSleep = action;
+        // One limit for both paths: a helper that hangs or never reports must not keep the menu blocked.
+        lockWait.restart();
+        if (lockScreen) {
+            lockScreen.lock();
+        } else {
+            background.run("lock", []);
+        }
+    }
+    function lockConfirmed(): void {
+        if (!pendingSleep) return;
+        const action = pendingSleep;
+        pendingSleep = "";
+        lockWait.stop();
+        launch(action);
+    }
+    function lockUnconfirmed(key): void {
+        if (!pendingSleep) return;
+        pendingSleep = "";
+        lockWait.stop();
+        messageKey = key || "power.lock_before_sleep_failed";
     }
     function result(code): void { messageKey = code === 0 ? "" : "common.operation_failed"; }
     // Double-click guard. A Timer counts elapsed time, so a clock set back cannot stretch it.
     Timer { id: guard; interval: 400 }
     Timer { id: expiry; interval: 5000; onTriggered: service.cancel() }
+    // How long the lock may take (native: tools check, then the swaylock fallback; otherwise the helper) before giving up.
+    Timer { id: lockWait; interval: 15000; onTriggered: service.lockUnconfirmed("power.lock_before_sleep_failed") }
     Core.WallpaperService {
         id: background
         probeLock: !service.lockScreen
         onFinished: (action, message) => {
-            if (action === "lock")
-                service.messageKey = message;
+            if (action !== "lock")
+                return;
+            service.messageKey = message;
+            if (message)
+                service.lockUnconfirmed(message);
+            else
+                service.lockConfirmed();
         }
     }
     Connections {
         target: service.lockScreen
         ignoreUnknownSignals: true
+        function onSecureChanged(): void {
+            if (service.lockScreen.secure)
+                service.lockConfirmed();
+        }
+        function onFallbackLocked(): void {
+            service.lockConfirmed();
+        }
         function onFallbackFailed(message): void {
             service.messageKey = message;
+            service.lockUnconfirmed(message);
         }
     }
     LocalRunner { id: systemctl; executable: "/usr/bin/systemctl"; onFinished: code => service.result(code) }

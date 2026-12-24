@@ -594,11 +594,18 @@ def power_shell_command(swaymsg, state):
     return f'{shlex.quote(swaymsg)} "{power_message(state)}"'
 
 
-def listener_arguments(idle, lock_command, *, screen_off=0, swaymsg=None):
+def listener_arguments(idle, lock_command, *, screen_off=0, swaymsg=None, before_sleep=True):
     """Argv of the managed swayidle listener for a screen-off delay in minutes."""
     safe_config_path(idle)
     minutes = screen_off_minutes(screen_off)
     arguments = [idle, "-w", "lock", lock_command]
+    # `before-sleep` fires on logind's PrepareForSleep (suspend, hibernate, lid close) and, with
+    # -w, swayidle holds logind's delay inhibitor until the lock command returns, which only
+    # happens once the session is locked. logind caps that wait at InhibitDelayMaxSec (5 s by
+    # default; swayshell does not change the system configuration): a lock slower than that
+    # (IPC up to 12 s, its 3 s confirmation, then the swaylock fallback) does not hold the sleep.
+    if before_sleep:
+        arguments += ["before-sleep", lock_command]
     if swaymsg:
         safe_config_path(swaymsg)
         wake = power_shell_command(swaymsg, "on")
@@ -644,13 +651,91 @@ def updated_listener(content, generated):
         return content
     start, end = bounds
     interior = source[start + 1:end]
-    kept = []
-    for first, last, directive in logical_lines(interior):
-        if directive == IDLE_MARKER or IDLE.search(directive):
-            continue
-        kept.extend(interior[first:last])
+    kept = without_listener(interior)
     replacement = [line if line.endswith(b"\n") else line + b"\n" for line in generated]
     return b"".join([*source[:start + 1], *kept, *replacement, *source[end:]])
+
+
+def without_listener(lines):
+    """Lines (with their newline) minus the marker and every swayidle lock directive."""
+    kept = []
+    for first, last, directive in logical_lines(lines):
+        if directive == IDLE_MARKER or IDLE.search(directive):
+            continue
+        kept.extend(lines[first:last])
+    return kept
+
+
+def idle_directives(content):
+    """Logical swayidle lock directives of a configuration text."""
+    return [line for _, _, line in logical_lines(content.splitlines(keepends=True)) if IDLE.search(line)]
+
+
+def listener_upgrade(inside, outside=b""):
+    """Argv of the current listener when `inside` only holds managed lines from an older version.
+
+    `inside` is the managed block, `outside` the rest of the file. A swayidle lock directive
+    outside the block, or one inside that is not exactly a managed line, belongs to the user:
+    nothing is replaced then. Older versions launched the managed line without `before-sleep`
+    (and the first ones without the swaymsg clauses): the new line keeps the delay of the old one.
+    """
+    present = idle_directives(inside)
+    if not present or idle_directives(outside):
+        return None
+    idle = executable("swayidle")
+    command = lock_listener_command() if idle else None
+    if not (idle and command):
+        return None
+    swaymsg = executable("swaymsg")
+    try:
+        variants = managed_variants(idle, command, swaymsg)
+        if foreign_lock_listeners(inside, variants):
+            return None
+        # The very first line had no swaymsg clauses at all: it stands for "never", like screen-off 0.
+        outdated = {listener_directive(listener_arguments(idle, command, before_sleep=False)): 0}
+        for choice in SCREEN_OFF_CHOICES:
+            old = listener_arguments(idle, command, screen_off=choice, swaymsg=swaymsg, before_sleep=False)
+            outdated.setdefault(listener_directive(old), choice)
+        for directive in present:
+            if directive in outdated:
+                return listener_arguments(idle, command, screen_off=outdated[directive], swaymsg=swaymsg)
+    except WallpaperError:
+        return None  # an executable path that cannot go into the configuration: nothing to replace
+    return None
+
+
+def upgraded_listener_lines(arguments):
+    """Marker and directive of the managed listener for the argv `listener_upgrade` returned."""
+    return [IDLE_MARKER, listener_directive(arguments)]
+
+
+def config_listener_upgrade(content):
+    """`listener_upgrade` for a whole Sway configuration: its managed block against the rest."""
+    lines = content.splitlines(keepends=True)
+    try:
+        bounds = block_bounds(lines)
+    except ValueError:
+        return None
+    if bounds is None:
+        return None
+    start, end = bounds
+    return listener_upgrade(b"".join(lines[start + 1:end]), b"".join([*lines[:start + 1], *lines[end:]]))
+
+
+def relaunch_listener(arguments):
+    """Stop the running managed listener and start `arguments` through the live Sway session.
+
+    Sway only runs `exec` at startup, so a listener of an older version would keep running
+    (and sleeping unlocked) until the next login. Only processes whose exact command line is
+    a managed one are stopped.
+    """
+    idle, swaymsg = executable("swayidle"), executable("swaymsg")
+    command = lock_listener_command()
+    if not (idle and command and swaymsg):
+        raise WallpaperError("sway.listener_failed")
+    stop_managed_listener(managed_variants(idle, command, swaymsg))
+    if not apply_live(["exec", shlex.join(arguments)]):
+        raise WallpaperError("sway.listener_failed")
 
 
 def listener_lines(content, *, screen_off=None):
@@ -666,12 +751,14 @@ def listener_lines(content, *, screen_off=None):
 
 def managed_variants(idle, command, swaymsg):
     """Argvs of every managed listener line swayshell may have launched."""
-    variants = [listener_arguments(idle, command, screen_off=choice, swaymsg=swaymsg)
-                for choice in SCREEN_OFF_CHOICES]
-    # A previous version launched `exec <idle> -w lock <command>` with no swaymsg
-    # clauses and no unlock; it is migrated like the current lines. The lock
-    # handler of the user keeps a different command line and stays foreign.
-    variants.append(listener_arguments(idle, command))
+    variants = [listener_arguments(idle, command, screen_off=choice, swaymsg=swaymsg, before_sleep=before_sleep)
+                for choice in SCREEN_OFF_CHOICES for before_sleep in (True, False)]
+    # Earlier versions launched the line without `before-sleep`, and the first ones as
+    # `exec <idle> -w lock <command>` with no swaymsg clauses and no unlock; all are migrated
+    # like the current lines. The lock handler of the user keeps a different command line and
+    # stays foreign.
+    variants.extend(listener_arguments(idle, command, before_sleep=before_sleep)
+                    for before_sleep in (True, False))
     return variants
 
 
@@ -841,7 +928,12 @@ def sway_content(original, arguments=None, *, ensure_listener=False, allow_missi
         if arguments:
             interior.append(os.fsencode(" ".join(arguments)) + b"\n")
     if ensure_listener:
-        interior.extend(line + b"\n" for line in listener_lines(original))
+        upgrade = config_listener_upgrade(original)
+        if upgrade is not None:
+            # Lines of an older version (no `before-sleep`) are replaced by the current one.
+            interior = without_listener(interior)
+        generated = listener_lines(original) if upgrade is None else upgraded_listener_lines(upgrade)
+        interior.extend(line + b"\n" for line in generated)
     return b"".join([*lines[:start + 1], *interior, *lines[end:]])
 
 
@@ -1074,6 +1166,7 @@ def change(action, target, mode, value, *, home, assets, library, sway_config, l
     if action != "restore" and mode == "solid" and not RGB_PATTERN.fullmatch(value):
         raise WallpaperError("wallpaper.invalid_color")
     edits = []
+    upgrade = None
     if action == "apply":
         desktop = target in ("desktop", "both")
         lock = target in ("lock", "both")
@@ -1085,6 +1178,9 @@ def change(action, target, mode, value, *, home, assets, library, sway_config, l
             edits.append(ConfigEdit.prepare(sway_config, lambda original: sway_content(
                 original, arguments if desktop else None, ensure_listener=True, allow_missing=not desktop,
             )))
+            # A managed listener of an older version is replaced in the file and its running
+            # process relaunched: Sway only runs `exec` at startup, so it would keep sleeping unlocked.
+            upgrade = config_listener_upgrade(edits[0].original)
         if lock:
             edits.append(ConfigEdit.prepare(lock_config, lambda original: swaylock_content(original, options),
                                             private=True))
@@ -1102,17 +1198,25 @@ def change(action, target, mode, value, *, home, assets, library, sway_config, l
     else:
         raise WallpaperError("wallpaper.invalid_option")
     notice = ""
+    listener_failed = False
     with deferred_stop() as stopped:
         if live == ["reload"] and in_session():
             check_candidate(edits[0])  # the Sway configuration, when it has to be reloaded
         apply_edits(edits)
+        if upgrade is not None and in_session():
+            try:
+                relaunch_listener(upgrade)
+            except WallpaperError:
+                listener_failed = True
         if live == ["reload"]:
             if not in_session():
                 return "wallpaper.saved_offline"
             notice = check_applied(edits, sway_config, stopped)
         # A stop waits for the reload too, not only for the check of what was written.
         if live and not apply_live(live):
-            return "wallpaper.saved_offline"
+            return "sway.listener_failed" if listener_failed else "wallpaper.saved_offline"
+    if listener_failed:
+        return "sway.listener_failed"
     if notice == START_FAILED:
         return notice
     return "wallpaper.restored" if action == "restore" else "wallpaper.saved"

@@ -874,6 +874,7 @@
   "power.confirm": "Confirm: {action}",
   "power.hibernate": "Hibernate",
   "power.lock": "Lock",
+  "power.lock_before_sleep_failed": "The session could not be locked, so the computer was not suspended or hibernated.",
   "power.logout": "Log out",
   "power.open": "Power · click to open",
   "power.poweroff": "Shut down",
