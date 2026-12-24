@@ -142,7 +142,43 @@ class InstallerProtocolTests(unittest.TestCase):
         os.close(sink)
         HELPER["relay"](self.directory, log, source=again, output=output)
         self.assertEqual(stat.S_IMODE(log.stat().st_mode), 0o600)
-        self.assertEqual(log.read_bytes(), b"three\n")
+        # Each run adds a header and its output after the earlier ones: a failed install is not lost.
+        content = log.read_bytes().decode("utf-8")
+        headers = re.findall(r"^=== [^\n]+ ===\n", content, re.MULTILINE)
+        self.assertEqual(len(headers), 2, content)
+        self.assertEqual(content, f"{headers[0]}one\n\x1b[1mtwo\x1b[0m\r\n\n{headers[1]}three\n")
+
+    def test_relay_log_keeps_the_previous_run_when_it_grows_too_big(self):
+        log = self.directory / "install.log"
+        old = b"x" * (HELPER["LOG_LIMIT"] + 1)
+        log.write_bytes(old)
+        source, sink = os.pipe()
+        copy, output = os.pipe()
+        for descriptor in (source, copy, output):
+            self.addCleanup(os.close, descriptor)
+        os.write(sink, b"new run\n")
+        os.close(sink)
+        HELPER["relay"](self.directory, log, source=source, output=output)
+        self.assertEqual((self.directory / "install.log.1").read_bytes(), old)
+        self.assertRegex(log.read_text(encoding="utf-8"), r"\A=== [^\n]+ ===\nnew run\n\Z")
+        self.assertEqual(stat.S_IMODE(log.stat().st_mode), 0o600)
+
+    def test_relay_log_never_follows_a_link_when_rotating_or_appending(self):
+        target = self.directory / "target"
+        target.write_bytes(b"x" * (HELPER["LOG_LIMIT"] + 1))
+        log = self.directory / "install.log"
+        log.symlink_to(target)
+        source, sink = os.pipe()
+        copy, output = os.pipe()
+        for descriptor in (source, copy, output):
+            self.addCleanup(os.close, descriptor)
+        os.write(sink, b"still copied\n")
+        os.close(sink)
+        HELPER["relay"](self.directory, log, source=source, output=output)
+        self.assertTrue(log.is_symlink())
+        self.assertEqual(target.read_bytes(), b"x" * (HELPER["LOG_LIMIT"] + 1))
+        self.assertFalse((self.directory / "install.log.1").exists())
+        self.assertEqual(os.read(copy, 4096), b"still copied\n")
 
     def test_relay_goes_on_when_the_log_cannot_be_used(self):
         log = self.directory / "install.log"
@@ -377,18 +413,30 @@ class InstallScriptWindowTests(unittest.TestCase):
     def fake_os_release(self, content):
         """Make the installer's Python read `content` (bytes), or find no file when None, as os-release.
 
-        A sitecustomize in the test's own directory points the standard platform reader at a file, so
-        the installer and the maintenance module run unchanged and no production variable exists for it.
+        The installer runs Python in isolated mode (-I), which ignores PYTHONPATH and the user's site, so
+        the interpreter in front of the PATH is a virtual environment of the test's own: its site-packages
+        holds a sitecustomize that points the standard platform reader at a file. The system packages stay
+        visible (the maintenance module imports gi), so the module loads and decides from that file. The
+        installer and the maintenance module run unchanged, and no production variable exists for it.
         """
         release = self.home / "os-release" if content is not None else self.home / "no-such-os-release"
         if content is not None:
             release.write_bytes(content)
-        site = self.home / "site"
-        site.mkdir(exist_ok=True)
+        environment = self.home / "python-environment"
+        executable = Path(os.path.realpath(sys.executable))
+        site = (environment / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}"
+                / "site-packages")
+        site.mkdir(parents=True, exist_ok=True)
+        (environment / "bin").mkdir(exist_ok=True)
+        (environment / "bin/python3").unlink(missing_ok=True)
+        (environment / "bin/python3").symlink_to(executable)
+        (environment / "pyvenv.cfg").write_text(
+            f"home = {executable.parent}\ninclude-system-site-packages = true\n", encoding="utf-8")
         (site / "sitecustomize.py").write_text(
             f"import platform\nplatform._os_release_candidates = ({str(release)!r},)\n"
             "platform._os_release_cache = None\n", encoding="utf-8")
-        self.env["PYTHONPATH"] = str(site)
+        if str(environment / "bin") not in self.env["PATH"]:
+            self.env["PATH"] = f"{environment / 'bin'}{os.pathsep}{self.env['PATH']}"
 
     def required_package_checks(self, os_release):
         """Names pacman was asked about while the installer listed the required packages."""
@@ -518,6 +566,35 @@ class InstallScriptWindowTests(unittest.TestCase):
         log = self.home / "state/swayshell/install.log"
         self.assertEqual(stat.S_IMODE(log.stat().st_mode), 0o600)
         self.assertEqual(list(self.runtime.iterdir()), [])
+
+    def test_a_second_install_from_the_window_keeps_the_log_of_the_first(self):
+        self.env["WAYLAND_DISPLAY"] = "wayland-test"
+        self.window({"action": "install", "lang": "en", "optional": [], "ttyLogin": False})
+        log = self.home / "state/swayshell/install.log"
+        log.parent.mkdir(parents=True)
+        log.write_bytes(b"output of the failed install\n")
+        code, output = self.install_in_terminal()
+        self.assertEqual(code, 0, output)
+        content = log.read_text(encoding="utf-8")
+        self.assertTrue(content.startswith("output of the failed install\n"), content)
+        self.assertGreater(len(content), len("output of the failed install\n"))
+        self.assertEqual(stat.S_IMODE(log.stat().st_mode), 0o600)
+
+    def test_the_window_offers_the_console_login_only_for_a_shell_with_a_login_profile(self):
+        self.env["WAYLAND_DISPLAY"] = "wayland-test"
+        # No display manager is active: the console login is a candidate.
+        self.executable("systemctl", 'case "$*" in "is-active --quiet display-manager.service"|'
+                        '"--user is-active"*) exit 3 ;; esac\n')
+        for shell, offered in (("/bin/bash", True), ("/usr/bin/zsh", True), ("/usr/bin/dash", True),
+                               ("/usr/bin/ksh", True), ("/usr/bin/fish", False), ("/usr/bin/tcsh", False),
+                               ("/usr/bin/nu", False)):
+            with self.subTest(shell=shell):
+                self.env["SHELL"] = shell
+                self.window({"action": "cancel"})
+                (self.home / "catalog.json").unlink(missing_ok=True)
+                self.install_in_terminal()
+                catalog = json.loads((self.home / "catalog.json").read_text(encoding="utf-8"))
+                self.assertIs(catalog["ttyLogin"], offered)
 
 
 @unittest.skipUnless(shutil.which("quickshell"), "quickshell is not installed")
