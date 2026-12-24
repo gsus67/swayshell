@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -166,6 +167,27 @@ class InstallerProtocolTests(unittest.TestCase):
         self.assertEqual(catalog["optional"],
                          [{"id": "gvfs thunar", "name": "Thunar + GVfs", "reason": "install.optional_thunar"}])
         self.assertEqual(catalog["required"], [])
+
+    def test_window_language_follows_the_same_priority_as_the_installer(self):
+        # LC_ALL > LC_MESSAGES > LANG, an empty value counts as unset, as in install.sh (system_language).
+        cases = (({"LC_ALL": "en", "LANG": "es_ES.UTF-8"}, "en"),
+                 ({"LC_ALL": "es_ES.UTF-8", "LANG": "en_US.UTF-8"}, "es"),
+                 ({"LC_MESSAGES": "en_US.UTF-8", "LANG": "es_ES.UTF-8"}, "en"),
+                 ({"LC_ALL": "", "LC_MESSAGES": "", "LANG": "en_US.UTF-8"}, "en"),
+                 ({"LC_ALL": "en@euro", "LC_MESSAGES": "es", "LANG": "es"}, "en"),
+                 ({"LC_ALL": "C", "LANG": "en_US.UTF-8"}, "es"),
+                 ({"LANG": "es_ES.UTF-8"}, "es"))
+        for variables, expected in cases:
+            with self.subTest(variables=variables), mock.patch.dict(os.environ, clear=False):
+                for name in ("LC_ALL", "LC_MESSAGES", "LANG"):
+                    os.environ.pop(name, None)
+                os.environ.update(variables)
+                # No config.json in the directory: the system language decides.
+                self.assertEqual(HELPER["build_catalog"](self.directory)["lang"], expected)
+        # The saved language still wins over the system language.
+        (self.directory / "config.json").write_text('{"lang": "es"}', encoding="utf-8")
+        with mock.patch.dict(os.environ, {"LC_ALL": "en", "LANG": "en_US.UTF-8"}):
+            self.assertEqual(HELPER["build_catalog"](self.directory)["lang"], "es")
 
     def test_catalog_lists_the_required_packages_without_making_them_selectable(self):
         catalog = HELPER["build_catalog"](self.directory, required=["papirus|papirus-icon-theme", "foot|foot", "bad"])
@@ -476,6 +498,14 @@ class InstallScriptWindowTests(unittest.TestCase):
         self.window({"action": "cancel"})
         self.assertEqual(self.install_in_terminal()[0], 1)
         self.assertEqual(len(rules()), 2, self.swaymsg_calls())
+
+    def test_window_opens_in_the_language_of_lc_all_over_lang(self):
+        self.env["WAYLAND_DISPLAY"] = "wayland-test"
+        self.env.update({"LC_ALL": "en", "LANG": "es_ES.UTF-8"})
+        self.window({"action": "cancel"})
+        code, output = self.install_in_terminal()
+        self.assertEqual(code, 1, output)
+        self.assertEqual(json.loads((self.home / "catalog.json").read_text(encoding="utf-8"))["lang"], "en")
 
     def test_window_answers_drive_the_install(self):
         self.env["WAYLAND_DISPLAY"] = "wayland-test"

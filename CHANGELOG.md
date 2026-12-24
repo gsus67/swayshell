@@ -9,6 +9,23 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El instalador habla español o inglés también sin Python (#375).** Sin Python 3.11 el
+  instalador no puede cargar los catálogos y casi todos sus mensajes (dependencias que faltan,
+  preguntas de instalación, uso, opción desconocida, Python necesario) salían solo en español, y
+  el aviso de ejecución como root no se traducía nunca. Ahora todos esos textos se ofrecen en
+  español e inglés según el idioma del sistema (`LC_ALL`, `LC_MESSAGES` o `LANG`, en ese orden de
+  prioridad; `LANGUAGE` se ignora), con una única función `pick` en lugar de repetir la
+  comprobación en cada mensaje. Con Python 3.11, los mensajes del instalador y el primer idioma
+  que ofrece la ventana del instalador (y con él el primer idioma guardado) siguen ahora el mismo
+  idioma del sistema, con la misma prioridad `LC_ALL`, `LC_MESSAGES`, `LANG`, de modo que no
+  cambian de idioma cuando Python pasa a estar disponible. Esto aplica si `config.json` no existe
+  o no fija `es` ni `en`; el `lang` de `config.json` del usuario sigue mandando. Nuevas
+  pruebas, con perfil aislado, comprueban el idioma de los mensajes del instalador sin Python en
+  el `PATH`, ese mismo idioma con Python y sin `config.json`, y la negativa a ejecutarse como root
+  (esta última ejecuta solo el bloque de `scripts/install.sh` que la contiene, sin tocar el
+  `PATH`); otra compara cada texto escrito en `scripts/install.sh` con su clave de `i18n/es.json`
+  e `i18n/en.json`, también sin tocar el `PATH`, de modo que un texto que se desvíe del catálogo
+  hace fallar la suite.
 - **Se instala solo el RPM que se verificó (#381).** `dnf5` volvía a abrir por ruta, tras
   pedir la contraseña, el RPM que el programa había comprobado en un directorio del usuario,
   y `localpkg_gpgcheck` está apagado por defecto: un archivo cambiado en ese intervalo se
