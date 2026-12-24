@@ -787,6 +787,103 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(usage, result.stdout)
 
+    def put_config(self, content):
+        """Leave `content` as config.json: bytes, or "directory" or "dangling" for what is not a file."""
+        self.config_dir.mkdir(parents=True, exist_ok=True)
+        path = self.config_dir / "config.json"
+        if path.is_dir() and not path.is_symlink():
+            path.rmdir()
+        else:
+            path.unlink(missing_ok=True)
+        if content == "directory":
+            path.mkdir()
+        elif content == "dangling":
+            path.symlink_to(self.config_dir / "missing.json")
+        else:
+            path.write_bytes(content)
+        return path
+
+    # A config.json that fixes no language: it cannot be read, is not JSON or UTF-8, is not an object, is too
+    # deep, repeats a key or holds a number out of range. Each is syntactically JSON or not, but none counts.
+    DAMAGED_CONFIGS = (b"{broken", b"", b"\xff\xfe", b"[]", b'"es"', b'{"lang": "es", "lang": "es"}',
+                       b'{"lang": "es", "x": 1e999}', b"[" * 2000 + b"]" * 2000, "directory", "dangling")
+
+    def test_installer_with_damaged_config_follows_the_system_language(self):
+        # The same rule as without config.json, whatever the damage: a damaged file is not Spanish.
+        for name in ("LC_ALL", "LC_MESSAGES"):
+            self.env.pop(name, None)
+        for content in self.DAMAGED_CONFIGS:
+            for locale, usage in (("en_US.UTF-8", "Usage: install.sh"), ("en", "Usage: install.sh"),
+                                  ("fr_FR.UTF-8", "Uso: install.sh"), ("es_ES.UTF-8", "Uso: install.sh")):
+                with self.subTest(content=content, locale=locale):
+                    path = self.put_config(content)
+                    result = run_in_group([str(ROOT / "scripts/install.sh"), "--help"],
+                                          env={**self.env, "LANG": locale}, timeout=30)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(usage, result.stdout)
+                    bogus = run_in_group([str(ROOT / "scripts/install.sh"), "--bogus"],
+                                         env={**self.env, "LANG": locale}, timeout=30)
+                    self.assertEqual(bogus.returncode, 2)
+                    self.assertIn("Unknown option" if usage.startswith("Usage") else "Opción desconocida",
+                                  bogus.stderr)
+                    if isinstance(content, bytes):
+                        self.assertEqual(path.read_bytes(), content)
+
+    def test_swayshellctl_with_damaged_config_follows_the_system_language(self):
+        for name in ("LC_ALL", "LC_MESSAGES"):
+            self.env.pop(name, None)
+        cases = ((b'{"bar": ', "invalid JSON", "JSON inválido"),
+                 (b"\xff\xfe", "invalid encoding", "codificación"),
+                 (b'{"a": 1, "a": 2}', "duplicate JSON key", "clave JSON duplicada"),
+                 (b'{"x": 1e999}', "non-finite JSON number", "número JSON no finito"))
+        for content, english, spanish in cases:
+            for locale, expected in (("en_US.UTF-8", english), ("fr_FR.UTF-8", spanish),
+                                     ("es_ES.UTF-8", spanish)):
+                with self.subTest(content=content, locale=locale):
+                    path = self.put_config(content)
+                    self.env["LANG"] = locale
+                    result = self.cli("apply")
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(expected, result.stderr)
+                    self.assertEqual(path.read_bytes(), content)
+        # `set lang` writes its own messages, also the failure of a damaged file, in the language asked for.
+        path = self.put_config(b'{"bar": ')
+        self.env["LANG"] = "es_ES.UTF-8"
+        result = self.cli("set", "lang", "en")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid JSON", result.stderr)
+        self.assertEqual(path.read_bytes(), b'{"bar": ')
+
+    def test_safe_mode_language_follows_the_system_unless_the_damaged_config_fixes_one(self):
+        for name in ("LC_ALL", "LC_MESSAGES"):
+            self.env.pop(name, None)
+        self.state_path.parent.mkdir(parents=True)
+        for content, locale, language, notice in (
+            (b'{"bar": ', "en_US.UTF-8", "en", "safe mode"), (b'{"bar": ', "es_ES.UTF-8", "es", "modo seguro"),
+            (b"\xff\xfe", "fr_FR.UTF-8", "es", "modo seguro"), (b"[]", "en", "en", "safe mode"),
+            (b'{"a": 1, "a": 2}', "en_US.UTF-8", "en", "safe mode"),
+            (b'{"x": 1e999}', "en_US.UTF-8", "en", "safe mode"),
+            (b'{"lang": "fr", "a": 1, "a": 2}', "en_US.UTF-8", "en", "safe mode"),
+            # Valid JSON that fixes es or en but fails validation: that language is kept.
+            (b'{"lang": "es", "bar": 5}', "en_US.UTF-8", "es", "modo seguro"),
+            (b'{"lang": "en", "bar": 5}', "es_ES.UTF-8", "en", "safe mode"),
+            (b'{"lang": "fr", "bar": 5}', "en_US.UTF-8", "en", "safe mode"),
+        ):
+            with self.subTest(content=content, locale=locale):
+                path = self.put_config(content)
+                self.state_path.write_bytes(b"truncated")
+                self.env["LANG"] = locale
+                result = self.cli("apply", "--if-missing")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(notice, result.stderr)
+                self.assertEqual(json.loads(self.state_path.read_bytes())["lang"], language)
+                self.assertEqual(path.read_bytes(), content)
+        # A valid resolved.json is kept as it is, whatever the damaged config says.
+        kept = self.state_path.read_bytes()
+        self.env["LANG"] = "es_ES.UTF-8"
+        self.assertEqual(self.cli("apply", "--if-missing").returncode, 0)
+        self.assertEqual(self.state_path.read_bytes(), kept)
+
     def test_installer_and_autostart_use_configured_language(self):
         self.config_dir.mkdir(parents=True)
         config = self.config_dir / "config.json"
