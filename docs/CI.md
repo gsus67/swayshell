@@ -18,8 +18,8 @@ Los `push` a `main` también ejecutan todas las verificaciones. Las
 revisiones programadas semanales (`codeql.yml`, `osv.yml` y `security.yml`)
 también ejecutan todo; `unit.yml` no tiene ejecución programada.
 
-Los flujos de trabajo en `.github/workflows/` validan cada cambio y ejecutan
-revisiones semanales:
+Estos son los flujos de trabajo de `.github/workflows/`; los de verificación
+validan cada cambio y algunos ejecutan revisiones semanales:
 
 - `unit.yml`: pruebas unitarias de Python y validación de estado QML/JS. La
   suite (26-30 minutos en un solo job) se reparte en una matriz de 3 shards

@@ -262,10 +262,11 @@ El instalador ofrece por separado las fuentes (`cascadia-mono-nf-fonts`,
 `google-noto-sans-symbols-2-fonts` y `google-noto-color-emoji-fonts` en Fedora).
 Para los símbolos Unicode, cualquiera de `Noto Sans Symbols 2`, `Symbola` o
 `DejaVu Sans` cubre el requisito. La fuente de texto predeterminada de los temas
-(`JetBrainsMono Nerd Font`) no está en los repositorios oficiales de Fedora y el
+`retro-terminal` y `cielo` (`JetBrainsMono Nerd Font`) no está en los repositorios oficiales de Fedora y el
 instalador no la ofrece: si no la instalas tú, el texto usa otra fuente del
 sistema y los iconos usan la familia Nerd que haya, por ejemplo la
-`CaskaydiaMono NF` de `cascadia-mono-nf-fonts`. Para fijar esa familia como
+familia NF de `cascadia-mono-nf-fonts` (`Cascadia Mono NF`; `fc-list : family`
+muestra el nombre exacto). Para fijar esa familia como
 texto, elígela en **Inicio → Apariencia → Fuentes**.
 También ofrece Chromium (si falta un
 navegador compatible), Flatpak, btop, BlueZ, luz nocturna (`gammastep` si faltan

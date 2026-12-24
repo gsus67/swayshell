@@ -3,12 +3,15 @@
 import json
 from pathlib import Path
 import re
+import shlex
 import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from tests.unit import profile_env  # noqa: F401 - throwaway profile
+sys.path.insert(0, str(ROOT / "lib"))
+from tests.unit import profile_env  # noqa: F401,E402 - throwaway profile
+from swayshell import units  # noqa: E402
 
 
 def read(path):
@@ -26,6 +29,11 @@ def default_enabled_modules():
 
 
 class DefaultModulesTest(unittest.TestCase):
+    # Module id -> how the README paragraph "Primeros pasos" names it.
+    README_LABELS = {"startmenu": "menú de inicio", "workspaces": "espacios de trabajo", "brightness": "brillo",
+                     "nightlight": "luz nocturna", "clock": "reloj", "cpu": "CPU", "memory": "memoria",
+                     "bluetooth": "Bluetooth", "network": "red", "audio": "audio", "battery": "batería"}
+
     def test_docs_do_not_ask_to_enable_what_is_already_enabled(self):
         enabled = default_enabled_modules()
         self.assertIn("startmenu", enabled)
@@ -56,11 +64,19 @@ class DefaultModulesTest(unittest.TestCase):
         layout = json.loads(read("config/config.default.json"))["layout"]
         placed = {module for section in layout.values() for island in section for module in island}
         self.assertEqual(placed, default_enabled_modules() | {"workspaces", "clock"})
-        # The README names the same bar as the layout, left to right.
-        readme = read("README.md")
-        for label in ("menú de inicio", "espacios de trabajo", "brillo", "luz nocturna", "reloj", "CPU",
-                      "memoria", "Bluetooth", "red", "audio", "batería"):
-            self.assertIn(label, readme)
+        # A new default module must get a README label, and the README names the bar as the layout does.
+        self.assertEqual(set(self.README_LABELS), placed)
+        readme = flat("README.md")
+        start = readme.index("## Primeros pasos")
+        paragraph = readme[start:readme.index("```", start)]
+        position = 0
+        for section in ("left", "center", "right"):
+            for island in layout[section]:
+                for module in island:
+                    label = self.README_LABELS[module]
+                    found = re.compile(rf"(?<!\w){re.escape(label)}(?!\w)").search(paragraph, position)
+                    self.assertIsNotNone(found, f"README: «{label}» falta o está fuera de orden")
+                    position = found.end()
 
 
 class FontTest(unittest.TestCase):
@@ -85,7 +101,8 @@ class SecurityDesignDocTest(unittest.TestCase):
                     exists = (ROOT / cited).is_file()
                 else:
                     exists = any((ROOT / "shell" / folder / cited).is_file() for folder in ("core", "ui"))
-                gone = re.search(r"ya no existe|anterior|retirada|evolucion", line) is not None
+                name = re.escape(cited)
+                gone = re.search(rf"`{name}` \(ya no existe\)|ventana anterior,? `{name}`", line) is not None
                 self.assertTrue(exists or gone, f"línea {number}: {cited} no existe")
 
     def test_the_cards_are_registered_where_the_doc_says(self):
@@ -106,7 +123,7 @@ class CiDocTest(unittest.TestCase):
             self.assertIn(f"`{path.name}`", doc, path.name)
         release = read(".github/workflows/release.yml")
         self.assertNotIn("pull_request", release)
-        self.assertRegex(release, r"tags:\s*\['v\*'\]")
+        self.assertRegex(release, r"""tags:\s*(?:\[\s*|\n\s*-\s*)['"]?v\*['"]?""")
         self.assertIn("`release.yml` no es una verificación", doc)
         self.assertIn("tag `v*`", doc)
         # The claim "every PR runs every workflow" only covers the workflows that run on PRs.
@@ -116,54 +133,62 @@ class CiDocTest(unittest.TestCase):
 
 
 class InstallerGroupsDocTest(unittest.TestCase):
-    # Group -> packages that docs/INSTALACION.md must name in the row of that group.
-    TABLE = {
-        "hotspot": ("qrencode", "wl-clipboard"),
-        "network": ("curl", "iputils"),
-        "wireguard": ("wireguard-tools",),
-        "firewall": ("firewalld", "iproute"),
-        "drivers": ("pciutils",),
-        "firmware": ("fwupd",),
-        "power": ("power-profiles-daemon",),
-        "brightness": ("brightnessctl",),
-        "audio": ("pipewire", "wireplumber"),
-        "privileges": ("polkit",),
-        "lock": ("swaylock", "swayidle", "procps-ng"),
-        "windows_vm": ("podman",),
-        "screenshots": ("grim", "slurp"),
-        "disks": ("util-linux", "udisks2", "xdg-utils"),
-        "notifications": ("libnotify",),
-        "desktop_integration": ("glib2", "desktop-file-utils", "xdg-desktop-portal", "gnome-keyring",
-                                "libsecret"),
+    # Group -> row of docs/INSTALACION.md that must name the packages the installer offers for it.
+    ROWS = {
+        "hotspot": "Punto de acceso", "network": "Red", "wireguard": "VPN", "firewall": "Cortafuegos",
+        "drivers": "Controladores y firmware", "firmware": "Controladores y firmware",
+        "power": "Energía y brillo", "brightness": "Energía y brillo", "audio": "Audio",
+        "privileges": "Privilegios", "lock": "Bloqueo", "windows_vm": "Máquina virtual de Windows",
+        "screenshots": "Capturas", "disks": "Discos", "notifications": "Notificaciones",
+        "desktop_integration": "Escritorio",
     }
     # Offered groups described in prose instead of the table.
     PROSE = {"fonts", "chromium", "flatpak", "btop", "bluez", "nightlight", "fastfetch", "fzf", "fuzzel",
              "thunar", "mousepad", "imv", "mpv"}
 
-    def test_every_group_of_the_installer_is_documented(self):
+    @staticmethod
+    def installer_groups():
+        """Group -> Fedora packages, read from the `collect_optional group command[:name]` lines of install.sh."""
         installer = read("scripts/install.sh")
-        offered = set(re.findall(r"(?m)^\s+collect_optional (\w+)", installer))
-        self.assertEqual(offered, set(self.TABLE) | self.PROSE)
+        # The Fedora adapter's table: command -> package.
+        start = installer.index("packages=([quickshell]=quickshell")
+        adapter = installer[start:installer.index("manager_command=(", start)]
+        table = dict(re.findall(r"\[([\w-]+)\]=([\w+.-]+)", adapter))
+        groups = {}
+        for group, entries in re.findall(r"(?m)^\s+collect_optional (\w+) (.+)$", installer.replace("\\\n", " ")):
+            for entry in shlex.split(entries):
+                command = entry.split(":", 1)[0]
+                # Names that only exist on Arch (iproute2, bluez-utils) are not in the Fedora table.
+                if command in table:
+                    groups.setdefault(group, set()).add(table[command])
+        return groups
+
+    def test_every_group_of_the_installer_is_documented(self):
+        offered = set(re.findall(r"(?m)^\s+collect_optional (\w+)", read("scripts/install.sh")))
+        self.assertEqual(offered, set(self.ROWS) | self.PROSE)
+        self.assertLessEqual(set(self.ROWS), set(self.installer_groups()))
 
     def test_the_table_names_the_packages_of_each_group(self):
         doc = read("docs/INSTALACION.md")
         rows = [line for line in doc.splitlines() if line.startswith("| ") and "`" in line]
-        text = "\n".join(rows)
-        for group, packages in self.TABLE.items():
-            for package in packages:
-                self.assertIn(f"`{package}`", text, f"{group}: {package}")
+        groups = self.installer_groups()
+        for group, label in self.ROWS.items():
+            row = next((line for line in rows if line.startswith(f"| {label} ")), None)
+            self.assertIsNotNone(row, f"{group}: falta la fila «{label}»")
+            for package in sorted(groups[group]):
+                self.assertIn(f"`{package}`", row, f"{group}: {package}")
         # libnotify belongs to the notifications group, not to the desktop row.
+        self.assertEqual(groups["notifications"], {"libnotify"})
         desktop = next(row for row in rows if row.startswith("| Escritorio "))
         self.assertNotIn("libnotify", desktop)
-        notifications = next(row for row in rows if row.startswith("| Notificaciones "))
-        self.assertIn("`libnotify`", notifications)
 
     def test_the_font_packages_are_in_the_prose(self):
         doc = read("docs/INSTALACION.md")
-        for package in ("cascadia-mono-nf-fonts", "google-noto-sans-symbols-2-fonts",
-                        "google-noto-color-emoji-fonts"):
+        fonts = self.installer_groups()["fonts"]
+        self.assertEqual(fonts, {"cascadia-mono-nf-fonts", "google-noto-sans-symbols-2-fonts",
+                                 "google-noto-color-emoji-fonts"})
+        for package in sorted(fonts):
             self.assertIn(package, doc)
-            self.assertIn(package, read("scripts/install.sh"))
 
 
 class PolkitDocTest(unittest.TestCase):
@@ -171,10 +196,14 @@ class PolkitDocTest(unittest.TestCase):
         text = flat("docs/polkit.md")
         self.assertNotIn("al actualizar hay que ejecutar `scripts/install.sh`", text)
         self.assertIn("swayshellctl restart", text)
-        self.assertIn("solo hace falta si la unidad aún no está instalada", text)
-        units = read("lib/swayshell/units.py")
-        self.assertIn('UNITS = ("swayshell-polkit.service", MAIN_UNIT)', units)
-        self.assertIn("swayshellctl restart", read("docs/ACTUALIZACIONES.md"))
+        self.assertNotIn("solo hace falta si la unidad aún no está instalada", text)
+        self.assertIn("hace falta si la unidad aún no está instalada", text)
+        self.assertIn("modificada o es un enlace", text)
+        self.assertIn("swayshell-polkit.service", text)
+        updates = flat("docs/ACTUALIZACIONES.md")
+        self.assertIn("swayshellctl restart", updates)
+        for unit in units.UNITS:
+            self.assertIn(unit, updates, unit)
 
 
 class AccentDocTest(unittest.TestCase):

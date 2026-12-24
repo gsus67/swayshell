@@ -578,8 +578,8 @@ Las configuraciones anteriores siguen aceptando `style: "flat"` y
 `retro-terminal` y `cielo`, pero ningún paquete de los repositorios oficiales de
 Fedora la proporciona y el instalador no la ofrece. Si no la instalas por tu
 cuenta, el texto se dibuja con otra fuente del sistema. Para usar la que ofrece
-el instalador, elige `CaskaydiaMono NF` (paquete `cascadia-mono-nf-fonts`) en
-**Inicio → Apariencia → Fuentes**. El valor `font` de `config.json`
+el instalador, elige la familia NF de `cascadia-mono-nf-fonts` (`Cascadia Mono NF`;
+`fc-list : family` muestra el nombre exacto) en **Inicio → Apariencia → Fuentes**. El valor `font` de `config.json`
 queda vacío al elegir **Auto**, que recupera la fuente del tema.
 
 `bar.iconSet` admite `"auto"` (valor por defecto), `"unicode"` y `"nerd"`.

@@ -269,7 +269,7 @@ Eleven y la barra de tareas.
   que aparece. Las opciones automáticas de estilo, color y fondo usan el tema
   activo.
 - **Fuentes** permite elegir la familia de texto de la interfaz. Con **Auto** se
-  usa la fuente del tema. La familia predeterminada es `JetBrainsMono Nerd
+  usa la fuente del tema. La familia predeterminada de `retro-terminal` y `cielo` es `JetBrainsMono Nerd
   Font`, que no está en los repositorios oficiales de Fedora ni la ofrece el
   instalador: sin ella el texto usa otra fuente del sistema (véase
   [Iconos y fuentes en Fedora](MODULOS.md#iconos-y-fuentes-en-fedora)).
