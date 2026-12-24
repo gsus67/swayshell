@@ -910,12 +910,15 @@ interfaz no añade ni quita nunca un dominio permisivo.
   encabezado de la salida). Hasta 1024 dominios; más es `selinux.output_too_large`.
 - Una lectura que falla, que se interrumpe o cuya salida no se entiende es
   `selinux.permissive_read_failed` y nunca se muestra como «ninguno»; solo una lista vacía y
-  correcta dice que no hay dominios permisivos. El puente puede responder `selinux.timeout` o
-  `selinux.output_too_large`, pero la interfaz (`failPermissive`) los muestra también como
-  `selinux.permissive_read_failed`: es una lectura, no hay ningún cambio en duda, así que no
-  sale el «resultado incierto, pudo aplicarse» de `selinux.timeout`. Lo mismo vale para la
-  vista previa de la orden (`failPermissivePreview`, también cuando vence su plazo de 30 s):
-  las dos usan la misma traducción (`permissiveReadFailureKey`).
+  correcta dice que no hay dominios permisivos. El puente puede responder `selinux.timeout`,
+  `selinux.output_too_large` o `selinux.read_failed`, pero la interfaz (`failPermissive`) los
+  muestra como `selinux.permissive_read_failed`: es una lectura, no hay ningún cambio en duda, así
+  que no sale el «resultado incierto, pudo aplicarse» de `selinux.timeout` ni otro texto. Solo
+  conservan su texto `selinux.root_unsupported` y `selinux.privilege_unavailable`; cualquier otra
+  clave se traduce. Lo mismo vale para la vista previa de la orden (`failPermissivePreview`, también
+  cuando vence su plazo de 30 s): las dos usan la misma traducción (`permissiveReadFailureKey`).
+  El texto de `selinux.permissive_read_failed` nombra las causas: autorización no concedida, plazo
+  vencido, respuesta demasiado grande o salida no entendida.
 - Plazo de 75 s en el puente y 105 s en la interfaz (`permissiveTimeoutMs`); la vista
   previa tiene 30 s. Cerrar la ventana termina las dos (`stopReads`).
 - La lista leída no se conserva: se olvida (con su lectura, su vista previa y la tarjeta de
@@ -923,7 +926,8 @@ interfaz no añade ni quita nunca un dominio permisivo.
   cada vez que el resumen se vuelve a leer (`open selinux` con la ventana ya abierta o al elegir
   la página); lo hace `SelinuxService.refresh()`, así que ninguna lectura del resumen puede
   dejarla. Leerla otra vez pide de nuevo la autorización.
-- No pasa por el asistente de terminal. Pruebas: `tests/unit/test_selinux_permissive.py`.
+- No pasa por el asistente de terminal. Pruebas: `tests/unit/test_selinux_permissive.py` y las
+  pruebas QML de `tests/unit/test_security_window.py` (traducción de claves, lista y vista previa).
 
 ### Plazos de la interfaz
 

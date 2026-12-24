@@ -4386,12 +4386,17 @@ ShellRoot {
             answer(listing, text, code, exitStatus);
             check(name, shownBefore && failedRead(listing, listingView, "selinux.permissive_read_failed"));
         }
-        // The keys of the helper's own failures are shown with their own text.
-        answer(listing, JSON.stringify({ok: false, messageKey: "selinux.apply_failed"}));
-        check("pd_failed_key", failedRead(listing, listingView, "selinux.apply_failed"));
-        // A read changes nothing: a time limit or a too large output is the failure of the read, never
-        // "uncertain result, it may have been applied".
-        for (const key of ["selinux.timeout", "selinux.output_too_large"]) {
+        // Only the two causes the user can act on keep their own text.
+        for (const key of ["selinux.root_unsupported", "selinux.privilege_unavailable"]) {
+            answer(listing, JSON.stringify({ok: false, messageKey: key}));
+            check("pd_failed_key_" + key, failedRead(listing, listingView, key));
+            listing.failPermissive(key);
+            check("pd_fail_direct_kept_" + key, failedRead(listing, listingView, key));
+        }
+        // A read changes nothing: a time limit, a too large output or any other failure of the helper
+        // is the failure of the read, never "uncertain result, it may have been applied" nor another text.
+        for (const key of ["selinux.timeout", "selinux.output_too_large", "selinux.read_failed",
+                           "selinux.apply_failed", "selinux.interrupted"]) {
             answer(listing, JSON.stringify({ok: false, messageKey: key}));
             check("pd_read_key_" + key, failedRead(listing, listingView, "selinux.permissive_read_failed")
                 && statusText(listingView) !== I18n.t(key));
@@ -4435,11 +4440,17 @@ ShellRoot {
             previewAnswer(listing, text, code);
             check(name, failedPreview(listing, "selinux.permissive_read_failed"));
         }
-        previewAnswer(listing, JSON.stringify({ok: false, messageKey: "selinux.apply_failed"}));
-        check("pv_failed_key", failedPreview(listing, "selinux.apply_failed"));
-        // The preview of a read changes nothing either: a time limit or a too large output is the failure
-        // of the read, never "uncertain result, it may have been applied".
-        for (const key of ["selinux.timeout", "selinux.output_too_large"]) {
+        for (const key of ["selinux.root_unsupported", "selinux.privilege_unavailable"]) {
+            previewAnswer(listing, JSON.stringify({ok: false, messageKey: key}));
+            check("pv_failed_key_" + key, failedPreview(listing, key));
+            listing.failPermissivePreview(key);
+            check("pv_fail_direct_kept_" + key, failedPreview(listing, key));
+        }
+        // The preview of a read changes nothing either: a time limit, a too large output or any other
+        // failure of the helper is the failure of the read, never "uncertain result, it may have been
+        // applied" nor another text.
+        for (const key of ["selinux.timeout", "selinux.output_too_large", "selinux.read_failed",
+                           "selinux.apply_failed", "selinux.interrupted"]) {
             previewAnswer(listing, JSON.stringify({ok: false, messageKey: key}));
             check("pv_read_key_" + key, failedPreview(listing, "selinux.permissive_read_failed"));
             listing.failPermissivePreview(key);

@@ -181,8 +181,10 @@ Inicio -> Sistema -> Seguridad
 
 Consulta bajo demanda al abrir: `sestatus`, `getenforce`, `getsebool -a` y
 recuento de avisos si `sealert` está disponible sin pedir contraseña. Es una
-pantalla de solo lectura con dos excepciones, ambas explícitas: el botón
-`[Volver a Enforcing]` y la tarjeta **Dominios permisivos**. Esa tarjeta **no
+pantalla de solo lectura cuya única excepción de escritura es el botón
+`[Volver a Enforcing]`. La tarjeta **Dominios permisivos** es la excepción a
+«no leer nada al abrir» (lee con una autorización, bajo demanda), no a «solo
+lectura»: no escribe nada. Esa tarjeta **no
 lee nada al abrir ni con un temporizador**: muestra «Aún no se han comprobado
 los dominios permisivos.» y un botón `[Comprobar dominios permisivos
 (autorización)]`. El botón enseña primero la orden exacta (`pkexec
