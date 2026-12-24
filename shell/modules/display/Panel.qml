@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Layouts
 import qs.core
 import qs.ui
 import "Geometry.js" as Geometry
@@ -249,6 +250,79 @@ Item {
         }
         brightnessAgain = false;
         brightnessProbe.running = true;
+    }
+
+    // Las escenas guardadas, [{name, missing}], y el nombre que se está escribiendo.
+    property var scenes: []
+    property string sceneName: ""
+    // La sección de escenas empieza plegada: no se lee nada hasta que se despliega.
+    property bool scenesOpen: false
+    // Se pidió leer las escenas mientras se leían: se leen otra vez al terminar.
+    property bool scenesAgain: false
+
+    function toggleScenes(): void {
+        scenesOpen = !scenesOpen;
+        if (scenesOpen)
+            readScenes();
+    }
+
+    // Se leen al desplegar la sección, al cambiar las pantallas conectadas (de ellas depende qué
+    // escenas se pueden recuperar) y al guardar o borrar una.
+    function readScenes(): void {
+        if (sceneReader.running) {
+            scenesAgain = true;
+            return;
+        }
+        scenesAgain = false;
+        sceneReader.running = true;
+    }
+
+    function saveScene(): void {
+        if (busy || unsettled || sceneName.trim() === "")
+            return;
+        apply(["scene-save", sceneName.trim()]);
+    }
+
+    function deleteScene(name: string): void {
+        if (busy)
+            return;
+        apply(["scene-delete", name]);
+    }
+
+    // Lo que hay ahora en todas las pantallas, encendidas o apagadas: al deshacer vuelven las que
+    // la escena apague y se apagan las que encienda.
+    function sceneSnapshot(): var {
+        return outputs.map(output => {
+            const entry = identity(output);
+            entry.active = output.active;
+            if (!output.active)
+                return entry;
+            if (output.x !== null) {
+                entry.x = output.x;
+                entry.y = output.y;
+            }
+            if (output.transform)
+                entry.transform = output.transform;
+            if (output.mode !== "")
+                entry.mode = output.mode;
+            if (output.exact_scale >= 0.5 && output.exact_scale <= 4)
+                entry.scale = output.exact_scale;
+            if ((output.vrr ?? null) !== null)
+                entry.vrr = output.vrr;
+            return entry;
+        });
+    }
+
+    // Recupera una escena con la misma cuenta atrás y vuelta atrás que los demás cambios de la
+    // disposición. El CLI comprueba que estén todos sus monitores y que quede alguno encendido.
+    function applyScene(scene: var): void {
+        const lit = outputs.find(output => output.active);
+        if (busy || unsettled || scene.missing || lit === undefined)
+            return;
+        defer();
+        confirmed = sceneSnapshot();
+        pending = Object.assign(identity(lit), {control: "displayScene", layout: true});
+        apply(["scene-apply", scene.name]);
     }
 
     function brightnessOf(output: var): var {
@@ -889,6 +963,9 @@ Item {
                     panel.outputs = result.outputs;
                     // Un monitor que se desconecta se vuelve a probar al volver a conectarlo.
                     panel.forgetRefused();
+                    // Qué escenas se pueden recuperar depende de los monitores conectados.
+                    if (panel.scenesOpen)
+                        panel.readScenes();
                     if (panel.outsideMark !== null)
                         revealFocusLater.start();
                 }
@@ -950,6 +1027,11 @@ Item {
             }
             // Reversión o reintento logrado: la pantalla ya está en lo confirmado y puede
             // hacerse el guardado que esperaba.
+            if (ok && ["scene-save", "scene-delete"].includes(writer.arguments[0])) {
+                if (writer.arguments[0] === "scene-save")
+                    panel.sceneName = "";
+                panel.readScenes();
+            }
             if (ok && writer.arguments[0] === "apply") {
                 // Lo de un monitor que se ha ido mientras tanto no consta como repuesto.
                 panel.defer();
@@ -989,6 +1071,25 @@ Item {
                 applyLater.start();
             } else
                 panel.refresh();
+        }
+    }
+
+    ScriptProcess {
+        id: sceneReader
+        script: "modules/display/display_cli.py"
+        arguments: ["scenes"]
+        onExited: code => {
+            try {
+                const result = JSON.parse(sceneReader.text);
+                if (code !== 0 || result.ok !== true)
+                    throw new Error(result.error ?? "");
+                panel.scenes = Array.isArray(result.scenes) ? result.scenes : [];
+            } catch (failure) {
+                panel.scenes = [];
+                panel.writeError = panel.errorKey(String(failure.message ?? ""));
+            }
+            if (panel.scenesAgain)
+                panel.readScenes();
         }
     }
 
@@ -1500,6 +1601,105 @@ Item {
             label: I18n.t("display.identify")
             description: I18n.t("display.identify_description")
             onClicked: panel.identifying = true
+        }
+
+        IconButton {
+            objectName: "displayScenes"
+            width: parent.width
+            visible: panel.tab === 0
+            elideLabel: true
+            ignoreAutoRepeat: true
+            checkable: true
+            checked: panel.scenesOpen
+            label: I18n.t("display.scenes")
+            description: I18n.t("display.scenes")
+            onClicked: panel.toggleScenes()
+        }
+
+        Text {
+            width: parent.width
+            visible: panel.tab === 0 && panel.scenesOpen && (panel.scenes ?? []).length === 0
+            text: I18n.t("display.scenes_empty")
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: Theme.text
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.bodyFontSize
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
+        }
+
+        Repeater {
+            model: panel.scenesOpen ? panel.scenes : []
+
+            Column {
+                id: scene
+                required property var modelData
+                width: contents.width
+                spacing: Math.round(Theme.spacing / 4)
+                visible: panel.tab === 0
+
+                RowLayout {
+                    width: parent.width
+                    spacing: Theme.spacing
+
+                    IconButton {
+                        objectName: "displayScene"
+                        Layout.fillWidth: true
+                        elideLabel: true
+                        label: scene.modelData.name
+                        description: I18n.t("display.scene_apply", {name: scene.modelData.name})
+                        interactive: !panel.busy && !panel.unsettled && !scene.modelData.missing
+                        onClicked: panel.applyScene(scene.modelData)
+                    }
+
+                    IconButton {
+                        objectName: "displaySceneDelete"
+                        icon: Icons.glyph("trash")
+                        label: I18n.t("display.scene_delete")
+                        description: I18n.t("display.scene_delete_named", {name: scene.modelData.name})
+                        interactive: !panel.busy
+                        onClicked: panel.deleteScene(scene.modelData.name)
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    visible: scene.modelData.missing
+                    text: I18n.t("display.scene_missing_note")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+            }
+        }
+
+        RowLayout {
+            width: parent.width
+            visible: panel.tab === 0 && panel.scenesOpen
+            spacing: Theme.spacing
+
+            ThemedField {
+                objectName: "displaySceneName"
+                Layout.fillWidth: true
+                text: panel.sceneName
+                placeholder: I18n.t("display.scene_name")
+                description: I18n.t("display.scene_name")
+                maximumLength: 40
+                onEdited: value => panel.sceneName = value
+                onAccepted: panel.saveScene()
+            }
+
+            IconButton {
+                objectName: "displaySceneSave"
+                label: I18n.t("display.scene_save")
+                interactive: !panel.busy && !panel.unsettled && panel.sceneName.trim() !== ""
+                onClicked: panel.saveScene()
+            }
         }
 
         RefocusRepeater {

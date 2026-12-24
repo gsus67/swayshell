@@ -1,0 +1,339 @@
+"""Escenas de pantallas: guardar, listar, recuperar y borrar la disposición con un nombre."""
+
+import copy
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+from tests.unit.test_display import CLI, OUTPUTS, ROOT, FakeSway, run_main
+
+PANEL = ROOT / "shell/modules/display/Panel.qml"
+SCRIPT = ROOT / "shell/modules/display/display_cli.py"
+NAME = "Trabajo"
+
+
+def without(name, outputs=OUTPUTS):
+    return [item for item in outputs if item["name"] != name]
+
+
+class SceneTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name)
+        self.path = self.base / "config/swayshell/display-scenes.json"
+        environment = patch.dict(os.environ, {
+            "HOME": str(self.base), "XDG_STATE_HOME": str(self.base / "state"),
+            "XDG_CONFIG_HOME": str(self.base / "config"), "SWAYSOCK": "",
+        })
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def run_cli(self, *argv, sway=None):
+        return run_main(list(argv), sway or FakeSway())
+
+    def stored(self):
+        return json.loads(self.path.read_text())["scenes"]
+
+    def save(self, name=NAME, outputs=OUTPUTS):
+        self.assertEqual(self.run_cli("scene-save", name, sway=FakeSway(outputs=outputs)), (0, {"ok": True}))
+
+    def test_empty_until_saved_and_listed_sorted(self):
+        self.assertEqual(self.run_cli("scenes"), (0, {"ok": True, "scenes": []}))
+        for name in ("zeta", "Beta", "alfa"):
+            self.save(name)
+        code, result = self.run_cli("scenes")
+        self.assertEqual(code, 0)
+        self.assertEqual([item["name"] for item in result["scenes"]], ["alfa", "Beta", "zeta"])
+        self.assertFalse(any(item["missing"] for item in result["scenes"]))
+
+    def test_file_is_private_atomic_and_has_no_stray_files(self):
+        self.save()
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(self.path.parent.stat().st_mode) & 0o077, 0)
+        self.assertEqual([item.name for item in self.path.parent.iterdir()], [self.path.name])
+
+    def test_save_keeps_stable_identity_and_layout(self):
+        self.save()
+        entries = {entry["key"]: entry for entry in self.stored()[NAME]}
+        panel = entries["BOE 0x0BCA 0x00000000"]
+        self.assertEqual((panel["name"], panel["active"], panel["mode"]), ("eDP-1", True, "1920x1080@60.001Hz"))
+        self.assertEqual((panel["x"], panel["y"], panel["transform"]), (0, 0, "normal"))
+        # Con una serie no utilizable manda el conector; el monitor apagado también consta.
+        self.assertIn("HDMI-A-1", entries)
+        self.assertIs(entries["X Y Z1"]["active"], False)
+        self.assertNotIn("mode", entries["X Y Z1"])
+
+    def test_overwrite_same_name(self):
+        self.save()
+        self.save()
+        self.assertEqual(list(self.stored()), [NAME])
+
+    def test_recall_orders_saved_layout_through_the_same_path(self):
+        self.save()
+        moved = FakeSway()
+        moved.apply("eDP-1", ["position", "700", "50"])
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=moved), (0, {"ok": True}))
+        self.assertTrue(moved.commands)
+        self.assertTrue(all(call[3] == "output" and "--" in call for call in moved.commands))
+        state = moved.state()
+        self.assertEqual((state["eDP-1"]["x"], state["eDP-1"]["y"]), (0, 0))
+        self.assertFalse(moved.went_dark)
+
+    def test_recall_unchanged_when_nothing_differs(self):
+        self.save()
+        sway = FakeSway()
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True, "unchanged": True}))
+        self.assertEqual(sway.commands, [])
+
+    def test_recall_turns_on_and_off_monitors_of_the_scene(self):
+        self.save()
+        # Otro estado: DP-9 encendido y la pantalla del portátil apagada.
+        sway = FakeSway()
+        sway.apply("DP-9", ["enable"])
+        sway.apply("eDP-1", ["disable"])
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True}))
+        state = sway.state()
+        self.assertTrue(state["eDP-1"]["active"])
+        self.assertFalse(state["DP-9"]["active"])
+        self.assertFalse(sway.went_dark)
+
+    def test_missing_monitor_is_reported_and_nothing_is_ordered(self):
+        self.save()
+        sway = FakeSway(outputs=without("eDP-1"))
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway),
+                         (1, {"ok": False, "error": "display.error_scene_missing"}))
+        self.assertEqual(sway.commands, [])
+        code, result = self.run_cli("scenes", sway=FakeSway(outputs=without("eDP-1")))
+        self.assertEqual((code, result["scenes"]), (0, [{"name": NAME, "missing": True}]))
+
+    def test_missing_monitor_that_was_off_does_not_block(self):
+        self.save()
+        sway = FakeSway(outputs=without("DP-9"))
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway)[0], 0)
+        self.assertEqual(sway.commands, [])
+
+    def test_other_monitor_on_the_same_connector_counts_as_missing(self):
+        self.save()
+        other = copy.deepcopy(OUTPUTS)
+        other[0]["serial"] = "0x00000001"
+        sway = FakeSway(outputs=other)
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway),
+                         (1, {"ok": False, "error": "display.error_scene_missing"}))
+        self.assertEqual(sway.commands, [])
+
+    def test_monitor_is_found_by_serial_when_the_connector_changes(self):
+        self.save()
+        moved = copy.deepcopy(OUTPUTS)
+        moved[0]["name"] = "eDP-2"
+        moved[0]["rect"] = {"x": 300, "y": 0, "width": 1920, "height": 1080}
+        sway = FakeSway(outputs=moved)
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True}))
+        self.assertTrue(all("eDP-2" in call for call in sway.commands))
+        self.assertEqual(sway.state()["eDP-2"]["x"], 0)
+
+    def test_never_leaves_every_monitor_off(self):
+        only = [copy.deepcopy(OUTPUTS[0]), copy.deepcopy(OUTPUTS[2])]
+        self.save("a", only)
+        saved = self.stored()["a"]
+
+        def bare(entry, active):
+            """El monitor de la escena solo con su identidad y si está encendido."""
+            return {**{key: entry[key] for key in ("key", "name", "make", "model", "serial")}, "active": active}
+
+        # Escena a mano con todas apagadas: el archivo se rechaza antes de ordenar nada.
+        self.path.write_text(json.dumps({"scenes": {"off": [bare(entry, False) for entry in saved]}}))
+        sway = FakeSway(outputs=only)
+        self.assertEqual(self.run_cli("scene-apply", "off", sway=sway),
+                         (1, {"ok": False, "error": "display.error_scenes_file"}))
+        self.assertEqual(sway.commands, [])
+        # Apagaría la pantalla encendida para encender otra que no está conectada: no se ordena nada.
+        swap = [bare(saved[0], False), bare(saved[1], True)]
+        self.path.write_text(json.dumps({"scenes": {"swap": swap}}))
+        sway = FakeSway(outputs=[copy.deepcopy(OUTPUTS[0])])
+        self.assertEqual(self.run_cli("scene-apply", "swap", sway=sway),
+                         (1, {"ok": False, "error": "display.error_scene_missing"}))
+        self.assertEqual(sway.commands, [])
+        self.assertFalse(sway.went_dark)
+        self.assertTrue(sway.state()["eDP-1"]["active"])
+
+    def test_scene_that_leaves_no_image_on_recall_is_reverted(self):
+        self.save()
+        sway = FakeSway()
+        sway.apply("DP-9", ["enable"])
+        sway.apply("eDP-1", ["disable"])
+        # La pantalla que la escena enciende no da imagen: se repone lo anterior.
+        broken = FakeSway(outputs=json.loads(sway.replies["get_outputs"]), unlit=("eDP-1",))
+        code, result = self.run_cli("scene-apply", NAME, sway=broken)
+        self.assertEqual(code, 1)
+        self.assertFalse(result["ok"])
+        self.assertTrue(broken.state()["DP-9"]["active"])
+
+    def test_cannot_save_without_picture(self):
+        dark = copy.deepcopy(OUTPUTS)
+        for item in dark:
+            if item["name"] in ("eDP-1", "HDMI-A-1"):
+                item["power"] = False
+        code, result = self.run_cli("scene-save", NAME, sway=FakeSway(outputs=dark))
+        self.assertEqual((code, result), (1, {"ok": False, "error": "display.error_no_image"}))
+        self.assertFalse(self.path.exists())
+
+    def test_delete_and_unknown(self):
+        self.save()
+        self.save("otra")
+        self.assertEqual(self.run_cli("scene-delete", NAME), (0, {"ok": True}))
+        self.assertEqual(list(self.stored()), ["otra"])
+        self.assertEqual(self.run_cli("scene-delete", NAME), (1, {"ok": False, "error": "display.error_scene_unknown"}))
+        self.assertEqual(self.run_cli("scene-apply", NAME), (1, {"ok": False, "error": "display.error_scene_unknown"}))
+
+    def test_names_are_validated_and_never_paths(self):
+        for name in ("", " ", "../x", "a/b", "a\\b", "-x", ".hidden", "..", "x" * 41, " lead", "trail ", "a\nb",
+                     "a\x00b", "a;b", "$(x)", "é\u202e"):
+            for action in ("scene-save", "scene-apply", "scene-delete"):
+                with self.subTest(name=name, action=action):
+                    sway = FakeSway()
+                    self.assertEqual(self.run_cli(action, name, sway=sway),
+                                     (1, {"ok": False, "error": "display.error_invalid_scene"}))
+                    self.assertEqual(sway.commands, [])
+        self.assertFalse(self.path.exists())
+        for name in ("Trabajo", "Casa 2", "Cine (4K)", "a" * 40, "Sala+TV", "Ñandú", "v1.0-x"):
+            with self.subTest(name=name):
+                self.save(name)
+
+    def test_limit_of_scenes(self):
+        for number in range(CLI.MAX_SCENES):
+            self.save(f"escena {number}")
+        code, result = self.run_cli("scene-save", "una más")
+        self.assertEqual((code, result), (1, {"ok": False, "error": "display.error_scenes_limit"}))
+        self.assertEqual(self.run_cli("scene-save", "escena 3"), (0, {"ok": True}))
+        self.assertEqual(len(self.stored()), CLI.MAX_SCENES)
+
+    def test_broken_files_are_refused_and_left_untouched(self):
+        self.save()
+        good = json.loads(self.path.read_text())
+        wrong = [
+            "no es json",
+            "[]",
+            '{"scenes": {}, "extra": 1}',
+            '{"scenes": []}',
+            '{"scenes": {"x": []}}',
+            f'{{"scenes": {{"../x": {json.dumps(good["scenes"][NAME])}}}}}',
+            # Clave repetida en el JSON.
+            f'{{"scenes": {{"x": {json.dumps(good["scenes"][NAME])}, "x": {json.dumps(good["scenes"][NAME])}}}}}',
+            # Todas apagadas.
+            json.dumps({"scenes": {"x": [{**entry, "active": False} for entry in good["scenes"][NAME]]}}),
+            # Mismo monitor dos veces.
+            json.dumps({"scenes": {"x": good["scenes"][NAME] * 2}}),
+            # Valores fuera de rango.
+            json.dumps({"scenes": {"x": [{**good["scenes"][NAME][0], "scale": 99}]}}),
+            json.dumps({"scenes": {"x": [{**good["scenes"][NAME][0], "key": 3}]}}),
+        ]
+        for text in wrong:
+            with self.subTest(text=text[:60]):
+                self.path.write_text(text)
+                for argv in (("scenes",), ("scene-save", "nueva"), ("scene-delete", "x"), ("scene-apply", "x")):
+                    sway = FakeSway()
+                    self.assertEqual(self.run_cli(*argv, sway=sway), (1, {"ok": False, "error": "display.error_scenes_file"}))
+                    self.assertEqual(sway.commands, [])
+                self.assertEqual(self.path.read_text(), text)
+
+    def test_oversized_file_and_symlink_are_refused(self):
+        self.save()
+        self.path.write_bytes(b" " * (CLI.outputs_config.MAX_FILE_BYTES + 1))
+        self.assertEqual(self.run_cli("scenes"), (1, {"ok": False, "error": "display.error_scenes_file"}))
+        target = self.base / "elsewhere.json"
+        target.write_text('{"scenes": {}}')
+        self.path.unlink()
+        self.path.symlink_to(target)
+        self.assertEqual(self.run_cli("scenes"), (1, {"ok": False, "error": "display.error_scenes_file"}))
+        self.assertEqual(self.run_cli("scene-save", NAME), (1, {"ok": False, "error": "display.error_scenes_file"}))
+        self.assertEqual(target.read_text(), '{"scenes": {}}')
+
+    def test_custom_mode_is_not_stored(self):
+        custom = copy.deepcopy(OUTPUTS)
+        custom[0]["current_mode"] = {"width": 1600, "height": 900, "refresh": 60000}
+        self.save(NAME, custom)
+        panel = next(entry for entry in self.stored()[NAME] if entry["name"] == "eDP-1")
+        self.assertNotIn("mode", panel)
+        self.assertIn("scale", panel)
+
+    def test_extra_arguments_are_a_usage_error(self):
+        for argv in (("scenes", "x"), ("scene-save",), ("scene-save", "a", "b"), ("scene-apply",), ("scene-delete",)):
+            with self.subTest(argv=argv):
+                sway = FakeSway()
+                self.assertEqual(self.run_cli(*argv, sway=sway)[0], 1)
+                self.assertEqual(sway.calls, [])
+
+    def test_real_process_validates_names_before_touching_anything(self):
+        env = {**os.environ, "HOME": str(self.base), "XDG_CONFIG_HOME": str(self.base / "config")}
+        for action in ("scene-save", "scene-apply", "scene-delete"):
+            with self.subTest(action=action):
+                done = subprocess.run(  # noqa: S603 - this interpreter, the module's own script, no shell
+                    [sys.executable, "-I", str(SCRIPT), action, "../escape"], env=env, stdin=subprocess.DEVNULL,
+                    capture_output=True, text=True, timeout=20, check=False)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertEqual(json.loads(done.stdout), {"ok": False, "error": "display.error_invalid_scene"})
+        self.assertFalse(self.path.exists())
+        self.assertEqual(list(self.base.rglob("escape*")), [])
+
+
+class ScenePanelTests(unittest.TestCase):
+    """El panel pide la escena con la cuenta atrás de los demás cambios de disposición."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.source = PANEL.read_text()
+
+    def function(self, name):
+        start = self.source.index(f"    function {name}(")
+        return self.source[start:self.source.index("\n    }\n", start)]
+
+    def test_recall_uses_the_layout_countdown_and_revert(self):
+        body = self.function("applyScene")
+        for part in ("defer();", "confirmed = sceneSnapshot();", "layout: true", '["scene-apply", scene.name]'):
+            self.assertIn(part, body)
+        self.assertIn("busy || unsettled || scene.missing", body)
+
+    def test_recall_snapshot_keeps_off_monitors_so_revert_turns_them_back(self):
+        body = self.function("sceneSnapshot")
+        self.assertIn("entry.active = output.active", body)
+        self.assertIn("if (!output.active)", body)
+
+    def test_scenes_are_read_only_when_the_section_is_open_or_after_writing(self):
+        # Plegada de inicio: abrir el panel no lanza ninguna orden más que antes.
+        self.assertIn("property bool scenesOpen: false", self.source)
+        self.assertNotIn("readScenes", self.function("refresh"))
+        self.assertNotIn("Component.onCompleted: panel.readScenes", self.source)
+        self.assertIn("if (scenesOpen)\n            readScenes();", self.function("toggleScenes"))
+        # Un cambio de pantallas solo relee si la sección está abierta.
+        self.assertIn("if (panel.scenesOpen)\n                        panel.readScenes();", self.source)
+        # Las otras lecturas: tras guardar o borrar, y la que se pidió mientras se leía.
+        self.assertEqual(self.source.count("panel.readScenes();"), 3)
+
+    def test_a_reply_without_a_list_leaves_no_scenes_instead_of_failing(self):
+        self.assertIn("panel.scenes = Array.isArray(result.scenes) ? result.scenes : [];", self.source)
+        self.assertNotIn("panel.scenes = result.scenes;", self.source)
+
+    def test_texts_exist_in_both_languages(self):
+        keys = {"display.scenes", "display.scenes_empty", "display.scene_name", "display.scene_save",
+                "display.scene_apply", "display.scene_delete", "display.scene_delete_named",
+                "display.scene_missing_note", "display.error_invalid_scene", "display.error_scene_missing",
+                "display.error_scene_unknown", "display.error_scenes_file", "display.error_scenes_limit"}
+        for language in ("es", "en"):
+            messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            self.assertFalse(keys - messages.keys(), (language, sorted(keys - messages.keys())))
+        for key in ("display.error_invalid_scene", "display.error_scene_missing", "display.error_scene_unknown",
+                    "display.error_scenes_file", "display.error_scenes_limit"):
+            self.assertIn(f'"{key}"', (ROOT / "shell/modules/display/display_cli.py").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

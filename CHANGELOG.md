@@ -9,6 +9,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Escenas de pantallas (#214).** En la pestaña de uso diario del panel de pantallas se puede guardar la
+  disposición actual con un nombre, listarla, recuperarla y borrarla (`scenes`, `scene-save`,
+  `scene-delete` y `scene-apply` en `display_cli.py`). Recuperar una escena usa la misma validación,
+  cuenta atrás y vuelta atrás que los demás cambios de disposición y nunca deja todos los monitores
+  apagados; si falta un monitor encendido de la escena, se avisa y no se ordena nada. Los monitores se
+  identifican por marca, modelo y serie antes que por conector. Se guardan en
+  `~/.config/swayshell/display-scenes.json` con escritura atómica y nombres validados (nunca rutas), y no
+  se añade ningún sondeo al arrancar. Con pruebas en `tests/unit/test_display_scenes.py`.
 - **`ruff check tests/unit` queda limpio, con `ruff.toml` (#435).** `ruff.toml` activa E402 y E731 junto a `S`
   (la CI sigue ejecutando solo `ruff check --select S .`) para que RUF100 no marque como «no usados» los
   `noqa` que ya lleva el código, no aplica E402 a `tests/` y ordena las importaciones con una sección

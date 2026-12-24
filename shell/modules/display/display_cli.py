@@ -4,7 +4,8 @@
 Subcomandos: status, layout-next, mode NAME WxH@Hz, scale NAME N, position NAME X Y,
 transform NAME VALOR, enable NAME, disable NAME, vrr NAME on|off, move NAME X Y,
 rotate NAME 0|90|180|270, apply JSON, apply-save JSON, restore JSON, save, rescue,
-brightness, brightness-set backlight|ddc REF PERCENT.
+brightness, brightness-set backlight|ddc REF PERCENT, scenes, scene-save NOMBRE, scene-delete NOMBRE,
+scene-apply NOMBRE.
 `vrr` (sincronización adaptable) responde "unsupported" si la salida no la admite; no es un error.
 Si falla otra cosa (otra pantalla, el modo o una lectura), sí lo es. `enable` busca sitio a la pantalla
 para que no pise a otra.
@@ -19,9 +20,13 @@ datos como objeto JSON y, con otro monitor en el conector, no ordenan nada.
 Todo valor recibido se valida antes de llegar a swaymsg; nunca se usa una shell.
 Cada cambio de pantalla se verifica releyendo get_outputs; si falla, se restaura el
 estado anterior. Nunca se apaga la última pantalla con imagen. Los cambios son en vivo;
-solo `save` y `apply-save` (que repone como `restore` y, si se cumple, guarda) escriben un
-archivo: el bloque gestionado de outputs.conf.
+solo `save` y `apply-save` (que repone como `restore` y, si se cumple, guarda) escriben el
+bloque gestionado de outputs.conf, y `scene-save` y `scene-delete`, el archivo de escenas.
 `rescue` enciende las pantallas si la configuración ha dejado apagadas todas.
+Las escenas son disposiciones con nombre: `scene-save` guarda la actual (cada monitor, por marca, modelo y
+serie antes que por conector) en display-scenes.json, en el perfil del usuario y con escritura atómica.
+`scene-apply` la repone como `apply`, solo en las pantallas que difieren; si falta un monitor encendido de
+la escena, no ordena nada, y si ya está tal cual, responde `unchanged`.
 `brightness` lee el brillo de las pantallas encendidas: la interna (eDP, LVDS, DSI) con brightnessctl y las
 externas por DDC/CI con ddcutil, sin root ni cambios de grupos: si el usuario no puede abrir los buses
 i2c de una tarjeta de vídeo, lo dice (`state`) y no intenta elevar. Cada panel interno usa la
@@ -62,6 +67,8 @@ MAX_OUTPUTS = 16
 MAX_MODES = 64
 MAX_TEXT = 80
 MAX_LAYOUTS = 32
+MAX_SCENES = 16
+SCENES_FILE = "display-scenes.json"
 # Caben todas las pantallas con la identidad más larga (tres textos de MAX_TEXT en UTF-8).
 MAX_LAYOUT_BYTES = 32768
 # Sway responde antes de aplicar la configuración (la aplaza unos 10 ms): se espera antes
@@ -95,6 +102,8 @@ BRIGHTNESS_VCP = re.compile(r"current value =\s*(\d{1,5}),\s*max value =\s*(\d{1
 # Con --brief ddcutil escribe «VCP 10 ERR» ante cualquier error, no solo ante este: no se usa.
 UNSUPPORTED_VCP = re.compile(r"Unsupported feature code", re.ASCII)
 NAME_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,40}")
+# El nombre de una escena es texto del usuario: sin barras ni nada que se lea como ruta u opción.
+SCENE_PATTERN = re.compile(r"[^\W_][\w .()+-]{0,39}")
 MODE_PATTERN = re.compile(r"\d{3,5}x\d{3,5}(@\d{1,3}(\.\d{1,3})?Hz)?", re.ASCII)
 SCALE_PATTERN = re.compile(r"(0|[1-9]\d?)(\.\d{1,2})?", re.ASCII)
 COORDINATE_PATTERN = re.compile(r"-?(0|[1-9]\d{0,6})", re.ASCII)
@@ -134,6 +143,11 @@ ERROR_CONFIG_TOO_LARGE = "display.error_config_too_large"
 ERROR_OUTPUTS_FILE = "display.error_outputs_file"
 ERROR_CONFIG_INVALID = "display.error_config_invalid"
 ERROR_UNCHECKED = "display.error_unchecked"
+ERROR_SCENE_NAME = "display.error_invalid_scene"
+ERROR_SCENE_UNKNOWN = "display.error_scene_unknown"
+ERROR_SCENE_MISSING = "display.error_scene_missing"
+ERROR_SCENE_FILE = "display.error_scenes_file"
+ERROR_SCENE_LIMIT = "display.error_scenes_limit"
 ERROR_RESTORE_FILE = "display.error_restore_file"
 ERROR_UNREVERTED = "display.error_unreverted"
 ERROR_BRIGHTNESS = "display.error_brightness"
@@ -1085,6 +1099,17 @@ def read_config(executor, path):
     return expanded["config"]
 
 
+def layout_values(output, scales):
+    """Modo, giro, escala, posición y sincronización adaptable que tiene una pantalla encendida."""
+    values = {key: output[key] for key in ("mode", "transform") if output[key]}
+    values["scale"] = scales.get(output["name"], output["scale"])
+    if output["x"] is not None:
+        values.update(x=output["x"], y=output["y"])
+    if output["vrr"] is not None:
+        values["vrr"] = output["vrr"]
+    return values
+
+
 def output_lines(outputs, scales, custom, keys):
     """Una línea `output` por pantalla conectada con su estado actual."""
     lines = []
@@ -1092,13 +1117,7 @@ def output_lines(outputs, scales, custom, keys):
         name = output["name"]
         words = ["disable"]
         if output["active"]:
-            values = {key: output[key] for key in ("mode", "transform") if output[key]}
-            values["scale"] = scales.get(name, output["scale"])
-            if output["x"] is not None:
-                values.update(x=output["x"], y=output["y"])
-            if output["vrr"] is not None:
-                values["vrr"] = output["vrr"]
-            words = ["enable", *settings_words(values)]
+            words = ["enable", *settings_words(layout_values(output, scales))]
             if name in custom:
                 words.insert(words.index("mode") + 1, "--custom")
         lines.append(" ".join(["output", f'"{keys[name][0]}"', *words]))
@@ -1152,6 +1171,20 @@ def write_checked(path, previous, mode, content):
     return result == sway_reload.START_FAILED
 
 
+def require_image(outputs):
+    """Sin imagen en alguna pantalla encendida no se sabe si su modo y su escala sirven."""
+    active = [output for output in outputs if output["active"]]
+    if not active or not all(output["power"] and output["mode"] for output in active):
+        raise DisplayError(ERROR_NO_IMAGE)
+
+
+def connector_keys(data, outputs):
+    """{conector: (clave, identificador)} de las pantallas leídas: marca, modelo y serie mandan."""
+    names = {output["name"] for output in outputs}
+    return outputs_config.output_keys(
+        [item for item in data if isinstance(item, dict) and str(item.get("name")) in names])
+
+
 def save_layout(executor):
     """Guarda en outputs.conf el estado actual de las pantallas; devuelve los avisos.
 
@@ -1159,15 +1192,10 @@ def save_layout(executor):
     """
     data = query(executor, "get_outputs")
     outputs, scales, custom = describe(data)
-    active = [output for output in outputs if output["active"]]
-    # Sin imagen no se sabe si el modo y la escala sirven.
-    if not active or not all(output["power"] and output["mode"] for output in active):
-        raise DisplayError(ERROR_NO_IMAGE)
+    require_image(outputs)
     path = xdg_dir("XDG_CONFIG_HOME", ".config") / outputs_config.FILE_NAME
     config = read_config(executor, path)
-    names = {output["name"] for output in outputs}
-    keys = outputs_config.output_keys(
-        [item for item in data if isinstance(item, dict) and str(item.get("name")) in names])
+    keys = connector_keys(data, outputs)
     try:
         previous, metadata = outputs_config.read(path)
         before, _, after = outputs_config.split(previous or b"")
@@ -1235,6 +1263,169 @@ def save(executor, entries=None):
         except OSError:
             raise DisplayError(ERROR_OUTPUTS_FILE) from None
     return {"ok": True, "warnings": warnings} if warnings else {"ok": True}
+
+
+def validate_scene_name(name):
+    if not isinstance(name, str) or not SCENE_PATTERN.fullmatch(name) or name != name.strip():
+        raise DisplayError(ERROR_SCENE_NAME)
+    return name
+
+
+def scenes_path():
+    return xdg_dir("XDG_CONFIG_HOME", ".config") / SCENES_FILE
+
+
+def valid_scene(entries):
+    """Escena del archivo: pantallas completas y con clave, de las que alguna se enciende."""
+    if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_OUTPUTS:
+        return False
+    keys = set()
+    for entry in entries:
+        key = entry.get("key") if isinstance(entry, dict) else None
+        if (not isinstance(key, str) or not key.isprintable() or key in keys
+                or not 0 < len(key.encode()) <= outputs_config.MAX_IDENTIFIER
+                or not set(IDENTITY_KEYS).issubset(entry)):
+            return False
+        keys.add(key)
+        validate_entry({name: value for name, value in entry.items() if name != "key"})
+    return len({entry["name"] for entry in entries}) == len(entries) and any(
+        entry.get("active") is not False for entry in entries)
+
+
+def read_scenes(path):
+    """{nombre: [pantallas]} del archivo de escenas, estricto y acotado; vacío si no existe."""
+    try:
+        content, _ = outputs_config.read(path)
+        data = {"scenes": {}} if content is None else json.loads(content.decode("utf-8"), object_pairs_hook=unique_keys)
+        scenes = data["scenes"] if isinstance(data, dict) and set(data) == {"scenes"} else None
+        if (not isinstance(scenes, dict) or len(scenes) > MAX_SCENES
+                or not all(valid_scene(entries) and validate_scene_name(name) for name, entries in scenes.items())):
+            raise ValueError("scenes")
+    except (OSError, ValueError, RecursionError, DisplayError):
+        raise DisplayError(ERROR_SCENE_FILE) from None
+    return scenes
+
+
+def write_scenes(path, scenes):
+    """Escribe el archivo entero y en un solo paso, privado del usuario."""
+    content = json.dumps({"scenes": scenes}, ensure_ascii=False, sort_keys=True).encode()
+    if len(content) > outputs_config.MAX_FILE_BYTES:
+        raise DisplayError(ERROR_SCENE_LIMIT)
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        write_file(path, content, 0o600)
+    except OSError:
+        raise DisplayError(ERROR_SCENE_FILE) from None
+
+
+def scene_context(executor):
+    data = query(executor, "get_outputs")
+    outputs, scales, custom = describe(data)
+    return outputs, scales, custom, connector_keys(data, outputs)
+
+
+def scene_entries(outputs, scales, custom, keys):
+    """Las pantallas tal como están, cada una con la clave que la identifica entre conexiones."""
+    entries = []
+    for output in outputs:
+        entry = {"key": keys[output["name"]][0], "active": output["active"],
+                 **{key: output[key] for key in ("name", *IDENTITY_KEYS)}}
+        if output["active"]:
+            entry.update(layout_values(output, scales))
+            # Un modo que la pantalla no anuncia no se podría reponer: la escena no lo fija.
+            if output["name"] in custom:
+                del entry["mode"]
+        entries.append(entry)
+    return entries
+
+
+def scene_match(scene, outputs, keys):
+    """(pantallas de la escena con su conector de ahora, cuántas de las encendidas faltan).
+
+    El monitor se reconoce por su clave y también por marca, modelo y serie: no basta el conector.
+    Uno apagado en la escena que no está conectado no importa.
+    """
+    found = {keys[output["name"]][0]: output for output in outputs}
+    entries, missing = [], 0
+    for saved in scene:
+        output = found.get(saved["key"])
+        if output is None or not same_monitor(saved, output):
+            missing += saved.get("active") is not False
+            continue
+        entries.append({**{key: value for key, value in saved.items() if key != "key"}, "name": output["name"]})
+    return entries, missing
+
+
+def scene_changes(entries, outputs):
+    """Las pantallas de la escena que no están ya como pide: las que coinciden no reciben órdenes."""
+    current = {output["name"]: output for output in outputs}
+    changes = []
+    for entry in entries:
+        if entry.get("active") is False:
+            wanted = {"active": False}
+        else:
+            wanted = {"active": True, "power": True,
+                      **{key: value for key, value in entry.items() if key in SETTING_KEYS and key != "active"}}
+        if not matches([current[entry["name"]]], {entry["name"]: wanted}):
+            changes.append(entry)
+    return changes
+
+
+def list_scenes(executor):
+    """Las escenas guardadas, y si a cada una le falta algún monitor encendido."""
+    scenes = read_scenes(scenes_path())
+    if not scenes:
+        return {"ok": True, "scenes": []}
+    outputs, _, _, keys = scene_context(executor)
+    return {"ok": True, "scenes": [
+        {"name": name, "missing": scene_match(scenes[name], outputs, keys)[1] > 0}
+        for name in sorted(scenes, key=lambda text: (text.casefold(), text))]}
+
+
+def save_scene(executor, name):
+    """Guarda la disposición actual con ese nombre; si ya existía, la sustituye."""
+    validate_scene_name(name)
+    with output_lock():
+        outputs, scales, custom, keys = scene_context(executor)
+        require_image(outputs)
+        entries = scene_entries(outputs, scales, custom, keys)
+        for entry in entries:
+            validate_entry({key: value for key, value in entry.items() if key != "key"})
+        scenes = read_scenes(scenes_path())
+        if name not in scenes and len(scenes) >= MAX_SCENES:
+            raise DisplayError(ERROR_SCENE_LIMIT)
+        scenes[name] = entries
+        write_scenes(scenes_path(), scenes)
+    return {"ok": True}
+
+
+def delete_scene(name):
+    validate_scene_name(name)
+    with output_lock():
+        scenes = read_scenes(scenes_path())
+        if scenes.pop(name, None) is None:
+            raise DisplayError(ERROR_SCENE_UNKNOWN)
+        write_scenes(scenes_path(), scenes)
+    return {"ok": True}
+
+
+def apply_scene(executor, name):
+    """Repone la escena como `apply`: con su misma validación, comprobación y vuelta atrás.
+
+    Si falta un monitor encendido de la escena no se ordena nada.
+    """
+    validate_scene_name(name)
+    scene = read_scenes(scenes_path()).get(name)
+    if scene is None:
+        raise DisplayError(ERROR_SCENE_UNKNOWN)
+    outputs, _, _, keys = scene_context(executor)
+    entries, missing = scene_match(scene, outputs, keys)
+    if missing:
+        raise DisplayError(ERROR_SCENE_MISSING)
+    entries = scene_changes(entries, outputs)
+    if entries and apply_layout(executor, entries, unplaced=True):
+        return {"ok": True}
+    return {"ok": True, "unchanged": True}
 
 
 def rescue(executor):
@@ -1587,6 +1778,14 @@ def run(argv, executor=default_executor, tool=default_tool):
         return save(executor, parse_layout(args[0]))
     if action == "rescue" and not args:
         return rescue(executor)
+    if action == "scenes" and not args:
+        return list_scenes(executor)
+    if action == "scene-save" and len(args) == 1:
+        return save_scene(executor, args[0])
+    if action == "scene-delete" and len(args) == 1:
+        return delete_scene(args[0])
+    if action == "scene-apply" and len(args) == 1:
+        return apply_scene(executor, args[0])
     raise DisplayError(ERROR_USAGE)
 
 
