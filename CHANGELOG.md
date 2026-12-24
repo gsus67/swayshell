@@ -17,7 +17,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   consulta al abrir el panel y cuando cambia el conjunto de monitores activos, nunca al arrancar.
   Los subcomandos `brightness` y `brightness-set` de `display_cli.py` lanzan los programas sin
   shell, con tiempo máximo y con el dispositivo, el bus y el porcentaje validados. `ddcutil` se
-  ofrece como paquete opcional en el instalador (Fedora y Arch).
+  ofrece como paquete opcional en el instalador (Fedora y Arch); tras instalarlo hay que reiniciar
+  el equipo (su módulo `i2c-dev` y su permiso sobre los buses se aplican al reiniciar), y los
+  textos del panel lo dicen. Una lectura no pisa lo recién escrito (escritura y lectura no se
+  solapan), el brillo mínimo por DDC/CI nunca es 0, solo cuentan los buses i2c de la tarjeta de
+  vídeo, cada panel interno usa su propia retroiluminación (el que no la tiene queda sin control)
+  y cambiar un monitor por otro en el mismo conector vuelve a leer el brillo.
 
 - **El botón único de Eleven y CrystalShell ya no pierde el Bluetooth ni el volumen (#398).** Con
   esos temas la disposición apaga los módulos sueltos `bluetooth` y `audio`, pero el botón de

@@ -85,17 +85,22 @@ Item {
     property var brightness: []
     // Clave del último fallo al cambiar el brillo.
     property string brightnessError: ""
-    property string brightnessSeen: ""
+    // Pantallas encendidas con su identidad (conector, fabricante, modelo y serie): cambiar un monitor
+    // por otro en el mismo conector también obliga a leer el brillo de nuevo.
+    property string brightnessSeen: "[]"
+    // Se pidió leer mientras se leía o se escribía: se lee otra vez al terminar.
     property bool brightnessAgain: false
-    // Cambio pedido mientras se escribía otro: {item, percent}.
+    // Cambio pedido mientras se leía o se escribía: {item, percent}. Solo se guarda el último.
     property var brightnessNext: null
     // Un monitor desconectado deja de estar elegido: al volver no le quita el sitio al que se usa.
     onOutputsChanged: {
         if (!outputs.some(output => output.name === selectedName))
             selectedName = "";
-        const seen = outputs.filter(output => output.active).map(output => output.name).join(" ");
+        const seen = JSON.stringify(outputs.filter(output => output.active)
+            .map(output => [output.name, output.make, output.model, output.serial]));
         if (seen !== brightnessSeen) {
             brightnessSeen = seen;
+            brightnessError = "";
             readBrightness();
         }
     }
@@ -235,11 +240,13 @@ Item {
     }
 
     function readBrightness(): void {
-        brightnessError = "";
-        if (brightnessProbe.running)
+        // Una lectura junto a una escritura en el mismo bus las mezcla: la lectura espera a la escritura.
+        if (brightnessProbe.running || brightnessWriter.running) {
             brightnessAgain = true;
-        else
-            brightnessProbe.running = true;
+            return;
+        }
+        brightnessAgain = false;
+        brightnessProbe.running = true;
     }
 
     function brightnessOf(output: var): var {
@@ -249,7 +256,8 @@ Item {
     function setBrightness(item: var, percent: int): void {
         if (item === null || item.state !== "ok" || percent === item.percent)
             return;
-        if (brightnessWriter.running) {
+        // Una lectura anterior que termine después pisaría lo escrito: la escritura espera a la lectura.
+        if (brightnessWriter.running || brightnessProbe.running) {
             brightnessNext = {item: item, percent: percent};
             return;
         }
@@ -999,7 +1007,12 @@ Item {
             if (panel.brightnessAgain) {
                 panel.brightnessAgain = false;
                 panel.readBrightness();
+                return;
             }
+            const next = panel.brightnessNext;
+            panel.brightnessNext = null;
+            if (next !== null)
+                panel.setBrightness(panel.brightnessOf(next.item), next.percent);
         }
     }
 
@@ -1024,6 +1037,8 @@ Item {
             panel.brightnessNext = null;
             if (next !== null)
                 panel.setBrightness(panel.brightnessOf(next.item), next.percent);
+            else
+                panel.readBrightness();
         }
     }
 

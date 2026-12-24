@@ -248,7 +248,7 @@ son los de Fedora y Arch):
 | VPN | `wireguard-tools` | WireGuard |
 | Cortafuegos | `firewalld`, `iproute` (Fedora) o `iproute2` (Arch) | Panel del cortafuegos (en Arch también vale `ufw`) y lista de conexiones (`ss`) |
 | Controladores y firmware | `pciutils`, `fwupd` | Entradas del menú de inicio |
-| Energía y brillo | `power-profiles-daemon` (no se ofrece si está `tuned-ppd`), `brightnessctl`, `ddcutil` | Perfiles de energía y brillo; `ddcutil` da el brillo de los monitores externos (DDC/CI) en el panel de pantallas |
+| Energía y brillo | `power-profiles-daemon` (no se ofrece si está `tuned-ppd`), `brightnessctl`, `ddcutil` | Perfiles de energía y brillo; `ddcutil` da el brillo de los monitores externos (DDC/CI) en el panel de pantallas; tras instalarlo, reinicia el equipo (el módulo `i2c-dev` y el permiso sobre los buses de la tarjeta de vídeo se aplican al reiniciar) |
 | Audio | `pipewire`, `wireplumber`, `pulseaudio-utils` (Fedora) o `libpulse` (Arch) | Volumen, dispositivos y puertos (`pactl`) |
 | Privilegios | `polkit`, `systemd-udev` (Fedora) o `systemd` (Arch) | `pkexec` y regla udev del dispositivo Corsair |
 | Bloqueo | `swaylock`, `swayidle`, `procps-ng` | Pantalla de bloqueo |

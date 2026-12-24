@@ -1050,8 +1050,8 @@ deshacer y guardar):
 | `apply JSON` | Aplica una disposición completa. |
 | `restore JSON` | Como `apply`, pero omite las pantallas ausentes o apagadas y aplica el resto. |
 | `apply-save JSON` | Aplica como `restore` y, solo si se cumple, guarda como `save`. Si una pantalla presente ya no anuncia el modo pedido, aplica el resto, no guarda y responde `display.error_unreverted`. |
-| `brightness` | Brillo de cada pantalla encendida: `{"ok": true, "brightness": [{"name", "kind", "state", "percent", "ref"}]}`. `kind` es `backlight` (portátil, `brightnessctl`) o `ddc` (externa, `ddcutil`); `state` es `ok`, `missing` (falta la herramienta), `denied` (el usuario no puede abrir `/dev/i2c-*`), `no_bus` (el equipo no tiene ningún `/dev/i2c-*`) o `unsupported` (`ddcutil` no encuentra la pantalla o esta no da el brillo por DDC/CI); `percent` es `null` salvo en `ok`; `ref` es el dispositivo o el bus que luego recibe `brightness-set`. |
-| `brightness-set backlight\|ddc REF PORCENTAJE` | Fija el brillo (1 a 100) con el `ref` leído por `brightness`, validado antes de lanzar el programa. En `ddc` relee el máximo de la pantalla y escribe la proporción. Responde `{"ok": true, "percent": N}`. |
+| `brightness` | Brillo de cada pantalla encendida: `{"ok": true, "brightness": [{"name", "kind", "state", "percent", "ref"}]}`. `kind` es `backlight` (portátil, `brightnessctl`) o `ddc` (externa, `ddcutil`); `state` es `ok`, `missing` (falta la herramienta), `denied` (el usuario no puede abrir los `/dev/i2c-*` de la tarjeta de vídeo, los únicos para los que `ddcutil` instala permiso), `no_bus` (el equipo no tiene ningún `/dev/i2c-*`) o `unsupported` (hay buses i2c pero ninguno de vídeo, `ddcutil` no encuentra la pantalla, esta no da el brillo por DDC/CI o es un panel interno sin retroiluminación propia); `percent` es `null` salvo en `ok`; `ref` es el dispositivo o el bus que luego recibe `brightness-set`. |
+| `brightness-set backlight\|ddc REF PORCENTAJE` | Fija el brillo (1 a 100) con el `ref` leído por `brightness`, validado antes de lanzar el programa. En `ddc` relee el máximo de la pantalla y escribe la proporción (nunca 0: el mínimo es 1). Responde `{"ok": true, "percent": N}`. |
 
 `mode`, `scale`, `position`, `move`, `rotate`, `enable`, `disable` y `vrr` admiten un último argumento opcional con el
 monitor que se mostraba, tal como lo da `status`
@@ -1064,10 +1064,20 @@ vez y cuando cambia el conjunto de pantallas encendidas, nunca al arrancar la
 shell ni en cada evento de Sway. `brightnessctl` y `ddcutil` (paquetes de
 Fedora; `ddcutil` es opcional en el instalador) se ejecutan sin shell, con
 plazo y sin permisos de administrador: la shell no cambia grupos ni reglas
-`udev`. Si el usuario no puede acceder a `/dev/i2c-*` o falta una herramienta,
-el control de brillo de esa pantalla se muestra desactivado con la razón. Las
-escrituras del control son de una en una: si se mueve mientras se escribe, solo
-se envía el último valor.
+`udev`. Si el usuario no puede acceder a los `/dev/i2c-*` de la tarjeta de vídeo
+o falta una herramienta, el control de brillo de esa pantalla se muestra
+desactivado con la razón. Tras instalar `ddcutil` hay que reiniciar el equipo: su
+`modules-load.d` (`i2c-dev`) y su regla `udev` de `uaccess` solo se aplican al
+reiniciar. Cada panel interno (eDP, LVDS, DSI) usa la retroiluminación que el
+núcleo cuelga de su conector (`/sys/class/backlight`); con un solo panel y
+ninguna retroiluminación ligada a un conector vale la predeterminada de
+`brightnessctl`, y con varios paneles el que no tiene la suya queda sin control
+(`unsupported`), nunca comparte la de otro. Las lecturas y las escrituras no se
+solapan en el mismo bus: una escritura pedida durante una lectura espera a que
+acabe, y al terminar una escritura se vuelve a leer. Las escrituras del control
+son de una en una: si se mueve mientras se escribe, solo se envía el último valor.
+La lectura se repite si cambia el conjunto de pantallas encendidas o el monitor
+(fabricante, modelo o serie) de un conector.
 
 Sway solo admite posiciones `X Y` absolutas, así que `move` y `rotate` las
 calculan con el tamaño lógico de las pantallas encendidas y fijan la posición de

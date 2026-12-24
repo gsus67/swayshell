@@ -24,7 +24,9 @@ archivo: el bloque gestionado de outputs.conf.
 `rescue` enciende las pantallas si la configuración ha dejado apagadas todas.
 `brightness` lee el brillo de las pantallas encendidas: la interna (eDP, LVDS, DSI) con brightnessctl y las
 externas por DDC/CI con ddcutil, sin root ni cambios de grupos: si el usuario no puede abrir los buses
-i2c, lo dice (`state`) y no intenta elevar. Solo se ejecuta al abrir el panel, nunca al arrancar.
+i2c de una tarjeta de vídeo, lo dice (`state`) y no intenta elevar. Cada panel interno usa la
+retroiluminación que el núcleo cuelga de su conector; con varios paneles, el que no tiene la suya queda sin
+control. Solo se ejecuta al abrir el panel, nunca al arrancar.
 `brightness-set` recibe el `kind` y el `ref` (dispositivo o bus i2c) que dio `brightness`.
 Salida: un objeto JSON con "ok" y, si falla, una clave de error de I18n ("warnings" es
 la lista de claves de los avisos sobre algo que sí se ha hecho).
@@ -71,6 +73,14 @@ VERIFY_DELAY_SECONDS = 0.2
 # La detección de ddcutil recorre todos los buses: tarda más que una lectura.
 DETECT_TIMEOUT_SECONDS = 20
 MAX_I2C_BUSES = 64
+MAX_BACKLIGHTS = 16
+I2C_DEV_DIR = Path("/dev")
+I2C_SYS_DIR = Path("/sys/class/i2c-dev")
+BACKLIGHT_SYS_DIR = Path("/sys/class/backlight")
+# La regla udev de ddcutil solo da acceso (uaccess) a los buses cuyo ancestro es una tarjeta de vídeo.
+VIDEO_CLASS = re.compile(r"0x03[0-9a-f]{2}00", re.ASCII)
+MAX_SYSFS_ANCESTORS = 8
+CONNECTOR_DIR = re.compile(r"card\d+-([A-Za-z0-9._:-]{1,40})", re.ASCII)
 INTERNAL_PATTERN = re.compile(r"(eDP|LVDS|DSI)-\d{1,3}", re.ASCII)
 DEVICE_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", re.ASCII)
 BUS_PATTERN = re.compile(r"\d{1,3}", re.ASCII)
@@ -1258,15 +1268,60 @@ def installed(path):
     return os.access(path, os.X_OK)
 
 
-def i2c_state():
-    """«ok» si el usuario puede abrir algún bus i2c; «none» si no hay ninguno; «denied» si no puede.
+def video_bus(sys_dir, name):
+    """Si el bus i2c cuelga de una tarjeta de vídeo (clase PCI 0x03), como pide la regla udev de ddcutil."""
+    try:
+        path = (sys_dir / name).resolve(strict=True)
+    except (OSError, RuntimeError):
+        return False
+    for folder in [path, *path.parents][:MAX_SYSFS_ANCESTORS]:
+        try:
+            with (folder / "class").open("r", encoding="ascii", errors="replace") as handle:
+                return VIDEO_CLASS.fullmatch(handle.read(16).strip()) is not None
+        except OSError:
+            continue
+    return False
 
-    Solo mira permisos de /dev: no ejecuta nada ni intenta elevar.
+
+def i2c_state(dev_dir=None, sys_dir=None):
+    """Si el usuario puede abrir un bus i2c de una tarjeta de vídeo, el único que da la regla de ddcutil.
+
+    «ok»; «none» si no hay ningún /dev/i2c-*; «no_video» si hay, pero ninguno es de vídeo (solo SMBus u
+    otros); «denied» si hay alguno de vídeo y el usuario no puede abrirlo. Solo mira permisos y sysfs: no
+    ejecuta nada ni intenta elevar.
     """
-    buses = sorted(Path("/dev").glob("i2c-[0-9]*"))[:MAX_I2C_BUSES]
-    if not buses:
+    dev_dir = I2C_DEV_DIR if dev_dir is None else Path(dev_dir)
+    sys_dir = I2C_SYS_DIR if sys_dir is None else Path(sys_dir)
+    names = sorted(bus.name for bus in dev_dir.glob("i2c-[0-9]*"))[:MAX_I2C_BUSES]
+    if not names:
         return "none"
-    return "ok" if any(os.access(bus, os.R_OK | os.W_OK) for bus in buses) else "denied"
+    video = [name for name in names if video_bus(sys_dir, name)]
+    if not video:
+        return "no_video"
+    return "ok" if any(os.access(dev_dir / name, os.R_OK | os.W_OK) for name in video) else "denied"
+
+
+def backlight_connectors(sys_dir=None):
+    """Retroiluminación de cada conector, por sysfs: {conector: dispositivo}.
+
+    El núcleo cuelga la retroiluminación de un panel del directorio de su conector (cardN-eDP-1).
+    Las que no cuelgan de uno (acpi_video0, por ejemplo) no constan.
+    """
+    sys_dir = BACKLIGHT_SYS_DIR if sys_dir is None else Path(sys_dir)
+    found = {}
+    try:
+        names = sorted(entry.name for entry in sys_dir.iterdir())[:MAX_BACKLIGHTS]
+    except OSError:
+        return found
+    for name in names:
+        try:
+            parent = (sys_dir / name).resolve(strict=True).parent.name
+        except (OSError, RuntimeError):
+            continue
+        match = CONNECTOR_DIR.fullmatch(parent)
+        if match and valid_device(name):
+            found.setdefault(match.group(1), name)
+    return found
 
 
 def valid_device(name):
@@ -1308,33 +1363,53 @@ def read_vcp(tool, bus):
 
 
 def ddc_unavailable():
-    """Por qué no se puede usar DDC/CI sin más, o None: «missing», «denied» o «no_bus»."""
+    """Por qué no se puede usar DDC/CI sin más, o None: «missing», «denied», «no_bus» o «unsupported».
+
+    «unsupported»: hay buses i2c, pero ninguno de una tarjeta de vídeo.
+    """
     if not installed(DDCUTIL):
         return "missing"
-    return {"none": "no_bus", "denied": "denied"}.get(i2c_state())
+    return {"none": "no_bus", "denied": "denied", "no_video": "unsupported"}.get(i2c_state())
+
+
+def read_backlights(internal, tool):
+    """Da a cada panel interno su retroiluminación y la lee.
+
+    Cada uno recibe la que el núcleo cuelga de su conector. Con un solo panel y sin ninguna ligada a un
+    conector, vale la predeterminada de brightnessctl. Con varios paneles, el que no tiene la suya queda
+    sin control: dos paneles no pueden compartir el mismo dispositivo.
+    """
+    owned = backlight_connectors()
+    for entry in internal:
+        device = owned.get(entry["name"])
+        if device is None and len(internal) > 1:
+            continue
+        argv = [BRIGHTNESSCTL, "--machine-readable", "--class=backlight"]
+        if device is not None:
+            argv += ["--device", device]
+        reading = parse_backlight(tool([*argv, "info"], TIMEOUT_SECONDS))
+        if reading is not None:
+            entry.update(state="ok", percent=reading["percent"], ref=reading["device"])
 
 
 def read_brightness(executor, tool):
     """Brillo de cada pantalla encendida: la interna con brightnessctl y las externas por DDC/CI."""
-    entries, external = [], []
-    backlight = None
+    entries, external, internal = [], [], []
     for output in parse_outputs(query(executor, "get_outputs")):
         if not output["active"]:
             continue
         entry = {"name": output["name"], "kind": "ddc", "state": "unsupported", "percent": None, "ref": ""}
         entries.append(entry)
-        if not INTERNAL_PATTERN.fullmatch(output["name"]):
+        if INTERNAL_PATTERN.fullmatch(output["name"]):
+            entry["kind"] = "backlight"
+            internal.append(entry)
+        else:
             external.append(entry)
-            continue
-        entry["kind"] = "backlight"
-        if not installed(BRIGHTNESSCTL):
+    if internal and not installed(BRIGHTNESSCTL):
+        for entry in internal:
             entry["state"] = "missing"
-            continue
-        if backlight is None:
-            backlight = parse_backlight(tool(
-                [BRIGHTNESSCTL, "--machine-readable", "--class=backlight", "info"], TIMEOUT_SECONDS)) or {}
-        if backlight:
-            entry.update(state="ok", percent=backlight["percent"], ref=backlight["device"])
+    elif internal:
+        read_backlights(internal, tool)
     # Sin pantallas externas no se ejecuta ddcutil.
     reason = ddc_unavailable() if external else None
     buses = parse_detect(tool([DDCUTIL, "detect"], DETECT_TIMEOUT_SECONDS)) if external and reason is None else {}
@@ -1372,7 +1447,8 @@ def set_brightness(kind, ref, value, tool):
     reading = read_vcp(tool, ref)
     if reading is None:
         raise DisplayError(ERROR_BRIGHTNESS)
-    wanted = round(percent * reading[1] / 100)
+    # Nunca 0: en un monitor con un máximo pequeño 1 % redondea a 0 y apagaría la luz (el mínimo es 1).
+    wanted = max(1, round(percent * reading[1] / 100))
     if tool([DDCUTIL, "--bus", ref, "setvcp", "10", str(wanted)], TIMEOUT_SECONDS) is None:
         raise DisplayError(ERROR_BRIGHTNESS)
     return {"ok": True, "percent": round(wanted / reading[1] * 100)}
