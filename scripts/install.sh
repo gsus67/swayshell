@@ -1,6 +1,25 @@
 #!/usr/bin/env bash
+# Without Python the catalogs cannot be loaded: the system language picks between the
+# Spanish and English texts written in this file.
+# system_language prints "en" or "es" from the first of LC_ALL, LC_MESSAGES and LANG that has a value.
+system_language() {
+    case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
+        en|en[_-]*|en.*|en@*) printf 'en\n' ;;
+        *) printf 'es\n' ;;
+    esac
+}
+
+# pick SPANISH ENGLISH [ARGUMENT...] prints one of them as a printf format.
+pick() {
+    local format=$1
+    if [[ $(system_language) == en ]]; then format=$2; fi
+    shift 2
+    # shellcheck disable=SC2059 # both formats are literals from this file
+    printf -- "$format" "$@"
+}
+
 if (( EUID == 0 )); then
-    printf 'Ejecuta el instalador con tu usuario.\n' >&2
+    pick 'Ejecuta el instalador con tu usuario.\n' 'Run the installer as your own user.\n' >&2
     exit 1
 fi
 
@@ -20,37 +39,36 @@ message() {
     if [[ -z $translator ]]; then
         # These messages are needed before Python can load the catalogs.
         case $1 in
-            install.missing_dependencies) printf 'Faltan dependencias obligatorias: %s\n' "${2#*=}" ;;
-            install.required_prompt) printf '¿Instalar las dependencias obligatorias? [S/n]\n' ;;
+            install.missing_dependencies)
+                pick 'Faltan dependencias obligatorias: %s.\n' 'Missing required dependencies: %s.\n' "${2#*=}" ;;
+            install.required_prompt)
+                pick '¿Instalar las dependencias obligatorias? [S/n]\n' 'Install the required dependencies? [Y/n]\n' ;;
             install.ui_dependencies_prompt)
-                printf 'La ventana del instalador necesita estos programas: %s. ¿Instalarlos ahora? [S/n]\n' "${2#*=}" ;;
-            install.package_command) printf 'Comando de instalación:\n' ;;
-            install.package_terminal_title) printf 'Instalar · swayshell\n' ;;
-            install.package_manager_missing) printf 'Instala las dependencias desde los repositorios oficiales del sistema.\n' ;;
+                pick 'La ventana del instalador necesita estos programas: %s. ¿Instalarlos ahora? [S/n]\n' \
+                    'The installer window needs these programs: %s. Install them now? [Y/n]\n' "${2#*=}" ;;
+            install.package_command) pick 'Comando de instalación:\n' 'Package installation command:\n' ;;
+            install.package_terminal_title) pick 'Instalar · swayshell\n' 'Install · swayshell\n' ;;
+            install.package_manager_missing)
+                pick 'No hay un gestor de paquetes compatible disponible con sudo. Instala las dependencias desde los repositorios oficiales del sistema.\n' \
+                    'No supported package manager is available with sudo. Install the dependencies from your system'\''s official repositories.\n' ;;
             install.invalid_home)
-                case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
-                    en|en[_-]*|en.*) printf 'HOME must be an absolute path other than /.\n' ;;
-                    *) printf 'HOME debe ser una ruta absoluta distinta de /.\n' ;;
-                esac
-                ;;
+                pick 'HOME debe ser una ruta absoluta distinta de /.\n' 'HOME must be an absolute path other than /.\n' ;;
             install.fedora_key_missing)
-                case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
-                    en|en[_-]*|en.*) printf 'The Fedora package signature key was not found. Check the fedora-gpg-keys package.\n' ;;
-                    *) printf 'No se encontró la clave de firma de los paquetes de Fedora. Comprueba el paquete fedora-gpg-keys.\n' ;;
-                esac
-                ;;
+                pick 'No se encontró la clave de firma de los paquetes de Fedora. Comprueba el paquete fedora-gpg-keys.\n' \
+                    'The Fedora package signature key was not found. Check the fedora-gpg-keys package.\n' ;;
             install.package_terminal_missing)
-                case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
-                    en|en[_-]*|en.*)
-                        printf 'Package installation requires an interactive terminal or a Sway session with foot.\n' ;;
-                    *)
-                        printf 'La instalación de paquetes requiere una terminal interactiva o una sesión de Sway con foot.\n' ;;
-                esac
-                ;;
-            install.required_unavailable|install.python_required)
-                printf 'Se necesita Python 3.11 o posterior. Consulta docs/INSTALACION.md.\n' ;;
-            install.unknown_option) printf 'Opción desconocida: %s\n' "${2#*=}" ;;
-            install.usage) printf 'Uso: %s [--yes] [--dry-run] [--uninstall] [--keep-original-bar] [--no-reload]\n' "${2#*=}" ;;
+                pick 'La instalación de paquetes requiere una terminal interactiva o una sesión de Sway con foot.\n' \
+                    'Package installation requires an interactive terminal or a Sway session with foot.\n' ;;
+            install.required_unavailable)
+                pick 'Instala las dependencias obligatorias antes de continuar. Consulta docs/INSTALACION.md.\n' \
+                    'Install the required dependencies before continuing. See docs/INSTALACION.md.\n' ;;
+            install.python_required)
+                pick 'Se necesita Python 3.11 o posterior. Consulta docs/INSTALACION.md.\n' \
+                    'Python 3.11 or later is required. See docs/INSTALACION.md.\n' ;;
+            install.unknown_option) pick 'Opción desconocida: %s\n' 'Unknown option: %s\n' "${2#*=}" ;;
+            install.usage)
+                pick 'Uso: %s [--yes] [--uninstall] [--dry-run] [--keep-original-bar] [--no-reload]\n' \
+                    'Usage: %s [--yes] [--uninstall] [--dry-run] [--keep-original-bar] [--no-reload]\n' "${2#*=}" ;;
         esac
         return
     fi
@@ -61,12 +79,12 @@ sys.path.insert(0, sys.argv[1])
 from swayshell.config import configured_language
 from swayshell.i18n import t, using_language
 
-with using_language(configured_language()):
-    fields = dict(arg.split("=", 1) for arg in sys.argv[3:])
+with using_language(configured_language(fallback=sys.argv[2])):
+    fields = dict(arg.split("=", 1) for arg in sys.argv[4:])
     if "reason_key" in fields:
         fields["reason"] = t(fields.pop("reason_key"))
-    print(t(sys.argv[2], **fields))
-' "$root/lib" "$@"
+    print(t(sys.argv[3], **fields))
+' "$root/lib" "$(system_language)" "$@"
 }
 
 fail() {
@@ -114,7 +132,7 @@ done
 check_destinations() {
     if [[ ${HOME:-} != /* || ${HOME:-} =~ ^/+$ ]]; then fail install.invalid_home; fi
     [[ -n $translator ]] || return 0
-    "$translator" -I -B - "$root/lib" <<'DESTINATIONS'
+    "$translator" -I -B - "$root/lib" "$(system_language)" <<'DESTINATIONS'
 import os
 import sys
 from pathlib import Path
@@ -124,7 +142,7 @@ from swayshell.config import configured_language
 from swayshell.i18n import t, using_language
 
 def translated(key, **fields):
-    with using_language(configured_language()):
+    with using_language(configured_language(fallback=sys.argv[2])):
         return t(key, **fields)
 home = Path(os.environ.get("HOME", ""))
 if not home.is_absolute() or home.resolve() == Path("/"):
@@ -840,15 +858,13 @@ else
     fi
     if ! $dry_run; then
         seed_language=$("$translator" -I -B -c '
-import os
-import re
 import sys
 
 sys.path.insert(0, sys.argv[1])
 from swayshell.config import configured_language
 
-print(configured_language(fallback=re.split(r"[_@.-]", os.environ.get("LANG", ""), maxsplit=1)[0]))
-' "$root/lib")
+print(configured_language(fallback=sys.argv[2]))
+' "$root/lib" "$(system_language)")
     fi
     if $gui; then seed_language=$ui_lang; fi
     if ! available mise; then

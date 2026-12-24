@@ -41,6 +41,122 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   copia). `.git/info/exclude` no hace falta aislarlo: la comprobación del árbol ya cuenta
   como sucio cualquier archivo ignorado (salvo cachés de Python) y la fusión usa
   `--no-overwrite-ignore`.
+- **El instalador habla español o inglés también sin Python (#375).** Sin Python 3.11 el
+  instalador no puede cargar los catálogos y casi todos sus mensajes (dependencias que faltan,
+  preguntas de instalación, uso, opción desconocida, Python necesario) salían solo en español, y
+  el aviso de ejecución como root no se traducía nunca. Ahora todos esos textos se ofrecen en
+  español e inglés según el idioma del sistema (`LC_ALL`, `LC_MESSAGES` o `LANG`, en ese orden de
+  prioridad; `LANGUAGE` se ignora), con una única función `pick` en lugar de repetir la
+  comprobación en cada mensaje. Con Python 3.11, los mensajes del instalador y el primer idioma
+  que ofrece la ventana del instalador (y con él el primer idioma guardado) siguen ahora el mismo
+  idioma del sistema, con la misma prioridad `LC_ALL`, `LC_MESSAGES`, `LANG`, de modo que no
+  cambian de idioma cuando Python pasa a estar disponible. Esto aplica si `config.json` no existe
+  o no fija `es` ni `en`; el `lang` de `config.json` del usuario sigue mandando. Nuevas
+  pruebas, con perfil aislado, comprueban el idioma de los mensajes del instalador sin Python en
+  el `PATH`, ese mismo idioma con Python y sin `config.json`, y la negativa a ejecutarse como root
+  (esta última ejecuta solo el bloque de `scripts/install.sh` que la contiene, sin tocar el
+  `PATH`); otra compara cada texto escrito en `scripts/install.sh` con su clave de `i18n/es.json`
+  e `i18n/en.json`, también sin tocar el `PATH`, de modo que un texto que se desvíe del catálogo
+  hace fallar la suite.
+- **Se instala solo el RPM que se verificó (#381).** `dnf5` volvía a abrir por ruta, tras
+  pedir la contraseña, el RPM que el programa había comprobado en un directorio del usuario,
+  y `localpkg_gpgcheck` está apagado por defecto: un archivo cambiado en ese intervalo se
+  instalaba sin comprobar. Ahora los RPM de ChatGPT y de umu-launcher se copian como root a un
+  directorio temporal propiedad de root, se comprueba allí su SHA-256 (en ChatGPT, el que el
+  programa calculó y mostró antes de confirmar; en umu-launcher, la huella fijada en el programa)
+  y solo entonces los abre `dnf5`; si el archivo cambió, no se instala. La copia se hace en
+  flujo, calculando la huella a la vez, sin leer el archivo entero en memoria. Un fallo de
+  disco (lleno, error de entrada/salida) sale con un mensaje traducido y no con una traza como
+  root; un corte de terminal, una terminación o Ctrl-C mientras se copia borran el directorio, y
+  una vez que `dnf5` está instalando ni el script ni el menú lo matan: esperan a que termine
+  (Ctrl-C y el corte de terminal también llegan a `dnf5` directamente, y lo que haga entonces
+  depende de `dnf5` y de `rpm`). Por la misma razón, Ctrl-C con `sudo` en marcha ya no lo mata
+  con SIGKILL (dejando el script de root huérfano): el programa espera a que termine y avisa de
+  la interrupción, sin traza. Todo fallo de verificación (enlace, FIFO, tamaño, archivo que no
+  abre, huella distinta) sale con el mismo mensaje de que el archivo cambió, uno por producto
+  (ChatGPT o umu-launcher), y solo un error de disco tiene otro mensaje. El flujo de ChatGPT
+  enseña el comando que se ejecuta como root antes de pedir confirmación. Lo que corre como
+  root pasa a ser, además de `dnf5`, un script mínimo de Python en línea
+  (`sudo -- /usr/bin/python3 -I -c …`): se ve en el comando que se revisa, y una regla de
+  `sudoers` que solo permita `dnf5` ya no basta. El RPM de ChatGPT se instala
+  además con `--setopt=localpkg_gpgcheck=True`, de modo que `dnf5` sigue comprobando la firma
+  del archivo que abre, y con los repositorios oficiales (`--repo=`) y `--exclude=kernel,kernel-*`
+  de #380. El script no se fía de nada que controle el usuario: abre el origen
+  sin seguir un enlace en el propio archivo, exige un archivo regular de hasta 10 MiB (umu) o
+  512 MiB (ChatGPT) (una FIFO o un dispositivo no lo bloquean ni llenan el disco), crea el
+  directorio en `/var/tmp` sin mirar `TMPDIR` y le da a `dnf5` un entorno limpio (`PATH` fijo,
+  y solo `LANG`, `LANGUAGE`, `LC_*` y `TERM`).
+  Las pruebas comprueban los parámetros de `dnf5` y ejecutan la copia y la comprobación con un
+  archivo válido, otro sustituido, un enlace, una FIFO y uno demasiado grande, y que `dnf5`
+  recibe el entorno limpio y no una variable inyectada. Una señal que llega durante la limpieza
+  del directorio, tras salir de la copia por un archivo distinto, ya no lo deja en `/var/tmp`.
+- **Pantallas: pestañas «Uso diario» y «Ajustes» en el panel (#214).** El panel de Pantallas y teclado se
+  divide en dos pestañas, manejables con el teclado: «Uso diario» (distribución de teclado, lienzo e
+  «Identificar») y «Ajustes», con lo del monitor elegido: encender o apagar (nunca el último encendido, lo
+  rechaza también el CLI), orientación con un icono por ángulo, resolución y frecuencia (solo los modos que
+  anuncia Sway; la frecuencia, si la resolución en uso tiene varias), escala y sincronización adaptable (VRR).
+  El botón de la sincronización adaptable está siempre visible, pero solo se puede pulsar si Sway informa de
+  su estado; si no, o si al probarla la pantalla sigue sin activarla con todo lo demás como se pidió, queda
+  desactivado, se explica y no hay error ni cambio falso (cualquier otro fallo, de otra pantalla o de otro
+  campo, sí es un error y no la marca). Esa pantalla se vuelve a probar al reconectarla o al reiniciar la
+  shell, y el aviso de la cuenta atrás dice a qué estado se vuelve. Encender una pantalla le busca sitio sin
+  pisar a las demás, y no mueve las otras ni cierra sus huecos (una activa sin imagen cuenta como recién
+  encendida). Todo cambio que pueda dejar una pantalla sin imagen conserva la cuenta atrás de 15 s, la
+  vuelta atrás y el guardado. El CLI añade `vrr NOMBRE on|off`
+  (con `{"ok": true, "unsupported": true}` si no se admite), el campo `vrr` de `status` y de `apply`, y guarda
+  `adaptive_sync` solo si Sway lo informa; `enable`, `disable` y `vrr` aceptan el monitor mostrado. Textos nuevos
+  en es y en, iconos de orientación nuevos y pruebas del CLI y del panel.
+- **Discos: no se sobrescriben los cambios de `/etc/fstab` hechos mientras se espera la
+  confirmación (#379).** `/etc/fstab` se leía antes de confirmar y no se volvía a comparar
+  antes de instalar la versión preparada, de modo que un cambio hecho durante la espera se
+  perdía. Ahora el reemplazo es un único comando ya elevado (`sudo /usr/bin/python3 -I -c`, sin
+  shell) que recibe por la entrada estándar el texto leído al preparar el cambio (no la copia,
+  que `sudo` crea ilegible para el usuario), compara `/etc/fstab` con él y, solo si coincide,
+  lo sustituye con un renombrado atómico; las rutas van como argumentos, sin archivo que el
+  usuario pueda cambiar entre la comprobación y el uso. Si difiere, se aborta sin tocar el archivo, se
+  retiran el archivo preparado y el punto creado y se avisa (`FSTAB_CHANGED`, código 10,
+  `startmenu.disks_fstab_changed`; el 6 sigue siendo `MNT_LINK`). Un fallo antes del reemplazo
+  ya no restaura la copia (pisaría un cambio hecho entre la copia y ese paso): solo la
+  restaura un fallo posterior; si no se puede retirar el archivo preparado o el punto creado,
+  se avisa (`CLEANUP_FAILED`, código 11, `startmenu.disks_cleanup_failed`). El aviso de «sin
+  tocar» también cubre los cambios durante los pasos previos. Las pruebas cambian el archivo
+  durante la espera y tras los pasos previos, con las tres acciones (activar, reparar y
+  desactivar), y comprueban que se conserva, también con un paso que falla.
+- **Discos: «Reparar iconos y miniaturas» no ejecuta nada con `sudo` antes de confirmar
+  (#383).** La consulta `sudo semanage fcontext -l -C -n` se lanzaba antes de preguntar,
+  así que `sudo` pedía la contraseña y ejecutaba un comando con privilegios sin que el
+  usuario hubiera aceptado. Ahora el terminal muestra los tres comandos, pide la
+  confirmación y solo entonces lanza la consulta (tras volver a comprobar el disco);
+  si hay conflicto o falla, se detiene sin cambiar nada. Las pruebas comprueban que
+  cancelar, o un disco que cambia durante la pregunta, no ejecutan ninguna orden.
+- **ChatGPT: la instalación del RPM se limita a los repositorios oficiales y excluye el
+  kernel (#380).** El `sudo dnf5 install` del RPM de ChatGPT no restringía `--repo=` ni
+  llevaba `--exclude=kernel,kernel-*` (la instalación de umu sí), así que sus dependencias
+  podían resolverse desde cualquier repositorio habilitado y arrastrar el kernel. Ahora
+  usa `dnf_install_context()`, añade ambas opciones y `--` antes de la ruta, y rechaza la
+  instalación si los repositorios oficiales cambian tras la confirmación. Esa comprobación
+  se hace también antes de descargar el RPM (hasta 512 MiB): si no hay ningún repositorio
+  oficial de Fedora, muestra un aviso específico (es/en) y no descarga ni instala; si
+  cambian tras la confirmación, el aviso también dice ese motivo. Nuevas
+  pruebas que lo fijan y actualización de `docs/STARTMENU.md`.
+- **Pantallas: se colocan arrastrando sus rectángulos en un lienzo (#214).** El panel de Pantallas y teclado
+  sustituye los botones Izquierda, Derecha, Encima y Debajo por un lienzo donde cada monitor encendido es un
+  rectángulo a escala de su tamaño lógico (escala y giro incluidos) que enseña solo el número de la pantalla,
+  el mismo que «Identificar». Se arrastra con el ratón, con un contorno
+  que muestra dónde quedará, o se mueve con las flechas del teclado; se imanta a las demás pantallas sin
+  huecos ni solapes, se alinea con sus bordes y su centro, y no deja una pantalla aislada del resto. El
+  lienzo tiene foco y nombre accesibles, y cada movimiento pasa por la confirmación con cuenta atrás de 15 s
+  y la reversión de siempre. Solo se muestran los ajustes del monitor elegido (en el lienzo o en una fila de
+  botones numerados, que también llega a las apagadas) y un botón «Identificar» muestra unos segundos un
+  número grande en cada pantalla. La geometría vive en `Geometry.js`, con pruebas propias; el lienzo
+  lleva el monitor a su sitio con `display_cli.py move NOMBRE X Y`, que además deja toda la
+  disposición sin huecos y empezando en `0 0` (Xwayland puede fallar con coordenadas negativas) dentro de la
+  misma confirmación: si se cancela o se agota la cuenta atrás, vuelven todas las pantallas que se
+  movieron. `position` admite también el monitor mostrado, para no mover otro que ocupe el
+  conector. Textos nuevos en es y en; se retiran los de los cuatro botones. Si el lienzo, «Identificar» o
+  un botón de monitor tienen el teclado y la lectura los recrea o los oculta (por ejemplo, al desconectar
+  una pantalla), el foco vuelve al mismo control o, si ya no existe, a la primera fila de ajustes, en vez de
+  salirse del panel.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del
@@ -564,9 +680,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `main` avanzaba. La [guía de instalación](docs/INSTALACION.md) explica cómo pasar de una
   copia Git a un release anterior.
 - **Pantallas: posición y rotación desde el panel (parte 5, refs #214).** El panel gira cada
-  pantalla y, con dos o más encendidas, la coloca a la izquierda, derecha, encima o debajo de
-  las demás (`display_cli.py place` y `rotate`, que calculan las posiciones con el tamaño
-  lógico). Los cambios de escala, modo, posición y giro piden confirmación: a los 15 s, o al
+  pantalla y, con dos o más encendidas, la coloca respecto a las demás (`display_cli.py move`
+  y `rotate`, que calculan las posiciones con el tamaño lógico y dejan la disposición sin
+  huecos y desde `0 0`). Los cambios de escala, modo, posición y giro piden confirmación: a los 15 s, o al
   cancelar o cerrar el panel, vuelve lo anterior (si al cerrarlo una pantalla ya no está o está
   apagada, vuelve en las demás); al confirmar, se guarda la disposición (antes, la escala se
   aplicaba sin preguntar ni guardar). Si cambia el tamaño de una pantalla, las vecinas se

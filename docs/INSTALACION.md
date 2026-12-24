@@ -188,6 +188,22 @@ Sin ninguna de esas opciones, se omite la instalación de paquetes incluso
 con `--yes`.
 swayshell requiere Python 3.11 o posterior y un gestor de usuario de systemd.
 
+Sin Python 3.11 el instalador no puede cargar los catálogos de idioma y muestra
+sus mensajes (dependencias que faltan, preguntas de instalación, uso, opción
+desconocida, Python necesario y negativa a ejecutarse como root) con los textos
+en español e inglés escritos en `scripts/install.sh`. El idioma lo decide la
+primera de estas variables que tenga valor: `LC_ALL`, `LC_MESSAGES` y `LANG`
+(en ese orden). Si su valor es `en`, `en_XX`, `en-XX`, `en.codificación` o
+`en@modificador`, el instalador habla inglés; con cualquier otro valor, o si
+ninguna está definida, habla español. `LANGUAGE` se ignora.
+
+Con Python 3.11 la regla es la misma, de modo que los mensajes no cambian de
+idioma cuando Python pasa a estar disponible: el `lang` de `config.json` del
+usuario manda siempre, y solo si ese archivo no existe o no fija `es` ni `en`
+se usa el idioma del sistema descrito arriba. La ventana del instalador sigue
+esta misma regla para el idioma que marca de entrada, que es el primero que se
+guarda si no se elige otro.
+
 El instalador incluye siempre `bubblewrap` (`bwrap`) e `icoutils` (`icotool` y
 `wrestool`) en la confirmación general de dependencias. Se usan para extraer
 los iconos de programas de Windows en un entorno aislado. Si falta algún
