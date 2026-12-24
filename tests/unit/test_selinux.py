@@ -702,7 +702,8 @@ class BridgeTests(unittest.TestCase):
                 with self.subTest(language=language, file_type=name):
                     self.assertTrue(catalog.get("selinux.ctx_access_" + name, "").strip())
             with self.subTest(language=language, over="home"):
-                self.assertTrue(catalog.get("selinux.ctx_access_user_home_t_over_home", "").strip())
+                # A whole home is refused with any type, so no warning is left for it.
+                self.assertNotIn("selinux.ctx_access_user_home_t_over_home", catalog)
 
     def test_the_access_warning_of_user_home_t_says_what_each_service_needs_and_can_do(self):
         # httpd_read_user_content is enough for the web server to read home files, and Samba with its
@@ -718,24 +719,18 @@ class BridgeTests(unittest.TestCase):
         }
         for language, needed_clauses in clauses.items():
             catalog = json.loads((ROOT / f"i18n/{language}.json").read_text())
-            for key in ("selinux.ctx_access_user_home_t", "selinux.ctx_access_user_home_t_over_home"):
-                for needed in needed_clauses:
-                    with self.subTest(language=language, key=key, needed=needed):
-                        self.assertIn(needed, catalog[key])
-                with self.subTest(language=language, key=key, claim="both web booleans"):
-                    self.assertNotRegex(catalog[key], r"a la vez|\bboth\b")
+            key = "selinux.ctx_access_user_home_t"
+            for needed in needed_clauses:
+                with self.subTest(language=language, key=key, needed=needed):
+                    self.assertIn(needed, catalog[key])
+            with self.subTest(language=language, key=key, claim="both web booleans"):
+                self.assertNotRegex(catalog[key], r"a la vez|\bboth\b")
 
-    def test_the_warning_over_a_home_does_not_claim_that_the_key_labels_kept_services_out(self):
+    def test_the_texts_on_homes_do_not_claim_that_the_key_labels_kept_services_out(self):
         # ssh_home_t and gpg_secret_t are home content too: the same booleans already let the web
         # server and Samba in, so no text may say the keys were protected before or that
         # relabelling widens who reaches them.
-        clauses = {"es": "con los mismos booleanos los servicios ya podían llegar a ellas",
-                   "en": "the same booleans already let services reach them"}
         texts = {}
-        for language, clause in clauses.items():
-            texts[language] = json.loads((ROOT / f"i18n/{language}.json").read_text())[
-                "selinux.ctx_access_user_home_t_over_home"]
-            self.assertIn(clause, texts[language])
         guide = (ROOT / "docs/SELINUX.md").read_text(encoding="utf-8")
         start = guide.index("- **Carpetas personales:**")
         texts["SELINUX.md"] = guide[start:guide.index("\n- **", start + 1)]
@@ -781,6 +776,20 @@ class BridgeTests(unittest.TestCase):
         for where, text in texts.items():
             with self.subTest(where=where):
                 self.assertIn(".netrc", text)
+
+    def test_the_texts_on_returning_to_enforcing_say_it_lasts_until_the_restart(self):
+        # `setenforce 1` is not written to the boot configuration: with SELINUX=permissive in it the
+        # computer comes back as permissive, and both the confirmation and the result must say so.
+        for language, word in (("es", "reiniciar"), ("en", "restart")):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text())
+            for key in ("selinux.enforcing_confirm_restart", "selinux.enforcing_applied_until_restart"):
+                with self.subTest(language=language, key=key):
+                    self.assertIn(word, catalog[key])
+                    self.assertIn("permissive", catalog[key])
+        service = (ROOT / "shell/core/SelinuxService.qml").read_text(encoding="utf-8")
+        view = (ROOT / "shell/core/SelinuxSummaryView.qml").read_text(encoding="utf-8")
+        self.assertIn('configMode === "permissive"', service)
+        self.assertIn('view.selinux.configMode === "permissive"', view)
 
     def test_the_document_names_every_error_the_bridge_may_answer(self):
         text = (ROOT / "docs/SELINUX.md").read_text(encoding="utf-8")
@@ -1659,23 +1668,25 @@ class PureContextTests(NoIOTestCase):
         self.assertGreater(len(too_long), se.PATH_MAX_LENGTH)
 
     # A whole home, and hidden folders of a home with whatever they hold.
-    EXPOSING_HOMES = ("/home/ana", "/home/ana(/.*)?", "/home/ana/.ssh", "/home/ana/.ssh(/.*)?",
-                      "/home/ana/.config/app(/.*)?", "/home/ana/docs/.git(/.*)?", "/home/.snapshots/x")
+    WHOLE_HOMES = ("/home/ana", "/home/ana(/.*)?")
+    HIDDEN_IN_HOMES = ("/home/ana/.ssh", "/home/ana/.ssh(/.*)?", "/home/ana/.gnupg(/.*)?",
+                       "/home/ana/.config/app(/.*)?", "/home/ana/docs/.git(/.*)?", "/home/.snapshots/x")
+    EXPOSING_HOMES = WHOLE_HOMES + HIDDEN_IN_HOMES
     OPEN_PATTERNS = ("/home/ana/web", "/home/ana/web(/.*)?", "/home/ana/www/site.example.com(/.*)?",
                      "/srv/.hidden(/.*)?", "/srv/ana", "/var/www/.well-known(/.*)?", "/mnt/disk")
 
-    def test_a_service_type_never_opens_a_whole_home_or_a_hidden_folder_of_one(self):
-        service_types = [name for name in se.FILE_CONTEXT_TYPES if name != "user_home_t"]
-        self.assertEqual(len(service_types), len(se.FILE_CONTEXT_TYPES) - 1)
+    def test_no_type_ever_covers_a_whole_home_or_a_hidden_folder_of_one(self):
+        # user_home_t too: over /home/ana(/.*)? the restorecon -R that follows would replace
+        # ssh_home_t of .ssh and gpg_secret_t of .gnupg with it.
+        self.assertIn("user_home_t", se.FILE_CONTEXT_TYPES)
         for pattern in self.EXPOSING_HOMES:
-            for file_type in service_types:
+            for file_type in se.FILE_CONTEXT_TYPES:
                 with self.subTest(pattern=pattern, file_type=file_type):
                     self.reject("selinux.home_type_refused", se.validate_file_context, pattern, file_type)
                     self.reject("selinux.home_type_refused", se.build_set_file_context, pattern, file_type,
                                 CONTEXT_BINARIES)
-            # The ordinary label of a home opens nothing, and a rule already there can still be removed.
+            # A rule already there can still be removed, whatever its type was.
             with self.subTest(pattern=pattern):
-                self.assertEqual(se.validate_file_context(pattern, "user_home_t"), (pattern, "user_home_t"))
                 self.assertEqual(se.validate_remove_file_context(pattern), pattern)
         for pattern in self.OPEN_PATTERNS:
             for file_type in se.FILE_CONTEXT_TYPES:
@@ -2158,11 +2169,23 @@ class ContextBackendTests(unittest.TestCase):
         self.assertNotIn("followUp", result)
         self.assertEqual({call[0] for call in run.calls}, {GETENFORCE, PKEXEC})
 
-    def test_a_service_type_over_a_hidden_folder_of_a_home_is_never_run(self):
-        for function in (se.preview_context, se.set_context):
-            with self.subTest(function=function.__name__), self.assertRaises(se.SelinuxError) as raised:
-                self.plan(function, "/home/ana/.ssh(/.*)?", HTTPD, run=no_run)
-            self.assertEqual(str(raised.exception), "selinux.home_type_refused")
+    def test_a_rule_over_a_whole_home_or_a_hidden_folder_of_one_is_never_run(self):
+        for pattern, file_type in (("/home/ana/.ssh(/.*)?", HTTPD), ("/home/ana(/.*)?", "user_home_t"),
+                                   ("/home/ana", "user_home_t"), ("/home/ana(/.*)?", HTTPD)):
+            for function in (se.preview_context, se.set_context):
+                with self.subTest(function=function.__name__, pattern=pattern, file_type=file_type), \
+                        self.assertRaises(se.SelinuxError) as raised:
+                    self.plan(function, pattern, file_type, run=no_run)
+                self.assertEqual(str(raised.exception), "selinux.home_type_refused")
+
+    def test_an_old_user_home_rule_over_a_whole_home_is_removed_and_not_offered_back(self):
+        # Putting it back would make restorecon -R replace ssh_home_t and gpg_secret_t again.
+        pattern = "/home/ana(/.*)?"
+        local = POLICY_FILES + "file_contexts.local"
+        files = {**FILE_RULES, local: FILE_RULES[local] + f"{pattern}\tsystem_u:object_r:user_home_t:s0\n"}
+        result, run = self.plan(se.remove_context, pattern, readers=readers(files=files))
+        self.assertEqual((result["ok"], result["revert"]), (True, None))
+        self.assertEqual(run.privileged()[0], [PKEXEC, SEMANAGE, "fcontext", "-d", pattern])
 
     def test_an_old_rule_over_a_hidden_home_folder_is_removed_and_not_offered_back(self):
         pattern = "/home/ana/.ssh(/.*)?"

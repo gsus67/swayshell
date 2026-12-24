@@ -424,17 +424,19 @@ interfaz muestra antes de ejecutarla (diseño: `docs/DISENO-SELINUX-FIREWALL.md`
   espacios, metacaracteres, un `+` justo detrás de un `.` (`.+` es un comodín que casa
   también con `/`: `/srv/.+` etiquetaría todo `/srv`) ni caracteres no ASCII. Nada se
   normaliza: lo que no encaja se rechaza con `selinux.path_invalid`.
-- **Carpetas personales:** salvo `user_home_t` (la etiqueta normal de una carpeta
-  personal), todos los tipos de la lista dejan entrar a algún servicio. Por eso no se pueden
-  asignar a una carpeta personal entera (`/home/ana`) ni a nada oculto que haya en ella:
-  carpetas ocultas y lo que contienen (`/home/ana/.ssh`, `/home/ana/.config/app`) o
-  archivos ocultos sueltos (`/home/ana/.netrc`). Se rechaza con
-  `selinux.home_type_refused`, también en las soluciones sugeridas por las alertas. Una
-  carpeta concreta y visible (`/home/ana/web`) sí se admite. Una regla así que ya exista se
-  puede quitar, pero no se ofrece reponerla. La confirmación de cada regla dice quién gana
-  acceso. `user_home_t` sí se admite ahí, pero puede sustituir etiquetas más específicas
-  (las de la propia carpeta personal, las claves SSH o las claves GPG), así que la
-  confirmación lo avisa. Las etiquetas de las claves SSH y GPG ya cuentan como contenido
+- **Carpetas personales:** ni una carpeta personal entera ni nada oculto dentro de ella
+  admite una regla con ningún tipo de la lista, `user_home_t` incluido: ni
+  `/home/ana` ni `/home/ana(/.*)?`, ni carpetas ocultas y lo que contienen
+  (`/home/ana/.ssh`, `/home/ana/.config/app`) ni archivos ocultos sueltos
+  (`/home/ana/.netrc`). Esas rutas tienen etiquetas propias (`ssh_home_t` para las claves
+  SSH, `gpg_secret_t` para las GPG) y una regla sobre ellas, o sobre la carpeta personal que
+  las contiene, las cambiaría en el `restorecon -R` posterior, con lo que se quitaría esa
+  protección y podría romperse el acceso por clave pública. Una carpeta personal ya tiene su
+  etiqueta normal y no necesita regla. Se rechaza con `selinux.home_type_refused`, también
+  en las soluciones sugeridas por las alertas. Una carpeta concreta y visible
+  (`/home/ana/web`) sí se admite. Una regla así que ya exista se puede quitar, pero no se
+  ofrece reponerla. La confirmación de cada regla dice quién gana acceso. Las etiquetas de
+  las claves SSH y GPG ya cuentan como contenido
   personal: con los mismos booleanos los servicios ya podían llegar a ellas, y la etiqueta
   anterior no las cerraba a los servicios. El servidor web lee el contenido personal con
   `httpd_read_user_content`, aunque `httpd_enable_homedirs` esté desactivado, y Samba, con
@@ -443,8 +445,9 @@ interfaz muestra antes de ejecutarla (diseño: `docs/DISENO-SELINUX-FIREWALL.md`
   Límites: la comprobación mira solo la ruta, trata `/home/<nombre>` como una carpeta
   personal y no consulta las cuentas. Con carpetas personales anidadas
   (`/home/dominio/ana`), `/home/dominio/ana` cuenta como una carpeta visible cualquiera y
-  admite todos los tipos sin ese aviso (`/home/dominio` y `/home/dominio/ana/.ssh` sí se
-  rechazan). Y una regla sobre una carpeta visible con sus subcarpetas
+  admite todos los tipos (`/home/dominio` y `/home/dominio/ana/.ssh` sí se
+  rechazan), aunque su `restorecon -R` alcanzaría las carpetas `.ssh` y `.gnupg` de esa
+  cuenta. Y una regla sobre una carpeta visible con sus subcarpetas
   (`/home/ana/docs(/.*)?`) abarca también lo oculto que haya dentro
   (`/home/ana/docs/.git`). Revisa la ruta antes de confirmar.
 - **`+` y `.` en el patrón de una regla:** `semanage` lee el patrón como expresión
@@ -954,8 +957,8 @@ sugerencia se rechace o quede fuera del límite), un `restorecon` sugerido nunca
 `restorecon -R`, derivado del patrón. Un nombre de booleano fuera de `known_names` da
 `reason_boolean_unknown`. Un `setsebool -P` que active un booleano que solo puede durar
 hasta reiniciar (véase «Booleanos delicados») da `reason_session_only`: `advanced` y
-además no copiable. Una regla que abriría a un servicio una carpeta personal entera
-o algo oculto en ella (ver **Carpetas personales**) da `reason_home`.
+además no copiable. Una regla sobre una carpeta personal entera
+o sobre algo oculto en ella, con cualquier tipo (ver **Carpetas personales**), da `reason_home`.
 
 Las correcciones del adaptador (prefijo, ruta del programa, comillas, `1`/`0` a
 `on`/`off`, `-v`) se devuelven como claves `selinux.alert.norm_*` en `normalizations`,
@@ -1082,7 +1085,12 @@ cuántos hay.
   Una solución que ya se está aplicando, las de booleanos y la vuelta a Enforcing no se tocan.
 - Mientras se aplica un cambio, la página no cede la selección ni retiene el teclado, para
   que Polkit pueda pedir la autorización.
-- El resumen ofrece «Volver a Enforcing» solo en modo permisivo, con confirmación.
+- El resumen ofrece «Volver a Enforcing» solo en modo permisivo, con confirmación. El
+  cambio dura solo hasta reiniciar (`setenforce` no toca la configuración de arranque):
+  si `configMode` es `permissive`, la confirmación (`selinux.enforcing_confirm_restart`) y
+  el resultado (`selinux.enforcing_applied_until_restart`) avisan de que el equipo volverá
+  a `permissive` al encenderse. Esa clave la elige la interfaz a partir de `configMode`;
+  el ayudante sigue respondiendo `selinux.enforcing_applied`.
 
 Pruebas: `tests/unit/test_security_window.py` (vista, ventana y teclado) y
 `tests/unit/test_startmenu_maintenance.py` (orden de instalación).

@@ -9,6 +9,26 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **SELinux: ninguna regla cubre una carpeta personal entera ni nada oculto de ella, con
+  ningún tipo, y «Volver a Enforcing» avisa de que dura hasta reiniciar (#407, #408).** La regla
+  de etiqueta de archivo `/home/ana/.ssh(/.*)?` con `user_home_t` se aceptaba (solo se
+  rechazaban los demás tipos) y, tras `restorecon`, cambiaba `ssh_home_t` y `gpg_secret_t` por
+  `user_home_t`: quitaba esa protección a las claves SSH y GPG y podía romper el acceso por
+  clave pública. Lo mismo ocurría con `/home/ana(/.*)?` (o `/home/ana`) y `user_home_t`: el
+  `restorecon -R` posterior recorría `.ssh` y `.gnupg`. Ahora cualquier componente oculto bajo
+  `/home` y cualquier carpeta personal entera se rechazan con cualquier tipo, `user_home_t`
+  incluido (`selinux.home_type_refused`, también en la interfaz, las alertas y el aviso del
+  texto); una carpeta personal ya tiene su etiqueta normal y no necesita regla, y una carpeta
+  visible concreta (`/home/ana/web`) sigue admitida. Se retira el aviso «sobre una carpeta
+  personal entera» (`selinux.ctx_access_user_home_t_over_home`), que ya no tiene uso. Por otra
+  parte, «Volver a Enforcing»
+  ejecuta `setenforce 1`, que dura solo hasta reiniciar: con `SELINUX=permissive` en la
+  configuración de arranque el equipo vuelve a `permissive` al encenderse y ni la confirmación ni
+  el resultado lo decían. Ahora, con `configMode` en `permissive`, la confirmación
+  (`selinux.enforcing_confirm_restart`) y el resultado (`selinux.enforcing_applied_until_restart`)
+  lo avisan, en español e inglés. Documentado en `docs/SELINUX.md` y
+  `docs/DISENO-SELINUX-FIREWALL.md`.
+
 - **El botón único de Eleven y CrystalShell ya no pierde el Bluetooth ni el volumen (#398).** Con
   esos temas la disposición apaga los módulos sueltos `bluetooth` y `audio`, pero el botón de
   Ajustes rápidos solo dibujaba red, volumen y batería: el Bluetooth desaparecía de la barra y el

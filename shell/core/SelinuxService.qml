@@ -903,6 +903,13 @@ Scope {
         actionApplying = false;
     }
 
+    // The change of mode lasts until the next restart: with the boot configuration in permissive mode
+    // the result says so, as the confirmation did.
+    function appliedMessageKey(key: string): string {
+        return key === "selinux.enforcing_applied" && configMode === "permissive"
+            ? "selinux.enforcing_applied_until_restart" : key;
+    }
+
     function failAction(key: string): void {
         actionOk = false;
         actionMessageKey = key;
@@ -963,7 +970,7 @@ Scope {
                     handled = true;
                     if (parsed.ok) {
                         actionOk = true;
-                        actionMessageKey = parsed.messageKey;
+                        actionMessageKey = appliedMessageKey(parsed.messageKey);
                         actionRevert = lastAction.revert;
                     } else {
                         failAction(errorKey(parsed.messageKey));

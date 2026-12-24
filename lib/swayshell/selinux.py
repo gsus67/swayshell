@@ -133,9 +133,8 @@ FILE_CONTEXT_TYPES = (
     "public_content_t", "public_content_rw_t", "user_home_t", "container_file_t", "virt_image_t",
 )
 PORT_TYPES = ("ssh_port_t", "http_port_t", "dns_port_t", "smtp_port_t", "vnc_port_t", "syncthing_port_t")
-# The one type of FILE_CONTEXT_TYPES that is the ordinary label of a home. Every other one lets a
-# service into the files, so none may cover a whole home of /home or anything hidden in one.
-HOME_FILE_TYPE = "user_home_t"
+# No type of FILE_CONTEXT_TYPES may cover a whole home of /home or anything hidden in one: the
+# `restorecon -R` that follows would replace ssh_home_t and gpg_secret_t (or let a service in).
 PORT_PROTOCOLS = ("tcp", "udp")
 # Roots a path must be strictly below, compared by components (never by text prefix).
 ALLOWED_ROOTS = (("srv",), ("mnt",), ("media",), ("var", "www"), ("home",))
@@ -601,14 +600,17 @@ def validate_file_type(file_type):
     return file_type
 
 
-def _exposes_home(pattern, file_type):
-    """Whether the rule would let a service into a whole home, or into something hidden in /home.
+def _exposes_home(pattern):
+    """Whether the rule is refused inside /home: a whole home, or anything hidden in one.
 
-    Pure; `pattern` is already validated. Hidden folders of a home hold keys, sessions and settings.
+    Pure; `pattern` is already validated. A whole home (`/home/ana`, with or without the suffix)
+    holds `.ssh` and `.gnupg`, which carry their own labels (`ssh_home_t`, `gpg_secret_t`): a rule
+    over it, `user_home_t` too, makes the next `restorecon -R` replace them. The same goes for
+    anything hidden below: nothing of the sort is accepted, whatever the type. What remains is a
+    visible folder of a home (`/home/ana/web`); the ordinary label of a home needs no rule.
     """
     root, *below = _checked_components(_pattern_base(pattern))
-    return (file_type != HOME_FILE_TYPE and root == "home"
-            and (len(below) == 1 or any(name.startswith(".") for name in below)))
+    return root == "home" and (len(below) == 1 or any(name.startswith(".") for name in below))
 
 
 def validate_file_context(pattern, file_type):
@@ -617,7 +619,7 @@ def validate_file_context(pattern, file_type):
     Pure; the path is judged first, then the type, then the two together (`_exposes_home`).
     """
     pattern, file_type = validate_file_pattern(pattern), validate_file_type(file_type)
-    if _exposes_home(pattern, file_type):
+    if _exposes_home(pattern):
         raise SelinuxError("selinux.home_type_refused")
     return pattern, file_type
 
@@ -1061,7 +1063,7 @@ def _remove_context_plan(pattern, binaries, run, euid, readers):
         steps.append(build_restorecon(base, True, binaries))
     revert, revert_argvs = None, []
     # A type that left the closed list, or that would open a home again, is not offered back.
-    if seen["type"] in FILE_CONTEXT_TYPES and not _exposes_home(pattern, seen["type"]):
+    if seen["type"] in FILE_CONTEXT_TYPES and not _exposes_home(pattern):
         # Putting the rule back relabels the folder as the removal did (2.3), when it exists.
         relabel = base if len(steps) > 1 else None
         revert = {"action": "set-context", "pattern": pattern, "type": seen["type"], "relabelPath": relabel}

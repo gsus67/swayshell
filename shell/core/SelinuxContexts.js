@@ -7,8 +7,6 @@
 
 const fileTypes = ["httpd_sys_content_t", "httpd_sys_rw_content_t", "httpd_cache_t", "samba_share_t",
     "public_content_t", "public_content_rw_t", "user_home_t", "container_file_t", "virt_image_t"];
-// The ordinary label of a home; mirrors HOME_FILE_TYPE of the helper (lib/swayshell/selinux.py).
-const homeFileType = "user_home_t";
 const portTypes = ["ssh_port_t", "http_port_t", "dns_port_t", "smtp_port_t", "vnc_port_t", "syncthing_port_t"];
 const protocols = ["tcp", "udp"];
 const roots = [["srv"], ["mnt"], ["media"], ["var", "www"], ["home"]];
@@ -118,25 +116,28 @@ function validFileType(type) {
     return fileTypes.indexOf(type) >= 0;
 }
 
-// A whole home of /home, or something hidden in one (keys, sessions, settings).
-function coversHome(pattern) {
+// A whole home of /home (/home/user).
+function wholeHome(pattern) {
     const parts = components(splitPattern(pattern).base);
-    return parts !== null && parts[0] === "home"
-        && (parts.length === 2 || parts.slice(1).some(name => name.startsWith(".")));
+    return parts !== null && parts[0] === "home" && parts.length === 2;
 }
 
-// A service type over one of those: the helper refuses it. user_home_t is the ordinary label of a home.
-function exposesHome(pattern, type) {
-    return type !== homeFileType && coversHome(pattern);
+// Something hidden in /home (keys, sessions, settings): it carries its own labels.
+function hiddenInHome(pattern) {
+    const parts = components(splitPattern(pattern).base);
+    return parts !== null && parts[0] === "home" && parts.slice(1).some(name => name.startsWith("."));
 }
 
-// The sentence that says who gets access with that rule. user_home_t over a whole home or over
-// something hidden in it can replace tighter labels, so it has its own warning.
-function accessKey(type, pattern) {
-    if (!validFileType(type))
-        return "";
-    const overHome = type === homeFileType && coversHome(pattern);
-    return "selinux.ctx_access_" + type + (overHome ? "_over_home" : "");
+// The helper refuses a whole home and anything hidden in one, with any type (user_home_t too: the
+// restorecon that follows would replace ssh_home_t and gpg_secret_t). Mirrors _exposes_home of
+// lib/swayshell/selinux.py.
+function exposesHome(pattern) {
+    return hiddenInHome(pattern) || wholeHome(pattern);
+}
+
+// The sentence that says who gets access with that rule.
+function accessKey(type) {
+    return validFileType(type) ? "selinux.ctx_access_" + type : "";
 }
 
 function validPortType(type) {

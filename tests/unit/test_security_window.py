@@ -1978,7 +1978,7 @@ ShellRoot {
         check("relabel_valid", idleView.relabelValid && named(idleView, "selinuxCtxRelabelReview").interactive);
         idleView.relabelPath = "";
         idleView.removePattern = "";
-        // A service type never opens a whole home or a hidden folder of one, and the field says why.
+        // A whole home or a hidden folder of one is refused (service type here), and the field says why.
         for (const bad of ["/home/ana", "/home/ana/.ssh", "/home/ana/docs/.git"]) {
             idleView.filePath = bad;
             check("home_refused_" + bad, !idleView.fileValid && !named(idleView, "selinuxCtxFileReview").interactive
@@ -1986,7 +1986,7 @@ ShellRoot {
         }
         idleView.filePath = "/home/ana/web";
         check("home_folder_valid", idleView.fileValid && named(idleView, "selinuxCtxFileReview").interactive);
-        // The same with the suffix typed: the rule is the typed path as it is, still refused for a service type,
+        // The same with the suffix typed: the rule is the typed path as it is, still refused,
         // with the reason under the field and the option fixed with its note (the path itself is valid).
         for (const bad of ["/home/ana(/.*)?", "/home/ana/.ssh(/.*)?", "/home/ana/docs/.git(/.*)?"]) {
             idleView.filePath = bad;
@@ -2001,20 +2001,15 @@ ShellRoot {
         idleView.filePath = "/home/ana/web(/.*)?";
         check("home_folder_typed_suffix_valid", idleView.fileValid && !idleView.fileHomeRefused
             && named(idleView, "selinuxCtxFileReview").interactive);
+        // user_home_t is refused over a whole home too (the restorecon that follows would replace
+        // ssh_home_t and gpg_secret_t), and over something hidden: like any other type.
         idleView.fileType = "user_home_t";
-        idleView.filePath = "/home/ana(/.*)?";
-        check("home_label_typed_suffix", idleView.fileValid && !idleView.fileHomeRefused
-            && named(idleView, "selinuxCtxFilePath").description === ""
-            && idleView.summaryFor(idleView.fileRequest)
-                .endsWith("\n" + I18n.t("selinux.ctx_access_user_home_t_over_home")));
-        // user_home_t is admitted there, and the confirmation warns that it can open protected files.
-        idleView.fileType = "user_home_t";
-        for (const home of ["/home/ana", "/home/ana/.ssh", "/home/ana/docs/.git"]) {
-            idleView.filePath = home;
-            check("home_label_" + home, idleView.fileValid && named(idleView, "selinuxCtxFileReview").interactive
-                && named(idleView, "selinuxCtxFilePath").description === ""
-                && idleView.summaryFor(idleView.fileRequest)
-                    .endsWith("\n" + I18n.t("selinux.ctx_access_user_home_t_over_home")));
+        for (const hidden of ["/home/ana", "/home/ana(/.*)?", "/home/ana/.ssh", "/home/ana/docs/.git",
+                              "/home/ana/.ssh(/.*)?", "/home/ana/.gnupg(/.*)?"]) {
+            idleView.filePath = hidden;
+            check("home_label_hidden_refused_" + hidden, !idleView.fileValid && idleView.fileHomeRefused
+                && !named(idleView, "selinuxCtxFileReview").interactive
+                && named(idleView, "selinuxCtxFilePath").description === I18n.t("selinux.home_type_refused"));
         }
         idleView.filePath = "/home/ana/web";
         check("home_label_plain", idleView.summaryFor(idleView.fileRequest)
@@ -3978,11 +3973,9 @@ ShellRoot {
         labelled.alerts[0].suggestions[0].fields = {operation: "fcontext", pattern: "/home/ana(/.*)?",
             type: "user_home_t"};
         sel.applyAlertsParsed(labelled);
-        named(view, "selinuxSuggestionApply_0_0").clicked();
-        check("fix_over_home", named(view, "selinuxAlertsConfirmationText").text
-            === I18n.t("selinux.alerts_fix_confirm", {source: view.alerts[0].source})
-                + "\n" + I18n.t("selinux.ctx_access_user_home_t_over_home"));
-        view.cancelConfirmation();
+        // user_home_t over a whole home would make restorecon replace ssh_home_t and gpg_secret_t.
+        check("home_label_not_offered", named(view, "selinuxSuggestionApply_0_0") === null
+            && sel.alerts[0].suggestions[0].reason === "selinux.alert.reason_home");
         sel.applyAlertsParsed(page);
     }
 
@@ -4082,7 +4075,7 @@ ShellRoot {
     function followingAccess() {
         for (const [pattern, type, key] of [
                 ["/srv/web(/.*)?", "httpd_sys_content_t", "selinux.ctx_access_httpd_sys_content_t"],
-                ["/home/ana(/.*)?", "user_home_t", "selinux.ctx_access_user_home_t_over_home"]]) {
+                ["/home/ana/web(/.*)?", "user_home_t", "selinux.ctx_access_user_home_t"]]) {
             againView.armFollow({action: "set-context", pattern: pattern, type: type, relabelPath: null}, false);
             check("follow_access_" + type, againView.confirming
                 && named(againView, "selinuxAlertsConfirmationText").text
@@ -4133,6 +4126,15 @@ ShellRoot {
         mode.lastAction = {action: "set-enforcing", fields: {operation: "enforcing"}, revert: null};
         mode.completeAction(0, 0, JSON.stringify({ok: true, messageKey: "selinux.enforcing_applied"}));
         check("mode_hidden", !shown(modeView, "selinuxAlertsResult"));
+        check("mode_result_plain", mode.actionOk && mode.actionMessageKey === "selinux.enforcing_applied");
+        // `setenforce 1` lasts until the next restart: with the boot configuration in permissive mode the
+        // result says so (and only that result: any other key goes through as it came).
+        mode.configMode = "permissive";
+        mode.lastAction = {action: "set-enforcing", fields: {operation: "enforcing"}, revert: null};
+        mode.completeAction(0, 0, JSON.stringify({ok: true, messageKey: "selinux.enforcing_applied"}));
+        check("mode_result_until_restart", mode.actionOk
+            && mode.actionMessageKey === "selinux.enforcing_applied_until_restart");
+        check("mode_other_key_plain", mode.appliedMessageKey("selinux.boolean_applied") === "selinux.boolean_applied");
     }
 
     function returning() {
@@ -4151,6 +4153,17 @@ ShellRoot {
             && !permissive.actionApplying);
         permissiveView.cancelConfirmation();
         check("enforcing_cancel", !permissiveView.confirming && permissive.actionRequest === null);
+        check("enforcing_confirm_plain", named(permissiveView, "selinuxEnforcingConfirmationText").text
+            === I18n.t("selinux.enforcing_confirm"));
+        // With the boot configuration in permissive mode the confirmation says it lasts until the restart.
+        permissive.applyOutput(0, 0, JSON.stringify({ok: true, status: "ok", mode: "permissive",
+                                                     policy: "targeted", configMode: "permissive", messageKey: ""}));
+        button.clicked();
+        check("enforcing_confirm_restart", permissiveView.confirming
+            && named(permissiveView, "selinuxEnforcingConfirmationText").text
+                === I18n.t("selinux.enforcing_confirm") + "\n" + I18n.t("selinux.enforcing_confirm_restart"));
+        permissiveView.cancelConfirmation();
+        permissive.applyOutput(0, 0, summary("permissive"));
         button.clicked();
         permissive.actionPreviewRestart = false;
         permissive.completeActionPreview(0, 0, JSON.stringify({ok: true, messageKey: "",
