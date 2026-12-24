@@ -38,9 +38,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ignorar `.git/info/attributes` de la propia copia, que podría reescribir los scripts
   (`eol`, `ident`): la actualización del menú, el instalador y `scripts/bootstrap.sh` se
   niegan si existe, aunque esté vacío (con pruebas de que el bootstrap falla sin tocar la
-  copia). `.git/info/exclude` no hace
-  falta aislarlo: la comprobación del árbol ya cuenta como sucio cualquier archivo ignorado
-  (salvo cachés de Python) y la fusión usa `--no-overwrite-ignore`.
+  copia). `.git/info/exclude` no hace falta aislarlo: la comprobación del árbol ya cuenta
+  como sucio cualquier archivo ignorado (salvo cachés de Python) y la fusión usa
+  `--no-overwrite-ignore`.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del

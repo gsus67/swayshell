@@ -969,8 +969,9 @@ class ShellUpdateTests(unittest.TestCase):
         return {"core.hooksPath": switch_and_back}
 
     def bootstrap_controls(self):
-        # `--dry-run` only runs config, symbolic-ref, ls-files and status: none of them runs a hook,
-        # and `status` and `ls-files -v` (scripts/bootstrap.sh) are the ones that consult fsmonitor.
+        # `--dry-run` (scripts/bootstrap.sh) only runs config, symbolic-ref, ls-files and status.
+        # None of them runs a hook; core.fsmonitor is the only exception, consulted by `status`
+        # and `ls-files -v`.
         return {"core.fsmonitor": lambda destination: self.git(destination, "status", "--porcelain")}
 
     def recording_git(self):
