@@ -12,16 +12,22 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Se instala solo el RPM que se verificó (#381).** `dnf5` volvía a abrir por ruta, tras
   pedir la contraseña, el RPM que el programa había comprobado en un directorio del usuario,
   y `localpkg_gpgcheck` está apagado por defecto: un archivo cambiado en ese intervalo se
-  instalaba sin comprobar. El RPM de ChatGPT se instala ahora con
-  `--setopt=localpkg_gpgcheck=True`, de modo que `dnf5` comprueba la firma del archivo que
-  abre. El de umu-launcher se copia como root a un directorio temporal propiedad de root, se
-  comprueba allí su SHA-256 y solo entonces lo abre `dnf5`; si no coincide, no se instala. El
-  script que corre como root no se fía de nada que controle el usuario: abre el origen sin
-  seguir enlaces simbólicos, exige un archivo regular de hasta 10 MiB (una FIFO o un
-  dispositivo no lo bloquean ni llenan el disco), crea el directorio en `/var/tmp` sin mirar
-  `TMPDIR` y le da a `dnf5` un entorno limpio.
-  Las pruebas comprueban el parámetro de `dnf5` y ejecutan la copia y la comprobación con un
-  archivo válido y otro sustituido.
+  instalaba sin comprobar. Ahora los RPM de ChatGPT y de umu-launcher se copian como root a un
+  directorio temporal propiedad de root, se comprueba allí su SHA-256 (el que el programa
+  calculó y mostró antes de confirmar) y solo entonces los abre `dnf5`; si el archivo cambió,
+  no se instala. La copia se hace en flujo, calculando la huella a la vez, sin leer el archivo
+  entero en memoria. Lo que corre como root pasa a ser, además de `dnf5`, un script mínimo de
+  Python en línea (`sudo -- /usr/bin/python3 -I -c …`): se ve en el comando que se revisa, y
+  una regla de `sudoers` que solo permita `dnf5` ya no basta. El RPM de ChatGPT se instala
+  además con `--setopt=localpkg_gpgcheck=True`, de modo que `dnf5` sigue comprobando la firma
+  del archivo que abre. El script no se fía de nada que controle el usuario: abre el origen
+  sin seguir un enlace en el propio archivo, exige un archivo regular de hasta 10 MiB (umu) o
+  512 MiB (ChatGPT) (una FIFO o un dispositivo no lo bloquean ni llenan el disco), crea el
+  directorio en `/var/tmp` sin mirar `TMPDIR` y le da a `dnf5` un entorno limpio (`PATH` fijo,
+  y solo `LANG`, `LANGUAGE`, `LC_*` y `TERM`).
+  Las pruebas comprueban los parámetros de `dnf5` y ejecutan la copia y la comprobación con un
+  archivo válido, otro sustituido, un enlace, una FIFO y uno demasiado grande, y que `dnf5`
+  recibe el entorno limpio y no una variable inyectada.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del
