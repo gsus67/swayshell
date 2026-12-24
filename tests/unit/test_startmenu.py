@@ -436,6 +436,12 @@ ShellRoot {
         property int before: 0
         property int seen: -1
         onTriggered: {
+            // Without its clock the probe would have no limit of its own: fail at once (#436).
+            if (!(isFinite(launchedAt) && limit > 0)) {
+                console.error("CATALOGUE_NOCLOCK", "PROBE_LAUNCHED_AT and PROBE_LIMIT_MS are required");
+                Qt.exit(1);
+                return;
+            }
             if (Date.now() - launchedAt > limit) {
                 console.error("CATALOGUE_TIMEOUT", step, "after", Date.now() - launchedAt, "ms");
                 Qt.exit(1);
@@ -501,6 +507,12 @@ ShellRoot {
         readonly property double limit: Number(Quickshell.env("PROBE_LIMIT_MS"))
         property var report: ({})
         onTriggered: {
+            // Without its clock the probe would have no limit of its own: fail at once (#436).
+            if (!(isFinite(launchedAt) && limit > 0)) {
+                console.error("ABANDONED_NOCLOCK", "PROBE_LAUNCHED_AT and PROBE_LIMIT_MS are required");
+                Qt.exit(1);
+                return;
+            }
             if (Date.now() - launchedAt > limit) {
                 console.error("ABANDONED_TIMEOUT", phase, "after", Date.now() - launchedAt, "ms");
                 Qt.exit(1);
@@ -581,6 +593,12 @@ ShellRoot {
         property int seen: -1
         property var report: ({})
         onTriggered: {
+            // Without its clock the probe would have no limit of its own: fail at once (#436).
+            if (!(isFinite(launchedAt) && limit > 0)) {
+                console.error("GUIDE_NOCLOCK", "PROBE_LAUNCHED_AT and PROBE_LIMIT_MS are required");
+                Qt.exit(1);
+                return;
+            }
             if (Date.now() - launchedAt > limit) {
                 console.error("GUIDE_TIMEOUT", phase, "after", Date.now() - launchedAt, "ms");
                 Qt.exit(1);
@@ -718,6 +736,12 @@ ShellRoot {
         readonly property double limit: Number(Quickshell.env("PROBE_LIMIT_MS"))
         property var report: ({})
         onTriggered: {
+            // Without its clock the probe would have no limit of its own: fail at once (#436).
+            if (!(isFinite(launchedAt) && limit > 0)) {
+                console.error("PENDING_NOCLOCK", "PROBE_LAUNCHED_AT and PROBE_LIMIT_MS are required");
+                Qt.exit(1);
+                return;
+            }
             if (Date.now() - launchedAt > limit) {
                 console.error("PENDING_TIMEOUT", phase, "after", Date.now() - launchedAt, "ms");
                 Qt.exit(1);
@@ -821,6 +845,12 @@ ShellRoot {
         readonly property double limit: Number(Quickshell.env("PROBE_LIMIT_MS"))
         property var report: ({})
         onTriggered: {
+            // Without its clock the probe would have no limit of its own: fail at once (#436).
+            if (!(isFinite(launchedAt) && limit > 0)) {
+                console.error("WINDOWS_NOCLOCK", "PROBE_LAUNCHED_AT and PROBE_LIMIT_MS are required");
+                Qt.exit(1);
+                return;
+            }
             if (Date.now() - launchedAt > limit) {
                 console.error("WINDOWS_TIMEOUT", phase, "after", Date.now() - launchedAt, "ms");
                 Qt.exit(1);
@@ -1114,6 +1144,10 @@ class CatalogueScanTests(unittest.TestCase):
 
 
 class DesktopEntryTests(unittest.TestCase):
+    # Seconds. The keyboard probe gives up at the limit, counted from the launch of qs, before the test is killed.
+    PROBE_LIMIT = 100
+    PROBE_TIMEOUT = 120
+
     @classmethod
     def setUpClass(cls):
         try:
@@ -1479,14 +1513,14 @@ class DesktopEntryTests(unittest.TestCase):
             "XDG_DATA_DIRS": str(self.root / "empty"), "XDG_DATA_HOME": str(data_home),
             "PATH": f"{self.root}{os.pathsep}{os.defpath}",
             # The probe counts its 100 s from here, not from its first tick: qs may take long to start.
-            **probe_clock(100, 120),
+            **probe_clock(self.PROBE_LIMIT, self.PROBE_TIMEOUT),
         }
         environment.pop("WAYLAND_DISPLAY", None)
         try:
             result = run_in_group(
                 [QS, "-p", str(session / "shell.qml"), "--no-color"],
                 # About 24 s on an idle computer, its own inner waits included; a loaded one has gone past 45 s.
-                env=environment, timeout=120,
+                env=environment, timeout=self.PROBE_TIMEOUT,
             )
         except subprocess.TimeoutExpired as error:
             self.fail(f"Start menu probe timed out\n{error.stdout!r}\n{error.stderr!r}")
@@ -2269,6 +2303,9 @@ ShellRoot {
             // whole run, counted from the launch of qs (the test passes it in PROBE_LAUNCHED_AT) and not from the
             // first tick, gets less than the 120 s of the outer timeout, so that the failure is this one, with its
             // state, and not a bare kill.
+            // Without its clock the probe would have no limit of its own: fail at once (#436).
+            if (!(isFinite(startedAt) && limit > 0))
+                throw new Error("PROBE_LAUNCHED_AT and PROBE_LIMIT_MS are required");
             const now = Date.now();
             ++ticks;
             if (phase !== lastPhase) {

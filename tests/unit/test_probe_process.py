@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -14,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import (STOP_SIGNALS, end_group, group_running, lock_within, popen_in_group,
-                                      read_line, read_until_closed, reap, run_in_group)
+                                      probe_clock, read_line, read_until_closed, reap, run_in_group)
 
 # Keeps creating files in the given directory, for longer than any leader below stays;
 # bounded so a failing test cannot leave it forever.
@@ -276,3 +277,18 @@ class ProbeProcessTests(unittest.TestCase):
                 lock_within(other, timeout=0.2)
             fcntl.flock(holder, fcntl.LOCK_UN)
             lock_within(other, timeout=5)
+
+    def test_the_probe_clock_hands_over_the_launch_and_the_limit_in_milliseconds(self):
+        before = int(time.time() * 1000)
+        clock = probe_clock(7, 15)
+        after = int(time.time() * 1000)
+        self.assertEqual(set(clock), {"PROBE_LAUNCHED_AT", "PROBE_LIMIT_MS"})
+        self.assertTrue(before <= int(clock["PROBE_LAUNCHED_AT"]) <= after)
+        self.assertEqual(clock["PROBE_LIMIT_MS"], "7000")
+        self.assertTrue(all(isinstance(value, str) for value in clock.values()))
+
+    def test_the_probe_clock_refuses_a_limit_that_is_not_below_the_timeout(self):
+        for limit, timeout in ((15, 15), (16, 15)):
+            with self.subTest(limit=limit, timeout=timeout), self.assertRaises(ValueError):
+                probe_clock(limit, timeout)
+        probe_clock(14.5, 15)

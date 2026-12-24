@@ -15,6 +15,10 @@ from tests.unit.probe_process import probe_clock, run_in_group
 
 
 class CrystalLayoutTests(unittest.TestCase):
+    # Seconds. The probe gives up at the limit, counted from the launch of qs, before the test is killed.
+    PROBE_LIMIT = 7
+    PROBE_TIMEOUT = 15
+
     @unittest.skipUnless(QS, "Quickshell requerido")
     def test_live_layout_keyboard_shared_actions_sizes_and_theme_change(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -36,11 +40,11 @@ class CrystalLayoutTests(unittest.TestCase):
                    "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": str(root / "config"),
                    "XDG_STATE_HOME": str(root / "state"), "XDG_DATA_HOME": str(root / "data"),
                    # The probe counts its 7 s from the launch of qs, not from its first tick (#436).
-                   **probe_clock(7, 15)}
+                   **probe_clock(self.PROBE_LIMIT, self.PROBE_TIMEOUT)}
             env.pop("WAYLAND_DISPLAY", None)
             result = run_in_group(
                 [QS, "-p", str(session / "shell.qml"), "--no-color"],
-                timeout=15, env=env)
+                timeout=self.PROBE_TIMEOUT, env=env)
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
             self.assertIn("CRYSTAL_OK", output)
@@ -201,6 +205,12 @@ ShellRoot {
         readonly property double launchedAt: Number(Quickshell.env("PROBE_LAUNCHED_AT"))
         readonly property double limit: Number(Quickshell.env("PROBE_LIMIT_MS"))
         onTriggered: {
+            // Without its clock the probe would have no limit of its own: fail at once (#436).
+            if (!(isFinite(launchedAt) && limit > 0)) {
+                console.error("CRYSTAL_NOCLOCK", "PROBE_LAUNCHED_AT and PROBE_LIMIT_MS are required");
+                Qt.exit(1);
+                return;
+            }
             if (Date.now() - launchedAt > limit) {
                 console.error("CRYSTAL_TIMEOUT", phase, "after", Date.now() - launchedAt, "ms");
                 Qt.exit(1);
