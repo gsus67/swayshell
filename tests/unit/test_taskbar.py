@@ -669,9 +669,16 @@ ShellRoot {
     function state() {
         return [[0, 1, 2, 3, 4].map(drawn), image(find(dock, "dockItem-2")).sourceSize.width];
     }
-    // Longer than the zoom transition.
+    // The transition starts on the first animation tick after the change, which
+    // a loaded machine can delay well past any fixed wait. So each phase polls
+    // until the zoom has reached its target. After five seconds it reads the
+    // state anyway, so a zoom that never settles fails the assertions instead.
+    property int waited: 0
+    function settled() {
+        return dock.zoom === (dock.magnify && dock.pointing ? 1 : 0);
+    }
     Timer {
-        interval: 300; running: true; repeat: true
+        interval: 50; running: true; repeat: true
         onTriggered: {
             if (root.step === root.steps.length) {
                 console.log("TASKBAR " + JSON.stringify(root.report));
@@ -686,9 +693,14 @@ ShellRoot {
                 // Centre of the third slot.
                 dock.pointerAt = 2.5 * dock.slotSize;
                 dock.pointing = true;
+                root.waited = 0;
                 root.phase = 1;
                 return;
             }
+            root.waited += interval;
+            if (!root.settled() && root.waited < 5000)
+                return;
+            root.waited = 0;
             if (root.phase === 1) {
                 root.report[name] = {over: root.state()};
                 dock.pointing = false;
