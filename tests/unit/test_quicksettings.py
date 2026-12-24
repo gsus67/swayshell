@@ -1775,6 +1775,29 @@ ShellRoot {
         require(bar.item.tooltip === I18n.t("module.quicksettings.name"), "descripción clásica");
     }
 
+    // Outside Eleven and Crystal the strip appears only for the modules the bar says this button stands in
+    // for, and only with their icons (the others are still on the bar); the tray's ones are what it declares.
+    function checkStripFollowsWhatItStandsInFor() {
+        const widget = bar.item;
+        require(!widget.showsStatus && statusIcons().length === 0 && widget.replaces.length === 0,
+            "tira sin sustituir nada");
+        root.stoodIn = ["bluetooth", "audio"];
+        require(widget.showsStatus && Qt.colorEqual(widget.contentColor, Theme.clear), "tira con módulos sustituidos");
+        let shown = statusIcons().map(icon => icon.objectName);
+        require(JSON.stringify(shown) === JSON.stringify(["statusBluetooth", "statusVolume"]),
+            "iconos de lo que sustituye: " + shown);
+        root.stoodIn = ["network"];
+        shown = statusIcons().map(icon => icon.objectName);
+        require(JSON.stringify(shown) === JSON.stringify(["statusNetwork"]), "solo el icono de la red: " + shown);
+        root.stoodIn = [];
+        require(!widget.showsStatus && statusIcons().length === 0, "tira con la lista vacía");
+        root.stoodIn = null;
+        widget.services = Object.assign({}, root.services, {overflow: [{id: "audio"}, {id: "tray"}]});
+        require(JSON.stringify(widget.replaces) === '["audio"]', "módulos de la bandeja: " + widget.replaces);
+        widget.services = root.services;
+        require(widget.replaces.length === 0 && !widget.showsStatus, "tira tras vaciar la bandeja");
+    }
+
     function press(key) {
         const before = calls.length;
         keys.keyClick(key);
@@ -2152,6 +2175,7 @@ ShellRoot {
             phase++;
         } else if (phase === 9) {
             requireClassic();
+            checkStripFollowsWhatItStandsInFor();
             // The lists follow the loose modules, not the theme. Data is still loaded from before.
             require(network.wifiEnabled && bluetooth.powered && network.networks.length > 0
                 && bluetooth.devices.length > 0, "sin datos para las listas");
@@ -2207,9 +2231,15 @@ ShellRoot {
             phase++;
         } else if (phase === 11) {
             require(find(panel.item, "elevenTiles").visible, "rejilla oculta");
-            // The bar hides the loose network button behind this one: its networks and panel are here.
-            require(find(panel.item, "wifiList").visible && !find(panel.item, "bluetoothList").visible,
+            // The bar hides the loose network and Bluetooth buttons behind this one: their lists and the
+            // way to the network panel are here, and the Bluetooth devices are read again.
+            require(find(panel.item, "wifiList").visible && find(panel.item, "bluetoothList").visible,
                 "listas con los módulos sueltos activos en un tema con mosaicos");
+            require(findAll(panel.item, "bluetoothDevice").length === 4, "dispositivos Bluetooth del botón único");
+            require(bluetooth.refreshes > refreshed, "el panel no pide dispositivos al sustituir al Bluetooth suelto");
+            bluetooth.canPair = true;
+            require(find(panel.item, "bluetoothManage").visible, "sin gestión de Bluetooth con su botón oculto");
+            bluetooth.canPair = false;
             const link = find(panel.item, "networkPanel");
             require(link.visible && link.actionable && link.activeFocusOnTab, "sin acceso al panel de Red");
             opened = [];
@@ -2223,6 +2253,8 @@ ShellRoot {
             require(!find(panel.item, "wifiList").visible && !find(panel.item, "networkPanel").visible,
                 "red duplicada con su botón en la barra");
             require(find(panel.item, "wifiNetwork") === null, "filas Wi-Fi con su botón en la barra");
+            require(!find(panel.item, "bluetoothList").visible && find(panel.item, "bluetoothDevice") === null,
+                "Bluetooth duplicado con su botón en la barra");
             require(!find(panel.item, "battery").actionable, "acceso a la batería con su botón en la barra");
             stoodIn = null;
             // Off again, with the same tiled theme: the lists come back.

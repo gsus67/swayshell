@@ -3,7 +3,7 @@ import qs.core
 
 BarModule {
     id: widget
-    readonly property var audio: services.audio
+    readonly property var audio: services?.audio ?? null
     available: audio !== null && audio.available
     icon: audio ? audio.icon : ""
     showText: false

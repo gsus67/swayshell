@@ -436,7 +436,10 @@ cual sea, también el `enabled: false` explícito, y quita el `enabled` de los q
 lo tenían. Si la copia ya recuerda un módulo, `tiles` no lo vuelve a anotar, así que
 repetirlo no toma por original el `enabled: false` que escribió una ejecución
 anterior. Falla sin cambiar nada si no hay una disposición aplicada. Para volver a
-verlos en la barra: `swayshellctl enable <módulo>`.
+verlos: `swayshellctl enable <módulo>` los activa de nuevo, pero mientras el botón de
+Ajustes rápidos sustituya a uno, la barra no lo dibuja (su icono está en el botón; ver
+[Sin iconos repetidos](#sin-iconos-repetidos)). La barra solo lo recupera cuando ese botón
+deja de sustituirlo (otro tema, o `quicksettings` quitado o guardado en la flecha).
 
 Una copia guardada por una versión que no registraba esos interruptores se completa
 con `tiles` a partir de la configuración actual: lo que tengan ahí (`true` o
@@ -540,13 +543,20 @@ cómo quedaría la barra con esos módulos ya ocultos: si el botón no cabría e
 (por ejemplo, en una sección central porque otra ganaría sitio) o está guardado en
 la flecha de la bandeja, no se oculta nada.
 
+- Con otro tema, el botón dibuja la tira de iconos solo mientras sustituye a algún módulo
+  que no tiene botón propio en la barra de esa pantalla (por ejemplo, uno guardado en la
+  flecha de la bandeja), y solo con los iconos de esos módulos: los demás siguen en la
+  barra y no se repiten. Sin ninguno, vuelve el icono genérico.
 - Los paneles de los módulos sin botón propio en la barra (ocultos por este o
   recortados por falta de sitio) siguen abriéndose con sus atajos y órdenes,
   anclados a este botón; los de los módulos guardados en la bandeja, a la flecha.
 - El panel de Ajustes rápidos tiene una fila **Red** (punto de acceso, cable y
   DNS) y la fila de la batería (perfiles de energía) abre su panel, ambas solo
   mientras el módulo no tiene botón propio en la barra de esa pantalla y este
-  botón está en ella.
+  botón está en ella. Con el Bluetooth en ese caso (suelto y activado, pero sin botón
+  en la barra porque este lo sustituye) el panel muestra la lista de dispositivos y
+  la gestión (olvidar, buscar y emparejar), como con el módulo suelto apagado; si el
+  módulo conserva su botón, no se repiten.
 - La rueda y el clic central sobre el botón cambian y silencian el volumen.
 - El porcentaje de batería se escribe en el botón, junto a su icono, mientras el
   ajuste «Mostrar % en la barra» (`show-percent`) del módulo `battery` está

@@ -48,10 +48,10 @@ Item {
     // in for. The bar decides it: it knows the theme, the tray and what fits.
     readonly property var stoodIn: panel.services?.standsInFor?.("quicksettings", panel.screen?.name ?? "") ?? []
     // The lists below stand in for the loose Wi-Fi and Bluetooth modules, whatever the theme: they only
-    // show when that module is off (the Eleven/Crystal layout turns them off) or, for Wi-Fi, when this
-    // button stands in for it; otherwise they would duplicate it.
+    // show when that module is off (the Eleven/Crystal layout turns them off) or when this button stands
+    // in for it (the bar hides the loose button behind this one); otherwise they would duplicate it.
     readonly property bool looseNetworkOff: !panel.services?.network?.moduleEnabled || stoodIn.includes("network")
-    readonly property bool looseBluetoothOff: !panel.services?.bluetooth
+    readonly property bool looseBluetoothOff: !panel.services?.bluetooth || stoodIn.includes("bluetooth")
     // With the loose module off, forgetting, searching and pairing open here, only when asked for.
     readonly property bool bluetoothManageable: looseBluetoothOff && !!panel.bluetooth?.available
         && panel.bluetooth.powered && panel.bluetooth.canPair === true
