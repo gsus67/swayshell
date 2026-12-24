@@ -187,6 +187,16 @@ Item {
         return rows.controls(contents).find(control => control.objectName === "displayScene" && control.sceneOf === name);
     }
 
+    // La pregunta de borrar esa escena, si se ve.
+    function sceneConfirmation(name: string): var {
+        for (let index = 0; index < sceneRows.count; index++) {
+            const row = sceneRows.itemAt(index);
+            if (row?.asking && row.modelData.name === name)
+                return row.confirmation;
+        }
+        return null;
+    }
+
     // El teclado está en un control del panel que se ve: un control oculto conserva el foco de Qt,
     // pero el teclado ya no está donde nadie lo ve.
     function focusInside(): bool {
@@ -215,7 +225,7 @@ Item {
     // teclado puede quedarse en uno que ya no se ve. Devuelve {control, name, reason} o null.
     function outsideFocus(): var {
         const outside = ["displayCanvas", "displayIdentify", "displayChoose", "displayScene", "displaySceneDelete",
-                         "displaySceneSave", "displaySceneName"];
+                         "displaySceneDeleteConfirmation", "displaySceneSave", "displaySceneName"];
         for (let item = panel.Window.activeFocusItem; item && item !== contents; item = item.parent) {
             if (outside.includes(item.objectName))
                 return {control: item.objectName, name: controlName(item),
@@ -234,6 +244,16 @@ Item {
     function returnFocus(mark: var): void {
         if (mark === null || focusInside())
             return;
+        // La pregunta de borrar una escena es una fila de botones: el teclado vuelve a su «Cancelar»; si
+        // la pregunta ya no está, al botón de borrar de esa escena.
+        if (mark.control === "displaySceneDeleteConfirmation") {
+            const confirmation = sceneConfirmation(mark.name);
+            if (confirmation) {
+                confirmation.cancelItem.forceActiveFocus(mark.reason);
+                return;
+            }
+            mark = {control: "displaySceneDelete", name: mark.name, reason: mark.reason};
+        }
         const found = rows.controls(contents).filter(control => control.objectName === mark.control);
         const control = found.find(candidate => controlName(candidate) === mark.name) ?? found[0];
         if (control)
@@ -299,11 +319,12 @@ Item {
         return typeof name.normalize === "function" ? name.normalize("NFC") : name;
     }
 
-    // Con un nombre que ya existe se pregunta antes de sustituirla. Mientras se lee la lista no se
-    // sabe si existe: no se guarda (Intro o el botón sustituirían una escena sin preguntar).
+    // Con un nombre que ya existe se pregunta antes de sustituirla. Mientras se lee la lista, o si la
+    // última lectura falló, no se sabe si existe: no se guarda (Intro o el botón sustituirían una
+    // escena sin preguntar).
     function saveScene(): void {
         const name = sceneKey(sceneName.trim());
-        if (busy || unsettled || sceneReader.running || name === "")
+        if (busy || unsettled || sceneReader.running || scenesError !== "" || name === "")
             return;
         if ((scenes ?? []).some(scene => scene.name === name))
             sceneAsk = {kind: "replace", name: name};
@@ -1697,11 +1718,13 @@ Item {
         }
 
         Repeater {
+            id: sceneRows
             model: panel.scenesOpen ? panel.scenes : []
 
             Column {
                 id: scene
                 required property var modelData
+                readonly property Item confirmation: deleteConfirmation
                 readonly property bool asking: panel.sceneAsk?.kind === "delete" && panel.sceneAsk.name === modelData.name
                 width: contents.width
                 spacing: Math.round(Theme.spacing / 4)
@@ -1762,7 +1785,10 @@ Item {
                 }
 
                 ConfirmationButtons {
+                    id: deleteConfirmation
                     objectName: "displaySceneDeleteConfirmation"
+                    // De qué escena es: tras releer, el teclado vuelve a su pregunta.
+                    property string sceneOf: scene.modelData.name
                     active: scene.asking
                     canConfirm: !panel.busy
                     question: I18n.t("display.scene_delete_confirm", {name: scene.modelData.name})
@@ -1804,8 +1830,8 @@ Item {
                 id: saveButton
                 objectName: "displaySceneSave"
                 label: I18n.t("display.scene_save")
-                interactive: !panel.busy && !panel.unsettled && !sceneReader.running && panel.sceneName.trim() !== ""
-                    && panel.sceneAsk?.kind !== "replace"
+                interactive: !panel.busy && !panel.unsettled && !sceneReader.running && panel.scenesError === ""
+                    && panel.sceneName.trim() !== "" && panel.sceneAsk?.kind !== "replace"
                 onClicked: panel.saveScene()
             }
         }

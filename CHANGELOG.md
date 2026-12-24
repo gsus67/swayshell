@@ -18,8 +18,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `~/.config/swayshell/display-scenes.json` con escritura atómica y nombres validados (nunca rutas), y no
   se añade ningún sondeo al arrancar. Un monitor encendido que no es de la escena se apaga al recuperarla;
   borrar y sustituir una escena piden confirmación; un fallo de lectura se muestra como error y no como
-  «sin escenas»; la lista y el borrado funcionan aunque falle Sway; los nombres se normalizan a NFC; y la
-  lista no se recrea si no cambia, para no quitar el foco del teclado. Con pruebas en
+  «sin escenas» y mientras dure no se puede guardar (no se sabría si el nombre existe); la lista y el
+  borrado funcionan aunque falle Sway; los nombres se normalizan a NFC y admiten marcas combinantes tras una
+  letra o un dígito («हिन्दी»); y la lista no se recrea si no cambia, y si se recrea con la pregunta de
+  borrar abierta el teclado vuelve a ella, para no perder el foco. Con pruebas en
   `tests/unit/test_display_scenes.py`.
 - **`ruff check tests/unit` queda limpio, con `ruff.toml` (#435).** `ruff.toml` activa E402 y E731 junto a `S`
   (la CI sigue ejecutando solo `ruff check --select S .`) para que RUF100 no marque como «no usados» los

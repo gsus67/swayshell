@@ -7,6 +7,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
@@ -297,6 +298,23 @@ class SceneTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.save(name)
 
+    def test_names_accept_combining_marks_after_a_letter_or_digit_only(self):
+        hindi = "\u0939\u093f\u0928\u094d\u0926\u0940"  # हिन्दी: letras con vocales y virama (marcas M)
+        for name in (hindi, hindi + " 2", "\u0928\u0942\u0924\u0928 (" + hindi + ")", "e\u0301\u0323x", "1\u0301",
+                     "a" * 39 + "\u0301", "\u0915" + "\u094d\u0915" * 19):
+            with self.subTest(name=name):
+                self.assertEqual(CLI.validate_scene_name(name), unicodedata.normalize("NFC", name))
+                self.save(name)
+                self.assertIn(unicodedata.normalize("NFC", name), self.stored())
+        self.assertEqual(self.run_cli("scene-delete", hindi), (0, {"ok": True}))
+        for name in ("\u0301a", "\u094d", " \u0301a", "a \u0301", "a.\u0301", "a-\u0301", "a(\u0301", "a_\u0301",
+                     "a\u0301_", hindi + "_", "\u0915" + "\u094d\u0915" * 20, "\u0915" * 40 + "\u094d",
+                     "a\u0301 ", "a\u200b", "a\u0301/", "a\u0301\u202e", "a\u0301\n"):
+            with self.subTest(rejected=name):
+                with self.assertRaises(CLI.DisplayError):
+                    CLI.validate_scene_name(name)
+                self.assertEqual(self.run_cli("scene-save", name), (1, {"ok": False, "error": "display.error_invalid_scene"}))
+
     def test_limit_of_scenes(self):
         for number in range(CLI.MAX_SCENES):
             self.save(f"escena {number}")
@@ -435,16 +453,38 @@ class ScenePanelTests(unittest.TestCase):
 
     def test_nothing_is_saved_while_the_list_is_being_read(self):
         # Sin la lista no se sabe si el nombre existe: Intro y el botón sustituirían sin preguntar.
-        self.assertIn("busy || unsettled || sceneReader.running || name === \"\"", self.function("saveScene"))
+        self.assertIn("busy || unsettled || sceneReader.running || scenesError !== \"\" || name === \"\"",
+                      self.function("saveScene"))
         start = self.source.index('objectName: "displaySceneSave"')
         button = self.source[start:self.source.index("onClicked: panel.saveScene()", start)]
         self.assertIn("!sceneReader.running", button)
         self.assertIn("onAccepted: panel.saveScene()", self.source)
 
+    def test_nothing_is_saved_after_a_failed_read_either(self):
+        # Tras un fallo la lista queda vacía: guardar sustituiría una escena que existe sin preguntar.
+        start = self.source.index('objectName: "displaySceneSave"')
+        button = self.source[start:self.source.index("onClicked: panel.saveScene()", start)]
+        self.assertIn('panel.scenesError === ""', button)
+        self.assertIn('scenesError !== ""', self.function("saveScene"))
+
+    def test_the_delete_question_keeps_the_keyboard_when_the_list_is_reassigned(self):
+        # La pregunta se recrea con la fila: el teclado vuelve a su «Cancelar» (ConfirmationButtons solo
+        # lo enfoca al activarse, y recreada ya está activa).
+        self.assertIn('"displaySceneDeleteConfirmation"', self.function("outsideFocus"))
+        start = self.source.index('objectName: "displaySceneDeleteConfirmation"')
+        confirmation = self.source[start:self.source.index("onCanceled:", start)]
+        self.assertIn("property string sceneOf: scene.modelData.name", confirmation)
+        self.assertIn("function sceneConfirmation(", self.source)
+        body = self.function("returnFocus")
+        self.assertIn('mark.control === "displaySceneDeleteConfirmation"', body)
+        self.assertIn("confirmation.cancelItem.forceActiveFocus(mark.reason)", body)
+        # Si la pregunta ya no está, al botón de borrar de la misma escena.
+        self.assertIn('control: "displaySceneDelete"', body)
+
     def test_the_scene_controls_are_tab_stops_that_keep_and_give_back_the_focus(self):
         body = self.function("outsideFocus")
         for name in ("displayCanvas", "displayIdentify", "displayChoose", "displayScene", "displaySceneDelete",
-                     "displaySceneSave", "displaySceneName"):
+                     "displaySceneDeleteConfirmation", "displaySceneSave", "displaySceneName"):
             self.assertIn(f'"{name}"', body)
         self.assertIn("function sceneButton(", self.source)
         self.assertIn("row.giveBackFocus(asked.control, asked.scene", self.source)

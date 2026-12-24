@@ -109,7 +109,11 @@ BRIGHTNESS_VCP = re.compile(r"current value =\s*(\d{1,5}),\s*max value =\s*(\d{1
 UNSUPPORTED_VCP = re.compile(r"Unsupported feature code", re.ASCII)
 NAME_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,40}")
 # El nombre de una escena es texto del usuario: sin barras ni nada que se lea como ruta u opción.
-SCENE_PATTERN = re.compile(r"[^\W_](?:[^\W_]|[ .()+-]){0,39}")
+# Una letra o un dígito de cualquier idioma (nunca «_»), y los signos y el espacio que se admiten entre ellos.
+# Las marcas combinantes (la tilde suelta, la vocal de «हिन्दी») no son \w: las acepta scene_name_ok().
+SCENE_BASE = re.compile(r"[^\W_]")
+SCENE_SEPARATORS = " .()+-"
+SCENE_NAME_MAX = 40
 MODE_PATTERN = re.compile(r"\d{3,5}x\d{3,5}(@\d{1,3}(\.\d{1,3})?Hz)?", re.ASCII)
 SCALE_PATTERN = re.compile(r"(0|[1-9]\d?)(\.\d{1,2})?", re.ASCII)
 COORDINATE_PATTERN = re.compile(r"-?(0|[1-9]\d{0,6})", re.ASCII)
@@ -1273,12 +1277,33 @@ def save(executor, entries=None):
     return {"ok": True, "warnings": warnings} if warnings else {"ok": True}
 
 
+def scene_name_ok(name):
+    """De 1 a 40 caracteres: empieza por letra o dígito y sigue con letras, dígitos, espacios y `. ( ) + -`.
+
+    Una marca combinante (categoría Unicode M) solo va detrás de una letra, un dígito u otra marca de
+    esa misma letra; nunca al principio ni detrás de un espacio o un signo. Sin «_», barras ni controles.
+    """
+    if not 1 <= len(name) <= SCENE_NAME_MAX:
+        return False
+    anchored = False
+    for index, character in enumerate(name):
+        if SCENE_BASE.fullmatch(character):
+            anchored = True
+        elif unicodedata.category(character).startswith("M") and anchored:
+            continue
+        elif index > 0 and character in SCENE_SEPARATORS:
+            anchored = False
+        else:
+            return False
+    return True
+
+
 def validate_scene_name(name):
     """El nombre, en forma NFC: la misma letra compuesta o descompuesta es la misma escena."""
     if not isinstance(name, str):
         raise DisplayError(ERROR_SCENE_NAME)
     name = unicodedata.normalize("NFC", name)
-    if not SCENE_PATTERN.fullmatch(name) or name != name.strip():
+    if not scene_name_ok(name) or name != name.strip():
         raise DisplayError(ERROR_SCENE_NAME)
     return name
 

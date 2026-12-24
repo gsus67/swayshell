@@ -1280,7 +1280,9 @@ de todas las pantallas. Cada monitor se identifica por marca, modelo y serie, y 
 el nombre del conector solo si la serie no sirve (como en `outputs.conf`), de modo
 que la escena sigue valiendo si el monitor cambia de puerto. El nombre tiene de 1 a
 40 caracteres, empieza por letra o dígito y solo admite letras, dígitos, espacios y
-`. ( ) + -`: nunca es una ruta. Se normaliza a NFC antes de validarlo y compararlo, de
+`. ( ) + -`, más las marcas combinantes (categoría Unicode M) que van detrás de una
+letra o un dígito («हिन्दी»; nunca al principio ni tras un espacio o un signo): nunca
+es una ruta ni lleva «_». Se normaliza a NFC antes de validarlo y compararlo, de
 modo que «Café» escrito con la tilde combinada o suelta es la misma escena (un archivo con
 un nombre sin normalizar se rechaza). El archivo se lee de forma estricta: si no es válido
 (JSON mal formado, claves repetidas, valores fuera de rango, una escena sin ninguna
@@ -1302,8 +1304,10 @@ y vuelta atrás que el resto de cambios de disposición, y con el guardado de
 y guardar con un nombre que ya existe pregunta antes de sustituirla. Solo las lee al
 desplegar la sección, cada vez que cambia lo leído de las pantallas con ella desplegada
 y tras guardar o borrar: al abrir el panel no lanza ninguna orden más. Si la lectura
-falla se muestra el error (no «No hay escenas guardadas»), y la lista solo se rehace
-si ha cambiado, para que los botones no pierdan el foco del teclado.
+falla se muestra el error (no «No hay escenas guardadas») y no se puede guardar hasta
+que una lectura salga bien (sin la lista no se sabe si el nombre ya existe). La lista
+solo se rehace si ha cambiado, para que los botones no pierdan el foco del teclado, y
+si se rehace con la pregunta de borrar abierta, el teclado vuelve a su «Cancelar».
 
 #### Guardar la disposición
 
