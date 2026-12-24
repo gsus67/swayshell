@@ -1930,6 +1930,7 @@
   "firewall.warn_closed_zone": "PELIGRO: la zona «{zone}» descarta o rechaza todas las conexiones entrantes nuevas, incluso a los servicios que habías permitido (como SSH). Se aplica a todas las interfaces que no tengan otra zona asignada y puede cortar una sesión remota.",
   "firewall.warn_open_interface": "PELIGRO: la zona «{zone}» está configurada para aceptar todo el tráfico entrante sin filtrar nada. La interfaz {name} quedará completamente abierta a su red. Asígnala solo si confías por completo en esa red.",
   "firewall.warn_closed_interface": "PELIGRO: la zona «{zone}» descarta o rechaza todo el tráfico entrante. La interfaz {name} dejará de aceptar conexiones y puede cortar una sesión remota que la use.",
+  "firewall.warn_unknown_zone": "AVISO: no se pudo comprobar el destino de la zona «{zone}», porque este usuario no puede leer la configuración del cortafuegos. La zona puede aceptar todo el tráfico entrante sin filtrar nada. Autoriza la lectura de las reglas para verlo antes de continuar.",
   "firewall.risk_acknowledge": "Entiendo el riesgo y quiero continuar",
   "firewall.interface_duration": "«Hasta reiniciar» dura hasta que se recargue o reinicie firewalld, o se reconecte la interfaz, y no cambia la conexión de NetworkManager. «Permanente» además intenta guardarlo: si NetworkManager gestiona la interfaz, la zona se guarda en la conexión actual, y otra conexión (por ejemplo, otra red Wi-Fi) usa la suya. Cualquiera de las dos puede pedir autorización.",
   "firewall.interface_saved": "La interfaz usa la zona elegida.",

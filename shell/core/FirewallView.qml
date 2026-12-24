@@ -77,10 +77,19 @@ Item {
             const kind = zoneRisk(action.zone);
             if (kind === "trusted")
                 return prefix + "trusted";
-            if (kind !== "")
+            // An unknown target is no proven danger: it is told in the question, without the acknowledgement.
+            if (kind !== "" && kind !== "unknown")
                 return prefix + kind + ":" + action.zone;
         }
         return "";
+    }
+    // The zone that is chosen has a target that could not be read: it may accept everything, and the window
+    // cannot tell. Reading the rules with authorization (or firewall-cmd --list-all-zones) states it.
+    readonly property string unknownTargetNotice: {
+        const action = pendingConfirmation;
+        if (!action || (action.kind !== "zone" && action.kind !== "interface"))
+            return "";
+        return zoneRisk(action.zone) === "unknown" ? I18n.t("firewall.warn_unknown_zone", {zone: action.zone}) : "";
     }
     readonly property string riskWarning: {
         const action = pendingConfirmation;
@@ -243,7 +252,8 @@ Item {
             cancelConfirmation();
     }
 
-    // "trusted", "open" (target ACCEPT), "closed" (drop, block, or target DROP/REJECT) or "" for a zone.
+    // "trusted", "open" (target ACCEPT), "closed" (drop, block, or target DROP/REJECT), "unknown" (the target of
+    // the zone could not be read: the user cannot read /etc/firewalld and firewalld was not asked) or "" for a zone.
     function zoneRisk(zone: string): string {
         if (zone === "trusted")
             return "trusted";
@@ -252,28 +262,61 @@ Item {
             return "open";
         if (zone === "drop" || zone === "block" || target === "DROP" || target === "%%REJECT%%")
             return "closed";
-        return "";
+        return target === "" ? "unknown" : "";
     }
 
-    // Whether the action removes the rule that lets ssh in (the ssh service or port 22/tcp), or switches
-    // that service off. The (v6) mark of a ufw rule is not part of its target.
+    // Whether a list of ports ("22", "20:25", "20-25", "22,80") holds the port 22. ufw writes a range with ":"
+    // and several ports with ","; firewalld writes a range with "-".
+    function portsInclude22(ports: string): bool {
+        return ports.split(",").some(item => {
+            const range = /^([0-9]+)[:-]([0-9]+)$/.exec(item);
+            if (range)
+                return Number(range[1]) <= 22 && 22 <= Number(range[2]);
+            return /^[0-9]+$/.test(item) && Number(item) === 22;
+        });
+    }
+
+    // Whether a rich rule of firewalld accepts ssh: its service, or a port (also a range) that holds 22 over tcp.
+    // The quoted values are taken out first, so a log prefix cannot pass for the action.
+    function richRuleAllowsSsh(text: string): bool {
+        const unquoted = text.replace(/"[^"]*"/g, "\"\"");
+        if (!/\baccept\b/.test(unquoted) || /\b(reject|drop|mark)\b/.test(unquoted))
+            return false;
+        const service = /(?:^|\s)service\s+name="([^"]*)"/.exec(text);
+        if (service && service[1].toLowerCase() === "ssh")
+            return true;
+        const port = /(?:^|\s)port\s+port="([^"]*)"\s+protocol="([^"]*)"/.exec(text);
+        return Boolean(port) && port[2].toLowerCase() === "tcp" && portsInclude22(port[1]);
+    }
+
+    // Whether the action removes the rule that lets ssh in (the ssh service, a rich rule that accepts it, or a
+    // port or range of ports that holds 22/tcp), or switches that service off. The (v6) mark of a ufw rule is
+    // not part of its target.
     function isSshRemoval(action): bool {
         if (action.kind === "toggle")
             return action.service === "ssh" && action.allowed === false;
         if (action.kind !== "remove" || !action.rule)
             return false;
         const rule = action.rule;
+        if (rule.kind === "rich")
+            return richRuleAllowsSsh(String(rule.target || ""));
         if (rule.action !== "allow" && rule.action !== "limit")
             return false;
         if (rule.direction !== "in" && rule.direction !== "")
             return false;
         const target = String(rule.target || "").replace(/ \(v6\)$/, "").toLowerCase();
-        return ["ssh", "openssh", "22", "22/tcp"].includes(target);
+        if (["ssh", "openssh"].includes(target))
+            return true;
+        const parts = target.split("/");
+        if (parts.length > 2 || (parts.length === 2 && parts[1] !== "tcp"))
+            return false;
+        return portsInclude22(parts[0]);
     }
 
-    // The question followed by the danger it carries, when the change has one.
+    // The question followed by the danger it carries, when the change has one, and the notice of a zone whose
+    // target could not be read (that one never blocks the change: it is not known to be a danger).
     function withWarning(question: string): string {
-        return riskWarning ? question + " " + riskWarning : question;
+        return [question, riskWarning, unknownTargetNotice].filter(Boolean).join(" ");
     }
 
     function policyLabel(policy: string): string {

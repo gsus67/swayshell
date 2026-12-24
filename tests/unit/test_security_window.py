@@ -6305,6 +6305,8 @@ ShellRoot {
     FirewallService {
         id: svc
         property var calls: []
+        // The target of each zone as firewalld reports it; {} is a reading that could not tell.
+        property var targets: ({home: "default", public: "default", work: "default", trusted: "ACCEPT"})
         function run(args, privileged) { calls = calls.concat([args]); busy = true; return true; }
         function previewStart() {
             previewStarting = false;
@@ -6315,7 +6317,7 @@ ShellRoot {
         function answer(zoneNames, zoneOfWifi) {
             busy = false;
             applyResponse({ok: true, backend: "firewalld", available: true, active: true, zone: "public",
-                zones: zoneNames, ruleZones: ["public"], canMutate: true, canSetZone: true,
+                zones: zoneNames, zoneTargets: targets, ruleZones: ["public"], canMutate: true, canSetZone: true,
                 canSavePermanent: true, rulesLoaded: true, rules: [], interfaces: [
                     {name: "enp1s0", zone: "public", assigned: true},
                     {name: "wlp2s0", zone: zoneOfWifi, assigned: zoneOfWifi !== "public"}]});
@@ -6408,7 +6410,16 @@ ShellRoot {
         // Conflicting bindings leave the zone undetermined, and the window says so.
         () => svc.answer(zoneNames.slice(), ""),
         () => {},
-        () => { seen.push("unknown=" + stateIs("firewall.interface_unknown", "wlp2s0", "")); }
+        () => { seen.push("unknown=" + stateIs("firewall.interface_unknown", "wlp2s0", "")); },
+        // A reading without the target of the zones (the user cannot read /etc/firewalld): the question tells it,
+        // and it still needs no acknowledgement, because the danger is not proven.
+        () => { svc.targets = ({}); svc.answer(zoneNames.slice(), "public"); },
+        () => assign("home"),
+        () => { seen.push("noTarget=" + (view.confirmationText
+            === I18n.t("firewall.confirm_interface", {name: "wlp2s0", zone: "home"}) + " "
+            + I18n.t("firewall.warn_unknown_zone", {zone: "home"})) + "," + view.canConfirmPending); },
+        () => answerButton("common.cancel"),
+        () => {}
     ]
     property int step: 0
 
@@ -6431,7 +6442,7 @@ ShellRoot {
      "permanent=set-interface wlp2s0 home --permanent | "
      "confirmed=firewallInterfaceZone_home,set-interface wlp2s0 home --permanent | "
      "refreshed=firewallInterfaceZone_home,true | again=true | kept=firewallInterfaceZone_home | "
-     "rebuilt=firewallReload | unknown=true")
+     "rebuilt=firewallReload | unknown=true | noTarget=true,true")
 
     @unittest.skipUnless(QS, "quickshell requerido para probar la zona trusted")
     def test_the_trusted_zone_needs_a_warning_and_an_explicit_acknowledgement(self):
@@ -6446,6 +6457,8 @@ ShellRoot {
     FirewallService {
         id: svc
         property var calls: []
+        // The target of each zone as firewalld reports it; {} is a reading that could not tell.
+        property var targets: ({home: "default", public: "default", work: "default", trusted: "ACCEPT"})
         function run(args, privileged) { calls = calls.concat([args]); busy = true; return true; }
         function previewStart() {
             previewStarting = false;
@@ -6456,7 +6469,7 @@ ShellRoot {
         function answer(zoneNames, zoneOfWifi) {
             busy = false;
             applyResponse({ok: true, backend: "firewalld", available: true, active: true, zone: "public",
-                zones: zoneNames, ruleZones: ["public"], canMutate: true, canSetZone: true,
+                zones: zoneNames, zoneTargets: targets, ruleZones: ["public"], canMutate: true, canSetZone: true,
                 canSavePermanent: true, rulesLoaded: true, rules: [], interfaces: [
                     {name: "enp1s0", zone: "public", assigned: true},
                     {name: "wlp2s0", zone: zoneOfWifi, assigned: zoneOfWifi !== "public"}]});
@@ -6640,6 +6653,16 @@ ShellRoot {
             seen.push("ifLab=" + risk({kind: "interface", name: "wlp2s0", zone: "lab"}));
             seen.push("ifDrop=" + risk({kind: "interface", name: "wlp2s0", zone: "drop"}));
             seen.push("ifWork=" + risk({kind: "interface", name: "wlp2s0", zone: "work"}));
+            // The target of this zone could not be read: no acknowledgement, but the question tells it.
+            seen.push("mystery=" + risk({kind: "zone", zone: "mystery"}));
+            seen.push("ifMystery=" + risk({kind: "interface", name: "wlp2s0", zone: "mystery"}));
+            view.cancelConfirmation();
+            view.armConfirmation({kind: "zone", zone: "mystery"});
+            seen.push("mysteryText=" + (view.confirmationText === I18n.t("firewall.confirm_zone", {zone: "mystery"})
+                + " " + I18n.t("firewall.warn_unknown_zone", {zone: "mystery"})));
+            view.cancelConfirmation();
+            view.armConfirmation({kind: "zone", zone: "work"});
+            seen.push("workText=" + (view.confirmationText === I18n.t("firewall.confirm_zone", {zone: "work"})));
         },
         () => {
             view.cancelConfirmation();
@@ -6667,6 +6690,23 @@ ShellRoot {
                 action: "allow", direction: "in"}}));
             seen.push("rmDeny=" + risk({kind: "remove", rule: {kind: "port", target: "22/tcp",
                 action: "deny", direction: "in"}}));
+            // A range or a list of ufw that holds 22/tcp, and the rich rules of firewalld that accept ssh.
+            for (const [name, target] of [["rmRange", "20:25/tcp"], ["rmRangeV6", "20:25/tcp (v6)"],
+                    ["rmList", "22,80/tcp"], ["rmBare", "20:25"], ["rmDash", "20-25/tcp"],
+                    ["rmBelow", "20:21/tcp"], ["rmUdp", "20:25/udp"], ["rmNext", "23:25/tcp"]])
+                seen.push(name + "=" + risk({kind: "remove", rule: {kind: "port", target: target,
+                    action: "allow", direction: "in"}}));
+            for (const [name, target] of [
+                    ["rmRichService", 'rule family="ipv4" service name="ssh" accept'],
+                    ["rmRichPort", 'rule port port="22" protocol="tcp" accept'],
+                    ["rmRichRange", 'rule family="ipv6" port port="20-25" protocol="tcp" accept'],
+                    ["rmRichReject", 'rule service name="ssh" reject'],
+                    ["rmRichPrefix", 'rule service name="https" log prefix="accept ssh" drop'],
+                    ["rmRichUdp", 'rule port port="22" protocol="udp" accept'],
+                    ["rmRichSource", 'rule source-port port="22" protocol="tcp" accept'],
+                    ["rmRichOther", 'rule family="ipv4" source address="10.0.0.0/8" accept']])
+                seen.push(name + "=" + risk({kind: "remove", rule: {kind: "rich", target: target,
+                    action: "rule", direction: ""}}));
             view.cancelConfirmation();
             view.armConfirmation({kind: "remove", rule: {kind: "port", target: "22/tcp",
                 action: "allow", direction: "in"}});
@@ -6694,10 +6734,16 @@ ShellRoot {
 """, "RISKS work=,false,true | lab=zone:open:lab,true,false | drop=zone:closed:drop,true,false | "
      "block=zone:closed:block,true,false | walled=zone:closed:walled,true,false | "
      "ifLab=interface:wlp2s0:open:lab,true,false | ifDrop=interface:wlp2s0:closed:drop,true,false | "
-     "ifWork=,false,true | labText=true | dropText=true | ifLabText=true | "
+     "ifWork=,false,true | mystery=,false,true | ifMystery=,false,true | mysteryText=true | workText=true | "
+     "labText=true | dropText=true | ifLabText=true | "
      "ssh=remove:ssh,true,false | sshOn=,false,true | httpsOff=,false,true | "
      "rmService=remove:ssh,true,false | rmPort=remove:ssh,true,false | rmOther=,false,true | "
-     "rmDeny=,false,true | rmText=true")
+     "rmDeny=,false,true | rmRange=remove:ssh,true,false | rmRangeV6=remove:ssh,true,false | "
+     "rmList=remove:ssh,true,false | rmBare=remove:ssh,true,false | rmDash=remove:ssh,true,false | "
+     "rmBelow=,false,true | rmUdp=,false,true | rmNext=,false,true | "
+     "rmRichService=remove:ssh,true,false | rmRichPort=remove:ssh,true,false | "
+     "rmRichRange=remove:ssh,true,false | rmRichReject=,false,true | rmRichPrefix=,false,true | "
+     "rmRichUdp=,false,true | rmRichSource=,false,true | rmRichOther=,false,true | rmText=true")
 
     @unittest.skipUnless(QS, "quickshell requerido para probar el teclado del aviso")
     def test_the_acknowledgement_is_reached_and_ticked_with_the_keyboard_and_only_where_asked(self):
@@ -7979,34 +8025,39 @@ class SecurityWindowSourceTests(unittest.TestCase):
         backend_unsupported = 'raise FirewallError("firewall.backend_unsupported")'
         # (file, citation) -> (first line starts with, last line starts with, text held by the range)
         expected = {
-            (fw, "43-44"): ("SS_PATHS = ", "JOURNALCTL_PATHS = ", ('"/usr/sbin/ss"', '"/usr/bin/journalctl"')),
-            (fw, "52"): ('BACKENDS = ("firewalld", "ufw")', None, ()),
-            (fw, "411-419"): ("def argv_set_enabled", backend_unsupported, ('"--force", "enable"',)),
-            (fw, "422-426"): ("def argv_set_policy", 'return [pkexec, ufw, "default"', ()),
-            (fw, "436-478"): ("def argv_add_port", backend_unsupported,
+            (fw, "42"): ('ENV_PATH = "/usr/bin/env"', None, ()),
+            (fw, "42-45"): ("ENV_PATH = ", "LANGUAGE_ENV = ", ('"LC_ALL=C"', '"LANG=C"', '"LANGUAGE="')),
+            (fw, "47-48"): ("SS_PATHS = ", "JOURNALCTL_PATHS = ", ('"/usr/sbin/ss"', '"/usr/bin/journalctl"')),
+            (fw, "56"): ('BACKENDS = ("firewalld", "ufw")', None, ()),
+            (fw, "415-423"): ("def argv_set_enabled", backend_unsupported, ('"--force", "enable"',)),
+            (fw, "426-430"): ("def argv_set_policy", 'return [pkexec, ufw, "default"', ()),
+            (fw, "440-482"): ("def argv_add_port", backend_unsupported,
                               ("def argv_remove_port", "def argv_add_service", '"delete", "allow"', '"allow", spec')),
-            (fw, "491-497"): ("def argv_remove_ufw_rule", 'return [pkexec, ufw, "--force", "delete", valid_action, valid_t',
+            (fw, "495-501"): ("def argv_remove_ufw_rule", 'return [pkexec, ufw, "--force", "delete", valid_action, valid_t',
                               ()),
-            (fw, "500-509"): ("def argv_firewalld_permanent", '"--" + action + "=" + target]', ('"--permanent"',)),
-            (fw, "512-518"): ("def argv_firewalld_interface_permanent", '"--change-interface=" + interface]',
+            (fw, "504-513"): ("def argv_firewalld_permanent", '"--" + action + "=" + target]', ('"--permanent"',)),
+            (fw, "516-522"): ("def argv_firewalld_interface_permanent", '"--change-interface=" + interface]',
                               ('"--permanent"',)),
-            (fw, "521-524"): ("def argv_firewalld_runtime_to_permanent", 'return [pkexec, firewall_cmd, "--runtime-to',
+            (fw, "525-528"): ("def argv_firewalld_runtime_to_permanent", 'return [pkexec, firewall_cmd, "--runtime-to',
                               ()),
-            (fw, "552-584"): ("def wrap_privileged_argv", "]", ("*argv,",)),
-            (fw, "587-603"): ("def _run_privileged", "return result", ("stop_argv",)),
-            (fw, "1361-1376"): ("def read_activity", "return payload",
+            (fw, "556-587"): ("def wrap_privileged_argv", "]", ("*argv,",)),
+            (fw, "556-572"): ("def wrap_privileged_argv", "env_flags.extend(", ("LANGUAGE_ENV",)),
+            (fw, "565"): ("return [ENV_PATH, *LANGUAGE_ENV, *argv]", None, ()),
+            (fw, "590-606"): ("def _run_privileged", "return result", ("stop_argv",)),
+            (fw, "887-916"): ("def _firewalld_zone_targets", "return targets", ("known", "_firewalld_zone_file_target(")),
+            (fw, "1408-1423"): ("def read_activity", "return payload",
                                 ("SS_PATHS", "JOURNALCTL_PATHS", "first_executable(paths, exists)")),
-            (fw, "1448-1453"): ("fw_unit = runner(", 'return "ufw"', ('"is-active", "firewalld.service"',
+            (fw, "1495-1500"): ("fw_unit = runner(", 'return "ufw"', ('"is-active", "firewalld.service"',
                                                                       '"is-active", "ufw.service"')),
-            (fw, "1462-1495"): ("def read_boot_state", 'return ("disabled" if disabled else "unknown"), conf_off',
+            (fw, "1509-1542"): ("def read_boot_state", 'return ("disabled" if disabled else "unknown"), conf_off',
                                 ()),
-            (fw, "1822"): ("unit = runner(", None, ('"is-active", "firewalld.service"',)),
-            (fw, "2049"): ("unit = runner(", None, ('"is-active", "ufw.service"',)),
-            (fw, "2081-2085"): ("target, zone = _firewalld_runtime_target", "zone = validate_zone(client.get_default_zone",
+            (fw, "1869"): ("unit = runner(", None, ('"is-active", "firewalld.service"',)),
+            (fw, "2100"): ("unit = runner(", None, ('"is-active", "ufw.service"',)),
+            (fw, "2132-2136"): ("target, zone = _firewalld_runtime_target", "zone = validate_zone(client.get_default_zone",
                                 ()),
-            (fw, "2265"): ('if action == "set-enabled"', None, ()),
-            (fw, "2333"): ('if action == "set-enabled"', None, ()),
-            (fw, "2392"): ('elif action == "set-enabled"', None, ()),
+            (fw, "2316"): ('if action == "set-enabled"', None, ()),
+            (fw, "2384"): ('if action == "set-enabled"', None, ()),
+            (fw, "2443"): ('elif action == "set-enabled"', None, ()),
             (db, "18"): ("GDBUS_PATHS = (", None, ()),
             (db, "24-47"): ("METHODS = {", '"setDefaultZone", "StartUnit", "changeZoneOfInterface"})',
                             ("WRITE_METHODS = ",)),
@@ -8030,7 +8081,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
             (db, "382-383"): ("def remove_service", 'return self._call("removeService"', ()),
             (pu, "29-33"): ("def unit_flags", '"-p", "".join(("TimeoutStopSec="', ()),
             (pu, "36-45"): ("def stop_argv", "return []", ('"stop"',)),
-            (view, "1195-1202"): ("IconButton {", "}", ('objectName: "firewallActivate"',)),
+            (view, "1238-1245"): ("IconButton {", "}", ('objectName: "firewallActivate"',)),
             (service, "203-207"): ("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
             ("shell/core/Theme.qml", "71"): ("readonly property color barForeground", None, ("< 4.5",)),
             ("shell/core/Icons.qml", "52"): ('"windows-vm": "', None, ('"terminal": ">_"',)),

@@ -352,7 +352,7 @@ class ClientTests(unittest.TestCase):
 
 PERMANENT_READ = ["/usr/bin/firewall-cmd", "--permanent", "--list-all-zones"]
 # Without systemd-run the privileged command still runs in the C language.
-ENV_PREFIX = ["/usr/bin/env", "LC_ALL=C", "LANG=C"]
+ENV_PREFIX = ["/usr/bin/env", "LC_ALL=C", "LANG=C", "LANGUAGE="]
 
 
 def permanent_read_unavailable(argv, **unused):
@@ -573,6 +573,30 @@ class StatusTests(unittest.TestCase):
         return fw.read_status(binaries={"firewall_cmd": "/usr/bin/firewall-cmd"},
                               runner=self.runner, dbus_client=self.client,
                               firewalld_vendor_dir=self.directory.name, **kwargs)
+
+    def test_the_target_of_a_zone_is_the_one_firewalld_sends_not_the_one_of_a_file(self):
+        # An administrator who changed a zone to ACCEPT is warned even where /etc/firewalld cannot be read.
+        self.settings["target"] = "ACCEPT"
+        with tempfile.TemporaryDirectory() as config:
+            (Path(config) / "public.xml").write_text('<zone target="DROP"/>')
+            result = self.status(privileged=True, firewalld_config_dir=config)
+        self.assertEqual(result["zoneTargets"], {"public": "ACCEPT", "home": "ACCEPT"})
+        self.assertEqual({rule["zone"] for rule in result["rules"] if rule["kind"] == "target"}, {"public", "home"})
+
+    def test_without_the_detail_the_zones_whose_file_cannot_be_checked_have_no_target(self):
+        with tempfile.TemporaryDirectory() as config:
+            result = self.status(firewalld_config_dir=config)
+            self.assertEqual(result["zoneTargets"], {"public": "default"})
+            real_stat = fw.os.stat
+
+            def stat(path, *args, **kwargs):
+                if str(path).startswith(config):  # /etc/firewalld is 0750 root on Fedora
+                    raise PermissionError(13, "Permission denied", str(path))
+                return real_stat(path, *args, **kwargs)
+
+            with patch.object(fw.os, "stat", side_effect=stat):
+                result = self.status(firewalld_config_dir=config)
+        self.assertEqual(result["zoneTargets"], {})
 
     def test_prefers_dbus_and_preserves_complete_cli_json(self):
         result = self.status(privileged=True)
@@ -1303,8 +1327,8 @@ class PermanentActionTests(unittest.TestCase):
                 text += "\n  services: " + " ".join(settings["services"])
                 text += "\n  ports: " + " ".join("/".join(port) for port in settings["ports"]) + "\n"
             return fw.CommandResult(0, text)
-        self.assertEqual(argv[:3], ENV_PREFIX)
-        argv = argv[3:]
+        self.assertEqual(argv[:len(ENV_PREFIX)], ENV_PREFIX)
+        argv = argv[len(ENV_PREFIX):]
         self.assertEqual(argv[:3], ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--permanent"])
         self.assertEqual(len(argv), 5)
         if self.denied:

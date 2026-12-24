@@ -24,7 +24,7 @@ from tests.unit.ufw_guard import forbid_host_ufw_reads
 PKEXEC = "/usr/bin/pkexec"
 CMD = "/usr/bin/firewall-cmd"
 GDBUS = dbus.GDBUS_PATHS[0]
-ENV_PREFIX = ["/usr/bin/env", "LC_ALL=C", "LANG=C"]
+ENV_PREFIX = ["/usr/bin/env", "LC_ALL=C", "LANG=C", "LANGUAGE="]
 BINS = {"pkexec": PKEXEC, "ufw": "", "firewall_cmd": CMD, "systemctl": "", "systemd_run": "", "foot": ""}
 BAD_NAMES = ("", "lo", "-eth0", "..", "a..b", "eth0;id", "eth 0", "eth0/1", "eth+", "eth0:1",
              "a" * 16, "eth0\n", "é0", None, 3)
@@ -55,8 +55,8 @@ class FakeFirewalld:
 
     def __call__(self, argv, timeout=15):
         argv = list(argv)
-        if argv[:3] == ENV_PREFIX:
-            argv = argv[3:]
+        if argv[:len(ENV_PREFIX)] == ENV_PREFIX:
+            argv = argv[len(ENV_PREFIX):]
             self.language_fixed.append(argv)
         self.calls.append(argv)
         if argv[0] == PKEXEC:

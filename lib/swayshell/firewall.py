@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import stat
 import subprocess
 import time
 import unicodedata
@@ -39,6 +40,9 @@ PKEXEC_PATHS = ("/usr/bin/pkexec",)
 SYSTEMCTL_PATHS = ("/usr/bin/systemctl", "/bin/systemctl")
 SYSTEMD_RUN_PATHS = ("/usr/bin/systemd-run",)
 ENV_PATH = "/usr/bin/env"
+# What fixes the language of a command: ufw (Python) reads LANGUAGE before LC_ALL and pkexec keeps it, so an empty
+# LANGUAGE is part of the set. The same assignments go in the env prefix and, with --setenv=, in the unit.
+LANGUAGE_ENV = ("LC_ALL=C", "LANG=C", "LANGUAGE=")
 FOOT_PATHS = ("/usr/bin/foot",)
 SS_PATHS = ("/usr/bin/ss", "/usr/sbin/ss")
 JOURNALCTL_PATHS = ("/usr/bin/journalctl",)
@@ -556,17 +560,16 @@ def wrap_privileged_argv(argv, binaries, *, env=None, no_new_privs=None, timeout
     _ = no_new_privs
     systemd_run = binaries.get("systemd_run", "") if isinstance(binaries, dict) else ""
     if not systemd_run:
-        # Without the unit nothing else fixes the language: ufw would answer in the one of the session, and its
-        # status is read only in the C one.
-        return [ENV_PATH, "LC_ALL=C", "LANG=C", *argv]
+        # Without the unit nothing else fixes the language: ufw would answer in the one of the session (LANGUAGE
+        # included), and its status is read only in the C one.
+        return [ENV_PATH, *LANGUAGE_ENV, *argv]
     source_env = os.environ if env is None else env
     env_flags = []
     for key in SESSION_ENV_KEYS:
         value = source_env.get(key)
         if value:
             env_flags.append("".join(("--setenv=", key, "=", value)))
-    env_flags.append("--setenv=LC_ALL=C")
-    env_flags.append("--setenv=LANG=C")
+    env_flags.extend("--setenv=" + assignment for assignment in LANGUAGE_ENV)
     return [
         systemd_run,
         "--user",
@@ -860,29 +863,72 @@ def _firewalld_factory_entries(zone, vendor_dir):
     return entries
 
 
-def _firewalld_zone_targets(zones, vendor_dir, config_dir):
+def _firewalld_zone_file_target(directory, name):
+    """The target in one zone file: (found, target). found is False only when the file does not exist.
+
+    A file that exists but cannot be used (the directory or the file is not readable by the user, it is not a
+    file, or it is not valid XML) raises ValueError: its target is unknown. Following a link counts as the file.
+    """
+    path = Path(directory) / name
+    try:
+        mode = os.stat(path).st_mode  # Follows links. Not Path.is_file: that one hides a permission error.
+    except (FileNotFoundError, NotADirectoryError):
+        return False, ""
+    except OSError as error:
+        raise ValueError("unreadable") from error
+    if not stat.S_ISREG(mode):  # A pipe or a device would block the read.
+        raise ValueError("not a file")
+    try:
+        return True, ET.parse(path).getroot().get("target", "default")  # noqa: S314 - fixed system directories
+    except (OSError, ET.ParseError) as error:
+        raise ValueError("unreadable") from error
+
+
+def _firewalld_zone_targets(zones, vendor_dir, config_dir, known=None):
     """What each zone does with traffic no rule covers ("default", "ACCEPT", "DROP" or "%%REJECT%%").
 
-    The target is a property of the saved zone file (the zone of the administrator wins over the one of the
-    package), so it is known for any zone, also one that has no rules loaded. A link counts as its file. A file that
-    is missing, not a file (directory, pipe) or not readable leaves the zone out: its target is unknown, not "default".
+    The target that firewalld itself reported (`known`: the "target:" line of the listing or the "target" key of
+    getZoneSettings2) is the one that counts. For the other zones it is read from the saved zone file (the zone of
+    the administrator wins over the one of the package). The administrator's directory is not readable by the
+    user on Fedora (/etc/firewalld is 0750 root): a zone whose file cannot be checked is left out as unknown, and
+    never takes the target of the package, which the administrator may have changed. Only a zone file that does
+    not exist falls back to the package one. A link counts as its file.
     """
     targets = {}
+    for zone, target in (known or {}).items():
+        if isinstance(zone, str) and isinstance(target, str) and target.strip():
+            targets[zone] = target.strip()
     for zone in zones:
+        if zone in targets:
+            continue
         try:
             name = validate_zone(zone) + ".xml"
         except FirewallError:
             continue
         for directory in (config_dir, vendor_dir):
-            path = Path(directory) / name
             try:
-                if not path.is_file():  # Follows links; a pipe or a device would block the read.
-                    continue
-                targets[zone] = ET.parse(path).getroot().get("target", "default")  # noqa: S314 - fixed system directories
-            except (OSError, ET.ParseError):
-                continue
-            break
+                found, target = _firewalld_zone_file_target(directory, name)
+            except ValueError:
+                break
+            if found:
+                targets[zone] = target
+                break
     return targets
+
+
+def _listed_zone_targets(sections):
+    """The target firewalld printed for each zone of a full listing, for the zones that state one."""
+    targets = {}
+    for zone, lines in sections.items():
+        target = parse_firewalld_list_all("\n".join(lines))["target"]
+        if target:
+            targets[zone] = target
+    return targets
+
+
+def _rule_zone_targets(rules):
+    """The target of each zone whose rules were read (its "target" entry)."""
+    return {rule["zone"]: rule["target"] for rule in rules if rule.get("kind") == "target" and rule.get("zone")}
 
 
 def _firewalld_zone_rules(zone, lines, vendor_dir):
@@ -1214,7 +1260,8 @@ def _set_ufw_rules(payload, parsed):
 
 def run_argv(argv, *, timeout=15):
     """Run a fixed argv without a shell. It returns at the deadline even if the child cannot be killed."""
-    env = {**os.environ, "LC_ALL": "C", "LANG": "C"}
+    # LANGUAGE wins over LC_ALL in gettext (ufw is Python): it is emptied too.
+    env = {**os.environ, "LC_ALL": "C", "LANG": "C", "LANGUAGE": ""}
     try:
         process = subprocess.Popen(  # noqa: S603 - validated absolute executables and list argv, no shell
             list(argv),
@@ -1789,7 +1836,7 @@ def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, priv
                        detail=str(error))
         return payload
     payload.update(active=True, zone=default, zones=list(dict.fromkeys([*zones, *rule_zones])),
-                   ruleZones=rule_zones, rules=rules, rulesLoaded=True)
+                   ruleZones=rule_zones, rules=rules, rulesLoaded=True, zoneTargets=_rule_zone_targets(rules))
     return payload
 
 
@@ -1923,6 +1970,8 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
     payload["rules"] += [_unrecognized_entry(line, "".join(("unrecognized:", str(index))))
                          for index, line in enumerate(stray)]
     payload["rulesLoaded"] = bool(rule_zones or stray)
+    # The listing of every zone states the target of each one: the saved files need no read.
+    payload["zoneTargets"] = _listed_zone_targets(sections)
     return payload
 
 
@@ -2004,8 +2053,10 @@ def read_status(
             payload = _read_firewalld_cmd(payload, bins, runner, False, no_new_privs, firewalld_vendor_dir)
         else:
             payload = _read_firewalld(payload, bins, runner, privileged, no_new_privs, firewalld_vendor_dir, dbus_client, firewalld_zone)
+        # What firewalld reported wins; the files cover the zones it did not list, and a directory the user cannot
+        # read leaves a zone unknown (the window warns), never the target of the package.
         payload["zoneTargets"] = _firewalld_zone_targets(
-            payload["zones"], firewalld_vendor_dir, firewalld_config_dir)
+            payload["zones"], firewalld_vendor_dir, firewalld_config_dir, known=payload.get("zoneTargets"))
         # Permanent queries use the config API and may trigger Polkit themselves.
         # Only an explicit authorized load may inspect that configuration.
         if privileged and firewalld_permanent:
@@ -2293,7 +2344,7 @@ def _masked_wrapped(argv, binaries, env):
             # A new random name on every launch: showing this one would not name the real unit.
             item = "".join(("--unit=", privileged_unit.UNIT_PREFIX, "….service"))
             hidden = True
-        if item.startswith("--setenv=") and item not in {"--setenv=LC_ALL=C", "--setenv=LANG=C"}:
+        if item.startswith("--setenv=") and item not in {"--setenv=" + fixed for fixed in LANGUAGE_ENV}:
             item = item.split("=", 2)[0] + "=" + item.split("=", 2)[1] + "=…"
             hidden = True
         masked.append(item)

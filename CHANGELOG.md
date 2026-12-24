@@ -18,13 +18,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   nada fuera (DNS y VNC, este con `5900:5903/tcp`); Samba, Syncthing y mDNS se quitan de `ufw`, y
   pedirlos igualmente se rechaza. (2) La tarjeta de confirmación exige ahora la casilla de
   reconocimiento, con su aviso de PELIGRO, también al bloquear o rechazar el tráfico saliente de
-  `ufw`, al quitar el servicio `ssh` o el puerto 22/tcp, al mandar una zona o una interfaz a una
-  zona cuyo destino es ACCEPT, y al pasarlas a `drop` o `block` (o a una zona cuyo destino
-  descarta o rechaza). El destino de cada zona se lee de `/etc/firewalld/zones` (con la del
-  proveedor como respaldo) y llega a la vista como `zoneTargets`. (3) `wrap_privileged_argv`
-  fijaba `LC_ALL=C` solo cuando existe `systemd-run`; sin él `ufw` respondía en el idioma de la
-  sesión y su estado, que solo se lee en inglés, quedaba mal interpretado. Ahora se antepone
-  `/usr/bin/env LC_ALL=C LANG=C` a `pkexec`, sin cambiar la acción de polkit.
+  `ufw`, al quitar el servicio `ssh`, el puerto 22/tcp, una regla rica de `firewalld` que lo
+  permite o un rango de `ufw` que lo contiene (`20:25/tcp`), al mandar una zona o una interfaz a
+  una zona cuyo destino es ACCEPT, y al pasarlas a `drop` o `block` (o a una zona cuyo destino
+  descarta o rechaza). El destino de cada zona es el que informa `firewalld` (línea `target:` del
+  listado o clave `target` de `getZoneSettings2`) y llega a la vista como `zoneTargets`. Los
+  ficheros de zona solo se leen para las zonas que `firewalld` no informa, y el directorio del
+  administrador (`/etc/firewalld`, 0750 root en Fedora) no lo puede leer el usuario: si un fichero
+  no se puede comprobar, el destino queda desconocido y la tarjeta lo avisa, sin tomar nunca el del
+  paquete, que el administrador pudo cambiar. (3) El idioma no quedaba fijado en todos los
+  caminos: `run_argv` ya pasaba `LC_ALL=C` y `LANG=C`, pero `LANGUAGE` lo leen `gettext` y `ufw`
+  antes que `LC_ALL` y `pkexec` lo conserva, así que con `LANGUAGE=es` el estado de `ufw`, que solo
+  se lee en inglés, se interpretaba mal. Ahora `run_argv`, el prefijo `/usr/bin/env LC_ALL=C LANG=C
+  LANGUAGE=` (sin `systemd-run`) y `--setenv=LANGUAGE=` (con él) vacían también `LANGUAGE`, sin
+  cambiar la acción de polkit. La integración continua instala `firewalld` (repositorio oficial) y
+  la prueba de los puertos de los servicios con los ficheros reales ya no se omite.
 - **Las notificaciones del lanzador .exe y de la limpieza del menú ya no muestran entidades HTML
   (#403).** El servidor de notificaciones muestra texto plano (`bodyMarkupSupported: false`), pero
   `notify_failure` de `run-exe.sh` y `report` de `cleanup.py` escapaban el cuerpo como HTML: un

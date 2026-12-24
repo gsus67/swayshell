@@ -93,13 +93,13 @@ class UnprivilegedFirewallTests(unittest.TestCase):
 
 
 # What the wrapper puts in front of a privileged command when there is no systemd-run to set the language.
-ENV_PREFIX = ["/usr/bin/env", "LC_ALL=C", "LANG=C"]
+ENV_PREFIX = ["/usr/bin/env", "LC_ALL=C", "LANG=C", "LANGUAGE="]
 
 
 def unwrapped(argv):
     """The command without the language prefix, as the fake runners of the tests without systemd-run read it."""
     argv = list(argv)
-    return argv[3:] if argv[:3] == ENV_PREFIX else argv
+    return argv[len(ENV_PREFIX):] if argv[:len(ENV_PREFIX)] == ENV_PREFIX else argv
 
 
 FIREWALLD_LIST_ALL_SAMPLE = """\
@@ -1005,12 +1005,14 @@ class FirewallArgvTests(unittest.TestCase):
         no_systemd_run = {**self.bins, "systemd_run": ""}
         # Without systemd-run nothing else sets the language: ufw would answer in the one of the session, and
         # its status is read only in the C one (#409).
-        for env in ({}, {"LC_ALL": "es_ES.UTF-8", "LANG": "es_ES.UTF-8"}):
+        # ufw (Python) reads LANGUAGE before LC_ALL, and pkexec keeps it: it is emptied too.
+        for env in ({}, {"LC_ALL": "es_ES.UTF-8", "LANG": "es_ES.UTF-8"},
+                    {"LANGUAGE": "es", "LC_ALL": "es_ES.UTF-8", "LANG": "es_ES.UTF-8"}):
             with self.subTest(env=env):
                 self.assertEqual(fw.wrap_privileged_argv(cmd, no_systemd_run, env=env),
-                                 ["/usr/bin/env", "LC_ALL=C", "LANG=C", *cmd])
+                                 ["/usr/bin/env", "LC_ALL=C", "LANG=C", "LANGUAGE=", *cmd])
         # The polkit action is still the one of pkexec: env goes before it, never after.
-        self.assertEqual(fw.wrap_privileged_argv(cmd, no_systemd_run, env={}).index("/usr/bin/pkexec"), 3)
+        self.assertEqual(fw.wrap_privileged_argv(cmd, no_systemd_run, env={}).index("/usr/bin/pkexec"), 4)
         for nnp in (None, False, True):
             with self.subTest(no_new_privs=nnp):
                 wrapped = fw.wrap_privileged_argv(
@@ -1025,7 +1027,13 @@ class FirewallArgvTests(unittest.TestCase):
                 self.assertIn("--expand-environment=no", wrapped)
                 self.assertIn("--setenv=WAYLAND_DISPLAY=wayland-1", wrapped)
                 self.assertIn("--setenv=LC_ALL=C", wrapped)
+                self.assertIn("--setenv=LANG=C", wrapped)
+                self.assertIn("--setenv=LANGUAGE=", wrapped)
                 self.assertEqual(wrapped[wrapped.index("--") + 1:], cmd)
+        # The language of the session never reaches the unit, LANGUAGE included, even when it is a session variable.
+        wrapped = fw.wrap_privileged_argv(cmd, self.bins, env={"LANGUAGE": "es", "LC_ALL": "es_ES.UTF-8"})
+        self.assertNotIn("--setenv=LANGUAGE=es", wrapped)
+        self.assertIn("--setenv=LANGUAGE=", wrapped)
 
     def test_firewall_python_files_have_no_fstrings_and_no_shell_true(self):
         for rel in ("lib/swayshell/firewall.py", "shell/core/firewall_cli.py"):
@@ -1093,14 +1101,17 @@ class CommonServicePortsTests(unittest.TestCase):
         self.assertEqual(by_id["vnc-server"]["match"], ["5900-5903/tcp"])
 
     def test_the_ports_are_the_ones_of_the_firewalld_service_files(self):
-        found = 0
+        # Without firewalld there are no service files to compare with, so a machine that does not have it skips
+        # the check. CI (GitHub Actions sets CI=true) installs firewalld in .github/workflows/unit.yml: there a
+        # missing directory is a failure, never a reason to leave the ports unchecked.
+        if not self.SERVICES_DIR.is_dir() and not os.environ.get("CI"):
+            self.skipTest("firewalld is not installed (" + str(self.SERVICES_DIR) + "); CI checks the ports")
+        self.assertTrue(self.SERVICES_DIR.is_dir(), "firewalld is not installed: " + str(self.SERVICES_DIR))
         for entry in fw.COMMON_SERVICES:
             path = self.SERVICES_DIR / (entry["firewalld"] + ".xml")
-            if not path.is_file():
-                continue
-            found += 1
-            root = ET.parse(path).getroot()  # noqa: S314 - the package files of firewalld, never user-supplied XML
             with self.subTest(service=entry["id"]):
+                self.assertTrue(path.is_file(), "missing firewalld service file " + str(path))
+                root = ET.parse(path).getroot()  # noqa: S314 - the package files of firewalld, never user-supplied XML
                 ports = {port.get("port") + "/" + port.get("protocol") for port in root.iter("port")}
                 self.assertEqual(ports, set(entry["ports"]))
                 destination = root.find("destination")
@@ -1108,15 +1119,80 @@ class CommonServicePortsTests(unittest.TestCase):
                 actual = set() if destination is None else {
                     value for value in (destination.get("ipv4"), destination.get("ipv6")) if value}
                 self.assertEqual(actual, expected)
-        if not found:
-            self.skipTest("firewalld service files are not installed")
 
 
 class FirewalldZoneTargetTests(unittest.TestCase):
-    """The target of each zone is read from its file, so the window can warn before choosing a custom zone."""
+    """The target of each zone is the one firewalld reports, or the one of its file when the user can read it.
 
-    def targets(self, vendor, config, zones):
-        return fw._firewalld_zone_targets(zones, vendor, config)
+    On Fedora /etc/firewalld is 0750 root: a directory the user cannot read leaves the target unknown (the window
+    warns); it never becomes the target of the package, which the administrator may have changed.
+    """
+
+    def targets(self, vendor, config, zones, known=None):
+        return fw._firewalld_zone_targets(zones, vendor, config, known=known)
+
+    @contextlib.contextmanager
+    def denied(self, directory):
+        """Everything under `directory` is refused to the user, also when the tests run as root."""
+        real = os.stat
+        prefix = str(directory) + os.sep
+
+        def stat(path, *args, **kwargs):
+            if str(path).startswith(prefix):
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path, *args, **kwargs)
+
+        with patch.object(fw.os, "stat", side_effect=stat):
+            yield
+
+    def test_a_directory_the_user_cannot_read_leaves_the_target_unknown_not_the_one_of_the_package(self):
+        with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config:
+            (Path(vendor) / "lab.xml").write_text('<zone target="default"/>', encoding="utf-8")
+            (Path(vendor) / "public.xml").write_text('<zone/>', encoding="utf-8")
+            (Path(config) / "lab.xml").write_text('<zone target="ACCEPT"/>', encoding="utf-8")
+            with self.denied(config):
+                result = self.targets(vendor, config, ["lab", "public"])
+        self.assertEqual(result, {})
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads any directory: the mocked refusal above covers it")
+    def test_a_directory_in_mode_000_leaves_the_target_unknown(self):
+        with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config:
+            (Path(vendor) / "lab.xml").write_text('<zone target="default"/>', encoding="utf-8")
+            (Path(config) / "lab.xml").write_text('<zone target="ACCEPT"/>', encoding="utf-8")
+            os.chmod(config, 0)
+            try:
+                result = self.targets(vendor, config, ["lab"])
+                self.assertEqual(result, {})
+                os.chmod(config, 0o700)
+                self.assertEqual(self.targets(vendor, config, ["lab"]), {"lab": "ACCEPT"})
+            finally:
+                os.chmod(config, 0o700)
+
+    def test_a_zone_file_that_exists_but_cannot_be_used_does_not_fall_back_to_the_package(self):
+        with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config:
+            (Path(vendor) / "broken.xml").write_text('<zone target="default"/>', encoding="utf-8")
+            (Path(config) / "broken.xml").write_text("<zone", encoding="utf-8")
+            (Path(vendor) / "dir.xml").write_text('<zone target="default"/>', encoding="utf-8")
+            (Path(config) / "dir.xml").mkdir()
+            (Path(vendor) / "gone.xml").write_text('<zone target="DROP"/>', encoding="utf-8")
+            self.assertEqual(self.targets(vendor, config, ["broken", "dir", "gone"]), {"gone": "DROP"})
+
+    def test_an_unreadable_package_file_leaves_the_target_unknown(self):
+        with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config:
+            (Path(vendor) / "lab.xml").write_text('<zone target="ACCEPT"/>', encoding="utf-8")
+            with self.denied(vendor):
+                self.assertEqual(self.targets(vendor, config, ["lab"]), {})
+
+    def test_the_target_firewalld_reports_wins_over_every_file_and_over_a_denied_directory(self):
+        with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config:
+            (Path(vendor) / "lab.xml").write_text('<zone target="default"/>', encoding="utf-8")
+            (Path(config) / "lab.xml").write_text('<zone target="DROP"/>', encoding="utf-8")
+            (Path(config) / "other.xml").write_text('<zone target="ACCEPT"/>', encoding="utf-8")
+            known = {"lab": "ACCEPT", "bad": "", "worse": 3}
+            self.assertEqual(self.targets(vendor, config, ["lab", "other", "bad"], known),
+                             {"lab": "ACCEPT", "other": "ACCEPT"})
+            with self.denied(config):
+                self.assertEqual(self.targets(vendor, config, ["lab", "other"], known), {"lab": "ACCEPT"})
 
     def test_the_target_comes_from_the_zone_file_and_the_administrator_wins(self):
         with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config:
@@ -1155,8 +1231,49 @@ class FirewalldZoneTargetTests(unittest.TestCase):
             (Path(config) / "lab.xml").write_text('<zone target="ACCEPT"/>', encoding="utf-8")
             status = fw.read_status(privileged=True, binaries={"firewall_cmd": cmd}, runner=runner,
                                     firewalld_vendor_dir=vendor, firewalld_config_dir=config)
-        self.assertEqual(status["zoneTargets"], {"lab": "ACCEPT", "public": "default"})
+        # The zones of the listing state their own target; the one that is not listed (lab) comes from its file.
+        self.assertEqual(status["zoneTargets"], {"home": "default", "public": "default", "unused": "default",
+                                                 "lab": "ACCEPT"})
         self.assertEqual(fw._base_payload("ufw", {})["zoneTargets"], {})
+
+    def test_the_listing_of_firewalld_wins_and_a_denied_directory_leaves_the_other_zones_unknown(self):
+        cmd = "/usr/bin/firewall-cmd"
+        listing = FIREWALLD_ACTIVE_ZONES_SAMPLE.replace("home (active)\n  target: default",
+                                                        "home (active)\n  target: ACCEPT")
+
+        def runner(argv, timeout=15):
+            samples = {
+                (cmd, "--state"): "running\n",
+                (cmd, "--get-default-zone"): "public\n",
+                (cmd, "--get-zones"): "lab public home unused\n",
+                (cmd, "--list-all-zones"): listing,
+                (cmd, "--get-active-zones"): "home\n  interfaces: enp1s0\n",
+            }
+            if tuple(argv) in samples:
+                return fw.CommandResult(0, samples[tuple(argv)])
+            return fw.CommandResult(1, "", "unexpected")
+
+        real_stat = os.stat
+
+        with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config:
+            (Path(vendor) / "home.xml").write_text('<zone target="DROP"/>', encoding="utf-8")
+            (Path(vendor) / "lab.xml").write_text('<zone target="default"/>', encoding="utf-8")
+            (Path(config) / "lab.xml").write_text('<zone target="ACCEPT"/>', encoding="utf-8")
+
+            def stat(path, *args, **kwargs):
+                if str(path).startswith(config):  # /etc/firewalld is 0750 root on Fedora
+                    raise PermissionError(13, "Permission denied", str(path))
+                return real_stat(path, *args, **kwargs)
+
+            with patch.object(fw.os, "stat", side_effect=stat):
+                privileged = fw.read_status(privileged=True, binaries={"firewall_cmd": cmd}, runner=runner,
+                                            firewalld_vendor_dir=vendor, firewalld_config_dir=config)
+                unprivileged = fw.read_status(privileged=False, binaries={"firewall_cmd": cmd}, runner=runner,
+                                              firewalld_vendor_dir=vendor, firewalld_config_dir=config)
+        # lab is not in the listing and its file cannot be checked: unknown, never the "default" of the package.
+        self.assertEqual(privileged["zoneTargets"], {"home": "ACCEPT", "public": "default", "unused": "default"})
+        # Without the detail firewalld reports nothing, and nothing can be read: every zone is unknown.
+        self.assertEqual(unprivileged["zoneTargets"], {})
 
 
 class FirewalldDefaultZoneWriteTests(unittest.TestCase):
