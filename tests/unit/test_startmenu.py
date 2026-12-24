@@ -22,7 +22,7 @@ import windows_vm
 from swayshell.config import validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
-from tests.unit.probe_process import probe_clock, run_in_group
+from tests.unit.probe_process import probe_clock, run_in_group, with_probe_clock
 from tests.unit.test_panelhost import probe_host
 
 
@@ -340,7 +340,7 @@ class LaunchTests(unittest.TestCase):
                     out.write.assert_not_called()
 
 
-CATALOGUE_PROBE = """
+CATALOGUE_PROBE = with_probe_clock("""
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -429,19 +429,13 @@ ShellRoot {
     Timer {
         running: true; interval: 100; repeat: true
         property int step: -1
-        // In time from the launch of qs, not in ticks (#436); the test hands over both.
-        readonly property double launchedAt: Number(Quickshell.env("PROBE_LAUNCHED_AT"))
-        readonly property double limit: Number(Quickshell.env("PROBE_LIMIT_MS"))
+        // PROBE_CLOCK
         property int quiet: 0
         property int before: 0
         property int seen: -1
         onTriggered: {
-            // Without its clock the probe would have no limit of its own: fail at once (#436).
-            if (!(isFinite(launchedAt) && limit > 0)) {
-                console.error("CATALOGUE_NOCLOCK", "PROBE_LAUNCHED_AT and PROBE_LIMIT_MS are required");
-                Qt.exit(1);
+            if (clockMissing())
                 return;
-            }
             if (Date.now() - launchedAt > limit) {
                 console.error("CATALOGUE_TIMEOUT", step, "after", Date.now() - launchedAt, "ms");
                 Qt.exit(1);
@@ -477,12 +471,12 @@ ShellRoot {
         }
     }
 }
-"""
+""", "CATALOGUE")
 
 
 # The deadline gives up on a held run of apps.py, and the list is asked for before its killed process has gone:
 # both happen in one turn, so the exit cannot have been handled in between.
-ABANDONED_SCAN_PROBE = """
+ABANDONED_SCAN_PROBE = with_probe_clock("""
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -502,17 +496,11 @@ ShellRoot {
     Timer {
         running: true; interval: 100; repeat: true
         property int phase: 0
-        // In time from the launch of qs, not in ticks (#436); the test hands over both.
-        readonly property double launchedAt: Number(Quickshell.env("PROBE_LAUNCHED_AT"))
-        readonly property double limit: Number(Quickshell.env("PROBE_LIMIT_MS"))
+        // PROBE_CLOCK
         property var report: ({})
         onTriggered: {
-            // Without its clock the probe would have no limit of its own: fail at once (#436).
-            if (!(isFinite(launchedAt) && limit > 0)) {
-                console.error("ABANDONED_NOCLOCK", "PROBE_LAUNCHED_AT and PROBE_LIMIT_MS are required");
-                Qt.exit(1);
+            if (clockMissing())
                 return;
-            }
             if (Date.now() - launchedAt > limit) {
                 console.error("ABANDONED_TIMEOUT", phase, "after", Date.now() - launchedAt, "ms");
                 Qt.exit(1);
@@ -545,13 +533,13 @@ ShellRoot {
         }
     }
 }
-"""
+""", "ABANDONED")
 
 
 # The guide opens and nothing reads the application list; choosing the step of the Windows machine, when the
 # probe finds somebody else's file under the name of its shortcut, makes the list the only thing that can say
 # what that file is: it is read then, and the step goes on when it ends.
-GUIDE_STEP_PROBE = """
+GUIDE_STEP_PROBE = with_probe_clock("""
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -586,19 +574,13 @@ ShellRoot {
     Timer {
         running: true; interval: 100; repeat: true
         property int phase: 0
-        // In time from the launch of qs, not in ticks (#436); the test hands over both.
-        readonly property double launchedAt: Number(Quickshell.env("PROBE_LAUNCHED_AT"))
-        readonly property double limit: Number(Quickshell.env("PROBE_LIMIT_MS"))
+        // PROBE_CLOCK
         property int quiet: 0
         property int seen: -1
         property var report: ({})
         onTriggered: {
-            // Without its clock the probe would have no limit of its own: fail at once (#436).
-            if (!(isFinite(launchedAt) && limit > 0)) {
-                console.error("GUIDE_NOCLOCK", "PROBE_LAUNCHED_AT and PROBE_LIMIT_MS are required");
-                Qt.exit(1);
+            if (clockMissing())
                 return;
-            }
             if (Date.now() - launchedAt > limit) {
                 console.error("GUIDE_TIMEOUT", phase, "after", Date.now() - launchedAt, "ms");
                 Qt.exit(1);
@@ -655,12 +637,12 @@ ShellRoot {
         }
     }
 }
-"""
+""", "GUIDE")
 
 
 # Leaving the guide while apps.py runs (held by the gate), after something was installed: without a taskbar the
 # list is still unread; with one, the list in hand predates the install.
-PENDING_LIST_PROBE = """
+PENDING_LIST_PROBE = with_probe_clock("""
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -731,17 +713,11 @@ ShellRoot {
     Timer {
         running: true; interval: 100; repeat: true
         property int phase: 0
-        // In time from the launch of qs, not in ticks (#436); the test hands over both.
-        readonly property double launchedAt: Number(Quickshell.env("PROBE_LAUNCHED_AT"))
-        readonly property double limit: Number(Quickshell.env("PROBE_LIMIT_MS"))
+        // PROBE_CLOCK
         property var report: ({})
         onTriggered: {
-            // Without its clock the probe would have no limit of its own: fail at once (#436).
-            if (!(isFinite(launchedAt) && limit > 0)) {
-                console.error("PENDING_NOCLOCK", "PROBE_LAUNCHED_AT and PROBE_LIMIT_MS are required");
-                Qt.exit(1);
+            if (clockMissing())
                 return;
-            }
             if (Date.now() - launchedAt > limit) {
                 console.error("PENDING_TIMEOUT", phase, "after", Date.now() - launchedAt, "ms");
                 Qt.exit(1);
@@ -782,11 +758,11 @@ ShellRoot {
         }
     }
 }
-"""
+""", "PENDING")
 
 
 # What the Windows rows offer before the first answer of the probe, once it answers and while it runs again.
-WINDOWS_PROBE = """
+WINDOWS_PROBE = with_probe_clock("""
 import QtQuick
 import Quickshell
 import qs.core
@@ -840,17 +816,11 @@ ShellRoot {
     Timer {
         running: true; interval: 100; repeat: true
         property int phase: 0
-        // In time from the launch of qs, not in ticks (#436); the test hands over both.
-        readonly property double launchedAt: Number(Quickshell.env("PROBE_LAUNCHED_AT"))
-        readonly property double limit: Number(Quickshell.env("PROBE_LIMIT_MS"))
+        // PROBE_CLOCK
         property var report: ({})
         onTriggered: {
-            // Without its clock the probe would have no limit of its own: fail at once (#436).
-            if (!(isFinite(launchedAt) && limit > 0)) {
-                console.error("WINDOWS_NOCLOCK", "PROBE_LAUNCHED_AT and PROBE_LIMIT_MS are required");
-                Qt.exit(1);
+            if (clockMissing())
                 return;
-            }
             if (Date.now() - launchedAt > limit) {
                 console.error("WINDOWS_TIMEOUT", phase, "after", Date.now() - launchedAt, "ms");
                 Qt.exit(1);
@@ -885,7 +855,7 @@ ShellRoot {
         }
     }
 }
-"""
+""", "WINDOWS")
 
 
 @unittest.skipUnless(QS, "Quickshell requerido")
@@ -1619,7 +1589,7 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertIn("JetBrainsMono Nerd Font:pixelsize=13", command)
 
 
-QML_PROBE = """
+QML_PROBE = with_probe_clock("""
 import QtQuick
 import Quickshell
 import qs.core
@@ -2253,9 +2223,7 @@ ShellRoot {
         property int phase: 0
         property int ticks: 0
         property int lastPhase: -1
-        // From the launch of qs, which the test hands over, and not from the first tick.
-        readonly property double startedAt: Number(Quickshell.env("PROBE_LAUNCHED_AT"))
-        readonly property double limit: Number(Quickshell.env("PROBE_LIMIT_MS"))
+        // PROBE_CLOCK
         property double phaseSince: 0
         property int actionIndex: 1
         property double nextAt: 0
@@ -2303,17 +2271,16 @@ ShellRoot {
             // whole run, counted from the launch of qs (the test passes it in PROBE_LAUNCHED_AT) and not from the
             // first tick, gets less than the 120 s of the outer timeout, so that the failure is this one, with its
             // state, and not a bare kill.
-            // Without its clock the probe would have no limit of its own: fail at once (#436).
-            if (!(isFinite(startedAt) && limit > 0))
-                throw new Error("PROBE_LAUNCHED_AT and PROBE_LIMIT_MS are required");
+            if (clockMissing())
+                return;
             const now = Date.now();
             ++ticks;
             if (phase !== lastPhase) {
                 lastPhase = phase;
                 phaseSince = now;
             }
-            if (now - phaseSince > 30000 || now - startedAt > limit) {
-                throw new Error("timed out after " + (now - startedAt) + " ms and " + ticks + " ticks, "
+            if (now - phaseSince > 30000 || now - launchedAt > limit) {
+                throw new Error("timed out after " + (now - launchedAt) + " ms and " + ticks + " ticks, "
                     + (now - phaseSince) + " ms in this phase; menu " + host.isOpen + ", catalog " + catalog.visible
                     + " (" + catalog.catalog + ", " + catalog.entries.length + " entries, " + catalog.message + "), "
                     + "maintenance loading " + panel?.testMaintenance.loading
@@ -4134,4 +4101,4 @@ ShellRoot {
         }
     }
 }
-"""
+""", "STARTMENU")
