@@ -65,6 +65,8 @@ def legacy_copies(env):
 def remove_legacy_files(env):
     """Remove the run-exe.sh copies left by earlier versions, without ever failing.
 
+    A file that cannot be deleted stays, with no notice.
+
     Call it only when the change has finished and can no longer be reverted.
     """
     for desktop, script in legacy_copies(env):
@@ -267,11 +269,11 @@ def configure(enable, env, *, expected=None, preserve_other=False):
 def unregister(env):
     """Remove our launcher and only our id from the default-application lists.
 
-    Nothing else is touched apart from the old run-exe.sh copies (see remove_legacy_files),
-    which go only after a clean unregistering or once the launcher is already gone: other
-    applications keep their entries and order, and a launcher file of the same name that is
-    not ours stays together with its entries and with those old copies.
-    The opt-out marker is the user's own choice and stays too.
+    Other applications keep their entries and order; the opt-out marker is the user's own
+    choice and stays. The old run-exe.sh copies (see remove_legacy_files) go too when there
+    was no launcher, after a clean unregistering, and when update-desktop-database fails
+    after the launcher was deleted. They stay, with the launcher and its entries, when the
+    launcher is not ours, and when editing the lists or deleting the launcher fails.
     """
     directory = Path(env["XDG_CONFIG_HOME"])
     try:
@@ -303,7 +305,7 @@ def unregister(env):
     finally:
         if fd is not None:
             os.close(fd)
-    remove_legacy_files(env)  # Only after a clean unregistering: an error above keeps the old copy.
+    remove_legacy_files(env)  # Not reached when the launcher is not ours or an error above was raised.
 
 
 def uninstall():

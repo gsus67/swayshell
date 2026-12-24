@@ -1,4 +1,4 @@
-from contextlib import redirect_stderr
+from contextlib import ExitStack, redirect_stderr
 import io
 import json
 import os
@@ -730,6 +730,68 @@ class ExeHandlerTests(unittest.TestCase):
         self.assertFalse(os.path.lexists(old))
         self.assertFalse(os.path.lexists(old_launcher))
         self.assertFalse(exe_thumbnail.registered())
+
+    def test_uninstall_keeps_the_old_copies_when_the_launcher_is_foreign_or_the_lists_or_launcher_fail(self):
+        real_write, real_unlink = exe_handler.write_file, Path.unlink
+
+        def foreign_launcher():
+            exe_handler.desktop_path().write_text("[Desktop Entry]\nName=Mine\n")
+            return 0, ()
+
+        def failing_lists():
+            def write(path, *args, **options):
+                if path.name == "mimeapps.list":
+                    raise PermissionError(path)
+                return real_write(path, *args, **options)
+            return 1, (patch.object(exe_handler, "write_file", side_effect=write),)
+
+        def failing_launcher_delete():
+            launcher = exe_handler.desktop_path()
+
+            def unlink(path, *args, **options):
+                if path == launcher:
+                    raise PermissionError(path)
+                return real_unlink(path, *args, **options)
+            return 1, (patch.object(Path, "unlink", autospec=True, side_effect=unlink),)
+
+        for name, scenario in (("foreign launcher", foreign_launcher), ("lists fail", failing_lists),
+                               ("launcher cannot be deleted", failing_launcher_delete)):
+            with self.subTest(case=name):
+                for child in list(self.root.iterdir()):
+                    shutil.rmtree(child)
+                self.registered_profile()
+                old, old_launcher = self.legacy_pair()
+                status, patches = scenario()
+                before = {path: path.read_bytes() for path in (old, old_launcher)}
+                with ExitStack() as stack:
+                    for patcher in patches:
+                        stack.enter_context(patcher)
+                    result, errors = self.uninstall()
+                self.assertEqual(result, status, errors)
+                self.assertEqual({path: path.read_bytes() for path in (old, old_launcher)}, before)
+                self.assertTrue(exe_handler.desktop_path().exists())
+                self.assertFalse(exe_thumbnail.registered())
+
+    def test_uninstall_does_not_report_old_copies_that_cannot_be_deleted(self):
+        real_unlink = Path.unlink
+        for name, index, kept in (("script", 0, (0,)), ("launcher", 1, (0, 1))):
+            with self.subTest(failing=name):
+                for child in list(self.root.iterdir()):
+                    shutil.rmtree(child)
+                self.registered_profile()
+                old = self.legacy_pair()
+                failing = old[index]
+
+                def unlink(path, *args, **options):
+                    if path == failing:
+                        raise PermissionError(path)
+                    return real_unlink(path, *args, **options)
+
+                with patch.object(Path, "unlink", autospec=True, side_effect=unlink):
+                    self.assertEqual(self.uninstall(), (0, ""))
+                # An old launcher that stays keeps its script.
+                self.assertEqual([path.exists() for path in old], [i in kept for i in (0, 1)])
+                self.assertFalse(exe_handler.desktop_path().exists())
 
     def test_uninstall_removes_an_old_launcher_whose_script_is_gone_and_keeps_other_files(self):
         foreign = b"[Desktop Entry]\nName=Mine\nExec=swayshell-run-exe.sh %f\n"

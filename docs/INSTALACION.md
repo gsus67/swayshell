@@ -509,43 +509,63 @@ si migraste desde `sway-bar`, `sway-bar.service.swayshell.bak` (con un sufijo
 añadido si ya existía una distinta) en `~/.config/systemd/user`, con los cambios que
 hubieras hecho a cada unidad; bórralas si no las necesitas.
 
-La desinstalación también retira el controlador de programas de Windows: el
-lanzador `swayshell-run-exe.desktop` y el generador de miniaturas
-`swayshell-exe.thumbnailer` (en `${XDG_DATA_HOME:-$HOME/.local/share}`), y quita
-de la lista de aplicaciones predeterminadas (por lo normal `sway-mimeapps.list`
-si existe y, si no, `mimeapps.list`, en `${XDG_CONFIG_HOME:-$HOME/.config}`)
-solo la entrada `swayshell-run-exe.desktop` de los tipos `.exe` y `.msi`: las
-demás aplicaciones de cada tipo conservan su lugar y su orden. También retira
-el script y el lanzador que dejaron versiones antiguas en `~/.local/share`
-cuando son inequívocamente de swayshell (con su marca), aunque el script ya no
-esté; pero si el lanzador actual se conserva (véase abajo) o un error impide
-retirarlo o editar la lista de aplicaciones predeterminadas, esos archivos
-antiguos tampoco se retiran. Se reconoce el lanzador por la marca
-`X-Swayshell-RunExe=true` al principio del archivo. Un lanzador que ya no la
-lleva (lo sustituiste o lo modificaste), o que es un enlace, una carpeta u otro
-archivo que no es normal, se conserva tal cual, y con él tampoco se toca la
-lista de aplicaciones predeterminadas. El generador de miniaturas solo se quita
-si es un archivo normal con exactamente el contenido de esta copia de
-swayshell: el de otra copia o ruta, uno que modificaste, un enlace o una
-carpeta se conservan. Cuando conserva uno de los dos, este paso no hace fallar
-la desinstalación, pero lo avisa por el error estándar con la ruta del archivo
-que conserva, para que lo borres tú si no lo necesitas. Si la carpeta de datos
-(`XDG_DATA_HOME`, o la de `HOME` si no está definida o no es absoluta) o la ruta
-de esta copia no es válida, no se puede ni mirar el generador: lo avisa como
-tal, sin decir que lo conserva, y no lo quita. Si la carpeta de configuración es
-un enlace o no se puede leer, no se toca el lanzador ni la lista de aplicaciones
-predeterminadas, pero se intenta quitar igualmente el generador de miniaturas.
-En estos dos casos avisa por el error estándar de que no pudo retirarlo del
-todo y la desinstalación continúa (este paso del controlador de `.exe` no la
-hace terminar con error; otros pasos sí pueden hacerlo, como el de `foot.ini`,
-abajo). Si lo habías desactivado desde el menú, la marca
-`~/.config/swayshell/exe-handler-opt-out` se mantiene como elección tuya. Los
-accesos directos de juegos (`swayshell-exe-*.desktop`) que crea el controlador
-al abrir un `.exe` no se borran. La previsualización con `--dry-run` solo lo
-anuncia si hay algo que quitar; si no puede comprobarlo, porque la
-desinstalación real también fallaría, avisa de que no pudo comprobarlo en lugar
-de prometer una retirada, y no cambia nada. Si falla la edición de `foot.ini`,
-este paso se ejecuta igualmente y la desinstalación termina después con error.
+La desinstalación también retira el controlador de programas de Windows. Es el
+último paso, antes del aviso final: si uno anterior detiene la desinstalación,
+el controlador no se retira. Si solo falla la edición de `foot.ini`, sí se
+retira y la desinstalación termina después con error.
+
+En la carpeta de datos (`XDG_DATA_HOME` si es una ruta absoluta; si no,
+`~/.local/share`) quita el lanzador `applications/swayshell-run-exe.desktop` y
+el generador de miniaturas `thumbnailers/swayshell-exe.thumbnailer`. De la lista
+de aplicaciones predeterminadas quita solo la entrada `swayshell-run-exe.desktop`
+de los tipos `.exe` y `.msi`: las demás aplicaciones de cada tipo conservan su
+lugar y su orden. Esa lista está en la carpeta de configuración
+(`XDG_CONFIG_HOME` si es una ruta absoluta; si no, `~/.config`). Es el primer
+`<escritorio>-mimeapps.list` que exista, con los nombres de
+`XDG_CURRENT_DESKTOP` (`sway` si no está definida) y, si no hay ninguno,
+`mimeapps.list`.
+
+El lanzador es de swayshell si el archivo empieza por `[Desktop Entry]` seguido
+de la línea `X-Swayshell-RunExe=true`. Si no la lleva (lo sustituiste o lo
+modificaste), o es un enlace, una carpeta u otro archivo que no es normal, se
+conserva, y con él la lista de aplicaciones predeterminadas y las copias
+antiguas (abajo). El generador de miniaturas solo se quita si es un archivo
+normal con exactamente el contenido de esta copia de swayshell: el de otra copia
+o ruta, uno que modificaste, un enlace o una carpeta se conservan. Si conserva
+el lanzador o el generador, lo avisa por el error estándar con la ruta del
+archivo, para que lo borres tú si no lo necesitas; eso no hace fallar la
+desinstalación.
+
+Las copias antiguas son las que dejaron versiones anteriores: el script
+`swayshell/swayshell-run-exe.sh`, en la carpeta de datos y en `~/.local/share`,
+y el lanzador `applications/swayshell-run-exe.desktop` de `~/.local/share`
+(solo si `XDG_DATA_HOME` apunta a otra carpeta). Se quitan si llevan la marca de
+swayshell (el lanzador, además, si nombra ese script, aunque el script ya no
+esté). Si el script no la lleva, o el lanzador nombra el script pero no la
+lleva, se conservan los dos. Se quitan cuando no había lanzador actual, tras
+retirarlo sin errores y si solo falla `update-desktop-database` después de
+borrarlo. Se conservan si el lanzador actual no es de swayshell o si un error
+impide editar la lista de aplicaciones predeterminadas o borrar el lanzador.
+Un fallo al borrar una copia antigua no se avisa: queda donde estaba.
+
+Si la carpeta de datos o la ruta de esta copia de swayshell no es válida (debe
+ser absoluta, sin `..` y con caracteres imprimibles), no se puede ni mirar el
+generador: lo avisa como tal, sin decir que lo conserva, y no lo quita. Si la
+carpeta de configuración es un enlace o no se puede leer, no se toca el
+lanzador, la lista ni las copias antiguas, pero se intenta quitar igualmente el
+generador. Si falla `update-desktop-database` tras borrar el lanzador, la base
+de datos de aplicaciones queda sin actualizar. En estos tres casos, y ante
+cualquier otro fallo de este paso, avisa por el error estándar de que no pudo
+retirarlo del todo y la desinstalación continúa: este paso no la hace terminar
+con error.
+
+Si habías desactivado el controlador desde el menú, la marca
+`swayshell/exe-handler-opt-out`, en la carpeta de configuración, se mantiene
+como elección tuya. Los accesos directos de juegos (`swayshell-exe-*.desktop`)
+que crea el controlador al abrir un `.exe` no se borran. La previsualización con
+`--dry-run` solo anuncia el paso si hay algo que quitar; si no puede
+comprobarlo, porque la desinstalación real también fallaría, avisa de que no
+pudo comprobarlo en lugar de prometer una retirada, y no cambia nada.
 
 La máquina virtual de Windows no se toca: el instalador no ejecuta Podman, así
 que su contenedor, sus datos y su contraseña siguen ahí. Si hay algo que quitar,
