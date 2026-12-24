@@ -58,6 +58,28 @@ Reglas obligatorias para cualquier persona o agente que cambie este repositorio.
    permiten las funciones legítimas que tratan programas de Windows (`.exe`,
    máquina virtual de Windows, Wine/Proton).
 
+**Elevación de privilegios (descripción de lo que hace el código, no una
+excepción a las reglas).** El shell y sus procesos corren siempre como el
+usuario; solo se eleva un comando concreto, tras una acción explícita del
+usuario y nunca al arrancar, con uno de dos mecanismos: `sudo --` (en una
+terminal que pide la clave) o `pkexec` (Polkit), con rutas absolutas y
+argumentos validados. Con `sudo` se elevan: `systemctl enable|disable --now`,
+`timedatectl set-timezone`, `fwupdmgr update`, `dnf`/`dnf5` (`upgrade`,
+`install`, `remove`; en Arch, `pacman`), `dnf5 copr enable` solo para la
+excepción 1(a), `install` y `rm` del zipapp de umu-launcher, y `cp`,
+`install`, `mkdir`, `mount`, `rm`, `rmdir`, `semanage fcontext` y `restorecon`
+en el montaje de discos. Además, `python3 -I -c` con un programa fijo de este
+repositorio: uno instala un RPM (el de la regla 1(e) y el de umu-launcher) y
+es ese programa, ya como root, el que comprueba el SHA-256 y ejecuta `dnf5`,
+así que el RPM no se instala con `sudo dnf5` directamente; otro reemplaza
+`/etc/fstab`. Los instaladores `scripts/install.sh` y `scripts/bootstrap.sh`
+usan `sudo dnf --no-plugins --repo=fedora --repo=updates`. Con `pkexec` se
+elevan: `firewall-cmd` y `ufw` (panel del cortafuegos), `setsebool`,
+`semanage`, `restorecon` y `setenforce` (panel de SELinux), `dnf5`/`dnf`,
+`journalctl --rotate --vacuum-size` y `find` (limpieza), `install` y `udevadm`
+(regla udev de Corsair) y `python3 -I -c` con un programa fijo (inicio de
+sesión automático de SDDM). Ninguna otra orden se eleva.
+
 `tests/unit/test_project_rules.py` comprueba automáticamente la regla 1 sobre los
 archivos versionados de `.github/`, `bin/`, `config/`, `docs/`, `examples/`,
 `i18n/`, `lib/`, `scripts/`, `shell/`, `systemd/`, `themes/` y de la raíz. Quedan

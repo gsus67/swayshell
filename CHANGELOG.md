@@ -9,6 +9,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **`AGENTS.md` describe ahora qué comandos eleva el código de verdad (#396).** La regla 1
+  decía que el RPM se instala «con `sudo dnf5`», pero el mantenimiento ejecuta
+  `sudo -- python3 -I -c` con un programa fijo que, ya como root, comprueba el SHA-256 y es quien
+  ejecuta `dnf5`. Un párrafo nuevo, fuera del texto aprobado de la regla 1 (que no cambia), lista
+  los comandos que se elevan con `sudo` y con `pkexec` y dónde, y aclara que el RPM no se instala
+  con `sudo dnf5` directamente. Solo describe lo que el código ya hacía: no añade ni permite
+  ninguna elevación.
+
 - **El botón único de Eleven y CrystalShell ya no pierde el Bluetooth ni el volumen (#398).** Con
   esos temas la disposición apaga los módulos sueltos `bluetooth` y `audio`, pero el botón de
   Ajustes rápidos solo dibujaba red, volumen y batería: el Bluetooth desaparecía de la barra y el
