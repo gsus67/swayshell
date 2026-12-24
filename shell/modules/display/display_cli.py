@@ -1256,11 +1256,12 @@ def rescue(executor):
     return {"ok": True}
 
 
-def default_tool(argv, timeout=TIMEOUT_SECONDS):
+def default_tool(argv, timeout=TIMEOUT_SECONDS, unsupported_ok=False):
     """Ejecuta una herramienta de brillo sin shell y con plazo; su salida, o None si falla.
 
-    Un fallo cuenta como respuesta solo en `getvcp 10` y si es la de un monitor sin control de brillo
-    (`UNSUPPORTED_VCP`): cualquier otra orden que salga con error, como `setvcp`, falla.
+    Un fallo cuenta como respuesta solo si quien llama pasa `unsupported_ok` (la lectura del brillo,
+    `vcp_text`) y es la de un monitor sin control de brillo (`UNSUPPORTED_VCP`): cualquier otra orden
+    que salga con error, como `setvcp`, falla.
     """
     try:
         result = subprocess.run(  # noqa: S603 - absolute path, validated argument list, no shell
@@ -1274,8 +1275,7 @@ def default_tool(argv, timeout=TIMEOUT_SECONDS):
     text = result.stdout.decode("utf-8", "replace")
     if result.returncode != 0:
         failure = text + result.stderr.decode("utf-8", "replace")
-        unsupported = argv[-2:] == ["getvcp", "10"] and UNSUPPORTED_VCP.search(failure)
-        return failure if unsupported else None
+        return failure if unsupported_ok and UNSUPPORTED_VCP.search(failure) else None
     return text
 
 
@@ -1401,7 +1401,7 @@ def parse_vcp(text):
 
 def vcp_text(tool, bus):
     """Respuesta de `ddcutil getvcp` del brillo en un bus, o None si el programa falla o agota el plazo."""
-    return tool([DDCUTIL, "--bus", bus, "getvcp", "10"], TIMEOUT_SECONDS)
+    return tool([DDCUTIL, "--bus", bus, "getvcp", "10"], TIMEOUT_SECONDS, unsupported_ok=True)
 
 
 def read_vcp(tool, bus):

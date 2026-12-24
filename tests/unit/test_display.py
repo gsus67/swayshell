@@ -2927,10 +2927,12 @@ class FakeTools:
     def __init__(self, backlight="intel_backlight,backlight,400,40%,1000\n", detect=DETECT,
                  vcp=vcp_text(30, 100), set_ok=True):
         self.calls = []
+        self.unsupported_ok = []
         self.backlight, self.detect, self.vcp, self.set_ok = backlight, detect, vcp, set_ok
 
-    def __call__(self, argv, timeout):
+    def __call__(self, argv, timeout, unsupported_ok=False):
         self.calls.append((list(argv), timeout))
+        self.unsupported_ok.append(unsupported_ok)
         if argv[0] == CLI.BRIGHTNESSCTL:
             return self.backlight if "set" not in argv else (
                 "intel_backlight,backlight,250,25%,1000\n" if self.set_ok else None)
@@ -2974,6 +2976,21 @@ class BrightnessTests(unittest.TestCase):
             [CLI.DDCUTIL, "--bus", "5", "getvcp", "10"],
         ])
         self.assertTrue(all(isinstance(timeout, int) and 0 < timeout <= 20 for _, timeout in tools.calls))
+
+    def test_only_the_brightness_reading_accepts_an_unsupported_answer(self):
+        tools = FakeTools()
+        self.assertEqual(CLI.vcp_text(tools, "5"), tools.vcp)
+        self.assertEqual(tools.argvs, [[CLI.DDCUTIL, "--bus", "5", "getvcp", "10"]])
+        self.assertEqual(tools.unsupported_ok, [True])
+        # Ninguna otra orden (backlight, detect, setvcp) lo pide.
+        for argv in (["brightness"], ["brightness-set", "ddc", "5", "50"],
+                     ["brightness-set", "backlight", "intel_backlight", "25"]):
+            with self.subTest(argv=argv):
+                tools = FakeTools()
+                run_brightness(argv, tools)
+                self.assertTrue(tools.calls)
+                for call, flag in zip(tools.argvs, tools.unsupported_ok):
+                    self.assertEqual(flag, call[-2:] == ["getvcp", "10"], call)
 
     def test_ddcutil_does_not_run_without_external_monitors(self):
         only_laptop = FakeSway(outputs=OUTPUTS[:1])
@@ -3336,17 +3353,19 @@ class BrightnessTests(unittest.TestCase):
             script.chmod(0o700)
             self.assertEqual(CLI.default_tool([str(script), "fine"], 5), "ok\n")
             self.assertIsNone(CLI.default_tool([str(script), "fail"], 5))
-            # El monitor sin control de brillo responde con error a `getvcp 10`: se conserva la respuesta.
-            getvcp = ["getvcp", "10"]
-            self.assertEqual(CLI.default_tool([str(script), "nofeature_err", *getvcp], 5),
+            # El monitor sin control de brillo responde con error a la lectura (`unsupported_ok`): se conserva.
+            self.assertEqual(CLI.default_tool([str(script), "nofeature_err"], 5, unsupported_ok=True),
                              "Unsupported feature code\n")
-            # Cualquier otro fallo de `getvcp` (también el «VCP 10 ERR» de --brief) no es una respuesta...
-            self.assertIsNone(CLI.default_tool([str(script), "nofeature", *getvcp], 5))
-            self.assertIsNone(CLI.default_tool([str(script), "fail", *getvcp], 5))
-            # ... ni lo es ninguna salida con error de otra orden: `setvcp` que falla no cuenta como escrito.
-            for argv in (["setvcp", "10", "5"], ["detect"], []):
+            # Cualquier otro fallo de la lectura (también el «VCP 10 ERR» de --brief) no es una respuesta...
+            self.assertIsNone(CLI.default_tool([str(script), "nofeature"], 5, unsupported_ok=True))
+            self.assertIsNone(CLI.default_tool([str(script), "fail"], 5, unsupported_ok=True))
+            # ... ni lo es ninguna salida con error si quien llama no lo pide, aunque lleve ese texto y
+            # sea un `getvcp 10`: un `setvcp` que falla no cuenta como escrito.
+            for argv in (["getvcp", "10"], ["setvcp", "10", "5"], ["detect"], []):
                 with self.subTest(argv=argv):
                     self.assertIsNone(CLI.default_tool([str(script), "nofeature_err", *argv], 5))
+                    self.assertIsNone(CLI.default_tool([str(script), "nofeature_err", *argv], 5,
+                                                       unsupported_ok=False))
             started = time.monotonic()
             self.assertIsNone(CLI.default_tool([str(script), "hang"], 1))
             self.assertLess(time.monotonic() - started, 10)
