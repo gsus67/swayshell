@@ -1134,20 +1134,24 @@ class InstallTests(unittest.TestCase):
         self.assertFalse(agent.exists())
         self.assertFalse(unit.exists())
 
-    def test_uninstall_from_another_copy_keeps_units_blocks_and_links_of_the_installed_one(self):
+    def assert_uninstall_keeps_what_a_foreign_app_owns(self, replace, still_there):
+        """Uninstalling with `app` replaced by something that is not our link changes nothing."""
         profile = self.home / ".bash_profile"
+        keys = self.home / ".local/bin/swayshell-keys"
+        app = self.config_dir / "app"
         result = self.install_with_login_answer(b"\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         units = [self.unit_dir / name for name in ("swayshell-polkit.service", "swayshell.service")]
         for unit in units:
             self.assertTrue(unit.is_file(), unit)
-        # The installed copy is another checkout: the app link points there.
-        other = self.home / "other-checkout"
-        other.mkdir()
-        app = self.config_dir / "app"
+        # The theme and the stub of Foot are the generated ones: they would go if the copy were ours.
+        stub, fragment = self.make_foot()
+        stub.write_bytes(stub_ini(str(fragment)).encode())
         app.unlink()
-        app.symlink_to(other)
-        before = {path: path.read_bytes() for path in (*units, self.sway_config, profile)}
+        replace(app)
+        files = (*units, self.sway_config, profile, stub, fragment)
+        before = {path: path.read_bytes() for path in files}
+        links = {link: os.readlink(link) for link in (self.cli_link, keys)}
         self.assertIn(b"exec sway", before[profile])
         for args, key, stream in ((("--uninstall", "--dry-run"), "install.dry_blocks_kept", "stdout"),
                                   (("--uninstall",), "install.blocks_kept", "stderr")):
@@ -1161,10 +1165,69 @@ class InstallTests(unittest.TestCase):
                 for unit in units:
                     self.assertTrue(self.said(unit_key, output, unit=unit, app=app), output)
                 self.assertEqual({path: path.read_bytes() for path in before}, before)
+                # Nothing about Foot or the links is announced, changed or removed.
+                for stream_text in (result.stdout, result.stderr):
+                    self.assertNotIn(str(stub.parent), stream_text)
+                self.assertEqual({link: os.readlink(link) for link in links}, links)
                 calls = self.log.read_text().splitlines() if self.log.exists() else []
                 self.assertEqual([call for call in calls if "disable" in call or " stop " in call], [])
                 self.assertEqual(list(self.unit_dir.glob("*.bak*")), [])
-                self.assertEqual(os.readlink(app), str(other))
+                self.assertTrue(os.path.lexists(app))
+                still_there(app)
+
+    def test_uninstall_from_another_copy_keeps_units_blocks_links_and_foot_of_the_installed_one(self):
+        other = self.home / "other-checkout"
+        other.mkdir()
+
+        def still_there(app):
+            self.assertEqual(os.readlink(app), str(other))
+
+        self.assert_uninstall_keeps_what_a_foreign_app_owns(lambda app: app.symlink_to(other), still_there)
+
+    def test_uninstall_keeps_everything_when_app_is_a_plain_file(self):
+        def still_there(app):
+            self.assertFalse(app.is_symlink())
+            self.assertEqual(app.read_text(encoding="utf-8"), "not a link\n")
+
+        self.assert_uninstall_keeps_what_a_foreign_app_owns(
+            lambda app: app.write_text("not a link\n", encoding="utf-8"), still_there)
+
+    def test_uninstall_keeps_everything_when_app_is_a_directory(self):
+        def still_there(app):
+            self.assertTrue(app.is_dir() and not app.is_symlink())
+
+        self.assert_uninstall_keeps_what_a_foreign_app_owns(lambda app: app.mkdir(), still_there)
+
+    def test_uninstall_keeps_everything_when_app_is_a_broken_link(self):
+        gone = self.home / "gone-checkout"
+
+        def still_there(app):
+            self.assertEqual(os.readlink(app), str(gone))
+            self.assertFalse(app.exists())
+
+        self.assert_uninstall_keeps_what_a_foreign_app_owns(lambda app: app.symlink_to(gone), still_there)
+
+    def test_uninstall_finishes_once_the_foreign_app_link_is_deleted(self):
+        # The way out the messages give: delete `app` and run --uninstall again.
+        profile = self.home / ".bash_profile"
+        result = self.install_with_login_answer(b"\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        app = self.config_dir / "app"
+        app.unlink()
+        app.symlink_to(self.home / "gone-checkout")
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.said("install.blocks_kept", result.stderr, app=app), result.stderr)
+        self.assertTrue((self.unit_dir / "swayshell.service").is_file())
+        app.unlink()
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.said("install.blocks_kept", result.stderr, app=app), result.stderr)
+        self.assertFalse((self.unit_dir / "swayshell.service").exists())
+        self.assertFalse((self.unit_dir / "swayshell-polkit.service").exists())
+        self.assertFalse(self.cli_link.is_symlink())
+        # The installer created the profile, so --uninstall deletes it whole.
+        self.assertFalse(profile.exists())
 
     def test_uninstall_retries_do_not_repeat_identical_copies(self):
         self.write_sway_config(b"# Sway config\n")
@@ -1502,7 +1565,7 @@ class InstallTests(unittest.TestCase):
 
     def make_foot(self):
         foot = self.config_home / "foot"
-        foot.mkdir(parents=True)
+        foot.mkdir(parents=True, exist_ok=True)
         fragment = foot / "swayshell-theme.ini"
         palette = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))["sway_palette"](self.config_dir)
         fragment.write_bytes(theme_ini(palette).encode())

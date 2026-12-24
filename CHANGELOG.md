@@ -13,9 +13,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `scripts/install.sh --uninstall` retiraba `swayshell.service` y `swayshell-polkit.service`
   si coincidían con las publicadas, aunque el enlace `~/.config/swayshell/app` apuntara a
   otra copia del repositorio, y quitaba además los bloques de autoarranque de Sway y de
-  login. Ahora, si ese enlace existe y no es de esta copia, conserva las unidades y los
-  bloques y lo avisa (también en `--dry-run`, con textos es/en). Nuevas pruebas con un perfil
-  aislado instalan una copia, apuntan `app` a otra y comprueban que nada se retira.
+  login. Ahora, si `app` existe y no es un enlace a esta copia (otra copia, un archivo o
+  directorio normal o un enlace roto), conserva las unidades y los bloques, y con ellos los
+  enlaces `~/.local/bin/swayshellctl` y `~/.local/bin/swayshell-keys` que esos bloques llaman
+  y el tema de Foot (`swayshell-theme.ini`, `foot.ini` y su línea `include=`), que antes se
+  borraban. El aviso (también en `--dry-run`, con textos es/en) dice por qué y cómo terminar:
+  desinstalar desde la copia a la que apunta `app` o, si ya no existe, borrar `app` y repetir
+  `--uninstall`; el aviso de las unidades recupera además el motivo de que tengan cambios
+  tuyos o sean un enlace. Pruebas con un perfil aislado instalan una copia, sustituyen `app`
+  por un enlace a otra copia, un archivo normal, un directorio o un enlace roto, y
+  comprueban en cada caso, con y sin `--dry-run`, que unidades, bloques, enlaces y Foot
+  quedan intactos; otra prueba borra el enlace roto y comprueba que la segunda desinstalación
+  lo retira todo.
 
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de

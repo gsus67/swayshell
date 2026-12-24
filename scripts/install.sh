@@ -1171,8 +1171,10 @@ if $uninstall; then
     if [[ ! $legacy_sway_config -ef $sway_config && $legacy_sway_config != "$sway_config" ]]; then
         sway_configs+=("$legacy_sway_config")
     fi
-    # The autostart and login blocks start the app behind the link: with another checkout there,
-    # they are its blocks and stay.
+    # The autostart and login blocks start the app behind the link, call the swayshellctl and
+    # swayshell-keys links and share the foot theme: with anything there that is not our link
+    # (another checkout, a plain file or directory, even a broken link) they stay with it, and
+    # install.blocks_kept says how to finish.
     blocks_kept=false
     if app_elsewhere; then blocks_kept=true; fi
     login_profiles=("$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"
@@ -1196,9 +1198,11 @@ if $uninstall; then
         fi
         preview_unit "$polkit_unit" "$polkit_unit_path"
         preview_unit "$unit" "$unit_path"
-        message install.dry_uninstall_links "app=$app" "cli=$cli"
-        if owns_foot_theme || owns_foot_stub || foot_include_present; then
-            message install.dry_uninstall_foot "path=$config_home/foot"
+        if ! $blocks_kept; then
+            message install.dry_uninstall_links "app=$app" "cli=$cli"
+            if owns_foot_theme || owns_foot_stub || foot_include_present; then
+                message install.dry_uninstall_foot "path=$config_home/foot"
+            fi
         fi
         exit 0
     fi
@@ -1232,31 +1236,34 @@ if $uninstall; then
         done
     fi
     if $main_retired; then remove_unit "$unit" "$unit_path"; fi
-    if owns_link "$cli" "$root/bin/swayshellctl"; then rm -- "$cli"; fi
-    if owns_link "$keys" "$root/scripts/sway-keys.sh"; then rm -- "$keys"; fi
-    if owns_link "$app" "$root"; then rm -- "$app"; fi
-    foot_removed=false
-    if owns_foot_theme; then
-        rm -- "$foot_theme"
-        foot_removed=true
-    elif exists "$foot_theme"; then
-        message install.foot_theme_kept "path=$foot_theme" >&2
-    fi
-    if owns_foot_stub; then
-        rm -- "$foot_stub"
-        foot_removed=true
-    else
-        foot_status=0
-        drop_foot_include || foot_status=$?
-        if (( foot_status == 0 )); then
-            # The user's own foot.ini keeps everything but the include of the theme.
-            message install.foot_kept "path=$config_home/foot"
-        elif (( foot_status > 1 )); then
-            fail install.foot_edit_failed "path=$config_home/foot"
+    # The kept blocks call the links and use the foot files: they stay with the blocks.
+    if ! $blocks_kept; then
+        if owns_link "$cli" "$root/bin/swayshellctl"; then rm -- "$cli"; fi
+        if owns_link "$keys" "$root/scripts/sway-keys.sh"; then rm -- "$keys"; fi
+        if owns_link "$app" "$root"; then rm -- "$app"; fi
+        foot_removed=false
+        if owns_foot_theme; then
+            rm -- "$foot_theme"
+            foot_removed=true
+        elif exists "$foot_theme"; then
+            message install.foot_theme_kept "path=$foot_theme" >&2
         fi
-    fi
-    if $foot_removed; then
-        message install.foot_removed "path=$config_home/foot"
+        if owns_foot_stub; then
+            rm -- "$foot_stub"
+            foot_removed=true
+        else
+            foot_status=0
+            drop_foot_include || foot_status=$?
+            if (( foot_status == 0 )); then
+                # The user's own foot.ini keeps everything but the include of the theme.
+                message install.foot_kept "path=$config_home/foot"
+            elif (( foot_status > 1 )); then
+                fail install.foot_edit_failed "path=$config_home/foot"
+            fi
+        fi
+        if $foot_removed; then
+            message install.foot_removed "path=$config_home/foot"
+        fi
     fi
     message install.uninstalled
     exit 0
