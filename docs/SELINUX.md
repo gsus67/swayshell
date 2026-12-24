@@ -6,8 +6,9 @@
 `shell/core/selinux_cli.py` lo expone en JSON con dos subcomandos de lectura, `summary` y
 `booleans`, y con las acciones de escritura de un booleano descritas en «Cambiar un
 booleano (backend)»; cualquier otro argumento se rechaza. La interfaz (véase «Interfaz»)
-usa `summary` en la página Resumen y `booleans`, `preview-boolean` y `set-boolean` en la
-de Booleanos. El único cambio de modo posible es el regreso a `enforcing` desde
+usa `summary`, `preview-list-permissive` y `list-permissive` en la página Resumen (véase
+«Dominios permisivos (`list-permissive`)») y `booleans`, `preview-boolean` y `set-boolean`
+en la de Booleanos. El único cambio de modo posible es el regreso a `enforcing` desde
 `permissive` (véase «Avisos de denegaciones: acciones»): no existe ninguna función ni argv
 que lleve a `permissive` o a `disabled`, y SELinux nunca se desactiva desde swayshell.
 
@@ -321,7 +322,9 @@ prueba por separado.
   **Disabled** (borde rojo; explica que la ventana no modifica el arranque). Sin
   herramientas o con un error se muestra el mensaje de la clave `selinux.*`. Con
   SELinux activo figura siempre «Esta interfaz no permite desactivarlo». Solo usa los
-  colores de estado de `Theme` y no hay ningún botón que escriba: el único control
+  colores de estado de `Theme`. El botón «Comprobar dominios permisivos (autorización)»
+  solo lee y «Volver a Enforcing» es el único que cambia algo (véanse «Dominios permisivos
+  (`list-permissive`)» y «Avisos de denegaciones: acciones»). El control de actualizar
   vuelve a leer el estado y está desactivado mientras se lee o el proceso auxiliar sigue
   vivo. Mientras se vuelve a leer sobre un estado ya mostrado, solo se atenúa el fondo
   de la tarjeta (el texto conserva todo su contraste) y aparece «Leyendo el estado de

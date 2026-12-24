@@ -16,7 +16,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Polkit (nunca al arrancar ni de forma periódica). Si hay alguno, avisa de forma clara y los lista
   indicando si vienen de la política o son personalizados; si la salida no se puede leer, el comando
   falla, se agota el plazo o la respuesta es demasiado grande, dice «no se pudo leer» y nunca «ninguno».
-  Solo lee: no añade ni quita ningún dominio permisivo. Funciona igual con el sistema en otro idioma.
+  Solo lee: no añade ni quita ningún dominio permisivo. Además, ahora todas las órdenes que piden
+  autorización funcionan igual con el sistema en otro idioma.
   La lista se olvida al cerrar la ventana, al actualizar, al volver a Enforcing y cada vez que se vuelve
   a leer el resumen; leerla otra vez pide de nuevo la autorización. Textos en español e inglés.
 - **`ruff check tests/unit` queda limpio, con `ruff.toml` (#435).** `ruff.toml` activa E402 y E731 junto a `S`
