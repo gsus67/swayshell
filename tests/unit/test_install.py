@@ -1047,11 +1047,31 @@ class InstallTests(unittest.TestCase):
         actual = self.home / "actual config"
         self.config_home.rename(actual)
         self.config_home.symlink_to(actual, target_is_directory=True)
+        before = [path.read_bytes() for path in (launcher, thumbnailer, associations, opt_out)]
         result = self.install("--uninstall", "--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.said("install.dry_uninstall_exe", result.stdout), result.stdout)
         self.assertTrue(self.said("install.dry_uninstall_exe_unchecked", result.stdout), result.stdout)
         self.assertTrue(launcher.exists() and thumbnailer.exists())
+        # Neither the default applications nor the opt-out marker change.
+        self.assertEqual([path.read_bytes() for path in (launcher, thumbnailer, associations, opt_out)], before)
+
+    def test_uninstall_finishes_and_reports_when_the_windows_program_handler_cannot_be_removed(self):
+        self.write_sway_config(b"# Sway config\n")
+        self.assertEqual(self.install().returncode, 0)
+        launcher, thumbnailer, associations, opt_out = self.exe_registration()
+        # A configuration folder that is a link: the launcher and the lists are not touched,
+        # the thumbnailer is still removed, and the uninstall reports it and ends with success.
+        actual = self.home / "actual config"
+        self.config_home.rename(actual)
+        self.config_home.symlink_to(actual, target_is_directory=True)
+        before = [path.read_bytes() for path in (launcher, associations, opt_out)]
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.said("install.exe_handler_remove_failed", result.stderr), result.stderr)
+        self.assertTrue(self.said("install.uninstalled", result.stdout), result.stdout)
+        self.assertEqual([path.read_bytes() for path in (launcher, associations, opt_out)], before)
+        self.assertFalse(thumbnailer.exists())
 
     def test_uninstall_removes_the_windows_program_handler_and_only_its_entries(self):
         self.write_sway_config(b"# Sway config\n")

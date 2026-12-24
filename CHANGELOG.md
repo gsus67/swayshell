@@ -23,9 +23,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   con la ruta del archivo en lugar de callarlo, y lo mismo si el lanzador o el generador
   es un enlace, una carpeta u otro archivo que no es normal (antes el generador así
   hacía fallar la desinstalación sin avisar y el lanzador no se avisaba); si la carpeta
-  de datos del usuario (`XDG_DATA_HOME`) o la ruta de esta copia no es válida, no se
-  puede ni mirar el generador y lo avisa como tal, sin decir que lo conserva, y la
-  desinstalación termina con error. Si el lanzador ya está retirado y falla la
+  de datos del usuario (`XDG_DATA_HOME`, o la de `HOME` si no está definida o no es
+  absoluta) o la ruta de esta copia no es válida, no se puede ni mirar el generador y
+  lo avisa como tal, sin decir que lo conserva ni quitarlo; si la carpeta de
+  configuración es un enlace o no se puede leer, no toca el lanzador ni la lista de
+  aplicaciones predeterminadas, pero sigue quitando el generador. En ambos casos avisa
+  de que no pudo retirarlo del todo y la desinstalación continúa y termina con éxito
+  (solo un fallo al editar `foot.ini` la hace terminar con error). Si el lanzador ya está retirado y falla la
   actualización de la base de datos, igualmente quita el script heredado, y también el
   lanzador heredado de `~/.local/share` cuando es nuestro aunque su script ya no
   exista. `--dry-run` solo anuncia el paso si hay algo que quitar
