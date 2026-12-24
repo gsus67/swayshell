@@ -261,6 +261,52 @@ class ManifestTests(unittest.TestCase):
             self.assertIn("textFormat: Text.PlainText", text)
         self.assertIn('"display"', (ROOT / "shell/core/PanelHost.qml").read_text())
 
+    def test_the_canvas_places_by_drag_and_arrows_and_identify_numbers_the_screens(self):
+        panel = (MODULE_DIR / "Panel.qml").read_text()
+        identify = (ROOT / "shell/core/IdentifyWindows.qml").read_text()
+        self.assertIn('import "Geometry.js" as Geometry', panel)
+        self.assertIn('objectName: "displayCanvas"', panel)
+        self.assertIn("activeFocusOnTab: true", panel)
+        self.assertIn("Geometry.target(panel.placed", panel)
+        self.assertIn("Geometry.step(placed, chosen, direction)", panel)
+        self.assertIn("Keys.onPressed", panel)
+        # El rectángulo enseña solo el número (el de Identificar), ajustado al tamaño; el nombre va a Accessible.
+        tile = panel[panel.index("id: tile"):panel.index("// Dónde quedaría el monitor")]
+        self.assertIn("text: String(tile.modelData.number)", tile)
+        self.assertIn("fontSizeMode: Text.Fit", tile)
+        self.assertNotIn("elide:", tile)
+        self.assertRegex(tile, r'Accessible\.name: I18n\.t\("display\.monitor_label", \{number: tile\.modelData\.number, name: tile\.modelData\.name\}\)')
+        self.assertIn('apply(["move", output.name, String(x), String(y), shown(output)]);', panel)
+        # Un monitor que se va, o que cambia por otro, a mitad del arrastre suelta lo agarrado.
+        self.assertIn("function grabbed()", panel)
+        self.assertIn("function onPlacedChanged()", panel)
+        # Sin lecturas ni procesos propios: los números salen de lo ya leído y se apagan solos.
+        self.assertIn('objectName: "displayIdentify"', panel)
+        self.assertIn("function onFinished() { panel.identifying = false; }", panel)
+        # La ventana se carga solo mientras se identifica: PanelWindow no existe sin Wayland.
+        self.assertIn("active: panel.identifying", panel)
+        self.assertIn('source: Qt.resolvedUrl("../../core/IdentifyWindows.qml")', panel)
+        self.assertFalse((MODULE_DIR / "Identify.qml").exists())
+        self.assertIn("IdentifyWindows 1.0 IdentifyWindows.qml", (ROOT / "shell/core/qmldir").read_text())
+        self.assertNotRegex(panel, r"(?m)^\s*Identify\s*\{")
+        self.assertIn("interval: 3000", identify)
+        self.assertNotIn("Process", identify)
+        self.assertIn("WlrKeyboardFocus.None", identify)
+        self.assertIn("textFormat: Text.PlainText", identify)
+        for lang in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{lang}.json").read_text())
+            for key in re.findall(r'I18n\.t\("([^"]+)"', identify):
+                self.assertIn(key, catalog)
+            for key in ("display.canvas_hint", "display.canvas_name", "display.choose_monitor",
+                        "display.identify", "display.identify_description", "display.monitor_label"):
+                self.assertIn(key, catalog)
+
+    @unittest.skipUnless(shutil.which("node"), "node requerido")
+    def test_canvas_geometry_snaps_aligns_and_keeps_the_layout_joined(self):
+        subprocess.run(  # noqa: S603 - local Node and fixed test file
+            [shutil.which("node"), str(ROOT / "tests/unit/display_geometry.test.js")], check=True, timeout=10,
+        )
+
     def test_mode_change_reverts_unless_confirmed(self):
         panel = (MODULE_DIR / "Panel.qml").read_text()
         self.assertIn("readonly property int revertSeconds: 15", panel)
@@ -313,7 +359,11 @@ class ManifestTests(unittest.TestCase):
         self.assertIn('I18n.t("display.output_off")', panel)
         self.assertEqual(panel.count("visible: entry.modelData.active\n"), 4)
         self.assertIn("visible: !entry.modelData.active\n", panel)
-        self.assertEqual(panel.count("visible: entry.modelData.active && panel.arrangeable\n"), 2)
+        # Solo se muestran los ajustes del monitor elegido, y la posición ya no son cuatro botones.
+        self.assertNotIn("entry.modelData.active && panel.arrangeable", panel)
+        self.assertIn("model: panel.outputs.filter(output => output.name === panel.chosen)", panel)
+        for gone in ("displaySide", "display.place_", "panel.arrange("):
+            self.assertNotIn(gone, panel)
 
 
 # Sustituye a display_cli.py: registra las escrituras y sigue el guion de cada caso.
@@ -357,14 +407,25 @@ with (fixture / "lock").open("w") as lock:
             entries = [{"name": args[1], "scale": float(args[2]), "exact_scale": float(args[2])}]
         elif args[0] == "rotate":
             entries = [{"name": args[1], "transform": args[2]}]
-        elif args[0] == "place":
-            entries = [{"name": args[1], "x": 3840}]
+        elif args[0] == "position":
+            entries = [{"name": args[1], "x": int(args[2]), "y": int(args[3])}]
+        elif args[0] == "move":
+            # Como el CLI real: la pantalla va a su sitio y la disposición entera queda desde 0 0
+            # sin cambiar cómo se relacionan (la movida va primera: lleva la marca del monitor).
+            active = [dict(output) for output in state["outputs"] if output.get("active", True)]
+            for output in active:
+                if output["name"] == args[1]:
+                    output.update(x=int(args[2]), y=int(args[3]))
+            left = min([output["x"] for output in active], default=0)
+            top = min([output["y"] for output in active], default=0)
+            entries = [{"name": output["name"], "x": output["x"] - left, "y": output["y"] - top}
+                       for output in sorted(active, key=lambda output: output["name"] != args[1])]
         elif args[0] in ("apply", "restore", "apply-save"):
             entries = [dict(entry, exact_scale=entry["scale"]) if "scale" in entry else entry
                        for entry in json.loads(args[1])]
         # Las órdenes de una pantalla llevan al final qué monitor se mostraba.
-        if args[0] in ("mode", "scale", "rotate", "place"):
-            entries[0].update(json.loads(args[3]))
+        if args[0] in ("mode", "scale", "rotate", "position", "move"):
+            entries[0].update(json.loads(args[-1]))
         # «unrestored»: queda aplicado y el CLI no puede reponerlo.
         if behaviour in ("ok", "warn", "unrestored", "slow"):
             for output in state["outputs"]:
@@ -466,6 +527,11 @@ ShellRoot {
         return output + " " + control + " " + inside;
     }
 
+    // El punto del lienzo, en píxeles, que corresponde a un punto lógico.
+    function pixels(canvas: var, x: real, y: real): var {
+        return {x: (x - canvas.view.left) * canvas.view.scale, y: (y - canvas.view.top) * canvas.view.scale};
+    }
+
     function writes(): int {
         const request = new XMLHttpRequest();
         request.open("GET", "file://" + Quickshell.env("DISPLAY_FIXTURE") + "/writes.log", false);
@@ -528,6 +594,7 @@ ShellRoot {
             if (verb === "writes" && driver.writes() < Number(value)) return;
             if (verb === "outputs" && panel.outputs.length < Number(value)) return;
             if (verb === "gone" && panel.outputs.length > Number(value)) return;
+            if (verb === "calm" && panel.identifying) return;
             if (verb === "layout" && panel.keyboard?.active !== value) return;
             if (verb === "serial" && panel.outputs[1]?.serial !== value) return;
             if (verb === "wait" && ++driver.waited < Number(value)) return;
@@ -539,20 +606,31 @@ ShellRoot {
             else if (verb === "report") console.info("DISPLAY_CHANGES " + driver.changes);
             else if (verb === "change") panel.changeMode(panel.outputs[Number(value)]);
             else if (verb === "retry") find(panel, "displayRetry").clicked();
+            else if (verb === "identify") find(panel, "displayIdentify").clicked();
+            else if (verb === "identifying")
+                // Si se están numerando las pantallas y si existe la carga de las ventanas.
+                console.info("DISPLAY_IDENTIFYING " + panel.identifying + " "
+                    + find(panel, "displayIdentifyWindows").active);
             else if (verb === "offered")
                 // «reintento cambios»: si se ofrece reintentar y si se ofrece algún cambio.
                 console.info("DISPLAY_OFFERED " + (find(panel, "displayRetry") !== null) + " "
-                    + ["displayScale", "displayMode", "displayAngle90", "displaySideright"]
+                    + ["displayScale", "displayMode", "displayAngle90", "displayCanvas"]
                         .some(name => findAll(panel, name).some(item => item.interactive)));
-            else if (verb === "flip") panel.arrange("rotate", panel.outputs[Number(value)], "180");
+            else if (verb === "flip") panel.rotate(panel.outputs[Number(value)], "180");
             else if (verb === "expire") panel.revertLeft = 0;
-            // «press» y «focus» llevan «objectName/índice de pantalla».
+            // «press» y «focus» llevan «objectName/índice de pantalla»; el panel solo muestra los
+            // ajustes de la pantalla elegida, así que antes se elige. El lienzo se «pulsa» moviendo
+            // la pantalla al sitio de las pruebas.
             else if (verb === "press" || verb === "focus") {
                 panel.Window.window.requestActivate();
                 const [name, index] = value.split("/");
-                const control = findAll(panel, name)[Number(index)];
+                const output = panel.outputs[Number(index)];
+                if (panel.pending === null) panel.selectedName = output.name;
+                const control = findAll(panel, name)[0];
+                if (!control) return;
                 control.forceActiveFocus(Qt.TabFocusReason);
-                if (verb === "press") control.clicked();
+                if (verb === "press" && name === "displayCanvas") panel.moveTo(output, 3840, 0);
+                else if (verb === "press") control.clicked();
             }
             else if (verb === "answer")
                 find(panel, "displayConfirm").children[value === "cancel" ? 0 : 1].clicked();
@@ -577,8 +655,8 @@ ShellRoot {
             else if (verb === "question")
                 console.info("DISPLAY_QUESTION " + find(panel, "displayConfirm").question);
             else if (verb === "revert") panel.revert();
-            else if (verb === "rotate") panel.arrange("rotate", panel.outputs[Number(value)], "90");
-            else if (verb === "place") panel.arrange("place", panel.outputs[Number(value)], "right");
+            else if (verb === "rotate") panel.rotate(panel.outputs[Number(value)], "90");
+            else if (verb === "place") panel.moveTo(panel.outputs[Number(value)], 3840, 0);
             else if (verb === "state")
                 console.info("DISPLAY_STATE " + panel.writeError + " " + JSON.stringify(panel.notices));
             else if (verb === "held")
@@ -599,6 +677,42 @@ ShellRoot {
             else if (verb === "remember") driver.seen = panel.outputs;
             else if (verb === "show") panel.outputs = driver.seen;
             else if (verb === "drop") panel.outputs = panel.outputs.slice(0, 1);
+            // «off», «unplug» y «replace» cambian lo leído de la pantalla N como lo haría una lectura
+            // nueva: se apaga, desaparece o su conector pasa a tener otro monitor.
+            else if (verb === "off")
+                panel.outputs = panel.outputs.map((output, index) => index !== Number(value) ? output
+                    : Object.assign({}, output, {active: false, x: null, y: null, width: null, height: null}));
+            else if (verb === "unplug") panel.outputs = panel.outputs.filter((output, index) => index !== Number(value));
+            else if (verb === "replace")
+                panel.outputs = panel.outputs.map((output, index) => index !== Number(value) ? output
+                    : Object.assign({}, output, {serial: "otro"}));
+            else if (verb === "choose") panel.selectedName = panel.outputs[Number(value)].name;
+            // «key» pulsa una tecla en el lienzo (el manejador de verdad, no un evento del sistema).
+            else if (verb === "key") {
+                const accepted = find(panel, "displayCanvas").key(Qt["Key_" + value], Qt.NoModifier, false);
+                console.info("DISPLAY_KEY " + accepted + " " + panel.chosen);
+            }
+            // «take:N», «follow:X/Y» y «finish» arrastran con el puntero del lienzo: agarrar el centro
+            // de la pantalla N, llevar el puntero al punto lógico X/Y y soltar.
+            else if (verb === "take") {
+                const canvas = find(panel, "displayCanvas");
+                const spot = panel.placed.find(item => item.name === panel.outputs[Number(value)].name);
+                find(canvas, "displayPointer").take(pixels(canvas, spot.x + spot.width / 2, spot.y + spot.height / 2));
+            }
+            else if (verb === "follow") {
+                const canvas = find(panel, "displayCanvas");
+                const [x, y] = value.split("/").map(Number);
+                find(canvas, "displayPointer").follow(pixels(canvas, x, y));
+            }
+            else if (verb === "finish") find(find(panel, "displayCanvas"), "displayPointer").finish();
+            else if (verb === "holding") {
+                // Si se tiene agarrada una pantalla y si hay un contorno a la vista.
+                const canvas = find(panel, "displayCanvas");
+                console.info("DISPLAY_HOLDING " + (find(canvas, "displayPointer").grab !== null) + " "
+                    + (canvas.dragging !== null));
+            }
+            else if (verb === "places")
+                console.info("DISPLAY_PLACES " + panel.outputs.map(output => output.name + ":" + output.x + "," + output.y).join(" "));
             else if (verb === "next") panel.apply(["layout-next"]);
             // La segunda pantalla ya anuncia como mucho esos modos.
             else if (verb === "modes" && panel.outputs[1]?.modes.length > Number(value)) return;
@@ -834,7 +948,7 @@ def back(first, second):
 
 def ordered(order):
     """La orden tal como la escribe el panel: las de una pantalla dicen además qué monitor mostraba."""
-    if order[0] not in ("mode", "scale", "rotate", "place"):
+    if order[0] not in ("mode", "scale", "rotate", "position", "move"):
         return order
     # Las pantallas del panel de pruebas no tienen marca, modelo ni serie.
     return [*order, '{"make":"","model":"","serial":""}']
@@ -917,7 +1031,7 @@ class PanelRestoreTests(unittest.TestCase):
     CHANGE_B = ["change:1", "confirm"]
     SAVE = ["save"]
     ROTATE = ["rotate", "eDP-1", "90"]
-    PLACE = ["place", "eDP-1", "right"]
+    PLACE = ["move", "eDP-1", "3840", "0"]
     LAYOUT_BACK = back({}, {})
     TURN = ["idle", "rotate:0", "confirm"]
 
@@ -946,23 +1060,52 @@ class PanelRestoreTests(unittest.TestCase):
             # Queda primero el fallo del sondeo; este otro se informa aparte al acabar la prueba.
             self.addCleanup(self.fail, f"Además: {error}")
 
-    def run_panel(self, plan, steps, react=None, driver=DRIVER, view="Panel.qml"):
+    def run_panel(self, plan, steps, react=None, driver=DRIVER, view="Panel.qml", files=None, more=()):
+        """`files` sustituye archivos del módulo (nombre: texto) o los añade; `more`, pantallas
+        además de las dos de siempre, como (nombre, modos, x)."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shell = root / "shell"
             module = shell / "modules" / "display"
             module.mkdir(parents=True)
-            for name in ("core", "ui"):
-                (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            files = files or {}
+            # Los archivos "core/X" sustituyen o añaden uno de shell/core: la carpeta pasa a ser
+            # una de enlaces a los reales, menos esos.
+            core_files = {name[5:]: text for name, text in files.items() if name.startswith("core/")}
+            files = {name: text for name, text in files.items() if not name.startswith("core/")}
+            (shell / "ui").symlink_to(ROOT / "shell" / "ui", target_is_directory=True)
+            if core_files:
+                (shell / "core").mkdir()
+                for entry in (ROOT / "shell" / "core").iterdir():
+                    if entry.name not in core_files:
+                        (shell / "core" / entry.name).symlink_to(entry)
+                for name, text in core_files.items():
+                    (shell / "core" / name).write_text(text, encoding="utf-8")
+                # Los tipos añadidos no están en el qmldir real: se registran en una copia de él.
+                real_core = ROOT / "shell" / "core"
+                added = [name for name in core_files
+                         if name.endswith(".qml") and not (real_core / name).exists()]
+                if added:
+                    qmldir = shell / "core" / "qmldir"
+                    qmldir.unlink(missing_ok=True)
+                    lines = (real_core / "qmldir").read_text(encoding="utf-8").splitlines()
+                    lines += [f"{name[:-4]} 1.0 {name}" for name in added]
+                    qmldir.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            else:
+                (shell / "core").symlink_to(ROOT / "shell" / "core", target_is_directory=True)
             (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
-            (module / view).symlink_to(MODULE_DIR / view)
+            for name in (view, "Geometry.js"):
+                if name not in files:
+                    (module / name).symlink_to(MODULE_DIR / name)
+            for name, text in files.items():
+                (module / name).write_text(text, encoding="utf-8")
             (module / "display_cli.py").write_text(FAKE_CLI, encoding="utf-8")
             (shell / "shell.qml").write_text(driver, encoding="utf-8")
             outputs = [{"name": name, "make": "", "model": "", "serial": "", "active": True, "scale": 1, "exact_scale": 1,
                         "mode": modes[0], "modes": modes, "x": x, "y": 0, "width": 1920, "height": 1080,
                         "transform": "normal"}
                        for name, modes, x in (("eDP-1", ["a1", "a2", "a3"], 0),
-                                              ("HDMI-A-1", ["b1", "b2"], 1920))]
+                                              ("HDMI-A-1", ["b1", "b2"], 1920), *more)]
             state = {"plan": plan, "outputs": outputs}
             (root / "state.json").write_text(json.dumps(state), encoding="utf-8")
             log = root / "writes.log"
@@ -1686,6 +1829,34 @@ class PanelRestoreTests(unittest.TestCase):
             with self.subTest(case=name):
                 self.assertIn("DISPLAY_FOCUS eDP-1 displayScale true", result())
 
+    def test_disconnecting_a_screen_hides_the_canvas_and_the_choosers_without_losing_the_keyboard(self):
+        # Con una sola pantalla se ocultan el lienzo, el botón de identificar y los de elegir monitor:
+        # si uno tenía el teclado, pasa a la primera fila de ajustes en vez de salirse del panel.
+        done = self.at_once({
+            control: partial(self.check_writes, [], ["idle", f"focus:{control}/0", "wait:5", "ready", "gone:1",
+                                                     "wait:5", "focused"],
+                             [], [], self.window_driver(), react=self.unplug_and_plug_again(None))
+            for control in ("displayCanvas", "displayIdentify", "displayChoose")})
+        for control, result in done.items():
+            with self.subTest(control=control):
+                self.assertIn("DISPLAY_FOCUS eDP-1 displayScale true", result())
+
+    def test_a_screen_changing_keeps_the_keyboard_on_the_monitor_button_of_that_screen(self):
+        # Al releer se recrean los botones de elegir monitor: el teclado vuelve al de la misma pantalla.
+        def react(root, emit):
+            deadline = time.monotonic() + 10
+            while not (root / "ready").exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            with (root / "lock").open("a") as lock:
+                lock_within(lock, timeout=10)
+                state = json.loads((root / "state.json").read_text())
+                state["outputs"][1]["x"] = 2000
+                (root / "state.json").write_text(json.dumps(state))
+            emit(IPC_EVENT_OUTPUT, {"change": "unspecified"})
+
+        output = self.check_writes([], ["idle", "focus:displayChoose/0", "wait:5", "ready", "wait:25", "focused"], [], [], self.window_driver(), react=react)
+        self.assertIn("DISPLAY_FOCUS eDP-1 displayChoose true", output)
+
     def test_a_failed_turn_that_changed_nothing_is_forgotten_at_the_next_change(self):
         # Sin esto, cerrar el panel repondría posiciones que Sway pudo recolocar después.
         steps = ["idle", "rotate:0", "idle", "scale", "confirm", "keep", "idle"]
@@ -1710,11 +1881,71 @@ class PanelRestoreTests(unittest.TestCase):
         steps = ["idle", "scale", "confirm", "expire", "writes:2", "idle"]
         self.check_writes([], steps, [self.SCALE, self.SCALE_BACK], [])
 
-    def test_asking_for_the_occupied_side_needs_no_confirmation(self):
+    def test_moving_to_a_spot_that_changes_nothing_needs_no_confirmation(self):
         # «idle» no llega con una pregunta pendiente.
         steps = ["idle", "place:0", "idle", "state"]
         output = self.check_writes(["same"], steps, [self.PLACE], [])
         self.assertIn("DISPLAY_STATE  []", output)
+
+    # Una tercera pantalla, a la derecha de las dos de siempre.
+    THIRD = [("DP-1", ["c1"], 3840)]
+
+    # Estas pruebas usan el panel real, pero no pueden enviar eventos del sistema (el arnés no tiene
+    # ventana ni compositor): el guion llama a los manejadores de verdad del lienzo (`key`, y del
+    # puntero `take`, `follow` y `finish`, a los que se conectan `Keys.onPressed`, `onPressed`,
+    # `onPositionChanged` y `onReleased`) con los puntos del lienzo en píxeles.
+    def test_arrow_keys_with_a_switched_off_screen_chosen_move_nothing_and_leave_the_panel_usable(self):
+        steps = ["idle", "off:2", "choose:2", "key:Left", "key:Right", "key:Up", "key:Down", "wait:5", "written",
+                 # Con una encendida elegida, la misma flecha sí mueve.
+                 "choose:1", "key:Down", "confirm", "close"]
+        writes, output = self.run_panel([], steps, more=self.THIRD)
+        # Cada flecha fue atendida y la apagada siguió elegida, sin error ni orden.
+        self.assertEqual(output.count("DISPLAY_KEY true DP-1"), 4, output)
+        self.assertIn("DISPLAY_WRITTEN 0", output)
+        # Una sola orden: la del monitor encendido; al cerrar con la pregunta abierta se repone.
+        self.assertEqual([writes[0][:2], len(writes), writes[1]],
+                         [["move", "HDMI-A-1"], 2, ["restore", *self.LAYOUT_BACK[1:]]], writes)
+
+    def test_dragging_with_the_pointer_moves_the_screen_as_one_change_that_can_be_undone(self):
+        # El centro de HDMI-A-1 (2880, 540) pasa al (960, 1620): su esquina queda en (0, 1080).
+        steps = ["idle", "take:1", "follow:960/1620", "holding", "finish", "holding", "confirm", "expire",
+                 "writes:2", "idle", "places"]
+        output = self.check_writes([], steps, [["move", "HDMI-A-1", "0", "1080"], self.LAYOUT_BACK], [])
+        self.assertLess(output.index("DISPLAY_HOLDING true true"), output.index("DISPLAY_HOLDING false false"))
+        self.assertIn("DISPLAY_PLACES eDP-1:0,0 HDMI-A-1:1920,0", output)
+
+    def test_a_canvas_move_leaves_the_layout_from_zero_and_the_cancel_brings_every_screen_back(self):
+        # eDP-1 se suelta a la derecha de HDMI-A-1: la disposición, que ya no empieza en 0 0, se
+        # desplaza entera dentro de esa misma orden. Al cancelar vuelven las dos, no solo la movida.
+        steps = ["idle", "take:0", "follow:4800/540", "finish", "confirm", "places", "expire", "writes:2",
+                 "idle", "places"]
+        output = self.check_writes([], steps, [self.PLACE, self.LAYOUT_BACK], [])
+        moved = "DISPLAY_PLACES eDP-1:1920,0 HDMI-A-1:0,0"
+        restored = "DISPLAY_PLACES eDP-1:0,0 HDMI-A-1:1920,0"
+        self.assertIn(moved, output)
+        self.assertLess(output.index(moved), output.index(restored))
+
+    def test_a_monitor_that_goes_away_or_changes_during_a_drag_is_let_go_without_a_move(self):
+        drag = ["idle", "take:1", "follow:960/1620", "holding"]
+        cases = {
+            "unplugged": drag + ["unplug:1", "holding", "finish", "written", "close"],
+            "replaced": drag + ["replace:1", "holding", "finish", "written", "close"],
+            "another one unplugged": drag + ["unplug:2", "holding", "finish", "confirm", "close"],
+        }
+        done = self.at_once({name: partial(self.run_panel, [], steps, more=self.THIRD)
+                             for name, steps in cases.items()})
+        for name, result in done.items():
+            with self.subTest(case=name):
+                writes, output = result()
+                if name == "another one unplugged":
+                    # Se sigue arrastrando la misma pantalla: al soltar se mueve (y al cerrar se repone).
+                    self.assertEqual(output.count("DISPLAY_HOLDING true true"), 2, output)
+                    self.assertEqual([writes[0][:2], len(writes)], [["move", "HDMI-A-1"], 2], writes)
+                    continue
+                # Se suelta al cambiar la lectura y al soltar el botón no se ordena nada.
+                self.assertEqual(writes, [])
+                self.assertLess(output.index("DISPLAY_HOLDING true true"), output.index("DISPLAY_HOLDING false false"))
+                self.assertIn("DISPLAY_WRITTEN 0", output)
 
     def test_a_tall_panel_scrolls_to_the_confirmation(self):
         driver = DRIVER.replace("height: 600", "height: 200")
@@ -1754,7 +1985,7 @@ class PanelRestoreTests(unittest.TestCase):
             "displayScale": (["scale", "HDMI-A-1", "1.2"], back({}, {"scale": 1})),
             "displayMode": (self.B, self.BACK_B),
             "displayAngle90": (["rotate", "HDMI-A-1", "90"], self.LAYOUT_BACK),
-            "displaySideright": (["place", "HDMI-A-1", "right"], self.LAYOUT_BACK),
+            "displayCanvas": (["move", "HDMI-A-1", "3840", "0"], self.LAYOUT_BACK),
         }
         calls = {
             (control, answer): partial(
@@ -1764,7 +1995,7 @@ class PanelRestoreTests(unittest.TestCase):
             for control, (write, undo) in controls.items() for answer, steps in answers.items()}
         moved = ("the focus moved elsewhere is left there", None)
         calls[moved] = partial(
-            self.check_writes, [], ["idle", "press:displayAngle90/1", "confirm", "focus:displayScale/0", "expire",
+            self.check_writes, [], ["idle", "press:displayAngle90/1", "confirm", "focus:displayMode/1", "expire",
                                     "writes:2", "idle", "wait:5", "focused"],
             [["rotate", "HDMI-A-1", "90"], self.LAYOUT_BACK], [], driver)
         for case, result in self.at_once(calls).items():
@@ -1772,11 +2003,76 @@ class PanelRestoreTests(unittest.TestCase):
             with self.subTest(control=control, answer=answer):
                 output = result()
                 if case == moved:
-                    self.assertIn("DISPLAY_FOCUS eDP-1 displayScale true", output)
+                    self.assertIn("DISPLAY_FOCUS HDMI-A-1 displayMode true", output)
                     continue
+                # El lienzo está fuera de las filas de ajustes: el arnés no le atribuye ninguna pantalla («-»),
+                # pero sigue dentro del panel.
+                owner = "-" if control == "displayCanvas" else "HDMI-A-1"
                 self.assertEqual(
                     [line.split("DISPLAY_FOCUS ", 1)[1] for line in output.splitlines() if "DISPLAY_FOCUS " in line],
-                    ["HDMI-A-1 cancel true", f"HDMI-A-1 {control} true"])
+                    ["HDMI-A-1 cancel true", f"{owner} {control} true"])
+
+    # Hace de ventana del número: PanelWindow necesita un compositor Wayland, que las pruebas no tienen.
+    # Anota cuándo aparece cada una, con su pantalla y el número que muestra, y cuándo desaparece.
+    BADGE_STAND_IN = """import QtQuick
+
+Item {
+    id: stand
+    property var screen: null
+    property int exclusionMode: 0
+    property var mask: null
+    property color color: "transparent"
+
+    function shownNumber(item: var): string {
+        if (item.text !== undefined)
+            return item.text;
+        for (const child of item.children) {
+            const found = shownNumber(child);
+            if (found !== "")
+                return found;
+        }
+        return "";
+    }
+
+    Component.onCompleted: Qt.callLater(() => console.info(
+        "DISPLAY_BADGE " + stand.screen.name + " " + stand.shownNumber(stand) + " " + stand.visible));
+    Component.onDestruction: console.info("DISPLAY_BADGE_GONE " + stand.screen?.name);
+}
+"""
+
+    def identify_with_stand_in(self):
+        """El IdentifyWindows.qml real con la ventana sustituida y las pantallas del panel de pruebas."""
+        text = (ROOT / "shell/core/IdentifyWindows.qml").read_text()
+        for old, new in (("import Quickshell.Wayland\n", ""),
+                         ("Quickshell.screens", '[{name: "eDP-1"}, {name: "HDMI-A-1"}]'),
+                         ("PanelWindow {", "Stand {")):
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        # Los atributos de la capa solo existen en una ventana de Wayland.
+        text, removed = re.subn(r"(?m)^[ \t]*WlrLayershell\..*\n", "", text)
+        self.assertEqual(removed, 2)
+        return text
+
+    def test_identify_numbers_each_screen_and_goes_away_by_itself(self):
+        steps = ["idle", "identifying", "identify", "wait:5", "identifying", "calm", "wait:5", "identifying", "close"]
+        _, output = self.run_panel(
+            [], steps, files={"core/IdentifyWindows.qml": self.identify_with_stand_in(),
+                          "core/Stand.qml": self.BADGE_STAND_IN})
+        lines = [line.split("DISPLAY_", 1)[1] for line in output.splitlines()
+                 if re.search(r"DISPLAY_(BADGE|IDENTIFYING)", line)]
+        # Antes de pedirlo no existe nada; al pedirlo, un número por pantalla con el que ya llevan
+        # sus cuadros en el panel; a los segundos, sin que nadie lo cierre, todo desaparece.
+        self.assertEqual(lines[:1], ["IDENTIFYING false false"], output)
+        self.assertEqual(sorted(lines[1:3]), ["BADGE HDMI-A-1 2 true", "BADGE eDP-1 1 true"], output)
+        self.assertEqual(lines[3:4], ["IDENTIFYING true true"], output)
+        self.assertEqual(sorted(lines[4:6]), ["BADGE_GONE HDMI-A-1", "BADGE_GONE eDP-1"], output)
+        self.assertEqual(lines[6:], ["IDENTIFYING false false"], output)
+        # El arnés ya tolera el aviso de Quickshell por una importación que no resuelve en el árbol
+        # temporal; cualquier otro aviso o error de QML sigue siendo un fallo.
+        warnings = [line for line in output.splitlines()
+                    if re.search(r"\b(WARN|ERROR)\b", line) and "qml" in line.lower()
+                    and "Ignoring unresolvable import" not in line]
+        self.assertEqual(warnings, [], output)
 
     def closing_order(self, plan, steps, writes, react=None):
         """La orden que deja el panel al cerrarse sin haber leído que HDMI-A-1 ya no está."""
@@ -1827,7 +2123,7 @@ class PanelRestoreTests(unittest.TestCase):
 
     def test_direct_orders_name_the_monitor_that_was_shown(self):
         identity = {"make": "Dell", "model": "U2720Q", "serial": "AB12"}
-        steps = {"mode": "change:1", "scale": "scale:1", "rotate": "rotate:1", "place": "place:1"}
+        steps = {"mode": "change:1", "scale": "scale:1", "rotate": "rotate:1", "move": "place:1"}
         done = self.at_once({
             action: partial(self.run_panel, [],
                             ["idle", "ready", "serial:AB12", "idle", step, "confirm", "close"],
@@ -1838,7 +2134,7 @@ class PanelRestoreTests(unittest.TestCase):
                 writes, _ = result()
                 self.assertEqual(len(writes), 2, writes)
                 order = writes[0]
-                self.assertEqual((order[:2], json.loads(order[3])), ([action, "HDMI-A-1"], identity))
+                self.assertEqual((order[:2], json.loads(order[-1])), ([action, "HDMI-A-1"], identity))
                 if action == "mode":
                     order[2] = "1280x720@60Hz"  # los modos del panel de pruebas no son de Sway
                 # Para cuando la CLI la ejecuta, en el conector hay otro monitor.
@@ -2122,17 +2418,58 @@ class ArrangeTests(unittest.TestCase):
         return ({name: (item["x"], item["y"]) for name, item in state.items() if item["active"]},
                 {name: item["transform"] for name, item in state.items() if item["active"]})
 
-    def test_place_computes_absolute_positions_from_the_logical_sizes(self):
+    def test_move_leaves_the_layout_from_zero_without_changing_how_the_screens_relate(self):
+        # Llevada a la izquierda o encima de las demás, la pantalla tendría coordenadas negativas
+        # (Xwayland las rechaza): se desplaza todo el conjunto hasta 0 0.
         outputs = screen("DP-1"), screen("DP-2", 1920, 0, 1280, 720)
-        for side, moved, other in (
-            ("left", (0, 0), (1920, 0)),
-            ("right", (1280, 0), (0, 0)),
-            ("above", (0, 0), (0, 1080)),
-            ("below", (0, 720), (0, 0)),
+        for destination, expected in (
+            ((-1280, 0), {"DP-2": (0, 0), "DP-1": (1280, 0)}),
+            ((0, -720), {"DP-2": (0, 0), "DP-1": (0, 720)}),
+            ((-1280, 360), {"DP-2": (0, 360), "DP-1": (1280, 0)}),
+            ((1920, 360), {"DP-1": (0, 0), "DP-2": (1920, 360)}),
+            # Lejos, con un hueco: se cierra.
+            ((5000, 100), {"DP-1": (0, 0), "DP-2": (1920, 100)}),
         ):
-            with self.subTest(side=side):
-                positions, _ = self.arrange(["place", "DP-1", side], *outputs)
-                self.assertEqual(positions, {"DP-1": moved, "DP-2": other})
+            with self.subTest(destination=destination):
+                positions, _ = self.arrange(["move", "DP-2", *map(str, destination)], *outputs)
+                self.assertEqual(positions, expected)
+                self.assertEqual((min(x for x, _ in positions.values()), min(y for _, y in positions.values())),
+                                 (0, 0))
+
+    def test_move_to_a_place_that_leaves_a_gap_closes_the_gap(self):
+        # La relación solo se conserva si no quedan huecos: aquí DP-2 queda pegada a DP-1.
+        positions, _ = self.arrange(["move", "DP-2", "3000", "0"], screen("DP-1"), screen("DP-2", 1920))
+        self.assertEqual(positions, {"DP-1": (0, 0), "DP-2": (1920, 0)})
+
+    def test_move_brings_a_layout_that_does_not_start_at_zero_to_zero(self):
+        outputs = screen("DP-1", 100, 50), screen("DP-2", 2020, 50)
+        positions, _ = self.arrange(["move", "DP-2", "2020", "50"], *outputs)
+        self.assertEqual(positions, {"DP-1": (0, 0), "DP-2": (1920, 0)})
+
+    def test_move_to_where_it_already_is_changes_nothing(self):
+        sway = FakeSway(outputs=[screen("DP-1"), screen("DP-2", 1920)])
+        self.assertEqual(run_main(["move", "DP-2", "1920", "0"], sway), (0, {"ok": True, "unchanged": True}))
+        self.assertEqual(sway.commands, [])
+
+    def test_move_with_three_screens_keeps_their_relation_and_never_goes_negative(self):
+        row = screen("DP-1"), screen("DP-2", 1920), screen("DP-3", 3840)
+        for name, destination, expected in (
+            ("DP-3", (-1920, 0), {"DP-3": (0, 0), "DP-1": (1920, 0), "DP-2": (3840, 0)}),
+            ("DP-1", (1920, -1080), {"DP-1": (0, 0), "DP-2": (0, 1080), "DP-3": (1920, 1080)}),
+        ):
+            with self.subTest(name=name):
+                sway = FakeSway(outputs=list(row))
+                self.assertEqual(run_main(["move", name, *map(str, destination)], sway), (0, {"ok": True}))
+                self.assertEqual({key: (item["x"], item["y"]) for key, item in sway.state().items()}, expected)
+                self.assert_tiled(sway)
+
+    def test_a_failed_move_restores_every_screen(self):
+        # Sway acepta la orden de DP-1 y no la cumple: vuelven también las demás ya movidas.
+        sway = FakeSway(outputs=[screen("DP-1"), screen("DP-2", 1920)], ignore={"1280"})
+        before = sway.state()
+        self.assertEqual(run_main(["move", "DP-2", "-1280", "0"], sway),
+                         (1, {"ok": False, "error": "display.error_not_applied"}))
+        self.assertEqual(sway.state(), before)
 
     def assert_tiled(self, sway):
         """Sin solapes, y cada pantalla encendida unida a las demás por un borde."""
@@ -2196,58 +2533,6 @@ class ArrangeTests(unittest.TestCase):
                          (1, {"ok": False, "error": "display.error_not_applied"}))
         self.assertEqual(sway.state(), before)
 
-    def test_placing_on_the_occupied_side_changes_nothing(self):
-        for side, outputs in (
-            ("left", [screen("DP-1"), screen("DP-2", 1920)]),
-            ("right", [screen("DP-1", 1920, 200), screen("DP-2")]),
-            ("above", [screen("DP-1"), screen("DP-2", 0, 1080)]),
-            ("below", [screen("DP-1", 0, 1080), screen("DP-2")]),
-        ):
-            with self.subTest(side=side):
-                sway = FakeSway(outputs=outputs)
-                self.assertEqual(run_main(["place", "DP-1", side], sway), (0, {"ok": True, "unchanged": True}))
-                self.assertEqual(sway.commands, [])
-
-    def test_placing_from_a_diagonal_or_across_a_gap_is_a_change(self):
-        for outputs in ([screen("DP-1", 1920, 1080), screen("DP-2")], [screen("DP-1", 2000), screen("DP-2")]):
-            sway = FakeSway(outputs=outputs)
-            self.assertEqual(run_main(["place", "DP-1", "right"], sway), (0, {"ok": True}))
-            self.assertEqual((sway.state()["DP-1"]["x"], sway.state()["DP-1"]["y"]), (1920, 0))
-
-    def test_place_beyond_every_other_output_closes_the_gap_left_behind(self):
-        outputs = screen("DP-0"), screen("DP-1", 1920), screen("DP-2", 3840)
-        positions, _ = self.arrange(["place", "DP-1", "right"], *outputs)
-        self.assertEqual(positions, {"DP-0": (0, 0), "DP-2": (1920, 0), "DP-1": (3840, 0)})
-
-    def test_placing_rejoins_the_outputs_left_behind(self):
-        # DP-2, la que se mueve, unía a las demás, que son de otros tamaños: tienen que volver a
-        # tocarse por un borde.
-        three = screen("DP-1"), screen("DP-2", 1920, 0, 2560, 1440), screen("DP-3", 4480)
-        four = (screen("DP-1"), screen("DP-2", 1920, 0, 2560, 1440), screen("DP-3", 4480, 0, 1280, 720),
-                screen("DP-4", 5760))
-        for outputs, expected in (
-            (three, {"DP-1": (0, 1440), "DP-2": (0, 0), "DP-3": (1920, 1440)}),
-            (four, {"DP-1": (0, 1440), "DP-2": (0, 0), "DP-3": (1920, 1440), "DP-4": (3200, 1440)}),
-        ):
-            with self.subTest(outputs=len(outputs)):
-                sway = FakeSway(outputs=list(outputs))
-                self.assertEqual(run_main(["place", "DP-2", "above"], sway), (0, {"ok": True}))
-                self.assert_tiled(sway)
-                self.assertEqual({name: (item["x"], item["y"]) for name, item in sway.state().items()}, expected)
-
-    def test_placing_any_output_on_any_side_leaves_them_all_joined(self):
-        row = (screen("DP-1"), screen("DP-2", 1920, 0, 2560, 1440), screen("DP-3", 4480, 0, 1280, 720),
-               screen("DP-4", 5760, 0, 1080, 1920))
-        cluster = (screen("DP-1", 1280, 720, 2560, 1440), screen("DP-2", 0, 720, 1280, 720),
-                   screen("DP-3", 3840, 1440), screen("DP-4", 2000, 0, 1280, 720))
-        for outputs in (row[:3], row, cluster[:3], cluster):
-            for name in [output["name"] for output in outputs]:
-                for side in ("left", "right", "above", "below"):
-                    with self.subTest(outputs=len(outputs), first=outputs[0]["rect"]["x"], name=name, side=side):
-                        sway = FakeSway(outputs=list(outputs))
-                        self.assertEqual(run_main(["place", name, side], sway)[0], 0)
-                        self.assert_tiled(sway)
-
     def test_rotating_a_quarter_turn_moves_the_neighbours(self):
         row = screen("DP-1"), screen("DP-2", 1920), screen("DP-3", 3840)
         self.assertEqual(self.arrange(["rotate", "DP-1", "90"], *row)[0],
@@ -2277,11 +2562,12 @@ class ArrangeTests(unittest.TestCase):
         self.assertEqual(self.arrange(["rotate", "DP-1", "90"], *outputs)[0],
                          {"DP-1": (0, 0), "DP-2": (1080, 0), "DP-3": (1080, 0)})
 
-    def test_placing_another_output_keeps_mirrored_outputs_together(self):
-        # Sin DP-2, las espejadas quedan sueltas: se acercan juntas.
+    def test_moving_one_of_two_mirrored_outputs_pulls_it_apart_and_shifts_the_rest_from_zero(self):
+        # DP-3 y DP-4 están espejadas; se lleva DP-4 a la izquierda de todas: DP-3 queda donde
+        # estaba respecto a DP-2 y todo se desplaza hasta empezar en 0 0.
         outputs = screen("DP-1"), screen("DP-2", 1920), screen("DP-3", 3840), screen("DP-4", 3840)
-        self.assertEqual(self.arrange(["place", "DP-2", "above"], *outputs)[0],
-                         {"DP-2": (0, 0), "DP-1": (0, 1080), "DP-3": (1920, 1080), "DP-4": (1920, 1080)})
+        self.assertEqual(self.arrange(["move", "DP-4", "-1920", "0"], *outputs)[0],
+                         {"DP-4": (0, 0), "DP-1": (1920, 0), "DP-2": (3840, 0), "DP-3": (5760, 0)})
 
     def test_an_overlapped_output_keeps_its_offset_when_its_group_moves(self):
         outputs = screen("DP-1"), screen("DP-3", 1920), screen("DP-4", 2240, 180, 1280, 720)
@@ -2391,9 +2677,10 @@ class ArrangeTests(unittest.TestCase):
         (["mode", "DP-2", "1280x720@60Hz"], [screen("DP-1"), screen("DP-2", 1920)]),
         (["scale", "DP-2", "2"], [screen("DP-1"), screen("DP-2", 1920)]),
         (["rotate", "DP-2", "90"], [screen("DP-1"), screen("DP-2", 1920)]),
-        (["place", "DP-2", "left"], [screen("DP-1"), screen("DP-2", 1920)]),
-        # Ya está en ese lado: con otro monitor tampoco se responde que no hay nada que cambiar.
-        (["place", "DP-2", "right"], [screen("DP-1"), screen("DP-2", 1920)]),
+        (["position", "DP-2", "0", "1080"], [screen("DP-1"), screen("DP-2", 1920)]),
+        (["move", "DP-2", "-1920", "0"], [screen("DP-1"), screen("DP-2", 1920)]),
+        # Ya está donde se pide: con otro monitor tampoco se responde que no hay nada que cambiar.
+        (["move", "DP-2", "1920", "0"], [screen("DP-1"), screen("DP-2", 1920)]),
     )
 
     def test_a_direct_order_is_not_applied_to_a_different_monitor_on_the_connector(self):
@@ -2449,11 +2736,13 @@ class ArrangeTests(unittest.TestCase):
     def test_invalid_requests_change_nothing(self):
         outputs = [screen("DP-1"), screen("DP-2", 1920), screen("DP-3", 0, 0, 0, 0, active=False)]
         for argv, error in (
-            (["place", "DP-1", "north"], "display.error_usage"),
-            (["place", "DP-1"], "display.error_usage"),
-            (["place", "DP-7", "left"], "display.error_unknown_output"),
-            (["place", "DP-3", "left"], "display.error_unknown_output"),
-            (["place", "DP 1;", "left"], "display.error_invalid_name"),
+            (["move", "DP-1", "0", "north"], "display.error_invalid_position"),
+            (["move", "DP-1", "9999999999", "0"], "display.error_invalid_position"),
+            (["move", "DP-1", "0"], "display.error_usage"),
+            (["move", "DP-1"], "display.error_usage"),
+            (["move", "DP-7", "0", "0"], "display.error_unknown_output"),
+            (["move", "DP-3", "0", "0"], "display.error_unknown_output"),
+            (["move", "DP 1;", "0", "0"], "display.error_invalid_name"),
             (["rotate", "DP-1", "45"], "display.error_invalid_transform"),
             (["rotate", "DP-3", "90"], "display.error_unknown_output"),
             (["rotate", "DP-1"], "display.error_usage"),
@@ -2463,11 +2752,13 @@ class ArrangeTests(unittest.TestCase):
                 self.assertEqual(run_main(argv, sway), (1, {"ok": False, "error": error}))
                 self.assertEqual(sway.commands, [])
 
-    def test_place_needs_another_active_output(self):
-        sway = FakeSway(outputs=[screen("DP-1"), screen("DP-2", 0, 0, 0, 0, active=False)])
+    def test_there_is_no_place_order_any_more(self):
+        sway = FakeSway(outputs=[screen("DP-1"), screen("DP-2", 1920)])
         self.assertEqual(run_main(["place", "DP-1", "left"], sway),
-                         (1, {"ok": False, "error": "display.error_no_neighbor"}))
+                         (1, {"ok": False, "error": "display.error_usage"}))
         self.assertEqual(sway.commands, [])
+        for name in ("occupies", "place", "SIDES", "ERROR_NO_NEIGHBOR"):
+            self.assertFalse(hasattr(CLI, name), name)
 
 
 class WriteTests(unittest.TestCase):

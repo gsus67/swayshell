@@ -16,6 +16,34 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   confirmación y solo entonces lanza la consulta (tras volver a comprobar el disco);
   si hay conflicto o falla, se detiene sin cambiar nada. Las pruebas comprueban que
   cancelar, o un disco que cambia durante la pregunta, no ejecutan ninguna orden.
+- **ChatGPT: la instalación del RPM se limita a los repositorios oficiales y excluye el
+  kernel (#380).** El `sudo dnf5 install` del RPM de ChatGPT no restringía `--repo=` ni
+  llevaba `--exclude=kernel,kernel-*` (la instalación de umu sí), así que sus dependencias
+  podían resolverse desde cualquier repositorio habilitado y arrastrar el kernel. Ahora
+  usa `dnf_install_context()`, añade ambas opciones y `--` antes de la ruta, y rechaza la
+  instalación si los repositorios oficiales cambian tras la confirmación. Esa comprobación
+  se hace también antes de descargar el RPM (hasta 512 MiB): si no hay ningún repositorio
+  oficial de Fedora, muestra un aviso específico (es/en) y no descarga ni instala; si
+  cambian tras la confirmación, el aviso también dice ese motivo. Nuevas
+  pruebas que lo fijan y actualización de `docs/STARTMENU.md`.
+- **Pantallas: se colocan arrastrando sus rectángulos en un lienzo (#214).** El panel de Pantallas y teclado
+  sustituye los botones Izquierda, Derecha, Encima y Debajo por un lienzo donde cada monitor encendido es un
+  rectángulo a escala de su tamaño lógico (escala y giro incluidos) que enseña solo el número de la pantalla,
+  el mismo que «Identificar». Se arrastra con el ratón, con un contorno
+  que muestra dónde quedará, o se mueve con las flechas del teclado; se imanta a las demás pantallas sin
+  huecos ni solapes, se alinea con sus bordes y su centro, y no deja una pantalla aislada del resto. El
+  lienzo tiene foco y nombre accesibles, y cada movimiento pasa por la confirmación con cuenta atrás de 15 s
+  y la reversión de siempre. Solo se muestran los ajustes del monitor elegido (en el lienzo o en una fila de
+  botones numerados, que también llega a las apagadas) y un botón «Identificar» muestra unos segundos un
+  número grande en cada pantalla. La geometría vive en `Geometry.js`, con pruebas propias; el lienzo
+  lleva el monitor a su sitio con `display_cli.py move NOMBRE X Y`, que además deja toda la
+  disposición sin huecos y empezando en `0 0` (Xwayland puede fallar con coordenadas negativas) dentro de la
+  misma confirmación: si se cancela o se agota la cuenta atrás, vuelven todas las pantallas que se
+  movieron. `position` admite también el monitor mostrado, para no mover otro que ocupe el
+  conector. Textos nuevos en es y en; se retiran los de los cuatro botones. Si el lienzo, «Identificar» o
+  un botón de monitor tienen el teclado y la lectura los recrea o los oculta (por ejemplo, al desconectar
+  una pantalla), el foco vuelve al mismo control o, si ya no existe, a la primera fila de ajustes, en vez de
+  salirse del panel.
 - **Cortafuegos: `ss` y `journalctl` se ejecutan desde rutas absolutas fijas (#297).** Las
   pestañas Conexiones y Registros buscaban ambos programas en `PATH` con `shutil.which`, de
   modo que un `ss` o un `journalctl` colocado en una carpeta de `PATH` bajo control del
@@ -539,9 +567,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `main` avanzaba. La [guía de instalación](docs/INSTALACION.md) explica cómo pasar de una
   copia Git a un release anterior.
 - **Pantallas: posición y rotación desde el panel (parte 5, refs #214).** El panel gira cada
-  pantalla y, con dos o más encendidas, la coloca a la izquierda, derecha, encima o debajo de
-  las demás (`display_cli.py place` y `rotate`, que calculan las posiciones con el tamaño
-  lógico). Los cambios de escala, modo, posición y giro piden confirmación: a los 15 s, o al
+  pantalla y, con dos o más encendidas, la coloca respecto a las demás (`display_cli.py move`
+  y `rotate`, que calculan las posiciones con el tamaño lógico y dejan la disposición sin
+  huecos y desde `0 0`). Los cambios de escala, modo, posición y giro piden confirmación: a los 15 s, o al
   cancelar o cerrar el panel, vuelve lo anterior (si al cerrarlo una pantalla ya no está o está
   apagada, vuelve en las demás); al confirmar, se guarda la disposición (antes, la escala se
   aplicaba sin preguntar ni guardar). Si cambia el tamaño de una pantalla, las vecinas se

@@ -69,5 +69,6 @@ TaskbarService 1.0 TaskbarService.qml
 DockWindow 1.0 DockWindow.qml
 EntryMotion 1.0 EntryMotion.qml
 TaskViewPanel 1.0 TaskViewPanel.qml
+IdentifyWindows 1.0 IdentifyWindows.qml
 
 PolkitAgentController 1.0 PolkitAgentController.qml
