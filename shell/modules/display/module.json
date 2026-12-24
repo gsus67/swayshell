@@ -5,6 +5,9 @@
   "nameKey": "module.display.name",
   "widget": "Widget.qml",
   "panel": "Panel.qml",
+  "packages": {
+    "optional": ["brightnessctl", "ddcutil"]
+  },
   "network": false,
   "defaultEnabled": false,
   "defaultSection": "right"
