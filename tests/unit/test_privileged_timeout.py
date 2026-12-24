@@ -226,6 +226,16 @@ class FirewallTimeoutTests(UnitAssertions):
         self.assertEqual((done.returncode, done.stdout, done.stderr, done.os_error), (3, "C\n", "bad\n", False))
         slow = fw.run_argv([sys.executable, "-I", "-c", "import time; time.sleep(20)"], timeout=0.2)
         self.assertEqual((slow.returncode, slow.stderr, slow.os_error), (-1, "timeout", False))
+
+    def test_run_argv_empties_language_which_gettext_reads_before_lc_all(self):
+        # ufw is Python: gettext.find looks at LANGUAGE before LC_ALL, so LANGUAGE=es keeps it in Spanish (#409).
+        script = "import os; print(repr(os.environ.get('LANGUAGE'))); print(os.environ['LC_ALL'], os.environ['LANG'])"
+        with patch.dict(os.environ, {"LANGUAGE": "es", "LC_ALL": "es_ES.UTF-8", "LANG": "es_ES.UTF-8"}):
+            result = fw.run_argv([sys.executable, "-I", "-c", script])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["''", "C C"])
+
+    def test_run_argv_failure_modes_are_not_a_deadline(self):
         # A program that cannot be executed is a failure, not a deadline.
         refused = PermissionError(13, "Permission denied", PKEXEC)
         with patch.object(fw.subprocess, "Popen", side_effect=refused):

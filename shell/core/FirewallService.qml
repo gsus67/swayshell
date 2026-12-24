@@ -16,6 +16,9 @@ Scope {
     property bool active: false
     property string zone: ""
     property var zones: []
+    // What each zone does with traffic no rule covers, by zone name: "default", "ACCEPT", "DROP" or "%%REJECT%%".
+    // A zone that is not listed has an unknown target.
+    property var zoneTargets: ({})
     property var ruleZones: []
     property string ruleZone: ""
     // Network interfaces with the zone each one is in: {name, zone, assigned}.
@@ -130,7 +133,8 @@ Scope {
         const matches = rules.filter(rule =>
             (backend !== "firewalld" || rule.zone === (ruleZone || zone))
             && (rule.kind === "service" && rule.target === item.id
-                || rule.kind === "port" && rule.target.toLowerCase() === item.port.toLowerCase())
+                || rule.kind === "port" && (item.match || [item.port]).some(
+                    target => rule.target.toLowerCase() === String(target).toLowerCase()))
             && (backend === "firewalld" || rule.action === "allow" && rule.direction === "in"
                 && rule.from === "Anywhere"));
         return {id: item.id, label: item.label, port: item.port,
@@ -469,6 +473,8 @@ Scope {
             zone = data.zone;
         if (Array.isArray(data.zones))
             zones = data.zones;
+        if (data.zoneTargets && typeof data.zoneTargets === "object" && !Array.isArray(data.zoneTargets))
+            zoneTargets = data.zoneTargets;
         if (Array.isArray(data.interfaces))
             interfaces = data.interfaces;
         if (Array.isArray(data.ruleZones)) {

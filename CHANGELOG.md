@@ -16,8 +16,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   - Desinstalar retira `~/.config/xdg-desktop-portal/sway-portals.conf` si es un archivo normal
     idéntico a `config/sway-portals.conf` (y el enlace `app` es de esta copia o no existe); si no,
     lo conserva y lo avisa (`install.portal_removed`, `install.portal_kept`,
-    `install.dry_uninstall_portal`); con el enlace `app` de otra copia lo incluye en
-    `install.blocks_kept` / `install.dry_blocks_kept`.
+    `install.dry_uninstall_portal`); si `app` existe y no es el enlace de esta copia (otra copia, un
+    archivo o directorio normal o un enlace roto), lo incluye en `install.blocks_kept` /
+    `install.dry_blocks_kept`.
   - `install.log` ya no se trunca: cada ejecución añade una cabecera con la fecha
     (`install.log_header`) y, pasado 1 MiB, el registro anterior pasa a `install.log.1`.
   - `edit_sway`, `edit_login` y la recarga de Sway usan el `python3` validado (≥ 3.11) y no el
@@ -31,6 +32,40 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
     usan ya el contenido real de esas unidades.
   - `bootstrap.sh` rechaza ejecutarse como root en el idioma del sistema (antes solo en español);
     se añade una prueba para `en@*` en ambos scripts (la regla ya lo cubría).
+
+- **El cortafuegos muestra y abre los puertos reales, avisa de más cambios peligrosos y fija el
+  idioma en todos los caminos (#409).** (1) Los atajos de servicios (Samba, VNC, Syncthing, mDNS,
+  DNS…) enseñaban un solo puerto y `ufw` abría solo ese, mientras que los servicios de `firewalld`
+  abren varios. Ahora la lista muestra todos los puertos de cada servicio, con su destino cuando lo
+  limita (mDNS: 224.0.0.251 y ff02::fb), y las reglas que se reconocen como abiertas son las que de
+  verdad lo cubren. En `ufw` los servicios de un solo puerto se ofrecen tal cual y, de los que
+  tienen varios, solo DNS y VNC (este con `5900:5903/tcp`), que una única regla abre sin dejar nada
+  fuera; Samba, Syncthing y mDNS se quitan de `ufw`, y pedirlos igualmente se rechaza. (2) La
+  tarjeta de confirmación exige ahora la casilla de reconocimiento, con su aviso de PELIGRO, también
+  al bloquear o rechazar el tráfico saliente de `ufw`, al quitar el servicio `ssh`, el puerto 22/tcp
+  o un rango de `ufw` que lo contiene (`20:25/tcp`) (la rama de una regla rica de `firewalld` que lo
+  permite es preventiva: esas reglas hoy no se pueden quitar desde la ventana), al mandar una zona o
+  una interfaz a una zona cuyo destino es ACCEPT, y al pasarlas a `drop` o `block` (o a una zona
+  cuyo destino descarta o rechaza). El destino de cada zona es el que informa `firewalld` (línea
+  `target:` del listado o clave `target` de `getZoneSettings2`) y llega a la vista como
+  `zoneTargets`. Los ficheros de zona solo se leen para las zonas que `firewalld` no informa; con la
+  lectura autorizada por D-Bus se pide el destino de todas las zonas, también las inactivas, así que
+  el aviso de destino desconocido desaparece al autorizar para las zonas cuyo destino informa
+  `firewalld`. Una zona cuyo destino no se puede leer (`failed`) queda desconocida y la lectura
+  sigue; si se deniega la autorización (un diálogo cerrado llega como denegado) o se agota el plazo,
+  mientras se leen solo destinos, se conservan las reglas ya leídas y el resto queda desconocido,
+  sin otro diálogo ni `firewall-cmd`, tampoco para la lectura permanente (`permanentLoaded` queda en
+  `false`). El destino es el de ejecución: con «Permanente», el guardado puede ser otro si no se
+  recargó (límite conocido). El directorio del administrador (`/etc/firewalld`, 0750 root en Fedora)
+  no lo puede leer el usuario: si un fichero no se puede comprobar, el destino queda desconocido y
+  la tarjeta lo avisa, sin tomar nunca el del paquete, que el administrador pudo cambiar. (3) El
+  idioma no quedaba fijado en todos los caminos: `run_argv` ya pasaba `LC_ALL=C` y `LANG=C`, pero
+  `LANGUAGE` lo leen `gettext` y `ufw` antes que `LC_ALL` y `pkexec` lo conserva, así que con
+  `LANGUAGE=es` el estado de `ufw`, que solo se lee en inglés, se interpretaba mal. Ahora
+  `run_argv`, el prefijo `/usr/bin/env LC_ALL=C LANG=C LANGUAGE=` (sin `systemd-run`) y
+  `--setenv=LANGUAGE=` (con él) vacían también `LANGUAGE`, sin cambiar la acción de polkit. La
+  integración continua instala `firewalld` (repositorio oficial) y la prueba de los puertos de los
+  servicios con los ficheros reales ya no se omite.
 
 - **El aviso «ocupado» del formulario de unión a una red Wi-Fi ya no oculta el error del intento
   que lo contesta (#421).** Si pulsabas Intro con el servicio de red ocupado, el formulario decía
@@ -2142,6 +2177,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   la cabecera (o Intro y Espacio) pliega o despliega el grupo, y cada grupo
   tiene un botón para borrarlo entero. Las ventanas emergentes no cambian.
 
+
 - **Desbordamiento de la barra**: cualquier módulo puede moverse a la flecha de
   la bandeja y volver a su sitio, desde el editor de la barra o con
   `swayshellctl overflow add|remove|list` (se guarda en `bar.overflow`). Dentro
@@ -2171,6 +2207,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   microsegundos; y se corrige el texto de profundidad de la búsqueda de
   `exe-icons` (carpeta de partida más dos niveles de subcarpetas).
 
+
 - **Instalador gráfico**: en una sesión Wayland, `scripts/install.sh` abre una
   ventana centrada que pregunta idioma, tema, módulos y paquetes opcionales y
   muestra el avance, el registro y los errores. La contraseña de `sudo` se sigue
@@ -2196,6 +2233,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - Corregida la prueba del anfitrión de paneles, que fallaba con
   `entrance is not defined` porque su doble de `PanelWindow` no incluía la
   animación de entrada. El shell no cambia.
+
 
 - En la barra de tareas y el Dock, un botón con **varias ventanas de la misma
   aplicación** alterna entre ellas con clics repetidos, y el **clic central abre
