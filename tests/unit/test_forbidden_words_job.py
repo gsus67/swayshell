@@ -208,6 +208,32 @@ class ForbiddenWordsJobTest(unittest.TestCase):
         self.assertEqual(1, result.returncode, result.stderr)
         self.assertIn("./docs/NOTAS.md:2:", result.stderr)
 
+    def test_words_split_by_nul_bytes_are_found_in_utf16_text(self):
+        # UTF-16 (o\0m\0a...) parte la palabra con los \001: se cuenta tambien sin NUL.
+        # Cada palabra la detecta su control y el mensaje dice cual: el nombre del otro sistema
+        # en la primera comprobacion, las palabras vigiladas en la segunda (lista de excepciones).
+        first = ("termino prohibido detectado en el repositorio",
+                 "./README.md: termino prohibido oculto por bytes NUL")
+        second = ("apariciones no permitidas fuera de la lista de excepciones",
+                  "./README.md: palabra vigilada oculta por bytes NUL")
+        for word, (header, line), (other, _) in (
+                (OTHER_SYSTEM, first, second), (WORD_A, second, first), (WORD_B, second, first)):
+            for codec in ("utf-16-le", "utf-16-be"):
+                with self.subTest(word=word, codec=codec):
+                    result = run_check({"README.md": f"ok {word}\n".encode(codec)})
+                    self.assertEqual(1, result.returncode, result.stderr)
+                    self.assertIn(header, result.stderr)
+                    self.assertIn(line, result.stderr)
+                    self.assertNotIn(other, result.stderr)
+        # Un UTF-16 sin palabras vigiladas, y un NUL entre otras palabras, siguen limpios.
+        result = run_check({"README.md": "hola mundo\n".encode("utf-16-le")})
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_utf16_text_hides_the_other_system_name_in_an_image_too(self):
+        result = run_check({"assets/x.png": b"\x89PNG\r\n\x1a\n\0" + OTHER_SYSTEM.encode("utf-16-le")})
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn("./assets/x.png: termino prohibido oculto por bytes NUL", result.stderr)
+
     def test_nul_belongs_to_the_token(self):
         # Un NUL pegado a un token permitido es otro token: no lo cuela ni lo corta.
         for tail in ("\0x", "\0", "\0\0"):
@@ -273,6 +299,15 @@ class ForbiddenWordsJobTest(unittest.TestCase):
         result = run_check({"a\x1b[2Jb.bin": b"\0" + WORD_A.encode() + b"\0\n"})
         self.assert_log_is_clean(result, 1000)
         self.assertIn("apariciones no permitidas", result.stderr)
+
+    def test_non_ascii_file_name_is_escaped_in_both_checks(self):
+        # Una unica funcion sanea los nombres: el registro es solo ASCII, tambien el de la
+        # segunda comprobacion (ñ en UTF-8 sale como M-CM-1).
+        for content, expected in ((OTHER_SYSTEM, "primera"), (f"\0{WORD_A}\0", "segunda")):
+            with self.subTest(check=expected):
+                result = run_check({"ñ.bin": content.encode()})
+                self.assert_log_is_clean(result, 1000)
+                self.assertIn("M-CM-1.bin", result.stderr)
 
     def test_read_error_after_the_readable_check_fails_the_step(self):
         # Un fallo de lectura posterior a la comprobacion -r (aqui, un tr falso que sale con

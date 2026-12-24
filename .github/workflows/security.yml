@@ -92,7 +92,7 @@ jobs:
             local -a st=(0 0)
             LC_ALL=C tr '\0' '\001' < "$1" | LC_ALL=C "${@:2}" || st=("${PIPESTATUS[@]}")
             if (( st[0] != 0 || st[1] > 1 )); then
-              echo "ERROR: no se pudo leer o revisar ${1//[![:print:]]/?}" >&2
+              echo "ERROR: no se pudo leer o revisar $(log_name "$1")" >&2
               return 2
             fi
           }
@@ -110,6 +110,30 @@ jobs:
               LC_ALL=C cut -b1-200
             fi | LC_ALL=C sed 's/\x01/<NUL>/g' | LC_ALL=C cat -vT
           }
+          # Unico saneado de nombres de archivo para el registro: lo no imprimible pasa a '?' y el
+          # resultado por fmt_log, de modo que el nombre sale en el mismo ASCII que el resto.
+          log_name() {
+            printf '%s' "${1//[![:print:]]/?}" | fmt_log
+          }
+          # Apariciones de una expresion en un archivo tras aplicarle "tr" con los argumentos
+          # dados (solo se tolera el estado 1 de grep, sin coincidencias); falla si no se puede leer.
+          count_matches() {
+            local n
+            n=$(set +e
+                LC_ALL=C tr "${@:3}" < "$1" | LC_ALL=C grep -aioE "$2" | wc -l
+                st=("${PIPESTATUS[@]}")
+                (( st[0] == 0 && st[1] <= 1 && st[2] == 0 )) || exit 2) || return 2
+            printf '%s' "$n"
+          }
+          # Estado 0 si borrar los NUL deja MAS apariciones de la palabra que cambiarlos por \001:
+          # un texto en UTF-16 (o\0m\0a...) parte la palabra con los \001 y la oculta. 1 si no
+          # la oculta; 2 si no se pudo leer el archivo.
+          nul_hides_word() {
+            local with without
+            with=$(count_matches "$1" "$2" '\0' '\001') || return 2
+            without=$(count_matches "$1" "$2" -d '\0') || return 2
+            (( without > with ))
+          }
           # Falla si find no encuentra ningun archivo (un arbol vacio no es un arbol limpio) o si
           # algun archivo no se puede leer (no se da por limpio lo que no se ha podido revisar).
           # Un fallo de find o de sort dentro de la sustitucion de proceso se recoge con wait y
@@ -121,7 +145,7 @@ jobs:
           while IFS= read -r -d '' file; do
             files+=("$file")
             if [[ ! -r "$file" ]]; then
-              echo "ERROR: no se puede leer $file" >&2
+              echo "ERROR: no se puede leer $(log_name "$file")" >&2
               unreadable=1
             elif ! is_exempt_image "$file"; then
               scan+=("$file")
@@ -146,10 +170,20 @@ jobs:
             # Solo un trozo acotado (40 caracteres a cada lado) de cada coincidencia, con el nombre
             # del archivo y todo lo no imprimible escapado (fmt_log): un binario sin saltos de
             # linea no vuelca cientos de KB ni bytes de control en el registro del CI.
-            label="${file//[![:print:]]/?}"
+            label=$(log_name "$file")
             hits=$(scan_file "$file" grep -naioE -H --label="$label" '.{0,40}o[m]archy.{0,40}' \
               | fmt_log)
             matches+="${hits:+$hits$'\n'}"
+            # Con NUL, un texto en UTF-16 (o\0m\0a...) parte la palabra: se cuenta tambien sin
+            # NUL y si salen mas apariciones, la palabra estaba oculta.
+            rc=0
+            nul_hides_word "$file" 'o[m]archy' || rc=$?
+            if (( rc == 2 )); then
+              echo "ERROR: no se pudo leer o revisar $label" >&2
+              exit 1
+            elif (( rc == 0 )); then
+              matches+="$label: termino prohibido oculto por bytes NUL"$'\n'
+            fi
           done
           if [[ -n "$matches" ]]; then
             echo "ERROR: termino prohibido detectado en el repositorio:" >&2
@@ -238,7 +272,15 @@ jobs:
           # linea se separa en el primer ':' sin perder los ':' del token. Los NUL ya son \001.
           unexpected=()
           for file in "${scan[@]}"; do
-            label="${file//[![:print:]]/?}"
+            label=$(log_name "$file")
+            rc=0
+            nul_hides_word "$file" "${cf}|${g}" || rc=$?
+            if (( rc == 2 )); then
+              echo "ERROR: no se pudo leer o revisar $label" >&2
+              exit 1
+            elif (( rc == 0 )); then
+              unexpected+=("$label: palabra vigilada oculta por bytes NUL")
+            fi
             found=$(scan_file "$file" grep -naioE "$pat")
             if [[ -z "$found" ]]; then
               continue

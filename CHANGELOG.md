@@ -11,7 +11,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 - **`forbidden-words` revisa archivos con bytes NUL y sus excepciones son literales (#437, #438).**
   El control de `security.yml` usaba `grep -I`, que se salta los archivos con bytes NUL: ahora los
-  lee como texto (cada NUL cuenta como un carácter del token). La búsqueda del nombre del otro
+  lee como texto (cada NUL cuenta como un carácter del token) y, para que un texto en UTF-16
+  (`o\0m\0a…`) no esconda una palabra partida, falla si al quitar los NUL salen más apariciones de
+  las palabras vigiladas (las dos comprobaciones) que con ellos. Los nombres de archivo salen
+  siempre por una única función de saneado (ASCII, `cat -vT`) en todos los mensajes. La búsqueda del nombre del otro
   sistema alcanza a todos los archivos, imágenes incluidas; solo los tres fondos
   `assets/wallpapers/swayshell-{aurora-acantilado,aurora-fiordo,cristal-fluido}.jpeg`, y solo con
   la firma JPEG (`ffd8ff`), cuyos metadatos pueden nombrar a la herramienta que los generó, quedan

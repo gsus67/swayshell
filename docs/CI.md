@@ -52,10 +52,14 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   `allowed_line` para ese archivo. Ningún archivo queda exento, tampoco el
   workflow, donde las palabras se escriben con corchetes. Los archivos con
   bytes NUL se revisan igual que el resto (cada NUL cuenta como un carácter
-  más del token y de la línea exacta, de modo que ni oculta una palabra ni la
-  corta). Del nombre del otro sistema y de las apariciones no permitidas, el
+  más del token y de la línea exacta). Como un NUL entre letras parte la
+  palabra (UTF-16: `o\0m\0a…`), cada archivo se cuenta además con los NUL
+  eliminados, y si salen más apariciones de las palabras vigiladas (las dos
+  comprobaciones) que con los NUL conservados, el paso falla por palabra
+  oculta. Del nombre del otro sistema y de las apariciones no permitidas, el
   registro solo muestra un trozo acotado (40 caracteres a cada lado) y el
-  nombre del archivo, con lo no imprimible escapado (`cat -vT`: los bytes de
+  nombre del archivo (saneado en ambas comprobaciones por una única función),
+  con lo no imprimible escapado (`cat -vT`: los bytes de
   control salen como `^X` y también los bytes ≥ 0x80, así que el UTF-8
   imprimible sale en notación `M-`, por ejemplo `ñá` como `M-CM-1M-CM-!`; el
   registro es solo ASCII a propósito). La búsqueda
