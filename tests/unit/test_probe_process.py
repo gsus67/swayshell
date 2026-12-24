@@ -316,7 +316,16 @@ class ProbeProcessTests(unittest.TestCase):
                 with_probe_clock(source, "GUIDE")
         for name in ("", "guide", "GUIDE_X", "GUIDE\n", "1GUIDE", "GUIDE}"):
             with self.subTest(name=name), self.assertRaises(ValueError):
-                with_probe_clock(f"{mark}\n", name)
+                with_probe_clock(f"{mark}\nif (clockMissing()) return;\n", name)
+
+    def test_the_probe_clock_refuses_a_probe_that_never_asks_for_it(self):
+        # The clock without the call leaves launchedAt NaN: no time is ever past the limit, the probe has none.
+        mark = "// PROBE_CLOCK"
+        for source in (f"Timer {{\n    {mark}\n    onTriggered: {{ Qt.exit(0); }}\n}}\n",
+                       f"{mark}\nonTriggered: {{ if (clockMissing) return; }}\n"):
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                with_probe_clock(source, "GUIDE")
+        self.assertIn("clockMissing()", with_probe_clock(f"{mark}\nif (clockMissing()) return;\n", "GUIDE"))
 
     def test_the_clock_of_the_probes_is_written_only_in_probe_process(self):
         # Neither the check nor its message may be copied back into a probe (#441).

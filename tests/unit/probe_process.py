@@ -226,6 +226,7 @@ PROBE_CLOCK_QML = """\
             return true;
         }"""
 _CLOCK_MARK = re.compile(r"^[ \t]*// PROBE_CLOCK[ \t]*$", re.MULTILINE)
+_CLOCK_CALL = re.compile(r"\bclockMissing\(\)")
 _CLOCK_NAME = re.compile(r"[A-Z][A-Z0-9]*")
 
 
@@ -233,11 +234,14 @@ def with_probe_clock(source, name):
     """The QML `source` of a probe with its clock (PROBE_CLOCK_QML) in place of the line `// PROBE_CLOCK`.
 
     `name` (capitals) opens the failure the probe reports when the test did not hand over its clock:
-    <NAME>_NOCLOCK. The line must appear exactly once: a probe without it would run without a limit."""
+    <NAME>_NOCLOCK. The line must appear exactly once, and the probe must call `clockMissing()`: a probe with
+    the clock but without the call would go on with `launchedAt` NaN, where no time is ever past the limit."""
     if not _CLOCK_NAME.fullmatch(name):
         raise ValueError("the name of a probe is in capitals")
     if len(_CLOCK_MARK.findall(source)) != 1:
         raise ValueError("a probe must have exactly one line `// PROBE_CLOCK`")
+    if not _CLOCK_CALL.search(source):
+        raise ValueError("a probe must call clockMissing() at the top of each tick")
     return _CLOCK_MARK.sub(lambda _: PROBE_CLOCK_QML.replace("@NAME@", name), source)
 
 
