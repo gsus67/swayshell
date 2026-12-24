@@ -30,7 +30,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   la quites a mano. No hay aviso si el enlace está roto o no se puede leer, no contiene esa
   línea o el tema se conserva. El `--dry-run` no muestra ese aviso: anuncia foot con un
   texto general. Si un `foot.ini` no se puede editar, la desinstalación falla y se
-  conservan él y el tema generado, para que su `include=` no apunte a un tema borrado.
+  conservan él y el tema de foot, para que su `include=` no apunte a un tema borrado.
   Antes ya se ha retirado lo que corresponde de las unidades, los bloques de Sway y del
   perfil de inicio y los enlaces `app`, `cli` y `keys`: corrige el problema y repite
   `--uninstall`. Una prueba hace la desinstalación completa en un perfil aislado, primero

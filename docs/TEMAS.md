@@ -281,7 +281,7 @@ bytes que no son UTF-8, salvo que la última línea acaba en salto de línea si 
 Un `foot.ini` tuyo que nunca llevó el `include` no se toca.
 
 Si no se puede editar `foot.ini`, se informa por la salida de error y la desinstalación
-termina con error. Se conservan `foot.ini` y el tema generado, así el `include=` no apunta a
+termina con error. Se conservan `foot.ini` y el tema de foot, así el `include=` no apunta a
 un tema borrado. Antes ya se ha retirado lo que corresponde de las unidades, los bloques de
 Sway y del perfil de inicio y los enlaces `app`, `cli` y `keys`. Corrige el problema y repite
 `--uninstall`.

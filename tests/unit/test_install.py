@@ -1270,6 +1270,8 @@ class InstallTests(unittest.TestCase):
         self.assertTrue(all(unit.is_file() for unit in units))
         self.assertNotEqual(self.sway_config.read_bytes(), original)
         self.assertIn(b"exec sway", profile.read_bytes())
+        for link in (self.cli_link, keys, app):
+            self.assertTrue(link.is_symlink(), link)
         stub, fragment = self.make_foot()
         content = b"[main]\nfont=Hack\n" + f"include={fragment}\n".encode() + b"pad=2x2\n"
         stub.write_bytes(content)
@@ -1294,7 +1296,7 @@ class InstallTests(unittest.TestCase):
         flag.unlink()
         result = self.install("--uninstall")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("install.foot_edit_failed", result.stderr)
+        self.assertFalse(self.said("install.foot_edit_failed", result.stderr, path=stub.parent), result.stderr)
         self.assertEqual(stub.read_bytes(), content.replace(f"include={fragment}\n".encode(), b""))
         self.assertFalse(fragment.exists())
         for unit in units:
