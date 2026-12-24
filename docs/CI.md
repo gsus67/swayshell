@@ -57,9 +57,13 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   eliminados, y si salen más apariciones de las palabras vigiladas (las dos
   comprobaciones) que con los NUL conservados, el paso falla por palabra
   oculta. Del nombre del otro sistema y de las apariciones no permitidas, el
-  registro muestra como máximo 5 apariciones por archivo y comprobación, más
-  una línea `... y N mas` con las restantes (el paso falla igual, aunque no se
-  muestren todas). Cada aparición lleva su etiqueta `archivo:línea`, con el
+  registro muestra como máximo 5 fragmentos por archivo y comprobación, más
+  una línea `... y N mas` con los fragmentos restantes (el paso falla igual,
+  aunque no se muestren todos). En la comprobación del nombre del otro sistema
+  cada fragmento puede reunir varias apariciones cercanas, así que N cuenta
+  fragmentos, no apariciones; en la de la lista de excepciones cada elemento es
+  un token, que también puede contener la palabra más de una vez. Cada
+  fragmento lleva su etiqueta `archivo:línea`, con el
   nombre saneado en ambas comprobaciones por una única función y cortado a 200
   bytes (lo que se conserva siempre es el número de línea y el separador), y
   solo un trozo acotado de la coincidencia (40 caracteres a cada lado), con lo

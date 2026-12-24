@@ -169,11 +169,16 @@ jobs:
           # Bloquear referencias prohibidas en todo el arbol salvo .git. Este workflow tampoco
           # esta exento: escribe la palabra con corchetes y asi no se encuentra a si mismo.
           matches=""
-          # Apariciones que se muestran como maximo por archivo y comprobacion; el resto se
-          # resume en una linea "... y N mas". El fallo del paso no depende de este limite.
+          # Se muestran como maximo 5 elementos por archivo y comprobacion; el resto se resume
+          # en una linea "... y N mas", con N = los elementos restantes. En la primera
+          # comprobacion cada elemento es un FRAGMENTO de grep -o (la coincidencia y hasta 40
+          # caracteres a cada lado) que puede reunir varias apariciones cercanas: N cuenta
+          # fragmentos, no apariciones. En la segunda cada elemento es un token (secuencia sin
+          # espacios) que puede contener la palabra mas de una vez. El fallo del paso no
+          # depende de este limite.
           max_hits=5
           for file in "${files[@]}"; do
-            # Como mucho max_hits apariciones por archivo, cada una como "archivo:linea:trozo".
+            # Como mucho max_hits fragmentos por archivo, cada uno como "archivo:linea:trozo".
             # log_name sanea el nombre y lo corta a 200 bytes; el numero de linea y el separador
             # se conservan siempre. Del trozo de la coincidencia solo se muestran 40 caracteres a
             # cada lado, con lo no imprimible escapado por fmt_log. Un binario sin saltos de
@@ -290,7 +295,8 @@ jobs:
           pat="[^[:space:]]*(${cf}|${g})[^[:space:]]*"
 
           # Anade a "unexpected" la aparicion de la linea $1 con el token $2, solo las primeras
-          # max_hits de cada archivo (shown, extra y label los fija el bucle de cada archivo).
+          # max_hits tokens de cada archivo (shown, extra y label los fija el bucle de cada
+          # archivo); N de "... y N mas" cuenta tokens.
           # Solo el trozo del token se acota (fmt_log); la etiqueta archivo:linea se conserva.
           report_unexpected() {
             if (( shown < max_hits )); then
