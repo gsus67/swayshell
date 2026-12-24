@@ -14,7 +14,9 @@ import stat
 import sys
 import tempfile
 
-from .i18n import DEFAULT_LANGUAGE, LANGUAGES, normalize_language, t, using_language
+from .i18n import (
+    DEFAULT_LANGUAGE, LANGUAGES, language_or_system, normalize_language, system_language, t, using_language,
+)
 
 
 SECTIONS = ("left", "center-left", "center", "center-right", "right")
@@ -161,7 +163,8 @@ def load_json(path):
         raise ConfigError(f"{path.name}: {reason}") from exc
 
 
-def configured_language(config_dir=None, *, fallback=DEFAULT_LANGUAGE):
+def configured_language(config_dir=None, *, fallback=None):
+    """The `lang` of config.json; without a readable es or en, `fallback`, else the installer's system language."""
     if config_dir is None:
         config_dir = xdg_dir("XDG_CONFIG_HOME", ".config")
     if not os.path.lexists(config_dir):
@@ -173,7 +176,12 @@ def configured_language(config_dir=None, *, fallback=DEFAULT_LANGUAGE):
     except (ConfigError, OSError):
         raw = {}
     language = raw.get("lang") if isinstance(raw, dict) else None
-    return language if language in LANGUAGES else normalize_language(fallback)
+    return language if language in LANGUAGES else normalize_language(fallback or system_language())
+
+
+def default_settings(bundled):
+    """The bundled defaults, validated; their language is the system's (config.default.json's `lang` is no choice)."""
+    return {**validate_config(bundled), "lang": system_language()}
 
 
 def palette_text(path):
@@ -684,7 +692,7 @@ def validate_config(data, defaults=None, *, named_accents=None):
     update_channel = data.get("updateChannel", defaults.get("updateChannel", "stable"))
     if update_channel not in ("stable", "main"):
         raise ConfigError(t("startmenu.shell_update_channel_invalid"))
-    lang = normalize_language(data.get("lang", defaults.get("lang", DEFAULT_LANGUAGE)))
+    lang = language_or_system(data.get("lang", defaults.get("lang")))
     default_theme = defaults.get("theme", {"source": "swayshell", "name": DEFAULT_THEME})
     if isinstance(default_theme, dict):
         default_source = default_theme.get("source", "swayshell")

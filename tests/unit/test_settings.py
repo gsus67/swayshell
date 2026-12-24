@@ -1647,6 +1647,20 @@ class SettingsTests(unittest.TestCase):
                 self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0, self.err.getvalue())
                 self.assertEqual(json.loads(runtime.read_text())["dock"], complete["dock"])
 
+    def test_prepare_refreshes_a_runtime_without_a_valid_language(self):
+        self.assertEqual(self.run_cli("appearance", "dock.position", "left")[0], 0, self.err.getvalue())
+        runtime = self.root / "state/swayshell/resolved.json"
+        complete = json.loads(runtime.read_text())
+        self.assertIn(complete["lang"], ("es", "en"))
+        for lang in (None, "fr", 5, "", ["en"], {}):
+            with self.subTest(lang=lang):
+                state = {key: value for key, value in complete.items() if key != "lang"}
+                if lang is not None:
+                    state["lang"] = lang
+                runtime.write_text(json.dumps(state))
+                self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0, self.err.getvalue())
+                self.assertEqual(json.loads(runtime.read_text())["lang"], complete["lang"])
+
     def test_start_menu_position_persists_and_rejects_other_values(self):
         runtime = self.root / "state/swayshell/resolved.json"
         for position in ("center", "button"):
