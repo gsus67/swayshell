@@ -309,11 +309,13 @@ FocusScope {
     // The strip stays in place when the sections above need to scroll.
     Item {
         id: footer
+        objectName: "crystalFooter"
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
         height: categoryGrid.height + 5
         Rectangle { width: parent.width; height: 1; color: Theme.panelOutline }
         Grid {
             id: categoryGrid
+            objectName: "crystalStrip"
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
             columns: Math.max(1, Math.min(categories.count + 1, Math.floor(width / Theme.scaled(66))))
             Repeater {

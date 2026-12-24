@@ -72,6 +72,24 @@ ShellRoot {
         placeAll(item);
         placeAll(item);
     }
+    // What decides the page grid, read when a check fails so that a failure in CI explains itself:
+    // columns come from the width; pinnedRows from the height, the tile and header heights (the font)
+    // and the footer strip (its Grid's rows); pageCount from the pinned apps.
+    function describe(view) {
+        const footer = root.find(view, "crystalFooter");
+        const strip = root.find(view, "crystalStrip");
+        const scroll = root.find(view, "crystalScroll");
+        return JSON.stringify({
+            width: view.width, height: view.height, columns: view.columns, pinnedRows: view.pinnedRows,
+            pageSize: view.pageSize, pageCount: view.pageCount, pinned: view.controller.elevenPinned.length,
+            tileHeight: view.tileHeight, headerHeight: view.headerHeight, recentTileHeight: view.recentTileHeight,
+            bodyLine: view.bodyLine, labelLine: view.labelLine, font: Theme.fontFamily,
+            footerHeight: footer?.height, stripHeight: strip?.height, stripColumns: strip?.columns,
+            stripWidth: strip?.width, scrollHeight: scroll?.height, contentHeight: scroll?.contentHeight,
+            panelHeight: panel.implicitHeight, panelWidth: panel.implicitWidth, textScale: Theme.textScale,
+            needed: 3 * view.tileHeight + view.headerHeight + view.recentTileHeight + 80 + (footer?.height ?? -1)
+        });
+    }
     function find(item, name) {
         if (item.objectName === name)
             return item;
@@ -218,7 +236,7 @@ ShellRoot {
                     const control = name => view.controls().find(c => c.objectName === name);
                     root.layOut(view);
                     root.check(view.columns === 6 && view.pinnedRows === 3 && view.pageCount === 2,
-                        "Six columns, three pinned rows per page");
+                        "Six columns, three pinned rows per page: " + root.describe(view));
                     root.check(names().includes("crystalPage1"), "Pager is reachable by keyboard");
                     root.check(view.recentRows.map(e => e.id).join() === "app25.desktop,app26.desktop",
                         "Recent row skips pinned apps");
@@ -287,7 +305,7 @@ ShellRoot {
                     const scroll = root.find(view, "crystalScroll");
                     root.layOut(view);
                     root.check(panel.implicitHeight === 600 && view.pinnedRows === 3
-                        && scroll.contentHeight <= scroll.height, "1366x768 fits three rows");
+                        && scroll.contentHeight <= scroll.height, "1366x768 fits three rows: " + root.describe(view));
                     panel.screen = {width: 1024, height: 600};
                     phase++;
                 } else if (phase === 3) {
@@ -295,7 +313,7 @@ ShellRoot {
                     const scroll = root.find(view, "crystalScroll");
                     root.layOut(view);
                     root.check(panel.implicitHeight <= 600 && view.pinnedRows === 2
-                        && scroll.contentHeight <= scroll.height, "1024x600 fits two rows");
+                        && scroll.contentHeight <= scroll.height, "1024x600 fits two rows: " + root.describe(view));
                     const power = view.controls().slice(-1)[0];
                     root.check(power.mapToItem(view, 0, power.height).y <= view.height + 0.5, "The strip stays inside");
                     panel.screen = {width: 800, height: 700};
