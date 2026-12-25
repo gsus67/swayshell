@@ -263,9 +263,12 @@ ShellRoot {
             if (!root.settled()) {
                 if (!told && Date.now() - since > 5000) {
                     told = true;
-                    console.log("REPLACED_WAITING step " + step + ": loading "
-                                + loading.map(host => host.entry.id).join(",")
-                                + (shownLater.running || replacedLater.running ? " (deferred calls of the bar)" : ""));
+                    const missing = [];
+                    if (loading.length > 0)
+                        missing.push("loading " + loading.map(host => host.entry.id).join(","));
+                    if (shownLater.running || replacedLater.running)
+                        missing.push("deferred calls of the bar");
+                    console.log("REPLACED_WAITING step " + step + ": " + missing.join("; "));
                 }
                 return;
             }
@@ -331,7 +334,7 @@ ShellRoot {
                                       progress=lambda: len(list(Path(directory).glob("step-*")))
                                       + len(list(Path(directory).glob("loading-*"))))
             except subprocess.TimeoutExpired as error:
-                # The exception carries the output: REPLACED_WAITING says which step waited and what was loading.
+                # The exception carries the output: REPLACED_WAITING says which step waited and what was missing.
                 self.fail(f"The probe was cut off without meeting a step:\n{error.stdout or ''}{error.stderr or ''}")
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)

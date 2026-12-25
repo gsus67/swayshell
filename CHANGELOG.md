@@ -12,23 +12,24 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Pruebas de QML que no dependen de la carga del equipo (#446).** Las del panel de pantallas
   fallaban de forma intermitente con el equipo cargado porque cada caso tenía un plazo fijo de
   20 s para todo él y cada paso del guion otro de 8 s, y los casos de una tabla se lanzan a la
-  vez. Ahora cada caso solo se corta si no avanza en 20 s (cada orden del CLI falso que
-  arranca, cada escritura, cada paso del guion y cada petición a Sway cuentan como avance, con un
-  techo de 120 s para todo el caso), y un paso que no se cumple lo deja dicho
-  (`DISPLAY_WAITING`; los pasos `wait:N` esperan por diseño y no cuentan) en lugar de vencer por
-  tiempo (el aviso sale a los 5 s sin cumplirse el paso, medidos con el reloj y no en vueltas del
-  temporizador, que con carga se alargan); la espera de las restauraciones separadas sigue el
-  mismo criterio, con un techo de 90 s en total (seis veces su plazo de 15 s). La prueba del botón de estado
-  en una barra estrecha medía el ancho antes de que el módulo, que se carga de forma
-  asíncrona, existiese (0 en lugar de 44 o más): los pasos de las sondas de módulos
-  sustituidos esperan ahora a que todos estén cargados y a que la barra haya acabado sus
-  llamadas diferidas, en lugar de a un número fijo de vueltas, y si no se cumple dejan dicho
-  (`REPLACED_WAITING`) el paso y los módulos que siguen cargando. Esas sondas tampoco tienen ya
+  vez. Ahora cada caso solo se corta si no avanza en 20 s (cada orden del CLI falso que arranca,
+  cada lectura, escritura y entrada de brillo que anota, cada paso del guion, cada texto de ayuda
+  que da el panel y cada petición a Sway cuentan como avance, con un techo de 120 s para todo el
+  caso), y un paso que no se cumple lo deja dicho (`DISPLAY_WAITING`; los pasos `wait:N` esperan
+  por diseño y no cuentan) en lugar de vencer por tiempo (el aviso sale a los 5 s sin cumplirse el
+  paso, medidos con el reloj y no en vueltas del temporizador, que con carga se alargan); la
+  espera de las restauraciones separadas sigue el mismo criterio, con un techo de 90 s en total
+  (seis veces su plazo de 15 s). La prueba del botón de estado en una barra estrecha medía el
+  ancho antes de que el módulo, que se carga de forma asíncrona, existiese (0 en lugar de 44 o
+  más): los pasos de las sondas de módulos sustituidos esperan ahora a que todos estén cargados y
+  a que la barra haya acabado sus llamadas diferidas, en lugar de a un número fijo de vueltas, y
+  si no se cumple dejan dicho (`REPLACED_WAITING`) el paso y lo que falta, sean los módulos que
+  siguen cargando, las llamadas diferidas de la barra o ambos. Esas sondas tampoco tienen ya
   20 s fijos para todo el caso: solo se cortan si pasan 20 s sin avanzar (el arranque, cada
-  número nuevo de módulos cargando y cada paso cumplido dejan una marca de fichero, con un
-  techo de 120 s para todo el caso; así el primer paso, la carga de los módulos, tampoco tiene
-  un plazo fijo, y uno colgado no genera marcas sin fin), y al cortarse
-  el fallo incluye la salida de la sonda, con ese aviso. Solo cambian las pruebas.
+  número nuevo de módulos cargando y cada paso cumplido dejan una marca de fichero, con un techo
+  de 120 s para todo el caso; así el primer paso, la carga de los módulos, tampoco tiene un plazo
+  fijo, y uno colgado no genera marcas sin fin), y al cortarse el fallo incluye la salida de la
+  sonda, con ese aviso. Solo cambian las pruebas.
 
 - **Seguridad: la ventana de SELinux muestra los dominios en modo permisivo (refs #150).**
   Un dominio permisivo (`semanage permissive -l`) no se aplica aunque SELinux esté en Enforcing,
