@@ -870,8 +870,11 @@ class ScenePanelTests(unittest.TestCase):
         start = self.source.index('objectName: "displaySceneMissingNote"')
         missing = self.source[start:self.source.index("text: I18n.t", start)]
         self.assertIn("!panel.scenesStale && scene.modelData.missing === true", missing)
-        self.assertEqual(self.source.count("scenesStale = true;"), 1)
+        # Solo dos cosas lo activan: un cambio de pantallas con la sección abierta, y desplegarla (plegada no
+        # se vigilan, así que lo leído puede ser de antes de un cambio).
+        self.assertEqual(self.source.count("scenesStale = true;"), 2)
         self.assertIn("panel.scenesStale = true;\n                        panel.readScenes();", self.source)
+        self.assertIn("scenesStale = true;\n            readScenes();", self.function("toggleScenes"))
         self.assertIn("panel.scenesStale = panel.scenesAgain;", self.source)
         self.assertNotIn("scenesRead", self.function("readScenes"))
 
@@ -898,7 +901,8 @@ class ScenePanelTests(unittest.TestCase):
         self.assertIn("property bool scenesOpen: false", self.source)
         self.assertNotIn("readScenes", self.function("refresh"))
         self.assertNotIn("Component.onCompleted: panel.readScenes", self.source)
-        self.assertIn("if (scenesOpen)\n            readScenes();", self.function("toggleScenes"))
+        self.assertIn("if (scenesOpen) {", self.function("toggleScenes"))
+        self.assertIn("readScenes();", self.function("toggleScenes"))
         # Un cambio de pantallas solo relee si la sección está abierta.
         self.assertIn("if (panel.scenesOpen) {\n                        panel.scenesStale = true;\n                        panel.readScenes();\n                    }", self.source)
         # Las otras lecturas: tras guardar o borrar, y la que se pidió mientras se leía.
@@ -1089,15 +1093,16 @@ class ScenePanelTests(unittest.TestCase):
 def scene_driver():
     """El guion del panel con verbos más: `scenes` despliega la sección, `drawn:nombre` espera a que se vea un
     control, `note:nombre` anota su texto, `stale` anota si faltan por releer las escenas tras un cambio de
-    pantallas, `fresh` espera a que ya no falten, `release` suelta la lectura retenida (una por vez) y
-    `signal:nombre` crea ese archivo en el caso para avisar al Sway del caso."""
+    pantallas, `fresh` espera a que ya no falten, `chained` espera a que arranque la lectura encadenada (ya
+    no hay otra pedida), `release` suelta la lectura retenida (una por vez) y `signal:nombre` crea ese archivo en el caso para avisar al Sway del caso."""
     waiting = '            if (verb === "wait" &&'
     chain = '            else if (verb === "retry")'
     if DRIVER.count(waiting) != 1 or DRIVER.count(chain) != 1:
         raise AssertionError("El guion del panel ya no tiene dónde añadir los verbos de las escenas")
     return DRIVER.replace(
         waiting, '            if (verb === "drawn" && findAll(panel, value).length === 0) return;\n'
-                 '            if (verb === "fresh" && panel.scenesStale) return;\n' + waiting
+                 '            if (verb === "fresh" && panel.scenesStale) return;\n'
+                 '            if (verb === "chained" && panel.scenesAgain) return;\n' + waiting
     ).replace(
         chain, '            else if (verb === "scenes") panel.toggleScenes();\n'
                '            else if (verb === "stale") console.info("DISPLAY_STALE " + panel.scenesStale);\n'
@@ -1221,6 +1226,26 @@ class SceneRowDrawnTests(unittest.TestCase):
         self.assertIn(notes[2], self.texts("display.scene_missing_note"))
         self.assertEqual(notes[3], "-")
 
+    def test_a_monitor_unplugged_while_the_section_is_folded_shows_no_note_until_the_read_after_unfolding(self):
+        # Plegada la sección no se vigilan las pantallas: el cambio no activa «por releer». Al desplegarla la
+        # lectura (retenida) aún no ha vuelto y lo leído es de antes del cambio: ningún aviso hasta que termine.
+        scene = {"name": NAME, "missing": False, "lit": self.MONITORS[1:]}
+        _, output = self.run_panel(
+            [], ["idle", "scenes", "drawn:displayScene", "scenes", "ready", "gone:1", "stale", "scenes",
+                 "drawn:displayScene", "stale", "can:displayScene", "note:displaySceneUnknownNote",
+                 "note:displaySceneMissingNote", "release", "fresh", "stale", "drawn:displaySceneMissingNote",
+                 "note:displaySceneMissingNote", "note:displaySceneUnknownNote", "wait:5"],
+            react=self.displays_change_while_the_scenes_are_held(self.unplug_the_last_monitor),
+            driver=scene_driver(), extra={"scenes": [scene]})
+        self.assertEqual(self.logged(output, "DISPLAY_STALE"), ["false", "true", "false"])
+        self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayScene false"])
+        notes = self.logged(output, "DISPLAY_NOTE")
+        self.assertEqual(len(notes), 4)
+        # Mientras la lectura está pendiente no se dice nada; releída, solo el aviso del monitor ausente.
+        self.assertEqual(notes[:2], ["-", "-"])
+        self.assertIn(notes[2], self.texts("display.scene_missing_note"))
+        self.assertEqual(notes[3], "-")
+
     def test_a_monitor_plugged_back_in_hides_the_missing_note_while_the_scenes_are_read_again(self):
         # La escena enciende un monitor que no está (aviso de monitor ausente). Al conectarlo, y hasta que se
         # relean las escenas, lo leído sigue diciendo «falta»: el aviso se calla en vez de decir lo que ya no
@@ -1256,7 +1281,7 @@ class SceneRowDrawnTests(unittest.TestCase):
         # retenida). Entre ambas el «no hay escenas guardadas» sigue a la vista: ya se sabía que no había.
         _, output = self.run_panel(
             [], ["idle", "scenes", "drawn:displayScenesEmpty", "ready", "gone:1", "signal:again", "outputs:2",
-                 "stale", "note:displayScenesEmpty", "release", "wait:10", "stale", "note:displayScenesEmpty",
+                 "stale", "note:displayScenesEmpty", "release", "chained", "stale", "note:displayScenesEmpty",
                  "release", "fresh", "stale", "note:displayScenesEmpty", "wait:5"],
             react=self.displays_change_while_the_scenes_are_held(self.unplug_the_last_monitor,
                                                                  then=self.plug_in_a_monitor),

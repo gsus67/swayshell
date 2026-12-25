@@ -300,9 +300,10 @@ Item {
     // Ya terminó una lectura de las escenas desde que se desplegó la sección: mientras corre la primera,
     // la lista vacía es «aún no se sabe», no «no hay ninguna».
     property bool scenesRead: false
-    // Cambiaron las pantallas y aún no se han releído las escenas: lo leído (qué escenas tienen un monitor
-    // ausente) es de antes y los avisos de por qué una escena no se puede recuperar irían por ello, así
-    // que se callan hasta que termine la lectura nueva. Guardar o borrar una escena no lo activa.
+    // Cambiaron las pantallas (o se despliega la sección, que plegada no las vigila) y aún no se han releído
+    // las escenas: lo leído (qué escenas tienen un monitor ausente) es de antes y los avisos de por qué una
+    // escena no se puede recuperar irían por ello, así que se callan hasta que termine la lectura nueva.
+    // Guardar o borrar una escena no lo activa.
     property bool scenesStale: false
     // La escena por la que se pregunta, {kind: "delete" | "replace", name}, o null: borrar y guardar con
     // un nombre que ya existe piden confirmación. Lo segundo lo decide el CLI, no la lista (que puede
@@ -314,8 +315,12 @@ Item {
         scenesOpen = !scenesOpen;
         sceneAsk = null;
         scenesRead = false;
-        if (scenesOpen)
+        if (scenesOpen) {
+            // Plegada no se vigilan las pantallas: lo leído puede ser de antes de un cambio. Hasta que
+            // termine la lectura de ahora (o la encadenada si ya corría una) no se dice nada por ello.
+            scenesStale = true;
             readScenes();
+        }
     }
 
     // Se leen al desplegar la sección, cuando cambia lo leído de las pantallas (de ellas depende qué
