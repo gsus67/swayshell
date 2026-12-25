@@ -1221,16 +1221,7 @@ Item {
                             }
                         }
                     }
-
-                    Text {
-                        width: parent.width
-                        visible: view.unknownTargetNotice !== ""
-                        text: view.unknownTargetNotice
-                        textFormat: Text.PlainText
-                        wrapMode: Text.Wrap
-                        color: Theme.muted
-                        font { family: Theme.fontFamily; pixelSize: Theme.labelFontSize }
-                    }
+                    // The notice of the zones whose target is unknown is shown once, under the default zone.
                 }
             }
         }

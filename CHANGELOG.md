@@ -24,7 +24,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   zona de destino desconocido, vuelve a comprobarlo al confirmar y «Guardar permanente» se rechaza
   mientras la zona predeterminada o una zona activa (su destino se lee de `firewalld` justo antes)
   acepte todo (`firewall.save_open_refused`) o no se pueda leer su destino
-  (`firewall.save_unknown_refused`); el mensaje nombra la zona. Una zona con `ACCEPT` solo cuenta como
+  (`firewall.save_unknown_refused`); el mensaje nombra la zona. Sin `python-gi` ni `gdbus`, o con el bus
+  del sistema inaccesible, no se puede comprobar ninguna zona y también se rechaza
+  (`firewall.zone_target_unknown`); solo con `firewalld` apagado no hay nada que leer. Una zona con `ACCEPT` solo cuenta como
   que filtra si en ejecución tiene una regla final sin condiciones que rechaza o descarta el resto
   (como `nm-shared` o `libvirt`); si no se puede comprobar, se trata como abierta. La ventana avisa de
   todas las zonas activas, no solo de la predeterminada y las de interfaces.

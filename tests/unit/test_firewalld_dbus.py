@@ -604,6 +604,33 @@ class ControlActionTests(unittest.TestCase):
             fw.perform_action("save-permanent", [], binaries=bins, backend="firewalld", dbus_client=client)
         run.assert_called_once()
 
+    def test_the_running_configuration_is_not_saved_when_the_zones_cannot_be_read_at_all(self):
+        # No python-gi and no gdbus, or a system bus nobody can reach, is "unavailable": nothing was checked, so
+        # an open zone could be saved. It fails closed, in the action and in the preview (#467).
+        bins = {"firewall_cmd": "/usr/bin/firewall-cmd", "pkexec": "/usr/bin/pkexec"}
+
+        def bus_unreachable(argv, **unused):
+            return fw.CommandResult(1, "", "Error connecting: Could not connect: No such file or directory")
+
+        for name, gdbus, runner in (("no Gio and no gdbus", "", None),
+                                    ("no system bus", "/usr/bin/gdbus", bus_unreachable)):
+            with self.subTest(case=name), patch.object(dbus, "gdbus_executable", return_value=gdbus):
+                client = dbus.FirewalldClient(runner=runner, use_gio=False)
+                with self.assertRaises(dbus.FirewalldDBusError) as raised:
+                    client.get_default_zone()
+                self.assertEqual(raised.exception.kind, "unavailable")
+                with patch.object(fw, "read_status", return_value={"ok": True}), \
+                        patch.object(fw, "_run_privileged", return_value=fw.CommandResult(0)) as run:
+                    result = fw.perform_action("save-permanent", [], binaries=bins, backend="firewalld",
+                                               dbus_client=client)
+                run.assert_not_called()
+                self.assertEqual((result["ok"], result["messageKey"]), (False, "firewall.zone_target_unknown"))
+                self.assertEqual(result["messageZone"], "")
+                self.assertIsNone(client.deadline)
+                with self.assertRaises(fw.FirewallError) as refused:
+                    fw.preview_action("save-permanent", [], backend="firewalld", binaries=bins, dbus_client=client)
+                self.assertEqual(str(refused.exception), "firewall.zone_target_unknown")
+
     def test_accepted_job_or_zone_without_observed_change_is_uncertain(self):
         for action, args in (("set-zone", ["home"]), ("set-enabled", ["on"])):
             state = {"ok": True, "rulesLoaded": True, "zone": "public", "active": False}

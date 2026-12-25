@@ -2643,6 +2643,8 @@ def _save_refusal(client):
     accepts everything, or whose target cannot be read, is not saved, and the message names it. A zone with the
     target ACCEPT whose rules end in a reject of the rest (NetworkManager's shared connections, libvirt) filters
     and does not stop the saving. With firewalld not running there is nothing to read: firewall-cmd reports it.
+    A bus that cannot be read (no python-gi and no gdbus, or no system bus) is a target that cannot be known:
+    nothing is saved.
     """
     client.deadline = time.monotonic() + DBUS_READ_SECONDS
     zone = ""
@@ -2667,7 +2669,9 @@ def _save_refusal(client):
             return "firewall.save_unknown_refused", named()
         return str(error), ""
     except FirewalldDBusError as error:
-        if error.kind in {"inactive", "unavailable"}:
+        # Only firewalld not running leaves nothing to check (firewall-cmd says it). "unavailable" also means no
+        # python-gi and no gdbus, or an unreachable system bus: nothing would have been checked, so it fails closed.
+        if error.kind == "inactive":
             return "", ""
         return ("firewall.save_unknown_refused", named()) if named() else ("firewall.zone_target_unknown", "")
     finally:

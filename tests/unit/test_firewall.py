@@ -46,6 +46,15 @@ def runtime_client(zone="public"):
     return client
 
 
+def saving_client(zone="public"):
+    """A client whose default zone and zones in use can be read and filter: save-permanent may go ahead."""
+    client = Mock()
+    client.get_default_zone.return_value = zone
+    client.get_active_zones.return_value = {zone: {"interfaces": ["eth0"]}}
+    client.get_zone_settings.return_value = {"target": "default", "rules_str": []}
+    return client
+
+
 class UnprivilegedFirewallTests(unittest.TestCase):
     def test_status_allows_only_public_bus_methods(self):
         from swayshell.firewalld_dbus import FirewalldClient
@@ -1496,7 +1505,9 @@ class FirewallOptionalZoneTests(unittest.TestCase):
                     return result
 
                 result = fw.perform_action(action, arguments, binaries=bins, runner=runner,
-                                           no_new_privs=False, dbus_client=runtime_client("work"))
+                                           no_new_privs=False,
+                                           dbus_client=saving_client("work") if action == "save-permanent"
+                                           else runtime_client("work"))
                 self.assertTrue(result["ok"])
                 if action == "save-permanent":
                     # Readback after save-permanent is unprivileged: no --list-all-zones
@@ -2974,7 +2985,7 @@ class FirewallWorkflowTests(unittest.TestCase):
 
         res = fw.perform_action("save-permanent", [],
                                 binaries=bins, runner=missing_pkexec_runner, no_new_privs=False,
-                                dbus_client=runtime_client())
+                                dbus_client=saving_client())
         self.assertFalse(res["ok"])
         self.assertEqual(res["messageKey"], "firewall.action_failed")
 
@@ -3002,7 +3013,7 @@ class FirewallWorkflowTests(unittest.TestCase):
             return fw.CommandResult(0, FIREWALLD_LIST_ALL_SAMPLE)
 
         res = fw.perform_action("save-permanent", [], binaries=bins, runner=no_agent_runner,
-                                dbus_client=runtime_client())
+                                dbus_client=saving_client())
         self.assertFalse(res["ok"])
         self.assertEqual(res["messageKey"], "firewall.polkit_agent_missing")
         # Selected by pkexec, not by the wrapper, so an unwrapped privileged command is caught too.

@@ -188,7 +188,27 @@ ningún riesgo y sigue ofreciéndose.)
   mientras la zona predeterminada o una zona activa acepte todo el tráfico entrante, porque
   guardaría ese estado; su destino se lee de `firewalld` justo antes, no de los ficheros de zona.
   El mensaje nombra la zona (`messageZone`): `firewall.save_open_refused` si acepta todo y
-  `firewall.save_unknown_refused` si no se pudo leer su destino.
+  `firewall.save_unknown_refused` si no se pudo leer su destino. Sin `python-gi` ni `gdbus`, o con
+  el bus del sistema inaccesible, no se puede comprobar ninguna zona: se rechaza con
+  `firewall.zone_target_unknown` (solo con `firewalld` apagado no hay nada que leer y lo dice
+  `firewall-cmd`).
+
+Siguen pidiendo una confirmación reforzada los cambios que cortan el acceso, no los que dejan
+de filtrar: bloquear todo el tráfico saliente, quitar la regla de `ssh` y mover a una zona
+que lo cierra todo (`drop`, `block`, destino `DROP` o `REJECT`). Esa confirmación:
+
+- añade a la pregunta un texto explícito que empieza por «PELIGRO» (`firewall.warn_block_outgoing`,
+  `firewall.warn_remove_ssh`, `firewall.warn_closed_zone` o `firewall.warn_closed_interface`);
+- muestra una casilla «Entiendo el riesgo y quiero continuar» (`firewall.risk_acknowledge`).
+  Mientras no se marque, `Confirmar` no hace nada. La marca vale solo para esa acción
+  concreta: cambiar la
+  duración no la quita, pero cancelar, confirmar o elegir otra acción la borra y la siguiente
+  vez se vuelve a pedir. Con el teclado, la casilla entra en el ciclo de `Tab`
+  (`Cancelar`, `Confirmar`, casilla), `Mayús+Tab` lo recorre al revés, `↑` llega a ella desde
+  los botones y `Espacio` o `Intro` (también el del teclado numérico) la marcan o la desmarcan
+  (mantener la tecla pulsada no la cambia una y otra vez).
+
+Siguen valiendo la vista previa del comando exacto y Polkit.
 
 ### Zonas con `ACCEPT` que sí filtran
 
@@ -210,23 +230,6 @@ Con «Permanente» (`--permanent`) el paso con `pkexec` valida la zona con el de
 ejecución**, no con el guardado en `/etc/firewalld`, que solo lee root: leerlo exigiría una
 segunda autorización de Polkit. Si la configuración guardada no se recargó, el destino
 guardado puede ser otro. El riesgo se decide siempre con el destino en ejecución.
-
-Siguen pidiendo una confirmación reforzada los cambios que cortan el acceso, no los que dejan
-de filtrar: bloquear todo el tráfico saliente, quitar la regla de `ssh` y mover a una zona
-que lo cierra todo (`drop`, `block`, destino `DROP` o `REJECT`). Esa confirmación:
-
-- añade a la pregunta un texto explícito que empieza por «PELIGRO» (`firewall.warn_block_outgoing`,
-  `firewall.warn_remove_ssh`, `firewall.warn_closed_zone` o `firewall.warn_closed_interface`);
-- muestra una casilla «Entiendo el riesgo y quiero continuar» (`firewall.risk_acknowledge`).
-  Mientras no se marque, `Confirmar` no hace nada. La marca vale solo para esa acción
-  concreta: cambiar la
-  duración no la quita, pero cancelar, confirmar o elegir otra acción la borra y la siguiente
-  vez se vuelve a pedir. Con el teclado, la casilla entra en el ciclo de `Tab`
-  (`Cancelar`, `Confirmar`, casilla), `Mayús+Tab` lo recorre al revés, `↑` llega a ella desde
-  los botones y `Espacio` o `Intro` (también el del teclado numérico) la marcan o la desmarcan
-  (mantener la tecla pulsada no la cambia una y otra vez).
-
-Siguen valiendo la vista previa del comando exacto y Polkit.
 
 ## Zona predeterminada y encendido de firewalld
 

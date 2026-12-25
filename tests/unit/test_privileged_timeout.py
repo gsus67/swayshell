@@ -86,7 +86,16 @@ class FirewallTimeoutTests(UnitAssertions):
 
         client = Mock()
         client.get_default_zone.return_value = "public"
-        client.get_active_zones.side_effect = fw.FirewalldDBusError("unavailable")
+        reads = []
+
+        def active_zones():
+            # The zones in use are read once before a save; the read-back afterwards finds the bus gone.
+            if action == "save-permanent" and not reads:
+                reads.append(1)
+                return {}
+            raise fw.FirewalldDBusError("unavailable")
+
+        client.get_active_zones.side_effect = active_zones
         client.get_zone_settings.return_value = {"target": "default"}
         # Some read-back paths build their own client: it must never reach the real system bus.
         with patch.object(fw, "FirewalldClient", return_value=client):
