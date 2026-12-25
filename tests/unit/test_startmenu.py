@@ -2371,6 +2371,14 @@ ShellRoot {
                             root.require(panel.page === "system", "Search result lost the System parent");
                         }
                     }
+                    for (const query of ["booleanos", "booleans", "contextos", "contexts", "puertos", "ports",
+                                         "avisos", "alerts", "setroubleshoot"]) {
+                        panel.setPage("root");
+                        panel.searchField.text = query;
+                        const results = panel.matches.filter(entry => entry.id === "selinux");
+                        root.require(results.length === 1 && results[0].page === "security",
+                            "Global search must find SELinux by what its window shows: " + language + " " + query);
+                    }
                     for (const query of ["Security", "Seguridad"]) {
                         panel.setPage("root");
                         panel.searchField.text = query;
