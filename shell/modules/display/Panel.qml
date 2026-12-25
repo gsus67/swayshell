@@ -1872,7 +1872,11 @@ Item {
                     if (panel.sceneAsk?.kind === "replace")
                         panel.sceneAsk = null;
                 }
-                onAccepted: panel.saveScene()
+                onAccepted: {
+                    // Lo mismo que el botón: con la pregunta de sustituir abierta, Intro no guarda por debajo.
+                    if (panel.sceneAsk?.kind !== "replace")
+                        panel.saveScene();
+                }
             }
 
             IconButton {

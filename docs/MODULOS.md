@@ -1284,7 +1284,9 @@ dígitos decimales (Nd, no «½», «①» ni «²»), espacios y `. ( ) + -`, m
 combinantes (categoría M) que van detrás de una letra o un dígito («हिन्दी»; nunca al
 principio ni tras un espacio o un signo) y los unidores de ancho cero U+200C y U+200D
 solo entre dos letras o dígitos (con sus marcas: «می‌خواهم», «क्‍ष»), nunca al principio, al
-final ni dobles: nunca es una ruta ni lleva «_». Se normaliza a NFC antes de validarlo y compararlo, de
+final ni dobles; las letras y marcas sin glifo (los rellenos Hangul U+115F, U+1160, U+3164 y
+U+FFA0, U+034F, los selectores de variación…) no cuentan, así que un nombre siempre tiene una letra o
+un dígito visible: nunca es una ruta ni lleva «_». Se normaliza a NFC antes de validarlo y compararlo, de
 modo que «Café» escrito con la «é» compuesta (é) o con la tilde combinante (e + ◌́) es la misma escena (un archivo con
 un nombre sin normalizar se rechaza). El archivo se lee de forma estricta: si no es válido
 (JSON mal formado, claves repetidas, valores fuera de rango, una pantalla sin `active`

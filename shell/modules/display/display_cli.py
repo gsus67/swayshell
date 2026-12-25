@@ -117,6 +117,11 @@ NAME_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,40}")
 # («½», «①», «Ⅻ», «²») no lo son. Las marcas combinantes (la tilde suelta, la vocal de «हिन्दी») y los
 # unidores de ancho cero (U+200C, U+200D) los acepta scene_name_ok() solo en su sitio.
 SCENE_JOINERS = "\u200c\u200d"
+# Puntos Default_Ignorable (Unicode) que la categoría deja pasar como letra (Lo: los rellenos Hangul,
+# U+3164 y U+FFA0) o como marca (Mn: U+034F, U+17B4-17B5, los selectores de variación): no se ven, así que
+# no cuentan como base ni como marca de un nombre. U+200C y U+200D, también ignorables, son SCENE_JOINERS.
+SCENE_INVISIBLE = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x3164, 0x3164),
+                   (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xE0100, 0xE01EF))
 SCENE_SEPARATORS = " .()+-"
 SCENE_NAME_MAX = 40
 MODE_PATTERN = re.compile(r"\d{3,5}x\d{3,5}(@\d{1,3}(\.\d{1,3})?Hz)?", re.ASCII)
@@ -1283,15 +1288,21 @@ def save(executor, entries=None):
     return {"ok": True, "warnings": warnings} if warnings else {"ok": True}
 
 
+def scene_visible(character):
+    code = ord(character)
+    return not any(first <= code <= last for first, last in SCENE_INVISIBLE)
+
+
 def scene_base_ok(character):
     category = unicodedata.category(character)
-    return category.startswith("L") or category == "Nd"
+    return (category.startswith("L") or category == "Nd") and scene_visible(character)
 
 
 def scene_name_ok(name):
     """De 1 a 40 caracteres: empieza por letra o dígito y sigue con letras, dígitos, espacios y `. ( ) + -`.
 
-    Letra es la categoría Unicode L* y dígito la Nd (no «½», «①» ni «²»). Una marca combinante (categoría M)
+    Letra es la categoría Unicode L* y dígito la Nd (no «½», «①» ni «²»), y siempre visibles: los rellenos
+    Hangul y las marcas invisibles (U+034F, selectores de variación…) no valen. Una marca combinante (categoría M)
     solo va detrás de una letra, un dígito u otra marca de esa misma letra; nunca al principio ni detrás
     de un espacio o un signo. U+200C y U+200D (nombres persas, ligaduras índicas como «क्‍ष») solo van
     entre una letra o dígito (con sus marcas) y otra letra o dígito: nunca al principio, al final ni
@@ -1303,10 +1314,9 @@ def scene_name_ok(name):
     for index, character in enumerate(name):
         if scene_base_ok(character):
             anchored = True
-        elif unicodedata.category(character).startswith("M") and anchored:
-            continue
-        elif (character in SCENE_JOINERS and anchored and name[index - 1] not in SCENE_JOINERS
-              and index + 1 < len(name) and scene_base_ok(name[index + 1])):
+        elif ((unicodedata.category(character).startswith("M") and scene_visible(character) and anchored)
+              or (character in SCENE_JOINERS and anchored and name[index - 1] not in SCENE_JOINERS
+                  and index + 1 < len(name) and scene_base_ok(name[index + 1]))):
             continue
         elif index > 0 and character in SCENE_SEPARATORS:
             anchored = False

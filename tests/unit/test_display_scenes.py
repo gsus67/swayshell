@@ -492,6 +492,25 @@ class SceneTests(unittest.TestCase):
                     CLI.validate_scene_name(name)
                 self.assertEqual(self.run_cli("scene-save", name), (1, {"ok": False, "error": "display.error_invalid_scene"}))
 
+    def test_names_refuse_invisible_characters_that_pass_as_letters_or_marks(self):
+        fillers = "\u115f\u1160\u3164\uffa0"  # rellenos Hangul: categoría Lo, sin glifo
+        invisible = ("\u034f", "\ufe0f", "\ufe00", "\u180b", "\u180d", "\u180f", "\U000e0100", "\U000e01ef",
+                     "\u17b4", "\u17b5")
+        names = list(fillers) + [fillers, "\u3164 a", "a \u3164", "a\u3164", "a-\uffa0", "\u1160" * 40, "\u200c\u3164",
+                                 "a\u200c\u3164", "a\u3164\u200cb", "a\u115f", "\u115fa"]
+        for mark in invisible:
+            names += [mark, mark + "a", "a" + mark, "a" + mark + "b", "1" + mark, "a\u0301" + mark, "a" + mark * 2,
+                      "a\u200c" + mark + "b", "a " + mark]
+        for name in names:
+            with self.subTest(rejected=name):
+                with self.assertRaises(CLI.DisplayError):
+                    CLI.validate_scene_name(name)
+                self.assertEqual(self.run_cli("scene-save", name), (1, {"ok": False, "error": "display.error_invalid_scene"}))
+        # Las letras visibles vecinas (Hangul con sílabas, vocales Jungseong) siguen valiendo.
+        for name in ("\ud55c\uad6d\uc5b4", "\u1112\u1161\u11ab", "a\u0301", "\u0645\u06cc\u200c\u062e"):
+            with self.subTest(name=name):
+                self.assertEqual(CLI.validate_scene_name(name), unicodedata.normalize("NFC", name))
+
     def test_limit_of_scenes(self):
         for number in range(CLI.MAX_SCENES):
             self.save(f"escena {number}")
@@ -652,7 +671,7 @@ class ScenePanelTests(unittest.TestCase):
 
     def test_the_name_field_does_not_count_utf16_units_the_cli_judges_the_name(self):
         start = self.source.index('objectName: "displaySceneName"')
-        field = self.source[start:self.source.index("onAccepted: panel.saveScene()", start)]
+        field = self.source[start:self.source.index("onAccepted: {", start)]
         self.assertNotIn("maximumLength", field)
         self.assertIn("sceneKey(sceneName.trim())", self.function("saveScene"))
 
@@ -733,7 +752,16 @@ class ScenePanelTests(unittest.TestCase):
         # El botón de borrar ya no borra: pregunta.
         self.assertIn("panel.askDeleteScene(scene.modelData.name)", self.source)
         self.assertNotIn("function deleteScene(", self.source)
-        self.assertIn("onAccepted: panel.saveScene()", self.source)
+
+    def test_enter_in_the_name_field_does_not_save_under_the_replace_question(self):
+        # Intro y el botón cumplen la misma condición: con la pregunta de sustituir abierta no se guarda.
+        start = self.source.index('objectName: "displaySceneName"')
+        field = self.source[start:self.source.index('objectName: "displaySceneSave"', start)]
+        accepted = field[field.index("onAccepted: {"):]
+        self.assertIn('if (panel.sceneAsk?.kind !== "replace")\n                        panel.saveScene();', accepted)
+        self.assertNotIn("onAccepted: panel.saveScene()", self.source)
+        button = self.source[self.source.index('objectName: "displaySceneSave"'):]
+        self.assertIn('panel.sceneAsk?.kind !== "replace"', button[:button.index("onClicked")])
 
     def test_whether_a_name_exists_is_decided_by_the_cli_and_not_by_the_panel_list(self):
         # La lista puede estar desfasada o sin leer: el panel guarda sin preguntar y es el CLI quien se niega.
