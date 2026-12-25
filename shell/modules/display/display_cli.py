@@ -1552,9 +1552,17 @@ def apply_scene(executor, name):
         if missing:
             raise DisplayError(ERROR_SCENE_MISSING)
         in_scene = {entry["name"] for entry in found}
-        return scene_changes(found, outputs) + [
+        changes = scene_changes(found, outputs) + [
             {"name": output["name"], "active": False} for output in outputs
             if output["active"] and output["name"] not in in_scene]
+        if not changes:
+            return []  # Ya está como la escena: no se ordena nada.
+        # Sway recoloca las que no tienen posición fija al cambiar otra: las que ya coinciden reciben
+        # también su posición, y así la comprobación final (y la vuelta atrás) la mira en todas.
+        ordered = {entry["name"] for entry in changes}
+        return changes + [
+            {"name": entry["name"], "x": entry["x"], "y": entry["y"]} for entry in found
+            if entry["name"] not in ordered and entry.get("active") is not False and "x" in entry]
 
     if apply_layout(executor, entries, unplaced=True):
         return {"ok": True}

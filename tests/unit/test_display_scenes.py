@@ -95,7 +95,9 @@ class SceneTests(unittest.TestCase):
         with patch.object(CLI, "output_lock", connecting_lock):
             self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True}))
         self.assertFalse(sway.state()["DP-9"]["active"])
-        self.assertEqual({call[4] for call in sway.commands}, {"DP-9"})
+        # Las demás, que ya estaban como la escena, solo reciben su posición.
+        self.assertEqual({call[4] for call in sway.commands}, {"DP-9", "eDP-1", "HDMI-A-1"})
+        self.assertTrue(all(call[5] == "position" for call in sway.commands if call[4] != "DP-9"))
 
     @contextmanager
     def changed_while_waiting(self, change):
@@ -195,7 +197,9 @@ class SceneTests(unittest.TestCase):
         self.assertTrue(state["eDP-1"]["active"])
         self.assertTrue(state["HDMI-A-1"]["active"])
         self.assertFalse(sway.went_dark)
-        self.assertEqual({call[4] for call in sway.commands}, {"DP-9"})
+        # Las demás, que ya estaban como la escena, solo reciben su posición.
+        self.assertEqual({call[4] for call in sway.commands}, {"DP-9", "eDP-1", "HDMI-A-1"})
+        self.assertTrue(all(call[5] == "position" for call in sway.commands if call[4] != "DP-9"))
 
     def test_a_stray_monitor_is_turned_off_together_with_the_changes_of_the_scene(self):
         self.save(NAME, [copy.deepcopy(OUTPUTS[0]), copy.deepcopy(OUTPUTS[1])])
@@ -211,6 +215,85 @@ class SceneTests(unittest.TestCase):
     def test_an_unlit_monitor_outside_the_scene_is_not_touched(self):
         self.save(NAME, [copy.deepcopy(OUTPUTS[0]), copy.deepcopy(OUTPUTS[1])])
         sway = FakeSway()
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True, "unchanged": True}))
+        self.assertEqual(sway.commands, [])
+
+    @staticmethod
+    def side_by_side():
+        """eDP-1 en 0 0 y HDMI-A-1 en 1920 0, como en la escena guardada."""
+        outputs = [copy.deepcopy(OUTPUTS[0]), copy.deepcopy(OUTPUTS[1])]
+        outputs[1].update(scale=1.0, transform="normal", rect={"x": 1920, "y": 0, "width": 3840, "height": 2160})
+        return outputs
+
+    @staticmethod
+    def relocating(outputs, stubborn=False, refuse_scale=False):
+        """Un Sway que recoloca eDP-1 al ajustar otra pantalla mientras no tenga posición fija.
+
+        Una orden `position` se la fija (salvo con `stubborn`, que no la aplica). Con `refuse_scale`,
+        la primera escala que se pide a HDMI-A-1 no se aplica. Hasta `live`, solo prepara el estado.
+        """
+        class Relocating(FakeSway):
+            live = False
+
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.pinned = set()
+                self.refuse = refuse_scale
+
+            def apply(self, name, words):
+                if not self.live:
+                    return super().apply(name, words)
+                words = list(words)
+                if stubborn and name == "eDP-1" and "position" in words:
+                    del words[words.index("position"):words.index("position") + 3]
+                if self.refuse and name == "HDMI-A-1" and "scale" in words:
+                    del words[words.index("scale"):words.index("scale") + 2]
+                    self.refuse = False
+                if "position" in words:
+                    self.pinned.add(name)
+                super().apply(name, words)
+                if name != "eDP-1" and "eDP-1" not in self.pinned:
+                    super().apply("eDP-1", ["position", "700", "50"])
+
+        return Relocating(outputs=outputs)
+
+    def scaled_apart(self, **options):
+        """La escena guardada con HDMI-A-1 a escala 1; ahora está a escala 2 y eDP-1 sin posición fija."""
+        self.save(NAME, self.side_by_side())
+        sway = self.relocating(self.side_by_side(), **options)
+        sway.apply("HDMI-A-1", ["scale", "2"])
+        sway.live = True
+        return sway
+
+    def test_an_unchanged_monitor_that_sway_relocates_gets_its_position_and_is_verified(self):
+        sway = self.scaled_apart()
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True}))
+        state = sway.state()
+        self.assertEqual((state["eDP-1"]["x"], state["eDP-1"]["y"]), (0, 0))
+        self.assertEqual((state["HDMI-A-1"]["x"], state["HDMI-A-1"]["scale"]), (1920, 1.0))
+        self.assertIn(["position", "0", "0"], [call[5:] for call in sway.commands if call[4] == "eDP-1"])
+
+    def test_the_position_of_an_unchanged_monitor_is_verified_at_the_end(self):
+        # Sway responde bien a la posición de eDP-1 pero no la aplica: no puede decirse ok.
+        sway = self.scaled_apart(stubborn=True)
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway),
+                         (1, {"ok": False, "error": "display.error_restore"}))
+
+    def test_a_failed_recall_puts_the_position_of_every_monitor_back(self):
+        sway = self.scaled_apart(refuse_scale=True)
+        before = {name: (item["x"], item["y"], item["scale"]) for name, item in sway.state().items()}
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway),
+                         (1, {"ok": False, "error": "display.error_not_applied"}))
+        after = {name: (item["x"], item["y"], item["scale"]) for name, item in sway.state().items()}
+        self.assertEqual(after["HDMI-A-1"], before["HDMI-A-1"])
+        self.assertEqual(after["eDP-1"][:2], (0, 0))
+        # Una vez al aplicar y otra al volver atrás.
+        self.assertEqual(sum(call[4] == "eDP-1" and "position" in call for call in sway.commands), 2)
+
+    def test_nothing_is_ordered_to_an_unchanged_monitor_when_nothing_changes(self):
+        self.save(NAME, self.side_by_side())
+        sway = self.relocating(self.side_by_side())
+        sway.live = True
         self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True, "unchanged": True}))
         self.assertEqual(sway.commands, [])
 
@@ -319,7 +402,8 @@ class SceneTests(unittest.TestCase):
         moved[0]["rect"] = {"x": 300, "y": 0, "width": 1920, "height": 1080}
         sway = FakeSway(outputs=moved)
         self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True}))
-        self.assertTrue(all("eDP-2" in call for call in sway.commands))
+        # La que ya estaba como la escena solo recibe su posición.
+        self.assertTrue(all("eDP-2" in call or call[5] == "position" for call in sway.commands))
         self.assertEqual(sway.state()["eDP-2"]["x"], 0)
 
     @staticmethod
