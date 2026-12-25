@@ -261,8 +261,8 @@ prueba por separado.
 
 - Se abre desde el menú de inicio (Seguridad › SELinux o Cortafuegos) o con
   `qs ipc call swayshell open selinux`. La búsqueda global del menú encuentra la entrada
-  también por lo que muestra la ventana (booleanos, contextos, puertos, avisos,
-  `setroubleshoot`, en español e inglés). `open firewall` conserva su significado;
+  SELinux también por lo que muestra la ventana (booleanos, contextos, puertos, avisos,
+  `setroubleshoot`, en español e inglés); buscar «puertos» encuentra además Cortafuegos. `open firewall` conserva su significado;
   `open security` vuelve a la última sección visitada en la sesión (SELinux la primera
   vez; `openModule()` usa `lastPage`, que actualizan `openOn` y `selectPage`). Se ignora
   mientras la sesión está bloqueada y la ventana se cierra al bloquear la pantalla.
