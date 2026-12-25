@@ -2373,6 +2373,30 @@ ShellRoot {
                             root.require(panel.page === "system", "Search result lost the System parent");
                         }
                     }
+                    for (const query of ["puertos", "ports"]) {
+                        panel.setPage("root");
+                        panel.searchField.text = query;
+                        for (const id of ["selinux", "firewall"]) {
+                            const results = panel.matches.filter(entry => entry.id === id);
+                            root.require(results.length === 1 && results[0].page === "security",
+                                "Global search must find " + id + " once by ports: " + language + " " + query);
+                        }
+                    }
+                    for (const query of ["puerto", "port"]) {
+                        panel.setPage("root");
+                        panel.searchField.text = query;
+                        const results = panel.matches.filter(entry => entry.id === "firewall");
+                        root.require(results.length === 1 && results[0].page === "security",
+                            "Global search must find Firewall once by a port substring: " + language + " " + query);
+                    }
+                    for (const query of ["booleanos", "booleans", "contextos", "contexts",
+                                         "avisos", "alerts", "setroubleshoot"]) {
+                        panel.setPage("root");
+                        panel.searchField.text = query;
+                        const results = panel.matches.filter(entry => entry.id === "selinux");
+                        root.require(results.length === 1 && results[0].page === "security",
+                            "Global search must find SELinux by what its window shows: " + language + " " + query);
+                    }
                     for (const query of ["Security", "Seguridad"]) {
                         panel.setPage("root");
                         panel.searchField.text = query;
@@ -2614,11 +2638,14 @@ ShellRoot {
                 root.require(steps.selected, "pointer did not take over again after moving");
                 for (const key of [Qt.Key_T, Qt.Key_E, Qt.Key_X, Qt.Key_T, Qt.Key_O])
                     host.press(key);
-                // The fourth result is Settings: its search words include «Tamaño del texto», which it has to be found by.
-                root.require(panel.matches.length === 4
+                // Settings is found by its «Tamaño del texto» search words. Search is by substring, so «contextos»
+                // (SELinux) also contains «texto»: it scores lower than Settings, which has «texto» as a word, and comes last.
+                root.require(panel.matches.length === 5
                     && panel.matches.filter(match => match.parentLabel === "Aplicaciones").length === 2
                     && panel.matches.some(match => match.parentLabel === "Sistema › Predeterminadas")
                     && panel.matches.filter(match => match.id === "settings").length === 1
+                    && panel.matches.filter(match => match.id === "selinux").length === 1
+                    && panel.matches[4].id === "selinux"
                     && panel.implicitHeight === normalHeight, "root search missed apps or changed the menu height");
                 host.press(Qt.Key_Escape);
                 root.require(host.isOpen && !panel.filtering && panel.implicitHeight === normalHeight,
