@@ -9,6 +9,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El tamaño del texto escala también los tamaños fijos de la barra (#461).** Con `textScale` a
+  150 %, la altura y la letra de la barra crecían, pero con `bar.look: "swayshell"` los huecos y los
+  iconos de los controles, el hueco y la marca de los espacios de trabajo y el relleno de la barra
+  (19, 27, 16, 13, 21, 10 y 8 px) seguían fijos, salvo en Eleven. Ahora los escala el mismo
+  porcentaje en todos los temas (el espacio de trabajo pasa de 19 a 29 px con 150 %). En Eleven se
+  aplica el mayor entre el porcentaje y su altura, que ya lo incluye, así que no se cuenta dos veces,
+  y también crece con una altura de barra menor de 32 px. Los anchos mínimos de los botones de
+  Inicio, menú del sistema y Ajustes rápidos y el tope de 24 px de los iconos de Eleven crecen igual.
+  A 100 % no cambia ninguna medida; con `catppuccin` todo se deriva de la altura, como antes.
+  `docs/TEMAS.md` («Tamaño del texto») lo describe.
 - **El tamaño del texto también escala la barra, el terminal `foot` y el instalador (#214).** El
   ajuste «tamaño del texto» (`textScale`, 100, 115, 130 o 150 %) dejaba fuera estos tres. Ahora la
   altura de la barra crece en proporción (`bar.height` × porcentaje, 96 como máximo), y como el texto

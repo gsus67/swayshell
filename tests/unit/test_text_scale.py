@@ -55,6 +55,30 @@ class BarAndPanelScalingTests(unittest.TestCase):
         self.assertNotIn("labelFontSize", strip)
         self.assertNotIn("bodyFontSize", strip)
 
+    def test_the_fixed_swayshell_bar_sizes_follow_the_text_scale_once(self):
+        """#461: the larger of the text scale and Eleven's height factor, never both multiplied."""
+        theme = code(SHELL / "core/Theme.qml")
+        self.assertIn("readonly property real barScale: Math.max(textScale / 100, eleven ? barHeight / 32 : 1)", theme)
+        self.assertIn("swayLook ? Math.round(8 * textScale / 100) :", theme)
+        for name, size in (("barIconSlot", 27), ("barIconCanvas", 16), ("barIconInk", 13), ("barStatusSlot", 21),
+                           ("workspaceSlot", 19), ("workspaceMarkerSize", 10)):
+            with self.subTest(name=name):
+                line = re.search(rf"property int {name}:[^\n]*", theme)
+                self.assertIsNotNone(line)
+                self.assertIn(f"swayLook ? Math.round({size} * barScale)", line.group(0))
+
+    def test_the_fixed_minimums_and_caps_of_the_bar_modules_are_scaled(self):
+        for path, scaled in (("modules/quicksettings/ElevenStatusIcons.qml", ("Math.min(Theme.scaled(24),",)),
+                             ("modules/tasks/Widget.qml", ("Math.min(Theme.scaled(24),", "iconSize + Theme.scaled(16)")),
+                             ("modules/quicksettings/Widget.qml", ("Math.max(Theme.scaled(44),",)),
+                             ("modules/systemmenu/Widget.qml", ("minimumWidth: Theme.scaled(40)",)),
+                             ("modules/startmenu/Widget.qml", ("Theme.scaled(44)", "Theme.scaled(40)"))):
+            source = code(SHELL / path)
+            with self.subTest(module=path):
+                for expected in scaled:
+                    self.assertIn(expected, source)
+                self.assertNotRegex(source, r"Math\.(?:min|max)\((?:24|44),|minimumWidth: (?:40|44)\b|iconSize \+ 16")
+
     def test_the_panels_that_had_fixed_sizes_are_scaled(self):
         for path, width in (("modules/bluetooth/Panel.qml", "360"), ("modules/cpu/Panel.qml", "380"),
                             ("modules/gpu/Panel.qml", "380"), ("modules/memory/Panel.qml", "380"),

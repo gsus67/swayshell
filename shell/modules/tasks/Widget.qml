@@ -11,9 +11,9 @@ BarModule {
     readonly property var entries: taskbar?.items ?? []
     readonly property int maxItems: Number.isInteger(settings["max-items"])
         ? Math.max(1, Math.min(20, settings["max-items"])) : 8
-    readonly property int iconSize: Theme.eleven ? Math.max(12, Math.min(24, Theme.controlHeight - 8)) : 0
+    readonly property int iconSize: Theme.eleven ? Math.max(12, Math.min(Theme.scaled(24), Theme.controlHeight - 8)) : 0
     readonly property real naturalSlotWidth: Math.max(
-        Theme.barControlWidth(Theme.barIconInk, true, false, false), Theme.eleven ? iconSize + 16 : 0)
+        Theme.barControlWidth(Theme.barIconInk, true, false, false), Theme.eleven ? iconSize + Theme.scaled(16) : 0)
     // A vertical bar is Theme.barHeight wide: a wider slot would clip the Eleven surface.
     readonly property real slotWidth: Theme.eleven && vertical
         ? Math.min(naturalSlotWidth, Theme.barHeight) : naturalSlotWidth

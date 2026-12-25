@@ -39,7 +39,7 @@ Grid {
         volumeGlyph !== "" ? "audio" : "", batteryGlyph !== "" ? "battery" : ""].filter(id => id !== "")
     // Crystal uses the sizes of the other compact bar icons.
     readonly property int iconSize: Theme.crystal ? Theme.barIconCanvas
-        : Math.max(12, Math.min(24, Theme.controlHeight - 8))
+        : Math.max(12, Math.min(Theme.scaled(24), Theme.controlHeight - 8))
     readonly property int iconInk: Theme.crystal ? Theme.barIconInk : Math.round(iconSize * 5 / 6)
     readonly property string summary: {
         const parts = [];
