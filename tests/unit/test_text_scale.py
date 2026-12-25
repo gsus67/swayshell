@@ -243,7 +243,7 @@ class BarMarginsAndGapTests(unittest.TestCase):
         modules = " ".join((DOCS / "MODULOS.md").read_text(encoding="utf-8").split())
         self.assertIn("(2 px y 5×5 px con 150 %)", modules)
         self.assertIn("los huecos y los iconos de los controles crecen también con su altura", themes)
-        self.assertIn("los anchos mínimos de los botones (Inicio, con Eleven y Crystal), del menú del sistema", themes)
+        self.assertIn("los anchos mínimos de los botones de Inicio (con Eleven y Crystal), del menú del sistema (con Crystal) y de Ajustes rápidos", themes)
 
     def test_the_taskbar_indicator_radius_is_capped_by_half_its_height(self):
         source = code(SHELL / "modules/tasks/Widget.qml")
