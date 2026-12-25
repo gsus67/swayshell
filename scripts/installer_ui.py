@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell.config import (
-    ConfigError, atomic_json, canonical_theme_name, configured_language, discover_themes, load_json,
+    TEXT_SCALE_CHOICES, ConfigError, atomic_json, canonical_theme_name, configured_language, discover_themes, load_json,
     load_theme_strict, xdg_dir,
 )
 from swayshell.i18n import LANGUAGES, t
@@ -103,8 +103,14 @@ def build_catalog(config_dir, optional=(), tty_login=False, required=()):
         packages.append({"id": keys, "name": label, "reason": reason})
     # Informative only: these are installed when the user presses Install, so the window shows them first.
     needed = [{"id": key, "name": name} for key, name in (spec.split("|", 1) for spec in required if "|" in spec)]
+    # The interface text size of config.json: before the setting exists (a first install, an older
+    # configuration) or when it is not one of the choices, the window keeps its size of always (100).
+    text_scale = raw.get("textScale")
+    if type(text_scale) is not int or text_scale not in TEXT_SCALE_CHOICES:
+        text_scale = 100
     return {
         "lang": configured_language(Path(config_dir)),
+        "textScale": text_scale,
         "theme": canonical_theme_name(name) if isinstance(name, str) else "",
         "themes": themes, "modules": modules, "optional": packages,
         "required": needed, "ttyLogin": bool(tty_login),

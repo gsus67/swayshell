@@ -504,7 +504,9 @@ class ProfileIsolationTests(unittest.TestCase):
 
         def record(args, env, timeout):
             seen.update(env)
-            return subprocess.CompletedProcess(args, 0, "INSTALLER questions \nINSTALLER done 100 en Done \n", "")
+            # What the probe asserts: scale 100 asks for 720x520, which fits the 1920x1080 screen minus 32.
+            output = "INSTALLER questions \nINSTALLER window 100 720x520 1920x1080\nINSTALLER done 100 en Done \n"
+            return subprocess.CompletedProcess(args, 0, output, "")
 
         self.enterContext(patch.object(test_installer, "run_in_group", record))
         test_installer.InstallerWindowProbe(

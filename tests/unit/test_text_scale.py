@@ -135,6 +135,37 @@ class ShellPropagationTests(unittest.TestCase):
         self.assertIn("...(gtkTheme.textScale ? [gtkTheme.textScale] : [])];", self.source)
 
 
+class BarFootAndInstallerTests(unittest.TestCase):
+    """The bar, the foot theme and the installer follow the same textScale, without a second setting."""
+
+    def test_the_bar_height_is_scaled_only_for_the_theme_and_the_bar_window_and_stays_capped(self):
+        resolved = (SHELL / "core/Resolved.js").read_text(encoding="utf-8")
+        self.assertIn("Math.min(96, Math.round(height * (textScale ?? 100) / 100))", resolved)
+        # The runtime keeps the configured height (the layout state must not change with the text size).
+        self.assertNotIn("scaledBarHeight(bar.height", resolved)
+        shell = code(SHELL / "shell.qml")
+        self.assertIn("Theme.barHeight = Resolved.scaledBarHeight(candidate.bar.height, candidate.textScale);", shell)
+        self.assertIn("implicitWidth: vertical ? Theme.barHeight : 0", shell)
+        self.assertIn("implicitHeight: vertical ? 0 : Theme.barHeight", shell)
+        self.assertNotIn("options.height", shell)
+
+    def test_changing_the_text_scale_regenerates_the_foot_fragment(self):
+        source = (ROOT / "bin/swayshellctl").read_text(encoding="utf-8")
+        self.assertIn('{"theme", "theme.source", "accent", "panelMode", "font", "textScale"}', source)
+
+    def test_the_foot_palette_carries_the_text_scale_only_when_config_json_declares_it(self):
+        source = (ROOT / "scripts/sway-autostart.py").read_text(encoding="utf-8")
+        self.assertIn('if "textScale" in config:', source)
+        self.assertIn('palette["textScale"] = config["textScale"]', source)
+
+    def test_the_docs_say_the_bar_foot_and_installer_follow_the_text_scale(self):
+        themes = " ".join((DOCS / "TEMAS.md").read_text(encoding="utf-8").split())
+        self.assertNotIn("la altura de la barra no cambia", themes.lower())
+        self.assertIn("16, 18 y 21", themes)
+        install = " ".join((DOCS / "INSTALACION.md").read_text(encoding="utf-8").split())
+        self.assertIn("textScale", install)
+
+
 class SettingsButtonsTests(unittest.TestCase):
     source = code(SHELL / "modules/settings/Panel.qml")
 
