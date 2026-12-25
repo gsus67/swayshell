@@ -59,7 +59,15 @@ Item {
 
     readonly property bool busy: Boolean(contexts && (contexts.applying || contexts.terminalRunning
         || contexts.terminalStarting))
-    readonly property bool idle: Boolean(contexts) && !busy && !confirming
+    // The read of the permissive domains of SELinux waits for its authorization (or its stopped process has
+    // not ended): no change, and no read that asks for authorization, starts a second prompt of Polkit
+    // meanwhile. The window sets it.
+    property bool permissiveBusy: false
+    // Another service of the window (SELinux, the firewall, the install terminal) holds an authorization
+    // prompt: no change, and no read that asks for authorization, starts a second one. The window sets it.
+    property bool windowWorking: false
+    readonly property bool quiet: Boolean(contexts) && !busy && !confirming
+    readonly property bool idle: quiet && !permissiveBusy && !windowWorking
     readonly property bool portsLoaded: Boolean(contexts && contexts.portsLoaded)
     readonly property var portRules: portsLoaded ? contexts.localPorts : []
     readonly property var portsFiltered: Contexts.filterRules(portRules, portQuery)
@@ -75,7 +83,7 @@ Item {
         && contexts.lastRequest.action === "list-policy-ports"
     // The reads that run as the user: the list of the file rules and the check of a label. One at a
     // time, and never while a change is being decided or run.
-    readonly property bool readIdle: idle && Boolean(contexts) && !contexts.reading
+    readonly property bool readIdle: quiet && !contexts.reading
     readonly property bool fileRulesLoaded: Boolean(contexts && contexts.fileRulesLoaded)
     readonly property var fileRuleList: fileRulesLoaded ? contexts.fileRules : []
     readonly property var fileRulesFiltered: Contexts.filterFileRules(fileRuleList, fileRuleQuery)
@@ -140,7 +148,8 @@ Item {
 
     // Reads pendingConfirmation itself, not `confirming`: when a confirmation ends, `confirming` may
     // still be the old value while this binding is evaluated, and the null would be dereferenced.
-    readonly property bool canConfirmPending: pendingConfirmation !== null && !busy && Boolean(contexts)
+    readonly property bool canConfirmPending: pendingConfirmation !== null && !busy && !permissiveBusy
+        && !windowWorking && Boolean(contexts)
         && contexts.previewMatches(pendingConfirmation)
     readonly property string confirmationText: pendingConfirmation ? summaryFor(pendingConfirmation) : ""
     readonly property var revertRequest: contexts ? contexts.revertRequest : null
@@ -422,6 +431,12 @@ Item {
         anchors.top: parent.top
         anchors.margins: Theme.spacing
         spacing: Theme.spacing * 1.5
+
+        // The fields below wait while another service of the window holds an authorization prompt.
+        AuthorizationNotice {
+            width: parent.width
+            waiting: view.permissiveBusy || view.windowWorking
+        }
 
         Text {
             id: titleText

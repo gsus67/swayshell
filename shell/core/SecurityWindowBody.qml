@@ -75,6 +75,15 @@ FocusScope {
             scroller.contentY = Math.min(maxScroll(), bottom - scroller.height + Theme.spacing);
     }
 
+    // The card that confirms the read of the permissive domains is shown once the page is laid out with it
+    // (nothing happens if it was cancelled or the page was left meanwhile).
+    function revealReadConfirmation(): void {
+        if (!selinuxView.readConfirming || controller.page !== "selinux")
+            return;
+        selinuxView.layoutNow();
+        revealItem(selinuxView.readConfirmationCard);
+    }
+
     // The keyboard moves the focus through rows that may lie outside the scrolled area.
     function revealFocused(): void {
         const item = rootItem.Window.activeFocusItem;
@@ -116,7 +125,9 @@ FocusScope {
 
     // Esc cancels the confirmation open on the page; otherwise it closes the window.
     function handleEscape(): void {
-        if (controller.page === "selinux" && selinuxView.confirming)
+        if (controller.page === "selinux" && selinuxView.readConfirming)
+            selinuxView.cancelRead();
+        else if (controller.page === "selinux" && selinuxView.confirming)
             selinuxView.cancelConfirmation();
         else if (controller.page === "alerts" && alertsView.confirming)
             alertsView.cancelConfirmation();
@@ -137,6 +148,13 @@ FocusScope {
         onTriggered: rootItem.focusCurrentPage()
     }
     Component.onCompleted: focusPageLater.start()
+
+    // Deferred until the card of the read is shown and the page is laid out with it.
+    Timer {
+        id: revealReadLater
+        interval: 0
+        onTriggered: rootItem.revealReadConfirmation()
+    }
     Keys.onEscapePressed: event => {
         handleEscape();
         event.accepted = true;
@@ -153,8 +171,10 @@ FocusScope {
         // A confirmation of any page must not survive out of sight: it could run a command on a
         // state that has changed since it was armed.
         function onPageChanged(): void {
-            if (rootItem.controller.page !== "selinux")
+            if (rootItem.controller.page !== "selinux") {
                 selinuxView.cancelConfirmation();
+                selinuxView.cancelRead();
+            }
             if (rootItem.controller.page !== "alerts")
                 alertsView.cancelConfirmation();
             if (rootItem.controller.page !== "firewall")
@@ -440,7 +460,7 @@ FocusScope {
 
                 // The card grows when its preview arrives: its buttons must stay in view.
                 onHeightChanged: if (booleansView.confirming || contextsView.confirming || alertsView.confirming
-                        || selinuxView.confirming) rootItem.revealFocused()
+                        || selinuxView.confirming || selinuxView.readConfirming) rootItem.revealFocused()
 
                 SelinuxSummaryView {
                     id: selinuxView
@@ -448,6 +468,7 @@ FocusScope {
                     width: parent.width
                     visible: rootItem.controller.page === "selinux"
                     selinux: rootItem.controller.selinux
+                    windowWorking: rootItem.controller.otherServicesWorking
                     onBooleansRequested: rootItem.chooseEntry("booleans")
                     // Same scroll contract as the alerts page: once the change starts, what shows it is
                     // at the top.
@@ -455,6 +476,15 @@ FocusScope {
                         if (confirming) {
                             rootItem.scrollBeforeConfirmation = scroller.contentY;
                             scroller.contentY = 0;
+                        }
+                    }
+                    // The confirmation of the read of the permissive domains follows the same contract, but
+                    // its card lies under the status card and the return button: the page scrolls just
+                    // enough to show it, not to the top.
+                    onReadConfirmingChanged: {
+                        if (readConfirming) {
+                            rootItem.scrollBeforeConfirmation = scroller.contentY;
+                            revealReadLater.restart();
                         }
                     }
                     onConfirmationClosed: started => {
@@ -471,6 +501,8 @@ FocusScope {
                     visible: rootItem.controller.page === "alerts"
                     selinux: rootItem.controller.selinux
                     contexts: rootItem.controller.contexts
+                    permissiveBusy: rootItem.controller.permissiveBusy
+                    windowWorking: rootItem.controller.alertsBlocked
                     installTerminal: rootItem.controller.packageTerminal
                     // Same scroll contract as the booleans page, except after a confirmation that started
                     // something: what shows it is at the top.
@@ -493,6 +525,8 @@ FocusScope {
                     width: parent.width
                     visible: rootItem.controller.page === "booleans"
                     selinux: rootItem.controller.selinux
+                    permissiveBusy: rootItem.controller.permissiveBusy
+                    windowWorking: rootItem.controller.otherServicesWorking
                     // The card opens at the top; whatever ends it, the page goes back to where it was
                     // (once the view has laid the page out without the card).
                     onConfirmingChanged: {
@@ -516,6 +550,8 @@ FocusScope {
                     width: parent.width
                     visible: rootItem.controller.page === "contexts"
                     contexts: rootItem.controller.contexts
+                    permissiveBusy: rootItem.controller.permissiveBusy
+                    windowWorking: rootItem.controller.contextsBlocked
                     // The link of a port label: the firewall page opens with the port typed in and
                     // nothing else (no confirmation is armed, no firewall action is called).
                     onFirewallRequested: (port, protocol) => rootItem.openFirewallWith(port, protocol)
@@ -539,6 +575,8 @@ FocusScope {
                     width: parent.width
                     visible: rootItem.controller.page === "firewall"
                     firewall: rootItem.controller.firewall
+                    permissiveBusy: rootItem.controller.permissiveBusy
+                    windowWorking: rootItem.controller.firewallBlocked
                     // Ligado a la ventana (no al marco) para no crear un ciclo con implicitHeight.
                     // En pantallas bajas (720p) la lista de actividad no ocupa media ventana.
                     activityMaxHeight: Math.min(320, Math.max(120, rootItem.height * 0.4))

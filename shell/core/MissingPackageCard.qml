@@ -10,6 +10,11 @@ SecurityCard {
     property string description: ""
     property string command: ""
     property bool canOpenTerminal: false
+    // Another authorization prompt is open (or a read that holds one): the terminal asks for the
+    // administrator password too, so its button waits.
+    property bool terminalBlocked: false
+    // The page already shows its own notice of the same cause: a second one would repeat it.
+    property bool pageNoticeShown: false
     signal openTerminalRequested()
 
     implicitHeight: column.implicitHeight + 2 * Theme.spacing
@@ -86,14 +91,22 @@ SecurityCard {
             }
         }
 
+        // Why the button waits: the person must not be left with a disabled button and no reason.
+        AuthorizationNotice {
+            objectName: "missingPackageWaiting"
+            width: parent.width
+            waiting: card.canOpenTerminal && card.terminalBlocked && !card.pageNoticeShown
+        }
+
         IconButton {
             objectName: "missingPackageOpenTerminal"
             visible: card.canOpenTerminal
+            interactive: !card.terminalBlocked
             icon: Icons.glyph("aur")
             label: I18n.t("firewall.open_terminal")
             highlighted: true
             color: Theme.accentGlass
-            onClicked: card.openTerminalRequested()
+            onClicked: if (interactive) card.openTerminalRequested()
         }
     }
 }

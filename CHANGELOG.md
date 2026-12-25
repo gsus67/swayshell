@@ -9,6 +9,29 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Seguridad: la ventana de SELinux muestra los dominios en modo permisivo (refs #150).**
+  Un dominio permisivo (`semanage permissive -l`) no se aplica aunque SELinux esté en Enforcing,
+  y la ventana no lo mostraba. Ahora el botón «Comprobar dominios permisivos (autorización)»
+  enseña el comando exacto, pide confirmación y solo entonces lo lee con Polkit (nunca al
+  arrancar ni de forma periódica). Si hay alguno, avisa y los lista, con su origen («incluido en
+  la política» o «personalizado»); si no se puede leer, muestra un aviso que empieza por «No se
+  pudieron leer los dominios permisivos.» (texto neutro: la vista previa también lo usa y no pide
+  autorización) y nunca «Ningún dominio es permisivo.»; un plazo vencido o una salida demasiado
+  grande conservan su propio texto. La lista se desplaza en un cuadro de altura propia, así que
+  hasta 1024 dominios no crean una fila cada uno. Las órdenes SELinux con autorización
+  vacían también `LANGUAGE` (gettext lo lee antes que `LC_ALL` y pkexec lo conserva): las
+  cabeceras de `semanage` ya no salen traducidas. Solo lee: no añade ni quita ninguno.
+  Detalle en `docs/SELINUX.md`. Textos en español e inglés.
+
+- **Seguridad: una sola petición de Polkit a la vez en toda la ventana (refs #150).** Un cambio,
+  una lectura con autorización o la terminal que instala el paquete de Avisos esperan mientras
+  otra operación de la ventana (SELinux, contextos, cortafuegos o esa terminal) tiene la suya
+  abierta, sea cual sea la página que se vea; cada página y la tarjeta del paquete que falta lo
+  dicen con un aviso. El texto de `selinux.privilege_unavailable` habla ahora de «esta
+  operación». Además la ventana suelta el teclado en cualquier página mientras otro servicio tiene
+  una autorización abierta (`keyboardReleased` y `WlrLayershell.keyboardFocus` en
+  `SecurityWindow.qml`), para que el aviso de Polkit nunca quede tapado.
+
 - **Escenas de pantallas (#214).** En la pestaña de uso diario del panel de pantallas se puede guardar la
   disposición actual con un nombre, listarla, recuperarla y borrarla (`scenes`, `scene-save`,
   `scene-delete` y `scene-apply` en `display_cli.py`). Recuperar una escena usa la misma validación,

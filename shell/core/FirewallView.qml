@@ -113,7 +113,18 @@ Item {
     property string acknowledgedRisk: ""
     readonly property bool riskAcknowledged: riskKey === "" || acknowledgedRisk === riskKey
     readonly property bool portValid: Boolean(firewall && firewall.validPortInput(portText))
+    // The read of the permissive domains of SELinux waits for its authorization (or its stopped process has
+    // not ended): no change of the firewall asks for a second prompt of Polkit meanwhile. The window sets it.
+    property bool permissiveBusy: false
+    // Another service of the window (SELinux, the contexts, the install terminal of the alerts) holds an
+    // authorization prompt: no change of the firewall asks for a second one meanwhile. The window sets it.
+    property bool windowWorking: false
     readonly property bool canMutateNow: Boolean(firewall && firewall.available && firewall.canMutate && !firewall.busy)
+        && !permissiveBusy && !windowWorking
+    // The terminal that installs the firewall asks for the administrator password: like any other prompt, it waits
+    // for the ones that are open (its own too: a change, or the terminal of an authorization).
+    readonly property bool terminalBlocked: permissiveBusy || windowWorking
+        || Boolean(firewall && (firewall.authorizing || firewall.terminalRunning))
     readonly property bool readyToMutate: canMutateNow && !confirming
     readonly property bool rulesEditable: Boolean(readyToMutate && firewall.active)
     readonly property bool canConfirmPending: {
@@ -579,6 +590,13 @@ Item {
         anchors.margins: Theme.spacing
         spacing: Theme.spacing * 1.5
 
+        // The changes below wait while another service of the window holds an authorization prompt.
+        AuthorizationNotice {
+            id: pageNotice
+            width: parent.width
+            waiting: view.permissiveBusy || view.windowWorking
+        }
+
         // Header: icon, title, backend tag, status line, and action buttons.
         Item {
             width: parent.width
@@ -860,7 +878,9 @@ Item {
             description: I18n.t("firewall.none_description")
             command: view.firewall ? view.firewall.installHint : ""
             canOpenTerminal: Boolean(view.firewall && view.firewall.canOpenTerminal)
-            onOpenTerminalRequested: view.firewall.openTerminal()
+            terminalBlocked: view.terminalBlocked
+            pageNoticeShown: pageNotice.visible
+            onOpenTerminalRequested: if (!view.terminalBlocked) view.firewall.openTerminal()
         }
 
         Row {
@@ -1557,7 +1577,7 @@ Item {
                         interactive: view.readyToMutate
                         highlighted: interactive
                         color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
-                        onClicked: view.firewall.refreshPrivileged()
+                        onClicked: if (interactive) view.firewall.refreshPrivileged()
                     }
                 }
 

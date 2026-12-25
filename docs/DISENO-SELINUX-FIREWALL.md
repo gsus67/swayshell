@@ -18,7 +18,7 @@ proyecto (`AGENTS.md`) y los requisitos del issue #150:
 | Restricción | Aplicación concreta en el diseño |
 | --- | --- |
 | **Nunca desactivar SELinux** | El modo (`Enforcing`, `Permissive`, `Disabled`) es de **solo lectura**. La interfaz nunca ofrece desactivar SELinux, nunca edita `/etc/selinux/config` para bajar protección ni ofrece pasar a `Permissive`. Si el equipo ya se encuentra en `Permissive`, la única acción disponible sobre el modo es **Volver a Enforcing** (`pkexec /usr/sbin/setenforce 1`, gramática y comprobaciones en 2.4.1), previa confirmación y Polkit. |
-| **Nunca desactivar el cortafuegos (`firewalld` ni `ufw`)** | La interfaz **no ofrece desactivar ni detener** ninguno de los dos motores: ni interruptor, ni botón, ni atajo, ni entrada de menú. Si el motor está activo se muestra como estado protegido de solo lectura; solo si está detenido se ofrece el botón seguro **Activar cortafuegos**. Las acciones de apagado que existían ya están **retiradas del código**: `argv_set_enabled` (`lib/swayshell/firewall.py:415-423`) y `set_enabled` (`lib/swayshell/firewalld_dbus.py:331-336`) solo admiten `True`, y la vista solo ofrece la activación (`shell/core/FirewallView.qml:1241-1248`). No deben volver a introducirse (véase 2.5 y 5.1). |
+| **Nunca desactivar el cortafuegos (`firewalld` ni `ufw`)** | La interfaz **no ofrece desactivar ni detener** ninguno de los dos motores: ni interruptor, ni botón, ni atajo, ni entrada de menú. Si el motor está activo se muestra como estado protegido de solo lectura; solo si está detenido se ofrece el botón seguro **Activar cortafuegos**. Las acciones de apagado que existían ya están **retiradas del código**: `argv_set_enabled` (`lib/swayshell/firewall.py:415-423`) y `set_enabled` (`lib/swayshell/firewalld_dbus.py:331-336`) solo admiten `True`, y la vista solo ofrece la activación (`shell/core/FirewallView.qml:1261-1268`). No deben volver a introducirse (véase 2.5 y 5.1). |
 | **Nunca desactivar Polkit ni ejecutar como `root`** | Toda escritura se solicita mediante Polkit (`pkexec` dentro de `systemd-run --user` o D-Bus con autorización interactiva), conservando `NoNewPrivileges=yes` en `systemd/swayshell.service`. Los helpers rechazan ejecutarse con `UID 0`. **La interfaz (ventana, tema, lecturas y vistas previas) corre siempre como el usuario de la sesión, sin privilegios.** Abrir la ventana y las lecturas normales no piden contraseña. Una consulta que necesite privilegios (la acción **Autorizar consulta**) y toda escritura (orden con `pkexec` o llamada D-Bus de `firewalld` con autorización interactiva) solicitan Polkit solo para esa orden o llamada, por separado y tras confirmar; es Polkit quien eleva únicamente esa orden o llamada y la interfaz nunca se eleva. |
 | **Solo herramientas oficiales de Fedora** | Únicamente binarios en rutas absolutas de los paquetes oficiales de Fedora: `sestatus`, `getenforce`, `getsebool`, `setsebool`, `semanage`, `restorecon`, `matchpathcon`, `setenforce`, `sealert` (`setroubleshoot-server`), `firewall-cmd`, `ufw`, `pkexec`, `systemd-run`, `env` (paquete `coreutils`, ruta fija `/usr/bin/env`; se antepone a `pkexec` para fijar el idioma de `ufw` cuando falta `systemd-run`: `lib/swayshell/firewall.py:42,565`), `ss`, `journalctl` y `foot` (`ss` y `journalctl` se ejecutan desde las rutas absolutas fijas `/usr/bin/ss`, `/usr/sbin/ss` y `/usr/bin/journalctl`, sin buscarlos nunca en `PATH`: `lib/swayshell/firewall.py:47-48,1408-1423`), más `gdbus` (paquete `glib2`, solo como transporte alternativo de las llamadas D-Bus de `firewalld` cuando `Gio` no está disponible: `lib/swayshell/firewalld_dbus.py:18,290-311`), más `systemctl`, que **se ejecuta para lectura** (`is-active`, `lib/swayshell/firewall.py:1495-1500,1905,2138`, e `is-enabled`, `lib/swayshell/firewall.py:1509-1542`) y, como única escritura, `systemctl --user stop` de la unidad transitoria propia que agotó su plazo o cuya orden se cortó (`lib/swayshell/privileged_unit.py:36-45`, ejecutado en `lib/swayshell/firewall.py:590-606`), más `sudo` y `sudoedit` (paquete `sudo`), que **solo aparecen como texto** en el aviso de arranque (`sudo systemctl enable|unmask`, `sudoedit /etc/ufw/ufw.conf`) y nunca se ejecutan; las órdenes `enable` y `unmask` del aviso se muestran como texto para el usuario. Toda herramienta que la interfaz ejecute o muestre como comando exacto debe estar en esta lista y en `APPROVED_PROGRAM_PATHS`. Sin repositorios externos ni descargas. |
 | **Sin sondeos al arrancar** | No se ejecuta ningún comando, lector ni consulta D-Bus de SELinux o cortafuegos al iniciar sesión o arrancar swayshell. Toda lectura se dispara bajo demanda al abrir la ventana, cambiar de sección o pulsar **Actualizar**. |
@@ -180,7 +180,58 @@ Inicio -> Sistema -> Seguridad
 ### 2.1 Pantalla: SELinux — Resumen de estado
 
 Consulta bajo demanda al abrir: `sestatus`, `getenforce`, `getsebool -a` y
-recuento de avisos si `sealert` está disponible sin pedir contraseña.
+recuento de avisos si `sealert` está disponible sin pedir contraseña. Es una
+pantalla de solo lectura cuya única excepción de escritura es el botón
+`[Volver a Enforcing]`. La tarjeta **Dominios permisivos** es la excepción a la
+consulta al abrir, no a «solo lectura», porque no escribe nada: **no lee al
+abrir ni con un temporizador**, solo cuando se pide y con autorización. Muestra
+«Aún no se han comprobado los dominios permisivos.» y un botón `[Comprobar
+dominios permisivos (autorización)]`. El botón enseña primero la orden exacta
+(`/usr/bin/pkexec /usr/sbin/semanage permissive -l`, o `/usr/bin/semanage` si es
+la ruta oficial que hay en la máquina, según `SEMANAGE_PATHS`; la acción
+`list-permissive` del puente) y solo la lanza tras confirmar; el resultado se valida (lista cerrada de
+nombres de dominio y de tipo `builtin`/`custom`, con tope de tamaño) y cualquier
+otra orden o un fallo se muestra como error de lectura
+(`selinux.permissive_read_failed`; un plazo vencido o una salida demasiado grande
+conservan su texto, `selinux.timeout` y `selinux.output_too_large`), nunca como
+«Ningún dominio es permisivo.»; lo mismo vale para la vista previa de la orden.
+La tarjeta no añade ni quita dominios. El
+resultado **se olvida** al cerrar la ventana, al pulsar `[Actualizar]`, al volver
+a Enforcing y cada vez que se vuelve a leer el resumen (lista, orden y error; lo
+hace `SelinuxService.refresh()`), así que al reabrir hay que volver a comprobar y
+no se enseña un resultado antiguo sin edad; mientras el proceso de una lectura
+anterior siga vivo no se acepta otra. Cerrar la ventana no mata la lectura (su
+aviso de Polkit vive en una unidad de `systemd-run --user` que matar el proceso
+no detiene): descarta su respuesta y el servicio sigue ocupado hasta que el
+proceso termina solo (95 s como máximo, el peor caso del ayudante: 75 s de la
+orden más la parada de su unidad; a los 105 s, el plazo de la interfaz, esta lo
+corta sin avisar).
+
+La lectura pide un aviso de Polkit y la ventana nunca abre dos a la vez, con un
+único criterio para todo lo que puede abrir uno (un cambio, una lectura con
+autorización, una terminal que pide la contraseña de sudo): espera mientras
+**otro** servicio de la ventana tiene un aviso abierto (SELinux, contextos, el
+cortafuegos y la terminal que instala un paquete), aunque un clic fuera haya
+cerrado la ventana y se vuelva a abrir. Del cortafuegos solo cuentan
+`status-auth`, los cambios y la terminal de la contraseña; las lecturas de
+estado, conexiones y registros no piden Polkit y no cuentan. Las terminales que
+instalan un paquete (cortafuegos y Avisos) también esperan. Mientras se lee
+(`permissiveLoading`): la página «Resumen» queda bloqueada (no se puede elegir
+otra), `[Actualizar]` queda desactivado y `open selinux` no vuelve a leer el
+resumen (eso descartaría la lectura con su aviso abierto). Mientras el proceso de
+una lectura descartada no ha terminado (`permissiveRunning`) el resumen sigue
+usable y puede leerse otra vez (eso no abre ningún aviso), pero `[Comprobar
+dominios permisivos (autorización)]` y `[Volver a Enforcing]` quedan
+desactivados (el texto dice «Aún termina una lectura anterior»). En los dos
+casos los demás cambios de la ventana (booleanos, contextos, puertos, soluciones
+de Avisos, cortafuegos y las terminales de instalación) tampoco empiezan, pero
+sus recargas sin Polkit (la lista de booleanos) siguen disponibles: solo las
+frena el propio servicio de la página. La ventana cede el teclado a Polkit en
+cualquier página mientras trabaje algún servicio que pueda pedir autorización
+(SELinux, contextos, la lectura de dominios permisivos y el cortafuegos; de este
+último, fuera de su página, solo mientras puede pedirla), también al reabrirla en
+otra página. Solo cubre los avisos de esta ventana: otros programas del sistema
+pueden abrir los suyos.
 
 ```text
 +----------------------------------------------------------------------------------+
@@ -188,15 +239,20 @@ recuento de avisos si `sealert` está disponible sin pedir contraseña.
 |          SELinux activo (Enforcing) · Politica targeted                          |
 +--------------------+-------------------------------------------------------------+
 | SELINUX            |  +-------------------------------------------------------+  |
-| > [o] Resumen      |  | ESTADO DE SELINUX (SOLO LECTURA)                      |  |
+| > [o] Resumen      |  | ESTADO DE SELINUX                                     |  |
 |   [=] Booleanos    |  |  [(*) Proteccion activa: Enforcing]                   |  |
 |   [#] Contextos    |  |  Politica cargada: targeted   Configuracion: enforcing|  |
 |   [!] Avisos  (3)  |  |  SELinux protege aplicaciones y archivos del sistema. |  |
 |                    |  |  Esta interfaz no permite desactivarlo.               |  |
 | CORTAFUEGOS        |  +-------------------------------------------------------+  |
-|   [*] Cortafuegos  |                                                             |
-|       Activo       |  +-------------------------+ +---------------------------+  |
-|       Zona: public |  | POLITICA Y BOOLEANOS    | | AVISOS RECIENTES          |  |
+|   [*] Cortafuegos  |  +-------------------------------------------------------+  |
+|       Activo       |  | DOMINIOS PERMISIVOS                                   |  |
+|       Zona: public |  |  Aun no se han comprobado los dominios permisivos.    |  |
+|                    |  |  [Comprobar dominios permisivos (autorizacion)]       |  |
+|                    |  +-------------------------------------------------------+  |
+|                    |                                                             |
+|                    |  +-------------------------+ +---------------------------+  |
+|                    |  | POLITICA Y BOOLEANOS    | | AVISOS RECIENTES          |  |
 |                    |  |  Politica: targeted     | |  [!] 3 avisos registrados |  |
 |                    |  |  148 activos de 342     | |  Ultimo: hace 12 min      |  |
 |                    |  |  [Ver booleanos ->]     | |  [Revisar avisos ->]      |  |
@@ -563,7 +619,10 @@ las escrituras: `setsebool`, `semanage fcontext -a`/`-d`, `semanage port
    - **Puertos:** no hay archivo legible, así que las reglas se piden con dos
      acciones **explícitas y privilegiadas**, `list-local-ports`
      (`pkexec semanage port -l -C`) y `list-policy-ports` (`pkexec semanage
-     port -l`), con el mismo transporte `systemd-run --user`, `argv` validado,
+     port -l`) —igual que `list-permissive` (`pkexec semanage permissive -l`,
+     la lista de dominios permisivos de la pantalla Resumen, con su
+     `preview-list-permissive` y un plazo propio de 105 s en la interfaz)—,
+     con el mismo transporte `systemd-run --user`, `argv` validado,
      plazo de 75 s y claves de error propias. Son lecturas: nunca se lanzan
      solas ni al abrir la ventana, y su orden exacto se muestra como en
      cualquier acción privilegiada. La interfaz pasa el resultado (listas de
@@ -843,8 +902,8 @@ la activación de `ufw` (`lib/swayshell/firewall.py:415-423`); `set_enabled` sol
 llama a `StartUnit` (`lib/swayshell/firewalld_dbus.py:331-336`), y ni `METHODS`
 ni `WRITE_METHODS` (`lib/swayshell/firewalld_dbus.py:24-47`) incluyen métodos de
 parada. La vista solo arma la confirmación `activate`
-(`shell/core/FirewallView.qml:1241-1248`) y el servicio solo envía
-`set-enabled on` (`shell/core/FirewallService.qml:203-207`), el único valor que
+(`shell/core/FirewallView.qml:1261-1268`) y el servicio solo envía
+`set-enabled on` (`shell/core/FirewallService.qml:208-212`), el único valor que
 acepta el backend (`lib/swayshell/firewall.py:2354,2422,2481`). Las pruebas
 de `tests/unit/test_firewall.py` y `tests/unit/test_firewalld_dbus.py` comprueban
 que la API de apagado lanza `FirewallError` y que no reaparecen las cadenas ni
@@ -1263,7 +1322,8 @@ textual `\uFE0E`.
     `preview-remove-context`/`remove-context` (`semanage fcontext -d` +
     `restorecon -R`), `preview-port`/`set-port`, `preview-remove-port`/
     `remove-port`, `preview-relabel`/`relabel`, `preview-list-local-ports`/
-    `list-local-ports` y `preview-list-policy-ports`/`list-policy-ports`
+    `list-local-ports`, `preview-list-policy-ports`/`list-policy-ports` y
+    `preview-list-permissive`/`list-permissive` (`semanage permissive -l`)
     (lecturas privilegiadas explícitas), `list-file-rules` y `check-label`
     (lecturas como el usuario) y `--terminal`; después vendrán `alerts`,
     `apply-alert-fix` y `set-enforcing` (solo `setenforce 1`).
@@ -1292,7 +1352,11 @@ textual `\uFE0E`.
 - **Nuevos servicios y vistas en `shell/core/`** (registrados en `shell/core/qmldir`):
   - `SelinuxService.qml`: servicio QML análogo a `FirewallService.qml` (procesos bajo demanda, `deadline`, `needsAuth`, `authRetry`, respaldo en terminal `foot`, cero sondeos en `Component.onCompleted`).
   - `SecurityWindow.qml`: ventana unificada en `WlrLayer.Overlay` con barra lateral adaptable (o pestañas en ancho reducido), cabecera compartida y gestión de `initialSection` + enlace cruzado SELinux <-> Cortafuegos.
-  - `SelinuxSummaryView.qml`: pantalla de resumen de estado de solo lectura.
+  - `SelinuxSummaryView.qml`: pantalla de resumen de estado de solo lectura,
+    salvo `[Volver a Enforcing]` y la lectura explícita (con vista previa,
+    confirmación y autorización) de los dominios permisivos, que se olvida al
+    cerrar, al pulsar Actualizar, al volver a Enforcing y cada vez que se
+    vuelve a leer el resumen (`SelinuxService.refresh()`).
   - `SelinuxBooleansView.qml`: buscador, filtros por categoría e interruptores de booleanos.
   - `SelinuxContextsView.qml`: sub-pestañas Archivos y Puertos + comprobador de ruta.
   - `SelinuxAlertsView.qml`: lista de avisos de `setroubleshoot`, detalles desplegables y soluciones sugeridas.

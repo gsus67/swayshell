@@ -6,8 +6,9 @@
 `shell/core/selinux_cli.py` lo expone en JSON con dos subcomandos de lectura, `summary` y
 `booleans`, y con las acciones de escritura de un booleano descritas en «Cambiar un
 booleano (backend)»; cualquier otro argumento se rechaza. La interfaz (véase «Interfaz»)
-usa `summary` en la página Resumen y `booleans`, `preview-boolean` y `set-boolean` en la
-de Booleanos. El único cambio de modo posible es el regreso a `enforcing` desde
+usa `summary`, `preview-list-permissive` y `list-permissive` en la página Resumen (véase
+«Dominios permisivos (`list-permissive`)») y `booleans`, `preview-boolean` y `set-boolean`
+en la de Booleanos. El único cambio de modo posible es el regreso a `enforcing` desde
 `permissive` (véase «Avisos de denegaciones: acciones»): no existe ninguna función ni argv
 que lleve a `permissive` o a `disabled`, y SELinux nunca se desactiva desde swayshell.
 
@@ -184,7 +185,11 @@ Tres detalles de ejecución:
   argv envuelto se lanza con `COMMAND_ENV` más esas dos variables, tomadas del mismo
   entorno que las `--setenv` y únicamente si existen y no están vacías (no se inventa
   ninguna). Las lecturas (`sestatus`, `getenforce`, `getsebool`) y el argv sin envolver
-  siguen con el entorno mínimo `LC_ALL=C`, `LANG=C`.
+  siguen con el entorno mínimo `LC_ALL=C`, `LANG=C`. La unidad fija además el idioma con
+  `--setenv=LC_ALL=C`, `--setenv=LANG=C` y `--setenv=LANGUAGE=` (vacío): `gettext` (`semanage`
+  es Python) lee `LANGUAGE` antes que `LC_ALL` y `pkexec` lo conserva, así que sin vaciarlo la
+  salida llegaría en el idioma de la sesión y los analizadores, que solo entienden los
+  encabezados en inglés, la rechazarían.
 - **Tiempo agotado.** Al vencer el límite se mata el proceso (si no se puede, por
   `PermissionError` o porque ya terminó, no se propaga ningún error y la espera tiene un
   tope). El resultado es `selinux.timeout` con `command` y `previousValue`, y su mensaje
@@ -209,7 +214,7 @@ Tres detalles de ejecución:
   puente (la interfaz lo mata al vencer su plazo, que es más largo, o se cierra el shell),
   nadie pide la parada y solo queda `RuntimeMaxSec` como tope de la unidad; además el cliente
   `systemd-run` envuelto no se ata al puente (lleva el entorno propio, sin `die_with_parent`,
-  `lib/swayshell/selinux.py:227-230`) y sobrevive a su muerte. Si la parada falla, la unidad y
+  `lib/swayshell/selinux.py:262-265`) y sobrevive a su muerte. Si la parada falla, la unidad y
   el motivo quedan en el diario del sistema. El gestor de usuario no tiene privilegios:
   la parada alcanza lo que corre como el usuario (la unidad que espera la autorización),
   pero **no está comprobado que detenga una orden que ya corre como `root`**, y no se
@@ -271,8 +276,9 @@ prueba por separado.
   pantalla y lo describen como «No disponible ahora». El bloqueo solo vale con la ventana
   abierta: un clic fuera la cierra aunque el cortafuegos trabaje (solo la terminal con la
   clave lo impide) y entonces `open selinux` muestra SELinux. Solo afecta a la página del
-  cortafuegos: la de SELinux nunca depende del estado del cortafuegos (ni su teclado ni su
-  visibilidad).
+  cortafuegos: la selección y la visibilidad de la de SELinux nunca dependen del estado del
+  cortafuegos. El teclado sí: mientras trabaja cualquier servicio de la ventana, esta lo cede en
+  todas las páginas (`keyboardReleased`) para no tapar su aviso de Polkit.
 - Teclado: Tab recorre la barra lateral y la página; las flechas arriba y abajo cambian
   de sección y se detienen en los extremos, Intro o Espacio la eligen y Esc cierra (o
   cancela la confirmación abierta en la página). Un clic fuera la cierra. Si `openOn` o
@@ -300,10 +306,11 @@ prueba por separado.
   de contextos y puertos (`selinux.path_invalid`, `selinux.type_invalid`,
   `selinux.port_invalid`, `selinux.home_type_refused`, `selinux.home_scan_refused`,
   `selinux.context_failed`,
-  `selinux.relabel_failed`, `selinux.port_failed`, `selinux.path_symlink`), las de las
-  alertas y el modo (`selinux.alerts_missing`, `selinux.alerts_unreadable`,
+  `selinux.relabel_failed`, `selinux.port_failed`, `selinux.path_symlink`), la de los
+  dominios permisivos (`selinux.permissive_read_failed`), las de las alertas y el modo
+  (`selinux.alerts_missing`, `selinux.alerts_unreadable`,
   `selinux.alert_not_applicable`, `selinux.enforcing_unchanged`, `selinux.mode_failed`),
-  las ocho `selinux.preflight.*` y `selinux.interrupted` (las 35 del `ERROR_KEYS` del
+  las ocho `selinux.preflight.*` y `selinux.interrupted` (las 36 del `ERROR_KEYS` del
   backend; una prueba compara ambas listas); cualquier otra (desconocida, de un texto que
   no es un error, o que no es una cadena) se muestra como `selinux.read_failed`. La misma
   lista la aplica el puente (`error_key()` en `lib/swayshell/selinux.py`, usada por
@@ -316,11 +323,15 @@ prueba por separado.
   **Disabled** (borde rojo; explica que la ventana no modifica el arranque). Sin
   herramientas o con un error se muestra el mensaje de la clave `selinux.*`. Con
   SELinux activo figura siempre «Esta interfaz no permite desactivarlo». Solo usa los
-  colores de estado de `Theme` y no hay ningún botón que escriba: el único control
+  colores de estado de `Theme`. El botón «Comprobar dominios permisivos (autorización)»
+  solo lee y «Volver a Enforcing» es el único que cambia algo (véanse «Dominios permisivos
+  (`list-permissive`)» y «Avisos de denegaciones: acciones»). El control de actualizar
   vuelve a leer el estado y está desactivado mientras se lee o el proceso auxiliar sigue
-  vivo. Mientras se vuelve a leer sobre un estado ya mostrado, solo se atenúa el fondo
-  de la tarjeta (el texto conserva todo su contraste) y aparece «Leyendo el estado de
-  SELinux…» (el estado puede estar desfasado).
+  vivo, y también mientras se leen los dominios permisivos (volver a leer el resumen
+  terminaría esa lectura, con su aviso de Polkit abierto, sin decir por qué). Mientras
+  se vuelve a leer sobre un estado ya mostrado, solo se atenúa el fondo de la tarjeta
+  (el texto conserva todo su contraste) y aparece «Leyendo el estado de SELinux…» (el
+  estado puede estar desfasado).
 - Un control desactivado solo por ahora (`IconButton` con `interactive: false`) conserva
   el foco y el rol de botón y expone «No disponible ahora» como descripción accesible;
   las etiquetas que nunca son un control (reloj de la barra, aviso del módulo) usan
@@ -531,17 +542,18 @@ elude a Polkit.
 | `relabel` | `restorecon [-R] RUTA` |
 | `list-local-ports` | `semanage port -l -C` (lectura privilegiada explícita) |
 | `list-policy-ports` | `semanage port -l` (lectura privilegiada explícita) |
+| `list-permissive` | `semanage permissive -l` (lectura privilegiada explícita) |
 
 `REGEX` es el patrón con cada `.` escapado como `\.` (`fcontext_regex` en
 `lib/swayshell/selinux.py`); el resto, incluido el sufijo `(/.*)?`, va tal cual.
 
 Las vistas previas (`preview-context`, `preview-port`, `preview-relabel`,
 `preview-remove-context`, `preview-remove-port`, `preview-list-local-ports`,
-`preview-list-policy-ports`) no ejecutan nada con privilegios y devuelven `command` (los
-pasos, uno por línea, con `shlex.join`), `commands`, y los datos para revertir (`revert`,
-`revertCommands`). La orden de la vista previa es exactamente la que se ejecuta. El
-resultado de un cambio trae la misma forma más la clave de resultado:
-`selinux.context_applied`,
+`preview-list-policy-ports`, `preview-list-permissive`) no ejecutan nada con
+privilegios y devuelven `command` (los pasos, uno por línea, con `shlex.join`),
+`commands`, y los datos para revertir (`revert`, `revertCommands`). La orden de la
+vista previa es exactamente la que se ejecuta. El resultado de un cambio trae la
+misma forma más la clave de resultado: `selinux.context_applied`,
 `selinux.context_relabeled`, `selinux.context_removed`,
 `selinux.context_removed_relabeled`, `selinux.relabel_applied`, `selinux.port_applied`
 o `selinux.port_removed`.
@@ -749,7 +761,7 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
 - Un `relabelRetry` solo se acepta si su ruta es la base de la regla o está por debajo
   (`retryMatches`): una ruta ajena, un prefijo textual (`/srv/webextra`) o un ascendiente
   se descartan.
-- El resultado usa las claves de `errorKeys` (las mismas 35 que `ERROR_KEYS`) o la de
+- El resultado usa las claves de `errorKeys` (las mismas 36 que `ERROR_KEYS`) o la de
   éxito exacta de la acción; cualquier otra pasa a la clave genérica de la acción. Los
   textos están en `i18n/es.json` y `i18n/en.json` con las mismas claves.
 
@@ -891,6 +903,123 @@ no se eleva nunca ni lo hace por su cuenta.
   puertos»). Al añadir un puerto desde la página se conserva y se actualiza, como la local;
   al quitarlo se descarta (la local se conserva actualizada). Las dos se descartan tras un
   resultado incierto, un intento en la terminal o un cambio de puerto lanzado desde Avisos.
+
+### Dominios permisivos (`list-permissive`)
+
+`semanage permissive -l` también lee el almacén de la política, que solo puede leer root, así
+que usa el mismo patrón explícito: `preview-list-permissive` muestra la orden exacta, el
+usuario confirma en la tarjeta de la página «Resumen» y solo entonces se ejecuta
+`pkexec semanage permissive -l` con Polkit. Nada lo lee al abrir ni por sondeo, y la
+interfaz no añade ni quita nunca un dominio permisivo.
+
+- El resultado es una lista de `{name, kind}` (`kind`: `builtin` o `custom`, según el
+  encabezado de la salida). Hasta 1024 dominios; más es `selinux.output_too_large`.
+- La tarjeta del resumen enseña el resultado: el aviso con el número de dominios
+  (`selinux.permissive_warning`, que recuerda que SELinux solo registra sus infracciones aunque
+  esté en Enforcing) y la lista, cada dominio con su origen (`selinux.permissive_kind_builtin`:
+  incluido en la política; `selinux.permissive_kind_custom`: personalizado), o
+  `selinux.permissive_none` si la lectura fue correcta y no hay ninguno. Los textos existen en
+  español y en inglés con las mismas claves.
+- Una lectura que falla, que se interrumpe o cuya salida no se entiende es
+  `selinux.permissive_read_failed` y nunca se muestra como «ninguno»; solo una lista vacía y
+  correcta dice que no hay dominios permisivos. Las claves que el puente puede responder a esta
+  lectura son seis: `selinux.root_unsupported` (se ejecuta como root: `_require_user`),
+  `selinux.privilege_unavailable` (falta `pkexec` o `semanage` en rutas oficiales:
+  `_privileged_tools`), `selinux.timeout`, `selinux.output_too_large`,
+  `selinux.permissive_read_failed` (la orden falló o se cortó, o su salida no se entiende:
+  `list_permissive` y `parse_permissive_domains`) y `selinux.read_failed` (cualquier excepción
+  inesperada o clave desconocida en `main` de `selinux_cli.py`). La interfaz (`failPermissive`)
+  deja pasar tal cual `selinux.root_unsupported`, `selinux.privilege_unavailable`, `selinux.timeout` y
+  `selinux.output_too_large`, que son causas que la persona puede reconocer y atender; cualquier
+  otra clave (por ejemplo `selinux.read_failed`) se muestra como `selinux.permissive_read_failed`.
+  Lo mismo vale para la vista previa de la orden (`failPermissivePreview`, también cuando vence su
+  plazo de 30 s): las dos usan la misma traducción (`permissiveReadFailureKey`). El texto de
+  `selinux.permissive_read_failed` recoge solo las causas que quedan, y es neutro porque la vista
+  previa de la orden también lo usa y no pide autorización: salida no entendida y autorización no
+  concedida, esta última solo «si se pedía».
+- La espera entre servicios la aplican las vistas, no el servicio: `armPermissive` y `confirmRead`
+  (`SelinuxSummaryView.qml`) esperan mientras `windowWorking` dice que **otro** servicio de la
+  ventana tiene un aviso de Polkit abierto. Si el servicio de SELinux está ocupado con algo que no es la
+  vuelta a Enforcing (un booleano, una solución de Avisos o su terminal; por ejemplo, tras cerrar la ventana
+  y abrir de nuevo el Resumen), la página muestra el mismo aviso de espera (`otherOperation`), una sola vez
+  aunque coincida con `windowWorking`; la vuelta a Enforcing en curso ya lo dice en su propia línea.
+  `requestPermissivePreview` y `loadPermissive`
+  (`SelinuxService.qml`) solo miran su propio servicio (otra lectura o vista previa de dominios,
+  un cambio, una solución o su terminal) y no saben nada del cortafuegos ni de contextos.
+- Plazo de 75 s en el puente y 105 s en la interfaz (`permissiveTimeoutMs`); la vista
+  previa tiene 30 s. Cerrar la ventana (`stopReads`) detiene la vista previa, pero no mata
+  la lectura: se descarta su respuesta (`permissiveDiscarded`) y el servicio sigue ocupado
+  hasta que el proceso termina solo (95 s como máximo, el peor caso del ayudante: 75 s de
+  la orden más la parada de su unidad; a los 105 s, el plazo de la interfaz, esta lo corta
+  sin avisar). El aviso de Polkit vive en una unidad de `systemd-run --user` que matar el
+  proceso no detiene, y si se soltara antes la ventana reabierta podría abrir un segundo aviso.
+- Si la ventana se cierra mientras `pkexec` espera la autorización, la unidad no se detiene al
+  cerrarla: termina solo al cumplirse su propio límite. Mientras el puente siga vivo (cerrar la
+  ventana no lo mata), su plazo de 75 s corta la orden y pide la parada de la unidad. Si lo que
+  desaparece es el propio puente (se cierra el shell, o la interfaz lo corta a los 105 s), nadie
+  pide la parada: queda solo `RuntimeMaxSec` (75 s + 5 s = 80 s, `privileged_unit.unit_flags`), porque
+  `wrap_privileged` lanza el cliente `systemd-run` con su entorno propio, sin `die_with_parent`
+  (`lib/swayshell/selinux.py`, `run_argv`), y sobrevive a la muerte de su padre. Hasta entonces
+  `pkexec` sigue esperando y, si la autorización se concede en ese intervalo, la orden de solo
+  lectura se ejecuta y su salida se descarta.
+- La lista leída no se conserva: se olvida (con su lectura, su vista previa y la tarjeta de
+  confirmación abierta) al cerrar la ventana, al pulsar Actualizar, al volver a Enforcing y
+  cada vez que el resumen se vuelve a leer (`open selinux` con la ventana ya abierta o al elegir
+  la página); lo hace `SelinuxService.refresh()`, así que ninguna lectura del resumen puede
+  dejarla. Si la lectura sigue en marcha no se mata: se descarta su resultado y la ventana la
+  sigue contando como ocupada hasta que termina. Leerla otra vez pide de nuevo la autorización.
+- Un solo aviso de Polkit a la vez dentro de la ventana, con un único criterio para todo lo que
+  puede abrir uno (un cambio, una lectura con autorización o una terminal que pide la contraseña
+  de sudo): espera mientras **otro** servicio de la ventana tiene un aviso abierto, sea cual sea la
+  página que se vea. Su propio servicio ya lo cuenta el `busy` de cada vista; lo de los demás
+  se lo pasa la ventana como `windowWorking`. Quienes tienen un aviso son: el servicio de SELinux
+  (un booleano, una solución, el regreso a Enforcing, su terminal y la lectura de dominios
+  permisivos), el de contextos (cambios y su terminal), el cortafuegos (`firewallAuthorizing`:
+  `status-auth`, los cambios y su terminal; las lecturas de estado, conexiones y registros no
+  piden Polkit y no cuentan) y la terminal que instala el paquete de Avisos
+  (`installTerminalRunning`). Cada página espera a los demás: resumen y booleanos a
+  `otherServicesWorking` (contextos, cortafuegos, terminal de instalación); contextos a
+  `contextsBlocked` y cortafuegos a `firewallBlocked` (además, a SELinux); Avisos a
+  `alertsBlocked` (cortafuegos y terminal de instalación; sus soluciones corren en SELinux y
+  contextos y las cubre su propio `busy`). Incluye las terminales que instalan un paquete
+  (`openTerminal` del cortafuegos y el botón de Avisos): esperan a todo lo anterior y a la
+  lectura de dominios permisivos (`permissiveBusy`). Esto se mantiene aunque un clic fuera
+  cierre la ventana mientras esos servicios aplican (el clic solo se ignora mientras una
+  terminal pide la contraseña) y `open ...` la vuelva a abrir. Lo que no pide autorización no
+  espera a los demás: la recarga de la lista de booleanos (`getsebool`, como el usuario) solo
+  la frena el servicio de su propia página (`ownBusy`), no `windowWorking` ni `permissiveBusy`.
+  Mientras los controles de una página esperan por esa causa, la página lo dice con un aviso
+  visible (`AuthorizationNotice`, clave `security.authorization_wait`): «Hay otra operación de
+  esta ventana en curso que puede estar esperando una autorización…». Lo muestran el resumen
+  (por `windowWorking` u `otherOperation`; su propia lectura ya tiene estado), los booleanos, Avisos, contextos y
+  el cortafuegos (por `permissiveBusy` o `windowWorking`) y la tarjeta del paquete que falta,
+  junto al botón de su terminal (`terminalBlocked`). Un control desactivado nunca queda sin motivo.
+- La lectura de dominios permisivos tiene dos estados, y cada uno cierra cosas distintas:
+  - mientras se lee (`permissiveLoading`) su aviso está abierto: la página «Resumen» queda
+    bloqueada (no se puede elegir otra página, `pageLocked`), «Actualizar» queda desactivado y
+    `open selinux` con la ventana abierta en esta página no vuelve a leer el resumen, porque eso
+    descartaría la lectura con su aviso abierto;
+  - mientras el proceso de una lectura descartada no ha terminado (`permissiveRunning`) el
+    resumen **sigue usable** y puede leerse otra vez (`SelinuxService.refresh()` no abre ningún
+    aviso nuevo), pero no empieza nada que pida autorización: «Comprobar dominios permisivos» y
+    «Volver a Enforcing» quedan desactivados (el primero dice «Aún termina una lectura anterior»,
+    no «sin leer»), la confirmación abierta tampoco puede ejecutarse y los demás cambios de la
+    ventana esperan, porque el aviso de Polkit de esa lectura puede seguir abierto.
+  En ambos estados los demás cambios de la ventana no empiezan: los de SELinux (booleanos y
+  soluciones de Avisos) los rechaza `SelinuxService`, y los de contextos, puertos, soluciones de
+  puerto de Avisos, cortafuegos y las terminales de instalación los desactivan sus vistas
+  (`permissiveBusy`, que fija la ventana). Al terminar la lectura todo vuelve.
+- El teclado (`keyboardReleased`) lo cede la ventana en cualquier página mientras trabaje algún
+  servicio que pueda pedir autorización: SELinux, contextos, la lectura de dominios permisivos
+  (incluido el proceso de una lectura descartada) y el cortafuegos. Del cortafuegos cuenta todo
+  (`firewallWorking`) solo en su propia página, donde sus lecturas están a la vista y la página
+  queda bloqueada; en las demás solo mientras puede pedir autorización (`firewallAuthorizing`),
+  porque sus lecturas de estado, conexiones y registros no piden Polkit. Así, al reabrir la
+  ventana en otra página mientras un servicio aplica un cambio con Polkit, su aviso no queda
+  tapado. Solo cubre los avisos de esta ventana: otros programas del sistema pueden abrir avisos
+  propios.
+- No pasa por el asistente de terminal. Pruebas: `tests/unit/test_selinux_permissive.py` y las
+  pruebas QML de `tests/unit/test_security_window.py` (traducción de claves, lista y vista previa).
 
 ### Plazos de la interfaz
 
@@ -1113,8 +1242,10 @@ cuántos hay.
   la vista de Avisos la vuelve a pedir con las listas nuevas, también si estaba rechazada, de
   modo que la tarjeta nunca queda sin pasos, sin carga y sin motivo con «Aplicar» desactivado.
   Una solución que ya se está aplicando, las de booleanos y la vuelta a Enforcing no se tocan.
-- Mientras se aplica un cambio, la página no cede la selección ni retiene el teclado, para
-  que Polkit pueda pedir la autorización.
+- Mientras se aplica un cambio, o se leen los dominios permisivos del resumen, la página no
+  cede la selección ni retiene el teclado, para que Polkit pueda pedir la autorización. En esos
+  dos casos «Volver a Enforcing», «Actualizar» y los demás cambios quedan desactivados, y
+  `open selinux` no vuelve a leer el resumen (véase «Dominios permisivos (`list-permissive`)»).
 - El resumen ofrece «Volver a Enforcing» solo en modo permisivo, con confirmación. El
   cambio dura solo hasta reiniciar (`setenforce` no toca la configuración de arranque):
   si `configMode` es `permissive`, la confirmación (`selinux.enforcing_confirm_restart`) y
