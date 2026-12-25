@@ -2380,6 +2380,13 @@ ShellRoot {
                                 "Global search must find " + id + " once by ports: " + language + " " + query);
                         }
                     }
+                    for (const query of ["puerto", "port"]) {
+                        panel.setPage("root");
+                        panel.searchField.text = query;
+                        const results = panel.matches.filter(entry => entry.id === "firewall");
+                        root.require(results.length === 1 && results[0].page === "security",
+                            "Global search must find Firewall once by a port substring: " + language + " " + query);
+                    }
                     for (const query of ["booleanos", "booleans", "contextos", "contexts",
                                          "avisos", "alerts", "setroubleshoot"]) {
                         panel.setPage("root");
