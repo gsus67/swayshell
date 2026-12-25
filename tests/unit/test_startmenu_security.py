@@ -1,5 +1,6 @@
 """SDDM opt-in tests: temporary files and injected runners only."""
 
+import ast
 import io
 import json
 import os
@@ -363,10 +364,36 @@ class SecurityMainTests(unittest.TestCase):
 
     def test_broad_exception_handlers_state_their_reason(self):
         source = (ROOT / "shell/modules/startmenu/security.py").read_text()
-        handlers = [line.strip() for line in source.splitlines() if "except Exception" in line]
+        lines = source.splitlines()
+
+        def raises(handler):
+            """Whether the handler raises, without looking into nested scopes."""
+            pending = list(handler.body)
+            while pending:
+                node = pending.pop()
+                if isinstance(node, ast.Raise):
+                    return True
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                    pending.extend(ast.iter_child_nodes(node))
+            return False
+
+        def is_broad(handler):
+            kinds = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+            return any(kind is None or (isinstance(kind, ast.Name) and kind.id in {"Exception", "BaseException"})
+                       for kind in kinds)
+
+        handlers = [node for node in ast.walk(ast.parse(source))
+                    if isinstance(node, ast.ExceptHandler) and is_broad(node)]
         self.assertTrue(handlers)
         for handler in handlers:
-            self.assertRegex(handler, r"# noqa: BLE001 - \S")
+            line = lines[handler.lineno - 1].strip()
+            with self.subTest(line=handler.lineno):
+                if raises(handler):
+                    # Ruff does not flag a handler that raises: a noqa there would be unused (RUF100).
+                    self.assertRegex(line, r"# reraises - \S")
+                    self.assertNotIn("noqa", line)
+                else:
+                    self.assertRegex(line, r"# noqa: BLE001 - \S")
 
     def test_change_exceptions_are_reported_as_json(self):
         undecodable = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
