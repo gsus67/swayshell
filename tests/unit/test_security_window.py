@@ -55,7 +55,8 @@ ERROR_KEYS = ("selinux.read_failed", "selinux.timeout", "selinux.output_too_larg
               "selinux.preflight.disabled", "selinux.preflight.read_failed",
               "selinux.preflight.ports_not_loaded", "selinux.alerts_missing",
               "selinux.alerts_unreadable", "selinux.alert_not_applicable", "selinux.enforcing_unchanged",
-              "selinux.mode_failed", "selinux.interrupted", "selinux.permissive_read_failed")
+              "selinux.mode_failed", "selinux.interrupted", "selinux.permissive_read_failed",
+              "selinux.boolean_local_read_failed")
 # What a finished change answers with (APPLIED_KEYS of the backend).
 APPLIED_KEYS = ("selinux.boolean_applied", "selinux.context_applied", "selinux.context_relabeled",
                 "selinux.context_removed", "selinux.context_removed_relabeled", "selinux.relabel_applied",
@@ -225,9 +226,10 @@ ShellRoot {
         const reloadOk = buttons.length === 1 && booleansAsked === 1 && !enforcing.booleansLoading
             && !enforcing.running && enforcing.booleansStatus === "";
 
-        // 10. The 36 keys of the white list are the only ones shown, each with its own text.
+        // 10. The 37 keys of the white list (#465 added the read of the booleans with a saved change)
+        // are the only ones shown, each with its own text.
         const keys = failed.errorKeys;
-        let keysOk = keys.length === 36;
+        let keysOk = keys.length === 37;
         for (const key of keys) {
             failed.applyOutput(0, 0, JSON.stringify({ok: false, messageKey: key}));
             keysOk = keysOk && failed.status === "error" && failed.messageKey === key
@@ -281,14 +283,19 @@ ShellRoot {
         property bool actionPreviewLoading: false
         property bool permissiveLoading: false
         property bool permissiveRunning: false
+        property bool localBooleansLoading: false
+        property bool localBooleansRunning: false
         property var stopped: []
         property int forgot: 0
+        property int forgotLocal: 0
         function stopProcess() { stopped = stopped.concat(["stopProcess"]); }
         function stopBooleans() { stopped = stopped.concat(["stopBooleans"]); }
         function stopAlerts() { stopped = stopped.concat(["stopAlerts"]); }
         function clearPreview() { stopped = stopped.concat(["clearPreview"]); }
         function clearActionPreview() { stopped = stopped.concat(["clearActionPreview"]); }
         function forgetPermissive() { forgot++; }
+        function forgetLocalBooleans() { forgotLocal++; }
+        signal localBooleansForgotten()
     }
     QtObject {
         id: fakeFirewall
@@ -935,6 +942,22 @@ ShellRoot {
         win.page = "booleans";
         check("fw_leave_for_booleans_cancels", !body.firewallPage.confirming);
 
+        // The confirmation of the read of the saved changes of the booleans (#465): Esc cancels it first
+        // and the window stays open, the next one closes; leaving the page cancels it too.
+        win.open = true;
+        win.page = "booleans";
+        body.booleansPage.localReadConfirming = true;
+        check("lb_esc_confirming", body.booleansPage.localReadConfirming && !body.booleansPage.confirming);
+        body.handleEscape();
+        check("lb_esc_cancels", !body.booleansPage.localReadConfirming && win.open);
+        body.handleEscape();
+        check("lb_esc_closes", !win.open);
+        win.open = true;
+        win.page = "booleans";
+        body.booleansPage.localReadConfirming = true;
+        win.page = "selinux";
+        check("lb_leave_cancels", !body.booleansPage.localReadConfirming);
+
         // The contexts page: Esc cancels its confirmation first, and leaving the page cancels it too.
         win.open = true;
         win.page = "contexts";
@@ -1571,6 +1594,9 @@ ShellRoot {
     SelinuxService { id: svcF; interpreter: %(python)s; helper: %(helper)s }
     SelinuxService { id: svcG; interpreter: %(python)s; helper: %(helper)s }
     SelinuxService { id: svcH; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxService { id: svcI; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxService { id: svcJ; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxService { id: svcK; interpreter: %(python)s; helper: %(helper)s }
 
     Window {
         visible: true
@@ -1587,6 +1613,9 @@ ShellRoot {
             SelinuxBooleansView { id: viewF; width: parent.width; selinux: svcF }
             SelinuxBooleansView { id: viewG; width: parent.width; selinux: svcG }
             SelinuxBooleansView { id: viewH; width: parent.width; selinux: svcH }
+            SelinuxBooleansView { id: viewI; width: parent.width; selinux: svcI }
+            SelinuxBooleansView { id: viewJ; width: parent.width; selinux: svcJ }
+            SelinuxBooleansView { id: viewK; width: parent.width; selinux: svcK }
         }
     }
 
@@ -1602,11 +1631,33 @@ ShellRoot {
         panel.confirmPending();
     }
     function stopAll() {
-        for (const service of [idle, svc, svcB, svcC, svcD, svcE, svcF, svcG, svcH]) {
+        for (const service of [idle, svc, svcB, svcC, svcD, svcE, svcF, svcG, svcH, svcI, svcJ, svcK]) {
             service.stopApply();
             service.stopBooleans();
             service.clearPreview();
+            service.stopLocalBooleans();
+            service.clearLocalBooleansPreview();
         }
+    }
+
+    // The read of the booleans with a saved change (#465). The command that was previewed and confirmed:
+    readonly property string localCommand: "/usr/bin/pkexec /usr/sbin/semanage boolean -l -C"
+    function localGood(command, names) {
+        return JSON.stringify({ok: true, messageKey: "", command: command, names: names});
+    }
+    // A read in progress with the command that was confirmed: only its answer is under test.
+    function localAnswer(service, text, code, exitStatus) {
+        service.localBooleansCommand = root.localCommand;
+        service.localBooleansLoading = true;
+        service.completeLocalBooleans(code === undefined ? 0 : code,
+            exitStatus === undefined ? 0 : exitStatus, text);
+    }
+    // A preview in progress: only its answer is under test.
+    function localPreviewAnswer(service, text, code) {
+        service.localBooleansPreviewRestart = false;
+        service.localBooleansPreviewStarting = false;
+        service.localBooleansPreviewLoading = true;
+        service.completeLocalBooleansPreview(code === undefined ? 0 : code, 0, text);
     }
 
     function listOutput(names) {
@@ -1649,7 +1700,13 @@ ShellRoot {
             && row(net).switchInteractive && shown(view, "selinuxBooleansSearch")
             && shown(view, "selinuxBooleansFilters") && !shown(view, "selinuxBooleansConfirmation")
             && !shown(view, "selinuxBooleansMessage"));
-        check("row_names", row(net).label === net && row(net).switchVisible);
+        // #465: the title of a row is the plain-language text of the boolean (its technical name when
+        // the catalog has none, then it is not repeated), and the technical name stays in the line
+        // under a described one.
+        check("row_names", row(net).label === I18n.t("selinux.booldesc_" + net)
+            && row(net).label !== net && row(net).detail.indexOf(net) >= 0
+            && row("zzz_other").label === "zzz_other" && row("zzz_other").detail.indexOf("zzz_other") < 0
+            && row(net).switchVisible);
 
         // 3. Pressing the switch opens the confirmation and asks for the preview; it changes nothing.
         row(net).switchRequested();
@@ -2004,6 +2061,258 @@ ShellRoot {
         check("permissive_service_refuses", armedReady && !svcF.applyBoolean(net, "on", "session") && !svcF.applying);
         svcF.permissiveLoading = false;
         viewF.cancelConfirmation();
+
+        // 12. #465: the booleans that have a saved change. Nothing is said before the read; a good
+        // read marks the rows and says how many are in the list; whatever else comes back is an
+        // error, never "none"; what was read is forgotten with its card. Each answer is handed to
+        // the service's own parser.
+        const cmd = root.localCommand;
+        const listed = [[net, "off"], ["ssh_keysign", "on"], ["zzz_other", "off"]];
+        const markedText = I18n.t("selinux.bool_modified");
+        const plainText = I18n.t("selinux.bool_default");
+        const rowI = name => named(viewI, "selinuxBoolean_" + name);
+        const markI = name => {
+            const parts = rowI(name).detail.split(" · ");
+            return parts[parts.length - 1];
+        };
+        const noteI = () => named(viewI, "selinuxBooleansLocalNote").text;
+        const chipI = () => named(viewI, "selinuxBooleansFilter_modified").label;
+        const messageI = () => named(viewI, "selinuxBooleansMessage").text;
+        const noMarksI = () => rowI(net) !== null && markI(net) !== markedText && markI(net) !== plainText;
+        svcI.applyBooleansOutput(0, 0, listOutput(listed));
+        check("lb_unread", !viewI.localLoaded && viewI.localNames === null
+            && svcI.localBooleansStatus === "" && !/[0-9]/.test(chipI())
+            && chipI() === I18n.t("selinux.cat_modified")
+            && noteI() === I18n.t("selinux.booleans_local_note_unread") && noMarksI()
+            && shown(viewI, "selinuxBooleansLocalLoad"));
+        viewI.category = "modified";
+        check("lb_unread_message", viewI.shown.length === 0 && shown(viewI, "selinuxBooleansMessage")
+            && messageI() === I18n.t("selinux.booleans_modified_unread")
+            && messageI() !== I18n.t("selinux.booleans_local_none"));
+
+        // A good answer: marks, count and filter come from the names that are in the list.
+        localAnswer(svcI, root.localGood(cmd, [net, "gone_x", "zzz_other"]));
+        check("lb_loaded", svcI.localBooleansStatus === "ok" && viewI.localLoaded
+            && viewI.localNames.length === 3 && viewI.filtered.length === 2
+            && rowI(net) !== null && rowI("zzz_other") !== null
+            && rowI("ssh_keysign") === null && !shown(viewI, "selinuxBooleansMessage")
+            && chipI() === I18n.t("selinux.cat_modified") + " 2"
+            && noteI() === I18n.t("selinux.booleans_local_note_loaded", {count: 2})
+            && !shown(viewI, "selinuxBooleansLocalLoad"));
+        viewI.category = "all";
+        check("lb_marks", markI(net) === markedText && markI("zzz_other") === markedText
+            && markI("ssh_keysign") === plainText);
+        // The temporary changes are not part of what the note counts, and the texts say it.
+        check("lb_note_says_temporary", I18n.t("selinux.booleans_local_note_loaded", {count: 2}).indexOf(
+            I18n.t("selinux.scope_session")) >= 0
+            && I18n.t("selinux.booleans_local_none").indexOf(I18n.t("selinux.scope_session")) >= 0);
+
+        // An empty and good answer says that none has a saved change; so does a list of names the page
+        // does not have (the note and the filter count the same booleans).
+        viewI.category = "modified";
+        localAnswer(svcI, root.localGood(cmd, []));
+        check("lb_none", svcI.localBooleansStatus === "ok" && viewI.localLoaded
+            && viewI.filtered.length === 0 && messageI() === I18n.t("selinux.booleans_local_none")
+            && noteI() === I18n.t("selinux.booleans_local_note_loaded", {count: 0})
+            && chipI() === I18n.t("selinux.cat_modified") + " 0");
+        localAnswer(svcI, root.localGood(cmd, ["gone_x"]));
+        check("lb_none_unknown_names", viewI.localLoaded && viewI.localNames.length === 1
+            && viewI.filtered.length === 0 && messageI() === I18n.t("selinux.booleans_local_none")
+            && noteI() === I18n.t("selinux.booleans_local_note_loaded", {count: 0}));
+
+        // A read that failed says why, drops the marks and is never "none".
+        const failedRead = key => svcI.localBooleansStatus === "error" && svcI.localBooleanNames === null
+            && svcI.localBooleansMessageKey === key && !svcI.localBooleansLoading && !viewI.localLoaded
+            && viewI.filtered.length === 0 && messageI() === I18n.t(key) && noteI() === I18n.t(key)
+            && messageI() !== I18n.t("selinux.booleans_local_none") && !/[0-9]/.test(chipI());
+        const otherCommand = "/usr/bin/pkexec /usr/sbin/semanage permissive -a evil_t";
+        const tooMany = [];
+        for (let i = 0; i < 2049; i++)
+            tooMany.push("b" + i);
+        const goodFull = root.localGood(cmd, [net]);
+        const badReads = [
+            ["lb_other_command", root.localGood(otherCommand, [net]), 0, 0],
+            ["lb_chained_command", root.localGood(cmd + "; reboot", [net]), 0, 0],
+            ["lb_no_command", JSON.stringify({ok: true, messageKey: "", names: [net]}), 0, 0],
+            ["lb_empty_command", root.localGood("", [net]), 0, 0],
+            ["lb_html_name", root.localGood(cmd, ["<b>x</b>"]), 0, 0],
+            ["lb_digit_name", root.localGood(cmd, ["1x"]), 0, 0],
+            ["lb_long_name", root.localGood(cmd, ["a".repeat(129)]), 0, 0],
+            ["lb_too_many", root.localGood(cmd, tooMany), 0, 0],
+            ["lb_names_text", root.localGood(cmd, "none"), 0, 0],
+            ["lb_no_names", JSON.stringify({ok: true, messageKey: "", command: cmd}), 0, 0],
+            ["lb_key_with_ok", JSON.stringify({ok: true, messageKey: "selinux.timeout", command: cmd,
+                                               names: [net]}), 0, 0],
+            ["lb_no_ok", JSON.stringify({messageKey: "", command: cmd, names: [net]}), 0, 0],
+            ["lb_ok_text", JSON.stringify({ok: "true", messageKey: "", command: cmd, names: [net]}), 0, 0],
+            ["lb_exit_code", goodFull, 3, 0],
+            ["lb_exit_status", goodFull, 0, 1],
+            ["lb_garbage", "not json", 0, 0],
+            ["lb_empty", "", 0, 0],
+            ["lb_array", "[]", 0, 0],
+            ["lb_null", "null", 0, 0],
+            ["lb_oversized", "x".repeat(262145), 0, 0],
+            ["lb_oversized_good", goodFull + " ".repeat(262145), 0, 0],
+            ["lb_unknown_key", JSON.stringify({ok: false, messageKey: "<b>hostile</b>"}), 0, 0],
+            ["lb_failed_no_key", JSON.stringify({ok: false}), 0, 0],
+        ];
+        for (const [name, text, code, exitStatus] of badReads) {
+            localAnswer(svcI, goodFull);
+            const before = svcI.localBooleansStatus === "ok" && viewI.localLoaded
+                && viewI.filtered.length === 1;
+            localAnswer(svcI, text, code, exitStatus);
+            check(name, before && failedRead("selinux.boolean_local_read_failed"));
+        }
+        // Only the causes the user can act on keep their own text.
+        for (const key of ["selinux.root_unsupported", "selinux.privilege_unavailable",
+                           "selinux.timeout", "selinux.output_too_large"]) {
+            localAnswer(svcI, goodFull);
+            localAnswer(svcI, JSON.stringify({ok: false, messageKey: key}));
+            check("lb_failed_key_" + key, failedRead(key));
+            localAnswer(svcI, goodFull);
+            svcI.failLocalBooleans(key);
+            check("lb_fail_direct_kept_" + key, failedRead(key));
+        }
+        // Any other failure of the helper is the failure of this read, never another text.
+        for (const key of ["selinux.read_failed", "selinux.apply_failed", "selinux.interrupted"]) {
+            localAnswer(svcI, goodFull);
+            localAnswer(svcI, JSON.stringify({ok: false, messageKey: key}));
+            check("lb_read_key_" + key, failedRead("selinux.boolean_local_read_failed"));
+            localAnswer(svcI, goodFull);
+            svcI.failLocalBooleans(key);
+            check("lb_fail_direct_" + key, failedRead("selinux.boolean_local_read_failed"));
+        }
+        // The time limit of a read that is still waiting.
+        localAnswer(svcI, goodFull);
+        svcI.localBooleansCommand = cmd;
+        svcI.localBooleansLoading = true;
+        svcI.expireLocalBooleans();
+        check("lb_time_limit", failedRead("selinux.timeout") && !svcI.localBooleansDiscarded);
+        // An answer that arrives when no read is waiting for it changes nothing.
+        localAnswer(svcI, root.localGood(cmd, []));
+        svcI.localBooleansLoading = false;
+        svcI.completeLocalBooleans(0, 0, root.localGood(cmd, [net]));
+        check("lb_late", svcI.localBooleansStatus === "ok" && viewI.localNames.length === 0);
+
+        // What was read is forgotten: no names, no command, no marks, no number, the old text again.
+        const forgottenI = () => svcI.localBooleansStatus === "" && svcI.localBooleanNames === null
+            && svcI.localBooleansMessageKey === "" && svcI.localBooleansCommand === ""
+            && !svcI.localBooleansLoading && !svcI.localBooleansPreviewLoading
+            && svcI.localBooleansPreviewCommand === "" && !viewI.localLoaded && !viewI.localReadConfirming
+            && noteI() === I18n.t("selinux.booleans_local_note_unread") && !/[0-9]/.test(chipI())
+            && messageI() === I18n.t("selinux.booleans_modified_unread")
+            && shown(viewI, "selinuxBooleansLocalLoad");
+        localAnswer(svcI, goodFull);
+        svcI.forgetLocalBooleans();
+        check("lb_forgotten", forgottenI());
+        localAnswer(svcI, "not json");
+        svcI.forgetLocalBooleans();
+        check("lb_forgotten_error", forgottenI());
+        viewI.category = "all";
+        check("lb_forgotten_marks", noMarksI());
+
+        // The command to confirm is only the one the helper may show: nothing else can be read with it.
+        const previews = [
+            ["lbp_other_command", JSON.stringify({ok: true, messageKey: "", command: otherCommand}), 0],
+            ["lbp_chained", JSON.stringify({ok: true, messageKey: "", command: cmd + "; reboot"}), 0],
+            ["lbp_no_pkexec", JSON.stringify({ok: true, messageKey: "",
+                command: "semanage boolean -l -C"}), 0],
+            ["lbp_no_option", JSON.stringify({ok: true, messageKey: "",
+                command: "/usr/bin/pkexec /usr/sbin/semanage boolean -l"}), 0],
+            ["lbp_no_command", JSON.stringify({ok: true, messageKey: ""}), 0],
+            ["lbp_exit_code", JSON.stringify({ok: true, messageKey: "", command: cmd}), 3],
+            ["lbp_garbage", "not json", 0],
+            ["lbp_array", "[]", 0],
+            ["lbp_oversized", "x".repeat(65537), 0],
+            ["lbp_unknown_key", JSON.stringify({ok: false, messageKey: "<b>hostile</b>"}), 0],
+        ];
+        for (const [name, text, code] of previews) {
+            localPreviewAnswer(svcI, text, code);
+            check(name, svcI.localBooleansPreviewFailed && !svcI.localBooleansPreviewReady
+                && svcI.localBooleansPreviewCommand === "" && !svcI.localBooleansPreviewLoading
+                && svcI.localBooleansPreviewMessageKey === "selinux.boolean_local_read_failed"
+                && svcI.loadLocalBooleans() === false && !svcI.localBooleansLoading
+                && !svcI.localBooleansStarting && !svcI.localBooleansRunning);
+        }
+        localPreviewAnswer(svcI,
+            JSON.stringify({ok: false, messageKey: "selinux.privilege_unavailable"}), 0);
+        check("lbp_kept_key", svcI.localBooleansPreviewFailed
+            && svcI.localBooleansPreviewMessageKey === "selinux.privilege_unavailable");
+
+        // Forgetting also takes the card of the read off the screen (the signal of the service).
+        viewI.category = "modified";
+        viewI.armLocalRead();
+        check("lb_card_armed", viewI.localReadConfirming && svcI.localBooleansPreviewLoading
+            && shown(viewI, "selinuxBooleansLocalConfirmation"));
+        localPreviewAnswer(svcI, JSON.stringify({ok: true, messageKey: "", command: cmd}), 0);
+        check("lb_card_previewed", svcI.localBooleansPreviewReady && viewI.localReadConfirming);
+        svcI.forgetLocalBooleans();
+        check("lb_forget_closes_card", !viewI.localReadConfirming && svcI.localBooleansPreviewCommand === ""
+            && !shown(viewI, "selinuxBooleansLocalConfirmation"));
+
+        // The choice of the group asks for the read, shows the command and reads nothing; while that
+        // card is open no change can be armed (two confirmations would be on screen) and no switch works.
+        svcJ.applyBooleansOutput(0, 0, listOutput(listed));
+        check("lb_choose_free", viewJ.canChange);
+        viewJ.chooseCategory("modified");
+        check("lb_choose_asks", viewJ.localReadConfirming && viewJ.category === "modified"
+            && svcJ.localBooleansPreviewLoading && !svcJ.localBooleansLoading && !svcJ.localBooleansRunning
+            && shown(viewJ, "selinuxBooleansLocalConfirmation"));
+        localPreviewAnswer(svcJ, JSON.stringify({ok: true, messageKey: "", command: cmd}), 0);
+        const cardJ = named(viewJ, "selinuxBooleansLocalConfirmation");
+        check("lb_card_command", cardJ.steps.length === 1 && cardJ.steps[0].command === cmd
+            && cardJ.canConfirm && !svcJ.localBooleansLoading);
+        check("lb_no_change_while_reading_card", !viewJ.canChange && viewJ.localReadConfirming);
+        viewJ.armChange(net, "on", "session");
+        check("lb_no_arm_while_reading_card", !viewJ.confirming && viewJ.pendingConfirmation === null
+            && svcJ.previewName === "" && viewJ.localReadConfirming);
+        viewJ.category = "all";
+        check("lb_switch_off_while_reading_card", named(viewJ, "selinuxBoolean_" + net) !== null
+            && !named(viewJ, "selinuxBoolean_" + net).switchInteractive);
+        // The change is not armed either by the switch itself.
+        named(viewJ, "selinuxBoolean_" + net).switchRequested();
+        check("lb_switch_no_arm", !viewJ.confirming && svcJ.previewName === "");
+        // Cancelling the card brings the switches back and reads nothing.
+        viewJ.cancelLocalRead();
+        check("lb_card_cancelled", !viewJ.localReadConfirming && viewJ.canChange
+            && !svcJ.localBooleansLoading && svcJ.localBooleansPreviewCommand === ""
+            && named(viewJ, "selinuxBoolean_" + net).switchInteractive);
+        // A change that is armed keeps the read from being asked for.
+        viewJ.armChange(net, "on", "session");
+        viewJ.armLocalRead();
+        check("lb_read_not_armed_while_change", viewJ.confirming && !viewJ.localReadConfirming
+            && !svcJ.localBooleansPreviewLoading);
+        viewJ.cancelConfirmation();
+        // Confirming the card starts exactly the previewed read, and the card closes.
+        viewJ.armLocalRead();
+        localPreviewAnswer(svcJ, JSON.stringify({ok: true, messageKey: "", command: cmd}), 0);
+        named(viewJ, "selinuxBooleansLocalConfirmation").confirmed();
+        check("lb_confirmed", !viewJ.localReadConfirming && svcJ.localBooleansLoading
+            && svcJ.localBooleansCommand === cmd && viewJ.localReading && !viewJ.canChange
+            && !viewJ.canReload && svcJ.localBooleansPreviewCommand === ""
+            && named(viewJ, "selinuxBooleansLocalNote").text === I18n.t("selinux.booleans_local_loading"));
+        svcJ.completeLocalBooleans(0, 0, root.localGood(cmd, [net]));
+        check("lb_confirmed_read", svcJ.localBooleansStatus === "ok" && viewJ.localLoaded
+            && named(viewJ, "selinuxBoolean_" + net).detail.split(" · ").pop() === markedText);
+
+        // A read that is dropped while it waits (the list is reloaded, the window closes) is not taken
+        // when it ends, and the time limit that follows it is silent.
+        svcK.applyBooleansOutput(0, 0, listOutput(listed));
+        viewK.armLocalRead();
+        localPreviewAnswer(svcK, JSON.stringify({ok: true, messageKey: "", command: cmd}), 0);
+        named(viewK, "selinuxBooleansLocalConfirmation").confirmed();
+        check("lb_dropping_reads", svcK.localBooleansLoading && svcK.localBooleansCommand === cmd);
+        svcK.forgetLocalBooleans();
+        check("lb_dropped", svcK.localBooleansDiscarded && !svcK.localBooleansLoading && !viewK.localLoaded
+            && svcK.localBooleansStatus === "" && !viewK.localReadConfirming);
+        svcK.completeLocalBooleans(0, 0, root.localGood(cmd, [net]));
+        check("lb_dropped_answer_not_taken", !svcK.localBooleansDiscarded && svcK.localBooleansStatus === ""
+            && svcK.localBooleanNames === null && !viewK.localLoaded);
+        svcK.localBooleansDiscarded = true;
+        svcK.expireLocalBooleans();
+        check("lb_dropped_time_limit_silent", !svcK.localBooleansDiscarded
+            && svcK.localBooleansStatus === "" && svcK.localBooleansMessageKey === ""
+            && !viewK.localLoaded);
 
         stopAll();
         const bad = Object.keys(results).filter(key => !results[key]);
@@ -8441,13 +8750,23 @@ class SecurityWindowSourceTests(unittest.TestCase):
              '[interpreter, "-B", helper, "preview-list-permissive"]'),
             ("permissiveProcess.running = true", "function loadPermissive()",
              '[interpreter, "-B", helper, "list-permissive"]'),
+            # #465: the read of the booleans with a saved change is one more explicit, previewed and
+            # confirmed read.
+            ("localBooleansPreviewProcess.running = true", "function localBooleansPreviewStart()",
+             '[interpreter, "-B", helper, "preview-list-local-booleans"]'),
+            ("localBooleansProcess.running = true", "function loadLocalBooleans()",
+             '[interpreter, "-B", helper, "list-local-booleans"]'),
         ):
             self.assertEqual(source.count(needle), 1, needle)
             start = source.index(function)
             body = source[start:source.index("\n    }\n", start)]
             self.assertIn(needle, body, function)
             self.assertIn(argv, body, function)
-        self.assertEqual(source.count(".running = true"), 10)
+        self.assertEqual(source.count(".running = true"), 12)
+        # The booleans with a saved change are read only after the previewed command was confirmed.
+        local_function = source[source.index("function loadLocalBooleans()"):]
+        self.assertLess(local_function.index("localBooleansPreviewReady"),
+                        local_function.index("localBooleansProcess.running = true"))
         # The permissive domains are read only after the previewed command was confirmed.
         permissive_function = source[source.index("function loadPermissive()"):]
         self.assertLess(permissive_function.index("permissivePreviewReady"),
@@ -8660,10 +8979,16 @@ class SecurityWindowSourceTests(unittest.TestCase):
         self.assertIn("selinux.previewMatches(", view)
         self.assertIn("steps: view.selinux && view.selinux.previewSteps", view)
         # Keyboard: the confirmation takes the keys like the firewall one, and Esc cancels it.
-        self.assertIn("Keys.forwardTo: confirming ? [confirmationCard.focusedButton] : []", view)
+        # (#465: the read of the booleans with a saved change has its own card, which takes the keys
+        # the same way and is cancelled with Esc too, as in the summary page.)
+        self.assertIn("Keys.forwardTo: confirming ? [confirmationCard.focusedButton]\n"
+                      "        : localReadConfirming ? [localCard.focusedButton] : []", view)
         self.assertIn("Keys.onEscapePressed", view)
-        # No persistence label is invented and the removed filter does not exist.
-        self.assertNotRegex(view, r"semanage|modified|\"Modificados\"")
+        self.assertIn("event.accepted = confirming || localReadConfirming;", view)
+        # No persistence label is invented and no text is written in the view: the group of the booleans
+        # with a saved change (#465) is named by its i18n key and filled by the confirmed read of the
+        # service.
+        self.assertNotRegex(view, r"semanage|\"Modificados\"")
 
     def test_contexts_service_and_view_run_only_what_was_previewed(self):
         service = self.read("shell/core/SelinuxContextsService.qml")
@@ -9187,7 +9512,8 @@ class SecurityWindowSourceTests(unittest.TestCase):
         # checked, and each needs an entry here, so none can be added without checking where it points.
         selinux = "lib/swayshell/selinux.py"
         expected = {
-            (selinux, "262-265"): ("env=dict(COMMAND_ENV if env is None else env)", "preexec_fn=die_with_parent()",
+            (selinux, "269-272"): ("env=dict(COMMAND_ENV if env is None else env)",
+                                   "preexec_fn=die_with_parent()",
                                    ("shell=False", "close_fds=True")),
         }
         cited = self.design_line_citations(self.read("docs/SELINUX.md"),

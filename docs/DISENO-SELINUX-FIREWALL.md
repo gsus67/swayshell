@@ -104,9 +104,9 @@ explícitamente** cualquier patrón incompatible con swayshell y Fedora:
    - En **Contextos** se muestran por defecto las **reglas locales** (`-C`), con
      un comprobador rápido de ruta y buscador sobre el catálogo estándar cuando
      hace falta.
-   - En **Booleanos** un buscador instantáneo y filtros por tema (`Modificados`,
-     disponible tras la consulta autorizada; `Web`, `Contenedores`, `Red`, `Archivos`, `SSH`, `Virtualización`) acotan
-     la lista en segundos.
+   - En **Booleanos** un buscador instantáneo y filtros por tema (`Cambios guardados`,
+     disponible tras la consulta autorizada, sin los cambios temporales; `Web`,
+     `Contenedores`, `Red`, `Archivos`, `SSH`, `Virtualización`) acotan la lista en segundos.
    - Las reglas de fábrica en SELinux y Cortafuegos llevan la marca
      **Sistema / Por defecto** y son de solo lectura.
 
@@ -296,8 +296,8 @@ usan `setsebool` (temporal) o `setsebool -P` (permanente) tras confirmación.
 | SELINUX            |  +-------------------------------------------------------+  |
 |   [o] Resumen      |  | BOOLEANOS DE SELINUX                                  |  |
 | > [=] Booleanos    |  |  [Buscar por servicio, permiso o nombre...         ]  |  |
-|   [#] Contextos    |  |  [Todos] [Modificados*] [Web] [Contenedores] [Red]    |  |
-|   [!] Avisos  (3)  |  |  [Archivos] [SSH] [Virtualizacion]                    |  |
+|   [#] Contextos    |  |  [Todos] [Cambios guardados*] [Web] [Contenedores]    |  |
+|   [!] Avisos  (3)  |  |  [Red] [Archivos] [SSH] [Virtualizacion]              |  |
 |                    |  +-------------------------------------------------------+  |
 | CORTAFUEGOS        |                                                             |
 |   [*] Cortafuegos  |  [Tarjeta de confirmacion aqui cuando hay un cambio]        |
@@ -335,18 +335,30 @@ usan `setsebool` (temporal) o `setsebool -P` (permanente) tras confirmación.
   sistema si el usuario cancela.
 - **Información de persistencia solo con fuente autorizada.** La carga inicial
   (`getsebool -a`) solo aporta el nombre y el valor actual (`on`/`off`); por eso
-  las filas no muestran etiquetas «Permanente», «Modificado» ni «Por defecto»
+  las filas no muestran etiquetas «Permanente», «Cambio guardado» ni «Sin cambio guardado»
   mientras no se haya consultado la fuente real. Esa información solo aparece
   si se obtiene con una herramienta autorizada de solo lectura
   (`semanage boolean -l -C`, que puede requerir autorización): hasta entonces
   el pie de la tarjeta indica «Persistencia y cambios locales: sin consultar» y
   el botón **Cargar personalizaciones completas (Polkit)**. Tras cargarla, cada
-  fila añade junto al nombre técnico `Modificado` o `Por defecto`, y las
-  etiquetas se descartan al pulsar **Actualizar**. Nunca se infieren ni se
-  inventan.
-- El filtro **Modificados** (`*` en el esquema: deshabilitado hasta tener esa
-  consulta) se habilita tras consultar `semanage boolean -l -C`; si aún no se
-  ha cargado, pulsar la píldora informa y ofrece el botón **Autorizar consulta**.
+  fila añade junto al nombre técnico `Cambio guardado` o `Sin cambio guardado`,
+  y las etiquetas se descartan al pulsar **Actualizar**. `semanage boolean -l -C`
+  solo lista los cambios guardados en la política (`-P`): un cambio temporal
+  («Hasta reiniciar») no aparece, y la nota, la confirmación y el mensaje de
+  lista vacía lo dicen. Nunca se infieren ni se inventan.
+- El filtro **Cambios guardados** (`*` en el esquema: sin consultar hasta tener
+  esa consulta) se completa tras consultar `semanage boolean -l -C`; si aún no
+  se ha cargado, pulsar la píldora informa de que no se ha consultado (nunca
+  muestra «0» ni una lista vacía) y abre la tarjeta de confirmación de la
+  lectura (`chooseCategory("modified")`): solo muestra la orden exacta, y la
+  lectura sigue sin hacerse hasta pulsar **Confirmar**. Esa misma tarjeta se abre
+  con el botón **Cargar personalizaciones completas (Polkit)**; hay, pues, dos
+  formas de pedirla y ninguna lee sin confirmación. Mientras la tarjeta está
+  abierta no se puede armar un cambio de booleano. La búsqueda
+  mira el nombre técnico y la descripción en lenguaje claro (sin distinguir
+  mayúsculas ni acentos); el catálogo de descripciones es una lista cerrada
+  de booleanos conocidos (`selinux.booldesc_<nombre>`, en es y en en), y un
+  booleano sin descripción muestra su nombre técnico.
 
 ---
 
@@ -1252,7 +1264,7 @@ textual `\uFE0E`.
     `systemd-run`, `foot`.
   - Lecturas sin privilegios: `read_summary()`, `read_booleans()`,
     `check_path_context(path)`.
-  - Lecturas que pueden requerir Polkit (`needsAuth`): `read_local_booleans()`,
+  - Lecturas que pueden requerir Polkit (`needsAuth`): `list_local_booleans()`,
     `read_fcontexts()`, `read_ports()`.
   - **Validadores puros** y constructores de `argv` (sin shell, **sin entrada/salida**:
     no tocan el sistema de archivos, `/proc`, subprocesos ni entorno; reciben los

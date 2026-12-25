@@ -335,9 +335,9 @@ class PermissiveInterfaceTests(unittest.TestCase):
     # sudo in a terminal; the ones that run as the user and never ask: reads and previews).
     PROMPT_PROCESS_FILES: ClassVar[dict] = {
         "shell/core/SelinuxService.qml": (
-            ("terminal", "applyProcess", "actionProcess", "permissiveProcess"),
+            ("terminal", "applyProcess", "actionProcess", "permissiveProcess", "localBooleansProcess"),
             ("process", "booleansProcess", "previewProcess", "alertsProcess", "permissivePreviewProcess",
-             "actionPreviewProcess")),
+             "actionPreviewProcess", "localBooleansPreviewProcess")),
         "shell/core/SelinuxContextsService.qml": (("terminal", "applyProcess"), ("previewProcess", "readProcess")),
         "shell/core/FirewallService.qml": (("terminal", "process"), ("previewProcess",)),
         "shell/core/SelinuxPackageTerminal.qml": (("terminal",), ())}
@@ -347,6 +347,7 @@ class PermissiveInterfaceTests(unittest.TestCase):
         ("shell/core/SelinuxSummaryView.qml", "selinux.applyEnforcing()", "!permissiveBusy && !windowWorking"),
         ("shell/core/SelinuxBooleansView.qml", "selinux.retryInTerminal(", "canConfirmPending"),
         ("shell/core/SelinuxBooleansView.qml", "selinux.applyBoolean(", "canConfirmPending"),
+        ("shell/core/SelinuxBooleansView.qml", "selinux.loadLocalBooleans()", "!busy"),
         ("shell/core/SelinuxContextsView.qml", "contexts.retryInTerminal(", "canConfirmPending"),
         ("shell/core/SelinuxContextsView.qml", "contexts.applyRequest(", "canConfirmPending"),
         ("shell/core/SelinuxAlertsView.qml", "selinux.applyFix(", "canConfirmPending"),
@@ -365,7 +366,8 @@ class PermissiveInterfaceTests(unittest.TestCase):
             "selinuxWorking": ("selinux.applying", "selinux.terminalRunning", "selinux.actionApplying"),
             "contextsWorking": ("contexts.applying", "contexts.terminalRunning", "contexts.terminalStarting"),
             "firewallAuthorizing": ("firewall.authorizing", "firewall.terminalRunning"),
-            "permissiveBusy": ("selinux.permissiveLoading", "selinux.permissiveRunning"),
+            "permissiveBusy": ("selinux.permissiveLoading", "selinux.permissiveRunning",
+                               "selinux.localBooleansLoading", "selinux.localBooleansRunning"),
             "installTerminalRunning": ("packageTerminal.running",)}
         for name, members in holders.items():
             start = window.index(f"readonly property bool {name}:")
