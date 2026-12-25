@@ -212,6 +212,10 @@ class DeadlineTests(unittest.TestCase):
         for (name, _, steps, action, options), allowed in zip(cases, seconds):
             self.check("alert: " + name, worst_case(action, steps, **options), allowed * 1000 + margin)
 
+    def test_the_interface_waits_for_the_read_of_the_permissive_domains(self):
+        worst = worst_case(lambda run: se.list_permissive(run=run, **OPTIONS), 1)
+        self.check("list-permissive", worst, self.margin("SelinuxService.qml", "permissiveTimeoutMs"))
+
     def test_the_interface_waits_for_a_boolean_of_its_own_page(self):
         for name, scope, prop in (("until restart", "session", "applySessionTimeoutMs"),
                                   ("permanent", "permanent", "applyPermanentTimeoutMs")):

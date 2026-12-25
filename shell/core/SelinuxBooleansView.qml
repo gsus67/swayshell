@@ -40,11 +40,22 @@ Item {
     readonly property var categories: Booleans.available(all)
     readonly property var categoryCounts: Booleans.counts(all)
     readonly property bool reading: Boolean(selinux && selinux.booleansLoading)
-    readonly property bool busy: Boolean(selinux && (selinux.applying || selinux.terminalRunning))
+    // The read of the permissive domains waits for its authorization (or its stopped process has not
+    // ended): the service refuses a change meanwhile, so none is armed or confirmed. The window sets it.
+    property bool permissiveBusy: false
+    // Another service of the window (contexts, firewall, the install terminal) holds an authorization
+    // prompt: a second one would be a second authorization prompt. The window sets it.
+    property bool windowWorking: false
+    // This page's own service applies a change or runs its terminal.
+    readonly property bool ownBusy: Boolean(selinux && (selinux.applying || selinux.terminalRunning))
+    // Whatever holds an authorization prompt: its own service or another one of the window.
+    readonly property bool busy: ownBusy || permissiveBusy || windowWorking
     // A switch can ask for a change only while the list is the one SELinux reported, and nothing else
     // is decided or running.
     readonly property bool canChange: Boolean(selinux) && status === "ok" && !reading && !busy && !confirming
-    readonly property bool canReload: Boolean(selinux) && !reading && !busy
+    // The read of the booleans runs as the user and asks for no authorization: only this page's own
+    // service holds it back, not the prompts that other services of the window hold.
+    readonly property bool canReload: Boolean(selinux) && !reading && !ownBusy
     readonly property bool previewReady: Boolean(selinux && selinux.previewReady)
     // Reads pendingConfirmation itself, not `confirming`: when a confirmation ends, `confirming` may
     // still be the old value while this binding is evaluated, and the null would be dereferenced.
@@ -257,6 +268,12 @@ Item {
         anchors.top: parent.top
         anchors.margins: Theme.spacing
         spacing: Theme.spacing * 1.5
+
+        // The switches below wait while another service of the window holds an authorization prompt.
+        AuthorizationNotice {
+            width: parent.width
+            waiting: view.permissiveBusy || view.windowWorking
+        }
 
         Item {
             width: parent.width

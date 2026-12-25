@@ -36,12 +36,13 @@ Scope {
         "selinux.boolean_invalid", "selinux.boolean_unknown", "selinux.privilege_unavailable",
         "selinux.apply_failed", "selinux.boolean_unchanged", "selinux.boolean_session_only",
         "selinux.path_invalid", "selinux.type_invalid",
-        "selinux.port_invalid", "selinux.home_type_refused", "selinux.home_scan_refused", "selinux.context_failed", "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
+        "selinux.port_invalid", "selinux.home_type_refused", "selinux.home_scan_refused", "selinux.context_failed",
+        "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
         "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
         "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
         "selinux.preflight.read_failed", "selinux.preflight.ports_not_loaded", "selinux.alerts_missing",
         "selinux.alerts_unreadable", "selinux.alert_not_applicable", "selinux.enforcing_unchanged",
-        "selinux.mode_failed", "selinux.interrupted"]
+        "selinux.mode_failed", "selinux.interrupted", "selinux.permissive_read_failed"]
     // A change that ends with one of these may have been made (UNCERTAIN_KEYS in the helper).
     readonly property var uncertainKeys: ["selinux.timeout", "selinux.interrupted"]
     // The warning each delicate boolean carries when turned on (the same table as DELICATE_BOOLEANS in
@@ -126,6 +127,7 @@ Scope {
     // The change failed (authorization denied or the command failed): it can be retried in a terminal.
     readonly property bool canRetryInTerminal: lastRequest !== null && !applyOk
         && applyMessageKey === "selinux.apply_failed" && !applying && !actionApplying && !terminal.running
+        && !permissiveLoading && !permissiveRunning
 
     // The denial alerts (sealert through the helper): "" until asked, then "ok", "missing" (the
     // package of sealert, with its install command) or "error".
@@ -183,9 +185,52 @@ Scope {
     signal portRulesTouched()
     // The preview of a fix of a port was dropped because the lists of the contexts page changed.
     signal portFixPreviewDropped()
+    // The permissive domains, their read and their preview were dropped: a page showing the
+    // confirmation of that read closes it.
+    signal permissiveForgotten()
+
+    // The permissive domains (the list of the policy tools): a read only, and an explicit one. Reading the
+    // policy store needs authorization, so nothing runs until the summary page asks for the exact
+    // command (a preview, which runs nothing with privileges) and the user confirms it. The status is ""
+    // until a read finished, then "ok" (permissiveDomains, perhaps empty because none is permissive) or
+    // "error": a list that could not be read is never an empty one.
+    property string permissiveStatus: ""
+    property var permissiveDomains: []
+    property string permissiveMessageKey: ""
+    // The command of the last read, exactly as it was previewed and confirmed.
+    property string permissiveCommand: ""
+    property bool permissiveLoading: false
+    property bool permissiveStarting: false
+    // The helper allows the read 75 s (Polkit may be waiting for the password) and, when it hangs,
+    // the stop of its unit follows: 95 s is the worst case of the helper. 105 s is the deadline of
+    // the interface (the same one as the reads of the ports), which leaves it a margin of 10 s.
+    property int permissiveTimeoutMs: 105000
+    // The preview of the command on screen.
+    property string permissivePreviewCommand: ""
+    property string permissivePreviewMessageKey: ""
+    property bool permissivePreviewLoading: false
+    property bool permissivePreviewFailed: false
+    property bool permissivePreviewStarting: false
+    property bool permissivePreviewRestart: false
+    property int permissivePreviewTimeoutMs: 30000
+    readonly property bool permissivePreviewReady: permissivePreviewCommand !== ""
+        && !permissivePreviewLoading && !permissivePreviewFailed
+    readonly property var permissivePreviewSteps: permissivePreviewReady
+        ? [{type: "argv", command: permissivePreviewCommand, copyable: true}] : []
+    // The process of the read is still alive: until it is gone no read or preview starts, so the end
+    // of the old process is never taken for the new read. A read that was dropped (the window closed,
+    // the summary was read again) is not killed: its authorization prompt lives in a transient unit
+    // that only the helper stops, so the process runs until the helper ends it by itself (its own
+    // limit of 75 s plus the stop of its unit: 95 s at most) and its answer is thrown away. The preview
+    // process has its own restart.
+    readonly property bool permissiveRunning: permissiveProcess.running
+    // The read in flight was dropped: it keeps the service busy (permissiveRunning) but says nothing.
+    property bool permissiveDiscarded: false
 
     Component.onDestruction: {
         stopProcess();
+        clearPermissivePreview();
+        stopPermissive();
         stopBooleans();
         clearPreview();
         stopApply();
@@ -240,6 +285,10 @@ Scope {
     }
 
     function refresh(): bool {
+        // A new summary does not keep the permissive domains read before: they would sit next to it as
+        // if they were from the same moment. They are forgotten here, whoever asks for the summary, and
+        // even when the new read has to wait (the answer of the old one is no longer current either).
+        forgetPermissive();
         // A read past its time limit is not replaced until it is gone; a stopped one (window
         // closed) is followed by the new one as soon as it ends. The wait has the same limit.
         if (loading || (process.running && timedOut))
@@ -465,7 +514,8 @@ Scope {
         previewRestart = false;
         previewStarting = true;
         previewDeadline.restart();
-        previewProcess.command = [interpreter, "-B", helper, "preview-boolean", previewName, previewValue, previewScope];
+        previewProcess.command = [interpreter, "-B", helper, "preview-boolean", previewName, previewValue,
+                                  previewScope];
         previewProcess.running = true;
     }
 
@@ -523,8 +573,10 @@ Scope {
     // Runs `set-boolean` for the previewed change (nothing else): the helper validates it again
     // and only the setsebool command goes through pkexec. False when nothing was started.
     function applyBoolean(name: string, value: string, scope: string): bool {
+        // One authorization prompt at a time: not while the permissive domains are being read (nor while
+        // the process of a stopped read has not ended: its prompt may still be open).
         if (applying || applyProcess.running || actionApplying || actionProcess.running || terminal.running
-                || !previewMatches(name, value, scope))
+                || permissiveLoading || permissiveRunning || !previewMatches(name, value, scope))
             return false;
         applying = true;
         applyStarting = true;
@@ -712,6 +764,218 @@ Scope {
         return true;
     }
 
+    // ---- Permissive domains ------------------------------------------------------------------
+
+    // A key from the white list, or the failure of this read (never the raw key, never "none").
+    function permissiveKey(value: var): string {
+        return typeof value === "string" && errorKeys.includes(value) ? value : "selinux.permissive_read_failed";
+    }
+
+    // The command the helper may show for the read: pkexec and the official program, nothing else.
+    function permissiveCommandMatches(command: var): bool {
+        return Contexts.permissiveCommandMatches(command);
+    }
+
+    // The domains of a good answer, or null: exactly `{name, kind}`, a type name and a known section.
+    function validPermissiveDomains(list: var): var {
+        if (!Array.isArray(list) || list.length > 1024)
+            return null;
+        const domains = [];
+        for (const entry of list) {
+            if (!entry || typeof entry !== "object" || Array.isArray(entry) || Object.keys(entry).length !== 2
+                    || typeof entry.name !== "string" || !/^[A-Za-z][A-Za-z0-9_.-]{0,127}$/.test(entry.name)
+                    || (entry.kind !== "builtin" && entry.kind !== "custom"))
+                return null;
+            domains.push({name: entry.name, kind: entry.kind});
+        }
+        return domains;
+    }
+
+    // Asks the helper for the exact command (it runs nothing with privileges). Nothing starts while a
+    // read is in progress or its process has not ended. False when nothing was asked.
+    function requestPermissivePreview(): bool {
+        if (permissiveLoading || permissiveStarting || permissiveRunning
+                || applying || applyProcess.running || actionApplying || actionProcess.running || terminal.running)
+            return false;
+        clearPermissivePreview();
+        permissivePreviewLoading = true;
+        permissivePreviewDeadline.restart();
+        // A process that was just stopped may still be ending: the new one starts when it has.
+        if (permissivePreviewProcess.running)
+            permissivePreviewRestart = true;
+        else
+            permissivePreviewStart();
+        return true;
+    }
+
+    function permissivePreviewStart(): void {
+        permissivePreviewRestart = false;
+        permissivePreviewStarting = true;
+        permissivePreviewProcess.command = [interpreter, "-B", helper, "preview-list-permissive"];
+        permissivePreviewProcess.running = true;
+    }
+
+    function clearPermissivePreview(): void {
+        permissivePreviewDeadline.stop();
+        permissivePreviewRestart = false;
+        permissivePreviewCommand = "";
+        permissivePreviewMessageKey = "";
+        permissivePreviewFailed = false;
+        permissivePreviewLoading = false;
+        permissivePreviewStarting = false;
+        killProcess(permissivePreviewProcess);
+    }
+
+    function failPermissivePreview(key: string): void {
+        permissivePreviewDeadline.stop();
+        permissivePreviewLoading = false;
+        permissivePreviewCommand = "";
+        permissivePreviewFailed = true;
+        permissivePreviewMessageKey = permissiveReadFailureKey(key);
+    }
+
+    function completePermissivePreview(code: int, exitStatus: int, response: string): void {
+        permissivePreviewStarting = false;
+        if (permissivePreviewRestart) {
+            permissivePreviewStart();
+            return;
+        }
+        if (!permissivePreviewLoading)
+            return;
+        if (code === 0 && exitStatus === 0 && typeof response === "string" && response.length <= 65536) {
+            try {
+                const parsed = JSON.parse(response);
+                if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.ok === "boolean") {
+                    if (!parsed.ok) {
+                        failPermissivePreview(permissiveKey(parsed.messageKey));
+                        return;
+                    }
+                    if (permissiveCommandMatches(parsed.command)) {
+                        permissivePreviewDeadline.stop();
+                        permissivePreviewCommand = parsed.command;
+                        // A good answer ends any failure of an earlier one: it is never ready and failed.
+                        permissivePreviewFailed = false;
+                        permissivePreviewMessageKey = "";
+                        permissivePreviewLoading = false;
+                        return;
+                    }
+                }
+            } catch (error) {}
+        }
+        failPermissivePreview("selinux.permissive_read_failed");
+    }
+
+    // Reads the list: only the command that is previewed on screen, after the confirmation. False when
+    // nothing was started.
+    function loadPermissive(): bool {
+        // One authorization prompt at a time: not while a change is applied either.
+        if (permissiveLoading || permissiveStarting || permissiveRunning || !permissivePreviewReady
+                || applying || applyProcess.running || actionApplying || actionProcess.running || terminal.running)
+            return false;
+        permissiveLoading = true;
+        permissiveStarting = true;
+        permissiveDiscarded = false;
+        // What the read runs is the command that was shown. The view closes the confirmation (closeRead in
+        // SelinuxSummaryView.qml) and with it clears the preview once the read has started.
+        permissiveCommand = permissivePreviewCommand;
+        permissiveStatus = "";
+        permissiveMessageKey = "";
+        permissiveDomains = [];
+        permissiveDeadline.restart();
+        permissiveProcess.command = [interpreter, "-B", helper, "list-permissive"];
+        permissiveProcess.running = true;
+        return true;
+    }
+
+    // Ends the read for good: its process is killed. Only for the time limit (the helper did not end
+    // by itself) and for the destruction of the service; a read that is merely dropped goes through
+    // discardPermissive().
+    function stopPermissive(): void {
+        permissiveDeadline.stop();
+        killProcess(permissiveProcess);
+        permissiveStarting = false;
+        permissiveLoading = false;
+        permissiveDiscarded = false;
+    }
+
+    // Drops the read in flight without stopping it: the helper cannot be cut off without leaving its
+    // authorization prompt open (killing it leaves pkexec alone in its unit), so the process is left to
+    // end by itself, the service stays busy until it has (permissiveRunning) and the answer is not
+    // taken. The time limit stays armed in case the helper hangs.
+    function discardPermissive(): void {
+        permissiveDiscarded = permissiveRunning || permissiveStarting;
+        permissiveLoading = false;
+        if (!permissiveDiscarded)
+            permissiveDeadline.stop();
+    }
+
+    // The time limit of the read: the helper did not end by itself. A dropped read fails silently.
+    function expirePermissive(): void {
+        const dropped = permissiveDiscarded;
+        stopPermissive();
+        if (!dropped)
+            failPermissive("selinux.timeout");
+    }
+
+    // What the last read said is only true when it was made: closing the window or reloading the page
+    // drops the read (its answer is not taken), the preview and the answer, so a list of an earlier
+    // moment is never shown as the current one. The next read asks for its authorization again, once
+    // the old process is gone.
+    function forgetPermissive(): void {
+        discardPermissive();
+        clearPermissivePreview();
+        permissiveStatus = "";
+        permissiveDomains = [];
+        permissiveMessageKey = "";
+        permissiveCommand = "";
+        permissiveForgotten();
+    }
+
+    // A read changes nothing, so no change is in doubt: any other failure of the helper (for instance
+    // `selinux.read_failed`) is the failure of this read, not another text. Four causes keep their own
+    // text: the helper does not run as root, there is no way to ask for authorization, the read took
+    // too long or its output was too large. The list and the preview of its command both show this key.
+    function permissiveReadFailureKey(key: string): string {
+        return key === "selinux.root_unsupported" || key === "selinux.privilege_unavailable"
+            || key === "selinux.timeout" || key === "selinux.output_too_large"
+            ? key : "selinux.permissive_read_failed";
+    }
+
+    function failPermissive(key: string): void {
+        permissiveStatus = "error";
+        permissiveDomains = [];
+        permissiveMessageKey = permissiveReadFailureKey(key);
+    }
+
+    function completePermissive(code: int, exitStatus: int, response: string): void {
+        permissiveDeadline.stop();
+        permissiveStarting = false;
+        // A dropped read ended by itself: the service is free again and its answer is not taken.
+        permissiveDiscarded = false;
+        if (!permissiveLoading)
+            return;
+        permissiveLoading = false;
+        if (code === 0 && exitStatus === 0 && typeof response === "string" && response.length <= 262144) {
+            try {
+                const parsed = JSON.parse(response);
+                if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.ok === "boolean") {
+                    if (!parsed.ok) {
+                        failPermissive(permissiveKey(parsed.messageKey));
+                        return;
+                    }
+                    const domains = validPermissiveDomains(parsed.domains);
+                    if (domains !== null && parsed.messageKey === "" && parsed.command === permissiveCommand) {
+                        permissiveDomains = domains;
+                        permissiveStatus = "ok";
+                        permissiveMessageKey = "";
+                        return;
+                    }
+                }
+            } catch (error) {}
+        }
+        failPermissive("selinux.permissive_read_failed");
+    }
+
     // ---- Fix of a suggestion and return to enforcing --------------------------------------
 
     // The request of one safe suggestion of the list on screen, or null.
@@ -867,7 +1131,8 @@ Scope {
     // Runs only the request whose exact commands are previewed on screen. False when nothing started.
     function applyActionRequest(request: var): bool {
         if (actionApplying || actionProcess.running || applying || applyProcess.running || terminal.running
-                || !actionPreviewReady || !sameAction(request, actionRequest))
+                || permissiveLoading || permissiveRunning || !actionPreviewReady
+                || !sameAction(request, actionRequest))
             return false;
         if (request.action === "apply-alert-fix") {
             keptFix = null;
@@ -948,7 +1213,8 @@ Scope {
     }
 
     // The confirmation is closed. Whatever the outcome, what this service shows and the change may
-    // have touched (the mode or the booleans) is read again; it keeps no file contexts or ports.
+    // have touched (the mode or the booleans) is read again; it keeps no file contexts or ports. The
+    // summary read (refresh) forgets the permissive domains read before.
     function afterAction(): void {
         clearActionPreview();
         if (lastAction === null)
@@ -1074,6 +1340,70 @@ Scope {
             service.failUnknownAction("selinux.timeout");
             service.afterAction();
         }
+    }
+
+    Timer {
+        id: permissivePreviewDeadline
+        interval: service.permissivePreviewTimeoutMs
+        repeat: false
+        onTriggered: {
+            service.permissivePreviewRestart = false;
+            service.failPermissivePreview("selinux.timeout");
+            service.killProcess(permissivePreviewProcess);
+        }
+    }
+
+    // After the limit the answer is not waited for: the list is an error, never an empty one.
+    Timer {
+        id: permissiveDeadline
+        interval: service.permissiveTimeoutMs
+        repeat: false
+        onTriggered: service.expirePermissive()
+    }
+
+    Process {
+        id: permissivePreviewProcess
+        stdinEnabled: false
+        stdout: StdioCollector { id: permissivePreviewOutput }
+        onStarted: service.permissivePreviewStarting = false
+        onRunningChanged: {
+            if (!running && service.permissivePreviewStarting) {
+                service.permissivePreviewStarting = false;
+                if (service.permissivePreviewRestart)
+                    service.permissivePreviewStart();
+                else if (service.permissivePreviewLoading)
+                    service.failPermissivePreview("selinux.permissive_read_failed");
+            }
+        }
+        onExited: (code, exitStatus) => service.completePermissivePreview(code, exitStatus,
+            permissivePreviewOutput.text)
+    }
+
+    Process {
+        id: permissiveProcess
+        stdinEnabled: false
+        stdout: StdioCollector { id: permissiveOutput }
+        onStarted: service.permissiveStarting = false
+        onRunningChanged: {
+            if (running)
+                return;
+            // A dropped read that is gone has nothing to say: the service is free again.
+            const dropped = service.permissiveDiscarded;
+            service.permissiveDiscarded = false;
+            if (dropped)
+                permissiveDeadline.stop();
+            if (service.permissiveStarting) {
+                permissiveDeadline.stop();
+                service.permissiveStarting = false;
+                if (!dropped) {
+                    service.permissiveLoading = false;
+                    service.failPermissive("selinux.permissive_read_failed");
+                }
+            }
+        }
+        // A read that was stopped (time limit) or dropped (window closed) says nothing when its
+        // process ends.
+        onExited: (code, exitStatus) => service.completePermissive(code, exitStatus, permissiveOutput.text)
     }
 
     Process {

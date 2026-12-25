@@ -79,6 +79,11 @@ Scope {
     // Nothing runs and no re-read of an unconfirmed change is waiting: a new request may start
     // without taking that re-read (and its warning) away.
     readonly property bool settled: !busy && !rereadPending
+    // The running request may ask Polkit for an authorization: the read with authorization
+    // (`status-auth`) and every change. The plain reads (`status`, `connections`, `logs`) never do.
+    // The terminal that asks for the password is separate (`terminalRunning`).
+    readonly property bool authorizing: busy && pendingRequest.length > 0
+        && (pendingRequest[0] === "status-auth" || isChange(pendingRequest))
     readonly property bool terminalRunning: terminal.running
 
     // Exact preview of the pending confirmation (see requestPreview).

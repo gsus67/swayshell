@@ -2720,7 +2720,7 @@ ShellRoot {
         # Security UI, so it stays outside this glob on purpose.
         pattern = re.compile(r"security|firewall|selinux", re.IGNORECASE)
         # Shared Security components whose names do not match the glob.
-        components = {"CommandConfirmationCard.qml", "MissingPackageCard.qml"}
+        components = {"CommandConfirmationCard.qml", "MissingPackageCard.qml", "AuthorizationNotice.qml"}
         paths = sorted(path for path in (ROOT / "shell").rglob("*.qml")
                        if pattern.search(str(path.relative_to(ROOT / "shell"))) or path.name in components)
         names = {path.name for path in paths}

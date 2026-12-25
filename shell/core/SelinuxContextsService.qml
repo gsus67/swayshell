@@ -40,7 +40,7 @@ Scope {
         "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
         "selinux.preflight.read_failed", "selinux.preflight.ports_not_loaded", "selinux.alerts_missing",
         "selinux.alerts_unreadable", "selinux.alert_not_applicable", "selinux.enforcing_unchanged",
-        "selinux.mode_failed", "selinux.interrupted"]
+        "selinux.mode_failed", "selinux.interrupted", "selinux.permissive_read_failed"]
     // A change that ends with one of these may have been made (UNCERTAIN_KEYS in the helper).
     readonly property var uncertainKeys: ["selinux.timeout", "selinux.interrupted"]
     // What a finished action answers with, per action. The reads of the port rules have no key of

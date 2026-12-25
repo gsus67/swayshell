@@ -3719,9 +3719,65 @@ ShellRoot {
             const loadedPolicies = incomingPolicy.text === I18n.t("firewall.policy_deny")
                 && outgoingPolicy.text === I18n.t("firewall.policy_allow")
                 && serviceRow.detail === I18n.t("firewall.allowed");
+            // One authorization prompt at a time: while the read of the permissive domains of SELinux waits for
+            // its authorization (the window sets the flag) nothing of the firewall can be changed, and a change
+            // that was waiting for confirmation is dropped.
+            confirmView.pendingConfirmation = null;
+            const permissiveFreeBefore = confirmView.canMutateNow && confirmView.readyToMutate;
+            confirmView.armConfirmation({kind: "port", port: "8080", protocol: "tcp"});
+            const permissiveWasArmed = confirmView.confirming;
+            confirmView.permissiveBusy = true;
+            const permissiveDropped = !confirmView.confirming && !confirmView.canMutateNow
+                && !confirmView.readyToMutate && !confirmView.rulesEditable;
+            confirmView.armConfirmation({kind: "port", port: "8080", protocol: "tcp"});
+            const permissiveNoArm = !confirmView.confirming;
+            confirmView.permissiveBusy = false;
+            const permissiveFreeAfter = confirmView.canMutateNow && confirmView.readyToMutate;
+            confirmView.pendingConfirmation = null;
+            // The same while another service of the window holds a prompt (the SELinux service, the contexts,
+            // the terminal that installs a package: the window sets `windowWorking`), and the terminal that
+            // installs firewalld (it asks for the sudo password) waits for both.
+            confirmView.armConfirmation({kind: "port", port: "8080", protocol: "tcp"});
+            const windowWasArmed = confirmView.confirming;
+            const terminalFree = !confirmView.terminalBlocked;
+            confirmView.windowWorking = true;
+            const windowDropped = !confirmView.confirming && !confirmView.canMutateNow
+                && !confirmView.readyToMutate && !confirmView.rulesEditable && confirmView.terminalBlocked;
+            confirmView.armConfirmation({kind: "port", port: "8080", protocol: "tcp"});
+            const windowNoArm = !confirmView.confirming;
+            confirmView.windowWorking = false;
+            confirmView.permissiveBusy = true;
+            const readBlocksTerminal = confirmView.terminalBlocked;
+            confirmView.permissiveBusy = false;
+            const windowFreeAfter = confirmView.canMutateNow && confirmView.readyToMutate
+                && !confirmView.terminalBlocked;
+            confirmView.pendingConfirmation = null;
+            const permissiveHolds = permissiveFreeBefore && permissiveWasArmed && permissiveDropped
+                && permissiveNoArm && permissiveFreeAfter && windowWasArmed && terminalFree && windowDropped
+                && windowNoArm && readBlocksTerminal && windowFreeAfter;
+            // Without an engine, the card of the missing package and the page wait for the same prompt: the
+            // person reads the reason once (the card's button still waits).
+            function waitNotices(item) {
+                let count = item.visible && item.text === I18n.t("security.authorization_wait") ? 1 : 0;
+                for (let i = 0; i < (item.children || []).length; i++) count += waitNotices(item.children[i]);
+                return count;
+            }
+            mockSvc.backend = "none";
+            mockSvc.canOpenTerminal = true;
+            const noticeIdle = waitNotices(confirmView) === 0;
+            confirmView.windowWorking = true;
+            const noticeWindow = waitNotices(confirmView) === 1 && confirmView.terminalBlocked;
+            confirmView.windowWorking = false;
+            confirmView.permissiveBusy = true;
+            const noticeRead = waitNotices(confirmView) === 1 && confirmView.terminalBlocked;
+            confirmView.permissiveBusy = false;
+            const noticeAfter = waitNotices(confirmView) === 0;
+            mockSvc.canOpenTerminal = false;
+            mockSvc.backend = "ufw";
+            const waitNoticeOnce = noticeIdle && noticeWindow && noticeRead && noticeAfter;
             const checks = [
-                authRequired, checking, readUnavailable, loadedPolicies, unknownPermanentDefaultsRuntime,
-                saveVisibleWithoutAdvanced, permanentDisabled, permanentSelectionBlocked,
+                permissiveHolds, waitNoticeOnce, authRequired, checking, readUnavailable, loadedPolicies,
+                unknownPermanentDefaultsRuntime, saveVisibleWithoutAdvanced, permanentDisabled, permanentSelectionBlocked,
                 permanentConfirmationBlocked, runtimeStillAvailable, permanentRevoked,
                 runtimeDefault, permanentSent, removeDefaultsRuntime, permanentRemoved, diffVisible,
                 helperRestricted, saveArmed, saveCanceled, saveCanceledCannotRun, saveConfirmedOnce, saveBlocked,
