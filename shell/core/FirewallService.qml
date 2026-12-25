@@ -19,6 +19,10 @@ Scope {
     // What each zone does with traffic no rule covers, by zone name: "default", "ACCEPT", "DROP" or "%%REJECT%%".
     // A zone that is not listed has an unknown target.
     property var zoneTargets: ({})
+    // The zones in use (with an interface or a source), and the zones with the target ACCEPT whose rules, read in
+    // execution, end in a reject of the rest: only those keep filtering. An ACCEPT zone not listed is open.
+    property var activeZones: []
+    property var rejectingZones: []
     property var ruleZones: []
     property string ruleZone: ""
     // Network interfaces with the zone each one is in: {name, zone, assigned}.
@@ -56,6 +60,8 @@ Scope {
     property bool loading: false
     property bool busy: false
     property string messageKey: ""
+    // The zone a refusal is about (the message names it), when it has one.
+    property string messageZone: ""
     property bool messageIsError: false
     // A second cause (a catalog key) and what the failed command said; both show under the message.
     property string causeKey: ""
@@ -168,6 +174,7 @@ Scope {
             uncertainKey = "";
         messageKey = uncertainKey;
         messageIsError = uncertainKey !== "";
+        messageZone = "";
         causeKey = "";
         detail = "";
         timedOut = false;
@@ -306,6 +313,7 @@ Scope {
             // A local validation: the cause and detail of an earlier failure must not show under this message.
             messageKey = "firewall.port_invalid";
             messageIsError = true;
+            messageZone = "";
             causeKey = "";
             detail = "";
             return false;
@@ -448,6 +456,7 @@ Scope {
         messageKey = errorKey;
         messageIsError = true;
         // applyResponse sets the cause and detail the helper gave right after this call.
+        messageZone = "";
         causeKey = "";
         detail = "";
     }
@@ -480,6 +489,10 @@ Scope {
             zones = data.zones;
         if (data.zoneTargets && typeof data.zoneTargets === "object" && !Array.isArray(data.zoneTargets))
             zoneTargets = data.zoneTargets;
+        if (Array.isArray(data.activeZones))
+            activeZones = data.activeZones;
+        if (Array.isArray(data.rejectingZones))
+            rejectingZones = data.rejectingZones;
         if (Array.isArray(data.interfaces))
             interfaces = data.interfaces;
         if (Array.isArray(data.ruleZones)) {
@@ -521,6 +534,7 @@ Scope {
             failRequest(messageKey || "firewall.action_failed");
         causeKey = typeof data.causeKey === "string" ? data.causeKey : "";
         detail = typeof data.detail === "string" ? data.detail : "";
+        messageZone = typeof data.messageZone === "string" ? data.messageZone : "";
         if (messageKey === "firewall.polkit_agent_missing")
             authRetry = pendingRequest;
         if (data.ok && messageKey === "firewall.rule_added" && pendingRequest[0] === "add-port")

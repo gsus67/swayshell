@@ -1,0 +1,141 @@
+"""A zone with the ACCEPT target that ends in a reject of the rest filters (nm-shared, libvirt) (#467).
+
+Only that pattern is recognized, only from the rules in execution, and whatever cannot be checked fails closed.
+"""
+
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
+sys.path.insert(0, str(ROOT / "lib"))
+
+from swayshell import firewall as fw
+from swayshell import firewalld_dbus as dbus
+
+NM_SHARED = ['rule priority="32767" reject']
+
+
+class RichRulesRejectTheRestTests(unittest.TestCase):
+    def test_the_shared_connection_zones_are_recognized(self):
+        for rules in (NM_SHARED,
+                      ['rule priority="32767" drop'],
+                      ['rule priority="32767" reject type="icmp-host-prohibited"'],
+                      ['rule priority="32767" log prefix="x" level="info" limit value="1/m" reject'],
+                      ['rule priority="-10" service name="ssh" accept', 'rule priority="32767" reject'],
+                      # At the same priority firewalld evaluates what denies before what allows.
+                      ['rule priority="32767" accept', 'rule priority="32767" reject']):
+            with self.subTest(rules=rules):
+                self.assertTrue(fw.rich_rules_reject_the_rest(rules))
+
+    def test_anything_that_is_not_a_final_reject_of_everything_is_not(self):
+        for rules in ([],
+                      # Without a reject, or one that only covers part of the traffic.
+                      ['rule priority="32767" family="ipv4" reject'],
+                      ['rule priority="32767" service name="ssh" reject'],
+                      ['rule priority="32767" port port="22" protocol="tcp" reject'],
+                      ['rule priority="32767" source address="10.0.0.0/8" reject'],
+                      ['rule priority="32767" masquerade'],
+                      ['rule priority="32767" accept'],
+                      # An accept without conditions that is evaluated before the reject.
+                      ['rule priority="-10" accept', 'rule priority="32767" reject'],
+                      ['rule accept', 'rule priority="32767" reject'],
+                      # Not understood: a rule that cannot be read, or text that is not a rule at all.
+                      ['rule priority="32767" reject', "not a rule"],
+                      ['rule priority="32767" reject', 'rule "unclosed'],
+                      ['rule priority="32767" bogus-word reject']):
+            with self.subTest(rules=rules):
+                self.assertFalse(fw.rich_rules_reject_the_rest(rules))
+
+    def test_what_is_not_a_list_of_text_rules_is_not_recognized(self):
+        for rules in (None, 'rule priority="32767" reject', {"a": 1}, 3, [None], [["rule", "reject"]],
+                      [b"rule reject"]):
+            with self.subTest(rules=rules):
+                self.assertFalse(fw.rich_rules_reject_the_rest(rules))
+
+    def test_a_log_prefix_cannot_pass_for_the_action(self):
+        for rules in (['rule priority="32767" service name="ssh" log prefix="reject" accept'],
+                      ['rule priority="32767" log prefix="reject"']):
+            with self.subTest(rules=rules):
+                self.assertFalse(fw.rich_rules_reject_the_rest(rules))
+
+
+class FilteringZoneTests(unittest.TestCase):
+    def test_accept_filters_only_with_a_verified_final_reject(self):
+        self.assertEqual(fw.validate_filtering_zone("nm-shared", "ACCEPT", True), "nm-shared")
+        for verified in (False, None, "yes", 1):
+            with self.subTest(verified=verified), self.assertRaises(fw.FirewallError) as refused:
+                fw.validate_filtering_zone("nm-shared", "ACCEPT", verified)
+            self.assertEqual(str(refused.exception), "firewall.zone_open_refused")
+        with self.assertRaises(fw.FirewallError) as refused:
+            fw.validate_filtering_zone("nm-shared", "ACCEPT")
+        self.assertEqual(str(refused.exception), "firewall.zone_open_refused")
+
+    def test_the_final_reject_never_rescues_trusted_or_an_unknown_target(self):
+        for zone, target, key in (("trusted", "ACCEPT", "firewall.zone_open_refused"),
+                                  ("lab", "CONTINUE", "firewall.zone_target_unknown"),
+                                  ("lab", "", "firewall.zone_target_unknown"),
+                                  ("lab", None, "firewall.zone_target_unknown")):
+            with self.subTest(zone=zone, target=target), self.assertRaises(fw.FirewallError) as refused:
+                fw.validate_filtering_zone(zone, target, True)
+            self.assertEqual(str(refused.exception), key)
+
+    def test_the_zone_read_in_execution_carries_the_verdict(self):
+        def client(target, rules=None):
+            client = Mock()
+            client.get_zone_settings.return_value = {"target": target, **({"rules_str": rules} if rules else {})}
+            return client
+
+        self.assertEqual(fw.read_filtering_zone(client("ACCEPT", NM_SHARED), "nm-shared"),
+                         ("nm-shared", "ACCEPT", True))
+        self.assertEqual(fw.read_filtering_zone(client("default"), "work"), ("work", "default", False))
+        for rules in (None, ['rule family="ipv4" reject']):
+            with self.subTest(rules=rules), self.assertRaises(fw.FirewallError) as refused:
+                fw.read_filtering_zone(client("ACCEPT", rules), "lab")
+            self.assertEqual(str(refused.exception), "firewall.zone_open_refused")
+        broken = Mock()
+        broken.get_zone_settings.side_effect = dbus.FirewalldDBusError("failed")
+        with self.assertRaises(fw.FirewallError) as refused:
+            fw.read_filtering_zone(broken, "lab")
+        self.assertEqual(str(refused.exception), "firewall.zone_target_unknown")
+
+
+class RejectingZonesOfThePayloadTests(unittest.TestCase):
+    def test_a_runtime_read_names_the_accept_zones_that_reject_the_rest(self):
+        for settings, expected in (({"target": "ACCEPT", "rules_str": NM_SHARED}, True),
+                                   ({"target": "accept", "rules_str": NM_SHARED}, True),
+                                   ({"target": "ACCEPT"}, False),
+                                   ({"target": "ACCEPT", "rules_str": ['rule family="ipv4" reject']}, False),
+                                   # A zone that does not accept everything is not "rejecting" in this sense.
+                                   ({"target": "default", "rules_str": NM_SHARED}, False),
+                                   ({"target": "DROP", "rules_str": NM_SHARED}, False),
+                                   (None, False), ("ACCEPT", False)):
+            with self.subTest(settings=settings):
+                self.assertIs(fw._dbus_rejects_rest(settings), expected)
+
+    def test_a_full_listing_names_the_accept_zones_that_reject_the_rest(self):
+        sections = {
+            "nm-shared": ["nm-shared (active)", "  target: ACCEPT", "  interfaces: virbr0", "  rich rules: ",
+                          '\trule priority="32767" reject'],
+            "lab": ["lab (active)", "  target: ACCEPT", "  rich rules: ",
+                    '\trule priority="32767" family="ipv4" reject'],
+            "open": ["open (active)", "  target: ACCEPT"],
+            "work": ["work (active)", "  target: default", "  rich rules: ", '\trule priority="32767" reject'],
+        }
+        targets = {"nm-shared": "ACCEPT", "lab": "ACCEPT", "open": "ACCEPT", "work": "default"}
+        self.assertEqual(fw._listed_rejecting_zones(sections, targets), ["nm-shared"])
+        # A target that was not read is never taken for ACCEPT-plus-reject.
+        self.assertEqual(fw._listed_rejecting_zones(sections, {}), [])
+
+    def test_a_rule_shown_cut_is_not_the_whole_rule(self):
+        sections = {"nm-shared": ["nm-shared (active)", "  target: ACCEPT", "  rich rules: ",
+                                  '\trule priority="32767" reject' + " " * 3 + "x" * 5000]}
+        self.assertEqual(fw._listed_rejecting_zones(sections, {"nm-shared": "ACCEPT"}), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

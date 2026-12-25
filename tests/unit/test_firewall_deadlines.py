@@ -62,6 +62,8 @@ DBUS_READ_PRIVILEGED = fw.DBUS_READ_PRIVILEGED_SECONDS + KILL
 DBUS_OWNER = call(firewalld_dbus.READ_TIMEOUT_SECONDS + 1)
 DBUS_WRITE = DBUS_OWNER + call(firewalld_dbus.WRITE_TIMEOUT_SECONDS + 1)
 DBUS_DEFAULT_ZONE = 2 * DBUS_OWNER
+# The target of a zone is read from firewalld before it is bound (#467): the owner, then the read.
+DBUS_ZONE_READ = 2 * DBUS_OWNER
 # The commands of the firewalld CLI read, one by one (the state, its unit, the default zone, the zones...).
 # The two listings may open the Polkit dialog themselves: each waits as long as it takes to type the password.
 AUTHORIZED_READ = call(fw.READ_PRIVILEGED_TIMEOUT_SECONDS)
@@ -79,14 +81,16 @@ WRITE = privileged(fw.WRITE_TIMEOUT_SECONDS)
 PRIVILEGED = {
     "status-auth, ufw": DETECT + BOOT + WRITE,
     "status-auth, firewalld": READ_FIREWALLD_PRIVILEGED + PERMANENT_READ,
-    "set-zone, set-enabled": DETECT + DBUS_WRITE + READ_FIREWALLD,
+    "set-zone, set-enabled": DETECT + DBUS_ZONE_READ + DBUS_WRITE + READ_FIREWALLD,
     "a change of ufw": DETECT + WRITE + DETECT + BOOT + UFW_READ_UNPRIVILEGED,
-    "save-permanent": DETECT + WRITE + READ_FIREWALLD,
-    "set-interface, runtime": DETECT + DBUS_WRITE + READ_FIREWALLD,
+    # The zones in use are read from firewalld first, all of them within the deadline of one read.
+    "save-permanent": DETECT + DBUS_READ + WRITE + READ_FIREWALLD,
+    "set-interface, runtime": DETECT + DBUS_ZONE_READ + DBUS_WRITE + READ_FIREWALLD,
     "rule, runtime": DETECT + DBUS_DEFAULT_ZONE + DBUS_WRITE + READ_FIREWALLD_PRIVILEGED,
 }
 PERMANENT = {
-    "set-interface, permanent": DETECT + DBUS_WRITE + WRITE + READ_FIREWALLD,
+    # The target is read twice: before the runtime change and again before the privileged write.
+    "set-interface, permanent": DETECT + 2 * DBUS_ZONE_READ + DBUS_WRITE + WRITE + READ_FIREWALLD,
     "rule, permanent": (DETECT + DBUS_DEFAULT_ZONE + DBUS_WRITE + WRITE
                         + READ_FIREWALLD_PRIVILEGED + PERMANENT_READ),
 }
@@ -140,6 +144,12 @@ class FakeClient:
     def get_default_zone(self):
         return "public"
 
+    def get_active_zones(self):
+        return {}
+
+    def get_zone_settings(self, zone):
+        return {"target": "default"}
+
     def add_port(self, *_):
         return None
 
@@ -183,13 +193,15 @@ class WorstCaseTests(unittest.TestCase):
         # commands take is measured on the tape and the D-Bus calls (a fake client) are priced from the
         # client's own limits. Each of them has to fit in the entry that the deadline was calculated from.
         write_and_read = DBUS_WRITE + DBUS_READ
-        rule = DBUS_DEFAULT_ZONE + DBUS_WRITE + DBUS_READ_PRIVILEGED  # the read after a rule is privileged
+        zone_write = DBUS_ZONE_READ + write_and_read  # the target of the zone is read first
+        both_reads = 2 * DBUS_ZONE_READ + write_and_read  # and again at the privileged write
+        rule =DBUS_DEFAULT_ZONE + DBUS_WRITE + DBUS_READ_PRIVILEGED  # the read after a rule is privileged
         paths = (
-            (PRIVILEGED, "set-zone, set-enabled", "set-zone", ["public"], 0, write_and_read),
+            (PRIVILEGED, "set-zone, set-enabled", "set-zone", ["public"], 0, zone_write),
             (PRIVILEGED, "set-zone, set-enabled", "set-enabled", ["on"], 0, write_and_read),
-            (PRIVILEGED, "set-interface, runtime", "set-interface", ["eth0", "public"], 0, write_and_read),
+            (PRIVILEGED, "set-interface, runtime", "set-interface", ["eth0", "public"], 0, zone_write),
             (PERMANENT, "set-interface, permanent", "set-interface", ["eth0", "public", "--permanent"], 0,
-             write_and_read),
+             both_reads),
             (PRIVILEGED, "rule, runtime", "add-port", ["8080", "tcp"], 2, rule),
             (PRIVILEGED, "rule, runtime", "remove-port", ["8080", "tcp"], 2, rule),
             (PRIVILEGED, "rule, runtime", "add-service", ["ssh"], 2, rule),
@@ -205,12 +217,13 @@ class WorstCaseTests(unittest.TestCase):
                 if table is PERMANENT:  # the write that persists it is the privileged command
                     self.assertTrue(any(argv[0] == SYSTEMD_RUN for argv, _ in tape.calls))
 
-        # The runtime save has no D-Bus part of its own, but its read of the state goes through the bus.
+        # The runtime save reads the zones in use from the bus first (one shared deadline), and its read of
+        # the state afterwards goes through the bus too.
         tape = Tape(ufw_active=False, auth_states=0)
         with patch.object(fw, "FirewalldClient", lambda **_: FakeClient()):
             fw.perform_action("save-permanent", [], runner=tape, **self.options)
         self.assertTrue(any(argv[0] == SYSTEMD_RUN for argv, _ in tape.calls))
-        self.assertLessEqual(tape.seconds + DBUS_READ, PRIVILEGED["save-permanent"])
+        self.assertLessEqual(tape.seconds + 2 * DBUS_READ, PRIVILEGED["save-permanent"])
 
     def test_the_interface_waits_for_the_slowest_path(self):
         permanent, privileged_ms, other = self.qml_deadlines()

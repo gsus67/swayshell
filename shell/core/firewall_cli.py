@@ -66,6 +66,7 @@ def _main(arguments, **options):
             return preview_action(
                 arguments[3], arguments[4:], backend=arguments[1], default_zone=arguments[2],
                 binaries=options.get("binaries"), env=options.get("env"),
+                dbus_client=options.get("dbus_client"), runner=options.get("runner"),
             )
         if not arguments or arguments[0] == "status":
             return read_status(privileged=False, **options)
@@ -182,7 +183,8 @@ def terminal_main(arguments):
         result = {**result, "ok": False, "messageKey": "firewall." + key}
     with using_language(language):
         if result.get("messageKey"):
-            print(t(result["messageKey"]))
+            # A refusal that names a zone (already validated as a zone name) fills the {zone} of its message.
+            print(t(result["messageKey"], zone=str(result.get("messageZone") or "")))
         if not result.get("ok"):
             for line in _error_lines(result):
                 print(line)
