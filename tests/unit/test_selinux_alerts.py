@@ -741,7 +741,7 @@ class ParserTests(unittest.TestCase):
                 text = start + line * 400_000
                 began = time.perf_counter()
                 result = sa.parse_sealert_output(text)
-                self.assertLess(time.perf_counter() - began, 15)
+                self.assertLess(time.perf_counter() - began, 10)
                 self.assertEqual((result["ok"], result["total"]), (True, 1))
                 tracemalloc.start()
                 try:
@@ -753,13 +753,14 @@ class ParserTests(unittest.TestCase):
 
     def test_the_longest_output_is_read_inside_the_budget_of_the_listing(self):
         # The worst parse is the maximum of the shortest lines (about 3.8 s here). With 60 s of
-        # `sealert` and up to 10 s of `getsebool` it stays far from the 90 s window of the shell.
+        # `sealert`, up to 10 s of `getsebool` and the 10 s allowed here (60+10+10=80 s) it stays
+        # inside the 90 s window of the shell.
         head = "SELinux is preventing /usr/bin/x from read access on the file /srv/a.\n\n"
         text = head + "a\n" * ((sa.MAX_INPUT_CHARS - len(head)) // 2)
         self.assertLessEqual(len(text), sa.MAX_INPUT_CHARS)
         began = time.perf_counter()
         result = sa.parse_sealert_output(text)
-        self.assertLess(time.perf_counter() - began, 15)
+        self.assertLess(time.perf_counter() - began, 10)
         self.assertEqual((result["ok"], result["total"]), (True, 1))
 
     def test_the_lines_and_the_search_of_a_split_word_do_not_depend_on_how_the_text_is_cut(self):
