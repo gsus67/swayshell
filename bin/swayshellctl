@@ -1782,7 +1782,7 @@ def execute(args, config_dir):
         for copy in restored:
             report_restored_tiles(copy)
         sway_colors = changed is None or any(
-            key in {"theme", "theme.source", "accent", "panelMode", "font"} for key, _ in appearance
+            key in {"theme", "theme.source", "accent", "panelMode", "font", "textScale"} for key, _ in appearance
         )
         if args.action in {"apply", "appearance"} and not prepare and sway_colors:
             try:

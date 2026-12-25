@@ -225,6 +225,27 @@ class InstallerProtocolTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"LC_ALL": "en", "LANG": "en_US.UTF-8"}):
             self.assertEqual(HELPER["build_catalog"](self.directory)["lang"], "es")
 
+    def test_window_text_scale_is_read_from_config_json_and_is_one_hundred_before_it_exists(self):
+        # No config.json (a first install), or one that does not declare it: the window looks as it always did.
+        self.assertEqual(HELPER["build_catalog"](self.directory)["textScale"], 100)
+        config = self.directory / "config.json"
+        for raw, expected in (('{"lang": "es"}', 100), ('{"textScale": null}', 100), ('{"textScale": 99}', 100),
+                              ('{"textScale": "130"}', 100), ('{"textScale": true}', 100),
+                              ('{"textScale": 130.0}', 100), ('{"textScale": 115}', 115),
+                              ('{"textScale": 130}', 130), ('{"textScale": 150}', 150)):
+            with self.subTest(config=raw):
+                config.write_text(raw, encoding="utf-8")
+                self.assertEqual(HELPER["build_catalog"](self.directory)["textScale"], expected)
+
+    def test_window_scales_its_sizes_from_the_catalog_and_keeps_none_fixed(self):
+        source = (ROOT / "shell/installer/installer.qml").read_text(encoding="utf-8")
+        self.assertIn("catalog.textScale", source)
+        self.assertIn("function sz(", source)
+        # Every font and the window itself go through the scale: no literal pixel size is left.
+        self.assertEqual(re.findall(r"font\.pixelSize:\s*\d", source), [])
+        self.assertIn("implicitWidth: root.fit(720,", source)
+        self.assertIn("implicitHeight: root.fit(520,", source)
+
     def test_catalog_lists_the_required_packages_without_making_them_selectable(self):
         catalog = HELPER["build_catalog"](self.directory, required=["papirus|papirus-icon-theme", "foot|foot", "bad"])
         self.assertEqual(catalog["required"], [{"id": "papirus", "name": "papirus-icon-theme"},
@@ -600,7 +621,17 @@ class InstallScriptWindowTests(unittest.TestCase):
 @unittest.skipUnless(shutil.which("quickshell"), "quickshell is not installed")
 class InstallerWindowProbe(unittest.TestCase):
     def test_preview_walks_through_the_steps_without_qml_errors(self):
+        self.walk_through_the_steps(None)
+
+    def test_preview_with_a_declared_text_scale_walks_through_the_steps_without_qml_errors(self):
+        self.walk_through_the_steps(150)
+
+    def walk_through_the_steps(self, text_scale):
         with tempfile.TemporaryDirectory() as directory:
+            if text_scale is not None:
+                config = Path(directory) / "config" / "swayshell"
+                config.mkdir(parents=True)
+                (config / "config.json").write_text(json.dumps({"textScale": text_scale}), encoding="utf-8")
             env = {
                 **isolated_environment(directory, directory),
                 "XDG_CONFIG_HOME": str(Path(directory) / "config"), "SWAYSHELL_INSTALLER_AUTO": "1",

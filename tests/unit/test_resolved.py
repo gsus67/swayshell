@@ -143,6 +143,32 @@ class ResolvedTests(unittest.TestCase):
                 self.assertEqual(result, {**value, "textScale": None})
                 self.assertEqual(warned, [])
 
+    def test_the_bar_grows_with_the_text_scale_up_to_ninety_six_and_is_unchanged_without_it(self):
+        value = self.candidate()
+        for height, scale, grown in ((26, 100, 26), (26, 115, 30), (26, 130, 34), (26, 150, 39),
+                                     (40, 150, 60), (64, 150, 96), (96, 130, 96), (24, 115, 28)):
+            with self.subTest(height=height, textScale=scale):
+                value["bar"]["height"] = height
+                value["textScale"] = scale
+                self.assertEqual(self.sanitize(value)["bar"]["height"], grown)
+                # The layout state the shell compares is built from this runtime, so it grows too.
+                self.assertEqual(self.sanitize(self.sanitize(value), "layoutState")["bar"]["height"], grown)
+        for undeclared in (None, "missing"):
+            with self.subTest(textScale=undeclared):
+                value["bar"]["height"] = 26
+                value["textScale"] = None
+                if undeclared == "missing":
+                    del value["textScale"]
+                self.assertEqual(self.sanitize(value)["bar"]["height"], 26)
+
+    def test_the_raw_bar_height_is_validated_before_it_is_scaled(self):
+        value = self.candidate()
+        value["textScale"] = 150
+        for height in (23, 97, 26.5, "26"):
+            with self.subTest(height=height):
+                value["bar"]["height"] = height
+                self.assertIsNone(self.sanitize(value))
+
     def test_an_invalid_text_scale_falls_back_with_a_warning_and_keeps_the_rest_of_the_runtime(self):
         value = self.candidate()
         for bad in (0, 99, 120, 151, "130", 1.15, 130.5, True, [], {}):

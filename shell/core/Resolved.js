@@ -305,6 +305,12 @@ function overflowEntries(runtime) {
 }
 
 // The bar islands without the hidden modules; an island left empty disappears.
+// The bar text is derived from the bar height, so the bar grows with the interface text size (textScale, in
+// percent; null is 100) and its text is not cut: the configured height at 100 %, in proportion above, 96 at most.
+function scaledBarHeight(height, textScale) {
+    return Math.min(96, Math.round(height * (textScale ?? 100) / 100));
+}
+
 function barIslands(islands, hidden) {
     return islands.map(group => group.filter(id => !hidden.includes(id))).filter(group => group.length);
 }
@@ -425,7 +431,7 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
         panels: validPanels ? panels : {background: {mode: "auto"}}, font: font, textScale: textScale,
         dock: dockState(candidate.dock),
         bar: {
-            position: bar.position, height: bar.height, margin: bar.margin,
+            position: bar.position, height: scaledBarHeight(bar.height, textScale), margin: bar.margin,
             taskbarGrouping: bar.taskbarGrouping === "independent" ? "independent" : "combined",
             look: look === "catppuccin" ? look : "swayshell", style: style, iconSet: iconSet,
             background: validBackground ? background : undefined,

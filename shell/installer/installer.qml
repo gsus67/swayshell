@@ -35,6 +35,21 @@ ShellRoot {
     readonly property color accent: palette.accent || "#89b4fa"
     readonly property color critical: palette.critical || "#f38ba8"
     readonly property color edge: Qt.rgba(ink.r, ink.g, ink.b, 0.16)
+    // Interface text size in percent (textScale of config.json, which scripts/installer_ui.py puts in the
+    // catalog): 100 when it is missing or invalid, so before the setting exists the window looks as it always did.
+    readonly property int textScale: [100, 115, 130, 150].includes(catalog.textScale) ? catalog.textScale : 100
+    // The window never grows past the smallest screen, and never shrinks under its size at 100 %.
+    readonly property int smallestWidth: Quickshell.screens.reduce((least, screen) => Math.min(least, screen.width), 1 << 30)
+    readonly property int smallestHeight: Quickshell.screens.reduce((least, screen) => Math.min(least, screen.height), 1 << 30)
+
+    // A size in pixels at 100 %, grown with the text.
+    function sz(size) {
+        return Math.round(size * textScale / 100);
+    }
+
+    function fit(size, available) {
+        return Math.max(size, Math.min(sz(size), available - 32));
+    }
 
     function parse(text) {
         try {
@@ -203,9 +218,9 @@ ShellRoot {
         property color fill
         property color ink
         property color edge
-        implicitHeight: 36
-        leftPadding: 18
-        rightPadding: 18
+        implicitHeight: root.sz(36)
+        leftPadding: root.sz(18)
+        rightPadding: root.sz(18)
         background: Rectangle {
             radius: 10
             color: action.fill
@@ -217,7 +232,7 @@ ShellRoot {
             text: action.text
             textFormat: Text.PlainText
             color: action.ink
-            font.pixelSize: 14
+            font.pixelSize: root.sz(14)
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
         }
@@ -229,7 +244,7 @@ ShellRoot {
         property color accent
         property color edge
         property string detail: ""
-        implicitHeight: detail ? 40 : 28
+        implicitHeight: root.sz(detail ? 40 : 28)
         checkable: true
         contentItem: Item {
             Rectangle {
@@ -265,7 +280,7 @@ ShellRoot {
                     text: toggle.text
                     textFormat: Text.PlainText
                     color: toggle.ink
-                    font.pixelSize: 13
+                    font.pixelSize: root.sz(13)
                     elide: Text.ElideRight
                 }
                 Text {
@@ -275,7 +290,7 @@ ShellRoot {
                     textFormat: Text.PlainText
                     color: toggle.ink
                     opacity: 0.65
-                    font.pixelSize: 11
+                    font.pixelSize: root.sz(11)
                     elide: Text.ElideRight
                 }
             }
@@ -284,7 +299,7 @@ ShellRoot {
 
     component Heading: Text {
         textFormat: Text.PlainText
-        font.pixelSize: 13
+        font.pixelSize: root.sz(13)
         font.bold: true
         topPadding: 6
     }
@@ -293,10 +308,10 @@ ShellRoot {
         id: window
         // Constant: the installer asks Sway to float and centre this title.
         title: "swayshell-installer"
-        implicitWidth: 720
-        implicitHeight: 520
-        minimumSize: Qt.size(720, 520)
-        maximumSize: Qt.size(720, 520)
+        implicitWidth: root.fit(720, root.smallestWidth)
+        implicitHeight: root.fit(520, root.smallestHeight)
+        minimumSize: Qt.size(implicitWidth, implicitHeight)
+        maximumSize: Qt.size(implicitWidth, implicitHeight)
         color: root.base
         onVisibleChanged: if (!visible) Qt.quit()
 
@@ -319,7 +334,7 @@ ShellRoot {
                 Text {
                     text: "swayshell"
                     color: root.accent
-                    font.pixelSize: 22
+                    font.pixelSize: root.sz(22)
                     font.bold: true
                 }
                 Text {
@@ -328,7 +343,7 @@ ShellRoot {
                         : root.phase === "error" ? "installer.error_title" : "installer.done_title")
                     textFormat: Text.PlainText
                     color: root.muted
-                    font.pixelSize: 13
+                    font.pixelSize: root.sz(13)
                 }
             }
 
@@ -387,7 +402,8 @@ ShellRoot {
                                 required property var modelData
                                 readonly property bool current: root.themeName === modelData.id
                                 width: 148
-                                height: 92
+                                // The name sits under the miniature: the card is as tall as it needs (92 at 100 %).
+                                height: Math.max(92, 68 + themeLabel.implicitHeight + 8)
                                 onClicked: root.themeName = modelData.id
                                 contentItem: Rectangle {
                                     radius: 10
@@ -419,13 +435,14 @@ ShellRoot {
                                         color: themeCard.modelData.accent || root.accent
                                     }
                                     Text {
+                                        id: themeLabel
                                         x: 10
                                         y: 68
                                         width: parent.width - 20
                                         text: (themeCard.current ? "✓ " : "") + themeCard.modelData.id
                                         textFormat: Text.PlainText
                                         color: themeCard.modelData.text || root.ink
-                                        font.pixelSize: 12
+                                        font.pixelSize: root.sz(12)
                                         elide: Text.ElideRight
                                     }
                                 }
@@ -469,7 +486,7 @@ ShellRoot {
                         wrapMode: Text.WordWrap
                         color: root.ink
                         opacity: 0.65
-                        font.pixelSize: 11
+                        font.pixelSize: root.sz(11)
                     }
                     // Informative: these are installed when Install is pressed, so they are shown first.
                     Repeater {
@@ -558,7 +575,7 @@ ShellRoot {
                                 }
                             }
                             Rectangle {
-                                width: 40
+                                width: root.sz(40)
                                 height: parent.height
                                 radius: 5
                                 color: "white"
@@ -566,8 +583,8 @@ ShellRoot {
                                 NumberAnimation on x {
                                     running: root.phase === "install"
                                     loops: Animation.Infinite
-                                    from: -40
-                                    to: 680
+                                    from: -root.sz(40)
+                                    to: root.sz(680)
                                     duration: 1600
                                 }
                             }
@@ -577,7 +594,7 @@ ShellRoot {
                     Rectangle {
                         visible: !!root.progress.password && root.phase === "install"
                         width: parent.width
-                        height: 34
+                        height: root.sz(34)
                         radius: 8
                         color: "transparent"
                         border.width: 2
@@ -587,7 +604,7 @@ ShellRoot {
                             text: root.tr("installer.password")
                             textFormat: Text.PlainText
                             color: root.ink
-                            font.pixelSize: 14
+                            font.pixelSize: root.sz(14)
                             font.bold: true
                         }
                     }
@@ -599,7 +616,7 @@ ShellRoot {
                               + root.tr("installer.log_path", {path: root.progress.logPath || ""})
                         textFormat: Text.PlainText
                         color: root.ink
-                        font.pixelSize: 13
+                        font.pixelSize: root.sz(13)
                         wrapMode: Text.WrapAnywhere
                     }
 
@@ -611,9 +628,9 @@ ShellRoot {
                             readonly property string value: (root.progress.steps || {})[modelData] || "pending"
                             spacing: 10
                             Rectangle {
-                                width: 22
-                                height: 22
-                                radius: 11
+                                width: root.sz(22)
+                                height: root.sz(22)
+                                radius: width / 2
                                 color: step.value === "done" ? root.accent
                                     : step.value === "error" ? root.critical : "transparent"
                                 border.width: 2
@@ -623,7 +640,7 @@ ShellRoot {
                                     anchors.centerIn: parent
                                     text: step.value === "done" ? "✓" : step.value === "error" ? "✕" : ""
                                     color: root.base
-                                    font.pixelSize: 13
+                                    font.pixelSize: root.sz(13)
                                     font.bold: true
                                 }
                                 Item {
@@ -651,7 +668,7 @@ ShellRoot {
                                 text: root.tr("installer.step_" + step.modelData)
                                 textFormat: Text.PlainText
                                 color: step.value === "pending" ? root.muted : root.ink
-                                font.pixelSize: 14
+                                font.pixelSize: root.sz(14)
                             }
                         }
                     }
@@ -681,7 +698,7 @@ ShellRoot {
                             textFormat: Text.PlainText
                             color: root.ink
                             font.family: "monospace"
-                            font.pixelSize: 11
+                            font.pixelSize: root.sz(11)
                             wrapMode: Text.WrapAnywhere
                         }
                     }
@@ -695,9 +712,9 @@ ShellRoot {
                 spacing: 14
                 Rectangle {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: 72
-                    height: 72
-                    radius: 36
+                    width: root.sz(72)
+                    height: root.sz(72)
+                    radius: width / 2
                     color: root.accent
                     scale: root.phase === "done" ? 1 : 0.3
                     Behavior on scale {
@@ -710,7 +727,7 @@ ShellRoot {
                         anchors.centerIn: parent
                         text: "✓"
                         color: root.base
-                        font.pixelSize: 38
+                        font.pixelSize: root.sz(38)
                         font.bold: true
                     }
                 }
@@ -719,7 +736,7 @@ ShellRoot {
                     text: root.tr("installer.done_hint")
                     textFormat: Text.PlainText
                     color: root.ink
-                    font.pixelSize: 14
+                    font.pixelSize: root.sz(14)
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
                 }
@@ -731,7 +748,7 @@ ShellRoot {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 anchors.margins: 20
-                height: 36
+                height: root.sz(36)
 
                 Pill {
                     visible: root.phase === "install" || root.phase === "error"

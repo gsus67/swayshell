@@ -188,6 +188,9 @@ anteriores tras desinstalar. En Sway, Cristal se distingue de Transparente por s
   `1.50`, validado antes de cualquier efecto), fija además el
   `text-scaling-factor` de `org.gnome.desktop.interface`; swayshell solo lo
   pasa cuando `config.json` declara `textScale`, y sin él no toca ese ajuste.
+  El mismo valor hace crecer la altura de la barra (`Resolved.js`), el tamaño de
+  `foot` en el tema generado (`lib/swayshell/foot_theme.py`) y la ventana del
+  instalador (`catalog.json`).
   El portal de ajustes de GTK publica esta preferencia cuando está activo. Thunar
   puede requerir un reinicio para releer `settings.ini`.
 - El lector de paleta valida los colores y los ajustes de `palette.json`.
