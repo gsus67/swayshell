@@ -297,10 +297,13 @@ Item {
     property bool scenesAgain: false
     // La última lectura de las escenas falló (clave de error): vacío y fallo no se confunden.
     property string scenesError: ""
-    // Lo leído de las escenas es lo último pedido: mientras corre una lectura (la primera, o la de después de
-    // cambiar las pantallas o las escenas) la lista vacía es «aún no se sabe», no «no hay ninguna», y los
-    // avisos de por qué una escena no se puede recuperar se callan, que irían por lo anterior.
+    // Ya terminó una lectura de las escenas desde que se desplegó la sección: mientras corre la primera,
+    // la lista vacía es «aún no se sabe», no «no hay ninguna».
     property bool scenesRead: false
+    // Cambiaron las pantallas y aún no se han releído las escenas: lo leído (qué escenas tienen un monitor
+    // ausente) es de antes y los avisos de por qué una escena no se puede recuperar irían por ello, así
+    // que se callan hasta que termine la lectura nueva. Guardar o borrar una escena no lo activa.
+    property bool scenesStale: false
     // La escena por la que se pregunta, {kind: "delete" | "replace", name}, o null: borrar y guardar con
     // un nombre que ya existe piden confirmación. Lo segundo lo decide el CLI, no la lista (que puede
     // estar desfasada: otro proceso guarda o borra): se pregunta al recibir display.error_scene_exists,
@@ -323,7 +326,6 @@ Item {
             return;
         }
         scenesAgain = false;
-        scenesRead = false;
         sceneReader.running = true;
     }
 
@@ -1051,8 +1053,10 @@ Item {
                     // Un monitor que se desconecta se vuelve a probar al volver a conectarlo.
                     panel.forgetRefused();
                     // Qué escenas se pueden recuperar depende de los monitores conectados.
-                    if (panel.scenesOpen)
+                    if (panel.scenesOpen) {
+                        panel.scenesStale = true;
                         panel.readScenes();
+                    }
                     if (panel.outsideMark !== null)
                         revealFocusLater.start();
                 }
@@ -1203,6 +1207,8 @@ Item {
             // Con otra lectura pedida mientras esta corría (la sección se desplegó entonces), esta puede
             // ser anterior: aún no se sabe.
             panel.scenesRead = !panel.scenesAgain;
+            // Lo leído es lo último pedido si no hay otra lectura pendiente.
+            panel.scenesStale = panel.scenesAgain;
             // Sin cambios no se recrean los botones: un evento no debe quitar el foco.
             if (JSON.stringify(read) !== JSON.stringify(panel.scenes)) {
                 // Al reasignar se recrean los botones: se anota dónde estaba el teclado, salvo que ya
@@ -1746,6 +1752,7 @@ Item {
 
         Text {
             width: parent.width
+            objectName: "displayScenesEmpty"
             visible: panel.tab === 0 && panel.scenesOpen && panel.scenesRead && panel.scenesError === ""
                 && (panel.scenes ?? []).length === 0
             text: I18n.t("display.scenes_empty")
@@ -1818,7 +1825,7 @@ Item {
                 Text {
                     objectName: "displaySceneMissingNote"
                     width: parent.width
-                    visible: scene.modelData.missing === true
+                    visible: !panel.scenesStale && scene.modelData.missing === true
                     text: I18n.t("display.scene_missing_note")
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
@@ -1831,13 +1838,13 @@ Item {
 
                 // Sin saber si están (missing null: la lectura de las pantallas falló) o sin ninguna pantalla
                 // por la que preguntar (sceneAnchor indefinido) no se puede recuperar: el botón sale desactivado
-                // y aquí se dice por qué. Con missing true ya lo explica el aviso de arriba. Hasta releer las
-                // escenas tras un cambio de pantallas, lo leído es de antes (un monitor recién quitado aún no
-                // consta como ausente): no se dice nada que luego haya que corregir.
+                // y aquí se dice por qué. Con missing true ya lo explica el aviso de arriba. Mientras
+                // se releen las escenas tras un cambio de pantallas (scenesStale) no se dice nada: lo leído es de
+                // antes y habría que corregirlo.
                 Text {
                     objectName: "displaySceneUnknownNote"
                     width: parent.width
-                    visible: panel.scenesRead && scene.modelData.missing !== true
+                    visible: !panel.scenesStale && scene.modelData.missing !== true
                              && (scene.modelData.missing !== false || panel.sceneAnchor(scene.modelData) === undefined)
                     text: I18n.t("display.scene_unknown_note")
                     textFormat: Text.PlainText
