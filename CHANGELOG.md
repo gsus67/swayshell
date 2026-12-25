@@ -12,14 +12,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **`AGENTS.md` describe ahora qué comandos eleva el código de verdad (#396).** La regla 1
   decía que el RPM se instala «con `sudo dnf5`», pero el mantenimiento ejecuta
   `/usr/bin/sudo -- /usr/bin/python3 -I -c` con un programa fijo que, ya como root, comprueba el SHA-256 y es quien
-  ejecuta `dnf5`. Un párrafo corto, fuera del texto aprobado de la regla 1 (que no cambia), enuncia
+  ejecuta `dnf5`. El usuario aprobó dos frases nuevas: la regla 1(e) dice ahora «con `dnf5`, ejecutado
+  como root por un programa fijo del repositorio lanzado con `sudo`», y la regla 3 dice «ni ejecutar el
+  shell como root; solo se eleva un comando concreto tras una acción del usuario» (antes, «ni ejecutar
+  como root»); `APPROVED_RULE_1` de `tests/unit/test_project_rules.py` se actualiza con la primera. Un
+  párrafo corto enuncia
   el principio (el shell corre como usuario; solo se eleva un comando concreto tras una acción del
   usuario, nunca al arrancar) y las tres vías (`sudo`, `pkexec` y las peticiones que Polkit
   autoriza), con ejemplos declarados como tales y no como lista completa. Solo describe lo que el código ya hacía: no añade
-  ni permite ninguna elevación. **Pendiente de aprobación:** la frase de la regla 1(e) («con
-  `sudo dnf5`») sigue sin cambiar, así que `AGENTS.md` aún se contradice en ese punto hasta que se
-  apruebe reformularla (p. ej. «`dnf5` ejecutado como root por un programa fijo lanzado con
-  `sudo`»); la prueba `tests/unit/test_project_rules.py` fija el texto actual.
+  ni permite ninguna elevación.
 
 - **Pantallas: la lista ya no muestra «Unknown Unknown» (#478).** Cuando Sway no conoce la marca o el
   modelo de un monitor los da como «Unknown» y la lista de Pantallas lo enseñaba tal cual. Ahora se

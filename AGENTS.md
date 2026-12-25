@@ -29,9 +29,10 @@ Reglas obligatorias para cualquier persona o agente que cambie este repositorio.
 
    `bash` es el instalador oficial descargado por HTTPS a un archivo temporal
    privado y ejecutado con `/usr/bin/bash` como el usuario (nunca por tubería);
-   `rpm`, el paquete descargado e instalado con `sudo dnf5` si `rpm -K` no
-   falla y confirma `signatures OK` (un RPM sin firma solo valida los resúmenes
-   y se rechaza). Esa comprobación no garantiza el origen: en uno firmado no se
+   `rpm`, el paquete descargado e instalado con `dnf5`, ejecutado como root por
+   un programa fijo del repositorio lanzado con `sudo`, si `rpm -K` no falla y
+   confirma `signatures OK` (un RPM sin firma solo valida los resúmenes y se
+   rechaza). Esa comprobación no garantiza el origen: en uno firmado no se
    comprueba qué clave concreta lo firmó. `npm` es `npm install -g` con `--ignore-scripts` y
    `--prefix ~/.local` (instalar y actualizar). Todas piden confirmación antes de ejecutar o instalar
    nada; los instaladores `bash` y el RPM muestran además el SHA-256 de lo
@@ -42,7 +43,8 @@ Reglas obligatorias para cualquier persona o agente que cambie este repositorio.
 2. **Sin sondeos.** Ningún comando de prueba al arrancar para detectar
    capacidades: la configuración declara lo que hay, no se averigua ejecutando.
 3. **Sin telemetría ni conexiones externas.** Nunca desactivar SELinux,
-   firewalld ni Polkit, ni ejecutar como root.
+   firewalld ni Polkit, ni ejecutar el shell como root; solo se eleva un
+   comando concreto tras una acción del usuario.
 4. **Ningún error es menor.** Todo hallazgo se corrige.
 5. **Sin texto ni dependencias de otras distribuciones o entornos de escritorio**
    (solo Fedora y Sway; en particular, nada del entorno de escritorio del autor).
@@ -65,7 +67,7 @@ usuario y nunca al arrancar. Hay tres vías, y los comandos que se citan son
 ejemplos, no una lista completa (la referencia es el código):
 
 - `sudo` en una terminal que pide la clave, con `/usr/bin/sudo --` y rutas
-  absolutas (`sudo -v` solo valida la clave): por ejemplo `dnf5`,
+  absolutas (`sudo -v` solo valida la clave): por ejemplo
   `systemctl enable --now` o un `/usr/bin/python3 -I -c` con un programa fijo
   de este repositorio que, ya como root, comprueba el SHA-256 y ejecuta `dnf5`.
 - `pkexec` (Polkit): por ejemplo `firewall-cmd`, `setsebool` o `udevadm`.
