@@ -1317,9 +1317,9 @@ y vuelta atrás que el resto de cambios de disposición, y con el guardado de
 `outputs.conf` si se conserva) y borrarla. El botón de recuperar sale desactivado
 cuando falta un monitor de la escena (aviso `display.scene_missing_note` bajo la
 fila) y cuando no se pudo comprobar (aviso `display.scene_unknown_note`): la
-lectura de las pantallas falló o ninguno de los monitores que la escena deja
-encendidos coincide con una pantalla conectada, y entonces no hay por cuál
-preguntar. Esos avisos y el botón de recuperar solo valen con lo leído fresco: el
+lectura de las pantallas falló o la escena no dice qué monitores enciende, y
+entonces no hay por cuál preguntar (el panel trata igual una lista incoherente en la
+que ninguno de los que dice coincide con una pantalla conectada). Esos avisos y el botón de recuperar solo valen con lo leído fresco: el
 verbo `scenes` devuelve, junto a la lista, los monitores con los que la calculó
 (`monitors`: conector, marca, modelo y serie, saneados igual que los de `status`, o
 `null` si no pudo leer las pantallas; de ellos depende lo que dice la lista:
