@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Layouts
 import qs.core
 import qs.ui
 import "Geometry.js" as Geometry
@@ -13,6 +14,8 @@ Item {
 
     readonly property var scales: [1, 1.2, 1.5, 2]
     property var outputs: []
+    // Ya salió bien una lectura de las pantallas: antes, la lista vacía es «aún no se sabe», no «no hay».
+    property bool outputsRead: false
     property var keyboard: null
     property string readError: ""
     property string writeError: ""
@@ -40,8 +43,10 @@ Item {
     // Lo último confirmado, mientras pueda no ser lo aplicado: [{name, make, model, serial, x, y,
     // transform}] de las pantallas encendidas, más `mode`, `scale` y `vrr` en las que se han
     // cambiado, y `active` en la que se ha encendido o apagado (con false, solo eso: se volverá a
-    // apagar), o null. Se vacía al conservar un cambio o cuando deja de haber algo que reponer. Siempre se
-    // reasigna.
+    // apagar), o null. Al recuperar una escena (sceneSnapshot) es todo lo que hay: cada pantalla,
+    // apagadas incluidas (solo con `active: false`), y en las encendidas `active`, más `x`, `y`,
+    // `transform`, `mode`, `scale` y `vrr` de los que se conocen. Se vacía al conservar un cambio o
+    // cuando deja de haber algo que reponer. Siempre se reasigna.
     property var confirmed: null
     // Entradas de lo confirmado que aún no se pueden reponer: las de monitores ausentes de su
     // conector y el modo que uno presente ya no anuncia. Siempre se reasigna.
@@ -177,8 +182,23 @@ Item {
         for (let index = 0; index < rows.count; index++) {
             const row = rows.itemAt(index);
             if (row && sameMonitor(row.modelData, asked))
-                row.giveBackFocus(asked.control);
+                row.giveBackFocus(asked.control, asked.scene ?? "");
         }
+    }
+
+    // El botón que recupera esa escena, si se ve.
+    function sceneButton(name: string): var {
+        return rows.controls(contents).find(control => control.objectName === "displayScene" && control.sceneOf === name);
+    }
+
+    // La pregunta de borrar esa escena, si se ve.
+    function sceneConfirmation(name: string): var {
+        for (let index = 0; index < sceneRows.count; index++) {
+            const row = sceneRows.itemAt(index);
+            if (row?.asking && row.modelData.name === name)
+                return row.confirmation;
+        }
+        return null;
     }
 
     // El teclado está en un control del panel que se ve: un control oculto conserva el foco de Qt,
@@ -205,16 +225,22 @@ Item {
     property var outsideMark: null
 
     // Los controles con el teclado que no son de las filas de ajustes: el lienzo, el botón de
-    // identificar y los de elegir monitor. Al releer se recrean o se ocultan, y el teclado puede
-    // quedarse en uno que ya no se ve. Devuelve {control, name, reason} o null.
+    // identificar, los de elegir monitor y los de las escenas. Al releer se recrean o se ocultan, y el
+    // teclado puede quedarse en uno que ya no se ve. Devuelve {control, name, reason} o null.
     function outsideFocus(): var {
-        const outside = ["displayCanvas", "displayIdentify", "displayChoose"];
+        const outside = ["displayCanvas", "displayIdentify", "displayChoose", "displayScene", "displaySceneDelete",
+                         "displaySceneDeleteConfirmation", "displaySceneSave", "displaySceneName"];
         for (let item = panel.Window.activeFocusItem; item && item !== contents; item = item.parent) {
             if (outside.includes(item.objectName))
-                return {control: item.objectName, name: item.modelData?.name ?? "",
+                return {control: item.objectName, name: controlName(item),
                         reason: item.focusReason ?? Qt.OtherFocusReason};
         }
         return null;
+    }
+
+    // A qué monitor o escena pertenece un control que se repite: el de la misma pantalla o escena.
+    function controlName(item: var): string {
+        return item.modelData?.name ?? item.sceneOf ?? "";
     }
 
     // Tras releer, el teclado vuelve al mismo control (el de la misma pantalla, si hay varios); si
@@ -222,8 +248,18 @@ Item {
     function returnFocus(mark: var): void {
         if (mark === null || focusInside())
             return;
+        // La pregunta de borrar una escena es una fila de botones: el teclado vuelve a su «Cancelar»; si
+        // la pregunta ya no está, al botón de borrar de esa escena.
+        if (mark.control === "displaySceneDeleteConfirmation") {
+            const confirmation = sceneConfirmation(mark.name);
+            if (confirmation) {
+                confirmation.cancelItem.forceActiveFocus(mark.reason);
+                return;
+            }
+            mark = {control: "displaySceneDelete", name: mark.name, reason: mark.reason};
+        }
         const found = rows.controls(contents).filter(control => control.objectName === mark.control);
-        const control = found.find(candidate => (candidate.modelData?.name ?? "") === mark.name) ?? found[0];
+        const control = found.find(candidate => controlName(candidate) === mark.name) ?? found[0];
         if (control)
             control.forceActiveFocus(mark.reason);
         else
@@ -249,6 +285,125 @@ Item {
         }
         brightnessAgain = false;
         brightnessProbe.running = true;
+    }
+
+    // Las escenas guardadas, [{name, missing, lit}] (`lit`: los monitores que dejan encendidos), y el
+    // nombre que se está escribiendo.
+    property var scenes: []
+    property string sceneName: ""
+    // La sección de escenas empieza plegada: no se lee nada hasta que se despliega.
+    property bool scenesOpen: false
+    // Se pidió leer las escenas mientras se leían: se leen otra vez al terminar.
+    property bool scenesAgain: false
+    // La última lectura de las escenas falló (clave de error): vacío y fallo no se confunden.
+    property string scenesError: ""
+    // Ya terminó una lectura de las escenas desde que se desplegó la sección: mientras corre la primera,
+    // la lista vacía es «aún no se sabe», no «no hay ninguna».
+    property bool scenesRead: false
+    // La escena por la que se pregunta, {kind: "delete" | "replace", name}, o null: borrar y guardar con
+    // un nombre que ya existe piden confirmación. Lo segundo lo decide el CLI, no la lista (que puede
+    // estar desfasada: otro proceso guarda o borra): se pregunta al recibir display.error_scene_exists,
+    // que el CLI da según el archivo con el cerrojo tomado.
+    property var sceneAsk: null
+
+    function toggleScenes(): void {
+        scenesOpen = !scenesOpen;
+        sceneAsk = null;
+        scenesRead = false;
+        if (scenesOpen)
+            readScenes();
+    }
+
+    // Se leen al desplegar la sección, cuando cambia lo leído de las pantallas (de ellas depende qué
+    // escenas se pueden recuperar) y al guardar o borrar una.
+    function readScenes(): void {
+        if (sceneReader.running) {
+            scenesAgain = true;
+            return;
+        }
+        scenesAgain = false;
+        sceneReader.running = true;
+    }
+
+    // El CLI guarda los nombres en NFC: el mismo nombre compuesto o descompuesto es la misma escena.
+    function sceneKey(name: string): string {
+        return typeof name.normalize === "function" ? name.normalize("NFC") : name;
+    }
+
+    // El campo sigue con ese nombre (el CLI guarda en NFC y sin espacios en los extremos): una orden en
+    // marcha o una respuesta que llega tarde no debe actuar sobre un nombre que ya no es el escrito.
+    function sceneFieldIs(name: string): bool {
+        return name !== "" && sceneKey(sceneName.trim()) === name;
+    }
+
+    // Guarda con el nombre escrito. Si ya existe, el CLI se niega (display.error_scene_exists) y es
+    // entonces cuando se pregunta antes de sustituirla; no se decide con la lista, que puede estar
+    // desfasada o sin leer.
+    function saveScene(): void {
+        const name = sceneKey(sceneName.trim());
+        if (busy || unsettled || name === "")
+            return;
+        apply(["scene-save", name]);
+    }
+
+    function askDeleteScene(name: string): void {
+        if (!busy)
+            sceneAsk = {kind: "delete", name: name};
+    }
+
+    // Confirmada la pregunta: el nombre es el de la pregunta, no el que haya ahora en el campo.
+    function confirmScene(): void {
+        const asked = sceneAsk;
+        sceneAsk = null;
+        if (asked === null || busy || (asked.kind === "replace" && unsettled))
+            return;
+        apply(asked.kind === "delete" ? ["scene-delete", asked.name] : ["scene-save", asked.name, "replace"]);
+    }
+
+    // Lo que hay ahora en todas las pantallas, encendidas o apagadas: al deshacer vuelven las que
+    // la escena apague y se apagan las que encienda.
+    function sceneSnapshot(): var {
+        return outputs.map(output => {
+            const entry = identity(output);
+            entry.active = output.active;
+            if (!output.active)
+                return entry;
+            if (output.x !== null) {
+                entry.x = output.x;
+                entry.y = output.y;
+            }
+            if (output.transform)
+                entry.transform = output.transform;
+            if (output.mode !== "")
+                entry.mode = output.mode;
+            if (output.exact_scale >= 0.5 && output.exact_scale <= 4)
+                entry.scale = output.exact_scale;
+            if ((output.vrr ?? null) !== null)
+                entry.vrr = output.vrr;
+            return entry;
+        });
+    }
+
+    // Un monitor que la escena deja encendido (el que la lista da por su conector de ahora y su marca,
+    // modelo y serie), mejor si ya lo está: la pregunta de la cuenta atrás va por él y no por uno que
+    // la escena apague. Sin la lista de los que deja encendidos (lectura fallida) no se sabe cuál.
+    function sceneAnchor(scene: var): var {
+        if (!Array.isArray(scene.lit))
+            return undefined;
+        const kept = outputs.filter(output => scene.lit.some(saved => sameMonitor(output, saved)));
+        return kept.find(output => output.active) ?? kept[0];
+    }
+
+    // Recupera una escena con la misma cuenta atrás y vuelta atrás que los demás cambios de la
+    // disposición. El CLI comprueba que estén todos sus monitores y que quede alguno encendido.
+    function applyScene(scene: var): void {
+        const kept = sceneAnchor(scene);
+        if (busy || unsettled || scene.missing !== false || kept === undefined)
+            return;
+        defer();
+        confirmed = sceneSnapshot();
+        pending = Object.assign(identity(kept), {control: "displayScene", scene: scene.name, layout: true});
+        apply(["scene-apply", scene.name]);
     }
 
     function brightnessOf(output: var): var {
@@ -889,11 +1044,15 @@ Item {
                     panel.outputs = result.outputs;
                     // Un monitor que se desconecta se vuelve a probar al volver a conectarlo.
                     panel.forgetRefused();
+                    // Qué escenas se pueden recuperar depende de los monitores conectados.
+                    if (panel.scenesOpen)
+                        panel.readScenes();
                     if (panel.outsideMark !== null)
                         revealFocusLater.start();
                 }
                 panel.checkAsked();
                 panel.keyboard = result.keyboard;
+                panel.outputsRead = true;
                 panel.readError = "";
             } catch (failure) {
                 panel.readError = panel.errorKey(String(failure.message ?? ""));
@@ -922,6 +1081,12 @@ Item {
             let unchanged = false;
             // El CLI falló, pero la pantalla está como antes: no se envió nada o ya lo repuso.
             let restored = false;
+            // Guardar una escena sin pedir sustituirla y el nombre ya existe (según el archivo, no la lista).
+            let exists = false;
+            // Y el campo sigue con ese nombre: solo entonces se pregunta si sustituirla. Si se escribió otro
+            // mientras tanto no se guardó nada y la pregunta no sería por lo escrito: se muestra el aviso.
+            let asks = false;
+            const command = writer.arguments;
             try {
                 const result = JSON.parse(writer.text);
                 ok = code === 0 && result.ok === true;
@@ -934,8 +1099,11 @@ Item {
                     panel.vrrRefused = panel.vrrRefused.concat([panel.identity(panel.pending)]);
                 restored = result.ok === false && typeof result.error === "string"
                     && result.error !== "display.error_restore";
+                exists = !ok && command[0] === "scene-save" && command.length === 2
+                    && result.error === "display.error_scene_exists";
+                asks = exists && panel.sceneFieldIs(command[1]);
                 if (!ok)
-                    panel.writeError = panel.errorKey(result.error ?? "");
+                    panel.writeError = asks ? "" : panel.errorKey(result.error ?? "");
                 panel.notices = (result.warnings ?? []).filter(key => String(key).startsWith("display.warn_"));
             } catch (failure) {
                 panel.writeError = panel.errorKey("");
@@ -948,6 +1116,18 @@ Item {
                 panel.unsaved = true;
                 panel.writeError = "display.error_unreverted";
             }
+            // Escenas. Mientras la orden estaba en marcha se pudo escribir otro nombre: el campo se vacía
+            // solo si sigue con el nombre guardado, y la pregunta de sustituir solo se hace por el nombre
+            // que sigue escrito. Si la orden falla, la lista que se tenía pudo quedar desfasada: se relee.
+            if (asks)
+                panel.sceneAsk = {kind: "replace", name: command[1]};
+            if (ok && command[0] === "scene-save" && panel.sceneFieldIs(command[1]))
+                panel.sceneName = "";
+            // También si falla cualquier orden de escenas (no existe, falta un monitor, el archivo cambió o no
+            // se lee): lo que se tenía en la lista ya no es lo que hay, y el error mostrado no se toca.
+            const sceneCommand = String(command[0]).startsWith("scene-");
+            if (sceneCommand && (!ok || ["scene-save", "scene-delete"].includes(command[0])))
+                panel.readScenes();
             // Reversión o reintento logrado: la pantalla ya está en lo confirmado y puede
             // hacerse el guardado que esperaba.
             if (ok && writer.arguments[0] === "apply") {
@@ -989,6 +1169,49 @@ Item {
                 applyLater.start();
             } else
                 panel.refresh();
+        }
+    }
+
+    ScriptProcess {
+        id: sceneReader
+        script: "modules/display/display_cli.py"
+        arguments: ["scenes"]
+        onExited: code => {
+            let read = [];
+            let failed = "";
+            try {
+                const result = JSON.parse(sceneReader.text);
+                if (code !== 0 || result.ok !== true)
+                    throw new Error(result.error ?? "");
+                // Una respuesta buena sin lista no es «ninguna escena»: no se interpreta.
+                if (!Array.isArray(result.scenes))
+                    throw new Error("");
+                read = result.scenes;
+            } catch (failure) {
+                // Un error del CLI trae su clave; si la salida no se interpreta (no es JSON, o no dice qué
+                // falló) no es un fallo de Sway ni se sabe cuál: tiene su texto.
+                const key = String(failure.message ?? "");
+                failed = key.startsWith("display.error_") ? key : "display.error_scenes_read";
+            }
+            panel.scenesError = failed;
+            // Con otra lectura pedida mientras esta corría (la sección se desplegó entonces), esta puede
+            // ser anterior: aún no se sabe.
+            panel.scenesRead = !panel.scenesAgain;
+            // Sin cambios no se recrean los botones: un evento no debe quitar el foco.
+            if (JSON.stringify(read) !== JSON.stringify(panel.scenes)) {
+                // Al reasignar se recrean los botones: se anota dónde estaba el teclado, salvo que ya
+                // lo esté de antes de releer las pantallas (aún sin devolver).
+                if (panel.outsideMark === null)
+                    panel.outsideMark = panel.outsideFocus();
+                panel.scenes = read;
+                if (panel.outsideMark !== null)
+                    revealFocusLater.start();
+            }
+            // La pregunta de una escena que ya no está no tiene a qué referirse.
+            if (panel.sceneAsk?.kind === "delete" && !panel.scenes.some(scene => scene.name === panel.sceneAsk.name))
+                panel.sceneAsk = null;
+            if (panel.scenesAgain)
+                panel.readScenes();
         }
     }
 
@@ -1257,7 +1480,7 @@ Item {
 
         Text {
             width: parent.width
-            visible: panel.outputs.length === 0
+            visible: panel.outputsRead && panel.outputs.length === 0
             text: I18n.t("display.no_outputs")
             textFormat: Text.PlainText
             wrapMode: Text.WordWrap
@@ -1502,6 +1725,202 @@ Item {
             onClicked: panel.identifying = true
         }
 
+        IconButton {
+            objectName: "displayScenes"
+            width: parent.width
+            visible: panel.tab === 0
+            elideLabel: true
+            ignoreAutoRepeat: true
+            checkable: true
+            checked: panel.scenesOpen
+            label: I18n.t("display.scenes")
+            description: I18n.t("display.scenes")
+            onClicked: panel.toggleScenes()
+        }
+
+        Text {
+            width: parent.width
+            visible: panel.tab === 0 && panel.scenesOpen && panel.scenesRead && panel.scenesError === ""
+                && (panel.scenes ?? []).length === 0
+            text: I18n.t("display.scenes_empty")
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: Theme.text
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.bodyFontSize
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
+        }
+
+        // Fallo al leer las escenas: no es lo mismo que no tener ninguna.
+        Text {
+            objectName: "displayScenesError"
+            width: parent.width
+            visible: panel.tab === 0 && panel.scenesOpen && panel.scenesError !== ""
+            text: I18n.t(panel.scenesError)
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: Theme.critical
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.bodyFontSize
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
+        }
+
+        Repeater {
+            id: sceneRows
+            model: panel.scenesOpen ? panel.scenes : []
+
+            Column {
+                id: scene
+                required property var modelData
+                readonly property Item confirmation: deleteConfirmation
+                readonly property bool asking: panel.sceneAsk?.kind === "delete" && panel.sceneAsk.name === modelData.name
+                width: contents.width
+                spacing: Math.round(Theme.spacing / 4)
+                visible: panel.tab === 0
+
+                RowLayout {
+                    width: parent.width
+                    spacing: Theme.spacing
+
+                    IconButton {
+                        objectName: "displayScene"
+                        // De qué escena es: tras releer, el teclado vuelve a la misma.
+                        property string sceneOf: scene.modelData.name
+                        Layout.fillWidth: true
+                        elideLabel: true
+                        label: scene.modelData.name
+                        description: I18n.t("display.scene_apply", {name: scene.modelData.name})
+                        interactive: !panel.busy && !panel.unsettled && scene.modelData.missing === false
+                                     && panel.sceneAnchor(scene.modelData) !== undefined
+                        onClicked: panel.applyScene(scene.modelData)
+                    }
+
+                    IconButton {
+                        id: deleteButton
+                        objectName: "displaySceneDelete"
+                        property string sceneOf: scene.modelData.name
+                        icon: Icons.glyph("trash")
+                        label: I18n.t("display.scene_delete")
+                        description: I18n.t("display.scene_delete_named", {name: scene.modelData.name})
+                        interactive: !panel.busy && !scene.asking
+                        onClicked: panel.askDeleteScene(scene.modelData.name)
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    visible: scene.modelData.missing === true
+                    text: I18n.t("display.scene_missing_note")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                Text {
+                    width: parent.width
+                    visible: scene.asking
+                    text: I18n.t("display.scene_delete_confirm", {name: scene.modelData.name})
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.text
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                ConfirmationButtons {
+                    id: deleteConfirmation
+                    objectName: "displaySceneDeleteConfirmation"
+                    // De qué escena es: tras releer, el teclado vuelve a su pregunta.
+                    property string sceneOf: scene.modelData.name
+                    active: scene.asking
+                    canConfirm: !panel.busy
+                    question: I18n.t("display.scene_delete_confirm", {name: scene.modelData.name})
+                    onCanceled: {
+                        panel.sceneAsk = null;
+                        deleteButton.forceActiveFocus();
+                    }
+                    onConfirmed: {
+                        sceneField.forceActiveFocus();
+                        panel.confirmScene();
+                    }
+                }
+            }
+        }
+
+        RowLayout {
+            width: parent.width
+            visible: panel.tab === 0 && panel.scenesOpen
+            spacing: Theme.spacing
+
+            ThemedField {
+                id: sceneField
+                objectName: "displaySceneName"
+                Layout.fillWidth: true
+                text: panel.sceneName
+                placeholder: I18n.t("display.scene_name")
+                description: I18n.t("display.scene_name")
+                // Sin tope de longitud en el campo: contaría unidades UTF-16 y el CLI cuenta puntos de código
+                // tras NFC. La longitud y los caracteres los juzga el CLI, y su error se muestra.
+                onEdited: value => {
+                    panel.sceneName = value;
+                    // Otro nombre: la pregunta de sustituir era por el anterior.
+                    if (panel.sceneAsk?.kind === "replace")
+                        panel.sceneAsk = null;
+                }
+                onAccepted: {
+                    // Lo mismo que el botón: con la pregunta de sustituir abierta, Intro no guarda por debajo.
+                    if (panel.sceneAsk?.kind !== "replace")
+                        panel.saveScene();
+                }
+            }
+
+            IconButton {
+                id: saveButton
+                objectName: "displaySceneSave"
+                label: I18n.t("display.scene_save")
+                interactive: !panel.busy && !panel.unsettled
+                    && panel.sceneName.trim() !== "" && panel.sceneAsk?.kind !== "replace"
+                onClicked: panel.saveScene()
+            }
+        }
+
+        Text {
+            width: parent.width
+            visible: replaceConfirmation.active
+            text: I18n.t("display.scene_replace_confirm", {name: panel.sceneAsk?.name ?? ""})
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: Theme.text
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.bodyFontSize
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
+        }
+
+        ConfirmationButtons {
+            id: replaceConfirmation
+            objectName: "displaySceneReplaceConfirmation"
+            active: panel.tab === 0 && panel.scenesOpen && panel.sceneAsk?.kind === "replace"
+            canConfirm: !panel.busy && !panel.unsettled
+            question: I18n.t("display.scene_replace_confirm", {name: panel.sceneAsk?.name ?? ""})
+            onCanceled: {
+                panel.sceneAsk = null;
+                saveButton.forceActiveFocus();
+            }
+            onConfirmed: {
+                sceneField.forceActiveFocus();
+                panel.confirmScene();
+            }
+        }
+
         RefocusRepeater {
             id: rows
             // Solo los ajustes del monitor elegido.
@@ -1536,11 +1955,12 @@ Item {
                 }
 
                 // Si el teclado sigue en la pregunta, vuelve a `control`; si se fue a otro sitio, no.
-                function giveBackFocus(control: string): void {
+                function giveBackFocus(control: string, scene: string): void {
                     for (let item = panel.focusedItem; item; item = item.parent) {
                         if (item === buttons) {
-                            // El lienzo no es de la fila: lo movido con él se devuelve a él.
+                            // El lienzo y las escenas no son de la fila: lo movido con ellos se devuelve a ellos.
                             const target = control === "displayCanvas" ? (canvas.visible ? canvas : undefined)
+                                : control === "displayScene" ? panel.sceneButton(scene)
                                 : rows.controls(entry).find(found => found.objectName === control);
                             // Si su pestaña ya no está a la vista, el teclado va a la pestaña en que se está.
                             (target ?? rows.controls(tabs).find(found => found.highlighted))?.forceActiveFocus();

@@ -1066,6 +1066,10 @@ deshacer y guardar):
 | `apply JSON` | Aplica una disposición completa. |
 | `restore JSON` | Como `apply`, pero omite las pantallas ausentes o apagadas y aplica el resto. |
 | `apply-save JSON` | Aplica como `restore` y, solo si se cumple, guarda como `save`. Si una pantalla presente ya no anuncia el modo pedido, aplica el resto, no guarda y responde `display.error_unreverted`. |
+| `scenes` | Escenas guardadas: `{"ok": true, "scenes": [{"name", "missing", "lit"}]}`, por orden alfabético. `missing` es verdadero si falta alguno de sus monitores encendidos y `null` si no se pudo consultar a Sway (la lista y el borrado siguen funcionando sin él). `lit` son los monitores (`name` con el conector de ahora, `make`, `model`, `serial`) que la escena deja encendidos, y también `null` sin Sway: el panel pregunta por uno de ellos y no recupera la escena sin esa lista. |
+| `scene-save NOMBRE [replace]` | Guarda la disposición actual (monitores encendidos y apagados, con modo, escala, giro, posición y sincronización adaptable) con ese nombre; si ya existía (se comprueba en el archivo, con el cerrojo de pantallas tomado) falla con `display.error_scene_exists` y no toca nada, salvo que se añada `replace`, que la sustituye. Como `save`, no guarda si una pantalla encendida no da imagen (`display.error_no_image`). |
+| `scene-delete NOMBRE` | Borra la escena; si no existe, responde `display.error_scene_unknown`. |
+| `scene-apply NOMBRE` | Aplica la escena con la misma validación, comprobación y vuelta atrás que `apply`, solo en las pantallas que difieren; un monitor encendido que no es de la escena se apaga (así no queda encima de otro); si ya está todo igual responde `{"ok": true, "unchanged": true}`. Si falta algún monitor encendido de la escena responde `display.error_scene_missing` sin ordenar nada. |
 | `brightness` | Brillo de cada pantalla encendida: `{"ok": true, "brightness": [{"name", "kind", "state", "percent", "ref"}]}`. `kind` es `backlight` (portátil, `brightnessctl`) o `ddc` (externa, `ddcutil`); `state` es `ok`, `missing` (falta la herramienta), `denied` (el usuario no puede abrir los `/dev/i2c-*` de la tarjeta de vídeo, los únicos para los que `ddcutil` instala permiso —los de cualquier ancestro PCI de clase `0x03*`, como su regla `udev`—, o no puede abrir el bus concreto de ese monitor, comprobado tras `ddcutil detect`), `no_bus` (el equipo no tiene ningún `/dev/i2c-*`), `unsupported` (hay buses i2c pero ninguno de vídeo, el bus del monitor no es de vídeo, `ddcutil` no encuentra la pantalla, esta no da el brillo por DDC/CI —`getvcp 10` responde `Unsupported feature code`—, o es un panel interno sin retroiluminación propia o sin ninguna en `/sys/class/backlight`) o `error` (la herramienta falló o agotó su plazo: `ddcutil detect`, `ddcutil getvcp` o `brightnessctl`; un fallo pasajero de DDC/CI no es que el monitor carezca de control, y el panel lo dice con `display.brightness_read_error`); `percent` es `null` salvo en `ok`; `ref` es el dispositivo o el bus que luego recibe `brightness-set`. |
 | `brightness-set backlight\|ddc REF PORCENTAJE` | Fija el brillo (1 a 100) con el `ref` leído por `brightness`, validado antes de lanzar el programa. En `ddc` exige además que el bus sea de la tarjeta de vídeo (la misma comprobación de sysfs que `brightness`) y lo rechaza con `display.error_brightness` si no lo es, para que un usuario con acceso a todos los `/dev/i2c-*` no haga escribir a `ddcutil` en un bus SMBus; relee el máximo de la pantalla y escribe la proporción (nunca 0: el mínimo es 1). Responde `{"ok": true, "percent": N}`. |
 
@@ -1265,7 +1269,68 @@ cerrar la sesión si no se guardan con `save`. Si `swaymsg` falta, falla o
 devuelve algo que no es JSON, el CLI imprime
 `{"ok": false, "error": "display.error_*"}` y sale con código distinto de cero;
 el panel muestra el texto traducido de esa clave. No usa red ni registra nada, y
-solo `save` y `apply-save` escriben un archivo.
+solo `save` y `apply-save` (outputs.conf) y `scene-save` y `scene-delete` (el archivo de
+escenas) escriben un archivo.
+
+#### Escenas
+
+`scene-save` guarda en `${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/display-scenes.json`
+(permisos `0600`, escritura atómica, como máximo 16 escenas y 64 KiB) la disposición
+de todas las pantallas. Cada monitor se identifica por marca, modelo y serie, y por
+el nombre del conector solo si la serie no sirve (como en `outputs.conf`), de modo
+que la escena sigue valiendo si el monitor cambia de puerto. El nombre tiene de 1 a
+40 caracteres, empieza por letra o dígito y solo admite letras (categorías Unicode L),
+dígitos decimales (Nd, no «½», «①» ni «²»), espacios y `. ( ) + -`, más las marcas
+combinantes (categoría M) que van detrás de una letra o un dígito («हिन्दी»; nunca al
+principio ni tras un espacio o un signo) y los unidores de ancho cero U+200C y U+200D
+solo entre dos letras o dígitos (con sus marcas: «می‌خواهم», «क्‍ष»), nunca al principio, al
+final ni dobles; las letras y marcas sin glifo (los rellenos Hangul U+115F, U+1160, U+3164 y
+U+FFA0, U+034F, los selectores de variación, el relleno khitan U+16FE4…) no cuentan, así que un nombre
+siempre tiene una letra o un dígito visible: nunca es una ruta ni lleva «_». Como mucho van 4 marcas
+combinantes seguidas por letra o dígito (caben el vietnamita, el tailandés, el hebreo con puntos o el
+hindi; el texto «zalgo» no), las que envuelven (categoría Me) cuentan igual, y el único espacio es el
+ASCII, suelto: ni dos seguidos ni al final, y los signos son solo `. ( ) + -` ASCII (no los
+de ancho completo ni otras rayas). Se normaliza a NFC antes de validarlo y compararlo, de
+modo que «Café» escrito con la «é» compuesta (é) o con la tilde combinante (e + ◌́) es la misma escena (un archivo con
+un nombre sin normalizar se rechaza). El archivo se lee de forma estricta: si no es válido
+(JSON mal formado, claves repetidas, valores fuera de rango, una pantalla sin `active`
+booleano, una escena sin ninguna pantalla encendida, un enlace simbólico), todas las órdenes responden
+`display.error_scenes_file` y no lo tocan. Un modo que la pantalla no anuncia no
+se guarda. Al desinstalar no se toca: el desinstalador no conoce `display-scenes.json`
+(solo retira lo que instaló: bloques, enlaces, unidades, el tema de Foot y el
+controlador de programas de Windows), así que las escenas se conservan, igual que `outputs.conf`.
+
+`scene-apply` reconoce los monitores de la escena aunque cambien de conector. Si
+la clave guardada ya no aparece (pasa al conectar o desconectar un gemelo idéntico, con la
+misma marca, modelo y serie, que cambia la clave de ambos), reconoce el monitor por su mismo
+conector o por su marca, modelo y serie si solo hay un candidato; entre candidatos ambiguos
+no elige ni asigna un monitor a dos entradas, y lo da por ausente. Si
+falta alguno que estaba encendido, no ordena nada; uno apagado en la escena que no
+está conectado no cuenta. Si todos están, aplica como `apply` solo en las pantallas
+que difieren y apaga los monitores encendidos que no son de la escena (si ya está todo
+como la escena, responde `unchanged` sin ordenar nada),
+de modo que se comprueba que quede alguna pantalla encendida y con imagen y, si algo
+falla, se repone lo anterior. El panel (pestaña de uso diario) tiene una sección
+«Escenas», plegada al abrir: al desplegarla lista las escenas y deja guardar la
+actual con un nombre, recuperar una (con la misma pregunta con cuenta atrás de 15 s
+y vuelta atrás que el resto de cambios de disposición, y con el guardado de
+`outputs.conf` si se conserva) y borrarla. La pregunta de la cuenta atrás va por un monitor que la
+escena deja encendido, no por uno que apague. El campo del nombre no limita la longitud: el CLI
+cuenta los 40 caracteres (puntos de código tras NFC) y su error se muestra. Borrar pide confirmación («¿Borrar la escena…?»)
+y guardar con un nombre que ya existe pregunta antes de sustituirla: no lo decide la
+lista del panel, que puede estar desfasada, sino el CLI, que responde
+`display.error_scene_exists` si el nombre existe en el archivo; el panel pregunta al
+recibir ese error (y relee la lista) y, si el usuario confirma, repite con `replace`. Si
+mientras se guarda se escribe otro nombre, el campo no se vacía ni se pregunta por el
+anterior. Solo las lee al
+desplegar la sección, cada vez que cambia lo leído de las pantallas con ella desplegada
+y tras guardar o borrar: al abrir el panel no lanza ninguna orden más. Si la lectura
+falla se muestra el error (no «No hay escenas guardadas»): el del CLI si trae clave, y
+`display.error_scenes_read` si su salida no se interpreta. «No hay escenas guardadas» solo
+sale tras una lectura terminada, no mientras corre la primera; igual que «No se encontraron
+pantallas» solo sale tras una lectura buena de las pantallas. La lista
+solo se rehace si ha cambiado, para que los botones no pierdan el foco del teclado, y
+si se rehace con la pregunta de borrar abierta, el teclado vuelve a su «Cancelar».
 
 #### Guardar la disposición
 
