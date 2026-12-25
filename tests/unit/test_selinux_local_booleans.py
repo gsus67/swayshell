@@ -1,4 +1,4 @@
-"""The booleans SELinux has customised (`semanage boolean -l -C`): one explicit privileged read (#465).
+"""The booleans with a saved change (`semanage boolean -l -C`): one explicit privileged read (#465).
 
 Nothing here runs a real program: every run() is scripted and the real semanage is never started. The
 interface half reads the sources (the harness of the window needs Qt) and runs the JS of the filters
@@ -65,7 +65,8 @@ class ParseLocalBooleansTests(unittest.TestCase):
         self.assertEqual(se.parse_local_booleans(HEADER), [])
         self.assertEqual(se.parse_local_booleans(HEADER + "\nx_y (on , on)\n"), ["x_y"])
         # The names come back sorted, whatever the order of the table.
-        self.assertEqual(se.parse_local_booleans(HEADER + "b_b (on, off)  d\na_a (off, on)  d\n"), ["a_a", "b_b"])
+        self.assertEqual(se.parse_local_booleans(HEADER + "b_b (on, off)  d\na_a (off, on)  d\n"),
+                         ["a_a", "b_b"])
 
     def test_an_output_that_cannot_be_understood_is_never_none(self):
         for text in ("httpd_can_network_connect (on, off) d\n",  # a row before the header
@@ -90,7 +91,8 @@ class ParseLocalBooleansTests(unittest.TestCase):
 
     def test_the_key_of_the_failure_is_a_listed_error_key(self):
         self.assertIn("selinux.boolean_local_read_failed", se.ERROR_KEYS)
-        self.assertEqual(se.error_key("selinux.boolean_local_read_failed"), "selinux.boolean_local_read_failed")
+        self.assertEqual(se.error_key("selinux.boolean_local_read_failed"),
+                         "selinux.boolean_local_read_failed")
 
 
 class ListLocalBooleansTests(unittest.TestCase):
@@ -108,7 +110,8 @@ class ListLocalBooleansTests(unittest.TestCase):
         result = se.list_local_booleans(binaries=BINARIES, run=run, **USER)
         self.assertEqual(run.calls, [COMMAND])
         self.assertEqual(run.options, [{"timeout": 75}])
-        self.assertEqual(result, {"ok": True, "messageKey": "", "command": shlex.join(COMMAND), "names": NAMES})
+        self.assertEqual(result, {"ok": True, "messageKey": "", "command": shlex.join(COMMAND),
+                                  "names": NAMES})
         self.assertEqual(json.loads(json.dumps(result)), result)
 
     def test_the_unit_that_carries_the_read_fixes_the_language_of_semanage(self):
@@ -125,7 +128,8 @@ class ListLocalBooleansTests(unittest.TestCase):
 
     def test_a_read_that_found_none_is_ok_with_an_empty_list(self):
         result = se.list_local_booleans(binaries=BINARIES, run=Scripted(done("")), **USER)
-        self.assertEqual(result, {"ok": True, "messageKey": "", "command": shlex.join(COMMAND), "names": []})
+        self.assertEqual(result, {"ok": True, "messageKey": "", "command": shlex.join(COMMAND),
+                                  "names": []})
 
     def test_every_failure_is_an_error_with_a_listed_key_and_no_names(self):
         for outcome, key in ((done("", returncode=-1, timed_out=True), "selinux.timeout"),
@@ -134,7 +138,8 @@ class ListLocalBooleansTests(unittest.TestCase):
                              (done("", returncode=126), "selinux.boolean_local_read_failed"),
                              (done(OUTPUT, returncode=1), "selinux.boolean_local_read_failed"),
                              (done("", returncode=-1, os_error=True), "selinux.boolean_local_read_failed"),
-                             (done("", returncode=-1, interrupted=True), "selinux.boolean_local_read_failed"),
+                             (done("", returncode=-1, interrupted=True),
+                              "selinux.boolean_local_read_failed"),
                              (done("garbage\n"), "selinux.boolean_local_read_failed")):
             with self.subTest(key=key, outcome=outcome):
                 result = se.list_local_booleans(binaries=BINARIES, run=Scripted(outcome), **USER)
@@ -189,8 +194,9 @@ class LocalBooleansInterfaceTests(unittest.TestCase):
 
     def test_the_texts_exist_in_both_languages_with_the_same_placeholders(self):
         catalogs = self.catalogs()
-        keys = [key for key in catalogs["en"] if key.startswith(("selinux.booleans_modified", "selinux.bool_modified",
-                                                                  "selinux.bool_default", "selinux.booleans_local_"))]
+        prefixes = ("selinux.booleans_modified", "selinux.bool_modified", "selinux.bool_default",
+                    "selinux.booleans_local_")
+        keys = [key for key in catalogs["en"] if key.startswith(prefixes)]
         self.assertGreaterEqual(len(keys), 8)
         for key in keys + ["selinux.boolean_local_read_failed", "selinux.cat_modified"]:
             with self.subTest(key=key):
@@ -237,10 +243,11 @@ class LocalBooleansInterfaceTests(unittest.TestCase):
     def test_the_view_filters_by_modified_and_describes_each_boolean(self):
         view = self.read("shell/core/SelinuxBooleansView.qml")
         self.assertIn('"modified"', self.read("shell/core/SelinuxBooleans.js"))
-        for name in ("selinuxBooleansLocalLoad", "selinuxBooleansLocalConfirmation", "selinuxBooleansFilter_",
-                     "selinuxBooleansLocalNote"):
+        for name in ("selinuxBooleansLocalLoad", "selinuxBooleansLocalConfirmation",
+                     "selinuxBooleansFilter_", "selinuxBooleansLocalNote"):
             self.assertIn(name, view)
-        # The row says "Cambio guardado" or "Sin cambio guardado" only once the read was made, never before.
+        # The row says "Cambio guardado" or "Sin cambio guardado" only once the read was made, never
+        # before.
         self.assertIn("selinux.bool_modified", view)
         self.assertIn("selinux.bool_default", view)
         self.assertIn("view.localLoaded", view)
@@ -263,12 +270,14 @@ class LocalBooleansInterfaceTests(unittest.TestCase):
 
     def test_the_note_counts_what_the_filter_shows(self):
         view = self.read("shell/core/SelinuxBooleansView.qml")
-        self.assertIn('I18n.t("selinux.booleans_local_note_loaded", {count: categoryCounts.modified || 0})', view)
+        self.assertIn('I18n.t("selinux.booleans_local_note_loaded", {count: categoryCounts.modified || 0})',
+                      view)
         self.assertNotIn("localNames.length", view)
 
     def test_no_change_is_armed_while_the_card_of_the_read_is_open(self):
         view = self.read("shell/core/SelinuxBooleansView.qml")
-        can_change = view[view.index("readonly property bool canChange:"):view.index("readonly property bool canReload")]
+        start = view.index("readonly property bool canChange:")
+        can_change = view[start:view.index("readonly property bool canReload")]
         self.assertIn("!localReadConfirming", can_change)
         arm = view[view.index("function arm(name: string"):view.index("function armChange(")]
         self.assertIn("localReadConfirming", arm.split("return;")[0])
@@ -296,7 +305,8 @@ class BooleansScriptTests(unittest.TestCase):
     def run_script(self, body):
         source = (ROOT / "shell/core/SelinuxBooleans.js").read_text(encoding="utf-8")
         program = source.replace(".pragma library", "") + "\n" + body
-        completed = subprocess.run(  # noqa: S603 - fixed argv; the program is the library of this repository
+        # The argv is fixed and the program is the library of this repository.
+        completed = subprocess.run(  # noqa: S603
             [NODE, "-e", program], capture_output=True, text=True, timeout=30, check=True)
         return json.loads(completed.stdout)
 
@@ -304,7 +314,8 @@ class BooleansScriptTests(unittest.TestCase):
         script = self.run_script("console.log(JSON.stringify(described));")
         for language in ("es", "en"):
             catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
-            keys = {key[len("selinux.booldesc_"):] for key in catalog if key.startswith("selinux.booldesc_")}
+            keys = {key[len("selinux.booldesc_"):] for key in catalog
+                    if key.startswith("selinux.booldesc_")}
             self.assertEqual(set(script), keys, language)
             for name in keys:
                 self.assertRegex(name, r"^[A-Za-z][A-Za-z0-9_]{0,127}$")
@@ -326,19 +337,22 @@ class BooleansScriptTests(unittest.TestCase):
 
     def test_the_description_key_exists_only_for_the_catalog(self):
         result = self.run_script(
-            'console.log(JSON.stringify([descriptionKey("httpd_can_network_connect"), descriptionKey("nope_x"),'
-            ' descriptionKey("../x"), descriptionKey(""), descriptionKey(null)]));')
+            'console.log(JSON.stringify([descriptionKey("httpd_can_network_connect"),'
+            ' descriptionKey("nope_x"), descriptionKey("../x"), descriptionKey(""),'
+            ' descriptionKey(null)]));')
         self.assertEqual(result, ["selinux.booldesc_httpd_can_network_connect", "", "", "", ""])
 
     def filter_names(self, query, category="all", modified=None, describe=None):
         options = {"modified": modified, "describe": describe}
         body = ('const list = [{name: "httpd_can_network_connect", value: "on"},'
                 '{name: "virt_use_usb", value: "off"}, {name: "ssh_sysadm_login", value: "off"}];'
-                f'const describe = {{httpd_can_network_connect: "Permitir al servidor web conectar a la red",'
+                'const describe = {httpd_can_network_connect:'
+                ' "Permitir al servidor web conectar a la red",'
                 ' virt_use_usb: "Permitir acceso USB a máquinas virtuales"};'
                 f'const options = {{modified: {json.dumps(options["modified"])}, '
                 '                   describe: name => describe[name] || ""};'
-                f'console.log(JSON.stringify(filter(list, {json.dumps(query)}, {json.dumps(category)}, options)'
+                f'console.log(JSON.stringify(filter(list, {json.dumps(query)}, '
+                f'{json.dumps(category)}, options)'
                 '.map(entry => entry.name)));')
         return self.run_script(body)
 
@@ -357,14 +371,15 @@ class BooleansScriptTests(unittest.TestCase):
         self.assertEqual(self.filter_names("", "modified", []), [])
         # Before the read nothing is known: the filter shows nothing, it never guesses.
         self.assertEqual(self.filter_names("", "modified", None), [])
-        self.assertEqual(self.filter_names("usb", "modified", ["virt_use_usb", "ssh_sysadm_login"]), ["virt_use_usb"])
+        self.assertEqual(self.filter_names("usb", "modified", ["virt_use_usb", "ssh_sysadm_login"]),
+                         ["virt_use_usb"])
         self.assertEqual(len(self.filter_names("", "all", ["virt_use_usb"])), 3)
 
     def test_the_modified_group_is_offered_after_the_groups_of_the_name(self):
         result = self.run_script(
             'const list = [{name: "httpd_can_network_connect", value: "on"}];'
-            'console.log(JSON.stringify([available(list), available(list, true), counts(list, ["httpd_can_network_connect",'
-            ' "gone_x"]), counts(list)]));')
+            'console.log(JSON.stringify([available(list), available(list, true),'
+            ' counts(list, ["httpd_can_network_connect", "gone_x"]), counts(list)]));')
         self.assertEqual(result[0][:2], ["all", "modified"])
         self.assertEqual(result[1][:2], ["all", "modified"])
         self.assertEqual(result[2]["modified"], 1)

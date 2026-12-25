@@ -75,9 +75,10 @@ ALERT_ACTIONS = {
 #   check-label                              <path>
 # The preview ones show the exact commands and run nothing with privileges; the others ask Polkit.
 # `list-local-ports`, `list-policy-ports`, `list-permissive` and `list-local-booleans` are the only
-# reads that ask Polkit (the policy store is root-only): the rules of the first two come back as the JSON arguments of the port
-# actions, checked by `decode_local_ports` (removing takes the local ones; adding takes both, the
-# policy ones at least those that share a port with the new one, which the interface cuts to 256).
+# reads that ask Polkit (the policy store is root-only): the rules of the first two come back as the
+# JSON arguments of the port actions, checked by `decode_local_ports` (removing takes the local ones;
+# adding takes both, the policy ones at least those that share a port with the new one, which the
+# interface cuts to 256).
 # The preflight refuses a change without them. The domains of `list-permissive` and the names of
 # `list-local-booleans` are only shown.
 # `list-file-rules` (the file `file_contexts.local`) and `check-label` (`matchpathcon`) read as the

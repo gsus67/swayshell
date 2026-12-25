@@ -37,24 +37,26 @@ Item {
     readonly property var all: selinux && selinux.booleans ? selinux.booleans : []
     // The names the confirmed read of the booleans with a saved change reported, or null until that read
     // was made (and confirmed): nothing is said about their saved changes before it.
-    readonly property var localNames: selinux && selinux.localBooleansStatus === "ok" && Array.isArray(selinux.localBooleanNames)
-        ? selinux.localBooleanNames : null
+    readonly property var localNames: selinux && selinux.localBooleansStatus === "ok"
+        && Array.isArray(selinux.localBooleanNames) ? selinux.localBooleanNames : null
     readonly property bool localLoaded: localNames !== null
     readonly property bool localReading: Boolean(selinux && selinux.localBooleansLoading)
     // The process of a stopped read has not ended yet: the service does not preview another until it has.
     readonly property bool localRunning: Boolean(selinux && selinux.localBooleansRunning)
-    // The confirmation of the read of the booleans with a saved change is on screen (nothing is read before it).
+    // The confirmation of the read of the booleans with a saved change is on screen (nothing is read
+    // before it).
     property bool localReadConfirming: false
     // The card that confirms the read, for the owner of the scroll to bring it into view.
     readonly property Item localReadCard: localCard
-    readonly property var filtered: Booleans.filter(all, query, category, {modified: localNames, describe: descriptionOf})
+    readonly property var filtered: Booleans.filter(all, query, category,
+        {modified: localNames, describe: descriptionOf})
     readonly property var shown: filtered.slice(0, shownLimit)
     readonly property var categories: Booleans.available(all)
     readonly property var categoryCounts: Booleans.counts(all, localNames)
     readonly property bool reading: Boolean(selinux && selinux.booleansLoading)
-    // The read of the permissive domains or of the booleans with a saved change waits for its authorization (or its
-    // stopped process has not ended): the service refuses a change meanwhile, so none is armed or
-    // confirmed. The window sets it.
+    // The read of the permissive domains or of the booleans with a saved change waits for its
+    // authorization (or its stopped process has not ended): the service refuses a change meanwhile, so
+    // none is armed or confirmed. The window sets it.
     property bool permissiveBusy: false
     // Another service of the window (contexts, firewall, the install terminal) holds an authorization
     // prompt: a second one would be a second authorization prompt. The window sets it.
@@ -72,7 +74,8 @@ Item {
         && !localReadConfirming
     // The read of the booleans runs as the user and asks for no authorization: only this page's own
     // service holds it back, not the prompts that other services of the window hold.
-    // Reloading drops the marks of the booleans with a saved change, so it also waits for their read (ownBusy).
+    // Reloading drops the marks of the booleans with a saved change, so it also waits for their read
+    // (ownBusy).
     readonly property bool canReload: Boolean(selinux) && !reading && !ownBusy
     readonly property bool previewReady: Boolean(selinux && selinux.previewReady)
     // Reads pendingConfirmation itself, not `confirming`: when a confirmation ends, `confirming` may
@@ -180,7 +183,8 @@ Item {
             parts.push(Theme.plainText(name, 128));
         parts.push(categoryLabel(Booleans.categoryOf(name)));
         if (localLoaded)
-            parts.push(I18n.t(localNames.indexOf(name) >= 0 ? "selinux.bool_modified" : "selinux.bool_default"));
+            parts.push(I18n.t(localNames.indexOf(name) >= 0 ? "selinux.bool_modified"
+                : "selinux.bool_default"));
         return parts.join(" · ");
     }
 
@@ -529,10 +533,12 @@ Item {
             active: view.localReadConfirming
             summary: I18n.t("selinux.booleans_local_confirm")
             steps: view.localReadConfirming && view.selinux ? view.selinux.localBooleansPreviewSteps : []
-            loading: Boolean(view.localReadConfirming && view.selinux && view.selinux.localBooleansPreviewLoading)
-            unavailable: Boolean(view.localReadConfirming && view.selinux && view.selinux.localBooleansPreviewFailed)
-            canConfirm: Boolean(view.localReadConfirming && view.selinux && view.selinux.localBooleansPreviewReady
-                && !view.busy)
+            loading: Boolean(view.localReadConfirming && view.selinux
+                && view.selinux.localBooleansPreviewLoading)
+            unavailable: Boolean(view.localReadConfirming && view.selinux
+                && view.selinux.localBooleansPreviewFailed)
+            canConfirm: Boolean(view.localReadConfirming && view.selinux
+                && view.selinux.localBooleansPreviewReady && !view.busy)
             onCanceled: view.cancelLocalRead()
             onConfirmed: view.confirmLocalRead()
 
@@ -645,10 +651,13 @@ Item {
                         IconButton {
                             required property string modelData
                             objectName: "selinuxBooleansFilter_" + modelData
-                            // The count of the group with a saved change is only known after its read: before
-                            // it the chip says no number (a "0" would claim that no boolean has one).
-                            label: modelData === "modified" && !view.localLoaded ? view.categoryLabel(modelData)
-                                : view.categoryLabel(modelData) + " " + (view.categoryCounts[modelData] || 0)
+                            // The count of the group with a saved change is only known after its read:
+                            // before it the chip says no number (a "0" would claim that no boolean
+                            // has one).
+                            label: modelData === "modified" && !view.localLoaded
+                                ? view.categoryLabel(modelData)
+                                : view.categoryLabel(modelData) + " "
+                                    + (view.categoryCounts[modelData] || 0)
                             labelFontSize: Theme.labelFontSize
                             highlighted: view.category === modelData
                             checkable: true

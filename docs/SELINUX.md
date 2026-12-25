@@ -136,10 +136,9 @@ permanente con `selinux.boolean_session_only`, así que no llega a `set-boolean`
 terminal: guardados, el arranque siguiente quedaría sin poder cargar política (ni cambiar
 booleanos o el modo) o sin cargar módulos del núcleo. `preview-apply-alert-fix` tampoco
 ofrece como reversión de un cambio permanente el regreso a uno de esos valores, ni ninguna
-reversión tras activar `secure_mode_policyload` (bloquea los booleanos y no se puede desactivar
-sin reiniciar);
-`set-boolean` marca esos casos con `canRevert: false` y la página de booleanos no ofrece
-«Revertir».
+reversión tras activar `secure_mode_policyload` (bloquea los booleanos y no se puede
+desactivar sin reiniciar); `set-boolean` marca esos casos con `canRevert: false` y la página
+de booleanos no ofrece «Revertir».
 
 Acciones del puente (`selinux_cli.py`), con lista blanca estricta de acción y número de
 argumentos (cualquier otra cosa da `selinux.action_invalid`; con UID 0, `selinux.root_unsupported`):
@@ -378,8 +377,9 @@ filas.
   solo «Confirmar» ejecuta el mismo cambio con `--terminal`, y únicamente si la vista
   previa coincide con el cambio.
 - No se infiere si un valor es persistente: la lista solo sabe el valor en ejecución, y una
-  nota lo dice. El filtro «Cambios guardados», las marcas «Cambio guardado»/«Sin cambio guardado»
-  y la lectura con `semanage` se describen en «Cambios guardados de los booleanos (`list-local-booleans`)».
+  nota lo dice. El filtro «Cambios guardados», las marcas «Cambio guardado»/«Sin cambio
+  guardado» y la lectura con `semanage` se describen en «Cambios guardados de los booleanos
+  (`list-local-booleans`)».
   Cada booleano conocido muestra una descripción en lenguaje claro
   (`selinux.booldesc_<nombre>`, lista cerrada en `SelinuxBooleans.js` con los mismos
   nombres en `i18n/es.json` e `i18n/en.json`) y su nombre técnico como detalle; uno sin
@@ -557,8 +557,8 @@ elude a Polkit.
 
 Las vistas previas (`preview-context`, `preview-port`, `preview-relabel`,
 `preview-remove-context`, `preview-remove-port`, `preview-list-local-ports`,
-`preview-list-policy-ports`, `preview-list-permissive`, `preview-list-local-booleans`) no ejecutan nada con
-privilegios y devuelven `command` (los pasos, uno por línea, con `shlex.join`),
+`preview-list-policy-ports`, `preview-list-permissive`, `preview-list-local-booleans`) no
+ejecutan nada con privilegios y devuelven `command` (los pasos, uno por línea, con `shlex.join`),
 `commands`, y los datos para revertir (`revert`, `revertCommands`). La orden de la
 vista previa es exactamente la que se ejecuta. El resultado de un cambio trae la
 misma forma más la clave de resultado: `selinux.context_applied`,
@@ -1036,7 +1036,8 @@ el mismo patrón explícito que los dominios permisivos: `preview-list-local-boo
 orden exacta, el usuario la confirma en la página «Booleanos» (la tarjeta se abre con el botón
 «Cargar personalizaciones completas (Polkit)» o con el filtro «Cambios guardados» si aún no se
 leyó; en ambos casos hace falta pulsar «Confirmar») y solo entonces se ejecuta
-`pkexec semanage boolean -l -C` con Polkit. Nada lo lee al abrir ni por sondeo, y la interfaz no cambia ningún booleano con esta lectura.
+`pkexec semanage boolean -l -C` con Polkit. Nada lo lee al abrir ni por sondeo, y la interfaz
+no cambia ningún booleano con esta lectura.
 
 - El resultado es la lista ordenada de nombres (`names`) de los booleanos con una personalización
   guardada en el almacén de la política (`setsebool -P` o `semanage boolean -m`; también sale

@@ -1616,7 +1616,8 @@ def list_local_booleans(*, binaries=None, run=None, euid=None, env=None):
 def preview_list_local_booleans(*, binaries=None, run=None, euid=None):
     """The command `list_local_booleans` would run, without running it."""
     binaries, _ = _start(binaries, euid, run)
-    return {"ok": True, "messageKey": "", "command": preview_command(build_list_local_booleans(binaries))}
+    command = preview_command(build_list_local_booleans(binaries))
+    return {"ok": True, "messageKey": "", "command": command}
 
 
 def list_file_rules(*, binaries=None, run=None, euid=None, readers=None):

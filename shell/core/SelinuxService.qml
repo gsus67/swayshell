@@ -241,7 +241,8 @@ Scope {
     property string localBooleansCommand: ""
     property bool localBooleansLoading: false
     property bool localBooleansStarting: false
-    // The same limits as the read of the permissive domains: the helper allows 75 s, 95 s is its worst case.
+    // The same limits as the read of the permissive domains: the helper allows 75 s, 95 s is its worst
+    // case.
     property int localBooleansTimeoutMs: 105000
     // The preview of the command on screen.
     property string localBooleansPreviewCommand: ""
@@ -325,7 +326,8 @@ Scope {
         // if they were from the same moment. They are forgotten here, whoever asks for the summary, and
         // even when the new read has to wait (the answer of the old one is no longer current either).
         forgetPermissive();
-        // The same for the booleans marked as having a saved change: they belong to the list that is being replaced.
+        // The same for the booleans marked as having a saved change: they belong to the list that is
+        // being replaced.
         forgetLocalBooleans();
         // A read past its time limit is not replaced until it is gone; a stopped one (window
         // closed) is followed by the new one as soon as it ends. The wait has the same limit.
@@ -419,8 +421,8 @@ Scope {
     function loadBooleans(): bool {
         if (booleansLoading || (booleansProcess.running && booleansTimedOut))
             return false;
-        // The marks of the booleans with a saved change belong to the list that is being replaced (a change,
-        // a reload): they are read again, with their authorization, when the page asks for them.
+        // The marks of the booleans with a saved change belong to the list that is being replaced (a
+        // change, a reload): they are read again, with their authorization, when the page asks for them.
         forgetLocalBooleans();
         booleansLoading = true;
         booleansTimedOut = false;
@@ -614,11 +616,12 @@ Scope {
     // Runs `set-boolean` for the previewed change (nothing else): the helper validates it again
     // and only the setsebool command goes through pkexec. False when nothing was started.
     function applyBoolean(name: string, value: string, scope: string): bool {
-        // One authorization prompt at a time: not while the permissive domains or the booleans with a saved
-        // change are being read (nor while the process of a stopped read has not ended: its prompt may still be open).
+        // One authorization prompt at a time: not while the permissive domains or the booleans with a
+        // saved change are being read (nor while the process of a stopped read has not ended: its prompt
+        // may still be open).
         if (applying || applyProcess.running || actionApplying || actionProcess.running || terminal.running
-                || permissiveLoading || permissiveRunning || localBooleansLoading || localBooleansRunning
-                || !previewMatches(name, value, scope))
+                || permissiveLoading || permissiveRunning || localBooleansLoading
+                || localBooleansRunning || !previewMatches(name, value, scope))
             return false;
         applying = true;
         applyStarting = true;
@@ -836,7 +839,8 @@ Scope {
     // Asks the helper for the exact command (it runs nothing with privileges). Nothing starts while a
     // read is in progress or its process has not ended. False when nothing was asked.
     function requestPermissivePreview(): bool {
-        if (permissiveLoading || permissiveStarting || permissiveRunning || localBooleansLoading || localBooleansRunning
+        if (permissiveLoading || permissiveStarting || permissiveRunning || localBooleansLoading
+                || localBooleansRunning
                 || applying || applyProcess.running || actionApplying || actionProcess.running || terminal.running)
             return false;
         clearPermissivePreview();
@@ -1023,7 +1027,8 @@ Scope {
 
     // A key from the white list, or the failure of this read (never the raw key, never "none").
     function localBooleansKey(value: var): string {
-        return typeof value === "string" && errorKeys.includes(value) ? value : "selinux.boolean_local_read_failed";
+        return typeof value === "string" && errorKeys.includes(value)
+            ? value : "selinux.boolean_local_read_failed";
     }
 
     // The command the helper may show for the read: pkexec and the official program, nothing else.
@@ -1048,8 +1053,8 @@ Scope {
     // read is in progress or its process has not ended. False when nothing was asked.
     function requestLocalBooleansPreview(): bool {
         if (localBooleansLoading || localBooleansStarting || localBooleansRunning || permissiveLoading
-                || permissiveStarting || permissiveRunning
-                || applying || applyProcess.running || actionApplying || actionProcess.running || terminal.running)
+                || permissiveStarting || permissiveRunning || applying || applyProcess.running
+                || actionApplying || actionProcess.running || terminal.running)
             return false;
         clearLocalBooleansPreview();
         localBooleansPreviewLoading = true;
@@ -1099,7 +1104,8 @@ Scope {
         if (code === 0 && exitStatus === 0 && typeof response === "string" && response.length <= 65536) {
             try {
                 const parsed = JSON.parse(response);
-                if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.ok === "boolean") {
+                if (parsed && typeof parsed === "object" && !Array.isArray(parsed)
+                        && typeof parsed.ok === "boolean") {
                     if (!parsed.ok) {
                         failLocalBooleansPreview(localBooleansKey(parsed.messageKey));
                         return;
@@ -1122,12 +1128,13 @@ Scope {
     // nothing was started.
     function loadLocalBooleans(): bool {
         // One authorization prompt at a time: not while a change is applied or the domains are read.
-        if (localBooleansLoading || localBooleansStarting || localBooleansRunning || !localBooleansPreviewReady
-                || permissiveLoading || permissiveStarting || permissiveRunning
-                || applying || applyProcess.running || actionApplying || actionProcess.running || terminal.running)
+        if (localBooleansLoading || localBooleansStarting || localBooleansRunning
+                || !localBooleansPreviewReady || permissiveLoading || permissiveStarting
+                || permissiveRunning || applying || applyProcess.running || actionApplying
+                || actionProcess.running || terminal.running)
             return false;
-        // What the read runs is the command that was shown. It is taken before the state changes: the page
-        // closes its confirmation (and clears this preview) as soon as the service is busy.
+        // What the read runs is the command that was shown. It is taken before the state changes: the
+        // page closes its confirmation (and clears this preview) as soon as the service is busy.
         const shown = localBooleansPreviewCommand;
         localBooleansCommand = shown;
         localBooleansLoading = true;
@@ -1207,13 +1214,15 @@ Scope {
         if (code === 0 && exitStatus === 0 && typeof response === "string" && response.length <= 262144) {
             try {
                 const parsed = JSON.parse(response);
-                if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.ok === "boolean") {
+                if (parsed && typeof parsed === "object" && !Array.isArray(parsed)
+                        && typeof parsed.ok === "boolean") {
                     if (!parsed.ok) {
                         failLocalBooleans(localBooleansKey(parsed.messageKey));
                         return;
                     }
                     const names = validLocalBooleanNames(parsed.names);
-                    if (names !== null && parsed.messageKey === "" && parsed.command === localBooleansCommand) {
+                    if (names !== null && parsed.messageKey === ""
+                            && parsed.command === localBooleansCommand) {
                         localBooleanNames = names;
                         localBooleansStatus = "ok";
                         localBooleansMessageKey = "";
@@ -1380,8 +1389,8 @@ Scope {
     // Runs only the request whose exact commands are previewed on screen. False when nothing started.
     function applyActionRequest(request: var): bool {
         if (actionApplying || actionProcess.running || applying || applyProcess.running || terminal.running
-                || permissiveLoading || permissiveRunning || localBooleansLoading || localBooleansRunning
-                || !actionPreviewReady || !sameAction(request, actionRequest))
+                || permissiveLoading || permissiveRunning || localBooleansLoading
+                || localBooleansRunning || !actionPreviewReady || !sameAction(request, actionRequest))
             return false;
         if (request.action === "apply-alert-fix") {
             keptFix = null;
@@ -1715,7 +1724,8 @@ Scope {
             }
         }
         // A read that was stopped (time limit) or dropped (reload) says nothing when its process ends.
-        onExited: (code, exitStatus) => service.completeLocalBooleans(code, exitStatus, localBooleansOutput.text)
+        onExited: (code, exitStatus) => service.completeLocalBooleans(code, exitStatus,
+            localBooleansOutput.text)
     }
 
     Process {

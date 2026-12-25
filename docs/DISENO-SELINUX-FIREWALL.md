@@ -105,8 +105,8 @@ explícitamente** cualquier patrón incompatible con swayshell y Fedora:
      un comprobador rápido de ruta y buscador sobre el catálogo estándar cuando
      hace falta.
    - En **Booleanos** un buscador instantáneo y filtros por tema (`Cambios guardados`,
-     disponible tras la consulta autorizada, sin los cambios temporales; `Web`, `Contenedores`, `Red`, `Archivos`, `SSH`, `Virtualización`) acotan
-     la lista en segundos.
+     disponible tras la consulta autorizada, sin los cambios temporales; `Web`,
+     `Contenedores`, `Red`, `Archivos`, `SSH`, `Virtualización`) acotan la lista en segundos.
    - Las reglas de fábrica en SELinux y Cortafuegos llevan la marca
      **Sistema / Por defecto** y son de solo lectura.
 

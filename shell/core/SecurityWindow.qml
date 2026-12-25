@@ -71,8 +71,9 @@ Scope {
     // view gets what the OTHER services hold as `windowWorking`; its own service is in its own `busy`.
     // The read of the booleans with a saved change asks for an authorization too and has the same
     // dropped-read process, so it counts here: the other pages and changes wait for it.
-    readonly property bool permissiveBusy: Boolean(selinux && (selinux.permissiveLoading || selinux.permissiveRunning
-        || selinux.localBooleansLoading || selinux.localBooleansRunning))
+    readonly property bool permissiveBusy: Boolean(selinux
+        && (selinux.permissiveLoading || selinux.permissiveRunning
+            || selinux.localBooleansLoading || selinux.localBooleansRunning))
     readonly property bool installTerminalRunning: Boolean(packageTerminal && packageTerminal.running)
     // The summary and the booleans (the SELinux service): the contexts, the firewall, the install terminal.
     readonly property bool otherServicesWorking: contextsWorking || firewallAuthorizing || installTerminalRunning
@@ -81,7 +82,8 @@ Scope {
     readonly property bool alertsBlocked: firewallAuthorizing || installTerminalRunning
     readonly property bool alertsWorking: selinuxWorking || contextsWorking
     readonly property bool pageLocked: open && ((page === "firewall" && firewallWorking)
-        || (page === "selinux" && summaryWorking) || (page === "booleans" && (selinuxWorking || localBooleansWorking))
+        || (page === "selinux" && summaryWorking)
+        || (page === "booleans" && (selinuxWorking || localBooleansWorking))
         || (page === "contexts" && contextsWorking) || (page === "alerts" && alertsWorking))
     // The window gives the keyboard up (the agent of Polkit needs it to ask for the authorization)
     // while ANY of its services works, whatever the page on screen: the window may have been closed

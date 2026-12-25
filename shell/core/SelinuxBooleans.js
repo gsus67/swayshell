@@ -107,7 +107,8 @@ function filter(booleans, query, category, options) {
 }
 
 // How many booleans each group has, "all" included; only the groups found are listed. When the
-// names of the modified read are given, "modified" counts those that exist in the list.
+// names that the read of the saved changes reported are given, "modified" counts those that exist in
+// the list.
 function counts(booleans, modifiedNames) {
     const found = {all: 0};
     const modified = Array.isArray(modifiedNames) ? modifiedNames : null;
