@@ -2064,10 +2064,12 @@ Item {
                     objectName: "displayOutputName"
                     width: parent.width
                     visible: entry.listed
-                    text: I18n.t("display.output_name", {
-                        name: entry.modelData.name,
-                        device: panel.deviceName(entry.modelData)
-                    })
+                    text: panel.deviceName(entry.modelData)
+                        ? I18n.t("display.output_name", {
+                            name: entry.modelData.name,
+                            device: panel.deviceName(entry.modelData)
+                        })
+                        : entry.modelData.name
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     color: Theme.text

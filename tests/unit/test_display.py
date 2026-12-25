@@ -1642,10 +1642,15 @@ class PanelRestoreTests(unittest.TestCase):
         writes, output = self.run_panel(
             [], ["idle", "tab:1", "choose:0", "names", "choose:1", "names", "close"], fields=fields)
         names = [json.loads(line) for line in self.logged(output, "DISPLAY_NAMES")]
-        self.assertEqual([[name.strip() for name in shown] for shown in names], [["eDP-1"], ["HDMI-A-1 Dell"]])
+        self.assertEqual(names, [["eDP-1"], ["HDMI-A-1 Dell"]])
         panel = (MODULE_DIR / "Panel.qml").read_text()
         self.assertIn("[output.name, output.make, output.model, output.serial]", panel)
         self.assertEqual(writes, [])
+        # Lo que se envía sigue llevando la identidad tal como la escribe Sway.
+        writes, _ = self.run_panel(
+            [], ["idle", "press:displayVrr/0", "close"], fields={"eDP-1": {**fields["eDP-1"], "vrr": False}})
+        self.assertEqual(
+            writes[0], ["vrr", "eDP-1", "on", '{"make":"Unknown","model":"Unknown","serial":""}'])
 
     def test_an_external_monitor_without_access_shows_the_control_disabled_with_the_reason(self):
         external = {"name": "HDMI-A-1", "kind": "ddc", "state": "denied", "percent": None, "ref": ""}
