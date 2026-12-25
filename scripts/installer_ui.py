@@ -88,7 +88,7 @@ def build_catalog(config_dir, optional=(), tty_login=False, required=()):
     for identifier in discover_themes(config_dir):
         palette = load_theme_strict(identifier, config_dir)
         # A theme colour is #RRGGBB or #AARRGGBB (base only): the window is opaque, so the alpha
-        # is dropped and the last six digits are kept, as foot_theme.rgb() does.
+        # is dropped and the last six digits are kept (case included).
         themes.append({"id": identifier, **{key: "#" + str(palette[key])[-6:] for key in
                       ("base", "surface", "text", "muted", "accent", "critical") if key in palette}})
     modules = []

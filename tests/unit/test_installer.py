@@ -215,8 +215,7 @@ class InstallerProtocolTests(unittest.TestCase):
         for item in catalog["themes"]:
             for key in ("base", "surface", "text", "muted", "accent", "critical"):
                 self.assertRegex(item[key], r"^#[0-9a-fA-F]{6}$", (item["id"], key))
-        plain = json.loads((ROOT / "themes/retro-terminal.json").read_text(encoding="utf-8"))
-        plain["base"] = "#123abc"
+        plain = {**bundled, "base": "#123abc"}
         alpha = {**plain, "base": "#80123ABC"}
         (self.directory / "themes").mkdir()
         for name, data in (("plain-base", plain), ("alpha-base", alpha)):
