@@ -61,22 +61,24 @@ Reglas obligatorias para cualquier persona o agente que cambie este repositorio.
    máquina virtual de Windows, Wine/Proton).
 
 **Elevación de privilegios (descripción de lo que hace el código, no una
-excepción a las reglas).** El shell y sus procesos corren siempre como el
-usuario; solo se eleva un comando concreto, tras una acción explícita del
-usuario y nunca al arrancar. Hay tres vías, y los comandos que se citan son
-ejemplos, no una lista completa (la referencia es el código):
+excepción a las reglas).** El shell corre como el usuario: «solo se eleva
+un comando concreto tras una acción del usuario». Hay tres vías, y los
+comandos que se citan son ejemplos, no una lista completa (la referencia es el
+código):
 
 - `sudo` en una terminal que pide la clave, con `/usr/bin/sudo --` y rutas
   absolutas (`sudo -v` solo valida la clave): por ejemplo
-  `systemctl enable --now` o un `/usr/bin/python3 -I -c` con un programa fijo
-  de este repositorio que, ya como root, comprueba el SHA-256 y ejecuta `dnf5`.
+  `/usr/bin/sudo -- /usr/bin/dnf5 …`, `systemctl enable --now` o, solo para los
+  RPM descargados (ChatGPT y umu-launcher), un `/usr/bin/python3 -I -c` con un
+  programa fijo de este repositorio que, ya como root, comprueba el SHA-256 y
+  ejecuta `dnf5`.
 - `pkexec` (Polkit): por ejemplo `firewall-cmd`, `setsebool` o `udevadm`.
 - Peticiones que el usuario hace desde su sesión y que Polkit autoriza en el
   servicio, sin `sudo` ni `pkexec`: por ejemplo firewalld y systemd por D-Bus,
   `flatpak --system`, `udisksctl`, `nmcli` o la energía con logind.
 
-Solo en Arch, protegido por la regla 8: `pacman`, `paccache`, `makepkg` y el
-ayudante AUR.
+Solo en Arch, protegido por la regla 8: `pacman` (directo, o a través de
+`makepkg --install` y del ayudante AUR) y `paccache`.
 
 `tests/unit/test_project_rules.py` comprueba automáticamente la regla 1 sobre los
 archivos versionados de `.github/`, `bin/`, `config/`, `docs/`, `examples/`,
