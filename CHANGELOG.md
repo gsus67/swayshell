@@ -10,28 +10,28 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 - **El cortafuegos ya no ofrece ni acepta lo que lo apaga (#467).** La política de entrada «Permitir»
-  de `ufw` y la zona `trusted` o cualquier zona con destino `ACCEPT` de firewalld dejan el equipo sin
-  filtrar la entrada, lo que #150 y las reglas del proyecto prohíben, y el panel las ofrecía tras una
-  confirmación reforzada. Ahora no salen entre los botones, la vista no las arma y el backend las
-  rechaza (`firewall.policy_open_refused`, `firewall.zone_open_refused`) también en la vista previa y
-  para una interfaz, `--runtime` o `--permanent`. Si el estado ya es así, se sigue mostrando, con un
-  aviso «PELIGRO» (`firewall.warn_open_policy`, `firewall.warn_open_default_zone`,
+  de `ufw` y la zona `trusted` o cualquier zona con destino `ACCEPT` de firewalld dejan el equipo
+  sin filtrar la entrada, lo que #150 y las reglas del proyecto prohíben, y el panel las ofrecía
+  tras una confirmación reforzada. Ahora no salen entre los botones, la vista no las arma y el
+  backend las rechaza (`firewall.policy_open_refused`, `firewall.zone_open_refused`) también en la
+  vista previa y para una interfaz, `--runtime` o `--permanent`. Si el estado ya es así, se sigue
+  mostrando, con un aviso «PELIGRO» (`firewall.warn_open_policy`, `firewall.warn_open_default_zone`,
   `firewall.warn_open_interface_state`). El backend falla cerrado: lee el destino de la zona en
-  ejecución con `getZoneSettings2` (no de los ficheros, que en Fedora están en `/etc/firewalld`, 0750
-  root, y una zona propia con `ACCEPT` salía como destino desconocido y se aceptaba) en la acción, en la
-  vista previa y en el paso `pkexec --permanent`, y rechaza `ACCEPT` y también un destino desconocido o
-  ilegible (`firewall.zone_target_unknown`). La capa D-Bus rechaza `trusted`. La ventana no arma una
-  zona de destino desconocido, vuelve a comprobarlo al confirmar y «Guardar permanente» se rechaza
-  mientras la zona predeterminada o una zona activa (su destino se lee de `firewalld` justo antes)
-  acepte todo (`firewall.save_open_refused`) o no se pueda leer su destino
-  (`firewall.save_unknown_refused`); el mensaje nombra la zona. Sin `python-gi` ni `gdbus`, o con el bus
-  del sistema inaccesible, no se puede comprobar ninguna zona y también se rechaza
-  (`firewall.zone_target_unknown`); solo con `firewalld` apagado no hay nada que leer. Una zona con `ACCEPT` solo cuenta como
-  que filtra si en ejecución tiene una regla final sin condiciones que rechaza o descarta el resto
-  (como `nm-shared` o `libvirt`); si no se puede comprobar, se trata como abierta. La ventana avisa de
-  todas las zonas activas, no solo de la predeterminada y las de interfaces.
-  Se quitan los cinco avisos de confirmación que ya no hacían falta. Documentado en `docs/FIREWALL.md`
-  y `docs/DISENO-SELINUX-FIREWALL.md`.
+  ejecución con `getZoneSettings2` (no de los ficheros, que en Fedora están en `/etc/firewalld`,
+  0750 root, y una zona propia con `ACCEPT` salía como destino desconocido y se aceptaba) en la
+  acción, en la vista previa y en el paso `pkexec --permanent`, y rechaza `ACCEPT` y también un
+  destino desconocido o ilegible (`firewall.zone_target_unknown`). La capa D-Bus rechaza `trusted`.
+  La ventana no arma una zona de destino desconocido, vuelve a comprobarlo al confirmar y «Guardar
+  permanente» se rechaza mientras la zona predeterminada o una zona activa (su destino se lee de
+  `firewalld` justo antes) acepte todo (`firewall.save_open_refused`) o no se pueda leer su destino
+  (`firewall.save_unknown_refused`); el mensaje nombra la zona. Sin `python-gi` ni `gdbus`, o con el
+  bus del sistema inaccesible, no se puede comprobar ninguna zona y también se rechaza
+  (`firewall.zone_target_unknown`); solo con `firewalld` apagado no hay nada que leer. Una zona con
+  `ACCEPT` solo cuenta como que filtra si en ejecución tiene una regla final sin condiciones que
+  rechaza o descarta el resto (como `nm-shared` o `libvirt`); si no se puede comprobar, se trata
+  como abierta. La ventana avisa de todas las zonas activas, no solo de la predeterminada y las de
+  interfaces. Se quitan los cinco avisos de confirmación que ya no hacían falta. Documentado en
+  `docs/FIREWALL.md` y `docs/DISENO-SELINUX-FIREWALL.md`.
 - **El instalador ya no pinta de rojo un tema con transparencia (#460).** Los temas admiten el fondo
   `base` como `#RRGGBB` o `#AARRGGBB`, y la vista previa de temas del instalador recortaba el valor
   a siete caracteres: `#e6000000` (el de `retro-terminal`) quedaba como `#e60000`, un rojo. Ahora se
