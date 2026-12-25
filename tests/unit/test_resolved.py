@@ -143,23 +143,49 @@ class ResolvedTests(unittest.TestCase):
                 self.assertEqual(result, {**value, "textScale": None})
                 self.assertEqual(warned, [])
 
-    def test_the_bar_grows_with_the_text_scale_up_to_ninety_six_and_is_unchanged_without_it(self):
-        value = self.candidate()
+    def scaled_bar_height(self, height, text_scale):
+        """What the shell gives Theme.barHeight and the bar window: Resolved.scaledBarHeight()."""
+        result = subprocess.run(  # noqa: S603 - resolved node, fixed local validation script
+            [NODE, "-e", """
+                const fs = require('fs');
+                const vm = require('vm');
+                const context = vm.createContext({});
+                vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
+                const [height, textScale] = JSON.parse(process.argv[2]);
+                console.log(JSON.stringify(context.scaledBarHeight(height, textScale)));
+            """, str(ROOT / "shell/core/Resolved.js"), json.dumps([height, text_scale])],
+            text=True, capture_output=True, check=True, timeout=60,
+        )
+        return json.loads(result.stdout)
+
+    def test_the_drawn_bar_grows_with_the_text_scale_up_to_ninety_six_and_is_unchanged_without_it(self):
         for height, scale, grown in ((26, 100, 26), (26, 115, 30), (26, 130, 34), (26, 150, 39),
-                                     (40, 150, 60), (64, 150, 96), (96, 130, 96), (24, 115, 28)):
+                                     (40, 150, 60), (64, 150, 96), (96, 130, 96), (24, 115, 28),
+                                     (26, None, 26), (96, None, 96)):
             with self.subTest(height=height, textScale=scale):
-                value["bar"]["height"] = height
+                self.assertEqual(self.scaled_bar_height(height, scale), grown)
+
+    def test_the_runtime_and_the_layout_state_keep_the_configured_bar_height_whatever_the_text_scale(self):
+        value = self.candidate()
+        for scale in (None, 100, 115, 130, 150):
+            with self.subTest(textScale=scale):
                 value["textScale"] = scale
-                self.assertEqual(self.sanitize(value)["bar"]["height"], grown)
-                # The layout state the shell compares is built from this runtime, so it grows too.
-                self.assertEqual(self.sanitize(self.sanitize(value), "layoutState")["bar"]["height"], grown)
-        for undeclared in (None, "missing"):
-            with self.subTest(textScale=undeclared):
-                value["bar"]["height"] = 26
-                value["textScale"] = None
-                if undeclared == "missing":
-                    del value["textScale"]
-                self.assertEqual(self.sanitize(value)["bar"]["height"], 26)
+                runtime = self.sanitize(value)
+                self.assertEqual(runtime["bar"]["height"], 26)
+                self.assertEqual(self.sanitize(runtime, "layoutState")["bar"]["height"], 26)
+
+    def test_changing_only_the_text_scale_does_not_change_the_layout_state_so_settings_stays_open(self):
+        # shell.qml compares this state with JSON.stringify and unloads the open panel when it differs: a text
+        # size chosen in Settings must not look like a layout change.
+        value = self.candidate()
+        states = []
+        for scale in (100, 115, 130, 150, None):
+            value["textScale"] = scale
+            states.append(json.dumps(self.sanitize(self.sanitize(value), "layoutState"), sort_keys=True))
+        self.assertEqual(len(set(states)), 1)
+        # A real bar change still differs.
+        value["bar"]["height"] = 40
+        self.assertNotIn(json.dumps(self.sanitize(self.sanitize(value), "layoutState"), sort_keys=True), states)
 
     def test_the_raw_bar_height_is_validated_before_it_is_scaled(self):
         value = self.candidate()

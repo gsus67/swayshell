@@ -222,11 +222,13 @@ Una versión anterior rechaza este campo: borra `panels.animation` de
 Ajustes → Pantalla → «Tamaño del texto de la interfaz» (o `swayshellctl
 appearance textScale 130`) escala el texto de swayshell al 100 % (por defecto),
 115 %, 130 % o 150 %. Los paneles y los menús se dimensionan desde el texto,
-así que crecen con él. La barra también crece: su altura es `bar.height` al 100
-% y, con más texto, `bar.height` multiplicada por el porcentaje (con 96 como
-máximo), y el texto de la barra sigue a esa altura, así que no se corta. El cambio se aplica al
-instante, sin reiniciar, en todos los temas, y «Por defecto» (`100`) lo
-restaura. También crece el texto de las terminales flotantes temáticas (el
+así que crecen con él. La barra también crece: su altura es `bar.height` al
+100 % y, con más texto, `bar.height` multiplicada por el porcentaje (con 96
+como máximo), y el texto de la barra sigue a esa altura, así que no se corta.
+`bar.height` en `config.json` no cambia: solo cambia la altura con la que se
+dibuja la barra, y por eso elegir un tamaño en Ajustes no cierra el panel. El
+cambio se aplica al instante, sin reiniciar, en todos los temas, y «Por defecto»
+(`100`) lo restaura. También crece el texto de las terminales flotantes temáticas (el
 administrador de tareas y la información del sistema, entre otras): usan
 `Theme.bodyFontSize` como `pixelsize` de `foot`, de 13 a 20 píxeles. El
 porcentaje de batería de la barra de Eleven y Crystal sigue a la altura de la
@@ -278,9 +280,9 @@ enfocar y Escape para cerrar. Repetir la orden también lo cierra.
 
 La terminal que se abre con el atajo del compositor (`set $term foot`) sigue el
 tema activo igual que las terminales flotantes internas. Al aplicar un tema
-(`swayshellctl apply`, `swayshellctl appearance theme …`, o al cambiar el acento,
-el modo de panel, la fuente o el tamaño del texto) se regeneran, con el mismo mecanismo que los
-colores de Sway, estos archivos:
+(`swayshellctl apply`, `swayshellctl appearance theme …`, o al cambiar el
+acento, el modo de panel, la fuente o el tamaño del texto) se regeneran, con el
+mismo mecanismo que los colores de Sway, estos archivos:
 
 | Archivo | Contenido |
 | --- | --- |

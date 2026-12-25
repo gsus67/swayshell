@@ -138,10 +138,16 @@ class ShellPropagationTests(unittest.TestCase):
 class BarFootAndInstallerTests(unittest.TestCase):
     """The bar, the foot theme and the installer follow the same textScale, without a second setting."""
 
-    def test_the_bar_height_is_scaled_where_the_runtime_is_built_and_stays_capped(self):
-        source = (SHELL / "core/Resolved.js").read_text(encoding="utf-8")
-        self.assertIn("height: scaledBarHeight(bar.height, textScale)", source)
-        self.assertIn("Math.min(96, Math.round(height * (textScale ?? 100) / 100))", source)
+    def test_the_bar_height_is_scaled_only_for_the_theme_and_the_bar_window_and_stays_capped(self):
+        resolved = (SHELL / "core/Resolved.js").read_text(encoding="utf-8")
+        self.assertIn("Math.min(96, Math.round(height * (textScale ?? 100) / 100))", resolved)
+        # The runtime keeps the configured height (the layout state must not change with the text size).
+        self.assertNotIn("scaledBarHeight(bar.height", resolved)
+        shell = code(SHELL / "shell.qml")
+        self.assertIn("Theme.barHeight = Resolved.scaledBarHeight(candidate.bar.height, candidate.textScale);", shell)
+        self.assertIn("implicitWidth: vertical ? Theme.barHeight : 0", shell)
+        self.assertIn("implicitHeight: vertical ? 0 : Theme.barHeight", shell)
+        self.assertNotIn("options.height", shell)
 
     def test_changing_the_text_scale_regenerates_the_foot_fragment(self):
         source = (ROOT / "bin/swayshellctl").read_text(encoding="utf-8")

@@ -36,7 +36,8 @@ ShellRoot {
     readonly property color critical: palette.critical || "#f38ba8"
     readonly property color edge: Qt.rgba(ink.r, ink.g, ink.b, 0.16)
     // Interface text size in percent (textScale of config.json, which scripts/installer_ui.py puts in the
-    // catalog): 100 when it is missing or invalid, so before the setting exists the window looks as it always did.
+    // catalog): 100 when it is missing or invalid, so before the setting exists the window looks as
+    // it always did.
     readonly property int textScale: [100, 115, 130, 150].includes(catalog.textScale) ? catalog.textScale : 100
     // The window never grows past the smallest screen, and never shrinks under its size at 100 %.
     readonly property int smallestWidth: Quickshell.screens.reduce((least, screen) => Math.min(least, screen.width), 1 << 30)
@@ -203,6 +204,9 @@ ShellRoot {
             root.details = true;
             console.log("INSTALLER questions " + root.catalog.themes.length + " " + root.catalog.modules.length
                         + " " + root.catalog.optional.length);
+            // Preview only: the size the window asked for, so the test can check it against the screens.
+            console.log("INSTALLER window " + root.textScale + " " + window.implicitWidth + "x" + window.implicitHeight
+                        + " " + root.smallestWidth + "x" + root.smallestHeight);
             root.answer("install");
         }
     }
@@ -250,18 +254,18 @@ ShellRoot {
             Rectangle {
                 id: track
                 anchors.verticalCenter: parent.verticalCenter
-                width: 34
-                height: 18
-                radius: 9
+                width: root.sz(34)
+                height: root.sz(18)
+                radius: root.sz(9)
                 color: toggle.checked ? toggle.accent : toggle.edge
                 border.width: toggle.activeFocus ? 2 : 0
                 border.color: toggle.ink
                 Rectangle {
-                    x: toggle.checked ? 18 : 2
-                    y: 2
-                    width: 14
-                    height: 14
-                    radius: 7
+                    x: toggle.checked ? root.sz(18) : root.sz(2)
+                    y: root.sz(2)
+                    width: root.sz(14)
+                    height: root.sz(14)
+                    radius: root.sz(7)
                     color: "white"
                     Behavior on x {
                         NumberAnimation {
@@ -301,7 +305,7 @@ ShellRoot {
         textFormat: Text.PlainText
         font.pixelSize: root.sz(13)
         font.bold: true
-        topPadding: 6
+        topPadding: root.sz(6)
     }
 
     FloatingWindow {
@@ -401,9 +405,9 @@ ShellRoot {
                                 id: themeCard
                                 required property var modelData
                                 readonly property bool current: root.themeName === modelData.id
-                                width: 148
+                                width: root.sz(148)
                                 // The name sits under the miniature: the card is as tall as it needs (92 at 100 %).
-                                height: Math.max(92, 68 + themeLabel.implicitHeight + 8)
+                                height: Math.max(root.sz(92), root.sz(68) + themeLabel.implicitHeight + 8)
                                 onClicked: root.themeName = modelData.id
                                 contentItem: Rectangle {
                                     radius: 10
@@ -412,32 +416,32 @@ ShellRoot {
                                     border.color: themeCard.current ? root.accent : root.edge
                                     Rectangle {
                                         x: 8
-                                        y: 8
+                                        y: root.sz(8)
                                         width: parent.width - 16
-                                        height: 12
-                                        radius: 4
+                                        height: root.sz(12)
+                                        radius: root.sz(4)
                                         color: themeCard.modelData.surface || root.surface
                                     }
                                     Rectangle {
-                                        x: 14
-                                        y: 30
-                                        width: 56
-                                        height: 30
-                                        radius: 6
+                                        x: root.sz(14)
+                                        y: root.sz(30)
+                                        width: root.sz(56)
+                                        height: root.sz(30)
+                                        radius: root.sz(6)
                                         color: themeCard.modelData.surface || root.surface
                                     }
                                     Rectangle {
-                                        x: 80
-                                        y: 38
-                                        width: 44
-                                        height: 12
-                                        radius: 6
+                                        x: root.sz(80)
+                                        y: root.sz(38)
+                                        width: root.sz(44)
+                                        height: root.sz(12)
+                                        radius: root.sz(6)
                                         color: themeCard.modelData.accent || root.accent
                                     }
                                     Text {
                                         id: themeLabel
                                         x: 10
-                                        y: 68
+                                        y: root.sz(68)
                                         width: parent.width - 20
                                         text: (themeCard.current ? "✓ " : "") + themeCard.modelData.id
                                         textFormat: Text.PlainText
@@ -584,7 +588,7 @@ ShellRoot {
                                     running: root.phase === "install"
                                     loops: Animation.Infinite
                                     from: -root.sz(40)
-                                    to: root.sz(680)
+                                    to: bar.width
                                     duration: 1600
                                 }
                             }

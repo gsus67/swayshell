@@ -245,6 +245,17 @@ class InstallerProtocolTests(unittest.TestCase):
         self.assertEqual(re.findall(r"font\.pixelSize:\s*\d", source), [])
         self.assertIn("implicitWidth: root.fit(720,", source)
         self.assertIn("implicitHeight: root.fit(520,", source)
+        # The theme card, its miniature, the switch and the heading spacing grow with the text as well, so the
+        # label that grows to 18 px at 150 % is not elided, and the progress shine uses the real bar width.
+        self.assertIn("width: root.sz(148)", source)
+        self.assertIn("height: Math.max(root.sz(92), root.sz(68) + themeLabel.implicitHeight + 8)", source)
+        self.assertIn("width: root.sz(34)", source)
+        self.assertIn("height: root.sz(18)", source)
+        self.assertIn("topPadding: root.sz(6)", source)
+        self.assertIn("to: parent.width", source)
+        self.assertNotIn("root.sz(680)", source)
+        self.assertNotIn("width: 148", source)
+        self.assertNotIn("width: 34\n", source)
 
     def test_catalog_lists_the_required_packages_without_making_them_selectable(self):
         catalog = HELPER["build_catalog"](self.directory, required=["papirus|papirus-icon-theme", "foot|foot", "bad"])
@@ -644,6 +655,16 @@ class InstallerWindowProbe(unittest.TestCase):
         self.assertEqual(result.returncode, 0, output)
         self.assertIn("INSTALLER questions ", output)
         self.assertIn("INSTALLER done 100 en Done ", output)
+        # The window asked for 720x520 at 100 %, grown with the text but never past the smallest screen minus 32
+        # (and never under its 100 % size): the same rule as fit() in the QML, checked against the real screens.
+        found = re.search(r"INSTALLER window (\d+) (\d+)x(\d+) (\d+)x(\d+)", output)
+        self.assertIsNotNone(found, output)
+        scale, width, height, screen_width, screen_height = (int(value) for value in found.groups())
+        self.assertEqual(scale, text_scale or 100)
+        self.assertEqual(width, max(720, min(round(720 * scale / 100), screen_width - 32)))
+        self.assertEqual(height, max(520, min(round(520 * scale / 100), screen_height - 32)))
+        if scale == 100:
+            self.assertEqual((width, height), (720, 520))
         for problem in ("WARN scene", "ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
             self.assertNotIn(problem, output)
 

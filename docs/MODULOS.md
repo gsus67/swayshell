@@ -519,13 +519,16 @@ usa una celda de 27 px para iconos con texto cuando la barra mide 26 px.
 Un nombre de apariencia desconocido usa `swayshell`.
 
 `bar.height` tiene un valor inicial de 26 px (rango 24–96), y `bar.margin`
-de 4 px (rango 0–48). En Catppuccin las medidas de los controles se derivan
-de `bar.height` (`h`): botones de `max(16, h-4)` px, celda
+de 4 px (rango 0–48). La altura con la que se dibuja la barra es `bar.height`
+multiplicada por el tamaño del texto de la interfaz (`textScale`, 100 % por
+defecto; con 150 % una barra de 26 px mide 39 px), con 96 px como máximo.
+En Catppuccin las medidas de los controles se derivan de esa altura (`h`):
+botones de `max(16, h-4)` px, celda
 de icono 4 px más pequeña que el botón (`max(12, botón-4)`), tinta del glifo al
 78 % de esa celda (mínimo 10 px), texto de `max(10, 0,48·h)` px, relleno de
 control `spacing/2` y esquinas cuadradas. Con la altura
-por defecto (26 px) salen botones de 22 px, celdas de 18 px e iconos de 14 px;
-con otra altura las cifras cambian en proporción. Los paneles conservan sus
+por defecto (26 px, con el texto al 100 %) salen botones de 22 px, celdas de
+18 px e iconos de 14 px; con otra altura las cifras cambian en proporción. Los paneles conservan sus
 controles de 28 px (iconos de 16 px en una celda de 20 px).
 La excepción es el tema Eleven con `swayshell`, que escala letra e iconos de la
 barra con su altura (ver [Tema `eleven`](TEMAS.md#tema-eleven)).
