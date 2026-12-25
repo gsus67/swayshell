@@ -202,7 +202,8 @@ Scope {
     property bool permissiveLoading: false
     property bool permissiveStarting: false
     // The helper allows the read 75 s (Polkit may be waiting for the password) and, when it hangs,
-    // the stop of its unit follows: the same 75 s plus 30 s that the reads of the ports have.
+    // the stop of its unit follows: 95 s is the worst case of the helper. 105 s is the deadline of
+    // the interface (the same one as the reads of the ports), which leaves it a margin of 10 s.
     property int permissiveTimeoutMs: 105000
     // The preview of the command on screen.
     property string permissivePreviewCommand: ""

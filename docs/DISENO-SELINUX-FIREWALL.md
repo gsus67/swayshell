@@ -184,45 +184,53 @@ recuento de avisos si `sealert` está disponible sin pedir contraseña. Es una
 pantalla de solo lectura cuya única excepción de escritura es el botón
 `[Volver a Enforcing]`. La tarjeta **Dominios permisivos** es la excepción a la
 consulta al abrir, no a «solo lectura», porque no escribe nada: **no lee al
-abrir ni con un temporizador**, solo cuando se pide y con autorización. Muestra «Aún no se han comprobado
-los dominios permisivos.» y un botón `[Comprobar dominios permisivos
-(autorización)]`. El botón enseña primero la orden exacta (`pkexec
-/usr/sbin/semanage permissive -l`, la acción `list-permissive` del puente) y
-solo la lanza tras confirmar; el resultado se valida (lista cerrada de nombres
-de dominio y de tipo `builtin`/`custom`, con tope de tamaño) y cualquier otra
-orden, un plazo vencido, una salida demasiado grande o un fallo se muestra como
-error de lectura (`selinux.permissive_read_failed`), nunca como «Ningún dominio es permisivo.»;
-lo mismo vale si la vista previa de la orden agota su plazo o su salida es demasiado grande
-(no sale el «resultado incierto, pudo aplicarse» de una escritura). La tarjeta no añade ni quita
-dominios. El resultado **se olvida** al cerrar la ventana, al pulsar
-`[Actualizar]`, al volver a Enforcing y cada vez que se vuelve a leer el resumen
-(lista, orden y error; lo hace `SelinuxService.refresh()`), así que al reabrir
-hay que volver a comprobar y no se enseña un resultado antiguo sin edad;
-mientras el proceso de una lectura anterior siga vivo no se acepta otra. Cerrar la ventana
-no mata la lectura (su aviso de Polkit vive en una unidad de `systemd-run --user` que matar el
-proceso no detiene): descarta su respuesta y el servicio sigue ocupado hasta que el proceso
-termina solo (95 s como máximo: 75 s de la orden más la parada de su unidad; a los 105 s
-la interfaz lo corta sin avisar).
+abrir ni con un temporizador**, solo cuando se pide y con autorización. Muestra
+«Aún no se han comprobado los dominios permisivos.» y un botón `[Comprobar
+dominios permisivos (autorización)]`. El botón enseña primero la orden exacta
+(`pkexec /usr/sbin/semanage permissive -l`, la acción `list-permissive` del
+puente) y solo la lanza tras confirmar; el resultado se valida (lista cerrada de
+nombres de dominio y de tipo `builtin`/`custom`, con tope de tamaño) y cualquier
+otra orden, un plazo vencido, una salida demasiado grande o un fallo se muestra
+como error de lectura (`selinux.permissive_read_failed`), nunca como «Ningún
+dominio es permisivo.»; lo mismo vale si la vista previa de la orden agota su
+plazo o su salida es demasiado grande (no sale el «resultado incierto, pudo
+aplicarse» de una escritura). La tarjeta no añade ni quita dominios. El
+resultado **se olvida** al cerrar la ventana, al pulsar `[Actualizar]`, al volver
+a Enforcing y cada vez que se vuelve a leer el resumen (lista, orden y error; lo
+hace `SelinuxService.refresh()`), así que al reabrir hay que volver a comprobar y
+no se enseña un resultado antiguo sin edad; mientras el proceso de una lectura
+anterior siga vivo no se acepta otra. Cerrar la ventana no mata la lectura (su
+aviso de Polkit vive en una unidad de `systemd-run --user` que matar el proceso
+no detiene): descarta su respuesta y el servicio sigue ocupado hasta que el
+proceso termina solo (95 s como máximo, el peor caso del ayudante: 75 s de la
+orden más la parada de su unidad; a los 105 s, el plazo de la interfaz, esta lo
+corta sin avisar).
 
-La lectura pide un aviso de Polkit y la ventana nunca abre dos a la vez, con un único criterio
-para todo lo que puede abrir uno (un cambio, una lectura con autorización, una terminal que
-pide la contraseña de sudo): espera mientras **otro** servicio de la ventana tiene un aviso
-abierto (SELinux, contextos, el cortafuegos y la terminal que instala un paquete), aunque un
-clic fuera haya cerrado la ventana y se vuelva a abrir. Del cortafuegos solo cuentan `status-auth`,
-los cambios y la terminal de la contraseña; las lecturas de estado, conexiones y registros no
-piden Polkit y no cuentan. Las terminales que instalan un paquete (cortafuegos y Avisos)
-también esperan. Mientras se lee (`permissiveLoading`): la página «Resumen» queda bloqueada
-(no se puede elegir otra), `[Actualizar]` queda desactivado y `open selinux` no vuelve a leer
-el resumen (eso descartaría la lectura con su aviso abierto). Mientras el proceso de una lectura
-descartada no ha terminado (`permissiveRunning`) el resumen sigue usable y puede leerse otra vez
-(eso no abre ningún aviso), pero `[Comprobar dominios permisivos (autorización)]` y
-`[Volver a Enforcing]` quedan desactivados (el texto dice «Aún termina una lectura anterior»).
-En los dos casos los demás cambios de la ventana (booleanos, contextos, puertos, soluciones de
-Avisos, cortafuegos y las terminales de instalación) tampoco empiezan. La ventana cede el
-teclado a Polkit en cualquier página mientras trabaje algún servicio que pueda pedir
-autorización (SELinux, contextos, la lectura de dominios permisivos y el cortafuegos; de este
-último, fuera de su página, solo mientras puede pedirla), también al reabrirla en otra página.
-Solo cubre los avisos de esta ventana: otros programas del sistema pueden abrir los suyos.
+La lectura pide un aviso de Polkit y la ventana nunca abre dos a la vez, con un
+único criterio para todo lo que puede abrir uno (un cambio, una lectura con
+autorización, una terminal que pide la contraseña de sudo): espera mientras
+**otro** servicio de la ventana tiene un aviso abierto (SELinux, contextos, el
+cortafuegos y la terminal que instala un paquete), aunque un clic fuera haya
+cerrado la ventana y se vuelva a abrir. Del cortafuegos solo cuentan
+`status-auth`, los cambios y la terminal de la contraseña; las lecturas de
+estado, conexiones y registros no piden Polkit y no cuentan. Las terminales que
+instalan un paquete (cortafuegos y Avisos) también esperan. Mientras se lee
+(`permissiveLoading`): la página «Resumen» queda bloqueada (no se puede elegir
+otra), `[Actualizar]` queda desactivado y `open selinux` no vuelve a leer el
+resumen (eso descartaría la lectura con su aviso abierto). Mientras el proceso de
+una lectura descartada no ha terminado (`permissiveRunning`) el resumen sigue
+usable y puede leerse otra vez (eso no abre ningún aviso), pero `[Comprobar
+dominios permisivos (autorización)]` y `[Volver a Enforcing]` quedan
+desactivados (el texto dice «Aún termina una lectura anterior»). En los dos
+casos los demás cambios de la ventana (booleanos, contextos, puertos, soluciones
+de Avisos, cortafuegos y las terminales de instalación) tampoco empiezan, pero
+sus recargas sin Polkit (la lista de booleanos) siguen disponibles: solo las
+frena el propio servicio de la página. La ventana cede el teclado a Polkit en
+cualquier página mientras trabaje algún servicio que pueda pedir autorización
+(SELinux, contextos, la lectura de dominios permisivos y el cortafuegos; de este
+último, fuera de su página, solo mientras puede pedirla), también al reabrirla en
+otra página. Solo cubre los avisos de esta ventana: otros programas del sistema
+pueden abrir los suyos.
 
 ```text
 +----------------------------------------------------------------------------------+
@@ -1346,8 +1354,8 @@ textual `\uFE0E`.
   - `SelinuxSummaryView.qml`: pantalla de resumen de estado de solo lectura,
     salvo `[Volver a Enforcing]` y la lectura explícita (con vista previa,
     confirmación y autorización) de los dominios permisivos, que se olvida al
-    cerrar, al pulsar Actualizar, al volver a Enforcing y cada vez que se vuelve a leer el resumen
-    (`SelinuxService.refresh()`).
+    cerrar, al pulsar Actualizar, al volver a Enforcing y cada vez que se
+    vuelve a leer el resumen (`SelinuxService.refresh()`).
   - `SelinuxBooleansView.qml`: buscador, filtros por categoría e interruptores de booleanos.
   - `SelinuxContextsView.qml`: sub-pestañas Archivos y Puertos + comprobador de ruta.
   - `SelinuxAlertsView.qml`: lista de avisos de `setroubleshoot`, detalles desplegables y soluciones sugeridas.

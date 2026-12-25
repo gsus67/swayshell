@@ -1911,6 +1911,17 @@ ShellRoot {
         viewF.armChange(net, "on", "session");
         check("window_no_confirm", !svcF.applying && !svcF.terminalStarting && !svcF.terminalRunning
             && !viewF.confirming && svcF.previewName === "");
+        // The reload of the list asks for no authorization: what other services or the read of the
+        // permissive domains hold does not lock it, only this page's own service does.
+        const reloadFree = named(viewF, "selinuxBooleansReload");
+        check("window_reload", viewF.windowWorking && !viewF.ownBusy && viewF.canReload && reloadFree.interactive);
+        viewF.permissiveBusy = true;
+        check("permissive_reload", viewF.permissiveBusy && viewF.canReload && reloadFree.interactive);
+        viewF.permissiveBusy = false;
+        svcF.applying = true;
+        check("own_reload_locked", viewF.ownBusy && viewF.busy && !viewF.canReload && !reloadFree.interactive);
+        svcF.applying = false;
+        check("own_reload_free", !viewF.ownBusy && viewF.canReload && reloadFree.interactive);
         viewF.windowWorking = false;
         check("window_free", !viewF.busy && viewF.canChange);
         viewF.armChange(net, "on", "session");
@@ -4733,7 +4744,8 @@ ShellRoot {
         answer(enforcing, goodText);
         const listedAgain = enforcing.permissiveStatus === "ok" && rows(enforcingView).length === 2;
         const accepted = enforcing.refresh();
-        check("pa_refresh_forgets", listedAgain && !accepted && enforcing.loading && forgotten(enforcing, enforcingView));
+        check("pa_refresh_forgets", listedAgain && !accepted && enforcing.loading
+            && forgotten(enforcing, enforcingView));
 
         // The read asks for its own authorization: while it waits, nothing else that asks for one (the return
         // to Enforcing) or that ends the read (reading the summary again) starts, and the other way round.
@@ -6555,7 +6567,8 @@ class SelinuxQmlTests(QuickshellCase):
                 "python": json.dumps(sys.executable), "helper": json.dumps(str(script)),
                 "brief": json.dumps(str(brief)), "page": json.dumps(PAGE_ALERTS), "read": READ_COMMAND,
                 "permissive": PERMISSIVE_COMMAND, "max_domains": selinux_lib.MAX_PERMISSIVE_DOMAINS,
-                "install": INSTALL_ALERTS, "usb": USB_FIX, "command": USB_COMMAND, "enforce": ENFORCE_COMMAND, "hostile": HOSTILE,
+                "install": INSTALL_ALERTS, "usb": USB_FIX, "command": USB_COMMAND, "enforce": ENFORCE_COMMAND,
+                "hostile": HOSTILE,
             }
 
         # The clipboard of the test keeps what was copied instead of the one of the session. Nothing here

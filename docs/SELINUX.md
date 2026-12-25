@@ -307,8 +307,8 @@ prueba por separado.
   `selinux.port_invalid`, `selinux.home_type_refused`, `selinux.home_scan_refused`,
   `selinux.context_failed`,
   `selinux.relabel_failed`, `selinux.port_failed`, `selinux.path_symlink`), la de los
-  dominios permisivos (`selinux.permissive_read_failed`), las de las
-  alertas y el modo (`selinux.alerts_missing`, `selinux.alerts_unreadable`,
+  dominios permisivos (`selinux.permissive_read_failed`), las de las alertas y el modo
+  (`selinux.alerts_missing`, `selinux.alerts_unreadable`,
   `selinux.alert_not_applicable`, `selinux.enforcing_unchanged`, `selinux.mode_failed`),
   las ocho `selinux.preflight.*` y `selinux.interrupted` (las 36 del `ERROR_KEYS` del
   backend; una prueba compara ambas listas); cualquier otra (desconocida, de un texto que
@@ -329,9 +329,9 @@ prueba por separado.
   vuelve a leer el estado y está desactivado mientras se lee o el proceso auxiliar sigue
   vivo, y también mientras se leen los dominios permisivos (volver a leer el resumen
   terminaría esa lectura, con su aviso de Polkit abierto, sin decir por qué). Mientras
-  se vuelve a leer sobre un estado ya mostrado, solo se atenúa el fondo
-  de la tarjeta (el texto conserva todo su contraste) y aparece «Leyendo el estado de
-  SELinux…» (el estado puede estar desfasado).
+  se vuelve a leer sobre un estado ya mostrado, solo se atenúa el fondo de la tarjeta
+  (el texto conserva todo su contraste) y aparece «Leyendo el estado de SELinux…» (el
+  estado puede estar desfasado).
 - Un control desactivado solo por ahora (`IconButton` con `interactive: false`) conserva
   el foco y el rol de botón y expone «No disponible ahora» como descripción accesible;
   las etiquetas que nunca son un control (reloj de la barra, aviso del módulo) usan
@@ -549,12 +549,11 @@ elude a Polkit.
 
 Las vistas previas (`preview-context`, `preview-port`, `preview-relabel`,
 `preview-remove-context`, `preview-remove-port`, `preview-list-local-ports`,
-`preview-list-policy-ports`, `preview-list-permissive`) no ejecutan nada con privilegios
-y devuelven `command` (los
-pasos, uno por línea, con `shlex.join`), `commands`, y los datos para revertir (`revert`,
-`revertCommands`). La orden de la vista previa es exactamente la que se ejecuta. El
-resultado de un cambio trae la misma forma más la clave de resultado:
-`selinux.context_applied`,
+`preview-list-policy-ports`, `preview-list-permissive`) no ejecutan nada con
+privilegios y devuelven `command` (los pasos, uno por línea, con `shlex.join`),
+`commands`, y los datos para revertir (`revert`, `revertCommands`). La orden de la
+vista previa es exactamente la que se ejecuta. El resultado de un cambio trae la
+misma forma más la clave de resultado: `selinux.context_applied`,
 `selinux.context_relabeled`, `selinux.context_removed`,
 `selinux.context_removed_relabeled`, `selinux.relabel_applied`, `selinux.port_applied`
 o `selinux.port_removed`.
@@ -933,10 +932,10 @@ interfaz no añade ni quita nunca un dominio permisivo.
   El texto de `selinux.permissive_read_failed` nombra las causas: autorización no concedida, plazo
   vencido, respuesta demasiado grande o salida no entendida.
 - Plazo de 75 s en el puente y 105 s en la interfaz (`permissiveTimeoutMs`); la vista
-  previa tiene 30 s. Cerrar la ventana (`stopReads`) detiene la vista previa, pero no mata la
-  lectura: se descarta su respuesta (`permissiveDiscarded`) y el servicio sigue ocupado hasta
-  que el proceso termina solo (95 s como máximo en el puente: 75 s de la orden más la
-  parada de su unidad; a los 105 s la interfaz lo corta
+  previa tiene 30 s. Cerrar la ventana (`stopReads`) detiene la vista previa, pero no mata
+  la lectura: se descarta su respuesta (`permissiveDiscarded`) y el servicio sigue ocupado
+  hasta que el proceso termina solo (95 s como máximo, el peor caso del ayudante: 75 s de
+  la orden más la parada de su unidad; a los 105 s, el plazo de la interfaz, esta lo corta
   sin avisar). El aviso de Polkit vive en una unidad de `systemd-run --user` que matar el
   proceso no detiene, y si se soltara antes la ventana reabierta podría abrir un segundo aviso.
 - La lista leída no se conserva: se olvida (con su lectura, su vista previa y la tarjeta de
@@ -954,15 +953,17 @@ interfaz no añade ni quita nunca un dominio permisivo.
   permisivos), el de contextos (cambios y su terminal), el cortafuegos (`firewallAuthorizing`:
   `status-auth`, los cambios y su terminal; las lecturas de estado, conexiones y registros no
   piden Polkit y no cuentan) y la terminal que instala el paquete de Avisos
-  (`installTerminalRunning`). Cada página espera a los demás:
-  resumen y booleanos a `otherServicesWorking` (contextos, cortafuegos, terminal de instalación);
-  contextos a `contextsBlocked` y cortafuegos a `firewallBlocked` (además, a SELinux); Avisos a
+  (`installTerminalRunning`). Cada página espera a los demás: resumen y booleanos a
+  `otherServicesWorking` (contextos, cortafuegos, terminal de instalación); contextos a
+  `contextsBlocked` y cortafuegos a `firewallBlocked` (además, a SELinux); Avisos a
   `alertsBlocked` (cortafuegos y terminal de instalación; sus soluciones corren en SELinux y
   contextos y las cubre su propio `busy`). Incluye las terminales que instalan un paquete
-  (`openTerminal` del cortafuegos y el botón de Avisos): esperan a todo lo anterior y a la lectura
-  de dominios permisivos (`permissiveBusy`). Esto se mantiene aunque un clic fuera cierre la
-  ventana mientras esos servicios aplican (el clic solo se ignora mientras una terminal pide la
-  contraseña) y `open ...` la vuelva a abrir.
+  (`openTerminal` del cortafuegos y el botón de Avisos): esperan a todo lo anterior y a la
+  lectura de dominios permisivos (`permissiveBusy`). Esto se mantiene aunque un clic fuera
+  cierre la ventana mientras esos servicios aplican (el clic solo se ignora mientras una
+  terminal pide la contraseña) y `open ...` la vuelva a abrir. Lo que no pide autorización no
+  espera a los demás: la recarga de la lista de booleanos (`getsebool`, como el usuario) solo
+  la frena el servicio de su propia página (`ownBusy`), no `windowWorking` ni `permissiveBusy`.
 - La lectura de dominios permisivos tiene dos estados, y cada uno cierra cosas distintas:
   - mientras se lee (`permissiveLoading`) su aviso está abierto: la página «Resumen» queda
     bloqueada (no se puede elegir otra página, `pageLocked`), «Actualizar» queda desactivado y

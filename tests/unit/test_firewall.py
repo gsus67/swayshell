@@ -3756,8 +3756,8 @@ ShellRoot {
                 && permissiveNoArm && permissiveFreeAfter && windowWasArmed && terminalFree && windowDropped
                 && windowNoArm && readBlocksTerminal && windowFreeAfter;
             const checks = [
-                permissiveHolds, authRequired, checking, readUnavailable, loadedPolicies, unknownPermanentDefaultsRuntime,
-                saveVisibleWithoutAdvanced, permanentDisabled, permanentSelectionBlocked,
+                permissiveHolds, authRequired, checking, readUnavailable, loadedPolicies,
+                unknownPermanentDefaultsRuntime, saveVisibleWithoutAdvanced, permanentDisabled, permanentSelectionBlocked,
                 permanentConfirmationBlocked, runtimeStillAvailable, permanentRevoked,
                 runtimeDefault, permanentSent, removeDefaultsRuntime, permanentRemoved, diffVisible,
                 helperRestricted, saveArmed, saveCanceled, saveCanceledCannotRun, saveConfirmedOnce, saveBlocked,

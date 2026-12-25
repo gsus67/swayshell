@@ -3727,7 +3727,8 @@ class ContextBridgeTests(unittest.TestCase):
 
     def test_the_new_reads_are_never_run_by_the_terminal_helper(self):
         self.assertTrue({"list-policy-ports", "preview-list-policy-ports", "list-permissive",
-                         "preview-list-permissive", "list-file-rules", "check-label"}.isdisjoint(self.cli.TERMINAL_ACTIONS))
+                         "preview-list-permissive", "list-file-rules", "check-label"}
+                        .isdisjoint(self.cli.TERMINAL_ACTIONS))
 
     def test_the_rules_of_the_json_argument_reach_the_preflight(self):
         for arguments, key in ((["set-port", "tcp", "8888", "http_port_t", self.RULES_JSON, "[]"],

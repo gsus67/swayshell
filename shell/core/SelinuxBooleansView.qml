@@ -46,12 +46,16 @@ Item {
     // Another service of the window (contexts, firewall, the install terminal) holds an authorization
     // prompt: a second one would be a second authorization prompt. The window sets it.
     property bool windowWorking: false
-    readonly property bool busy: Boolean(selinux && (selinux.applying || selinux.terminalRunning))
-        || permissiveBusy || windowWorking
+    // This page's own service applies a change or runs its terminal.
+    readonly property bool ownBusy: Boolean(selinux && (selinux.applying || selinux.terminalRunning))
+    // Whatever holds an authorization prompt: its own service or another one of the window.
+    readonly property bool busy: ownBusy || permissiveBusy || windowWorking
     // A switch can ask for a change only while the list is the one SELinux reported, and nothing else
     // is decided or running.
     readonly property bool canChange: Boolean(selinux) && status === "ok" && !reading && !busy && !confirming
-    readonly property bool canReload: Boolean(selinux) && !reading && !busy
+    // The read of the booleans runs as the user and asks for no authorization: only this page's own
+    // service holds it back, not the prompts that other services of the window hold.
+    readonly property bool canReload: Boolean(selinux) && !reading && !ownBusy
     readonly property bool previewReady: Boolean(selinux && selinux.previewReady)
     // Reads pendingConfirmation itself, not `confirming`: when a confirmation ends, `confirming` may
     // still be the old value while this binding is evaluated, and the null would be dereferenced.
