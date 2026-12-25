@@ -939,7 +939,11 @@ interfaz no añade ni quita nunca un dominio permisivo.
   concedida, esta última solo «si se pedía».
 - La espera entre servicios la aplican las vistas, no el servicio: `armPermissive` y `confirmRead`
   (`SelinuxSummaryView.qml`) esperan mientras `windowWorking` dice que **otro** servicio de la
-  ventana tiene un aviso de Polkit abierto. `requestPermissivePreview` y `loadPermissive`
+  ventana tiene un aviso de Polkit abierto. Si el servicio de SELinux está ocupado con algo que no es la
+  vuelta a Enforcing (un booleano, una solución de Avisos o su terminal; por ejemplo, tras cerrar la ventana
+  y abrir de nuevo el Resumen), la página muestra el mismo aviso de espera (`otherOperation`), una sola vez
+  aunque coincida con `windowWorking`; la vuelta a Enforcing en curso ya lo dice en su propia línea.
+  `requestPermissivePreview` y `loadPermissive`
   (`SelinuxService.qml`) solo miran su propio servicio (otra lectura o vista previa de dominios,
   un cambio, una solución o su terminal) y no saben nada del cortafuegos ni de contextos.
 - Plazo de 75 s en el puente y 105 s en la interfaz (`permissiveTimeoutMs`); la vista

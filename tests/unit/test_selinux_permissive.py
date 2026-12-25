@@ -192,6 +192,24 @@ class PermissiveInterfaceTests(unittest.TestCase):
                                  sorted(re.findall(r"\{(\w+)\}", spanish[key])))
         self.assertEqual(set(keys), {key for key in spanish if key.startswith("selinux.permissive_")})
 
+    def test_the_keys_the_read_lets_through_do_not_speak_of_a_change(self):
+        # The read of the permissive domains changes nothing, yet it shows these four keys as they are
+        # (`permissiveReadFailureKey`): none may say "this change" (#150). The answer of a read that
+        # takes too long does keep its conditional "if it was a change", which is true of both.
+        service = self.read("shell/core/SelinuxService.qml")
+        start = service.index("function permissiveReadFailureKey")
+        passed = re.findall(r'"(selinux\.\w+)"', service[start:service.index("\n    }", start)])
+        self.assertEqual(sorted(set(passed) - {"selinux.permissive_read_failed"}),
+                         ["selinux.output_too_large", "selinux.privilege_unavailable",
+                          "selinux.root_unsupported", "selinux.timeout"])
+        for language in ("es", "en"):
+            catalog = json.loads(self.read(f"i18n/{language}.json"))
+            for key in passed:
+                with self.subTest(language=language, key=key):
+                    self.assertNotRegex(catalog[key], r"(?i)\b(este|ese) cambio\b|\bthis change\b|\bthe change\b")
+            self.assertRegex(catalog["selinux.privilege_unavailable"],
+                             r"(?i)\b(esta operación|this SELinux operation)\b")
+
     def test_the_services_know_the_new_error_key(self):
         for relative in ("shell/core/SelinuxService.qml", "shell/core/SelinuxContextsService.qml"):
             source = self.read(relative)

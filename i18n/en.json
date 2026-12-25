@@ -2016,7 +2016,7 @@
   "selinux.action_invalid": "Invalid SELinux query.",
   "selinux.boolean_invalid": "The SELinux boolean or its value is not valid.",
   "selinux.boolean_unknown": "That SELinux boolean does not exist on this system.",
-  "selinux.privilege_unavailable": "This SELinux change needs pkexec and the tool that makes it (setsebool, semanage or restorecon), and one of them is not installed.",
+  "selinux.privilege_unavailable": "This SELinux operation needs pkexec and the tool that performs it (setsebool, semanage or restorecon), and one of them is not installed.",
   "selinux.apply_failed": "The SELinux boolean was not changed: authorization was denied or the command failed.",
   "selinux.boolean_applied": "The SELinux boolean was changed.",
   "selinux.boolean_unchanged": "The SELinux boolean already has that value: there is nothing to change.",

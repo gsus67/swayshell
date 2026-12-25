@@ -70,6 +70,11 @@ Item {
     // ask for a second one. The window sets it. A click outside closes the window while they work, and
     // opening it again on this page must not offer a second prompt.
     property bool windowWorking: false
+    // The service of this page is busy with something that is not the return to Enforcing shown here (a
+    // boolean, a fix of the alerts, their terminal, or a stale result next to a change of another page):
+    // nothing on this page says it, so the notice does. The return to Enforcing that is applying says
+    // so itself, in its own line.
+    readonly property bool otherOperation: busy && !(changedMode && Boolean(selinux.actionApplying))
     readonly property var permissiveDomains: permissiveStatus === "ok" ? selinux.permissiveDomains : []
     readonly property bool hasPermissive: permissiveDomains.length > 0
     readonly property string permissiveText: {
@@ -220,11 +225,12 @@ Item {
         anchors.margins: Theme.spacing
         spacing: Theme.spacing * 1.5
 
-        // The buttons below wait while another service of the window holds an authorization prompt (the
-        // read of the permissive domains of this page has its own state).
+        // The buttons below wait while another service of the window holds an authorization prompt or this
+        // service applies something that is not the return to Enforcing (the read of the permissive
+        // domains of this page has its own state). One notice, whichever the cause: never two equal ones.
         AuthorizationNotice {
             width: parent.width
-            waiting: view.windowWorking
+            waiting: view.windowWorking || view.otherOperation
         }
 
         Item {

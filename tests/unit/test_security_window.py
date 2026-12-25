@@ -4909,6 +4909,40 @@ ShellRoot {
         guardedView.windowWorking = false;
         check("pw_free", loadButton.interactive && returnButton.interactive);
 
+        // The service of this page is itself busy with something that is not the return to Enforcing (a
+        // boolean or a fix of the alerts applying, or their terminal): the window may have been closed and
+        // shown again on this page, and the buttons that wait must say why, once (#150).
+        const waitNotices = () => findAll(guardedView,
+            i => i.visible && i.text === I18n.t("security.authorization_wait"), []).length;
+        check("po_idle", !guardedView.busy && !guardedView.otherOperation && waitNotices() === 0
+            && !shown(guardedView, "securityAuthorizationNotice"));
+        guarded.applying = true;
+        check("po_boolean", guardedView.busy && !guardedView.changedMode && !loadButton.interactive
+            && !returnButton.interactive && waitNotices() === 1
+            && shown(guardedView, "securityAuthorizationNotice"));
+        // Another service of the window at the same time: still one notice, never two equal ones.
+        guardedView.windowWorking = true;
+        check("po_both", waitNotices() === 1);
+        guardedView.windowWorking = false;
+        // The return to Enforcing itself says that it applies, in its own line: no second text for it.
+        guarded.applying = false;
+        guarded.lastAction = {action: "set-enforcing", fields: {operation: "enforcing"}, revert: null};
+        guarded.actionApplying = true;
+        check("po_own_change", guardedView.changedMode && guardedView.busy && !guardedView.otherOperation
+            && waitNotices() === 0 && !loadButton.interactive && !returnButton.interactive
+            && named(guardedView, "selinuxEnforcingResult").visible
+            && named(guardedView, "selinuxEnforcingResult").text === I18n.t("selinux.enforcing_applying"));
+        guarded.actionApplying = false;
+        // An old result of the return to Enforcing next to a change of another page that applies: that
+        // result says nothing about the change that runs, so the notice is there.
+        guarded.applying = true;
+        check("po_stale_result", guardedView.changedMode && guardedView.otherOperation && waitNotices() === 1
+            && !loadButton.interactive);
+        guarded.applying = false;
+        guarded.lastAction = null;
+        check("po_free", !guardedView.busy && waitNotices() === 0 && loadButton.interactive
+            && returnButton.interactive);
+
         // The read holds the authorization too: the fixes of the alerts wait for it (the contexts page and
         // the firewall page are held back by their own views, tested with them).
         idleView.permissiveBusy = true;
@@ -9110,7 +9144,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
             self.assertTrue(text.strip(), lang)
             self.assertNotRegex(text, r"(?i)\bsudo\b", lang)
         # What each page waits for: the same terms as the gate that disables its controls.
-        waits = {"SelinuxSummaryView.qml": "waiting: view.windowWorking",
+        waits = {"SelinuxSummaryView.qml": "waiting: view.windowWorking || view.otherOperation",
                  "SelinuxBooleansView.qml": "waiting: view.permissiveBusy || view.windowWorking",
                  "SelinuxAlertsView.qml": "waiting: view.permissiveBusy || view.windowWorking",
                  "SelinuxContextsView.qml": "waiting: view.permissiveBusy || view.windowWorking",
@@ -9120,6 +9154,11 @@ class SecurityWindowSourceTests(unittest.TestCase):
             self.assertEqual(source.count("AuthorizationNotice {"), 1, name)
             self.assertIn(binding, source, name)
             self.assertNotRegex(source, r"(?i)\bsudo\b", name)
+        # The summary also waits while its own service applies something other than the return to
+        # Enforcing (that one says so in its own line): the notice and the gates use the same `busy`.
+        summary = self.read("shell/core/SelinuxSummaryView.qml")
+        self.assertIn("readonly property bool otherOperation: busy && !(changedMode && Boolean(selinux.actionApplying))",
+                      summary)
         card = self.read("shell/core/MissingPackageCard.qml")
         self.assertIn("waiting: card.canOpenTerminal && card.terminalBlocked && !card.pageNoticeShown", card)
         self.assertNotRegex(card, r"(?i)\bsudo\b")

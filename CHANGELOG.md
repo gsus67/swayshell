@@ -25,7 +25,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (SELinux, contextos, cortafuegos y la terminal que instala el paquete de Avisos). Un cambio,
   una lectura con autorización o una terminal que pide la contraseña esperan mientras **otro**
   servicio tiene la suya abierta, sea cual sea la página que se vea; cada página y la tarjeta del
-  paquete que falta lo dicen con un aviso. Además la ventana suelta el teclado en cualquier
+  paquete que falta lo dicen con un aviso (también el Resumen cuando es el propio servicio de
+  SELinux el que está ocupado con un booleano, una solución de Avisos o su terminal). El texto de
+  `selinux.privilege_unavailable` habla ahora de «esta operación», porque la lectura de dominios
+  permisivos también lo muestra. Además la ventana suelta el teclado en cualquier
   página mientras otro servicio tiene una autorización abierta (`SecurityWindow.qml:88` y
   `:266`), no solo en la página de ese servicio, para que el aviso de Polkit nunca quede tapado.
   Detalle en `docs/SELINUX.md`. Textos en español e inglés.

@@ -187,8 +187,9 @@ consulta al abrir, no a «solo lectura», porque no escribe nada: **no lee al
 abrir ni con un temporizador**, solo cuando se pide y con autorización. Muestra
 «Aún no se han comprobado los dominios permisivos.» y un botón `[Comprobar
 dominios permisivos (autorización)]`. El botón enseña primero la orden exacta
-(`pkexec /usr/sbin/semanage permissive -l`, la acción `list-permissive` del
-puente) y solo la lanza tras confirmar; el resultado se valida (lista cerrada de
+(`/usr/bin/pkexec /usr/sbin/semanage permissive -l`, o `/usr/bin/semanage` si es
+la ruta oficial que hay en la máquina, según `SEMANAGE_PATHS`; la acción
+`list-permissive` del puente) y solo la lanza tras confirmar; el resultado se valida (lista cerrada de
 nombres de dominio y de tipo `builtin`/`custom`, con tope de tamaño) y cualquier
 otra orden o un fallo se muestra como error de lectura
 (`selinux.permissive_read_failed`; un plazo vencido o una salida demasiado grande

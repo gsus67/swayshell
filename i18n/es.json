@@ -2016,7 +2016,7 @@
   "selinux.action_invalid": "Consulta de SELinux no válida.",
   "selinux.boolean_invalid": "El booleano de SELinux o su valor no es válido.",
   "selinux.boolean_unknown": "Ese booleano de SELinux no existe en este sistema.",
-  "selinux.privilege_unavailable": "Este cambio de SELinux necesita pkexec y la herramienta que lo hace (setsebool, semanage o restorecon), y falta alguna.",
+  "selinux.privilege_unavailable": "Esta operación de SELinux necesita pkexec y la herramienta que la hace (setsebool, semanage o restorecon), y falta alguna.",
   "selinux.apply_failed": "No se cambió el booleano de SELinux: se denegó la autorización o el comando falló.",
   "selinux.boolean_applied": "Se cambió el booleano de SELinux.",
   "selinux.boolean_unchanged": "El booleano de SELinux ya tiene ese valor: no hay nada que cambiar.",
