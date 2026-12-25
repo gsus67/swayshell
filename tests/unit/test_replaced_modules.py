@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -251,7 +252,8 @@ ShellRoot {
         property bool told: false
         // How many modules were loading at the last turn: each new number is one mark of progress, so that
         // the first step (start and load of the modules) is not cut off at a fixed time while it moves. The
-        // marks are named by the number: there are as many as hosts, so a case that hangs adds no more.
+        // marks are named by the number (0 to the number of modules): at most one more than the hosts, so a
+        // case that hangs adds no more.
         property int loadingSeen: -1
         onTriggered: {
             const loading = root.hosts().filter(host => host.loading);
@@ -328,8 +330,8 @@ ShellRoot {
             try:
                 # The 20 s are without progress, not for the whole run: with other tests at the same time each
                 # step takes longer, and only a run that stops ends it (ceiling: 120 s). Progress is the start
-                # (step-begin), each new number of modules loading (loading-N, as many as hosts) and each step
-                # met (step-N): the first step, the load of the modules, leaves marks too.
+                # (step-begin), each new number of modules loading (loading-N, at most one more than the hosts)
+                # and each step met (step-N): the first step, the load of the modules, leaves marks too.
                 result = run_in_group([QS, "-p", str(root / "shell.qml"), "--no-color"], env=env, timeout=20,
                                       progress=lambda: len(list(Path(directory).glob("step-*")))
                                       + len(list(Path(directory).glob("loading-*"))))
@@ -378,9 +380,13 @@ ShellRoot {
     def test_a_step_that_is_never_met_ends_the_probe_saying_what_it_waited_for(self):
         # The probe is cut off after 20 s without progress (about 20 s of test), and the failure says which step
         # waited and what was missing. Here a deferred call of the bar never ends, so the next step is never met.
+        start = time.monotonic()
         with self.assertRaises(AssertionError) as caught:
             self.probe("r => { shownLater.interval = 600000; shownLater.restart(); }, r => {}")
+        elapsed = time.monotonic() - start
         self.assertIn("REPLACED_WAITING step 1: deferred calls of the bar", str(caught.exception))
+        # It is cut off for not progressing, not for reaching the ceiling of the run (120 s).
+        self.assertLess(elapsed, 60)
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_a_replaces_that_is_not_a_list_hides_nothing_and_the_bar_keeps_working(self):

@@ -1214,8 +1214,8 @@ class DisplayProgressTests(unittest.TestCase):
                 with (root / name).open("a", encoding="utf-8") as log:
                     log.write("x\n")
                 values.append(seen())
-            # La marca del arranque, la de un paso con nombre y la de un paso con número.
-            for name in ("step-begin", "step-ready", "step-1"):
+            # La marca del arranque («begin») y las de los pasos, que se numeran (0, 1, ...).
+            for name in ("step-begin", "step-0", "step-1"):
                 (root / name).touch()
                 values.append(seen())
             sway.requests.append(("conexión", ["output"]))
@@ -1414,9 +1414,13 @@ class PanelRestoreTests(unittest.TestCase):
     def test_a_step_that_is_never_met_ends_the_case_saying_which_one_waited(self):
         # El caso no vence por tiempo en un paso: se corta al pasar 20 s sin avanzar (unos 20 s de prueba), y el
         # fallo dice qué paso esperaba. Aquí «confirm» no se cumple nunca: no hay ningún cambio por confirmar.
+        start = time.monotonic()
         with self.assertRaises(AssertionError) as caught:
             self.run_panel([], ["idle", "confirm"])
+        elapsed = time.monotonic() - start
         self.assertIn("DISPLAY_WAITING confirm", str(caught.exception))
+        # Se corta por no avanzar, no por agotar el techo del caso (120 s).
+        self.assertLess(elapsed, 60)
 
     def test_reads_once_on_open_when_sway_announces_nothing(self):
         # La respuesta a la suscripción llega por el mismo socket, pero no es un evento.
