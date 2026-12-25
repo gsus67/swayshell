@@ -1,5 +1,6 @@
 """Simulated system-bus replies: no live daemon, authentication or writes."""
 
+import contextlib
 import subprocess
 import sys
 import tempfile
@@ -420,9 +421,13 @@ class ControlTransportTests(unittest.TestCase):
     def test_invalid_arguments_never_reach_bus(self):
         runner = Mock()
         client = dbus.FirewalldClient(runner=runner, use_gio=False)
-        for zone in ("bad zone", "--evil", "../home", "home;id", "", None):
+        for zone in ("bad zone", "--evil", "../home", "home;id", "", None, "trusted"):
             with self.subTest(zone=zone), self.assertRaises(fw.FirewallError):
                 client.set_default_zone(zone)
+        # The trusted zone accepts everything: no caller can bind it, whatever the layer (#467).
+        for interface_zone in ("trusted", "bad zone", None):
+            with self.subTest(interface_zone=interface_zone), self.assertRaises(fw.FirewallError):
+                client.change_zone_of_interface(interface_zone, "eth0")
         for enabled in ("on", 1, None, False, 0):
             with self.subTest(enabled=enabled), self.assertRaises(fw.FirewallError):
                 client.set_enabled(enabled)
@@ -463,6 +468,7 @@ class ControlActionTests(unittest.TestCase):
             for error in (None, "denied", "cancelled", "timeout", "failed", "unavailable"):
                 with self.subTest(action=action, args=args, error=error):
                     client, runner = Mock(), Mock()
+                    client.get_zone_settings.return_value = zone_settings()
                     write = getattr(client, method)
                     if error:
                         write.side_effect = dbus.FirewalldDBusError(error)
@@ -485,16 +491,153 @@ class ControlActionTests(unittest.TestCase):
 
     def test_a_rejected_default_zone_is_invalid_not_uncertain(self):
         client = Mock()
+        client.get_zone_settings.return_value = zone_settings()
         client.set_default_zone.side_effect = dbus.FirewalldDBusError("invalid_zone")
         with patch.object(fw, "read_status", return_value={"ok": True, "zone": "public"}):
             result = fw.perform_action("set-zone", ["home"], binaries={"firewall_cmd": "f"}, dbus_client=client)
         self.assertEqual((result["ok"], result["messageKey"]), (False, "firewall.zone_invalid"))
 
+    def test_a_zone_that_accepts_everything_is_never_the_default_zone(self):
+        # The "trusted" zone and a zone whose target is ACCEPT turn the incoming filtering off (#467).
+        bins = {"firewall_cmd": "/usr/bin/firewall-cmd", "pkexec": ""}
+        # The target is read from firewalld itself: /etc/firewalld is 0750 root, so a window that
+        # reads the zone files never sees a custom zone's target.
+        targets = {"lab": "ACCEPT", "home": "default", "drop": "DROP", "reject": "%%REJECT%%"}
+        unreadable = {"mystery": dbus.FirewalldDBusError("failed"),
+                      "gone": dbus.FirewalldDBusError("invalid_zone")}
+
+        def settings_of(zone):
+            if zone in unreadable:
+                raise unreadable[zone]
+            return zone_settings(target=targets.get(zone, "ACCEPT"))
+
+        def client_for():
+            client = Mock()
+            client.get_zone_settings.side_effect = settings_of
+            return client
+
+        with tempfile.TemporaryDirectory() as config:
+            Path(config, "lab.xml").write_text('<zone target="ACCEPT"/>', encoding="utf-8")
+            Path(config).chmod(0)
+            with contextlib.ExitStack() as stack:
+                stack.callback(Path(config).chmod, 0o700)
+                stack.enter_context(patch.object(fw, "FIREWALLD_CONFIG_DIR", Path(config)))
+                refusals = (("trusted", "firewall.zone_open_refused"),
+                            ("lab", "firewall.zone_open_refused"),
+                            ("mystery", "firewall.zone_target_unknown"),
+                            ("gone", "firewall.zone_invalid"))
+                for zone, key in refusals:
+                    with self.subTest(zone=zone):
+                        client = client_for()
+                        with patch.object(fw, "read_status", return_value={"ok": True, "zone": "public"}):
+                            result = fw.perform_action("set-zone", [zone], binaries=bins, dbus_client=client)
+                        client.set_default_zone.assert_not_called()
+                        self.assertEqual((result["ok"], result["messageKey"]), (False, key))
+                        with self.assertRaises(fw.FirewallError) as refused:
+                            fw.preview_action("set-zone", [zone], backend="firewalld", binaries=bins,
+                                              env={}, dbus_client=client_for())
+                        self.assertEqual(str(refused.exception), key)
+                for zone in ("home", "drop", "reject"):
+                    with self.subTest(zone=zone):
+                        client = client_for()
+                        state = {"ok": True, "rulesLoaded": True, "zone": zone, "active": True}
+                        with patch.object(fw, "read_status", return_value=state):
+                            result = fw.perform_action("set-zone", [zone], binaries=bins, dbus_client=client)
+                        client.set_default_zone.assert_called_once_with(zone)
+                        self.assertTrue(result["ok"])
+
+    def test_the_running_configuration_is_never_saved_while_a_zone_in_use_accepts_everything(self):
+        # "Guardar permanente" copies what runs now: a default zone or an active zone that accepts
+        # everything would come back at the next start (#467). The targets are read from firewalld.
+        bins = {"firewall_cmd": "/usr/bin/firewall-cmd", "pkexec": "/usr/bin/pkexec"}
+        targets = {"public": "default", "work": "DROP", "lab": "ACCEPT", "nm-shared": "ACCEPT",
+                   "family-only": "ACCEPT", "accept-first": "ACCEPT"}
+        # nm-shared (like libvirt) is ACCEPT plus a last reject of the rest: it filters. The other two do not.
+        rules = {"nm-shared": ['rule priority="32767" reject'],
+                 "family-only": ['rule priority="32767" family="ipv4" reject'],
+                 "accept-first": ['rule priority="-10" accept', 'rule priority="32767" reject']}
+        cases = (
+            ("public", {}, "", ""),
+            ("public", {"work": {"interfaces": ["eth0"]}}, "", ""),
+            ("public", {"nm-shared": {"interfaces": ["virbr0"]}}, "", ""),
+            ("nm-shared", {}, "", ""),
+            ("trusted", {}, "firewall.save_open_refused", "trusted"),
+            ("lab", {}, "firewall.save_open_refused", "lab"),
+            ("public", {"lab": {"interfaces": ["eth1"]}}, "firewall.save_open_refused", "lab"),
+            ("public", {"lab": {"sources": ["10.0.0.0/24"]}}, "firewall.save_open_refused", "lab"),
+            ("public", {"trusted": {"interfaces": ["eth1"]}}, "firewall.save_open_refused", "trusted"),
+            ("public", {"family-only": {"interfaces": ["eth1"]}}, "firewall.save_open_refused", "family-only"),
+            ("public", {"accept-first": {"interfaces": ["eth1"]}}, "firewall.save_open_refused", "accept-first"),
+            ("mystery", {}, "firewall.save_unknown_refused", "mystery"),
+            ("public", {"odd": {"interfaces": ["eth1"]}}, "firewall.save_unknown_refused", "odd"),
+        )
+
+        def settings_of(zone):
+            if zone in targets:
+                return zone_settings(target=targets[zone], rules_str=rules.get(zone, []))
+            raise dbus.FirewalldDBusError("failed")
+
+        for default, active, key, named in cases:
+            with self.subTest(default=default, active=sorted(active)):
+                client = Mock()
+                client.get_default_zone.return_value = default
+                client.get_active_zones.return_value = active
+                client.get_zone_settings.side_effect = settings_of
+                with patch.object(fw, "read_status", return_value={"ok": True}), \
+                        patch.object(fw, "_run_privileged", return_value=fw.CommandResult(0)) as run:
+                    result = fw.perform_action("save-permanent", [], binaries=bins, backend="firewalld",
+                                               dbus_client=client)
+                self.assertIsNone(client.deadline)
+                if key:
+                    run.assert_not_called()
+                    self.assertEqual((result["ok"], result["messageKey"]), (False, key))
+                    # The message names the zone that stops the saving.
+                    self.assertEqual(result["messageZone"], named)
+                else:
+                    run.assert_called_once()
+                    self.assertTrue(result["ok"])
+        # Without firewalld on the bus there is nothing to read: firewall-cmd says it itself.
+        client = Mock()
+        client.get_default_zone.side_effect = dbus.FirewalldDBusError("inactive")
+        with patch.object(fw, "read_status", return_value={"ok": True}), \
+                patch.object(fw, "_run_privileged", return_value=fw.CommandResult(0)) as run:
+            fw.perform_action("save-permanent", [], binaries=bins, backend="firewalld", dbus_client=client)
+        run.assert_called_once()
+
+    def test_the_running_configuration_is_not_saved_when_the_zones_cannot_be_read_at_all(self):
+        # No python-gi and no gdbus, or a system bus nobody can reach, is "unavailable": nothing was checked, so
+        # an open zone could be saved. It fails closed, in the action and in the preview (#467).
+        bins = {"firewall_cmd": "/usr/bin/firewall-cmd", "pkexec": "/usr/bin/pkexec"}
+
+        def bus_unreachable(argv, **unused):
+            return fw.CommandResult(1, "", "Error connecting: Could not connect: No such file or directory")
+
+        for name, gdbus, runner in (("no Gio and no gdbus", "", None),
+                                    ("no system bus", "/usr/bin/gdbus", bus_unreachable)):
+            with self.subTest(case=name), patch.object(dbus, "gdbus_executable", return_value=gdbus):
+                client = dbus.FirewalldClient(runner=runner, use_gio=False)
+                with self.assertRaises(dbus.FirewalldDBusError) as raised:
+                    client.get_default_zone()
+                self.assertEqual(raised.exception.kind, "unavailable")
+                with patch.object(fw, "read_status", return_value={"ok": True}), \
+                        patch.object(fw, "_run_privileged", return_value=fw.CommandResult(0)) as run:
+                    result = fw.perform_action("save-permanent", [], binaries=bins, backend="firewalld",
+                                               dbus_client=client)
+                run.assert_not_called()
+                self.assertEqual((result["ok"], result["messageKey"]), (False, "firewall.zone_target_unknown"))
+                self.assertEqual(result["messageZone"], "")
+                self.assertIsNone(client.deadline)
+                with self.assertRaises(fw.FirewallError) as refused:
+                    fw.preview_action("save-permanent", [], backend="firewalld", binaries=bins, dbus_client=client)
+                self.assertEqual(str(refused.exception), "firewall.zone_target_unknown")
+
     def test_accepted_job_or_zone_without_observed_change_is_uncertain(self):
         for action, args in (("set-zone", ["home"]), ("set-enabled", ["on"])):
             state = {"ok": True, "rulesLoaded": True, "zone": "public", "active": False}
+            client = Mock()
+            client.get_zone_settings.return_value = zone_settings()
             with patch.object(fw, "read_status", return_value=state):
-                result = fw.perform_action(action, args, binaries={"firewall_cmd": "f"}, dbus_client=Mock())
+                result = fw.perform_action(action, args, binaries={"firewall_cmd": "f"}, dbus_client=client)
             self.assertFalse(result["ok"])
             self.assertEqual(result["messageKey"], "firewall.change_uncertain")
 
@@ -511,8 +654,10 @@ class ControlActionTests(unittest.TestCase):
     def test_failed_readback_never_reports_success(self):
         for action, args in (("set-zone", ["home"]), ("set-enabled", ["on"])):
             state = {"ok": False, "rulesLoaded": False, "zone": "home", "active": True}
+            client = Mock()
+            client.get_zone_settings.return_value = zone_settings()
             with patch.object(fw, "read_status", return_value=state):
-                result = fw.perform_action(action, args, binaries={"firewall_cmd": "f"}, dbus_client=Mock())
+                result = fw.perform_action(action, args, binaries={"firewall_cmd": "f"}, dbus_client=client)
             self.assertFalse(result["ok"])
             self.assertEqual(result["messageKey"], "firewall.change_uncertain")
 
@@ -545,7 +690,8 @@ class ControlActionTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["zone"], "home")
         client.get_default_zone.assert_called_once()
-        client.get_zone_settings.assert_not_called()
+        # The only zone read is the target of the zone about to become the default (#467).
+        client.get_zone_settings.assert_called_once_with("home")
 
 
 class StatusTests(unittest.TestCase):

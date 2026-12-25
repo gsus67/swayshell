@@ -159,27 +159,77 @@ los mismos caracteres invisibles que el panel.
 
 ## Cambios que dejan de filtrar el tráfico entrante
 
-Dos cambios dejan una red sin filtrado de entrada y por eso tienen una confirmación
-reforzada: poner en `Permitir` la política por defecto del tráfico **entrante** de `ufw`
-(`ufw default allow incoming`) y elegir la zona `trusted` de firewalld, que acepta todo el
-tráfico entrante, como zona predeterminada o para una interfaz. (Permitir el tráfico
-saliente, que es el valor habitual, no se considera un riesgo.) La confirmación:
+Dos cambios dejan una red sin filtrado de entrada, equivalen a apagar el cortafuegos y el
+panel **no los ofrece ni los acepta** (#467): poner en `Permitir` la política por defecto del
+tráfico **entrante** de `ufw` (`ufw default allow incoming`) y elegir como zona
+predeterminada o para una interfaz de firewalld la zona `trusted` o cualquier zona con
+destino (`target`) `ACCEPT` **sin una regla final comprobada que rechace el resto** (véase
+más abajo «Zonas con `ACCEPT` que sí filtran»). (Permitir el tráfico saliente, que es el valor habitual, no es
+ningún riesgo y sigue ofreciéndose.)
 
-- añade a la pregunta un texto explícito que empieza por «PELIGRO» (`firewall.warn_allow_incoming`,
-  `firewall.warn_trusted_zone` o `firewall.warn_trusted_interface`, con el nombre de la interfaz)
-  y que dice qué se abre: todos los puertos y servicios a la escucha, aunque no se hayan
-  abierto, y a qué se aplica;
+- En la ventana, esas opciones no salen entre los botones y nada las arma. Si el estado ya
+  es así (se puso desde fuera del panel), se conserva visible como estado actual y encima
+  aparece un aviso que empieza por «PELIGRO» (`firewall.warn_open_policy`,
+  `firewall.warn_open_default_zone`, `firewall.warn_open_interface_state` o
+  `firewall.warn_open_active_zone`, con el nombre de la interfaz o de la zona) que dice que el
+  equipo no filtra la entrada y qué hacer. La ventana mira lo mismo que el backend: la zona
+  predeterminada y **todas** las zonas activas (también una ligada a un origen, sin interfaz).
+  Una zona en uso cuyo destino no se pudo leer sale con `firewall.warn_unknown_state_zone`.
+- En el backend (`lib/swayshell/firewall.py`), `validate_ufw_policy` y `validate_filtering_zone`
+  las rechazan con `firewall.policy_open_refused` y `firewall.zone_open_refused` antes de
+  ejecutar nada, también para la vista previa y para `set-interface`, `--runtime` o
+  `--permanent`. El backend falla cerrado: el destino de la zona se lee en ejecución con
+  `getZoneSettings2` (no de los ficheros de zona, que el usuario no puede leer en
+  `/etc/firewalld`), y se rechaza `ACCEPT`, `trusted` y también un destino desconocido o que no se
+  pudo leer (`firewall.zone_target_unknown`). El paso `pkexec --permanent` lo vuelve a
+  comprobar, y la capa D-Bus (`set_default_zone`, `change_zone_of_interface`) rechaza `trusted`.
+- La ventana tampoco arma una zona de destino desconocido y lo comprueba otra vez al confirmar.
+  «Guardar permanente» (`--runtime-to-permanent`) se rechaza (`firewall.save_open_refused`)
+  mientras la zona predeterminada o una zona activa acepte todo el tráfico entrante, porque
+  guardaría ese estado; su destino se lee de `firewalld` justo antes, no de los ficheros de zona.
+  El mensaje nombra la zona (`messageZone`): `firewall.save_open_refused` si acepta todo y
+  `firewall.save_unknown_refused` si no se pudo leer su destino. Sin `python-gi` ni `gdbus`, o con
+  el bus del sistema inaccesible, no se puede comprobar ninguna zona: se rechaza con
+  `firewall.zone_target_unknown` (solo con `firewalld` apagado no hay nada que leer y lo dice
+  `firewall-cmd`).
+
+Siguen pidiendo una confirmación reforzada los cambios que cortan el acceso, no los que dejan
+de filtrar: bloquear todo el tráfico saliente, quitar la regla de `ssh` y mover a una zona
+que lo cierra todo (`drop`, `block`, destino `DROP` o `REJECT`). Esa confirmación:
+
+- añade a la pregunta un texto explícito que empieza por «PELIGRO» (`firewall.warn_block_outgoing`,
+  `firewall.warn_remove_ssh`, `firewall.warn_closed_zone` o `firewall.warn_closed_interface`);
 - muestra una casilla «Entiendo el riesgo y quiero continuar» (`firewall.risk_acknowledge`).
   Mientras no se marque, `Confirmar` no hace nada. La marca vale solo para esa acción
-  concreta (política entrante, zona predeterminada o la interfaz elegida): cambiar la
+  concreta: cambiar la
   duración no la quita, pero cancelar, confirmar o elegir otra acción la borra y la siguiente
   vez se vuelve a pedir. Con el teclado, la casilla entra en el ciclo de `Tab`
   (`Cancelar`, `Confirmar`, casilla), `Mayús+Tab` lo recorre al revés, `↑` llega a ella desde
   los botones y `Espacio` o `Intro` (también el del teclado numérico) la marcan o la desmarcan
   (mantener la tecla pulsada no la cambia una y otra vez).
 
-Siguen valiendo la vista previa del comando exacto y Polkit. Solo se reconoce la zona por su
-nombre `trusted`: una zona propia con `target` `ACCEPT` no se avisa.
+Siguen valiendo la vista previa del comando exacto y Polkit.
+
+### Zonas con `ACCEPT` que sí filtran
+
+`nm-shared` (compartir conexión de NetworkManager) y `libvirt` usan el destino `ACCEPT` pero
+acaban con una regla enriquecida `reject` incondicional de prioridad 32767, así que filtran. El
+backend (`rich_rules_reject_the_rest`, `lib/swayshell/firewall.py`) solo trata como filtrante una
+zona `ACCEPT` si en ejecución (`rules_str` de `getZoneSettings2`) hay una regla final
+`reject`/`drop` **sin condiciones** (sin familia, origen, servicio, puerto, etc.) y ninguna regla
+`accept` incondicional se evalúa antes (a igual prioridad firewalld evalúa antes la denegación).
+Si no se puede comprobar (reglas ilegibles, sin permiso o una regla que no se entiende), la zona
+se trata como abierta: se falla cerrado. La carga útil lleva `activeZones` y `rejectingZones`;
+las reglas solo se leen en el paso con autorización (la lectura sin privilegios no llama a
+`getZoneSettings2`, que puede abrir Polkit), así que hasta entonces una zona como `nm-shared`
+sale como abierta.
+
+### Límite conocido del guardado permanente
+
+Con «Permanente» (`--permanent`) el paso con `pkexec` valida la zona con el destino **en
+ejecución**, no con el guardado en `/etc/firewalld`, que solo lee root: leerlo exigiría una
+segunda autorización de Polkit. Si la configuración guardada no se recargó, el destino
+guardado puede ser otro. El riesgo se decide siempre con el destino en ejecución.
 
 ## Zona predeterminada y encendido de firewalld
 

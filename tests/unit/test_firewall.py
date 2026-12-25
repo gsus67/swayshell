@@ -46,6 +46,15 @@ def runtime_client(zone="public"):
     return client
 
 
+def saving_client(zone="public"):
+    """A client whose default zone and zones in use can be read and filter: save-permanent may go ahead."""
+    client = Mock()
+    client.get_default_zone.return_value = zone
+    client.get_active_zones.return_value = {zone: {"interfaces": ["eth0"]}}
+    client.get_zone_settings.return_value = {"target": "default", "rules_str": []}
+    return client
+
+
 class UnprivilegedFirewallTests(unittest.TestCase):
     def test_status_allows_only_public_bus_methods(self):
         from swayshell.firewalld_dbus import FirewalldClient
@@ -871,6 +880,14 @@ class FirewallValidationTests(unittest.TestCase):
             with self.subTest(direction=direction, policy=policy), self.assertRaises(fw.FirewallError):
                 fw.validate_ufw_policy(direction, policy)
 
+        # An incoming policy of "allow" would leave the computer without incoming filtering (#467).
+        with self.assertRaises(fw.FirewallError) as refused:
+            fw.validate_ufw_policy("incoming", "allow")
+        self.assertEqual(str(refused.exception), "firewall.policy_open_refused")
+        for direction, policy in (("incoming", "deny"), ("incoming", "reject"), ("outgoing", "allow"),
+                                  ("outgoing", "deny"), ("outgoing", "reject")):
+            self.assertEqual(fw.validate_ufw_policy(direction, policy), (direction, policy))
+
         # UFW port ranges require explicit protocol; injection targets must be rejected.
         for bad_target in ("8000:8010", "8000-8010/tcp", "22/tcp;id", "22/tcp\n", "0/tcp", "80,443/tcp", "OpenSSH"):
             with self.subTest(ufw_target=bad_target), self.assertRaises(fw.FirewallError):
@@ -1488,7 +1505,9 @@ class FirewallOptionalZoneTests(unittest.TestCase):
                     return result
 
                 result = fw.perform_action(action, arguments, binaries=bins, runner=runner,
-                                           no_new_privs=False, dbus_client=runtime_client("work"))
+                                           no_new_privs=False,
+                                           dbus_client=saving_client("work") if action == "save-permanent"
+                                           else runtime_client("work"))
                 self.assertTrue(result["ok"])
                 if action == "save-permanent":
                     # Readback after save-permanent is unprivileged: no --list-all-zones
@@ -2965,7 +2984,8 @@ class FirewallWorkflowTests(unittest.TestCase):
             return fw.CommandResult(0, FIREWALLD_LIST_ALL_SAMPLE)
 
         res = fw.perform_action("save-permanent", [],
-                                binaries=bins, runner=missing_pkexec_runner, no_new_privs=False)
+                                binaries=bins, runner=missing_pkexec_runner, no_new_privs=False,
+                                dbus_client=saving_client())
         self.assertFalse(res["ok"])
         self.assertEqual(res["messageKey"], "firewall.action_failed")
 
@@ -2992,7 +3012,8 @@ class FirewallWorkflowTests(unittest.TestCase):
                 return fw.CommandResult(0, "public\n")
             return fw.CommandResult(0, FIREWALLD_LIST_ALL_SAMPLE)
 
-        res = fw.perform_action("save-permanent", [], binaries=bins, runner=no_agent_runner)
+        res = fw.perform_action("save-permanent", [], binaries=bins, runner=no_agent_runner,
+                                dbus_client=saving_client())
         self.assertFalse(res["ok"])
         self.assertEqual(res["messageKey"], "firewall.polkit_agent_missing")
         # Selected by pkexec, not by the wrapper, so an unwrapped privileged command is caught too.
@@ -3175,6 +3196,8 @@ ShellRoot {
         property bool active: true
         property string zone: ""
         property var zones: []
+        // The target in execution of each zone (#467): a zone without a readable target is not armed.
+        property var zoneTargets: ({home: "default", public: "default"})
         property var connections: []
         property var logs: []
         property bool connectionsTruncated: false
@@ -3303,6 +3326,7 @@ ShellRoot {
             const cancelBtn = root.findBy(confirmButtons, item => item.label === I18n.t("common.cancel"));
             const confirmBtn = root.findBy(confirmButtons, item => item.label === I18n.t("common.confirm"));
             const allowInBtn = root.findBy(confirmView, item => item.objectName === "firewallPolicy_incoming_allow");
+            const denyOutBtn = root.findBy(confirmView, item => item.objectName === "firewallPolicy_outgoing_deny");
             const removeBtn = root.findBy(confirmView, item => item.objectName === "firewallRemoveRule");
 
             confirmView.editorOpen = true;
@@ -3320,10 +3344,17 @@ ShellRoot {
 
             // Changing default policy requires confirmation.
             const callsBeforePolicy = mockSvc.calls.length;
+            // Allowing all incoming traffic is not offered (it is hidden) and cannot be armed (#467).
+            const previewsBeforePolicy = mockSvc.previews.length;
             allowInBtn.clicked();
+            const allowIncomingRefused = !allowInBtn.visible && !confirmView.confirming
+                && mockSvc.calls.length === callsBeforePolicy && mockSvc.incoming === "deny";
+            confirmView.armConfirmation({kind: "policy", direction: "incoming", policy: "allow"});
+            const allowIncomingNotArmed = !confirmView.confirming && mockSvc.previews.length === previewsBeforePolicy;
+            denyOutBtn.clicked();
             const policyArmed = confirmView.confirming && mockSvc.calls.length === callsBeforePolicy
-                && confirmText.text.includes(I18n.t("firewall.policy_incoming"))
-                && confirmText.text.includes(I18n.t("firewall.policy_allow"));
+                && confirmText.text.includes(I18n.t("firewall.policy_outgoing"))
+                && confirmText.text.includes(I18n.t("firewall.policy_deny"));
             // The exact command is shown before confirming, with Copy for a terminal command.
             const previewShown = root.findBy(confirmView, item => item.objectName === "commandPreviewText").text
                     === "pkexec /usr/bin/ufw policy"
@@ -3334,27 +3365,27 @@ ShellRoot {
             cancelBtn.clicked();
             const previewCleared = mockSvc.previewSteps.length === 0;
             const policyCanceled =!confirmView.confirming && mockSvc.calls.length === callsBeforePolicy;
-            allowInBtn.clicked();
-            // Allowing every incoming connection names the danger and needs an explicit
+            denyOutBtn.clicked();
+            // Blocking every outgoing connection names the danger and needs an explicit
             // acknowledgement: Confirm alone changes nothing.
             const riskAck = root.findBy(confirmView, item => item.objectName === "firewallRiskAcknowledge");
             const callsBeforeAck = mockSvc.calls.length;
-            const riskWarned = confirmText.text.includes(I18n.t("firewall.warn_allow_incoming"))
+            const riskWarned = confirmText.text.includes(I18n.t("firewall.warn_block_outgoing"))
                 && Boolean(riskAck) && riskAck.visible && !riskAck.checked && !confirmView.canConfirmPending;
             confirmBtn.clicked();
             const riskBlocksConfirm = confirmView.confirming && mockSvc.calls.length === callsBeforeAck
-                && mockSvc.incoming === "deny";
+                && mockSvc.outgoing === "allow";
             riskAck.clicked();
             const riskAcknowledgedEnablesConfirm = riskAck.checked && confirmView.canConfirmPending;
             riskAck.clicked();
             const riskCanBeUndone = !riskAck.checked && !confirmView.canConfirmPending;
             cancelBtn.clicked();
-            allowInBtn.clicked();
+            denyOutBtn.clicked();
             const riskAskedAgain = confirmView.confirming && !riskAck.checked && !confirmView.canConfirmPending;
             riskAck.clicked();
             confirmBtn.clicked();
             const policyConfirmed = !confirmView.confirming
-                && JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1]) === JSON.stringify(["setPolicy", "incoming", "allow"]);
+                && JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1]) === JSON.stringify(["setPolicy", "outgoing", "deny"]);
 
             // Removing a rule requires confirmation.
             const callsBeforeRemove = mockSvc.calls.length;
@@ -3470,7 +3501,9 @@ ShellRoot {
             switchSvc.available = true;
             switchSvc.active = true;
             switchSvc.canMutate = true;
-            switchSvc.applyResponse({ok: true, canSetZone: true, canSavePermanent: true});
+            // With readable targets, so the restriction checked below is canSetZone and not an unknown target.
+            switchSvc.applyResponse({ok: true, canSetZone: true, canSavePermanent: true,
+                zoneTargets: {public: "default", home: "default"}});
             switchSvc.rulesLoaded = true;
             switchSvc.zone = "public";
             switchSvc.zones = ["public", "home"];
@@ -3658,6 +3691,30 @@ ShellRoot {
             const zoneArmed = confirmView.confirming && mockSvc.zone !== "home";
             confirmBtn.clicked();
             const zoneConfirmed = mockSvc.zone === "home";
+            // #467: "trusted", a zone with the ACCEPT target and a zone whose target could not be read
+            // are never armed, as a zone or as the zone of an interface; the last one is told apart.
+            const savedZones = mockSvc.zones;
+            mockSvc.zoneTargets = {home: "default", open: "ACCEPT", closed: "DROP"};
+            mockSvc.zones = ["home", "trusted", "open", "closed", "mystery"];
+            const zoneActions = [
+                {kind: "zone", zone: "trusted"}, {kind: "zone", zone: "open"}, {kind: "zone", zone: "mystery"},
+                {kind: "interface", name: "eth0", zone: "trusted"}, {kind: "interface", name: "eth0", zone: "open"},
+                {kind: "interface", name: "eth0", zone: "mystery"}
+            ];
+            const zonesRefused = zoneActions.every(action => {
+                confirmView.armConfirmation(action);
+                const armed = confirmView.confirming;
+                confirmView.cancelConfirmation();
+                return !armed;
+            });
+            confirmView.armConfirmation({kind: "zone", zone: "closed"});
+            const closedZoneStillArmed = confirmView.confirming && confirmView.riskKey === "zone:closed:closed";
+            confirmView.cancelConfirmation();
+            const unknownZoneTold = confirmView.unknownTargetZones.length === 1
+                && confirmView.unknownTargetZones[0] === "mystery"
+                && confirmView.unknownTargetNotice.includes("mystery");
+            mockSvc.zones = savedZones;
+            mockSvc.zoneTargets = {home: "default", public: "default"};
             const tabsExist = ["rules", "zones", "connections", "logs"].every(name =>
                 root.findBy(confirmView, item => item.objectName === "firewallTab_" + name));
             switchSvc.applyResponse({ok: true, connections: [{protocol: "tcp", state: "LISTEN",
@@ -3898,7 +3955,7 @@ ShellRoot {
                 helperRestricted, saveArmed, saveCanceled, saveCanceledCannotRun, saveConfirmedOnce, saveBlocked,
                 boundedActivity, shortScreenActivity, activityKeepsScroll, truncationVisible, failuresClearActivity,
                 scoped, opened, noOptimisticState, removed, staleOpen, staleClose, protectedRule, unloaded, invalidZone,
-                zoneArmed, zoneConfirmed, tabsExist, connectionIsPlain, logIsPlain, activityRequested, staleLogsCleared,
+                zoneArmed, zoneConfirmed, zonesRefused, closedZoneStillArmed, unknownZoneTold, tabsExist, connectionIsPlain, logIsPlain, activityRequested, staleLogsCleared,
                 svc.validPortInput("8080"),
                 svc.validPortInput("8000-8010"),
                 svc.validPortInput("8000:8010"),
@@ -3909,7 +3966,9 @@ ShellRoot {
                 view.implicitHeight > 0,
                 view.subtitleText === I18n.t("firewall.rule_added"),
                 Boolean(statusRow && confirmCard && confirmText && confirmButtons
-                    && cancelBtn && confirmBtn && allowInBtn && removeBtn),
+                    && cancelBtn && confirmBtn && allowInBtn && denyOutBtn && removeBtn),
+                allowIncomingRefused,
+                allowIncomingNotArmed,
                 noDisableSwitch,
                 noDisableArmed,
                 disableKindRejected,

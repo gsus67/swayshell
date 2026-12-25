@@ -59,6 +59,8 @@ UFW_DIRECTIONS = ("incoming", "outgoing")
 UFW_POLICIES = ("allow", "deny", "reject")
 UFW_RULE_ACTIONS = ("allow", "deny", "reject", "limit")
 UFW_RULE_DIRECTIONS = ("in", "out")
+# What a zone does with the traffic no rule covers when it keeps filtering (firewalld never reports another one).
+FILTERING_TARGETS = ("DEFAULT", "DROP", "REJECT", "%%REJECT%%")
 
 UFW_CONF_PATH = Path("/etc/ufw/ufw.conf")
 UFW_DEFAULT_PATH = Path("/etc/default/ufw")
@@ -381,6 +383,113 @@ def validate_zone(zone):
     return zone
 
 
+def validate_not_open_zone(zone):
+    """A zone name that is not "trusted" (the zone that accepts everything), for the layers that know no target."""
+    zone = validate_zone(zone)
+    if zone == "trusted":
+        raise FirewallError("firewall.zone_open_refused")
+    return zone
+
+
+# The words that restrict a rich rule to some traffic: a rule that has none of them applies to all of it.
+RICH_RULE_CONDITIONS = frozenset((
+    "service", "port", "protocol", "source", "destination", "icmp-block", "icmp-type", "forward-port",
+    "source-port", "masquerade"))
+# Words of a rich rule that restrict nothing (the log and its limit) or that complete the action.
+RICH_RULE_NEUTRAL = frozenset(("log", "audit", "prefix", "level", "limit", "value"))
+
+
+def _rich_rule_parts(rule):
+    """(priority, action, has family, has conditions) of one rich rule; None when it cannot be read."""
+    try:
+        tokens = shlex.split(rule) if isinstance(rule, str) else []
+    except ValueError:
+        return None
+    if not tokens or tokens[0] != "rule":
+        return None
+    priority = 0
+    action = ""
+    family = False
+    conditional = False
+    for token in tokens[1:]:
+        word, _, value = token.partition("=")
+        if word == "priority" and re.fullmatch(r"-?[0-9]{1,5}", value):
+            priority = int(value)
+        elif word == "family" and value in {"ipv4", "ipv6"}:
+            family = True
+        elif token in {"accept", "reject", "drop"} and not action:
+            action = token
+        elif word == "type" and action == "reject":
+            continue
+        elif word not in RICH_RULE_NEUTRAL:
+            # A condition, or something not understood: it never makes a rule apply to everything.
+            conditional = True
+    return priority, action, family, conditional
+
+
+def rich_rules_reject_the_rest(rules):
+    """Whether the rich rules of a zone end in a reject or drop that covers all the traffic nothing else allows.
+
+    The zones firewalld has for shared connections (nm-shared, libvirt) have the target ACCEPT and one last rule
+    ``rule priority="32767" reject``: they filter what reaches the computer. Only that pattern is recognized: a
+    reject or drop without conditions (no family, address, service or port), and no accept without conditions
+    that is evaluated before it. A list that cannot be read in full is not recognized: it fails closed.
+    """
+    if not isinstance(rules, (list, tuple)):
+        return False
+    rejects = []
+    accepts = []
+    for rule in rules:
+        parts = _rich_rule_parts(rule)
+        if parts is None:
+            return False
+        priority, action, family, conditional = parts
+        if action in {"reject", "drop"} and not family and not conditional:
+            rejects.append(priority)
+        elif action == "accept" and not conditional:
+            accepts.append(priority)
+    # At the same priority firewalld evaluates what denies before what allows.
+    return bool(rejects) and all(priority >= min(rejects) for priority in accepts)
+
+
+def validate_filtering_zone(zone, target, rejects_rest=False):
+    """A zone the default zone or an interface may be given: one that keeps filtering incoming traffic.
+
+    The "trusted" zone and a zone whose target is ACCEPT accept everything, which is the same as having no
+    firewall (#150, #467), unless a last rule rejects the rest (`rejects_rest`, see rich_rules_reject_the_rest:
+    the zones of the shared connections of NetworkManager and of libvirt). `target` is the one firewalld reports
+    for the zone in execution (see read_filtering_zone). It fails closed: a target that is not a known filtering
+    one (it could not be read or is something else) is refused too.
+    """
+    zone = validate_not_open_zone(zone)
+    value = target.strip().upper() if isinstance(target, str) else ""
+    if value == "ACCEPT":
+        if rejects_rest is not True:
+            raise FirewallError("firewall.zone_open_refused")
+        return zone
+    if value not in FILTERING_TARGETS:
+        raise FirewallError("firewall.zone_target_unknown")
+    return zone
+
+
+def read_filtering_zone(client, zone):
+    """(zone, target, rejects_rest) of a zone that keeps filtering, read in execution from firewalld.
+
+    The administrator's zone files cannot be read by the user (/etc/firewalld is 0750 root on Fedora), so the
+    files never decide it. A zone that cannot be read, or whose target is unknown, is refused. One with the
+    target ACCEPT is accepted only when its rich rules, read now, end in a reject of the rest (`rejects_rest`).
+    """
+    zone = validate_not_open_zone(zone)
+    try:
+        settings = client.get_zone_settings(zone)
+    except FirewalldDBusError as error:
+        raise FirewallError("firewall.zone_invalid" if error.kind == "invalid_zone"
+                            else "firewall.zone_target_unknown") from error
+    target = settings.get("target") if isinstance(settings, dict) else None
+    rejects_rest = isinstance(settings, dict) and rich_rules_reject_the_rest(settings.get("rules_str", []))
+    return validate_filtering_zone(zone, target, rejects_rest), target.strip(), rejects_rest
+
+
 def validate_interface(name):
     if (not isinstance(name, str) or name == "lo" or ".." in name
             or not INTERFACE_NAME_RE.fullmatch(name)):
@@ -393,6 +502,9 @@ def validate_ufw_policy(direction, policy):
         raise FirewallError("firewall.policy_invalid")
     if not isinstance(policy, str) or policy not in UFW_POLICIES:
         raise FirewallError("firewall.policy_invalid")
+    if direction == "incoming" and policy == "allow":
+        # Allowing all incoming traffic is the same as having no firewall (#150, #467).
+        raise FirewallError("firewall.policy_open_refused")
     return direction, policy
 
 
@@ -513,9 +625,13 @@ def argv_firewalld_permanent(action, zone, target, *, binaries):
             "--" + action + "=" + target]
 
 
-def argv_firewalld_interface_permanent(zone, interface, *, binaries):
-    """The pkexec step that persists the zone of one network interface."""
-    zone = validate_zone(zone)
+def argv_firewalld_interface_permanent(zone, interface, *, binaries, target=None, rejects_rest=False):
+    """The pkexec step that persists the zone of one network interface.
+
+    `target` and `rejects_rest` are those of validate_filtering_zone, read in execution: the saved target of the
+    zone is not read here (docs/FIREWALL.md, "Límite conocido del guardado permanente").
+    """
+    zone = validate_filtering_zone(zone, target, rejects_rest)
     interface = validate_interface(interface)
     return [_require_binary(binaries, "pkexec", "firewall.pkexec_missing"),
             _require_binary(binaries, "firewall_cmd"), "--permanent", "--zone=" + zone,
@@ -924,6 +1040,20 @@ def _listed_zone_targets(sections):
         if target:
             targets[zone] = target
     return targets
+
+
+def _listed_rejecting_zones(sections, targets):
+    """The zones of a full listing with the target ACCEPT whose rich rules end in a reject of the rest."""
+    rejecting = []
+    for zone, lines in sections.items():
+        if str(targets.get(zone, "")).strip().upper() != "ACCEPT":
+            continue
+        rich = [rule for rule in parse_firewalld_list_all("\n".join(lines))["rules"] if rule["kind"] == "rich"]
+        # A rule shown cut is not the whole rule: such a list is not recognized.
+        if (not any(rule.get("truncated") for rule in rich)
+                and rich_rules_reject_the_rest([rule["target"] for rule in rich])):
+            rejecting.append(zone)
+    return rejecting
 
 
 def _rule_zone_targets(rules):
@@ -1574,6 +1704,10 @@ def _base_payload(backend, binaries, exists=available):
         "zones": [],
         "zoneTargets": {},
         "ruleZones": [],
+        # The zones in use (with an interface or a source) and the ones with the target ACCEPT whose rules,
+        # read in execution, end in a reject of the rest: only those keep filtering (rich_rules_reject_the_rest).
+        "activeZones": [],
+        "rejectingZones": [],
         "interfaces": [],
         "incoming": "",
         "outgoing": "",
@@ -1640,6 +1774,12 @@ def _dbus_zone_target(zone, settings):
     if not isinstance(target, str) or CONTROL_CHARS_RE.search(target):
         raise FirewalldDBusError("failed")
     return _listed_zone_targets({zone: [zone, "  target: " + target]})
+
+
+def _dbus_rejects_rest(settings):
+    """Whether a zone with the target ACCEPT ends in a rule that rejects the rest, from its runtime settings."""
+    return (isinstance(settings, dict) and str(settings.get("target", "")).strip().upper() == "ACCEPT"
+            and rich_rules_reject_the_rest(settings.get("rules_str", [])))
 
 
 def _dbus_zone_lines(zone, settings):
@@ -1828,7 +1968,8 @@ def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, priv
         raise FirewalldDBusError("failed")
     rule_zones = list(dict.fromkeys([default, *active, *([requested_zone] if requested_zone else [])]))
     payload.update(active=True, zone=default, zones=list(dict.fromkeys([*zones, *rule_zones])),
-                   ruleZones=rule_zones, interfaces=_interface_list(_dbus_bindings(active), default))
+                   ruleZones=rule_zones, activeZones=list(active),
+                   interfaces=_interface_list(_dbus_bindings(active), default))
     # Even runtime detail getters require config.info on some distributions.
     # Omitting interactive flags does not prevent firewalld from asking Polkit.
     if not privileged:
@@ -1836,11 +1977,14 @@ def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, priv
         return payload
     rules = []
     other_targets = {}
+    rejecting = []
     try:
         for zone in rule_zones:
             settings = read(client.get_zone_settings, zone)
             lines = _dbus_zone_lines(zone, settings)
             rules.extend(_firewalld_zone_rules(zone, lines, vendor_dir))
+            if _dbus_rejects_rest(settings):
+                rejecting.append(zone)
         if time.monotonic() >= deadline:
             raise FirewalldDBusError("timeout")
         # The authorization is already granted: the zones that carry no rule here (not active, not asked for)
@@ -1849,7 +1993,10 @@ def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, priv
             if zone in rule_zones:
                 continue
             try:
-                other_targets.update(_dbus_zone_target(zone, read(client.get_zone_settings, zone)))
+                settings = read(client.get_zone_settings, zone)
+                other_targets.update(_dbus_zone_target(zone, settings))
+                if _dbus_rejects_rest(settings):
+                    rejecting.append(zone)
             except FirewalldDBusError as error:
                 if error.kind == "failed":
                     # A zone that cannot be read (it vanished, its settings are not valid) stays unknown: it
@@ -1873,7 +2020,7 @@ def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, priv
                        detail=str(error))
         return payload
     payload.update(active=True, zone=default, zones=list(dict.fromkeys([*zones, *rule_zones])),
-                   ruleZones=rule_zones, rules=rules, rulesLoaded=True,
+                   ruleZones=rule_zones, rules=rules, rulesLoaded=True, rejectingZones=rejecting,
                    zoneTargets={**other_targets, **_rule_zone_targets(rules)})
     return payload
 
@@ -1932,6 +2079,7 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
             active_zones, bound = _cli_active_zones(active_res.stdout)
             payload["interfaces"] = _interface_list(bound, default_zone)
         payload.update(needsAuth=True, rulesLoaded=False, rules=[], incoming="", outgoing="",
+                       activeZones=list(active_zones),
                        ruleZones=list(dict.fromkeys(([default_zone] if default_zone else []) + active_zones)))
         payload["zones"] = list(dict.fromkeys([*payload["zones"], *payload["ruleZones"]]))
         return payload
@@ -2002,6 +2150,7 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
     if requested_zone and requested_zone in sections and requested_zone not in rule_zones:
         rule_zones.append(requested_zone)
     payload["ruleZones"] = rule_zones
+    payload["activeZones"] = [zone for zone, lines in sections.items() if "active)" in lines[0]]
     payload["rules"] = [
         rule for zone in rule_zones for rule in _firewalld_zone_rules(zone, sections[zone], vendor_dir)
     ]
@@ -2010,6 +2159,7 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
     payload["rulesLoaded"] = bool(rule_zones or stray)
     # The listing of every zone states the target of each one: the saved files need no read.
     payload["zoneTargets"] = _listed_zone_targets(sections)
+    payload["rejectingZones"] = _listed_rejecting_zones(sections, payload["zoneTargets"])
     return payload
 
 
@@ -2260,11 +2410,16 @@ def _split_scope(args):
     return args, permanent
 
 
-def _interface_args(args):
-    """Return (interface, zone) of a set-interface action, both validated."""
+def _interface_args(args, client):
+    """Return (interface, zone, target, rejects_rest) of a set-interface action.
+
+    The zone keeps filtering; target and rejects_rest are those read in execution (see read_filtering_zone).
+    """
     if len(args) != 2:
         raise FirewallError("firewall.action_invalid")
-    return validate_interface(args[0]), validate_zone(args[1])
+    interface = validate_interface(args[0])
+    zone, target, rejects_rest = read_filtering_zone(client, args[1])
+    return interface, zone, target, rejects_rest
 
 
 def _perform_firewalld_interface(args, client, read, permanent_write):
@@ -2272,7 +2427,7 @@ def _perform_firewalld_interface(args, client, read, permanent_write):
     args, permanent = _split_scope(args)
     interface = zone = error_key = permanent_error = detail = ""
     try:
-        interface, zone = _interface_args(args)
+        interface, zone, _target, _rejects_rest = _interface_args(args, client)
         client.change_zone_of_interface(zone, interface)
     except FirewallError as error:
         error_key = str(error)
@@ -2321,13 +2476,27 @@ def _preview_zone(zone, default_zone):
     return validate_zone(zone if zone != "" else default_zone)
 
 
-def preview_command(action, args, *, backend, binaries=None, default_zone=""):
+def _checked_interface(args, dbus_client, runner, checked):
+    """_interface_args of a preview, read from firewalld once: `checked` keeps it for the other step."""
+    if checked is not None and "interface" in checked:
+        return checked["interface"]
+    result = _interface_args(args, dbus_client or FirewalldClient(runner=runner))
+    if checked is not None:
+        checked["interface"] = result
+    return result
+
+
+def preview_command(action, args, *, backend, binaries=None, default_zone="", dbus_client=None, runner=None,
+                    checked=None):
     """Return exactly the privileged argv (``pkexec`` first) the action would run.
 
-    Read-only: nothing is executed and no privilege is used. It reuses the argv
-    constructors that perform_action uses. Actions that only use D-Bus, and
-    firewalld rule changes limited to the running state, run no argv and give [].
-    The backend is passed in; the caller already detected it and nothing is probed.
+    No privilege is used and nothing is executed or changed. It reuses the argv constructors that perform_action
+    uses. Actions that only use D-Bus, and firewalld rule changes limited to the running state, run no argv and
+    give []. The backend is passed in; the caller already detected it and no capability is probed. The one
+    thing it does read is the zone of a firewalld interface change: its target and rich rules are read from
+    firewalld (read-only D-Bus, `dbus_client` or a client that uses `runner`) to refuse a zone that accepts
+    everything, exactly as the change would. `checked` is a dictionary shared with preview_dbus so that the zone
+    is read once for both steps.
     """
     bins = detect_binaries() if binaries is None else binaries
     args = list(args)
@@ -2335,8 +2504,10 @@ def preview_command(action, args, *, backend, binaries=None, default_zone=""):
         return []
     if backend == "firewalld" and action == "set-interface":
         args, permanent = _split_scope(args)
-        interface, zone = _interface_args(args)
-        return argv_firewalld_interface_permanent(zone, interface, binaries=bins) if permanent else []
+        interface, zone, target, rejects_rest = _checked_interface(args, dbus_client, runner, checked)
+        return (argv_firewalld_interface_permanent(zone, interface, binaries=bins, target=target,
+                                                   rejects_rest=rejects_rest)
+                if permanent else [])
     if backend == "firewalld" and action in FIREWALLD_RULE_ACTIONS:
         args, permanent = _split_scope(args)
         target, zone = _firewalld_runtime_target(action, args)
@@ -2346,17 +2517,23 @@ def preview_command(action, args, *, backend, binaries=None, default_zone=""):
     return _privileged_command(action, args, backend, bins)[0]
 
 
-def preview_dbus(action, args, *, backend, default_zone=""):
-    """Return the D-Bus call (see firewalld_dbus.preview_call) of a firewalld action, or None."""
+def preview_dbus(action, args, *, backend, default_zone="", dbus_client=None, runner=None, checked=None):
+    """Return the D-Bus call (see firewalld_dbus.preview_call) of a firewalld action, or None.
+
+    A zone of set-zone or set-interface is read from firewalld (read-only) to refuse one that accepts
+    everything, as in preview_command; `checked` is shared with it.
+    """
     args = list(args)
     if backend != "firewalld":
         return None
     if action == "set-zone" and len(args) == 1:
-        return _dbus.preview_call("setDefaultZone", validate_zone(args[0]))
+        zone = read_filtering_zone(dbus_client or FirewalldClient(runner=runner), args[0])[0]
+        return _dbus.preview_call("setDefaultZone", zone)
     if action == "set-enabled" and args == ["on"]:
         return _dbus.preview_call("StartUnit", "firewalld.service", "replace")
     if action == "set-interface":
-        interface, zone = _interface_args(_split_scope(args)[0])
+        interface, zone, _target, _rejects_rest = _checked_interface(
+            _split_scope(args)[0], dbus_client, runner, checked)
         return _dbus.preview_call("changeZoneOfInterface", zone, interface)
     if action not in FIREWALLD_RULE_ACTIONS:
         return None
@@ -2391,19 +2568,33 @@ def _masked_wrapped(argv, binaries, env):
     return masked, hidden
 
 
-def preview_action(action, args, *, backend, binaries=None, default_zone="", env=None):
+def preview_action(action, args, *, backend, binaries=None, default_zone="", env=None, dbus_client=None,
+                   runner=None):
     """Return the exact, ordered steps a confirmed action would run.
 
     Each step is a D-Bus call (``type: "dbus"``, no copyable command) or a
     privileged argv (``type: "argv"``, with its shell-quoted ``command``). Raises
     FirewallError for anything perform_action would reject.
+
+    It runs and changes nothing. The only reads are the read-only D-Bus ones of the actions that check a zone
+    against firewalld before they change it (set-zone, set-interface, save-permanent: the zone, once, and the
+    default zone and the zones in use); the other actions create no client.
     """
     bins = detect_binaries() if binaries is None else binaries
     steps = []
-    call = preview_dbus(action, args, backend=backend, default_zone=default_zone)
+    reads_zone = backend == "firewalld" and action in {"set-zone", "set-interface", "save-permanent"}
+    client = dbus_client or (FirewalldClient(runner=runner) if reads_zone else None)
+    if reads_zone and action == "save-permanent" and not list(args):
+        refusal, _zone = _save_refusal(client)
+        if refusal:
+            raise FirewallError(refusal)
+    checked = {}
+    call = preview_dbus(action, args, backend=backend, default_zone=default_zone, dbus_client=client,
+                        runner=runner, checked=checked)
     if call is not None:
         steps.append(call)
-    argv = preview_command(action, args, backend=backend, binaries=bins, default_zone=default_zone)
+    argv = preview_command(action, args, backend=backend, binaries=bins, default_zone=default_zone,
+                           dbus_client=client, runner=runner, checked=checked)
     if argv:
         details, hidden = _masked_wrapped(argv, bins, env)
         steps.append({
@@ -2444,6 +2635,50 @@ def _privileged_command(action, args, backend, bins):
     raise FirewallError("firewall.action_invalid")
 
 
+def _save_refusal(client):
+    """(message key, zone) that refuses saving the running configuration; ("", "") when it may be saved.
+
+    Saving copies what runs now: the default zone and every zone in use (with an interface or a source) are
+    read from firewalld itself (its target and rich rules, which the zone files cannot tell the user). One that
+    accepts everything, or whose target cannot be read, is not saved, and the message names it. A zone with the
+    target ACCEPT whose rules end in a reject of the rest (NetworkManager's shared connections, libvirt) filters
+    and does not stop the saving. With firewalld not running there is nothing to read: firewall-cmd reports it.
+    A bus that cannot be read (no python-gi and no gdbus, or no system bus) is a target that cannot be known:
+    nothing is saved.
+    """
+    client.deadline = time.monotonic() + DBUS_READ_SECONDS
+    zone = ""
+
+    def named():
+        # The name goes into a message: only a valid zone name is shown.
+        try:
+            return validate_zone(zone)
+        except FirewallError:
+            return ""
+
+    try:
+        default, active = client.get_default_zone(), client.get_active_zones()
+        if not isinstance(active, dict):
+            raise FirewalldDBusError("failed")
+        for zone in dict.fromkeys([default, *active]):
+            read_filtering_zone(client, zone)
+    except FirewallError as error:
+        if str(error) == "firewall.zone_open_refused":
+            return "firewall.save_open_refused", named()
+        if str(error) == "firewall.zone_target_unknown" and named():
+            return "firewall.save_unknown_refused", named()
+        return str(error), ""
+    except FirewalldDBusError as error:
+        # Only firewalld not running leaves nothing to check (firewall-cmd says it). "unavailable" also means no
+        # python-gi and no gdbus, or an unreachable system bus: nothing would have been checked, so it fails closed.
+        if error.kind == "inactive":
+            return "", ""
+        return ("firewall.save_unknown_refused", named()) if named() else ("firewall.zone_target_unknown", "")
+    finally:
+        client.deadline = None
+    return "", ""
+
+
 def perform_action(
     action,
     args,
@@ -2479,7 +2714,7 @@ def perform_action(
         detail = ""
         try:
             if action == "set-zone" and len(args) == 1:
-                client.set_default_zone(validate_zone(args[0]))
+                client.set_default_zone(read_filtering_zone(client, args[0])[0])
             elif action == "set-enabled" and len(args) == 1 and args[0] == "on":
                 client.set_enabled(True)
             else:
@@ -2525,7 +2760,10 @@ def perform_action(
             )
 
         def write_interface(zone, interface):
-            cmd = argv_firewalld_interface_permanent(zone, interface, binaries=bins)
+            # The target is read again at the privileged boundary, never taken from the earlier step.
+            _zone, target, rejects_rest = read_filtering_zone(client, zone)
+            cmd = argv_firewalld_interface_permanent(
+                zone, interface, binaries=bins, target=target, rejects_rest=rejects_rest)
             return _run_privileged(runner, cmd, bins, no_new_privs=no_new_privs)
 
         return _perform_firewalld_interface(args, client, read_interfaces, write_interface)
@@ -2549,6 +2787,18 @@ def perform_action(
 
         return _perform_firewalld_runtime(action, args, client, read,
                                          write_permanent if permanent else None)
+
+    if backend == "firewalld" and action == "save-permanent" and not args:
+        # What runs now is what gets saved: a default zone or an interface zone that accepts everything is not.
+        refusal, refused_zone = _save_refusal(dbus_client or FirewalldClient(runner=runner))
+        if refusal:
+            state = read_status(
+                privileged=False, binaries=bins, runner=runner, exists=exists,
+                ufw_conf_path=ufw_conf_path, ufw_default_path=ufw_default_path,
+                no_new_privs=no_new_privs,
+            )
+            state.update(ok=False, messageKey=refusal, messageZone=refused_zone)
+            return state
 
     try:
         cmd, success_key = _privileged_command(action, args, backend, bins)
